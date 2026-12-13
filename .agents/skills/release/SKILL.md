@@ -16,7 +16,7 @@ release tags separate from a beta upload. Never include credentials in the repos
    Follow that run before dispatching another.
 2. Change `MARKETING_VERSION` in `project.yml` only for a requested version change. Review
    `App/TestFlight.txt` for the actual features to test. Regenerate the Xcode project after a
-   project change. When a push is authorized, follow the commit rules in CONTRIBUTING.md.
+   project change.
 3. CI chooses the build number. The helper `scripts/set-version.sh` changes local defaults only.
    Do not bump them for each beta or assume the local build number is the uploaded one.
 

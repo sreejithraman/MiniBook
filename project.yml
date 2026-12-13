@@ -19,18 +19,11 @@ settings:
     LOCALIZATION_PREFERS_STRING_CATALOGS: YES
     MARKETING_VERSION: "1.1.0"
     CURRENT_PROJECT_VERSION: "4"
-    # The OpenSSL xcframework under Packages/COpenSSL has no x86_64 simulator slice, so the simulator
-    # build is Apple silicon only.
+    # The native libraries ship an arm64 simulator slice.
     "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
 packages:
-  StagehandKit:
-    path: Packages/StagehandKit
-  RemoteDesktopCore:
-    path: Packages/RemoteDesktopCore
-  RemoteDesktopInteraction:
-    path: Packages/RemoteDesktopInteraction
-  RemoteDesktopMedia:
-    path: Packages/RemoteDesktopMedia
+  StagehandLibraries:
+    path: .
 targets:
   Stagehand:
     type: application
@@ -40,11 +33,13 @@ targets:
       - path: NOTICE
         buildPhase: resources
     dependencies:
-      - package: StagehandKit
-      - package: RemoteDesktopCore
+      - package: StagehandLibraries
+        product: StagehandKit
+      - package: StagehandLibraries
         product: RemoteDesktopCore
-      - package: RemoteDesktopInteraction
-      - package: RemoteDesktopMedia
+      - package: StagehandLibraries
+        product: RemoteDesktopInteraction
+      - package: StagehandLibraries
         product: RemoteDesktopRender
     info:
       path: App/Stagehand/Info.plist
@@ -104,8 +99,6 @@ schemes:
         StagehandUITests: [test]
     run:
       config: Debug
-      # The donation, served by Xcode in place of the App Store. The UI tests load the same file.
-      storeKitConfiguration: App/StagehandUITests/Donations.storekit
     test:
       config: Debug
       targets:

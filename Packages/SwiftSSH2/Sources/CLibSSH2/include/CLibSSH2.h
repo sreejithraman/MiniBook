@@ -9,8 +9,8 @@
 #ifndef STAGEHAND_CLIBSSH2_H
 #define STAGEHAND_CLIBSSH2_H
 
-#include "../libssh2/include/libssh2.h"
-#include "../libssh2/include/libssh2_sftp.h"
+#include <libssh2.h>
+#include <libssh2_sftp.h>
 
 LIBSSH2_SESSION *stagehand_ssh2_session_init(void *abstract);
 int stagehand_ssh2_session_disconnect(LIBSSH2_SESSION *session, const char *description);

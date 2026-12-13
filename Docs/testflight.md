@@ -1,8 +1,8 @@
 # Stagehand on TestFlight
 
 On `main`, [Build](../.github/workflows/build.yml) creates one unsigned iOS archive for iPhone and
-iPad, runs every package's tests and checks the laptop controls, Desktop Only, About and the local
-StoreKit fixture in an iPhone simulator. None of these steps uses Apple credentials.
+iPad, runs the package tests and checks the laptop controls, Desktop Only and About in an iPhone
+simulator. These steps run without Apple credentials.
 [Pull request checks](testing.md#continuous-integration-and-releases) depend on the files changed.
 Tags and pull requests cannot start delivery.
 
@@ -69,8 +69,6 @@ and verifies automatic access for Stagehand Internal. Group membership is a sepa
   Review [Apple's export compliance questions](https://developer.apple.com/help/app-store-connect/manage-app-information/overview-of-export-compliance)
   for the actual distribution territories. Complete any required answers in App Store Connect,
   then re-run just the failed notes job to confirm access.
-- **Donation unavailable.** The simulator uses a local StoreKit fixture. It creates no real product.
-  TestFlight requires a matching product in App Store Connect for the donation to be available.
 
 For a development device or an explicitly requested manual upload, see
 [local signing](testing.md#continuous-integration-and-releases).

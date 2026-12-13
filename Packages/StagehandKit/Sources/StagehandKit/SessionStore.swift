@@ -18,11 +18,7 @@ public final class SessionStore {
     /// Called when a session closes, so the library can refresh thumbnails and dates.
     @ObservationIgnored public var onSessionClosed: (() -> Void)?
 
-    /// Told of every session that connects, and of its end.
-    @ObservationIgnored private let support: SupportPrompts?
-
-    public init(support: SupportPrompts? = nil, dependencies: @escaping () -> SessionModel.Dependencies) {
-        self.support = support
+    public init(dependencies: @escaping () -> SessionModel.Dependencies) {
         makeDependencies = dependencies
     }
 
@@ -43,7 +39,6 @@ public final class SessionStore {
             return existing
         }
         let session = SessionModel(computer: computer, dependencies: makeDependencies())
-        session.onFirstConnection = { [weak self] in self?.support?.sessionConnected() }
         session.onClose = { [weak self] closed in self?.didClose(closed) }
         sessions.append(session)
         presented = session
@@ -80,7 +75,6 @@ public final class SessionStore {
         sessions.removeAll { $0.id == session.id }
         if presented?.id == session.id { presented = nil }
         if session.wantsEditor, !session.computer.isDemo { editRequest = session.computer.id }
-        if session.hasConnected { support?.sessionEnded() }
         onSessionClosed?()
     }
 }

@@ -1,0 +1,33 @@
+# Copyright © 2026 Stagehand contributors
+# SPDX-License-Identifier: Apache-2.0
+name: Native libraries
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 60
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      HOMEBREW_NO_INSTALL_CLEANUP: 1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/xcode
+      - name: Build the pinned releases
+        run: Scripts/build-deps.sh
+      - name: Test the wrappers and link the app for device and simulator
+        run: |
+          brew install xcodegen
+          Scripts/test-deps.sh
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: Native
+          path: Artifacts/Native/
+          if-no-files-found: error
+          compression-level: 0
