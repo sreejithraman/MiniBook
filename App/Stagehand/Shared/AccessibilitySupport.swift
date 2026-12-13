@@ -18,9 +18,15 @@ struct ScrollIfNeeded<Content: View>: View {
 }
 
 extension Color {
-    /// The accent colour as a fill under white text: the app icon's crimson, 5.5:1 with white in
-    /// either appearance. The accent colour itself is lighter in dark mode, too light under white.
-    static let prominentFill = Color(.displayP3, red: 0.752, green: 0.178, blue: 0.228)
+    /// Stagehand's indigo stays dark enough for white labels in both appearances.
+    static let prominentFill = Color(red: 0.200, green: 0.271, blue: 0.831)
+
+    /// Secondary labels can fall below 3:1 on a light grouped background. Keep small instructions
+    /// and addresses readable while preserving the hierarchy, including with Increase Contrast.
+    static let supportingText = Color(uiColor: UIColor { traits in
+        UIColor.label.resolvedColor(with: traits)
+            .withAlphaComponent(traits.accessibilityContrast == .high ? 0.88 : 0.68)
+    })
 
     /// Red for text. The system red reaches only about 3.2:1 as small text on a form's background;
     /// this is 4.8:1 or better on every background it is used on.

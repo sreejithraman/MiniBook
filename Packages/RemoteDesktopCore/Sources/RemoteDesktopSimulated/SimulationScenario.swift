@@ -61,6 +61,8 @@ public struct SimulationScenario: Sendable {
     }
 
     public var remoteName = "Demo Mac"
+    /// Draw an interactive practice window instead of the frame counter and input diagnostics.
+    public var showsPracticeDesktop = false
     /// Modes the simulated server offers. `automatic` picks the first that the path allows.
     public var offeredModes: [SessionMode] = [.highPerformance, .standard]
     public var displays: [Display] = [Display(name: String(localized: "Built-in Display", bundle: #bundle), pixelSize: PixelSize(width: 2560, height: 1600))]

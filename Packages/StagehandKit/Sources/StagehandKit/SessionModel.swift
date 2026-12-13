@@ -75,6 +75,8 @@ public final class SessionModel: Identifiable {
     public private(set) var layout: DesktopLayout = .empty
     public private(set) var features = SessionFeatures()
     public private(set) var banner: SessionBanner?
+    /// The spoken equivalent of the local practice desktop's checklist.
+    public private(set) var demoProgress: String?
     public private(set) var isRemoteScreenLocked = false
     public private(set) var isAudioMuted: Bool
     /// High Dynamic Range: High Performance displays are HDR where the screen showing them can
@@ -211,9 +213,7 @@ public final class SessionModel: Identifiable {
     /// in this session, or the one chosen in Settings.
     @ObservationIgnored private var lastShownPanel: InputPanel
 
-    /// The panel on screen, or with nothing showing, the one the keyboard control would bring up:
-    /// what that control shows as its glyph. (It only changes together with ``SessionUIState/inputPanel``,
-    /// which is observed.)
+    /// The visible panel, or the one the hardware keyboard shortcut would restore.
     public var panelForKeyboardControl: InputPanel {
         uiState.inputPanel == .hidden ? lastShownPanel : uiState.inputPanel
     }
@@ -236,7 +236,7 @@ public final class SessionModel: Identifiable {
 
     private var chosenDisplayKey: String { "session.display.\(computer.id.uuidString)" }
     @ObservationIgnored private var keyboardOverlap = 0.0
-    @ObservationIgnored private var deckOverlap = 0.0
+    @ObservationIgnored private var deckOverlap = ViewInsets.zero
     /// Plays haptics for gesture milestones; set by the platform layer.
     @ObservationIgnored public var onFeedback: ((InteractionEffect.Feedback) -> Void)?
     /// Called once when the session reaches ``SessionPhase/closed``.
@@ -324,6 +324,7 @@ public final class SessionModel: Identifiable {
         case .failed: return String(localized: "Not Connected", bundle: #bundle)
         case .ended, .closed: return String(localized: "Disconnected", bundle: #bundle)
         case .connected:
+            if computer.isDemo { return String(localized: "On this device", bundle: #bundle) }
             guard let info else { return String(localized: "Connected", bundle: #bundle) }
             var parts = [info.mode.title]
             // Apple's Standard mode and plain VNC look alike; say which one this is.
@@ -623,7 +624,11 @@ public final class SessionModel: Identifiable {
         case .notice(.remoteScreenLocked(let locked)):
             isRemoteScreenLocked = locked
         case .notice(.message(let text)):
-            show(SessionBanner(kind: .information, title: text, message: ""))
+            if computer.isDemo {
+                demoProgress = text
+            } else {
+                show(SessionBanner(kind: .information, title: text, message: ""))
+            }
         case .notice:
             break
         }
@@ -721,7 +726,9 @@ public final class SessionModel: Identifiable {
         externalRenderer.stop()
         externalShownDisplay = nil
         session = nil
+        demoProgress = nil
         uiState.isPasswordEntryPresented = false
+        uiState.presentedTool = nil
     }
 
     /// Hands back the tunnel's SSH connection, if any, so it can be closed after the session.
@@ -1024,6 +1031,27 @@ public final class SessionModel: Identifiable {
         setZoomMode(isOn ? .fit : .actualSize)
     }
 
+    /// The zoom strip beside the trackpad runs from the fitted desktop to the pinch limit.
+    /// Keep the pixel under the pointer still as the picture grows. On a second display the
+    /// pointer's coordinates belong to that display, so zoom around the middle here.
+    public func zoomFromTrackpad(to scale: Double) {
+        guard scale.isFinite, externalDisplayMode != .externalOnly else { return }
+        var viewport = uiState.viewport
+        if scale <= viewport.fitScale {
+            viewport.setMode(.fit)
+        } else if monitorPointerDisplay == nil {
+            viewport.reveal(uiState.pointer)
+            viewport.setScale(scale, around: viewport.viewPoint(for: uiState.pointer))
+            viewport.reveal(uiState.pointer)
+        } else {
+            viewport.setScale(scale, around: viewport.availableRect.center)
+        }
+        guard viewport != uiState.viewport else { return }
+        uiState.viewport = viewport
+        pushGeometry()
+        if viewport.mode == .fit { savePreferences() }
+    }
+
     public func setInputMode(_ mode: InputMode) {
         // With the picture on the monitor, a finger on the device cannot point at anything.
         guard mode != uiState.inputMode, externalDisplayMode != .externalOnly else { return }
@@ -1133,13 +1161,32 @@ public final class SessionModel: Identifiable {
     }
 
     public func setFilesPresented(_ presented: Bool) {
+        guard !presented || uiState.presentedTool == nil else { return }
         uiState.isFilesPresented = presented
+    }
+
+    /// Let go of any remote modifiers and gestures before the sheet gets keyboard focus.
+    public func setPresentedTool(_ tool: SessionTool?) {
+        guard tool != uiState.presentedTool else { return }
+        if let tool {
+            guard phase == .connected, tool != .composeText || acceptsInput, uiState.presentedTool == nil,
+                  !uiState.isFilesPresented, !uiState.isPasswordEntryPresented, prompts.pending == nil else { return }
+            releaseAllInput()
+        }
+        uiState.presentedTool = tool
+    }
+
+    /// Send only on explicit confirmation and never after this connection has ended.
+    public func submitComposedText(_ text: String) {
+        guard uiState.isComposingText, acceptsInput, !text.isEmpty else { return }
+        uiState.presentedTool = nil
+        insertText(text)
     }
 
     /// Shows or hides the field for a password to type at the remote machine. The field takes the
     /// keyboard from the remote display, so whatever is held there is let go of first.
     public func setPasswordEntryPresented(_ presented: Bool) {
-        guard presented != uiState.isPasswordEntryPresented, acceptsInput || !presented else { return }
+        guard presented != uiState.isPasswordEntryPresented, (acceptsInput && uiState.presentedTool == nil) || !presented else { return }
         if presented { releaseAllInput() }
         uiState.isPasswordEntryPresented = presented
         if uiState.deckSurface == nil { setDeckOverlap(0) }
@@ -1176,18 +1223,23 @@ public final class SessionModel: Identifiable {
         updateObstruction()
     }
 
-    /// How far the opened input deck reaches up into the stage view (zero when docked beside it).
+    /// The bottom panel, or zero to take the deck out of the way entirely.
     public func setDeckOverlap(_ height: Double) {
-        deckOverlap = max(0, height)
+        setDeckOverlap(ViewInsets(bottom: max(0, height)))
+    }
+
+    /// Overlay only. A change of orientation swaps the bottom and side insets together.
+    public func setDeckOverlap(_ insets: ViewInsets) {
+        deckOverlap = insets
         updateObstruction()
     }
 
     private func updateObstruction() {
-        let insets = ViewInsets(bottom: max(keyboardOverlap, deckOverlap))
-        if insets.bottom != uiState.bottomObstruction { uiState.bottomObstruction = insets.bottom }
+        let insets = deckOverlap.union(ViewInsets(bottom: keyboardOverlap))
+        if insets != uiState.inputInsets { uiState.inputInsets = insets }
         guard insets != uiState.viewport.obstructionInsets else { return }
         uiState.viewport.obstructionInsets = insets
-        if acceptsInput, uiState.inputMode == .trackpad || insets.bottom > 0 {
+        if acceptsInput, uiState.inputMode == .trackpad || insets != .zero {
             uiState.viewport.reveal(uiState.pointer)
         }
         pushGeometry()

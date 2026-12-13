@@ -182,6 +182,9 @@ public struct ComputerConfiguration: Sendable, Hashable, Codable, Identifiable {
         host: "demo.local",
         backendID: BackendID.simulated,
         username: "demo",
+        display: .remoteDisplays,
+        audioEnabled: false,
+        clipboardEnabled: false,
         isDemo: true
     )
 }

@@ -23,6 +23,12 @@ struct HelpSheet: View {
                     .accessibilityElement(children: .combine)
                     .accessibilityLabel("Step \(index + 1): \(step)")
                 }
+                if topic == .enableScreenSharing {
+                    Section("Away from Home") {
+                        Label("Connect both devices to the same private network with Tailscale or your VPN.", systemImage: "network")
+                        Label("Tap + in Computers and enter the Mac’s VPN address or Tailscale name. Nearby discovery only looks on the local network.", systemImage: "plus.circle")
+                    }
+                }
             }
             .navigationTitle(topic.title)
             .navigationBarTitleDisplayMode(.inline)
@@ -32,6 +38,6 @@ struct HelpSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents(topic == .enableScreenSharing ? [.large] : [.medium, .large])
     }
 }

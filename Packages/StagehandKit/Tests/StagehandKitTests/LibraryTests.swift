@@ -190,6 +190,28 @@ import Testing
         try await waitUntil { library.discoveryState == .denied }
         #expect(library.discovered.isEmpty)
     }
+
+    @Test func discoveryMatchesTheServicePortAndFullyQualifiedHost() async throws {
+        let first = DiscoveredComputer(name: "Studio", host: "studio.local", port: 5900, backendID: BackendID.appleScreenSharing)
+        var second = first
+        second.name = "Studio VM"
+        second.port = 5901
+        let (library, _) = try makeLibrary(discovery: SimulatedDiscoveryProvider(computers: [first, second], delay: .milliseconds(5)))
+        library.startDiscovery()
+        defer { library.stopDiscovery() }
+        try await waitUntil { library.discovered.count == 2 }
+        let editor = library.editorForNewComputer()
+        editor.address = "STUDIO.local."
+        _ = await editor.save()
+        #expect(library.items.first?.isOnline == true)
+        #expect(library.discovered == [second])
+
+        let other = library.editorForNewComputer()
+        other.address = "studio.local:5999"
+        let saved = try #require(await other.save())
+        #expect(library.items.first { $0.id == saved.id }?.isOnline == false)
+        #expect(library.discovered == [second])
+    }
 }
 
 @MainActor
@@ -379,6 +401,30 @@ import Testing
         let environment = await AppEnvironment.make(arguments: ["Stagehand", "-StagehandScenario", "empty"], pasteboard: InMemoryPasteboard())
         #expect(environment.library.isEmpty)
         #expect(environment.autoConnectComputer == .demo)
+    }
+
+    @Test func theDemoNeedsNoCredentialsAndLeavesTheLibraryAlone() async throws {
+        let pasteboard = InMemoryPasteboard()
+        let environment = await AppEnvironment.make(
+            arguments: ["Stagehand", "-StagehandScenario", "empty"], pasteboard: pasteboard
+        )
+        let demo = environment.sessions.open(.demo)
+        defer { demo.disconnect() }
+        try await waitUntil { demo.phase == .connected || demo.prompts.pending != nil }
+        try #require(demo.phase == .connected && demo.prompts.pending == nil)
+        #expect(environment.sessions.open(ComputerConfiguration(host: "demo")) === demo)
+        #expect(!demo.clipboard.isAvailable)
+        #expect(!demo.offersDevicePaste)
+        #expect(demo.uiState.inputPanel == .trackpad)
+        #expect(!demo.hasLoginPassword)
+        demo.insertText("Try the keyboard")
+        #expect(demo.inputTally.typed == "Try the keyboard")
+        try await waitUntil { demo.demoProgress != nil }
+        #expect(demo.demoProgress?.contains("Try the keyboard") == false)
+        #expect(demo.banner == nil)
+        #expect(await pasteboard.changeCount == 0)
+        #expect(await pasteboard.readCount == 0)
+        #expect(environment.repository.records().isEmpty)
     }
 
     @Test func aFailedSessionCanAskForTheEditor() async throws {

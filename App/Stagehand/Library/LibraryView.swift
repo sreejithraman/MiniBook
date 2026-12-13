@@ -20,15 +20,11 @@ struct LibraryView: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var library: LibraryModel { environment.library }
     private var sessions: SessionStore { environment.sessions }
-
-    /// The library itself is what the person sees: no session and no sheet is over it.
-    private var isInFront: Bool {
-        sessions.presented == nil && editor == nil && helpTopic == nil && !showsSettings && !showsSSHKeys
-    }
 
     var body: some View {
         @Bindable var sessions = sessions
@@ -36,22 +32,6 @@ struct LibraryView: View {
             content
                 .navigationTitle("Computers")
                 .toolbar { toolbar }
-                // SwiftUI's popover tips do not show on bar buttons (iOS 26 and 27); UIKit's do.
-                .background {
-                    VerticalBarEdgeReader { edge in
-                        GeometryReader { proxy in
-                            BarButtonTip(
-                                tip: addComputerTip,
-                                itemTitle: String(localized: "Add Computer"),
-                                verticalEdge: edge,
-                                isActive: isInFront
-                            )
-                            // On rotation the button moves along the vertical bar.
-                            .id(edge == nil ? nil : proxy.size)
-                        }
-                        .id(edge)
-                    }
-                }
         }
         .sheet(item: $editor) { model in
             ComputerEditorView(model: model, sshKeys: environment.sshKeys, hostKeys: environment.hostKeys) { _ in
@@ -82,11 +62,10 @@ struct LibraryView: View {
                 editor = library.editor(for: id)
             }
         }
-        // After the first computer the tip on + has done its job, even if all are deleted later.
+        // After the first computer the tip has done its job, even if all are deleted later.
         .onChange(of: library.isEmpty, initial: true) { _, isEmpty in
             if !isEmpty { AddComputerTip.hasHadComputer = true }
         }
-        .task { library.startDiscovery() }
         // Restarts a search the system stopped while in the background or behind a session.
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { library.resumeDiscovery() }
@@ -94,14 +73,12 @@ struct LibraryView: View {
         .onChange(of: sessions.presented == nil, initial: true) { _, showsLibrary in
             if showsLibrary { library.resumeDiscovery() }
             CommandTargets.shared.library = showsLibrary ? LibraryActions(
-                newComputer: {
-                    addComputerTip.invalidate(reason: .actionPerformed)
-                    BarButtonTipPresenter.dismissShown { editor = library.editorForNewComputer() }
-                },
+                newComputer: addComputer,
+                tryDemo: { connect(.demo) },
                 lookAgain: { Task { await library.refreshDiscovery() } },
-                showSettings: { BarButtonTipPresenter.dismissShown { showsSettings = true } },
-                showSSHKeys: { BarButtonTipPresenter.dismissShown { showsSSHKeys = true } },
-                showHelp: { BarButtonTipPresenter.dismissShown { helpTopic = .enableScreenSharing } }
+                showSettings: { showsSettings = true },
+                showSSHKeys: { showsSSHKeys = true },
+                showHelp: { helpTopic = .enableScreenSharing }
             ) : nil
         }
     }
@@ -109,7 +86,8 @@ struct LibraryView: View {
     // MARK: Pieces
 
     private var content: some View {
-        ScrollView {
+        let nearby = library.discovered
+        return ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 if !library.isEmpty {
                     cardGrid {
@@ -134,34 +112,48 @@ struct LibraryView: View {
                             .accessibilityIdentifier("computer-\(item.configuration.displayName)")
                         }
                     }
+                } else if library.discoveryState == .denied {
+                    localNetworkDenied
+                    addByAddress
+                    gettingStarted
+                } else if nearby.isEmpty {
+                    welcome
+                } else {
+                    // An inline tip leaves the title, nearby computers and their hit targets clear.
+                    TipView(addComputerTip)
                 }
                 switch library.discoveryState {
-                case .denied:
-                    if library.isEmpty { emptyState }
+                case .denied where !library.isEmpty:
                     localNetworkDenied
-                case .searching where !library.discovered.isEmpty:
-                    discoveryHeader
-                    cardGrid {
-                        ForEach(library.discovered) { computer in
+                case .searching where !nearby.isEmpty:
+                    VStack(alignment: .leading, spacing: 0) {
+                        discoveryHeader.padding(.bottom, 6)
+                        ForEach(nearby) { computer in
+                            if computer.id != nearby.first?.id {
+                                Divider().padding(.leading, dynamicTypeSize.isAccessibilitySize ? 0 : 60)
+                            }
                             Button { connect(library.unsavedConfiguration(for: computer)) } label: {
-                                DiscoveredCard(computer: computer)
+                                DiscoveredRow(computer: computer)
                             }
                             .buttonStyle(.plain)
                             .contextMenu {
                                 Button("Connect", systemImage: "play") { connect(library.unsavedConfiguration(for: computer)) }
-                                Button("Add…", systemImage: "plus") { BarButtonTipPresenter.dismissShown { editor = library.editor(for: computer) } }
+                                Button("Add…", systemImage: "plus") { editor = library.editor(for: computer) }
                             }
                             .accessibilityHint("Connects to this computer")
                             .accessibilityIdentifier("discovered-\(computer.name)")
                         }
                     }
+                    if library.isEmpty { gettingStarted }
                 default:
-                    if library.isEmpty { emptyState }
+                    EmptyView()
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal)
             .padding(.vertical, 8)
         }
+        .defaultScrollAnchor(library.isEmpty && nearby.isEmpty ? .center : .top, for: .alignment)
         .refreshable { await library.refreshDiscovery() }
     }
 
@@ -178,16 +170,75 @@ struct LibraryView: View {
         }
     }
 
-    private var emptyState: some View {
-        ContentUnavailableView {
-            Label("No Computers", systemImage: "desktopcomputer")
-        } description: {
-            Text("No Macs discovered on the network. To add one manually, tap +.")
-        } actions: {
-            Button("How to Turn On Screen Sharing") { BarButtonTipPresenter.dismissShown { helpTopic = .enableScreenSharing } }
+    private var welcome: some View {
+        let landscape = verticalSizeClass == .compact && !dynamicTypeSize.isAccessibilitySize
+        let layout = landscape ? AnyLayout(HStackLayout(spacing: 32)) : AnyLayout(VStackLayout(spacing: 22))
+        return layout {
+            VStack(spacing: landscape ? 12 : 22) {
+                Image(.appIconPicture)
+                    .resizable()
+                    .frame(width: 86, height: 86)
+                    .accessibilityHidden(true)
+                VStack(spacing: 8) {
+                    Text("Connect to a Mac")
+                        .font(.title2.bold())
+                        .accessibilityAddTraits(.isHeader)
+                    Text("Turn on Screen Sharing on a nearby Mac, or add a computer by its name or IP address.")
+                        .foregroundStyle(Color.supportingText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            VStack(spacing: 16) {
+                addByAddress
+                gettingStarted
+            }
+        }
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: landscape ? 680 : 360)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 16)
+        .padding(.horizontal)
+    }
+
+    private var addByAddress: some View {
+        Button(action: addComputer) {
+            Label("Add a Computer", systemImage: "plus")
+                .font(.headline)
+                .frame(maxWidth: .infinity, minHeight: 28)
+        }
+        .buttonStyle(.borderedProminent)
+        .controlSize(.large)
+        .tint(.prominentFill)
+        .accessibilityIdentifier("add-by-address")
+        .frame(maxWidth: 360)
+        .frame(maxWidth: .infinity)
+    }
+
+    private var gettingStarted: some View {
+        VStack(spacing: 8) {
+            Button { connect(.demo) } label: {
+                Label("Try Demo", systemImage: "play.circle.fill")
+                    .font(.headline)
+                    .frame(minHeight: 44)
+                    .contentShape(.rect)
+            }
+            .accessibilityHint("Opens a simulated Mac on this device.")
+            .accessibilityIdentifier("try-demo")
+            Button { helpTopic = .enableScreenSharing } label: {
+                Text("How to Turn On Screen Sharing")
+                    .font(.subheadline)
+                    .multilineTextAlignment(.center)
+                    .frame(minHeight: 44)
+                    .contentShape(.rect)
+            }
         }
         .frame(maxWidth: .infinity)
-        .padding(.top, 40)
+    }
+
+    private func addComputer() {
+        addComputerTip.invalidate(reason: .actionPerformed)
+        editor = library.editorForNewComputer()
     }
 
     /// Across the whole width, not in a card's cell: it is about the list, not one computer.
@@ -198,11 +249,12 @@ struct LibraryView: View {
                 .accessibilityAddTraits(.isHeader)
             Text("Stagehand needs it to find computers near you.")
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.supportingText)
             Button("Open Settings") {
                 if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
             }
             .buttonStyle(.bordered)
+            .controlSize(.large)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding()
@@ -221,38 +273,38 @@ struct LibraryView: View {
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
         ToolbarItem(placement: .topBarTrailing) {
-            Button("Add Computer", systemImage: "plus") {
-                addComputerTip.invalidate(reason: .actionPerformed)
-                // On horizontal bars the popover must be gone before the editor can present.
-                BarButtonTipPresenter.dismissShown { editor = library.editorForNewComputer() }
+            Button("Add Computer", systemImage: "plus", action: addComputer)
+                .accessibilityIdentifier("add-computer")
+        }
+        if !library.isEmpty {
+            ToolbarItem(placement: .secondaryAction) {
+                Button("Try Demo", systemImage: "play.circle.fill") { connect(.demo) }
+                    .accessibilityIdentifier("try-demo")
             }
-            .accessibilityIdentifier("add-computer")
         }
         ToolbarItem(placement: .secondaryAction) {
-            Button("How to Turn On Screen Sharing", systemImage: "questionmark.circle") { BarButtonTipPresenter.dismissShown { helpTopic = .enableScreenSharing } }
+            Button("How to Turn On Screen Sharing", systemImage: "questionmark.circle") { helpTopic = .enableScreenSharing }
         }
         ToolbarItem(placement: .secondaryAction) {
-            Button("Settings", systemImage: "gear") { BarButtonTipPresenter.dismissShown { showsSettings = true } }
+            Button("Settings", systemImage: "gear") { showsSettings = true }
         }
         ToolbarItem(placement: .secondaryAction) {
-            Button("SSH Keys", systemImage: "key") { BarButtonTipPresenter.dismissShown { showsSSHKeys = true } }
+            Button("SSH Keys", systemImage: "key") { showsSSHKeys = true }
         }
     }
 
     @ViewBuilder
     private func contextMenu(for item: LibraryModel.Item) -> some View {
         Button("Connect", systemImage: "play") { connect(item.configuration) }
-        Button("Edit", systemImage: "pencil") { BarButtonTipPresenter.dismissShown { editor = library.editor(for: item.id) } }
+        Button("Edit", systemImage: "pencil") { editor = library.editor(for: item.id) }
         Button("Duplicate", systemImage: "plus.square.on.square") { library.duplicate(item.id) }
         Divider()
-        Button("Delete", systemImage: "trash", role: .destructive) { BarButtonTipPresenter.dismissShown { pendingDeletion = item } }
+        Button("Delete", systemImage: "trash", role: .destructive) { pendingDeletion = item }
     }
 
     private func connect(_ configuration: ComputerConfiguration) {
-        BarButtonTipPresenter.dismissShown {
-            sessions.open(configuration)
-            library.activeComputerIDs = sessions.activeComputerIDs
-        }
+        sessions.open(configuration)
+        library.activeComputerIDs = sessions.activeComputerIDs
     }
 }
 
@@ -260,263 +312,16 @@ extension HelpTopic: @retroactive Identifiable {
     public var id: String { rawValue }
 }
 
-/// Points at + while there has never been a computer: the Macs nearby show up by themselves, but one
-/// elsewhere has to be added by its address.
+/// Nearby computers are already actionable, including while this tip is on screen.
 struct AddComputerTip: Tip {
     /// Set once any computer has been saved; the tip never comes back after that.
     @Parameter static var hasHadComputer: Bool = false
 
     var title: Text { Text("Add a Computer") }
-    var message: Text? { Text("Tap + to add a new remote connection.") }
+    var message: Text? { Text("Choose a computer below, or tap + to enter an address.") }
     var image: Image? { Image(systemName: "plus.circle") }
 
     var rules: [Rule] {
         #Rule(Self.$hasHadComputer) { $0 == false }
-    }
-}
-
-/// Shows a tip pointing at the bar button with the given title, in the navigation bar of the
-/// view this sits behind.
-private struct BarButtonTip<T: Tip>: UIViewControllerRepresentable {
-    let tip: T
-    let itemTitle: String
-    let verticalEdge: HorizontalEdge?
-    /// Whether the screen the bar belongs to is the one in front.
-    var isActive = true
-
-    func makeUIViewController(context: Context) -> BarButtonTipPresenter {
-        BarButtonTipPresenter(tip: tip, itemTitle: itemTitle, verticalEdge: verticalEdge)
-    }
-
-    func updateUIViewController(_ controller: BarButtonTipPresenter, context: Context) {
-        controller.isActive = isActive
-    }
-}
-
-/// Presents a tip from a bar button; see ``BarButtonTip``.
-///
-/// UIKit ignores a present or dismiss requested mid-transition (a dismissal while the popover is
-/// still arriving leaves it on screen for good). So nothing presents or dismisses directly: the
-/// presenter tracks what is wanted (`wantsShown`, and what others are waiting to present) and moves
-/// one step towards it whenever a transition ends.
-final class BarButtonTipPresenter: UIViewController {
-    private enum Stage {
-        case hidden
-        case presenting
-        case shown
-        case dismissing
-    }
-
-    /// The presenter on screen. One at a time.
-    private static weak var current: BarButtonTipPresenter?
-    /// What is waiting for the tip to be out of the way before it presents something itself.
-    private static var waiting: [() -> Void] = []
-
-    /// Runs `action` once no tip is on screen: at once when there is none, after its dismissal
-    /// otherwise. Presenting anything while a popover is on screen, or still going away, fails
-    /// silently, so everything that presents goes through here.
-    static func dismissShown(then action: @escaping () -> Void) {
-        guard let presenter = current, presenter.stage != .hidden else {
-            action()
-            return
-        }
-        waiting.append(action)
-        presenter.reconcile()
-    }
-
-    private let tip: any Tip
-    private let shouldDisplayUpdates: AsyncStream<Bool>
-    private let itemTitle: String
-    private var watcher: Task<Void, Never>?
-    private var stage = Stage.hidden
-    /// The tip's own rules say it should show.
-    private var isEligible = false
-    /// The screen the bar belongs to is in front. Otherwise the tip, still eligible while a session
-    /// covers the library, would present from behind it and swallow every touch.
-    var isActive = true {
-        didSet { if isActive != oldValue { reconcile() } }
-    }
-    private var wantsShown: Bool { isEligible && isActive }
-    private var popover: UIViewController?
-    private let verticalEdge: HorizontalEdge?
-    private var sideTip: UIViewController?
-
-    init(tip: some Tip, itemTitle: String, verticalEdge: HorizontalEdge?) {
-        self.verticalEdge = verticalEdge
-        self.tip = tip
-        self.itemTitle = itemTitle
-        shouldDisplayUpdates = AsyncStream { continuation in
-            let task = Task {
-                for await value in tip.shouldDisplayUpdates { continuation.yield(value) }
-                continuation.finish()
-            }
-            continuation.onTermination = { _ in task.cancel() }
-        }
-        super.init(nibName: nil, bundle: nil)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
-
-    override func viewDidAppear(_ animated: Bool) {
-        super.viewDidAppear(animated)
-        Self.current = self
-        watcher?.cancel()
-        let updates = shouldDisplayUpdates
-        watcher = Task { [weak self] in
-            for await shouldDisplay in updates {
-                // What the tip depends on is often still settling when the screen appears (a
-                // computer just saved, say); show it only if it is still wanted a moment later.
-                if shouldDisplay { try? await Task.sleep(for: .milliseconds(400)) }
-                guard let self, !Task.isCancelled else { return }
-                self.isEligible = shouldDisplay && self.tip.shouldDisplay
-                self.reconcile()
-            }
-        }
-        reconcile()
-    }
-
-    override func viewWillDisappear(_ animated: Bool) {
-        super.viewWillDisappear(animated)
-        watcher?.cancel()
-        watcher = nil
-        isEligible = false
-        reconcile()
-    }
-
-    /// One step towards what is wanted. Called whenever that changes and whenever a transition ends.
-    private func reconcile() {
-        switch stage {
-        case .hidden:
-            if !Self.waiting.isEmpty {
-                let actions = Self.waiting
-                Self.waiting = []
-                for action in actions { action() }
-            } else if wantsShown {
-                present()
-            }
-        case .shown:
-            if !wantsShown || !Self.waiting.isEmpty { dismissTip() }
-        case .presenting, .dismissing:
-            break
-        }
-    }
-
-    private func present() {
-        guard let window = view.window, let host = hostController, host.presentedViewController == nil,
-              window.rootViewController?.presentedViewController == nil,
-              let item = barItem(in: host) else { return }
-        if let verticalEdge, let frame = item.frame(in: host.view) {
-            showSideTip(in: host, edge: verticalEdge, button: frame)
-            stage = .shown
-            return
-        }
-        let popover = TipUIPopoverViewController(tip, sourceItem: item) { _ in }
-        // Everything behind the tip stays usable. Whatever is tapped closes the tip before presenting.
-        if let behind = host.navigationController?.view ?? host.view {
-            popover.popoverPresentationController?.passthroughViews = [behind]
-        }
-        self.popover = popover
-        stage = .presenting
-        host.present(popover, animated: true) { [weak self] in
-            self?.stage = .shown
-            self?.reconcile()
-        }
-    }
-
-    /// A popover aligns its top with the vertical bar, squeezing the arrow into the corner.
-    /// Centre the tip on the button, letting it move down if it would run off the top.
-    private func showSideTip(in host: UIViewController, edge: HorizontalEdge, button: CGRect) {
-        let container = host.view!
-        let leading = edge == .leading
-        let topInset: CGFloat = 8
-        let shape = SideTipShape(
-            pointsLeft: button.midX < container.bounds.midX,
-            maximumArrowY: button.midY - topInset
-        )
-        let area = container.safeAreaLayoutGuide
-        let width = min(420, area.layoutFrame.width - 20)
-        let content = TipView(tip)
-            .tipBackground(.clear)
-            .foregroundStyle(.primary, Color.primary.opacity(0.75))
-            .glassEffect(.regular, in: shape)
-            .padding(leading ? .leading : .trailing, 12)
-            .frame(width: width)
-            .fixedSize()
-        let controller = UIHostingController(rootView: content)
-        // The button can be above the safe area in landscape. Its frame already accounts for the bar.
-        controller.safeAreaRegions = []
-        controller.sizingOptions = .intrinsicContentSize
-        // The navigation title can otherwise draw over the tip in landscape.
-        let overlayHost = host.navigationController?.parent ?? host
-        overlayHost.addChild(controller)
-        let tipView = controller.view!
-        tipView.backgroundColor = .clear
-        tipView.translatesAutoresizingMaskIntoConstraints = false
-        overlayHost.view.addSubview(tipView)
-        let center = tipView.centerYAnchor.constraint(equalTo: container.topAnchor, constant: button.midY)
-        center.priority = .defaultLow
-        NSLayoutConstraint.activate([
-            center,
-            tipView.topAnchor.constraint(greaterThanOrEqualTo: container.topAnchor, constant: topInset),
-            leading ? tipView.leadingAnchor.constraint(equalTo: area.leadingAnchor)
-                    : tipView.trailingAnchor.constraint(equalTo: area.trailingAnchor)
-        ])
-        controller.didMove(toParent: overlayHost)
-        sideTip = controller
-    }
-
-    private func dismissTip() {
-        guard let popover, popover.presentingViewController != nil else {
-            sideTip?.willMove(toParent: nil)
-            sideTip?.view.removeFromSuperview()
-            sideTip?.removeFromParent()
-            sideTip = nil
-            self.popover = nil
-            stage = .hidden
-            reconcile()
-            return
-        }
-        stage = .dismissing
-        popover.dismiss(animated: true) { [weak self] in
-            self?.popover = nil
-            self?.stage = .hidden
-            self?.reconcile()
-        }
-    }
-
-    /// The controller whose navigation item SwiftUI filled from the toolbar.
-    private var hostController: UIViewController? {
-        var candidate: UIViewController? = parent
-        while let controller = candidate {
-            if controller.navigationController != nil { return controller.navigationController?.topViewController }
-            candidate = controller.parent
-        }
-        return nil
-    }
-
-    private func barItem(in host: UIViewController) -> UIBarButtonItem? {
-        let navigationItem = host.navigationItem
-        let items = (navigationItem.rightBarButtonItems ?? [])
-            + navigationItem.trailingItemGroups.flatMap(\.barButtonItems)
-        return items.first { $0.title == itemTitle || $0.accessibilityLabel == itemTitle }
-    }
-}
-
-/// A single glass surface so the arrow and the body share an uninterrupted rim.
-private struct SideTipShape: Shape {
-    let pointsLeft: Bool
-    let maximumArrowY: CGFloat
-    var layoutDirectionBehavior: LayoutDirectionBehavior { .fixed }
-
-    func path(in rect: CGRect) -> Path {
-        let body = RoundedRectangle(cornerRadius: 26).path(in: rect)
-        let x = pointsLeft ? rect.minX : rect.maxX
-        // When the top edge stops the tip moving up, only the arrow moves up.
-        let y = min(rect.midY, rect.minY + maximumArrowY)
-        let pointer = RoundedRectangle(cornerRadius: 3)
-            .rotation(.degrees(45))
-            .path(in: CGRect(x: x - 9, y: y - 9, width: 18, height: 18))
-        return body.union(pointer)
     }
 }

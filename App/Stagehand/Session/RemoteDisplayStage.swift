@@ -18,6 +18,7 @@ struct RemoteDisplayStage: View {
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.launchOptions) private var launchOptions
     @Environment(\.foldContext) private var fold
+    @State private var hasPlacedControls = false
 
     private struct Metrics: Equatable {
         var size: CGSize
@@ -39,6 +40,14 @@ struct RemoteDisplayStage: View {
         return insets
     }
 
+    /// With a hardware keyboard iOS can report a zero-height keyboard while the row of Mac keys
+    /// still covers the bottom of the screen. Leave room for it even before the first frame report.
+    private func bottomObstruction(safe: ViewInsets) -> Double {
+        let ui = session.uiState
+        guard ui.isKeyboardRequested else { return ui.bottomObstruction }
+        return max(ui.bottomObstruction, safe.bottom + KeyboardAccessoryView.height)
+    }
+
     private func controlStrip(in size: CGSize, safe: ViewInsets, side: DisplayEdge?, proxy: GeometryProxy) -> ControlStripLayout {
         let ui = session.uiState
         let left = safe.left + 8
@@ -47,21 +56,26 @@ struct RemoteDisplayStage: View {
         let bounds = CGRect(
             x: left, y: top,
             width: max(44, size.width - left - safe.right - 8),
-            height: max(44, size.height - top - max(safe.bottom, ui.bottomObstruction) - 8)
+            height: max(44, size.height - top - max(safe.bottom, bottomObstruction(safe: safe)) - 8)
         )
         let position = ui.controlStripPosition ?? ControlStripPosition(edge: side ?? .bottom)
+        // When the pad occupies one pane, the bounds already keep the strip on the other.
+        let spansBook = fold.pose == .book && ui.inputInsets.left == 0 && ui.inputInsets.right == 0
         func layout(column: CGRect? = nil) -> ControlStripLayout {
             ControlStripLayout(
                 bounds: bounds, position: position, collapsed: ui.areControlsCollapsed,
                 acceptsInput: session.acceptsInput, windowed: ui.isWindowed, transferring: session.transfers.hasActivity,
                 availableActions: session.controlStripActions,
-                rowStart: fold.pose == .book ? fold.division.map { $0.maxX + 8 } : nil,
-                systemColumn: column
+                rowStart: spansBook ? fold.division.map { $0.maxX + 8 } : nil,
+                systemColumn: column,
+                aboveKeyboard: ui.isKeyboardRequested && ui.bottomObstruction > 0 && ui.controlStripPosition == nil,
+                allowsPaste: session.offersDevicePaste
             )
         }
 
         let standard = layout()
         guard let side, side == position.edge, standard.vertical, fold.pose == .flat else { return standard }
+        guard side == .left ? ui.inputInsets.left == 0 : ui.inputInsets.right == 0 else { return standard }
         // Centre the strip in the system column if it can hold the same buttons. The camera
         // can be at either end, and a Live Activity can change the space below the clock.
         let inset = side == .left ? safe.left : safe.right
@@ -96,11 +110,12 @@ struct RemoteDisplayStage: View {
             return fit
         }
         guard !isDocked else { return fit }
-        fit.bottom = max(fit.bottom, ui.bottomObstruction)
+        fit.bottom = max(fit.bottom, bottomObstruction(safe: safe))
         switch strip.edge {
         case .left: fit.left = max(fit.left, strip.frame.maxX + 6)
         case .right: fit.right = max(fit.right, size.width - strip.frame.minX + 6)
         case .top: fit.top = strip.frame.maxY + 6
+        case .bottom where strip.besidePicture: fit.right = size.width - strip.frame.minX + 6
         case .bottom: fit.bottom = size.height - strip.frame.minY + 6
         }
         return fit
@@ -119,7 +134,9 @@ struct RemoteDisplayStage: View {
                 width: proxy.size.width + insets.leading + insets.trailing,
                 height: proxy.size.height + insets.top + insets.bottom
             )
+            let input = session.uiState.inputInsets
             let safe = ViewInsets(insets, layoutDirection: layoutDirection)
+                .union(ViewInsets(left: input.left, right: input.right))
             let side: DisplayEdge? = barEdge.map { ($0 == .leading) == (layoutDirection == .leftToRight) ? .left : .right }
             let strip = controlStrip(in: size, safe: safe, side: side, proxy: proxy)
             let metrics = Metrics(
@@ -135,9 +152,13 @@ struct RemoteDisplayStage: View {
                 InputCapture(
                     session: session,
                     surface: .stage,
-                    takesKeyboard: session.phase == .connected && session.prompts.pending == nil && !session.uiState.isPasswordEntryPresented,
+                    takesKeyboard: session.phase == .connected && session.prompts.pending == nil
+                        && !session.uiState.isPasswordEntryPresented && session.uiState.presentedTool == nil,
                     showsKeyboard: session.uiState.isKeyboardRequested,
                     accessibilityLabel: String(localized: "Remote Display, \(session.selectedDisplay?.name ?? session.title)"),
+                    accessibilityHint: session.computer.isDemo
+                        ? String(localized: "Try clicking, scrolling with two fingers, pressing Command-C and typing a few words. Choose Done to leave the demo.")
+                        : "",
                     reportsDiagnostics: launchOptions.reportsDiagnostics
                 )
                 if launchOptions.reportsDiagnostics {
@@ -177,8 +198,11 @@ struct RemoteDisplayStage: View {
                             trailingInset: insets.trailing,
                             barEdge: barEdge
                         )
-                    } else if !isDocked {
+                    } else if !isDocked, hasPlacedControls || session.shownDeckSurface == nil || input != .zero {
+                        // When the session opens with a trackpad, wait for its first measurement.
+                        // Otherwise the toolbar starts behind it and slides through its hit area.
                         ControlStrip(session: session, placement: strip)
+                            .onAppear { hasPlacedControls = true }
                     }
                 }
                 // A row with an intrinsic height otherwise stops at the safe-area edge, even
@@ -186,7 +210,10 @@ struct RemoteDisplayStage: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                 .ignoresSafeArea(ignoredRegions, edges: ignoredEdges)
             }
-            .overlay { StageStatus(session: session) }
+            .overlay {
+                StageStatus(session: session)
+                    .padding(.trailing, max(0, max(input.left, input.right) - insets.trailing))
+            }
             .overlay(alignment: .top) {
                 // The drop well has the top of the picture while files are dragged there.
                 if let banner = session.banner, session.fileDrags.remoteDrag == nil {
@@ -195,6 +222,7 @@ struct RemoteDisplayStage: View {
                     let top = edge == .top ? strip.frame.maxY - safe.top + 8 : 8
                     SessionBannerView(banner: banner) { session.dismissBanner() }
                         .padding(.horizontal, edge == .left || edge == .right ? 60 : 16)
+                        .padding(.trailing, max(0, max(input.left, input.right) - insets.trailing))
                         .padding(.top, max(top, ui.isWindowed ? 44 : 8))
                         .environment(\.colorScheme, .dark)
                 }

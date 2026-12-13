@@ -29,19 +29,21 @@ struct ConnectingView: View {
 
     private var steps: some View {
         VStack(spacing: 20) {
-            Image(systemName: "desktopcomputer")
-                .font(.system(size: 56, weight: .light))
-                .foregroundStyle(.secondary)
+            Image(systemName: session.computer.tunnel.isEnabled ? "lock.desktopcomputer" : "desktopcomputer")
+                .font(.system(size: 42, weight: .medium))
+                .foregroundStyle(.tint)
+                .frame(width: 90, height: 90)
+                .background(.tint.opacity(0.10), in: .rect(cornerRadius: 26))
                 .accessibilityHidden(true)
             VStack(spacing: 6) {
-                Text("Connecting to “\(session.title)”")
-                    .font(.title3.weight(.semibold))
+                Text(session.title)
+                    .font(.title2.bold())
                     .multilineTextAlignment(.center)
                     .accessibilityAddTraits(.isHeader)
                 // Spoken as the progress bar's value.
                 Text(step?.title ?? String(localized: "Connecting…"))
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.supportingText)
                     .contentTransition(.opacity)
                     .accessibilityHidden(true)
             }
@@ -52,7 +54,7 @@ struct ConnectingView: View {
             if session.computer.tunnel.isEnabled {
                 Label("SSH Tunnel", systemImage: "lock.fill")
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.supportingText)
             }
         }
         .padding()

@@ -9,6 +9,9 @@ public enum ControlStripAction: Sendable, Hashable, CaseIterable {
 }
 
 extension SessionModel {
+    /// The demo echoes text on screen. Keep the device clipboard and password picker out of it.
+    public var offersDevicePaste: Bool { acceptsInput && !computer.isDemo }
+
     public var controlStripActions: Set<ControlStripAction> {
         var actions: Set<ControlStripAction> = [.zoom, .files]
         if features.audio.isAvailable { actions.insert(.mute) }
@@ -21,19 +24,23 @@ extension SessionModel {
 public struct ControlStripActions: Sendable {
     public let inline: Set<ControlStripAction>
     public let overflow: Set<ControlStripAction>
+    /// A phone can fit one switch between Actual Size and Scale to Fit where two buttons would not fit.
+    public let combinesZoomButtons: Bool
     public let hasViewControls: Bool
     public let groupSpacing: CGFloat
     var totalSpacing: CGFloat { groupSpacing * (hasViewControls ? 2 : 1) }
     let buttonCount: Int
 
-    init(available: Set<ControlStripAction>, space: CGFloat, stride: CGFloat, fullScreenButton: Bool, transferring: Bool) {
+    init(available: Set<ControlStripAction>, space: CGFloat, stride: CGFloat, fullScreenButton: Bool,
+         transferring: Bool, allowsCombinedZoom: Bool = false) {
         var remaining = available
         // The progress indicator opens Files for the duration of a transfer.
         if transferring { remaining.remove(.files) }
         var buttons: Set<ControlStripAction> = []
         var count = 0
+        combinesZoomButtons = allowsCombinedZoom && remaining.contains(.zoom) && space >= stride && space < 2 * stride
         for action in ControlStripAction.allCases where remaining.contains(action) {
-            let cost = action == .zoom ? 2 : 1
+            let cost = action == .zoom && !combinesZoomButtons ? 2 : 1
             guard CGFloat(count + cost) * stride <= space else { break }
             buttons.insert(action)
             remaining.remove(action)
@@ -49,10 +56,10 @@ public struct ControlStripActions: Sendable {
     }
 
     public static func laptop(width: CGFloat, available: Set<ControlStripAction>, acceptsInput: Bool,
-                              transferring: Bool) -> Self {
+                              transferring: Bool, allowsPaste: Bool = true) -> Self {
         // Reserve the connection title, keyboard and trackpad switch, padding and fixed buttons.
         // Each button takes 44 points plus the row's two-point spacing.
-        let fixed = 310 + (acceptsInput ? 3 : 2) * 46 + (transferring ? 90 : 0)
+        let fixed = 310 + (acceptsInput && allowsPaste ? 3 : 2) * 46 + (transferring ? 90 : 0)
         return Self(available: available, space: width - CGFloat(fixed), stride: 46,
                     fullScreenButton: false, transferring: transferring)
     }
@@ -79,20 +86,27 @@ public struct ControlStripLayout: Sendable {
     public let edge: DisplayEdge
     public let vertical: Bool
     public let actions: ControlStripActions
+    /// In the short space above a landscape keyboard, the toolbar and picture share one row.
+    public let besidePicture: Bool
     /// The system column can take the same buttons with narrower gaps.
     public let lengthWithoutSpacing: CGFloat
     public let frame: CGRect
 
     public init(bounds: CGRect, position: ControlStripPosition, collapsed: Bool, acceptsInput: Bool,
                 windowed: Bool, transferring: Bool, availableActions: Set<ControlStripAction>,
-                rowStart: CGFloat? = nil, systemColumn: CGRect? = nil) {
+                rowStart: CGFloat? = nil, systemColumn: CGRect? = nil, aboveKeyboard: Bool = false,
+                allowsPaste: Bool = true) {
         // The hinge and system icons limit where the strip rests, never which edge is nearest.
         self.bounds = bounds
-        let start = min(max(rowStart ?? bounds.minX, bounds.minX), bounds.maxX - 44)
+        besidePicture = aboveKeyboard && position.edge == .bottom && rowStart == nil && !collapsed
+            && bounds.width >= 620 && bounds.height < 240 && bounds.height * 2 < bounds.width
+        let rowOrigin = besidePicture ? bounds.midX : rowStart ?? bounds.minX
+        let start = min(max(rowOrigin, bounds.minX), bounds.maxX - 44)
         row = CGRect(x: start, y: bounds.minY, width: bounds.maxX - start, height: bounds.height)
         column = systemColumn ?? bounds
-        // Input mode, keyboard, More and the handle. Paste and full screen depend on the session.
-        let count = (collapsed ? 1 : 4 + (acceptsInput ? 1 : 0) + (windowed ? 0 : 1)) + (transferring ? 1 : 0)
+        // Input mode, More and the handle, plus the available input buttons and full screen.
+        let inputButtons = acceptsInput ? (allowsPaste ? 3 : 2) : 0
+        let count = (collapsed ? 1 : 3 + inputButtons + (windowed ? 0 : 1)) + (transferring ? 1 : 0)
         let padding = collapsed ? 0 : 8
         let minimum = CGFloat(count * 36 + padding)
         let side = position.edge.isVertical
@@ -107,7 +121,8 @@ public struct ControlStripLayout: Sendable {
         let available = vertical ? column.height : row.width
         let length = CGFloat(count * 44 + padding)
         actions = ControlStripActions(available: availableActions, space: collapsed ? 0 : available - length,
-                                      stride: 44, fullScreenButton: !windowed && !collapsed, transferring: transferring)
+                                      stride: 44, fullScreenButton: !windowed && !collapsed,
+                                      transferring: transferring, allowsCombinedZoom: true)
         lengthWithoutSpacing = min(available, length + CGFloat(actions.buttonCount * 44))
         let extent = lengthWithoutSpacing + actions.totalSpacing
         let offset = (available - extent) * position.fraction

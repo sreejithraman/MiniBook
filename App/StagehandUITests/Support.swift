@@ -86,18 +86,21 @@ extension XCUIApplication {
         buttons["Disconnect"].waitToExist().tap()
     }
 
-    /// Chooses the named state from the keyboard control's menu (press and hold): "Trackpad",
-    /// "System Keyboard" or "Hidden".
+    /// The selected button switches its panel off. Its neighbour switches directly to the other one.
     func showInputPanel(_ title: String, file: StaticString = #filePath, line: UInt = #line) {
         showControls()
-        let control = buttons["input-panel"].waitToExist()
-        if (control.value as? String) != title {
-            control.press(forDuration: 1.0)
-            buttons[title].firstMatch.waitToExist().tap()
-            // The strip moves when a panel comes or goes; let it settle before aiming at it again.
-            Thread.sleep(forTimeInterval: 0.8)
+        let keyboard = buttons["show-system-keyboard"].waitToExist()
+        let trackpad = buttons["show-trackpad"].waitToExist()
+        switch title {
+        case "System Keyboard": if !keyboard.isSelected { keyboard.tap() }
+        case "Trackpad": if !trackpad.isSelected { trackpad.tap() }
+        case "Hidden":
+            if keyboard.isSelected { keyboard.tap() }
+            if trackpad.isSelected { trackpad.tap() }
+        default: XCTFail("Unknown panel \(title)", file: file, line: line)
         }
-        XCTAssertEqual(control.value as? String, title, file: file, line: line)
+        XCTAssertEqual(keyboard.isSelected, title == "System Keyboard", file: file, line: line)
+        XCTAssertEqual(trackpad.isSelected, title == "Trackpad", file: file, line: line)
     }
 
     /// Waits for what the simulated Mac copies as it connects to reach this device's clipboard. To

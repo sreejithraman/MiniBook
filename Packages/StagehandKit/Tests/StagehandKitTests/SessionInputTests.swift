@@ -11,6 +11,92 @@ import Testing
 
 @MainActor
 @Suite struct SessionInputTests {
+    @Test func movingTheDeckBesideTheDesktopReplacesItsBottomInset() async throws {
+        let fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        model.setInputPanel(.trackpad)
+        model.setDeckOverlap(146)
+        model.stageLayoutChanged(size: CGSize(width: 840, height: 380), safeArea: .zero, deviceScale: 3)
+        model.setDeckOverlap(ViewInsets(right: 310))
+        #expect(model.uiState.bottomObstruction == 0)
+        #expect(model.uiState.viewport.availableRect.width == 530)
+        #expect(model.uiState.viewport.availableRect.height == 380)
+        model.setKeyboardOverlap(90)
+        #expect(model.uiState.inputInsets == ViewInsets(bottom: 90, right: 310))
+        model.setInputPanel(.systemKeyboard)
+        #expect(model.uiState.inputInsets == ViewInsets(bottom: 90))
+        model.setKeyboardOverlap(0)
+        #expect(model.uiState.inputInsets == .zero)
+        model.disconnect()
+    }
+
+    @Test func aLocalDraftReleasesModifiersAndSendsOnlyOnConfirmation() async throws {
+        let fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        let session = fixture.backend.sessions[0]
+        model.setInputPanel(.trackpad)
+        model.tapModifier(.command)
+        model.setPresentedTool(.composeText)
+        #expect(model.uiState.isComposingText)
+        #expect(model.uiState.modifiers.isEmpty)
+        #expect(session.receivedInput.last == .releaseAll)
+        model.submitComposedText("")
+        #expect(model.uiState.isComposingText)
+        model.setPresentedTool(nil)
+        model.submitComposedText("cancelled")
+        #expect(model.inputTally.typed.isEmpty)
+        model.setPresentedTool(.composeText)
+        model.submitComposedText("an edited draft")
+        model.submitComposedText("again")
+        #expect(!model.uiState.isComposingText)
+        #expect(model.inputTally.typed == "an edited draft")
+        #expect(session.receivedInput.last == .text("an edited draft"))
+        #expect(model.uiState.inputPanel == .trackpad)
+        model.disconnect()
+    }
+
+    @Test func aLocalDraftCannotGoToANewConnectionOrAReadOnlyScreen() async throws {
+        var fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        model.setPresentedTool(.composeText)
+        fixture.backend.sessions[0].simulateDisconnect(.connectionLost(detail: ""))
+        try await waitUntil { !model.uiState.isComposingText }
+        try await waitUntil { model.phase == .connected }
+        model.submitComposedText("expired")
+        #expect(model.inputTally.typed.isEmpty)
+        model.disconnect()
+        fixture.computer.observeOnly = true
+        let observer = try await fixture.connectedModel()
+        observer.setPresentedTool(.composeText)
+        #expect(!observer.uiState.isComposingText)
+        observer.disconnect()
+    }
+
+    @Test func trackpadZoomFollowsThePointerWithoutSendingInput() async throws {
+        let fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        let session = fixture.backend.sessions[0]
+        model.pointerMoved(to: ViewPoint(x: 130, y: 112))
+        let fitted = model.uiState.viewport
+        let pointer = model.uiState.pointer
+        let anchor = fitted.viewPoint(for: pointer)
+        let count = session.receivedInput.count
+        model.zoomFromTrackpad(to: .nan)
+        #expect(model.uiState.viewport == fitted)
+        model.zoomFromTrackpad(to: fitted.fitScale * 2)
+        let zoomed = model.uiState.viewport
+        #expect(zoomed.mode == .free)
+        #expect(zoomed.scale == fitted.fitScale * 2)
+        #expect(abs(zoomed.viewPoint(for: pointer).x - anchor.x) < 0.01)
+        #expect(abs(zoomed.viewPoint(for: pointer).y - anchor.y) < 0.01)
+        model.zoomFromTrackpad(to: fitted.maximumScale * 2)
+        #expect(model.uiState.viewport.scale == fitted.maximumScale)
+        model.zoomFromTrackpad(to: 0)
+        #expect(model.uiState.viewport == fitted)
+        #expect(session.receivedInput.count == count)
+        model.disconnect()
+    }
+
     @Test func aHardwareKeyIsOneDownAndOneUpHoweverLongItIsHeld() async throws {
         let fixture = try Fixture()
         let model = try await fixture.connectedModel()

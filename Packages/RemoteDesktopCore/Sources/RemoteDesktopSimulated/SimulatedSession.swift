@@ -527,6 +527,7 @@ actor SimulatedEngine {
 
     func configure(core: SimulatedSessionCore, displays: [SimulationScenario.Display], kind: RemoteDisplay.Kind) {
         self.core = core
+        if core.scenario.showsPracticeDesktop { echo.practice = PracticeDesktop() }
         apply(displays: displays, kind: kind)
     }
 
@@ -598,7 +599,12 @@ actor SimulatedEngine {
 
     private func render(advanceCounter: Bool) {
         guard let core else { return }
+        let previous = echo.practice
         for event in core.drainInput() { absorb(event) }
+        if let practice = echo.practice, practice != previous {
+            let progress = practice.progress
+            if progress != previous?.progress { core.events.send(.notice(.message(progress))) }
+        }
         if advanceCounter { frameCounter += 1 }
         let (clipboardText, files, viewerDrag, isFileLifted) = core.shared.withLock {
             ($0.remoteClipboard.first?.text, $0.filesEcho, $0.viewerDrag, $0.ownDrag != nil)
@@ -641,8 +647,12 @@ actor SimulatedEngine {
         case .key(let key):
             echo.modifiers = Self.describe(key.modifiers)
             guard key.phase == .down else { return }
-            echo.lastKey = Self.describe(key)
-            if key.modifiers.hasCommand || key.modifiers.hasControl { return }
+            let description = Self.describe(key)
+            echo.lastKey = description
+            if key.modifiers.hasCommand || key.modifiers.hasControl {
+                if key.key?.modifier == nil { echo.practice?.shortcut = description }
+                return
+            }
             switch key.key {
             case .deleteBackward?:
                 if !typedText.isEmpty { typedText.removeLast() }
@@ -661,6 +671,7 @@ actor SimulatedEngine {
             echo.pointer = "\(pointer.display) (\(Int(pointer.position.x)), \(Int(pointer.position.y)))"
             let pressed = pointer.buttons.subtracting(buttonsDown)
             if pressed.contains(.primary) || pressed.contains(.secondary) {
+                echo.practice?.clicked = true
                 var list = clicks[pointer.display] ?? []
                 list.append(pointer.position)
                 clicks[pointer.display] = Array(list.suffix(9))
@@ -668,6 +679,7 @@ actor SimulatedEngine {
             buttonsDown = pointer.buttons
             echo.buttons = Self.describe(pointer.buttons)
         case .scroll(let scroll):
+            if scroll.deltaX != 0 || scroll.deltaY != 0 { echo.practice?.scrolled = true }
             scrollTotal.x += scroll.deltaX
             scrollTotal.y += scroll.deltaY
             echo.scroll = "Δ(\(Int(scroll.deltaX)), \(Int(scroll.deltaY))) total (\(Int(scrollTotal.x)), \(Int(scrollTotal.y)))"
@@ -687,6 +699,9 @@ actor SimulatedEngine {
             buttonsDown = []
             echo.buttons = "—"
             echo.modifiers = "—"
+        }
+        if echo.practice != nil, !typedText.isEmpty {
+            echo.practice?.typed = true
         }
     }
 

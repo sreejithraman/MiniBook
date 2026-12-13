@@ -131,8 +131,8 @@ strips: `TEST_RUNNER_STAGEHAND_TEST_HOST=… xcodebuild test …`. The scripts d
 
 The simulator boots closed, showing its outer display. DeviceHub
 (`Xcode.app/Contents/Applications/DeviceHub.app`) opens and turns it with the buttons under the
-device: rotate, then closed, half open and open. `simctl` has no command for either. This is the
-iOS 27.2 simulator; the iOS 27.1 one has not been tried.
+device: rotate, then closed, half open and open. These steps use DeviceHub on macOS with the
+iOS 27.2 simulator. `simctl` has no command for either action.
 
 - `xcrun simctl io <simulator udid> screenshot --display=primary-1 <file>` captures the inner
   display once the device is open: 2853 × 2007 pixels on its side, 2007 × 2853 upright.
@@ -141,6 +141,13 @@ iOS 27.2 simulator; the iOS 27.1 one has not been tried.
   rotate button before the test runs.
 - Half open and upright is the laptop pose: the system reports the fold, and a session docks, the
   picture above the fold and the input deck below. No launch argument is involved.
+- To check a change of pose, leave animations enabled and launch with
+  `-StagehandScenario empty -StagehandAutoConnect -StagehandDiagnostics`.
+  With the device half open like a book,
+  rotate it into the laptop pose. The fitted demo should fill the width of the upper pane and
+  keep its aspect ratio. Before tapping anything, check that `remote-display` still reports
+  keyboard focus. Rotate back and check that the trackpad is across the hinge from the picture.
+  The fold override and UI-test mode miss the animated handover between the two layouts.
 - In that pose XCUITest's touches miss the controls they are aimed at. A click in DeviceHub's
   picture of the device is a touch, and lands where it is made.
 - DeviceHub takes clicks only while this Mac's screen is unlocked, and offers System Events no
@@ -149,7 +156,7 @@ iOS 27.2 simulator; the iOS 27.1 one has not been tried.
 
 ### What simulators cannot do
 
-- The iPhone Duo simulator cannot be opened or turned from the command line, so
+- `simctl` cannot open or turn the iPhone Duo simulator, so
   `Scripts/screenshots.sh` captures only its outer display. `-StagehandFoldOverride` lays the
   session out as the app expects the system to when the device is partly open; these screenshots
   say "Simulated fold" on screen and in their file names.

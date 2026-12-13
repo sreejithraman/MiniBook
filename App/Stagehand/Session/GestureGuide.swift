@@ -1,0 +1,74 @@
+// Copyright © 2026 Turing Software, LLC
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import StagehandKit
+import SwiftUI
+
+/// The same symbols and actions as the controls on this device, including the laptop layout.
+struct GestureGuide: View {
+    let session: SessionModel
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if session.acceptsInput {
+                    Section("Trackpad") {
+                        instruction("hand.draw", "Move and Click", "Slide one finger to move the pointer. Tap to click, or tap with two fingers to right-click.")
+                        instruction("arrow.up.and.down", "Scroll", "Slide two fingers up, down or sideways.")
+                        instruction("hand.point.up.left", "Drag", "Touch and hold until you feel a tap, then slide your finger. Lift to drop.")
+                    }
+                }
+                Section("Desktop") {
+                    if session.externalDisplayMode != .externalOnly {
+                        if session.acceptsInput {
+                            instruction("plus.magnifyingglass", "Zoom", "Pinch the desktop or slide the zoom control beside the trackpad. Tap the percentage to fit the desktop.")
+                        } else {
+                            instruction("plus.magnifyingglass", "Zoom", "Pinch the desktop to zoom. Choose Scale to Fit to see the whole desktop.")
+                        }
+                        if session.acceptsInput {
+                            instruction("hand.tap", "Touch Mode", "Tap the hand to use the desktop as a trackpad. Tap the pointer to switch back to direct touch.")
+                        }
+                    }
+                    if !session.uiState.isDeckDocked {
+                        instruction("arrow.up.and.down.and.arrow.left.and.right", "Move the Toolbar", "Drag the toolbar to any edge. Tap its six dots to hide or show the buttons.")
+                    }
+                }
+                if session.acceptsInput {
+                    Section("Typing") {
+                        if session.uiState.isDeckDocked {
+                            instruction("keyboard", "Mac Keyboard", "Use the switch on the right to choose the Mac keyboard or a larger trackpad.")
+                        } else {
+                            instruction("keyboard", "Keyboard and Trackpad", "Choose either panel from the toolbar. Tap the selected button to hide it.")
+                        }
+                        instruction("command", "Modifier Keys", "Tap once for the next key, twice to lock, and again to release.")
+                        instruction("square.and.pencil", "Compose Text", "Type or dictate on this device, then tap Send to type the finished text on the computer.")
+                        if !session.computer.isDemo {
+                            instruction("doc.on.clipboard", "Paste", "Tap the clipboard to paste from this device. Tap ⌘V below the trackpad to paste from the computer’s clipboard.")
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Controls and Gestures")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { session.setPresentedTool(nil) }
+                        .accessibilityIdentifier("close-guide")
+                }
+            }
+        }
+    }
+
+    private func instruction(_ symbol: String, _ title: LocalizedStringResource, _ detail: LocalizedStringResource) -> some View {
+        Label {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.headline)
+                Text(detail).font(.subheadline).foregroundStyle(Color.supportingText)
+            }
+            .padding(.vertical, 4)
+        } icon: {
+            Image(systemName: symbol).foregroundStyle(.tint)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}

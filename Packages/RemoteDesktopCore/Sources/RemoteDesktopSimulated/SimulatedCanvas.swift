@@ -9,8 +9,35 @@ import ImageIO
 import RemoteDesktopCore
 import UniformTypeIdentifiers
 
+/// The checklist records the input that reached the simulated machine, regardless of how the viewer
+/// sent it. Its checks survive deleting text, releasing a shortcut or lifting a finger.
+struct PracticeDesktop: Sendable, Equatable {
+    var clicked = false
+    var scrolled = false
+    var shortcut: String?
+    var typed = false
+
+    var rows: [(title: String, done: Bool)] {
+        [
+            (String(localized: "Tap to click", bundle: #bundle), clicked),
+            (String(localized: "Scroll with two fingers", bundle: #bundle), scrolled),
+            (String(localized: "Try a shortcut", bundle: #bundle), shortcut != nil),
+            (String(localized: "Type a few words", bundle: #bundle), typed),
+        ]
+    }
+
+    /// Describe the checkmarks that are only pixels to a screen reader. Never include typed text.
+    var progress: String {
+        let tasks = rows
+        guard let next = tasks.first(where: { !$0.done }) else { return String(localized: "All done", bundle: #bundle) }
+        let completed = tasks.count(where: { $0.done })
+        return String(localized: "\(completed) of \(tasks.count) complete. \(next.title).", bundle: #bundle)
+    }
+}
+
 /// What the simulated desktop currently shows. Pure data; the canvas turns it into pixels.
 struct SimulatedDesktopContent: Sendable, Equatable {
+    var practice: PracticeDesktop?
     var displayName = ""
     var modeLabel = ""
     var typedText = ""
@@ -154,6 +181,12 @@ final class SimulatedCanvas {
 
     private func draw(_ content: SimulatedDesktopContent) -> DamageRegion {
         defer { drawn = content }
+        if let practice = content.practice {
+            // The pointer travels on its own cursor stream. Idle frames and motion need no new bitmap.
+            if drawn?.practice == practice, drawn?.typedText == content.typedText { return DamageRegion() }
+            drawPracticeDesktop(practice, content: content)
+            return .full(pixelSize)
+        }
         guard let previous = drawn else {
             drawEverything(content)
             return .full(pixelSize)
@@ -321,6 +354,84 @@ final class SimulatedCanvas {
             options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
         )
         context.restoreGState()
+    }
+
+    /// A small desktop, legible even when fitted above a phone's keyboard. All coordinates below
+    /// are in the 800 × 520 point practice display, including when the session is resized.
+    private func drawPracticeDesktop(_ practice: PracticeDesktop, content: SimulatedDesktopContent) {
+        context.saveGState()
+        defer { context.restoreGState() }
+        let scale = min(bounds.width / 800, bounds.height / 520)
+        let white = color(1, 1, 1)
+        let ink = color(0.09, 0.10, 0.20)
+        let accent = color(0.21, 0.27, 0.83)
+        let sky = [color(0.05, 0.06, 0.25), accent, color(0.41, 0.77, 1)] as CFArray
+        if let space = CGColorSpace(name: CGColorSpace.sRGB),
+           let gradient = CGGradient(colorsSpace: space, colors: sky, locations: [0, 0.58, 1]) {
+            context.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: bounds.width * 0.6, y: bounds.height), options: [.drawsAfterEndLocation])
+        }
+        context.translateBy(x: bounds.midX - 400 * scale, y: bounds.midY - 260 * scale)
+        context.scaleBy(x: scale, y: scale)
+        context.setFillColor(color(0.60, 0.41, 1, 0.56))
+        context.fillEllipse(in: CGRect(x: 340, y: -445, width: 940, height: 828))
+        context.setFillColor(color(0.20, 0.91, 0.95, 0.36))
+        context.fillEllipse(in: CGRect(x: -230, y: 350, width: 1110, height: 480))
+
+        func label(_ text: String, x: CGFloat, y: CGFloat, size: CGFloat, width: CGFloat, bold: Bool = false, tint: CGColor? = nil) {
+            let fontSize = size / unit
+            let lineWidth = textWidth(text, size: fontSize)
+            drawText(text, at: CGPoint(x: x, y: y), size: fontSize * min(1, width / max(1, lineWidth)),
+                     color: tint ?? ink, bold: bold)
+        }
+        func panel(_ rect: CGRect, radius: CGFloat, fill: CGColor) {
+            context.setFillColor(fill)
+            context.addPath(CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil))
+            context.fillPath()
+        }
+        let rows = practice.rows
+        let count = rows.count(where: { $0.done })
+        let title = count == rows.count ? String(localized: "All done", bundle: #bundle) : String(localized: "Try Stagehand", bundle: #bundle)
+        context.saveGState()
+        context.setShadow(offset: CGSize(width: 0, height: 12), blur: 36 * scale, color: color(0.03, 0.04, 0.19, 0.36))
+        panel(CGRect(x: 62, y: 50, width: 676, height: 420), radius: 26, fill: color(0.98, 0.98, 1))
+        context.restoreGState()
+        for (index, tint) in [color(1, 0.37, 0.34), color(1, 0.74, 0.19), color(0.17, 0.78, 0.29)].enumerated() {
+            context.setFillColor(tint)
+            context.fillEllipse(in: CGRect(x: 90 + index * 25, y: 80, width: 17, height: 17))
+        }
+        label(title, x: 188, y: 68, size: 33, width: 372, bold: true)
+        for index in rows.indices {
+            panel(CGRect(x: 574 + index * 33, y: 84, width: 27, height: 9), radius: 4.5,
+                  fill: index < count ? accent : color(0.84, 0.85, 0.92))
+        }
+        for (index, row) in rows.enumerated() {
+            let y = CGFloat(148 + index * 62)
+            let circle = CGRect(x: 96, y: y + 1, width: 32, height: 32)
+            context.setLineWidth(3)
+            if row.done {
+                context.setFillColor(accent)
+                context.fillEllipse(in: circle)
+                context.setStrokeColor(white)
+                context.setLineCap(.round)
+                context.setLineJoin(.round)
+                context.move(to: CGPoint(x: 104, y: y + 17))
+                context.addLine(to: CGPoint(x: 110, y: y + 23))
+                context.addLine(to: CGPoint(x: 120, y: y + 11))
+                context.strokePath()
+            } else {
+                context.setStrokeColor(color(0.65, 0.67, 0.77))
+                context.strokeEllipse(in: circle)
+            }
+            label(row.title, x: 148, y: y, size: 28, width: index == 2 ? 407 : 536)
+            if index == 2 {
+                // Suggest Copy to begin with, then echo the combination the person chose.
+                label(practice.shortcut ?? "⌘C", x: 588, y: y + 2, size: 24, width: 104, bold: true, tint: accent)
+            }
+        }
+        panel(CGRect(x: 94, y: 389, width: 612, height: 56), radius: 13, fill: color(0.90, 0.92, 0.99))
+        let text = String(content.typedText.suffix(36)).replacingOccurrences(of: "\n", with: "⏎")
+        label(text.isEmpty ? String(localized: "Your text appears here", bundle: #bundle) : text,
+              x: 112, y: 401, size: 26, width: 574, tint: text.isEmpty ? color(0.36, 0.38, 0.52) : ink)
     }
 
     /// Tick marks every 100 pixels along the left and bottom edges, to check scaling and 1:1 zoom.

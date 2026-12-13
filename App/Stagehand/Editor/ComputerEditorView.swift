@@ -101,7 +101,7 @@ struct ComputerEditorView: View {
     private var basics: some View {
         Section {
             FieldRow("Address") {
-                TextField("Address", text: $model.address, prompt: Text("Host name or IP Address"))
+                TextField("Address", text: $model.address, prompt: Text(verbatim: "studio-mac.local"))
                     .textContentType(.URL)
                     .keyboardType(.URL)
                     .textInputAutocapitalization(.never)
@@ -118,6 +118,8 @@ struct ComputerEditorView: View {
             if let problem = model.addressProblem {
                 Label(problem, systemImage: "exclamationmark.circle")
                     .foregroundStyle(Color.errorText)
+            } else if model.isNew {
+                Text("Enter a host name or IP address. On a Mac, find it in System Settings → General → Sharing.")
             }
         }
     }

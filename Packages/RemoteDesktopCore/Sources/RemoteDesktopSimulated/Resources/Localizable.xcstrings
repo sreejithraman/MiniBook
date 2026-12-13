@@ -1,19 +1,27 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "%lld of %lld complete. %@." : {},
+    "All done" : {},
     "Built-in Display" : {},
     "Clipboard sharing is switched off for this computer." : {},
     "Demo" : {},
     "External Display" : {},
     "Screen 0" : {},
+    "Scroll with two fingers" : {},
     "Simulated" : {},
     "simulated transport carries no data" : {},
+    "Tap to click" : {},
     "The server offers no login that proves its identity." : {},
     "The server offers no mode usable on this connection." : {},
     "The server would not encrypt the session." : {},
     "The user name or password is incorrect." : {},
+    "Try a shortcut" : {},
+    "Try Stagehand" : {},
+    "Type a few words" : {},
     "Virtual Display" : {},
-    "Virtual Display #%lld" : {}
+    "Virtual Display #%lld" : {},
+    "Your text appears here" : {}
   },
   "version" : "1.0"
 }

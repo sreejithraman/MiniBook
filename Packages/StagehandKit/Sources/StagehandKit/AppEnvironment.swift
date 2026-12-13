@@ -205,9 +205,7 @@ public final class AppEnvironment {
     /// `stagehandctl --trace` does, for reading from a device's console.
     public static func liveRegistry(printsTrace: Bool = false) -> BackendRegistry {
         var registry = BackendRegistry()
-        var demo = SimulationScenario.highPerformance
-        demo.playsTone = false
-        registry.register(SimulatedBackend(scenario: demo))
+        registry.register(SimulatedBackend(scenario: .demo))
         var apple = AppleScreenSharingBackend()
         if printsTrace { apple.diagnostics = { print("stagehand: " + $0) } }
         registry.register(apple)
@@ -260,5 +258,39 @@ public final class AppEnvironment {
     /// The computer `-StagehandAutoConnect` opens: the first saved one, else the demo.
     public var autoConnectComputer: ComputerConfiguration {
         library.records.first?.configuration ?? .demo
+    }
+}
+
+private extension SimulationScenario {
+    static var demo: Self {
+        var scenario = Self.highPerformance
+        scenario.account = nil
+        scenario.showsPracticeDesktop = true
+        scenario.fileDrags = nil
+        scenario.playsTone = false
+        scenario.phaseDelay = .milliseconds(40)
+        scenario.frameRate = 15
+        scenario.displays[0].pixelSize = PixelSize(width: 1600, height: 1040)
+        return scenario
+    }
+}
+
+extension SessionModel.Dependencies {
+    /// A local practice session must never open a connection, request a password, sync a clipboard
+    /// or write to the real library. Its controls have their own preferences too.
+    @MainActor static func demo() -> Self {
+        var registry = BackendRegistry()
+        registry.register(SimulatedBackend(scenario: .demo))
+        let defaults = UserDefaults(suiteName: "app.stagehand.remotedesktop.demo")!
+        var preferences = SessionPreferences()
+        preferences.inputPanel = .trackpad
+        preferences.dockedInputPanel = .deckKeyboard
+        preferences.clipboardMode = .off
+        preferences.save(to: defaults)
+        return Self(
+            ladder: ConnectionLadder(registry: registry, transports: SimulatedTransportFactory()),
+            secrets: InMemorySecretStore(), pasteboard: InMemoryPasteboard(), clock: SystemClock(),
+            repository: nil, defaults: defaults
+        )
     }
 }

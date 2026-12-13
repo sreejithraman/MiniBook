@@ -66,7 +66,7 @@ final class ScreenshotTests: XCTestCase {
     @MainActor
     func testLibraryEmpty() {
         capture("01-library-empty", scenario: "empty") { app in
-            app.staticTexts["No Computers"].waitToExist()
+            app.buttons["add-by-address"].waitToExist()
         }
     }
 
@@ -588,11 +588,8 @@ final class ScreenshotTests: XCTestCase {
         capture("50-library-first-launch", scenario: "first-launch") { app in
             app.staticTexts["On This Network"].waitToExist()
             let title = app.staticTexts["Add a Computer"].waitToExist()
-            if ProcessInfo.processInfo.environment["STAGEHAND_SCREENSHOT_FOLD"] == "1" {
-                // On the Duo the arrow should meet the side of the tip below its title.
-                let add = app.buttons["add-computer"].firstMatch.waitToExist()
-                XCTAssertLessThanOrEqual(title.frame.maxY, add.frame.midY)
-            }
+            let nearby = app.buttons["discovered-Studio Mac"].waitToExist()
+            XCTAssertLessThanOrEqual(title.frame.maxY, nearby.frame.minY)
         }
     }
 
@@ -609,7 +606,7 @@ final class ScreenshotTests: XCTestCase {
     func testKeyboardControlMenu() {
         capture("52-session-keyboard-control-menu", autoConnect: true) { app in
             waitForSession(app)
-            app.buttons["input-panel"].waitToExist().press(forDuration: 1.0)
+            app.buttons["show-system-keyboard"].waitToExist().press(forDuration: 1.0)
             app.buttons["System Keyboard"].waitToExist()
         }
     }
