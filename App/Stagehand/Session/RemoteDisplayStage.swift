@@ -135,6 +135,7 @@ struct RemoteDisplayStage: View {
                 height: proxy.size.height + insets.top + insets.bottom
             )
             let input = session.uiState.inputInsets
+            let sideDeck = session.shownDeckSurface == nil ? 0 : max(0, max(input.left, input.right) - insets.trailing)
             let safe = ViewInsets(insets, layoutDirection: layoutDirection)
                 .union(ViewInsets(left: input.left, right: input.right))
             let side: DisplayEdge? = barEdge.map { ($0 == .leading) == (layoutDirection == .leftToRight) ? .left : .right }
@@ -157,7 +158,7 @@ struct RemoteDisplayStage: View {
                     showsKeyboard: session.uiState.isKeyboardRequested,
                     accessibilityLabel: String(localized: "Remote Display, \(session.selectedDisplay?.name ?? session.title)"),
                     accessibilityHint: session.computer.isDemo
-                        ? String(localized: "Try clicking, scrolling with two fingers, pressing Command-C and typing a few words. Choose Done to leave the demo.")
+                        ? String(localized: "Try clicking, scrolling with two fingers, pressing Command-C and typing a few words. Choose Disconnect in More to leave the demo.")
                         : "",
                     reportsDiagnostics: launchOptions.reportsDiagnostics
                 )
@@ -212,7 +213,7 @@ struct RemoteDisplayStage: View {
             }
             .overlay {
                 StageStatus(session: session)
-                    .padding(.trailing, max(0, max(input.left, input.right) - insets.trailing))
+                    .padding(.trailing, sideDeck)
             }
             .overlay(alignment: .top) {
                 // The drop well has the top of the picture while files are dragged there.
@@ -222,7 +223,7 @@ struct RemoteDisplayStage: View {
                     let top = edge == .top ? strip.frame.maxY - safe.top + 8 : 8
                     SessionBannerView(banner: banner) { session.dismissBanner() }
                         .padding(.horizontal, edge == .left || edge == .right ? 60 : 16)
-                        .padding(.trailing, max(0, max(input.left, input.right) - insets.trailing))
+                        .padding(.trailing, sideDeck)
                         .padding(.top, max(top, ui.isWindowed ? 44 : 8))
                         .environment(\.colorScheme, .dark)
                 }

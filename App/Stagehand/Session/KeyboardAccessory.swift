@@ -212,12 +212,18 @@ final class KeyboardAccessoryView: UIView {
         addSubview(host.view)
     }
 
+    override func safeAreaInsetsDidChange() {
+        super.safeAreaInsetsDidChange()
+        setNeedsLayout()
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         // The keyboard runs edge to edge in landscape, including behind the camera. The first
         // modifier and the dismiss button have to stay reachable on either side of the cutout.
         let insets = window?.safeAreaInsets ?? safeAreaInsets
-        host.view.frame = bounds.inset(by: UIEdgeInsets(top: 0, left: insets.left, bottom: 0, right: insets.right))
+        let width = max(0, bounds.width - insets.left - insets.right)
+        host.view.frame = CGRect(x: insets.left, y: 0, width: width, height: bounds.height)
     }
 
     @available(*, unavailable)

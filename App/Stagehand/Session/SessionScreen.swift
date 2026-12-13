@@ -152,6 +152,7 @@ struct SessionScreen: View {
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Button("Controls and Gestures", systemImage: "questionmark") { session.setPresentedTool(.gestureGuide) }
+                    .disabled(!session.canPresent(.gestureGuide))
                     .accessibilityIdentifier("gesture-guide")
             }
         } else if !showsRemoteDisplay {

@@ -167,13 +167,16 @@ public final class SessionModel: Identifiable {
     @ObservationIgnored private var deckTouches = DeckTouchRecognizer()
     @ObservationIgnored private var heldButtons: PointerButtons = []
     /// The input settings read when the session opened (scroll direction, pointer speed).
-    @ObservationIgnored private let inputPreferences: SessionPreferences
+    @ObservationIgnored private var inputPreferences: SessionPreferences
+    /// Demo controls stay in this session. Only a real session can read or change the remembered layout.
+    private var savedDefaults: UserDefaults? { computer.isDemo ? nil : dependencies.defaults }
     /// Mouse, trackpad and Pencil: an absolute pointer with its own set of held buttons.
     @ObservationIgnored private var pointerInterpreter = PointerInterpreter()
     /// Every key currently held, on screen or on a hardware keyboard.
     @ObservationIgnored private var keyboard = KeyboardState()
     /// Repeats the held key; ends by itself once that key is up.
     @ObservationIgnored private var keyRepeat: Task<Void, Never>?
+    @ObservationIgnored private var activeShortcut: (release: [InputEvent], timer: Task<Void, Never>)?
     @ObservationIgnored private var sizer: VirtualDisplaySizer?
     /// The virtual display asked for when connecting, if any.
     @ObservationIgnored private var requestedDisplay: VirtualDisplaySizer.Proposal?
@@ -222,14 +225,14 @@ public final class SessionModel: Identifiable {
     /// choose one: the first display (the main one) is shown.
     private var chosenDisplay: DisplayID? {
         get {
-            let raw = dependencies.defaults.object(forKey: chosenDisplayKey) as? NSNumber
+            let raw = savedDefaults?.object(forKey: chosenDisplayKey) as? NSNumber
             return raw.map { DisplayID($0.uint32Value) }
         }
         set {
             if let newValue {
-                dependencies.defaults.set(NSNumber(value: newValue.rawValue), forKey: chosenDisplayKey)
+                savedDefaults?.set(NSNumber(value: newValue.rawValue), forKey: chosenDisplayKey)
             } else {
-                dependencies.defaults.removeObject(forKey: chosenDisplayKey)
+                savedDefaults?.removeObject(forKey: chosenDisplayKey)
             }
         }
     }
@@ -247,7 +250,8 @@ public final class SessionModel: Identifiable {
         self.computer = computer
         self.dependencies = dependencies
         quality = computer.quality == .full ? .full : .adaptive
-        let preferences = SessionPreferences(defaults: dependencies.defaults)
+        let settings = SessionPreferences(defaults: dependencies.defaults)
+        let preferences = computer.isDemo ? settings.practice : settings
         isAudioMuted = dependencies.mutesAudio || preferences.isAudioMuted
         isHDREnabled = preferences.isHDREnabled
         uiState = SessionUIState(preferences: preferences)
@@ -1108,7 +1112,7 @@ public final class SessionModel: Identifiable {
             setDeckOverlap(0)
             inputPanelBeforeDocking = uiState.inputPanel
             // Read at each fold: the choice may have been made in another window since this one opened.
-            let chosen = SessionPreferences(defaults: dependencies.defaults).dockedInputPanel
+            let chosen = (savedDefaults.map(SessionPreferences.init(defaults:)) ?? inputPreferences).dockedInputPanel
             uiState.inputPanel = chosen ?? uiState.inputPanel.docked
         } else {
             if let before = inputPanelBeforeDocking {
@@ -1155,9 +1159,10 @@ public final class SessionModel: Identifiable {
     public func moveControls(to position: ControlStripPosition) {
         guard !uiState.isDeckDocked else { return }
         uiState.controlStripPosition = position
-        var preferences = SessionPreferences(defaults: dependencies.defaults)
+        guard let savedDefaults else { return }
+        var preferences = SessionPreferences(defaults: savedDefaults)
         preferences.controlStripPosition = position
-        preferences.save(to: dependencies.defaults)
+        preferences.save(to: savedDefaults)
     }
 
     public func setFilesPresented(_ presented: Bool) {
@@ -1165,12 +1170,17 @@ public final class SessionModel: Identifiable {
         uiState.isFilesPresented = presented
     }
 
+    /// A session tool needs the keyboard and an unobstructed sheet presentation.
+    public func canPresent(_ tool: SessionTool) -> Bool {
+        phase == .connected && (tool != .composeText || acceptsInput) && uiState.presentedTool == nil
+            && !uiState.isFilesPresented && !uiState.isPasswordEntryPresented && prompts.pending == nil
+    }
+
     /// Let go of any remote modifiers and gestures before the sheet gets keyboard focus.
     public func setPresentedTool(_ tool: SessionTool?) {
         guard tool != uiState.presentedTool else { return }
         if let tool {
-            guard phase == .connected, tool != .composeText || acceptsInput, uiState.presentedTool == nil,
-                  !uiState.isFilesPresented, !uiState.isPasswordEntryPresented, prompts.pending == nil else { return }
+            guard canPresent(tool) else { return }
             releaseAllInput()
         }
         uiState.presentedTool = tool
@@ -1230,7 +1240,7 @@ public final class SessionModel: Identifiable {
 
     /// Overlay only. A change of orientation swaps the bottom and side insets together.
     public func setDeckOverlap(_ insets: ViewInsets) {
-        deckOverlap = insets
+        deckOverlap = uiState.isDeckDocked || uiState.deckSurface == nil ? .zero : insets
         updateObstruction()
     }
 
@@ -1891,13 +1901,27 @@ public final class SessionModel: Identifiable {
     /// live modifier state miss a chord sent in one burst.
     public func perform(_ shortcut: Shortcut) {
         guard acceptsInput else { return }
-        send(shortcut.pressEvents)
-        let token = attempt
-        Task { [weak self] in
+        finishShortcut()
+        var latch = uiState.modifiers
+        let chord = shortcut.chord(holding: keyboard.hardwareModifiers.union(latch.activeModifiers))
+        send(chord.press)
+        // Reserve one-shot modifiers for this chord before another press can see them.
+        let release = chord.release + latch.consumeOneShots().map(InputEvent.key)
+        uiState.modifiers = latch
+        let timer = Task { [weak self] in
             try? await Task.sleep(for: Shortcut.holdDuration)
-            guard let self, self.attempt == token else { return }
-            self.send(shortcut.releaseEvents)
+            guard !Task.isCancelled else { return }
+            self?.finishShortcut()
         }
+        activeShortcut = (release, timer)
+    }
+
+    /// End a chord before another input can inherit its modifiers or reuse one of its keys.
+    private func finishShortcut(notifyingRemote: Bool = true) {
+        guard let shortcut = activeShortcut else { return }
+        activeShortcut = nil
+        shortcut.timer.cancel()
+        if notifyingRemote { send(shortcut.release) }
     }
 
     /// A key went down, on the on-screen keyboard or a hardware one. Auto-repeats from the system
@@ -2047,6 +2071,7 @@ public final class SessionModel: Identifiable {
     /// ⌘V for the remote machine. If ⌘ is already down there (held on a hardware keyboard, or
     /// latched on screen) only V is pressed, so ⌘ is not let go of under the user's finger.
     private func pasteKeys() -> (events: [InputEvent], usesOneShots: Bool) {
+        finishShortcut()
         keyboard.latchedModifiers = uiState.modifiers.activeModifiers
         let held = keyboard.modifiers
         if held.hasCommand {
@@ -2081,6 +2106,7 @@ public final class SessionModel: Identifiable {
     }
 
     private func deliver(_ event: InputEvent, isSecret: Bool = false) {
+        finishShortcut()
         switch event {
         case .pointer(let pointer):
             // While a drag of this device's files is over the picture, its place is the pointer's
@@ -2134,6 +2160,7 @@ public final class SessionModel: Identifiable {
     }
 
     private func releaseAllInput(notifyingRemote: Bool) {
+        finishShortcut(notifyingRemote: notifyingRemote)
         // A drag of this device's files over the picture holds the remote button too.
         fileDrags.dragExited()
         fileDrags.inputWillBeReleased(everything: notifyingRemote)
@@ -2205,8 +2232,12 @@ public final class SessionModel: Identifiable {
     /// - Parameter dockedInputPanel: A choice for the lower pane folded like a laptop made just now.
     ///   Without one the stored choice is left as it is.
     private func savePreferences(dockedInputPanel: InputPanel? = nil) {
+        guard let savedDefaults else {
+            if let dockedInputPanel { inputPreferences.dockedInputPanel = dockedInputPanel }
+            return
+        }
         // Start from what is stored, so settings changed elsewhere while this session was open are kept.
-        var preferences = SessionPreferences(defaults: dependencies.defaults)
+        var preferences = SessionPreferences(defaults: savedDefaults)
         preferences.inputMode = inputModeBeforeExternal ?? uiState.inputMode
         if !computer.observeOnly { preferences.inputPanel = inputPanelBeforeDocking ?? uiState.inputPanel }
         if let dockedInputPanel { preferences.dockedInputPanel = dockedInputPanel }
@@ -2216,7 +2247,7 @@ public final class SessionModel: Identifiable {
         if uiState.zoomMode != .free { preferences.zoomMode = uiState.zoomMode }
         preferences.isAudioMuted = isAudioMuted
         preferences.isHDREnabled = isHDREnabled
-        preferences.save(to: dependencies.defaults)
+        preferences.save(to: savedDefaults)
     }
 }
 

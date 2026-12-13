@@ -128,7 +128,7 @@ struct StagehandCommands: Commands {
             }
             .disabled(session?.acceptsInput != true)
             Button("Compose Text…") { session?.setPresentedTool(.composeText) }
-                .disabled(session?.acceptsInput != true)
+                .disabled(session?.canPresent(.composeText) != true)
             if session?.offersDevicePaste == true {
                 Menu("Paste") {
                     Button("From Clipboard") { session?.pasteDeviceClipboard() }
@@ -210,7 +210,7 @@ struct StagehandCommands: Commands {
         }
         CommandGroup(replacing: .help) {
             Button("Controls and Gestures") { session?.setPresentedTool(.gestureGuide) }
-                .disabled(session?.phase != .connected || session?.uiState.presentedTool != nil)
+                .disabled(session?.canPresent(.gestureGuide) != true)
             Button("Setting Up a Mac") { library?.showHelp() }
                 .disabled(library == nil)
             Button("Try Demo") { library?.tryDemo() }

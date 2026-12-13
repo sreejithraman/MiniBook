@@ -33,6 +33,9 @@ struct InputDeck: View {
             let alignment: Alignment = width == nil ? .bottom : .trailing
             let overlap = EdgeInsets(top: 0, leading: 0, bottom: height.map { $0 + proxy.safeAreaInsets.bottom } ?? 0,
                                      trailing: width.map { $0 + (division?.width ?? 0) + proxy.safeAreaInsets.trailing } ?? 0)
+            // Reserve the deck's space across reconnects, even while the panel itself is hidden.
+            let reserved = !isDocked && session.uiState.deckSurface != nil
+                ? ViewInsets(overlap, layoutDirection: layoutDirection) : .zero
             ZStack {
                 if isDocked {
                     VStack(spacing: 0) {
@@ -46,9 +49,6 @@ struct InputDeck: View {
                         .allowsHitTesting(isSettled)
                         .frame(width: width, height: height)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment)
-                        .onChange(of: ViewInsets(overlap, layoutDirection: layoutDirection), initial: true) { _, overlap in
-                            session.setDeckOverlap(overlap)
-                        }
                         .transition(.move(edge: width == nil ? .bottom : .trailing))
                 }
             }
@@ -60,11 +60,8 @@ struct InputDeck: View {
                     Color.clear.contentShape(.rect).onTapGesture {}.frame(width: width, height: height)
                 }
             }
-            // Out of the way only while the session is not live, the deck keeps its room, so that the
-            // picture does not move there and back around a reconnection.
-            .onChange(of: isDocked || session.uiState.deckSurface == nil, initial: true) { _, clear in
-                if clear { session.setDeckOverlap(0) }
-            }
+            // The outgoing panel can still change size while sliding away.
+            .onChange(of: reserved, initial: true) { _, insets in session.setDeckOverlap(insets) }
         }
         // Keep the touch guard where the trackpad was while the keyboard slides in.
         .ignoresSafeArea(.keyboard)

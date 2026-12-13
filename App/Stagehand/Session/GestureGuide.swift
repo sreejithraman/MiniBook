@@ -19,15 +19,13 @@ struct GestureGuide: View {
                     }
                 }
                 Section("Desktop") {
-                    if session.externalDisplayMode != .externalOnly {
-                        if session.acceptsInput {
-                            instruction("plus.magnifyingglass", "Zoom", "Pinch the desktop or slide the zoom control beside the trackpad. Tap the percentage to fit the desktop.")
-                        } else {
-                            instruction("plus.magnifyingglass", "Zoom", "Pinch the desktop to zoom. Choose Scale to Fit to see the whole desktop.")
-                        }
-                        if session.acceptsInput {
-                            instruction("hand.tap", "Touch Mode", "Tap the hand to use the desktop as a trackpad. Tap the pointer to switch back to direct touch.")
-                        }
+                    if session.externalDisplayMode == .externalOnly {
+                        instruction("display", "External Display", "Choose Mirror This Device to see the desktop on this screen too.")
+                    } else if session.acceptsInput {
+                        instruction("plus.magnifyingglass", "Zoom", "Pinch the desktop or slide the zoom control beside the trackpad. Tap the percentage to fit the desktop.")
+                        instruction("hand.tap", "Touch Mode", "Tap the hand to use the desktop as a trackpad. Tap the pointer to switch back to direct touch.")
+                    } else {
+                        instruction("plus.magnifyingglass", "Zoom", "Pinch the desktop to zoom. Choose Scale to Fit to see the whole desktop.")
                     }
                     if !session.uiState.isDeckDocked {
                         instruction("arrow.up.and.down.and.arrow.left.and.right", "Move the Toolbar", "Drag the toolbar to any edge. Tap its six dots to hide or show the buttons.")

@@ -413,6 +413,7 @@ import Testing
         try await waitUntil { demo.phase == .connected || demo.prompts.pending != nil }
         try #require(demo.phase == .connected && demo.prompts.pending == nil)
         #expect(environment.sessions.open(ComputerConfiguration(host: "demo")) === demo)
+        #expect(demo.features.remoteActions.isEmpty)
         #expect(!demo.clipboard.isAvailable)
         #expect(!demo.offersDevicePaste)
         #expect(demo.uiState.inputPanel == .trackpad)
@@ -425,6 +426,38 @@ import Testing
         #expect(await pasteboard.changeCount == 0)
         #expect(await pasteboard.readCount == 0)
         #expect(environment.repository.records().isEmpty)
+    }
+
+    @Test func practiceUsesThePointerSettingsWithoutChangingTheSavedLayout() async throws {
+        let fixture = try Fixture()
+        let sessions = SessionStore {
+            SessionModel.Dependencies(
+                ladder: fixture.ladder, secrets: fixture.secrets, pasteboard: fixture.pasteboard,
+                clock: fixture.clock, repository: fixture.repository, defaults: fixture.defaults
+            )
+        }
+        var saved = SessionPreferences()
+        saved.naturalScrolling = false
+        saved.pointerSpeed = 1.75
+        saved.inputPanel = .systemKeyboard
+        saved.dockedInputPanel = .trackpad
+        saved.save(to: fixture.defaults)
+        #expect(saved.practice.pointerSpeed == saved.pointerSpeed && !saved.practice.naturalScrolling)
+        let demo = sessions.open(.demo)
+        try await waitUntil { demo.phase == .connected }
+        #expect(fixture.backend.sessions.isEmpty)
+        #expect(demo.uiState.inputPanel == .trackpad)
+        demo.moveControls(to: ControlStripPosition(edge: .left))
+        demo.setDeckDocked(true)
+        #expect(demo.uiState.inputPanel == .deckKeyboard)
+        demo.setInputPanel(.trackpad)
+        demo.setDeckDocked(false)
+        demo.setDeckDocked(true)
+        #expect(demo.uiState.inputPanel == .trackpad)
+        demo.setDeckDocked(false)
+        demo.showDesktopOnly()
+        demo.disconnect()
+        #expect(SessionPreferences(defaults: fixture.defaults) == saved)
     }
 
     @Test func aFailedSessionCanAskForTheEditor() async throws {

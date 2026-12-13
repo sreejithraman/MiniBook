@@ -27,8 +27,8 @@ turn on Screen Sharing in **System Settings → General → Sharing** and allow 
 
 To practise without a Mac, tap **Try Demo** in Computers. If you already have saved computers,
 look in the **More** menu. The demo runs on your device. Try clicking, scrolling, sending a shortcut
-and typing a few words. Tap **Done** to return to your computers. In laptop mode on iPhone Duo,
-choose **Demo Mac → Disconnect**.
+and typing a few words. Tap **Done** to return to your computers. If the title bar is hidden,
+choose **More → Disconnect**.
 
 ## Using the session controls
 

@@ -266,6 +266,19 @@ final class SessionFlowTests: XCTestCase {
     }
 
     @MainActor
+    func testTheDemoCanBeClosedFromDesktopOnly() {
+        let app = XCUIApplication.stagehand(scenario: "empty")
+        app.buttons["try-demo"].waitToExist().tap()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "On this device"))
+        let trackpad = app.element("deck-trackpad").waitToExist()
+        app.tapSessionControl("desktop-only")
+        XCTAssertTrue(trackpad.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["finish-demo"].waitForNonExistence(timeout: 5))
+        app.disconnectSession()
+        app.buttons["try-demo"].waitToExist()
+    }
+
+    @MainActor
     func testTheTrackpadOpensInOneTapAndCanZoomWithoutClicking() throws {
         let app = XCUIApplication.stagehand(autoConnect: true)
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
@@ -279,9 +292,18 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertTrue(waitForRemoteDisplayValue(app) { !$0.contains(fitted) })
         zoom.doubleTap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: fitted))
-        zoom.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.06)).tap()
+        let plus = zoom.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.06))
+        let fit = zoom.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.94))
+        plus.tap()
         XCTAssertTrue(waitForRemoteDisplayValue(app) { !$0.contains(fitted) })
-        zoom.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.94)).tap()
+        let afterOneTap = try XCTUnwrap(app.remoteDisplay.value as? String)
+        let firstStep = try XCTUnwrap(afterOneTap.components(separatedBy: ", ").first { $0.hasPrefix("zoom ") })
+        fit.tap()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: fitted))
+        plus.doubleTap()
+        XCTAssertTrue(waitForRemoteDisplayValue(app) { !$0.contains(fitted) && !$0.contains(firstStep) },
+                      "Two taps on + should zoom past \(firstStep). Got \(app.remoteDisplay.value ?? "")")
+        fit.tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: fitted))
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "0 clicks, 0 secondary clicks"))
         app.buttons["show-trackpad"].tap()

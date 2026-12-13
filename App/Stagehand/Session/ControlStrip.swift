@@ -397,6 +397,7 @@ struct ControlStrip: View {
         stripMenu("More", symbol: "ellipsis") {
             if session.acceptsInput {
                 Button("Compose Text…", systemImage: "square.and.pencil") { session.setPresentedTool(.composeText) }
+                    .disabled(!session.canPresent(.composeText))
                     .accessibilityIdentifier("compose-text")
             }
             if !session.uiState.isDeckDocked {
@@ -446,6 +447,7 @@ struct ControlStrip: View {
             }
             Section {
                 Button("Controls and Gestures", systemImage: "questionmark.circle") { session.setPresentedTool(.gestureGuide) }
+                    .disabled(!session.canPresent(.gestureGuide))
                     .accessibilityIdentifier("guide-in-menu")
                 Button("Disconnect", systemImage: "xmark.circle", role: .destructive) { session.disconnect() }
             }

@@ -37,7 +37,8 @@ public final class SessionStore {
             presented = existing
             return existing
         }
-        let session = SessionModel(computer: computer, dependencies: computer.isDemo ? .demo() : makeDependencies())
+        let dependencies = makeDependencies()
+        let session = SessionModel(computer: computer, dependencies: computer.isDemo ? dependencies.forPractice() : dependencies)
         session.onClose = { [weak self] closed in self?.didClose(closed) }
         sessions.append(session)
         presented = session

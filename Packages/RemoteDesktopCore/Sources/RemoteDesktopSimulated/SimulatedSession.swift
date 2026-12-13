@@ -700,7 +700,7 @@ actor SimulatedEngine {
             echo.buttons = "—"
             echo.modifiers = "—"
         }
-        if echo.practice != nil, !typedText.isEmpty {
+        if !typedText.isEmpty {
             echo.practice?.typed = true
         }
     }

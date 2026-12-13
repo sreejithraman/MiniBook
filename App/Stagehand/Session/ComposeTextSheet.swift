@@ -49,6 +49,7 @@ struct ComposeTextSheet: View {
                 ViewThatFits(in: .vertical) {
                     guidance
                         .font(.footnote)
+                        .foregroundStyle(Color.supportingText)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 8)
                         .padding(.top, 8)
@@ -96,10 +97,8 @@ struct ComposeTextSheet: View {
     private var guidance: some View {
         if session.computer.isDemo {
             Text("Tap Send to try typing on the demo desktop. Use sample text here.")
-                .foregroundStyle(Color.supportingText)
         } else {
             Text("When you tap Send, Stagehand types the text at the cursor on \(session.title).")
-                .foregroundStyle(Color.supportingText)
         }
     }
 }

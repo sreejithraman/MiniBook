@@ -24,8 +24,13 @@ import Testing
         model.setKeyboardOverlap(90)
         #expect(model.uiState.inputInsets == ViewInsets(bottom: 90, right: 310))
         model.setInputPanel(.systemKeyboard)
+        model.setDeckOverlap(ViewInsets(right: 310))  // The outgoing panel finishes its transition.
         #expect(model.uiState.inputInsets == ViewInsets(bottom: 90))
         model.setKeyboardOverlap(0)
+        #expect(model.uiState.inputInsets == .zero)
+        model.setInputPanel(.trackpad)
+        model.setDeckDocked(true)
+        model.setDeckOverlap(ViewInsets(right: 310))
         #expect(model.uiState.inputInsets == .zero)
         model.disconnect()
     }
@@ -55,6 +60,21 @@ import Testing
         model.disconnect()
     }
 
+    @Test func toolsWaitForThePasswordFieldAndFileBrowserToClose() async throws {
+        let fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        model.setPasswordEntryPresented(true)
+        #expect(!model.canPresent(.composeText) && !model.canPresent(.gestureGuide))
+        model.setPresentedTool(.gestureGuide)
+        #expect(model.uiState.presentedTool == nil)
+        model.setPasswordEntryPresented(false)
+        model.setFilesPresented(true)
+        #expect(!model.canPresent(.composeText) && !model.canPresent(.gestureGuide))
+        model.setFilesPresented(false)
+        #expect(model.canPresent(.composeText) && model.canPresent(.gestureGuide))
+    }
+
     @Test func aLocalDraftCannotGoToANewConnectionOrAReadOnlyScreen() async throws {
         var fixture = try Fixture()
         let model = try await fixture.connectedModel()
@@ -67,6 +87,7 @@ import Testing
         model.disconnect()
         fixture.computer.observeOnly = true
         let observer = try await fixture.connectedModel()
+        #expect(!observer.canPresent(.composeText) && observer.canPresent(.gestureGuide))
         observer.setPresentedTool(.composeText)
         #expect(!observer.uiState.isComposingText)
         observer.disconnect()
@@ -142,6 +163,53 @@ import Testing
         #expect(keys[1].modifiers == .rightCommand)
         #expect(keys[3].modifiers.isEmpty)
         model.disconnect()
+    }
+
+    @Test func copyBorrowsTheHardwareCommandKeyUntilTheUserReleasesIt() async throws {
+        let fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        model.keyDown(.rightCommand, source: .hardware)
+        model.perform(try #require(ShortcutCatalog.shortcut(withID: "editing.copy")))
+        try await waitUntil { session.receivedInput.compactMap(\.key).contains { $0.key == .c && $0.phase == .up } }
+        let keys = session.receivedInput.compactMap(\.key)
+        #expect(keys.map(\.key) == [.rightCommand, .c, .c])
+        #expect(keys.last?.modifiers == .rightCommand)
+        model.keyUp(.rightCommand, source: .hardware)
+        let released = session.receivedInput.compactMap(\.key).last
+        #expect(released?.key == .rightCommand && released?.phase == .up)
+    }
+
+    @Test(arguments: [false, true])
+    func copyUsesOneShotCommandButLeavesALockAlone(locked: Bool) async throws {
+        let fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        model.tapModifier(.command)
+        if locked { model.tapModifier(.command) }
+        model.perform(try #require(ShortcutCatalog.shortcut(withID: "editing.copy")))
+        model.pressKey(.tab)
+        let keys = session.receivedInput.compactMap(\.key)
+        #expect(model.uiState.modifiers.isEmpty == !locked)
+        let expected: [KeyCode?] = locked
+            ? [.leftCommand, .c, .c, .tab, .tab]
+            : [.leftCommand, .c, .c, .leftCommand, .tab, .tab]
+        #expect(keys.map(\.key) == expected)
+        #expect(keys.last?.modifiers.hasCommand == locked)
+    }
+
+    @Test func rapidShortcutsFinishBeforeTheNextPressAndBeforeReleaseAll() async throws {
+        let fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        let copy = try #require(ShortcutCatalog.shortcut(withID: "editing.copy"))
+        model.perform(copy)
+        model.perform(copy)
+        model.releaseAllInput()
+        #expect(session.receivedInput == copy.events + copy.events + [.releaseAll])
     }
 
     @Test func aLatchedModifierAppliesToAHardwareKeyAndIsUsedUpByIt() async throws {

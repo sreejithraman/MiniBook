@@ -166,8 +166,8 @@ public final class AppEnvironment {
     }
 
     /// The real thing: saved computers on disk, secrets and SSH keys in the Keychain, known hosts in
-    /// Application Support, and the real back ends over a direct network path or an SSH tunnel. The
-    /// demo computer keeps using the simulated back end. Computers nearby are found with Bonjour.
+    /// Application Support, and the real back ends over a direct network path or an SSH tunnel.
+    /// Computers nearby are found with Bonjour. The demo has its own local session.
     public static func live(options: LaunchOptions = LaunchOptions(), pasteboard: any LocalPasteboard) -> AppEnvironment {
         let registry = liveRegistry(printsTrace: options.reportsDiagnostics)
         let container: ModelContainer
@@ -199,8 +199,8 @@ public final class AppEnvironment {
     }
 
     /// The back ends of the live environment: Screen Sharing for Macs, VNC for everything else (and
-    /// as a Mac's last resort), and the simulated one for the demo computer. No fallback: a computer
-    /// whose back end is missing fails with an explanation rather than connect to something else.
+    /// as a Mac's last resort), plus explicitly simulated configurations. A missing back end fails
+    /// with an explanation instead of connecting to something else.
     /// `printsTrace`: the Apple back end prints what it does and what the Mac says, as
     /// `stagehandctl --trace` does, for reading from a device's console.
     public static func liveRegistry(printsTrace: Bool = false) -> BackendRegistry {
@@ -277,19 +277,13 @@ private extension SimulationScenario {
 
 extension SessionModel.Dependencies {
     /// A local practice session must never open a connection, request a password, sync a clipboard
-    /// or write to the real library. Its controls have their own preferences too.
-    @MainActor static func demo() -> Self {
+    /// or write to the real library. Only the clock and the source of input settings carry over.
+    @MainActor func forPractice() -> Self {
         var registry = BackendRegistry()
         registry.register(SimulatedBackend(scenario: .demo))
-        let defaults = UserDefaults(suiteName: "app.stagehand.remotedesktop.demo")!
-        var preferences = SessionPreferences()
-        preferences.inputPanel = .trackpad
-        preferences.dockedInputPanel = .deckKeyboard
-        preferences.clipboardMode = .off
-        preferences.save(to: defaults)
         return Self(
             ladder: ConnectionLadder(registry: registry, transports: SimulatedTransportFactory()),
-            secrets: InMemorySecretStore(), pasteboard: InMemoryPasteboard(), clock: SystemClock(),
+            secrets: InMemorySecretStore(), pasteboard: InMemoryPasteboard(), clock: clock,
             repository: nil, defaults: defaults
         )
     }

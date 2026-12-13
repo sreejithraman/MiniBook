@@ -33,6 +33,7 @@ struct TrackpadTools: View {
                 } label: {
                     Image(systemName: "square.and.pencil")
                 }
+                .disabled(!session.canPresent(.composeText))
                 .accessibilityLabel("Compose Text")
                 .accessibilityHint("Review typed or dictated text before sending it")
                 .accessibilityIdentifier("quick-compose")
@@ -94,6 +95,16 @@ struct TrackpadZoom: View {
             let zoom = { (position: Double) in
                 session.zoomFromTrackpad(to: viewport.fitScale * exp(min(1, max(0, position)) * range))
             }
+            let tap = { (point: CGPoint, count: Int) in
+                if point.y <= end {
+                    let scale = max(viewport.fitScale, viewport.scale)
+                    session.zoomFromTrackpad(to: scale * pow(1.25, Double(count)))
+                } else if count == 2 || point.y >= rail.size.height - end {
+                    session.setScaleToFit(true)
+                } else {
+                    zoom(1 - (point.y - end - radius) / travel)
+                }
+            }
             VStack(spacing: 0) {
                 Image(systemName: "plus.magnifyingglass")
                     .frame(height: end)
@@ -123,16 +134,8 @@ struct TrackpadZoom: View {
                         zoom((start ?? fraction) - drag.translation.height / travel)
                     }
             )
-            .onTapGesture(count: 2) { session.setScaleToFit(true) }
-            .onTapGesture { point in
-                if point.y <= end {
-                    session.zoomFromTrackpad(to: max(viewport.fitScale, viewport.scale) * 1.25)
-                } else if point.y >= rail.size.height - end {
-                    session.setScaleToFit(true)
-                } else {
-                    zoom(1 - (point.y - end - radius) / travel)
-                }
-            }
+            .onTapGesture(count: 2) { point in tap(point, 2) }
+            .onTapGesture { point in tap(point, 1) }
         }
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .frame(width: 44)

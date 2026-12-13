@@ -68,7 +68,7 @@ public enum DeckSurface: Sendable, Hashable {
 }
 
 /// Local tasks that temporarily take the keyboard away from the remote desktop.
-public enum SessionTool: String, Sendable, Identifiable {
+public enum SessionTool: Sendable, Identifiable {
     case composeText
     case gestureGuide
 
@@ -178,6 +178,17 @@ public struct SessionPreferences: Sendable, Hashable {
     public static let pointerSpeedRange: ClosedRange<Double> = 0.5...2.0
 
     public init() {}
+
+    /// Practice with the same pointer and scrolling as a real connection, starting from a clean desk.
+    var practice: Self {
+        var settings = Self()
+        settings.naturalScrolling = naturalScrolling
+        settings.pointerSpeed = pointerSpeed
+        settings.inputPanel = .trackpad
+        settings.dockedInputPanel = .deckKeyboard
+        settings.clipboardMode = .off
+        return settings
+    }
 
     private static let inputModeKey = "session.inputMode"
     private static let inputPanelKey = "session.inputPanel"
