@@ -34,7 +34,8 @@ struct InputDeck: View {
             let overlap = EdgeInsets(top: 0, leading: 0, bottom: height.map { $0 + proxy.safeAreaInsets.bottom } ?? 0,
                                      trailing: width.map { $0 + (division?.width ?? 0) + proxy.safeAreaInsets.trailing } ?? 0)
             // Reserve the deck's space across reconnects, even while the panel itself is hidden.
-            let reserved = !isDocked && session.uiState.deckSurface != nil
+            // The new arrangement can mount before the session has finished undocking.
+            let reserved = !isDocked && session.uiState.hasOverlayDeck
                 ? ViewInsets(overlap, layoutDirection: layoutDirection) : .zero
             ZStack {
                 if isDocked {

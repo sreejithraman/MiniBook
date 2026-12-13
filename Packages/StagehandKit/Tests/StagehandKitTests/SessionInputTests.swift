@@ -30,8 +30,13 @@ import Testing
         #expect(model.uiState.inputInsets == .zero)
         model.setInputPanel(.trackpad)
         model.setDeckDocked(true)
+        #expect(!model.uiState.hasOverlayDeck)
         model.setDeckOverlap(ViewInsets(right: 310))
         #expect(model.uiState.inputInsets == .zero)
+        model.setDeckDocked(false)
+        #expect(model.uiState.hasOverlayDeck)
+        model.setDeckOverlap(ViewInsets(right: 310))
+        #expect(model.uiState.viewport.availableRect.width == 530)
         model.disconnect()
     }
 
@@ -200,6 +205,56 @@ import Testing
         #expect(keys.last?.modifiers.hasCommand == locked)
     }
 
+    @Test(arguments: [true, false])
+    func hardwareAndOneShotCommandShareOneRemotePress(hardwareFirst: Bool) async throws {
+        let fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        if hardwareFirst { model.keyDown(.leftCommand, source: .hardware) }
+        model.tapModifier(.command)
+        if !hardwareFirst { model.keyDown(.leftCommand, source: .hardware) }
+        let copy = try #require(ShortcutCatalog.shortcut(withID: "editing.copy"))
+        model.perform(copy)
+        model.perform(copy)
+        model.keyUp(.leftCommand, source: .hardware)
+        let keys = session.receivedInput.compactMap(\.key)
+        #expect(model.uiState.modifiers.isEmpty)
+        #expect(keys.map(\.key) == [.leftCommand, .c, .c, .c, .c, .leftCommand])
+        #expect(keys.map(\.phase) == [.down, .down, .up, .down, .up, .up])
+        #expect(keys.filter { $0.key == .c }.allSatisfy { $0.modifiers == .leftCommand })
+    }
+
+    @Test func releasingHardwareCommandWhileItIsLockedLeavesTheLatchInCharge() async throws {
+        let fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        model.keyDown(.leftCommand, source: .hardware)
+        model.tapModifier(.command)
+        model.tapModifier(.command)
+        model.synchronizeHardwareModifiers([])
+        model.pressKey(.tab)
+        model.tapModifier(.command)
+        let keys = session.receivedInput.compactMap(\.key)
+        #expect(keys.map(\.key) == [.leftCommand, .tab, .tab, .leftCommand])
+        #expect(keys.map(\.phase) == [.down, .down, .up, .up])
+    }
+
+    @Test func releasingOneShotCommandKeepsTheOtherSideHeld() async throws {
+        let fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        model.keyDown(.rightCommand, source: .hardware)
+        model.tapModifier(.command)
+        model.perform(try #require(ShortcutCatalog.shortcut(withID: "editing.copy")))
+        model.keyUp(.rightCommand, source: .hardware)
+        let keys = session.receivedInput.compactMap(\.key)
+        #expect(keys.map(\.key) == [.rightCommand, .leftCommand, .c, .c, .leftCommand, .rightCommand])
+        #expect(keys.filter { $0.key == .leftCommand }.allSatisfy { $0.modifiers == .rightCommand })
+    }
+
     @Test func rapidShortcutsFinishBeforeTheNextPressAndBeforeReleaseAll() async throws {
         let fixture = try Fixture()
         let model = try await fixture.connectedModel()
@@ -334,8 +389,10 @@ import Testing
         model.disconnect()
     }
 
-    @Test func scrollDirectionAndPointerSpeedComeFromTheSavedSettings() async throws {
-        let fixture = try Fixture()
+    @Test(arguments: [false, true])
+    func scrollDirectionAndPointerSpeedComeFromTheSavedSettings(practice: Bool) async throws {
+        var fixture = try Fixture()
+        fixture.computer.isDemo = practice
         var preferences = SessionPreferences()
         #expect(preferences.naturalScrolling && preferences.pointerSpeed == 1)
         preferences.naturalScrolling = false
@@ -352,11 +409,23 @@ import Testing
             if case .scroll(let scroll) = event { scroll } else { nil }
         }.first
         #expect((scroll?.deltaY ?? 0) < 0, "with natural scrolling off the direction is reversed")
-        // Closing the session keeps the input settings it did not change.
+        // At a steady 120 pt/s there is no acceleration. A 12-point move at 2× travels 24 points.
         model.setInputMode(.trackpad)
+        func slide(_ phase: TouchSample.Phase, _ x: Double, _ timestamp: Double) {
+            let sample = TouchSample(id: 1, phase: phase, location: ViewPoint(x: x, y: 100), timestamp: timestamp)
+            model.handleTouches([sample], on: .stage)
+        }
+        slide(.began, 100, 1)
+        slide(.moved, 112, 1.1)
+        let before = model.uiState.pointer.x
+        slide(.moved, 124, 1.2)
+        let travel = (model.uiState.pointer.x - before) * model.uiState.viewport.scale
+        #expect(abs(travel - 24) < 0.01)
+        slide(.ended, 124, 1.3)
         model.disconnect()
         let after = SessionPreferences(defaults: fixture.defaults)
-        #expect(after.inputMode == .trackpad && !after.naturalScrolling && after.pointerSpeed == 2)
+        #expect(after.inputMode == (practice ? .touch : .trackpad))
+        #expect(!after.naturalScrolling && after.pointerSpeed == 2)
     }
 
     @Test func aPaneLearnedAfterConnectingStillGetsItsFittedDisplay() async throws {

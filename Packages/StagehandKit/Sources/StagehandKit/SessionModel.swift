@@ -1240,7 +1240,7 @@ public final class SessionModel: Identifiable {
 
     /// Overlay only. A change of orientation swaps the bottom and side insets together.
     public func setDeckOverlap(_ insets: ViewInsets) {
-        deckOverlap = uiState.isDeckDocked || uiState.deckSurface == nil ? .zero : insets
+        deckOverlap = uiState.hasOverlayDeck ? insets : .zero
         updateObstruction()
     }
 
@@ -1902,12 +1902,10 @@ public final class SessionModel: Identifiable {
     public func perform(_ shortcut: Shortcut) {
         guard acceptsInput else { return }
         finishShortcut()
-        var latch = uiState.modifiers
-        let chord = shortcut.chord(holding: keyboard.hardwareModifiers.union(latch.activeModifiers))
+        let chord = shortcut.chord(holding: keyboard.modifiers)
         send(chord.press)
         // Reserve one-shot modifiers for this chord before another press can see them.
-        let release = chord.release + latch.consumeOneShots().map(InputEvent.key)
-        uiState.modifiers = latch
+        let release = chord.release + updateLatch { $0.consumeOneShots() }
         let timer = Task { [weak self] in
             try? await Task.sleep(for: Shortcut.holdDuration)
             guard !Task.isCancelled else { return }
@@ -1935,9 +1933,8 @@ public final class SessionModel: Identifiable {
         source: KeyboardState.Source = .onScreen
     ) {
         guard acceptsInput else { return }
-        keyboard.latchedModifiers = uiState.modifiers.activeModifiers
         let events = keyboard.keyDown(key, characters: characters, charactersIgnoringModifiers: charactersIgnoringModifiers, source: source)
-        send(events)
+        sendKeyPresses(events)
         if !events.isEmpty, KeyboardState.repeats(key) { startRepeating(key, source: source) }
     }
 
@@ -1958,9 +1955,8 @@ public final class SessionModel: Identifiable {
 
     /// The matching key-up. Releasing a non-modifier key uses up one-shot modifiers.
     public func keyUp(_ key: KeyCode, source: KeyboardState.Source = .onScreen) {
-        keyboard.latchedModifiers = uiState.modifiers.activeModifiers
         let events = keyboard.keyUp(key, source: source)
-        send(events)
+        sendKeyPresses(events)
         if !events.isEmpty, key.modifier == nil { consumeOneShotModifiers() }
     }
 
@@ -1973,7 +1969,7 @@ public final class SessionModel: Identifiable {
     /// went elsewhere (Stage Manager, a ⌘ chord iPadOS kept) is let go of here and on the remote
     /// machine. See ``KeyboardState/synchronize(flags:)``.
     public func synchronizeHardwareModifiers(_ flags: KeyModifiers) {
-        send(keyboard.synchronize(flags: flags))
+        sendKeyPresses(keyboard.synchronize(flags: flags))
     }
 
     /// Whether any key is held right now (on screen or hardware).
@@ -2072,7 +2068,6 @@ public final class SessionModel: Identifiable {
     /// latched on screen) only V is pressed, so ⌘ is not let go of under the user's finger.
     private func pasteKeys() -> (events: [InputEvent], usesOneShots: Bool) {
         finishShortcut()
-        keyboard.latchedModifiers = uiState.modifiers.activeModifiers
         let held = keyboard.modifiers
         if held.hasCommand {
             return ([
@@ -2087,18 +2082,33 @@ public final class SessionModel: Identifiable {
     /// keys pass `.right`, so the remote machine sees the right-hand key.
     public func tapModifier(_ modifier: ModifierLatch.Modifier, side: ModifierLatch.Side = .left) {
         guard acceptsInput else { return }
-        var latch = uiState.modifiers
-        let events = latch.tap(modifier, side: side)
-        uiState.modifiers = latch
-        send(events.map(InputEvent.key))
+        send(updateLatch { $0.tap(modifier, side: side) })
     }
 
     private func consumeOneShotModifiers() {
         guard uiState.modifiers.hasOneShots else { return }
-        var latch = uiState.modifiers
-        let events = latch.consumeOneShots()
-        uiState.modifiers = latch
-        send(events.map(InputEvent.key))
+        send(updateLatch { $0.consumeOneShots() })
+    }
+
+    /// A modifier held both physically and by the latch has only one down and one up on the
+    /// remote machine. A change from either source leaves the other source's exact side alone.
+    private func updateLatch(_ change: (inout ModifierLatch) -> [KeyEvent]) -> [InputEvent] {
+        let changes = change(&uiState.modifiers)
+        keyboard.latchedModifiers = uiState.modifiers.activeModifiers
+        let held = keyboard.hardwareModifiers.subtracting(.function)
+        return changes.compactMap { key in
+            guard let flag = key.key?.modifier, held.isDisjoint(with: flag) else { return nil }
+            var key = key
+            key.modifiers.formUnion(held)
+            return .key(key)
+        }
+    }
+
+    private func sendKeyPresses(_ events: [InputEvent]) {
+        for event in events {
+            if case .key(let key) = event, let flag = key.key?.modifier, keyboard.latchedModifiers.contains(flag) { continue }
+            deliver(event)
+        }
     }
 
     private func send(_ events: [InputEvent]) {
@@ -2167,12 +2177,10 @@ public final class SessionModel: Identifiable {
         cancelGestures()
         interact(relative: false) { pointerInterpreter.cancel(context: &$0) }
         let keyUps = keyboard.releaseAll()
-        if notifyingRemote { send(keyUps) }
+        if notifyingRemote { sendKeyPresses(keyUps) }
         if !uiState.modifiers.isEmpty {
-            var latch = uiState.modifiers
-            let events = latch.releaseAll()
-            uiState.modifiers = latch
-            if notifyingRemote { send(events.map(InputEvent.key)) }
+            let events = updateLatch { $0.releaseAll() }
+            if notifyingRemote { send(events) }
         }
         if notifyingRemote { deliver(.releaseAll) }
     }

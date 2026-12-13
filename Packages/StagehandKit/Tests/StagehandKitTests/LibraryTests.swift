@@ -428,7 +428,7 @@ import Testing
         #expect(environment.repository.records().isEmpty)
     }
 
-    @Test func practiceUsesThePointerSettingsWithoutChangingTheSavedLayout() async throws {
+    @Test func practiceResetsItsLayoutWithoutChangingTheSavedOne() async throws {
         let fixture = try Fixture()
         let sessions = SessionStore {
             SessionModel.Dependencies(
@@ -442,7 +442,6 @@ import Testing
         saved.inputPanel = .systemKeyboard
         saved.dockedInputPanel = .trackpad
         saved.save(to: fixture.defaults)
-        #expect(saved.practice.pointerSpeed == saved.pointerSpeed && !saved.practice.naturalScrolling)
         let demo = sessions.open(.demo)
         try await waitUntil { demo.phase == .connected }
         #expect(fixture.backend.sessions.isEmpty)
@@ -458,6 +457,11 @@ import Testing
         demo.showDesktopOnly()
         demo.disconnect()
         #expect(SessionPreferences(defaults: fixture.defaults) == saved)
+        let reopened = sessions.open(.demo)
+        defer { reopened.disconnect() }
+        #expect(reopened !== demo)
+        #expect(reopened.uiState.inputPanel == .trackpad && !reopened.uiState.isFullScreen)
+        #expect(!reopened.uiState.areControlsCollapsed && reopened.uiState.controlStripPosition == nil)
     }
 
     @Test func aFailedSessionCanAskForTheEditor() async throws {

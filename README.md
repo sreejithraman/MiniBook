@@ -42,6 +42,7 @@ choose **More → Disconnect**.
 - **Review text before sending.** Tap the pencil below the trackpad or choose **More → Compose Text**.
   Type or dictate, then tap **Send** to type the draft at the remote cursor. Stagehand asks before
   sending line breaks, which can run commands or send messages. It adds no Return at the end.
+  If the connection drops, Stagehand discards the draft so it cannot reach a new session.
 - **Move the toolbar.** Drag it to any edge of the display. It turns to follow the edge and remembers
   its position. Tap the six-dot grip to collapse the toolbar. Tap the grip again to reopen it.
   When there’s room, zoom controls, Files, Mute Sound, View and Quality move out of More and onto
