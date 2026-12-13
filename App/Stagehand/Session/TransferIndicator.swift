@@ -1,5 +1,6 @@
 // Copyright © 2026 Turing Software, LLC
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Modified 2026-12-13. Show only the progress ring in the floating toolbar.
 
 import SwiftUI
 import StagehandKit
@@ -12,8 +13,7 @@ import StagehandKit
 /// opens Files.
 struct TransferIndicator: View {
     let activity: TransferQueue.Activity
-    /// Stacked, for the strip standing up as a column.
-    var vertical = false
+    var compact = false
     var action: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -52,9 +52,8 @@ struct TransferIndicator: View {
     }
 
     var body: some View {
-        let layout = vertical ? AnyLayout(VStackLayout(spacing: 2)) : AnyLayout(HStackLayout(spacing: 5))
         Button(action: action) {
-            layout {
+            HStack(spacing: 5) {
                 ZStack {
                     Circle()
                         .stroke(.primary.opacity(0.25), lineWidth: 2.5)
@@ -69,22 +68,23 @@ struct TransferIndicator: View {
                         .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
                 }
                 .frame(width: 26, height: 26)
-                if let remaining {
+                if !compact, let remaining {
                     Text(remaining, format: .number)
                         .font(.subheadline.weight(.semibold))
                         .monospacedDigit()
                         .foregroundStyle(.primary)
                 }
             }
-            .padding(vertical ? .vertical : .horizontal, 9)
-            .frame(minWidth: 44, minHeight: 44)
+            .padding(.horizontal, compact ? 0 : 9)
+            .frame(minWidth: compact ? 36 : 44, idealWidth: 44, maxWidth: compact ? 44 : nil,
+                   minHeight: compact ? 36 : 44, idealHeight: 44, maxHeight: 44)
             .contentShape(.capsule)
         }
         .buttonStyle(.plain)
         // A piece of a bar: it cannot grow with the text, so it is shown large while held instead.
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .accessibilityShowsLargeContentViewer { Label(summary, systemImage: symbol) }
-        .glassEffect(.regular.interactive(), in: .capsule)
+        .glassEffect(compact ? .identity : .regular.interactive(), in: .capsule)
         .accessibilityLabel("File Transfers")
         .accessibilityValue(summary)
         .accessibilityHint("Opens Files")

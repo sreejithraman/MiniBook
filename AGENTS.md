@@ -19,6 +19,9 @@ read-only requests and preserve other people's changes.
 
 ## Working safely
 
+- Open pull requests only against `sreejithraman/Stagehand` unless the user explicitly requests
+  another repository. Verify the target owner and repository before creating the PR. If a tool
+  cannot confirm the destination, use one that lets you specify it explicitly.
 - Keep public project URLs, credits and licences. Keep secrets, private machine details and raw
   captures out of Git, logs and replies. Local settings belong in the ignored `.env`.
 - Use assigned resources. For real connections follow [live testing](.agents/skills/live-testing/SKILL.md).

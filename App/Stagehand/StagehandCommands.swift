@@ -119,13 +119,13 @@ struct StagehandCommands: Commands {
             }
             .disabled(session?.externalDisplayMode == .externalOnly)
             Menu("On-Screen Input") {
-                ForEach(InputPanel.allCases, id: \.self) { panel in
+                ForEach(InputPanel.choices(docked: session?.uiState.isDeckDocked == true), id: \.self) { panel in
                     if panel == .hidden { Divider() }
                     Toggle(panel.title, isOn: Binding(get: { session?.uiState.inputPanel == panel }, set: { if $0 { session?.setInputPanel(panel) } }))
                         .keyboardShortcut(session?.inputPanelAfterToggle == panel ? KeyboardShortcut(KeyEquivalent(AppShortcut.inputPanel), modifiers: AppShortcut.modifiers) : nil)
-                        .disabled(session?.uiState.isDeckDocked == true && !panel.isAvailableDocked)
                 }
             }
+            .disabled(session?.acceptsInput != true)
             Menu("Paste") {
                 Button("From Clipboard") { session?.pasteDeviceClipboard() }
                 Button("Password…") { session?.setPasswordEntryPresented(true) }

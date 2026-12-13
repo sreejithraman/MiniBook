@@ -70,7 +70,19 @@ final class LiveConnectionTests: XCTestCase {
         print("LIVE RETINA VALUE: \(app.remoteDisplay.value as? String ?? value)")
         save(app, "live-retina-landscape")
         app.showControls()
-        app.buttons["scale-to-fit"].waitToExist().tap()
+        let fit = app.buttons["scale-to-fit"]
+        if fit.exists {
+            if fit.isEnabled { fit.tap() }
+        } else {
+            app.openViewMenu()
+            // Submenus can lose their identifiers. Exercise fitting even when the session starts fitted.
+            let command = app.buttons["Scale to Fit"].waitToExist()
+            if !command.isEnabled {
+                app.buttons["Actual Size"].waitToExist().tap()
+                app.openViewMenu()
+            }
+            command.waitToExist().tap()
+        }
         Thread.sleep(forTimeInterval: 2)
         print("LIVE RETINA FITTED: \(app.remoteDisplay.value as? String ?? "")")
         save(app, "live-retina-landscape-fitted")
@@ -88,9 +100,7 @@ final class LiveConnectionTests: XCTestCase {
         _ = connect(app, host, expecting: "Standard")
         Thread.sleep(forTimeInterval: 3)
         save(app, "live-standard-adaptive")
-        app.showControls()
-        app.buttons["more-menu"].waitToExist().tap()
-        app.buttons["quality-menu"].waitToExist().tap()
+        app.tapSessionControl("quality-menu")
         XCTAssertTrue(app.buttons["Adaptive Quality"].waitForExistence(timeout: 5), "Standard sessions offer a quality choice")
         app.buttons["Full Quality"].tap()
         Thread.sleep(forTimeInterval: 3)
@@ -123,8 +133,7 @@ final class LiveConnectionTests: XCTestCase {
         Thread.sleep(forTimeInterval: 3)
         save(app, "live-ssh-tunnel-standard")
 
-        app.buttons["more-menu"].tap()
-        app.buttons["open-files"].waitToExist().tap()
+        app.tapSessionControl("open-files")
         // The Mac's home folder, listed over SFTP on the tunnel's own connection.
         let anyEntry = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "file-")).firstMatch
         XCTAssertTrue(anyEntry.waitForExistence(timeout: 30), "an SFTP listing should appear")
@@ -165,15 +174,13 @@ final class LiveConnectionTests: XCTestCase {
         // Plain VNC encrypts nothing, and says so.
         _ = waitConnected(app, expecting: "Standard · VNC · Not Secure")
         save(app, "live-vnc")
-        app.showControls()
-        app.buttons["more-menu"].waitToExist().tap()
-        app.buttons["quality-menu"].waitToExist().tap()
+        app.tapSessionControl("quality-menu")
         XCTAssertTrue(app.buttons["Adaptive Quality"].waitForExistence(timeout: 5), "VNC sessions offer a quality choice")
         save(app, "live-vnc-quality-menu")
         app.buttons["Full Quality"].tap()
         Thread.sleep(forTimeInterval: 3)
         save(app, "live-vnc-full")
-        app.buttons["close-session"].waitToExist().tap()
+        app.disconnectSession()
         delete(app, card: card)
     }
 
@@ -262,8 +269,7 @@ final class LiveConnectionTests: XCTestCase {
         let name = ProcessInfo.processInfo.environment["STAGEHAND_UPLOAD_NAME"] ?? "stagehand-live-upload.txt"
         let app = launchAndAdd(host) { _ in }
         _ = connect(app, host, expecting: "High Performance")
-        app.buttons["more-menu"].waitToExist().tap()
-        app.buttons["open-files"].waitToExist().tap()
+        app.tapSessionControl("open-files")
         // Without SSH the Mac cannot be browsed: sending, and an offer to sign in for more.
         app.buttons["files-send"].waitToExist(30).tap()
         save(app, "live-files-send-only")
@@ -285,8 +291,7 @@ final class LiveConnectionTests: XCTestCase {
     /// (`Scripts/live-app-checks.sh`) checks afterwards that the Mac still has the file and that
     /// what arrived here is the same.
     ///
-    /// Standard mode, full screen: the picture is then the Mac's own display, fitted and centred
-    /// in the screen, so a place on the desktop is a place on the screen that can be worked out.
+    /// Standard mode shows the Mac's own display. The file position is relative to that picture.
     @MainActor
     func testDraggingAFileFromTheMacOntoTheWell() throws {
         let host = try host()
@@ -298,34 +303,22 @@ final class LiveConnectionTests: XCTestCase {
             app.staticTexts["Connection"].tap()
             self.choose(app, picker: "Mode", option: "Standard")
         }
-        let value = connect(app, host, expecting: "Standard")
+        _ = connect(app, host, expecting: "Standard")
         app.enterFullScreen()
         Thread.sleep(forTimeInterval: 2)
-        let display = try XCTUnwrap(Self.displaySize(in: value), "no display size in “\(value)”")
-        let screen = app.remoteDisplay.frame
-        let scale = min(screen.width / CGFloat(display.width), screen.height / CGFloat(display.height))
-        let picture = CGRect(
-            x: screen.midX - CGFloat(display.width) * scale / 2,
-            y: screen.midY - CGFloat(display.height) * scale / 2,
-            width: CGFloat(display.width) * scale,
-            height: CGFloat(display.height) * scale
-        )
-        print("LIVE DRAG PICTURE: \(picture) for display \(display)")
+        let picture = app.element("remote-picture").waitToExist()
+        print("LIVE DRAG PICTURE: \(picture.frame)")
         save(app, "live-drag-before")
-        let origin = app.coordinate(withNormalizedOffset: .zero)
-        let file = origin.withOffset(CGVector(dx: picture.minX + picture.width * fractions[0], dy: picture.minY + picture.height * fractions[1]))
-        // The well is not there before the Mac has started its drag; it comes up at the top of
-        // the picture, in the middle.
-        let well = origin.withOffset(CGVector(dx: picture.midX, dy: picture.minY + 46))
+        let file = picture.coordinate(withNormalizedOffset: CGVector(dx: fractions[0], dy: fractions[1]))
+        // The well appears at the top of the picture only once the Mac starts its drag.
+        let well = picture.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: 46))
         // A long press, then the finger moves: the button goes down as it starts to, which is
         // what makes the Finder pick the file up, and comes up over the well.
         file.press(forDuration: 0.8, thenDragTo: well, withVelocity: .slow, thenHoldForDuration: 2.5)
         Thread.sleep(forTimeInterval: 1)
         save(app, "live-drag-after")
 
-        app.showControls()
-        app.buttons["more-menu"].waitToExist().tap()
-        app.buttons["open-files"].waitToExist().tap()
+        app.tapSessionControl("open-files")
         let row = app.element("transfer-\(name)")
         XCTAssertTrue(row.waitForExistence(timeout: 30), "letting go over the well should start a download of \(name)")
         let saved = NSPredicate(format: "label CONTAINS %@", "Saved to Files")
@@ -358,18 +351,15 @@ final class LiveConnectionTests: XCTestCase {
             app.staticTexts["Connection"].tap()
             self.choose(app, picker: "Mode", option: "Standard")
         }
-        let value = connect(app, host, expecting: "Standard")
-        let display = try XCTUnwrap(Self.displaySize(in: value), "no display size in “\(value)”")
+        _ = connect(app, host, expecting: "Standard")
         let files = XCUIApplication(bundleIdentifier: "com.apple.DocumentsApp")
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let origin = springboard.coordinate(withNormalizedOffset: .zero)
 
         /// A place on the Mac's desktop, in fractions of its picture as it is fitted now.
         func place(_ across: CGFloat, _ down: CGFloat) -> XCUICoordinate {
-            let stage = app.remoteDisplay.frame
-            let scale = min(stage.width / CGFloat(display.width), stage.height / CGFloat(display.height))
-            let size = CGSize(width: CGFloat(display.width) * scale, height: CGFloat(display.height) * scale)
-            return origin.withOffset(CGVector(dx: stage.midX - size.width / 2 + size.width * across, dy: stage.midY - size.height / 2 + size.height * down))
+            let picture = app.element("remote-picture").waitToExist().frame
+            return origin.withOffset(CGVector(dx: picture.minX + picture.width * across, dy: picture.minY + picture.height * down))
         }
         func drag(_ name: String, to target: XCUICoordinate) {
             let item = files.cells.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch.waitToExist(15)
@@ -461,9 +451,7 @@ final class LiveConnectionTests: XCTestCase {
         if app.windows.firstMatch.frame.width < springboard.windows.firstMatch.frame.width || !app.buttons["more-menu"].isHittable {
             save(app, "live-drop-files-closed")
         }
-        app.showControls()
-        app.buttons["more-menu"].waitToExist().tap()
-        app.buttons["open-files"].waitToExist().tap()
+        app.tapSessionControl("open-files")
         let sent = NSPredicate(format: "label CONTAINS %@", "Sent")
         for name in ["wfh-drop-file.txt", "wfh-drop-folder"] {
             let row = app.element("transfer-\(name)")
@@ -712,7 +700,7 @@ final class LiveConnectionTests: XCTestCase {
 
     @MainActor
     private func disconnectAndDelete(_ app: XCUIApplication, _ host: Host) {
-        app.buttons["close-session"].waitToExist().tap()
+        app.disconnectSession()
         app.buttons["computer-\(host.address)"].waitToExist()
         delete(app, host)
     }
