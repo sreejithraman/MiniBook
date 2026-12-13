@@ -937,6 +937,19 @@ final class SessionFlowTests: XCTestCase {
     }
 
     @MainActor
+    func testMacKeyLabelsMatchTouchesInARightToLeftDemo() {
+        let app = XCUIApplication.stagehand(scenario: "empty", autoConnect: true, extra: [
+            "-StagehandFoldOverride", "docked", "-AppleTextDirection", "YES", "-NSForceRightToLeftWritingDirection", "YES"
+        ])
+        app.remoteDisplay.waitToExist()
+        let connection = app.element("connection-menu").waitToExist()
+        XCTAssertGreaterThan(connection.frame.midX, app.buttons["more-menu"].frame.midX)
+        app.element("mac-key-s").waitToExist().tap()
+        app.element("mac-key-f").tap()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “sf”"))
+    }
+
+    @MainActor
     func testLaptopKeyboardModifiers() {
         let app = openSessionForControls(docked: true)
         let command = app.element("mac-keyboard").descendants(matching: .any).matching(identifier: "modifier-command").firstMatch

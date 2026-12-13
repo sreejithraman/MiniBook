@@ -161,6 +161,10 @@ private struct DeckPanel: View {
                     trackpadFrames: trackpad.map(CGRect.init)
                 )
             }
+            // DeckLayout measures Mac keys and their touch targets from the same physical left edge.
+            .transformEnvironment(\.layoutDirection) { direction in
+                if showsKeys { direction = .leftToRight }
+            }
             .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: growth)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: showsKeys)
         }
