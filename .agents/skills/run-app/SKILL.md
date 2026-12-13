@@ -1,83 +1,43 @@
 ---
 name: run-app
-description: Build, install and launch the Stagehand app on an iOS simulator or a connected iPhone or iPad, against the simulated back end or a real computer, and look at the result. Use it to see a change working, reproduce a reported UI bug, prepare simulators or a device for someone to test by hand, or investigate a crash or freeze.
+description: Build, launch or debug Stagehand on an assigned simulator or device, including crash and freeze investigation.
 ---
 
-# Running the app
+# Run Stagehand
 
-Commands, launch arguments and what simulators cannot do are in
-[Docs/testing.md](../../../Docs/testing.md); read it first. This page adds the order of work and the
-mistakes to avoid.
+Choose the host's supported build and device tools. Use an assigned simulator or a device the user
+authorised. Keep other sessions intact. Never erase a device to clear application state.
 
-## Before building
+## Simulated sessions
 
-- `Stagehand.xcodeproj` is generated. Run `xcodegen generate` after adding, moving or removing a
-  source file, but never while a build or test run is using the project.
-- Give each concurrent job its own `-derivedDataPath` (`DerivedData` for tests and the scripts,
-  `DerivedData-device` for a device). Two `xcodebuild` runs in one folder wait on each other or fail.
-- Look at `xcrun simctl list devices booted` and `uptime` first. Use a simulator that is already
-  booted if it suits; shut down the ones you booted when you finish, and leave the others as they
-  were. Never erase a simulator: its library and settings may be someone's test set-up.
+XcodeGen creates the project from `project.yml`. On a Mac, run `Scripts/bootstrap.sh` before the
+first app build or after changing the project inputs. Keep concurrent builds in separate derived
+data directories and avoid regenerating a project in use.
 
-## On a simulator
+Use the [launch arguments](../../../Docs/testing.md#launch-arguments) to reach the state under test.
+For example, `-StagehandUITestMode -StagehandScenario hp -StagehandAutoConnect` opens a simulated
+High Performance session with a seeded library. Omit auto-connect to inspect the library.
+[Live testing](../live-testing/SKILL.md) covers real connections.
 
-1. Build once: the `build-for-testing` command under "Testing by hand" in testing.md.
-2. Install and launch with the launch arguments you need:
-   `xcrun simctl install <udid> DerivedData/Build/Products/Debug-iphonesimulator/Stagehand.app`, then
-   `xcrun simctl launch --terminate-running-process <udid> app.stagehand.remotedesktop -StagehandUITestMode -StagehandScenario hp -StagehandAutoConnect`.
-   `-StagehandUITestMode` replaces the library with seeded computers; leave it out to keep the
-   simulator's own library.
-3. Look: `xcrun simctl io <udid> screenshot <file>.png`, then read the picture.
-4. To tap, type or reach a state the launch arguments do not give, write a temporary XCUITest that
-   finds elements by accessibility identifier and saves screenshots, run it with `-only-testing`,
-   and delete it afterwards. Existing tests in `App/StagehandUITests` show the helpers.
+Check the build result before launching. Verify the intended screen or action in the installed
+build. Release borrowed devices after use and leave other simulators running.
 
-To reproduce a bug reported from a device, reproduce it in a simulator first, with the same device
-family and system version if you can, and fix it there. Then install on the device for the reporter
-to confirm.
+## Physical devices
 
-## On a device
+Check local configuration with `Scripts/env.sh check STAGEHAND_DEVELOPMENT_PROFILE STAGEHAND_DEVICE`.
+On a Mac, [install-on-device.sh](scripts/install-on-device.sh) builds, installs and launches using
+that configuration. For an existing CI archive use the [signing instructions](../../../Docs/testing.md#continuous-integration-and-releases).
 
-`scripts/install-on-device.sh` builds, installs and launches, and stops if the build fails. Without
-that check a failed build leaves the old app on the device and the launch looks like a success.
+Use the authorised device and signing profile. Keep identifiers, signing material and local paths
+private. Only the owner can unlock the device or approve trust. If the profile does not cover the
+app and device, report the mismatch without changing the developer account.
 
-```
-.agents/skills/run-app/scripts/install-on-device.sh [device udid] [launch arguments…]
-```
+## Crashes and freezes
 
-- The device and the development profile come from `.env`. Run
-  `Scripts/env.sh check STAGEHAND_DEVELOPMENT_PROFILE STAGEHAND_DEVICE` first.
-- If the profile is missing, ask the person for the path to their development profile; do not pick
-  one from the keychain or Xcode's folder yourself. Save it with
-  `Scripts/env.sh set STAGEHAND_DEVELOPMENT_PROFILE <path>` once they agree, or when they ask you to
-  remember it. Do the same when they say it has been renewed or replaced.
-- If the device is missing, or the person names another one, save it with
-  `Scripts/env.sh set STAGEHAND_DEVICE --connected [model]`, which keeps the identifier out of the
-  conversation. Keep the team, the profile and the device identifier out of files, commits and
-  reports.
-- To try the build that GitHub Actions made rather than a local one, download the run's
-  `Stagehand.xcarchive` artifact (`gh run download <run id> -n Stagehand.xcarchive -D <folder>`)
-  and run `Scripts/sign-archive.sh device <folder>/Stagehand.xcarchive.zip`.
-- Signing needs a profile that covers the bundle identifier and that device. If none does, that is
-  for the person to fix in their developer account.
-- A locked device refuses the launch. The install has still happened: ask the person to open the app.
-- "Developer App Certificate is not trusted" on launch has gone away on a second try.
-- Use only the device you were asked to use.
+Capture the triggering steps, OS, build and the first relevant crash frames or blocked thread.
+A UIKit layout call made synchronously from a SwiftUI update can re-enter layout. A large
+`EXC_RESOURCE` termination may indicate memory pressure. Compare against a plain system control
+or a second runtime when the fault appears simulator-specific.
 
-## A crash or a freeze
-
-- Start from what the person did last. Ask which control they touched, then reproduce that in a
-  simulator, where the debugger and the logs are within reach.
-- On a device, `xcrun devicectl device process launch --console …` shows the app's output. Attaching
-  LLDB from a script does not hold the process. Crash logs come off with
-  `xcrun devicectl device info files --device <udid> --domain-type systemCrashLogs` and
-  `devicectl device copy from`. A system log archive (`log collect --device-udid`) needs root, so ask
-  the person to run it.
-- A freeze with the main thread inside SwiftUI's graph is usually a view update that re-enters
-  itself; see "SwiftUI and UIKit" in the coding guide. A kill with `EXC_RESOURCE` is memory.
-- To tell an app bug from a simulator bug, repeat the step with a plain system control in its place.
-
-## Afterwards
-
-Remove temporary tests, tracing and launch-argument switches you added. If strings changed, run
-`Scripts/sync-string-catalogs.py`.
+Reproduce on the closest available target, verify the fix in a fresh build and remove temporary
+instrumentation. Distinguish observed behaviour from any device-specific gap.

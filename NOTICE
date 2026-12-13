@@ -11,22 +11,25 @@ This product includes or builds on the following third-party work.
 
 libsrtp — https://github.com/cisco/libsrtp
   Copyright © 2001–2017 Cisco Systems, Inc. BSD 3-Clause License.
-  Compiled from source in Packages/SwiftSRTP (git submodule, unmodified).
+  The SwiftSRTP module uses the CLibSRTP static library.
 
 libssh2 — https://github.com/libssh2/libssh2
   Copyright © 2004–2023 Sara Golemon, Daniel Stenberg, Simon Josefsson, The Written Word, Inc.
-  and others (see the submodule's COPYING). BSD 3-Clause License.
-  Compiled from source in Packages/SwiftSSH2 (git submodule, unmodified).
+  and others (see libssh2/COPYING). BSD 3-Clause License.
+  The SwiftSSH2 module uses the LibSSH2 static library.
 
 OpenSSL — https://github.com/openssl/openssl
   Copyright © 1998–2026 The OpenSSL Project Authors. Apache License 2.0.
-  Built from source by Scripts/build-deps.sh (git submodule in ThirdParty/openssl, unmodified).
+  The COpenSSL product provides libcrypto and libssl for SSH and VNC.
 
 LibVNCServer (its client half, LibVNCClient) — https://github.com/LibVNC/libvncserver
   Copyright © 1999 AT&T Laboratories Cambridge; © 2000–2002 Constantin Kaplinsky;
-  © 2001–2003 Johannes E. Schindelin and others (see the submodule's AUTHORS).
+  © 2001–2003 Johannes E. Schindelin and others (see libvncserver/AUTHORS).
   GNU General Public License, version 2 or later; used here under version 3.
-  Compiled from source in Packages/SwiftVNCClient (git submodule, unmodified).
+  The SwiftVNCClient module uses the LibVNCClient static library.
+
+The native dependency release includes the upstream sources, licences, pinned revisions,
+configuration headers and build script in NativeSources.tar.gz.
 
 BigInt — https://github.com/attaswift/BigInt
   Copyright © 2016–2017 Károly Lőrentey. MIT License.

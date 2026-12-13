@@ -13,7 +13,7 @@
 #   Scripts/ui-test.sh --no-build ipad -only-testing:StagehandUITests/SessionFlowTests
 #   Scripts/ui-test.sh --pause-vms              stops UTM's running virtual machines for the run
 #
-#   Scripts/ui-test.sh iphone -- -only-testing:StagehandUITests/SupportTests -test-iterations 5
+#   Scripts/ui-test.sh iphone -- -only-testing:StagehandUITests/SessionFlowTests/testAboutShowsStagehandVersionAndUpstreamCredit -test-iterations 5
 #
 # Arguments that start with "-" and are not the script's own go to xcodebuild, and so does all that
 # follows "--". Results are kept in
