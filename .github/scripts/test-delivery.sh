@@ -15,25 +15,16 @@ selection="$(jq -erf .github/scripts/iphone.jq <<'RUNTIMES'
 {"devices":{
   "com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19,1":[{"name":"iPhone 18 Pro","udid":"different-model"}],
   "com.apple.CoreSimulator.SimRuntime.iOS-26-9":[{"name":"iPhone 17","udid":"older"}],
-  "com.apple.CoreSimulator.SimRuntime.iOS-27-1":[{"name":"iPhone 17","udid":"selected"}],
+  "com.apple.CoreSimulator.SimRuntime.iOS-27-1-iPhone18,3":[{"name":"iPhone 17","udid":"selected"}],
   "com.apple.CoreSimulator.SimRuntime.watchOS-27-2":[{"name":"Apple Watch","udid":"not-ios"}]
 }}
 RUNTIMES
 )"
-[[ "$selection" == $'selected\ttrue' ]]
-
-# A patched 27.2 simulator still needs the first launch. The fix ships with 27.3.
-for version in 26-5 27-0 27-2-1 27-3 28-0; do
-    case "$version" in
-        27-0|27-2-1) warm=true ;;
-        *) warm=false ;;
-    esac
-    selection="$(jq -erf .github/scripts/iphone.jq <<RUNTIME
-{"devices":{"com.apple.CoreSimulator.SimRuntime.iOS-$version":[{"name":"iPhone 17","udid":"phone"}]}}
-RUNTIME
-)"
-    [[ "$selection" == $'phone\t'"$warm" ]]
-done
+[[ "$selection" == selected ]]
+if jq -erf .github/scripts/iphone.jq <<<'{"devices": {}}' >/dev/null 2>&1; then
+    echo "Expected simulator selection to fail without an iPhone" >&2
+    exit 1
+fi
 
 cat > "$work/asc" <<'FAKE'
 #!/bin/bash

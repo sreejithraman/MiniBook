@@ -1,7 +1,9 @@
 # Testing
 
-Run `Scripts/bootstrap.sh` once before anything below. In the commands, replace each `<…>` with a
-value; `xcrun simctl list devices available` lists the simulators and their identifiers.
+Run `Scripts/bootstrap.sh` to generate the app project. Package tests and `stagehandctl` work
+directly from a fresh checkout. The first build needs network access to resolve dependencies.
+In the commands, replace each `<…>` with a value. `xcrun simctl list devices available` lists
+the simulators and their identifiers.
 
 ## Local settings
 
@@ -31,15 +33,46 @@ UUID are read from the profile itself.
 Scripts/test.sh
 ```
 
-Runs `swift test` for every package on this Mac; `swift test --package-path Packages/<Name> --filter
-<pattern>` runs one package or one test. The script runs as many tests at a time as the Mac has
-cores, through `SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH`. `swift test` on its own starts all
-of a package's tests at once, and StagehandKit's then time out on a machine with few cores, such as
-a CI runner. Nothing here touches the network: protocol code is
+This runs `swift test` once for the [root package](../Package.swift) on an Apple silicon Mac.
+Pass a filter to run just one module or test, e.g. `Scripts/test.sh --filter SwiftSRTPTests`.
+The script clears the live host unless given `--live` and limits concurrency to the Mac's core
+count. Override `SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH` to tune it on a busy machine.
+
+After SwiftPM resolves the dependencies, the local tests need no external network. Protocol code is
 tested against recorded fixtures and scripted servers (`ScriptedMac` for Apple's protocol, a scripted
 RFB server for LibVNCClient, an `sshd` on the loopback interface for SSH), and network conditions
 are simulated with a seeded impairment layer. Every back end also has to pass the conformance suite in
 `RemoteDesktopConformance`.
+
+## Native libraries
+
+SwiftPM resolves static XCFrameworks for arm64 macOS, iOS devices and iOS Simulator. The SSH
+and VNC wrappers link the same OpenSSL library. Their C shims build alongside the Swift wrappers,
+so a change to a shim does not require a new native release.
+
+For a dependency upgrade, update the release tag and commit in `Scripts/native/sources`. Check
+the configuration headers in that directory and the source lists and flags in
+`Scripts/build-deps.sh` against the new release. Run the **Native libraries** workflow or, on
+an Apple silicon Mac with Xcode and XcodeGen, run both commands from the project root.
+
+```
+Scripts/build-deps.sh
+Scripts/test-deps.sh
+```
+
+The test script verifies `Artifacts/Native/SHA256SUMS` and sets `STAGEHAND_TEST_NATIVE=1` for
+its child processes so the manifest uses the local archives. It runs the package tests and links
+the unsigned Release app for device and simulator. The workflow keeps the tested files as its
+`Native` artifact. It has no publication credentials.
+
+For a new dependency release, publish the four tested ZIPs, `NativeSources.tar.gz` and
+`SHA256SUMS` together under a new prerelease tag. Keep existing release assets intact so
+older checkouts can resolve their pins.
+
+To adopt a published release, verify its archives, update `nativeRelease` and the four
+checksums in `Package.swift`, then run `Scripts/test.sh` from a fresh checkout. To rebuild
+without fetching anything, extract `NativeSources.tar.gz` and run
+`Source/Scripts/build-deps.sh --offline`.
 
 ## UI tests and screenshots
 
@@ -93,19 +126,6 @@ are set.
 
 `xcodebuild` passes a variable to the tests only when its name starts with `TEST_RUNNER_`, which it
 strips: `TEST_RUNNER_STAGEHAND_TEST_HOST=… xcodebuild test …`. The scripts do this.
-
-### Donations
-
-The Support Us sheet sells one non-consumable, `Donations.productID`; App Store Connect has to offer
-it under the same identifier. In a simulator the App Store is stood in for by
-`App/StagehandUITests/Donations.storekit`: the scheme's Run action uses it when the app is run from
-Xcode, and the UI tests load it with `SKTestSession`. An app launched with `simctl` has no store, and
-the sheet shows the donation as unavailable.
-
-On a fresh iOS 27.0–27.2 simulator, StoreKit can miss the first test session's configuration.
-CI runs `SupportTests/testOpeningSupportUsStartsTheCountAgain` in its own test process first.
-That test opens the sheet without making a purchase. The full suite then runs on the same simulator.
-Apple lists the [first-launch fix in iOS 27.3](https://developer.apple.com/documentation/ios-ipados-release-notes/ios-ipados-27_3-release-notes).
 
 ### The iPhone Duo simulator
 
@@ -189,8 +209,7 @@ booted, ready to use.
 | `-StagehandExternalMode mirror\|externalOnly\|dual` | Overrides the external display mode. |
 | `-StagehandWindowed` | Behaves as in a window smaller than the screen. |
 | `-StagehandThumbnails <folder>` | A JPEG in the folder named after a seeded computer (`Studio Mac.jpg`) is its thumbnail in the library. |
-| `-StagehandSessionCount <n>` | Starts as after `n` sessions, with no prompt answered: the donation tip shows from 10, and the system's review prompt is asked for when the fifth session ends. On a real device it replaces what the app had counted; `0` is a clean start. |
-| `-StagehandDiagnostics` | Puts what UI tests read (zoom, display size, input received) in the remote display's accessibility value, also against a real computer. Implied by `-StagehandUITestMode`. Given by itself, it also keeps the prompts for a review and a donation away. |
+| `-StagehandDiagnostics` | Puts what UI tests read (zoom, display size, input received) in the remote display's accessibility value, also against a real computer. Implied by `-StagehandUITestMode`. |
 
 ## Live tests
 
@@ -231,16 +250,16 @@ Scripts/set-test-host.sh --delete studio
 
 ## stagehandctl
 
-`Tools/stagehandctl` drives the same back ends as the app from a terminal. Run it without arguments
-for the full list of commands and options.
+`Tools/stagehandctl` drives the same back ends as the app from a terminal. Build it with
+`swift build --product stagehandctl`. Run `swift run stagehandctl` without arguments for help.
 
 ```
-swift run --package-path Tools/stagehandctl stagehandctl probe <mac>
-swift run --package-path Tools/stagehandctl stagehandctl session <mac> --mode hp --stats --trace
-swift run --package-path Tools/stagehandctl stagehandctl session <mac> --mode hp --loss 1 --seed 7   # seeded packet loss
-swift run --package-path Tools/stagehandctl stagehandctl session <mac> --backend vnc
-swift run --package-path Tools/stagehandctl stagehandctl session <mac> --ssh --files
-swift run --package-path Tools/stagehandctl stagehandctl proxy <mac> --output DIR
+swift run stagehandctl probe <mac>
+swift run stagehandctl session <mac> --mode hp --stats --trace
+swift run stagehandctl session <mac> --mode hp --loss 1 --seed 7   # seeded packet loss
+swift run stagehandctl session <mac> --backend vnc
+swift run stagehandctl session <mac> --ssh --files
+swift run stagehandctl proxy <mac> --output DIR
 ```
 
 `proxy` stands in for the Mac on `127.0.0.1:55900` and records, in plaintext, what Apple's Screen
@@ -290,9 +309,8 @@ groups. To repeat one locally, run `Scripts/test.sh --group apple`, `app` or `ne
 The archive job keeps the unsigned `Stagehand.xcarchive` zip for 30 days.
 
 On `main`, an independent iPhone job compiles the UI tests before starting the simulator and reports
-their results in the workflow summary. Caches are saved from `main` only:
-OpenSSL, keyed on its submodule commit and the Xcode version, and Xcode's compilation cache for the
-archive, which is keyed on content and so carries over to a fresh checkout.
+their results in the workflow summary. Only `main` saves the archive job's Xcode compilation cache.
+It is keyed on content and carries over to a fresh checkout.
 
 `Scripts/sign-archive.sh` signs such an archive, or the zip of one, with the settings above:
 

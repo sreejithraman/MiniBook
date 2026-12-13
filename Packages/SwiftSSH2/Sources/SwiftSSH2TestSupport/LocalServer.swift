@@ -168,7 +168,8 @@ public final class LocalSSHServer: @unchecked Sendable {
         KbdInteractiveAuthentication no
         PubkeyAuthentication yes
         AllowTcpForwarding yes
-        Subsystem sftp /usr/libexec/sftp-server
+        # File-mode assertions need a known mask even when the test runner uses 077.
+        Subsystem sftp /usr/libexec/sftp-server -u 022
         LogLevel DEBUG1
         # Tests fail logins on purpose, all from 127.0.0.1. OpenSSH 9.8 and later then refuse the
         # address for a while once its failures add up to 15 s of penalty (four failed logins),

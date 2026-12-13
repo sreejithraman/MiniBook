@@ -1,65 +1,32 @@
-# Contributing
+# Contributing to Stagehand
 
-Thank you for helping with Stagehand. Start with the [README](README.md) to build the app and
-[Architecture](Docs/architecture.md) to find your way around.
+Start with the [build instructions](README.md#building). A focused change can include the refactor,
+tests, tooling and documentation needed to make it work. Follow the [coding guide](Docs/coding-guide.md)
+where it helps, and explain any decision that changes a public contract or a user's data.
 
-## Submitting a pull request
+## Choosing checks
 
-A pull request is ready when all of this holds:
+Start with a check that would fail if the change were wrong. For a bug, capture the failure in a
+regression test when practical. Expand coverage to the callers and platforms that could regress.
 
-1. **It follows the [coding guide](Docs/coding-guide.md)**, including its rules for comments, design,
-   accessibility and dependencies.
-2. **It is tested as [Testing](Docs/testing.md) describes.**
-   - `Scripts/test.sh` passes.
-   - **The UI tests pass** when the change touches the UI (a screen, control, gesture or
-     user-visible text, or code under `App/`): the whole suite, on an iPhone and on an iPad
-     simulator, through `Scripts/ui-test.sh`. A change only to scripts, documentation, skills or CI does not need them.
-   - New behaviour comes with tests, and a fixed bug with a test that fails without the fix.
-   - A change to a back end, a transport or anything else that talks to a real computer is also run
-     through the live tests. Say in the pull request which machine and which macOS it ran against.
-3. **What was learned about Apple's protocol is written down** in the
-   [protocol reference](Docs/protocol/apple-screen-sharing.md), in the section it belongs to, with
-   how it was verified.
-4. **It contains nothing that identifies a person or a machine**: no IP or MAC addresses, email
-   addresses, account or computer names, device or simulator identifiers, team identifiers or
-   provisioning profiles. Examples use `192.0.2.x` addresses and the account `dev`. Fixtures cut from
-   captures need a second look, because a capture can hold a name inside compressed data: inflate
-   it, replace the name with one of the same length, and compress it again the way it was.
-5. **The description says** what changes and why, how it was tested, and what could not be tested
-   (for example, anything that needs hardware you do not have).
+| Change | Useful evidence |
+|---|---|
+| One module | Run the affected tests on a Mac, e.g. `Scripts/test.sh --filter SwiftSRTPTests`. Use a test name for a narrower check. |
+| Shared API, session behaviour or build graph | Run `Scripts/test.sh` and build affected clients, including `swift build --product stagehandctl` when it consumes the change. |
+| UI or interaction | Exercise the affected flow with simulated data. Check the sizes, input modes and accessibility settings the change affects. Use the full iPhone and iPad suites for broad changes. |
+| Protocol or transport | Test against a scripted peer. Use an authorised live host when end-to-end behaviour depends on it. Record new observations and their evidence in the [protocol reference](Docs/protocol/apple-screen-sharing.md). |
+| Native dependency | [Test the candidate archives](Docs/testing.md#native-libraries) and confirm a clean build resolves the published pins. |
+| Documentation, scripts or CI | Check the links, exercise the changed command or use a safe fixture, and validate the affected workflow. |
 
-Keep a pull request to one subject, and its commits to steps that each build and pass the tests.
+[Testing](Docs/testing.md) covers the commands, fixtures and device requirements. When a check is
+unavailable, run the closest useful alternative and identify what it leaves unverified.
 
-## AI-assisted contributions
+## Sharing changes
 
-You may use AI tools. You are responsible for every line you submit, exactly as if you had typed it:
-read it, understand it and test it before asking anyone else to.
+Review the diff for unintended files, private data and compatibility breaks. Keep public upstream
+links, copyright and licence notices. Use synthetic fixtures where possible. For real captures,
+inspect compressed payloads, redact private identifiers and secrets, and test the sanitised fixture.
 
-Before opening the pull request you **must** run the project review skill,
-[`project-review`](.agents/skills/project-review/SKILL.md), in your agent on the final state of the
-branch, and resolve what it reports. Run it again if the branch changes afterwards. The skills in
-`.agents/skills/` and the notes in [`AGENTS.md`](AGENTS.md) are there for your agent to use.
-
-### Attribution
-When AI tools contribute to development, proper attribution helps track the evolving role of AI in the development process. Note we do NOT use `Co-authored-by` and all commits should remove `Co-authored-by` (as well as any links) that a tool might add automatically. This is to ensure that humans take full responsibility for all code that is written.
-
-Contributions should include an Assisted-by tag in the following format:
-
-```
-Assisted-by: AGENT_NAME:MODEL_VERSION [TOOL1] [TOOL2]
-```
-
-Where:
-
-* `AGENT_NAME` is the name of the AI tool or framework
-* `MODEL_VERSION` is the specific model version used
-* `[TOOL1] [TOOL2]` are optional specialized analysis tools used
-  (e.g., coccinelle, sparse, smatch, clang-tidy)
-
-Basic development tools (git, gcc, make, editors) should not be listed. Each tool should carry their own attribution tag. If multiple models were used in the main session, each model should also carry their own attribution tag.
-
-Example:
-
-```
-Assisted-by: Claude:claude-3-opus coccinelle sparse
-```
+Explain what changed, why, and how you checked it. Flag migration steps and remaining risks.
+The same expectations apply to human and AI-assisted contributions. The
+[project review skill](.agents/skills/project-review/SKILL.md) is available for a deeper review.

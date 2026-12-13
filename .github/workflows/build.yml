@@ -74,10 +74,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          submodules: true
           persist-credentials: false
 
-      - uses: ./.github/actions/dependencies
+      - uses: ./.github/actions/xcode
         id: xcode
 
       - name: Install XcodeGen
@@ -145,10 +144,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          submodules: true
           persist-credentials: false
 
-      - uses: ./.github/actions/dependencies
+      - uses: ./.github/actions/xcode
 
       - name: Test
         run: Scripts/test.sh --group "${{ matrix.group }}"
@@ -182,10 +180,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          submodules: true
           persist-credentials: false
 
-      - uses: ./.github/actions/dependencies
+      - uses: ./.github/actions/xcode
 
       - name: Build the iPhone tests
         shell: bash
@@ -201,27 +198,12 @@ jobs:
         timeout-minutes: 6
         shell: bash
         run: |
-          selection="$(xcrun simctl list devices available --json | jq -erf .github/scripts/iphone.jq)"
-          read -r phone warm <<< "$selection"
+          phone="$(xcrun simctl list devices available --json | jq -erf .github/scripts/iphone.jq)"
           echo "::add-mask::$phone"
           echo "TEST_PHONE=$phone" >> "$GITHUB_ENV"
-          echo "WARM_STOREKIT=$warm" >> "$GITHUB_ENV"
           xcrun simctl bootstatus "$phone" -b
 
-      # FB24651858. Load Donations.storekit in a separate process before asking for products.
-      # This test opens the sheet without buying anything. All twelve tests still run below.
-      - name: Prepare StoreKit on iOS 27.0 through 27.2
-        if: env.WARM_STOREKIT == 'true'
-        timeout-minutes: 12
-        shell: bash
-        run: |
-          xcodebuild test-without-building -project Stagehand.xcodeproj -scheme Stagehand \
-            -destination "platform=iOS Simulator,id=$TEST_PHONE" -derivedDataPath DerivedData \
-            -parallel-testing-enabled NO -collect-test-diagnostics never \
-            -only-testing:StagehandUITests/SupportTests/testOpeningSupportUsStartsTheCountAgain \
-            2>&1 | Scripts/redact.sh
-
-      - name: Test the session, branding and StoreKit on iPhone
+      - name: Test the session controls and About screen on iPhone
         id: iphone
         shell: bash
         run: |
@@ -234,8 +216,7 @@ jobs:
             -only-testing:StagehandUITests/SessionFlowTests/testFoldedLikeALaptopTheKeysAndTrackpadShareTheLowerPane \
             -only-testing:StagehandUITests/SessionFlowTests/testDesktopOnlyClearsTheInputDeckAndRestoresControlsOnDemand \
             -only-testing:StagehandUITests/SessionFlowTests/testTheTrackpadBesideTheMacKeyboardGrowsOverTheKeysWhileAFingerCrossesThem \
-            -only-testing:StagehandUITests/SupportTests \
-            -only-testing:StagehandUITests/ScreenshotTests/testSupport 2>&1 | Scripts/redact.sh
+            2>&1 | Scripts/redact.sh
 
       - name: Verify iPhone test results
         if: always() && (steps.iphone.outcome == 'success' || steps.iphone.outcome == 'failure')
@@ -246,8 +227,7 @@ jobs:
           jq -r '"iPhone tests — \(.passedTests) passed, \(.failedTests) failed, \(.skippedTests) skipped."' "$report" \
             | tee -a "$GITHUB_STEP_SUMMARY"
           jq -r '.testFailures[]? | .testName + " — " + .failureText' "$report" | Scripts/redact.sh
-          # Four session tests, seven support tests and the donated-state screenshot must all run.
-          jq -e '.totalTestCount >= 12 and .passedTests == .totalTestCount' "$report" >/dev/null
+          jq -e '.totalTestCount >= 4 and .passedTests == .totalTestCount' "$report" >/dev/null
 
   upload:
     name: Sign and upload to TestFlight

@@ -18,7 +18,14 @@ xcuserdata/
 *.xcarchive.zip
 *.ipa
 *.xcuserstate
-ThirdParty/build/
+# Git can leave the old checkouts and local OpenSSL build when switching branches.
+/Packages/SwiftSRTP/Sources/CLibSRTP/libsrtp/
+/Packages/SwiftSSH2/Sources/CLibSSH2/libssh2/
+/Packages/SwiftVNCClient/Sources/CLibVNCClient/libvncserver/
+/ThirdParty/openssl/
+/ThirdParty/build/
+/Packages/COpenSSL/OpenSSL.xcframework/
+/Packages/COpenSSL/OpenSSL.stamp
 /Artifacts/
 *.pcap
 *.keylog

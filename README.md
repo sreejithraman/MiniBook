@@ -69,25 +69,33 @@ passwords and SSH keys stay in that app.
 
 ## Building
 
-Needs a Mac with Xcode 27.1 or later (with the iOS platform) and [XcodeGen](https://github.com/yonaskolb/XcodeGen)
+Needs an Apple silicon Mac with Xcode 27.1 or later (with the iOS platform) and [XcodeGen](https://github.com/yonaskolb/XcodeGen)
 (`brew install xcodegen`). The app runs on iOS and iPadOS 26 or later.
 
 ```
-git clone <repository> Stagehand && cd Stagehand
-Scripts/bootstrap.sh          # fetches the pinned dependencies, builds OpenSSL (about ten minutes), makes the Xcode project
-open Stagehand.xcodeproj      # choose your team under Signing & Capabilities, then run the Stagehand scheme
+git clone https://github.com/sreejithraman/Stagehand.git && cd Stagehand
+Scripts/bootstrap.sh          # generates the Xcode project
+open Stagehand.xcodeproj      # run the Stagehand scheme on an iOS simulator
 ```
 
-The Xcode project is generated from `project.yml` and is not checked in; run `xcodegen generate` after
-changing that file or adding, moving or removing a source file. To sign from the command line, pass `STAGEHAND_PROVISIONING_PROFILE=<uuid>` to
-`xcodebuild` in place of `PROVISIONING_PROFILE`.
+The first build needs network access. Swift Package Manager downloads BigInt and the four
+[native libraries](Docs/testing.md#native-libraries), checks the binary archives against their
+pinned SHA-256 checksums and caches them. No submodule setup is needed.
+
+The simulator and [local tests](Docs/testing.md#unit-tests) require no signing credentials.
+Run `Scripts/test.sh` for all unit tests or `Scripts/test.sh --filter SwiftSRTPTests` for one suite.
+Both work before generating the app project.
+
+Run `Scripts/bootstrap.sh` again after changes to `project.yml` or the app's file list.
+To run on your own device, choose your team under Signing & Capabilities. For command-line
+signing, pass `STAGEHAND_PROVISIONING_PROFILE=<uuid>` to `xcodebuild` in place of `PROVISIONING_PROFILE`.
 
 On the Mac you connect to, turn on **Screen Sharing** (System Settings › General › Sharing). Turn on
 **Remote Login** as well to use SSH tunnels and file browsing.
 
 ## Documentation
 
-- [Architecture](Docs/architecture.md): the layers, the packages and the decisions behind them.
+- [Architecture](Docs/architecture.md): the layers, modules and decisions behind them.
 - [Testing](Docs/testing.md): unit, UI, screenshot and live tests, `stagehandctl`, continuous
   integration and releases.
 - [TestFlight](Docs/testflight.md) covers automatic iOS betas, protected signing and build recovery.
@@ -97,7 +105,7 @@ On the Mac you connect to, turn on **Screen Sharing** (System Settings › Gener
 - [Apple Screen Sharing protocol](Docs/protocol/apple-screen-sharing.md): what the app relies on, and
   how each part was verified.
 - [Coding guide](Docs/coding-guide.md)
-- [Contributing](CONTRIBUTING.md): what a pull request needs, and how AI assistance is attributed.
+- [Contributing](CONTRIBUTING.md) covers choosing checks and sharing changes.
 
 ## Licence
 
@@ -109,6 +117,6 @@ Marionette copyright © 2026 Turing Software, LLC. Stagehand changes © 2026 Sta
 
 Stagehand as a whole is licensed under the [GNU General Public License, version 3 or later](LICENSE),
 because it links LibVNCClient (GPL-2.0-or-later). Source that contains no GPL code, which includes
-every package under `Packages/` except `SwiftVNCClient`, is licensed under the
+the modules under `Packages/` outside `SwiftVNCClient`, is licensed under the
 [Apache License 2.0](LICENSE-APACHE). Each source file states its licence in an SPDX header.
 Third-party work is listed in [NOTICE](NOTICE).

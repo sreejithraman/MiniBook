@@ -1,8 +1,9 @@
 # Architecture
 
-The app is a thin SwiftUI front end over Swift packages. Back ends and transports know nothing of the
-UI, so that other front ends (macOS, visionOS) and other back ends (RDP, SPICE) can be added without
-touching each other.
+The SwiftUI app and `stagehandctl` share one [Swift package](../Package.swift). Separate targets
+keep the back ends and transports independent of the UI. [XcodeGen](../project.yml) generates the
+app and UI test targets. SwiftPM resolves [native libraries](testing.md#native-libraries) for both
+the app and the command-line tool.
 
 ## Layers
 
@@ -11,7 +12,7 @@ Each layer depends only on the ones below it.
 | Layer | Where | What it holds |
 |---|---|---|
 | App | `App/Stagehand` | SwiftUI views and UIKit bridges. No logic of its own. |
-| Models | `Packages/StagehandKit` | Observable models (`LibraryModel`, `SessionModel`, `ComputerEditorModel`), saved computers, prompts, the connection ladder, when to ask for a review and a donation (`SupportPrompts`), the simulated scenarios, and platform services behind protocols. |
+| Models | `Packages/StagehandKit` | Observable models (`LibraryModel`, `SessionModel`, `ComputerEditorModel`), saved computers, connection prompts, the connection ladder, the simulated scenarios, and platform services behind protocols. |
 | Interaction | `Packages/RemoteDesktopInteraction` | Pure Swift: viewport, gesture and pointer interpreters, modifier latching, key translation, the shortcut catalogue. |
 | Rendering | `Packages/RemoteDesktopMedia` | Product `RemoteDesktopRender`: the Metal renderer and audio output every back end shares. |
 | Contract | `Packages/RemoteDesktopCore` | `RemoteDesktopBackend`, `RemoteSession`, capabilities and the value types that cross the boundary. Also `RemoteDesktopSimulated` (the back end behind UI tests and the built-in demo) and `RemoteDesktopConformance` (the suite every back end passes). |
@@ -19,7 +20,7 @@ Each layer depends only on the ones below it.
 | | `Packages/SwiftVNCClient` | `SwiftVNCClient` wraps LibVNCClient; `VNCBackend` adapts it to the contract. |
 | Decoding | `Packages/RemoteDesktopDecode` | VideoToolbox and AudioToolbox decoding for High Performance. |
 | Transport | `Packages/RemoteDesktopTransport` | TCP and UDP, SSH tunnels, SOCKS5, SFTP, and the seeded network impairment layer used by tests. |
-| Wrappers | `Packages/SwiftSSH2`, `SwiftSRTP`, `COpenSSL` | libssh2, libsrtp and OpenSSL. |
+| Wrappers | `Packages/SwiftSSH2`, `Packages/SwiftSRTP` | libssh2 and libsrtp. SSH and VNC share the OpenSSL binary target. |
 
 `Tools/stagehandctl` drives the back ends from a terminal without the app.
 
