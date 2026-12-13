@@ -47,6 +47,7 @@ targets:
         CFBundleDisplayName: Stagehand
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        ITSAppUsesNonExemptEncryption: false
         NSHumanReadableCopyright: "Stagehand © 2026 Stagehand contributors. Marionette © 2026 Turing Software, LLC."
         NSLocalNetworkUsageDescription: "Stagehand uses the local network to find computers near you and to connect to them."
         NSFaceIDUsageDescription: "Stagehand uses Face ID to unlock the passwords and SSH keys you protect with it."

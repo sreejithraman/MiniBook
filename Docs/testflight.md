@@ -64,11 +64,11 @@ and verifies automatic access for Stagehand Internal. Group membership is a sepa
 - **Processing timeout or missing notes.** Re-run only the failed notes job. From the same commit
   with [asc](https://github.com/rorkai/App-Store-Connect-CLI) 7.18.0 authenticated, the equivalent
   command is `Scripts/testflight-notes.sh <version> <build>`. It never uploads another binary.
-- **Missing compliance.** Stagehand ships OpenSSL and supports SSH. The project leaves
-  `ITSAppUsesNonExemptEncryption` unset until the publisher confirms the applicable classification.
-  Review [Apple's export compliance questions](https://developer.apple.com/help/app-store-connect/manage-app-information/overview-of-export-compliance)
-  for the actual distribution territories. Complete any required answers in App Store Connect,
-  then re-run just the failed notes job to confirm access.
+- **Missing compliance.** The publisher confirmed that Stagehand's current encryption use is
+  exempt. [project.yml](../project.yml) sets `ITSAppUsesNonExemptEncryption` to `false` in the
+  generated app Info.plist. Recheck [Apple's export compliance questions](https://developer.apple.com/help/app-store-connect/manage-app-information/overview-of-export-compliance)
+  if the app's encryption or distribution territories change. For an already uploaded build,
+  complete any required answers in App Store Connect and re-run only the failed notes job.
 
 For a development device or an explicitly requested manual upload, see
 [local signing](testing.md#continuous-integration-and-releases).
