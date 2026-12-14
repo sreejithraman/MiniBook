@@ -31,7 +31,7 @@ body {
     width: 100vw;
     height: 100vh;
     overflow: hidden;
-    /* Light falls from the top right, as in the icon. */
+    /* Light falls from the top right. */
     background:
         radial-gradient(120% 70% at 86% -10%, rgba(81, 174, 255, 0.55) 0%, rgba(81, 174, 255, 0) 60%),
         linear-gradient(168deg, var(--brand-light) 0%, var(--brand) 38%, var(--brand-deep) 78%, var(--brand-night) 100%);
