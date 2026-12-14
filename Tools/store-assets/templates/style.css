@@ -1,12 +1,11 @@
 /*
     Copyright © 2026 Turing Software, LLC
     SPDX-License-Identifier: Apache-2.0
-    Modified 2026-12-12 for Stagehand.
+    Modified 2026-12-14 for Stagehand.
 
     The look every App Store asset shares. Change the tokens here and render again.
 */
 :root {
-    /* The spotlight and indigo background of the app icon. */
     --brand-light: #5036c8;
     --brand: #3724ac;
     --brand-deep: #201269;
@@ -32,7 +31,7 @@ body {
     width: 100vw;
     height: 100vh;
     overflow: hidden;
-    /* Light falls from the top right, as in the icon. */
+    /* Light falls from the top right. */
     background:
         radial-gradient(120% 70% at 86% -10%, rgba(81, 174, 255, 0.55) 0%, rgba(81, 174, 255, 0) 60%),
         linear-gradient(168deg, var(--brand-light) 0%, var(--brand) 38%, var(--brand-deep) 78%, var(--brand-night) 100%);
