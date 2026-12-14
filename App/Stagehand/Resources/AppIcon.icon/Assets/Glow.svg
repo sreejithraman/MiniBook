@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="1024" height="1024" viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <radialGradient id="glow-halo">
+      <stop offset="0" stop-color="#3D8BFF" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#3D8BFF" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <circle cx="512" cy="400" r="520" fill="url(#glow-halo)"/>
+</svg>

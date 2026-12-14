@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="1024" height="1024" viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="base-spill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4C9BFF"/>
+      <stop offset="0.45" stop-color="#27459A"/>
+      <stop offset="1" stop-color="#1A2452"/>
+    </linearGradient>
+  </defs>
+  <path d="M237.7 590.5 C242.3 578.1 256.7 568 270 568 L754 568 C767.3 568 781.7 578.1 786.3 590.5 L838.9 733.2 C855 776.7 830.4 812 784 812 L240 812 C193.6 812 169 776.7 185.1 733.2 Z" fill="url(#base-spill)"/>
+</svg>

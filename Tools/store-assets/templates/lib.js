@@ -1,6 +1,6 @@
 // Copyright © 2026 Turing Software, LLC
 // SPDX-License-Identifier: Apache-2.0
-// Modified 2026-12-12 for Stagehand.
+// Modified 2026-12-14 for Stagehand.
 //
 // Vector device frames, the app icon and paths to simulator captures. Scripts/store-assets.sh
 // opens these pages as local files, so they share a classic script.
@@ -28,7 +28,8 @@
     }
 
     /// Flatten the default Icon Composer layers for the promo images and the SVG export.
-    /// The artwork uses vertical sRGB gradients. The first group in icon.json is the front.
+    /// A fill in icon.json is a vertical sRGB gradient. A layer without one keeps the colours
+    /// of its own artwork. The first group in icon.json is the front.
     function iconSVG() {
         function read(path) {
             const request = new XMLHttpRequest();
@@ -40,7 +41,9 @@
         const icon = JSON.parse(read("icon.json"));
         const gradients = [];
         function fill(item) {
-            const [start, end] = item["fill-specializations"][0].value["linear-gradient"];
+            const specialized = item["fill-specializations"];
+            if (!specialized) return null;
+            const [start, end] = specialized[0].value["linear-gradient"];
             const id = `stagehand-${gradients.length}`;
             const rgb = colour => colour.slice("srgb:".length).split(",").slice(0, 3)
                 .map(channel => Math.round(Number(channel) * 255)).join(",");
@@ -54,7 +57,9 @@
         const layers = icon.groups.flatMap(group => group.layers).reverse().map(layer => {
             const source = read(`Assets/${encodeURIComponent(layer["image-name"])}`);
             const shape = source.replace(/^[\s\S]*?<svg[^>]*>/, "").replace(/<\/svg>\s*$/, "");
-            return `<g opacity="${layer.opacity}" fill="${fill(layer)}">${shape.replaceAll(' fill="#ffffff"', "")}</g>`;
+            const colour = fill(layer);
+            if (!colour) return `<g opacity="${layer.opacity ?? 1}">${shape}</g>`;
+            return `<g opacity="${layer.opacity ?? 1}" fill="${colour}">${shape.replaceAll(' fill="#ffffff"', "")}</g>`;
         });
         return `<svg class="app-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
 <defs>

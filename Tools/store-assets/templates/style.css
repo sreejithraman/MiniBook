@@ -1,12 +1,11 @@
 /*
     Copyright © 2026 Turing Software, LLC
     SPDX-License-Identifier: Apache-2.0
-    Modified 2026-12-12 for Stagehand.
+    Modified 2026-12-14 for Stagehand.
 
     The look every App Store asset shares. Change the tokens here and render again.
 */
 :root {
-    /* The spotlight and indigo background of the app icon. */
     --brand-light: #5036c8;
     --brand: #3724ac;
     --brand-deep: #201269;
