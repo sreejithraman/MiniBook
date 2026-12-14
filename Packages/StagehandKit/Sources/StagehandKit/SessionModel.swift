@@ -75,6 +75,8 @@ public final class SessionModel: Identifiable {
     public private(set) var layout: DesktopLayout = .empty
     public private(set) var features = SessionFeatures()
     public private(set) var banner: SessionBanner?
+    /// The spoken equivalent of the local practice desktop's checklist.
+    public private(set) var demoProgress: String?
     public private(set) var isRemoteScreenLocked = false
     public private(set) var isAudioMuted: Bool
     /// High Dynamic Range: High Performance displays are HDR where the screen showing them can
@@ -165,13 +167,16 @@ public final class SessionModel: Identifiable {
     @ObservationIgnored private var deckTouches = DeckTouchRecognizer()
     @ObservationIgnored private var heldButtons: PointerButtons = []
     /// The input settings read when the session opened (scroll direction, pointer speed).
-    @ObservationIgnored private let inputPreferences: SessionPreferences
+    @ObservationIgnored private var inputPreferences: SessionPreferences
+    /// Demo controls stay in this session. Only a real session can read or change the remembered layout.
+    private var savedDefaults: UserDefaults? { computer.isDemo ? nil : dependencies.defaults }
     /// Mouse, trackpad and Pencil: an absolute pointer with its own set of held buttons.
     @ObservationIgnored private var pointerInterpreter = PointerInterpreter()
     /// Every key currently held, on screen or on a hardware keyboard.
     @ObservationIgnored private var keyboard = KeyboardState()
     /// Repeats the held key; ends by itself once that key is up.
     @ObservationIgnored private var keyRepeat: Task<Void, Never>?
+    @ObservationIgnored private var activeShortcut: (release: [InputEvent], timer: Task<Void, Never>)?
     @ObservationIgnored private var sizer: VirtualDisplaySizer?
     /// The virtual display asked for when connecting, if any.
     @ObservationIgnored private var requestedDisplay: VirtualDisplaySizer.Proposal?
@@ -211,9 +216,7 @@ public final class SessionModel: Identifiable {
     /// in this session, or the one chosen in Settings.
     @ObservationIgnored private var lastShownPanel: InputPanel
 
-    /// The panel on screen, or with nothing showing, the one the keyboard control would bring up:
-    /// what that control shows as its glyph. (It only changes together with ``SessionUIState/inputPanel``,
-    /// which is observed.)
+    /// The visible panel, or the one the hardware keyboard shortcut would restore.
     public var panelForKeyboardControl: InputPanel {
         uiState.inputPanel == .hidden ? lastShownPanel : uiState.inputPanel
     }
@@ -222,21 +225,21 @@ public final class SessionModel: Identifiable {
     /// choose one: the first display (the main one) is shown.
     private var chosenDisplay: DisplayID? {
         get {
-            let raw = dependencies.defaults.object(forKey: chosenDisplayKey) as? NSNumber
+            let raw = savedDefaults?.object(forKey: chosenDisplayKey) as? NSNumber
             return raw.map { DisplayID($0.uint32Value) }
         }
         set {
             if let newValue {
-                dependencies.defaults.set(NSNumber(value: newValue.rawValue), forKey: chosenDisplayKey)
+                savedDefaults?.set(NSNumber(value: newValue.rawValue), forKey: chosenDisplayKey)
             } else {
-                dependencies.defaults.removeObject(forKey: chosenDisplayKey)
+                savedDefaults?.removeObject(forKey: chosenDisplayKey)
             }
         }
     }
 
     private var chosenDisplayKey: String { "session.display.\(computer.id.uuidString)" }
     @ObservationIgnored private var keyboardOverlap = 0.0
-    @ObservationIgnored private var deckOverlap = 0.0
+    @ObservationIgnored private var deckOverlap = ViewInsets.zero
     /// Plays haptics for gesture milestones; set by the platform layer.
     @ObservationIgnored public var onFeedback: ((InteractionEffect.Feedback) -> Void)?
     /// Called once when the session reaches ``SessionPhase/closed``.
@@ -247,7 +250,8 @@ public final class SessionModel: Identifiable {
         self.computer = computer
         self.dependencies = dependencies
         quality = computer.quality == .full ? .full : .adaptive
-        let preferences = SessionPreferences(defaults: dependencies.defaults)
+        let settings = SessionPreferences(defaults: dependencies.defaults)
+        let preferences = computer.isDemo ? settings.practice : settings
         isAudioMuted = dependencies.mutesAudio || preferences.isAudioMuted
         isHDREnabled = preferences.isHDREnabled
         uiState = SessionUIState(preferences: preferences)
@@ -324,6 +328,7 @@ public final class SessionModel: Identifiable {
         case .failed: return String(localized: "Not Connected", bundle: #bundle)
         case .ended, .closed: return String(localized: "Disconnected", bundle: #bundle)
         case .connected:
+            if computer.isDemo { return String(localized: "On this device", bundle: #bundle) }
             guard let info else { return String(localized: "Connected", bundle: #bundle) }
             var parts = [info.mode.title]
             // Apple's Standard mode and plain VNC look alike; say which one this is.
@@ -623,7 +628,11 @@ public final class SessionModel: Identifiable {
         case .notice(.remoteScreenLocked(let locked)):
             isRemoteScreenLocked = locked
         case .notice(.message(let text)):
-            show(SessionBanner(kind: .information, title: text, message: ""))
+            if computer.isDemo {
+                demoProgress = text
+            } else {
+                show(SessionBanner(kind: .information, title: text, message: ""))
+            }
         case .notice:
             break
         }
@@ -721,7 +730,9 @@ public final class SessionModel: Identifiable {
         externalRenderer.stop()
         externalShownDisplay = nil
         session = nil
+        demoProgress = nil
         uiState.isPasswordEntryPresented = false
+        uiState.presentedTool = nil
     }
 
     /// Hands back the tunnel's SSH connection, if any, so it can be closed after the session.
@@ -1024,6 +1035,27 @@ public final class SessionModel: Identifiable {
         setZoomMode(isOn ? .fit : .actualSize)
     }
 
+    /// The zoom strip beside the trackpad runs from the fitted desktop to the pinch limit.
+    /// Keep the pixel under the pointer still as the picture grows. On a second display the
+    /// pointer's coordinates belong to that display, so zoom around the middle here.
+    public func zoomFromTrackpad(to scale: Double) {
+        guard scale.isFinite, externalDisplayMode != .externalOnly else { return }
+        var viewport = uiState.viewport
+        if scale <= viewport.fitScale {
+            viewport.setMode(.fit)
+        } else if monitorPointerDisplay == nil {
+            viewport.reveal(uiState.pointer)
+            viewport.setScale(scale, around: viewport.viewPoint(for: uiState.pointer))
+            viewport.reveal(uiState.pointer)
+        } else {
+            viewport.setScale(scale, around: viewport.availableRect.center)
+        }
+        guard viewport != uiState.viewport else { return }
+        uiState.viewport = viewport
+        pushGeometry()
+        if viewport.mode == .fit { savePreferences() }
+    }
+
     public func setInputMode(_ mode: InputMode) {
         // With the picture on the monitor, a finger on the device cannot point at anything.
         guard mode != uiState.inputMode, externalDisplayMode != .externalOnly else { return }
@@ -1080,7 +1112,7 @@ public final class SessionModel: Identifiable {
             setDeckOverlap(0)
             inputPanelBeforeDocking = uiState.inputPanel
             // Read at each fold: the choice may have been made in another window since this one opened.
-            let chosen = SessionPreferences(defaults: dependencies.defaults).dockedInputPanel
+            let chosen = (savedDefaults.map(SessionPreferences.init(defaults:)) ?? inputPreferences).dockedInputPanel
             uiState.inputPanel = chosen ?? uiState.inputPanel.docked
         } else {
             if let before = inputPanelBeforeDocking {
@@ -1127,19 +1159,44 @@ public final class SessionModel: Identifiable {
     public func moveControls(to position: ControlStripPosition) {
         guard !uiState.isDeckDocked else { return }
         uiState.controlStripPosition = position
-        var preferences = SessionPreferences(defaults: dependencies.defaults)
+        guard let savedDefaults else { return }
+        var preferences = SessionPreferences(defaults: savedDefaults)
         preferences.controlStripPosition = position
-        preferences.save(to: dependencies.defaults)
+        preferences.save(to: savedDefaults)
     }
 
     public func setFilesPresented(_ presented: Bool) {
+        guard !presented || uiState.presentedTool == nil else { return }
         uiState.isFilesPresented = presented
+    }
+
+    /// A session tool needs the keyboard and an unobstructed sheet presentation.
+    public func canPresent(_ tool: SessionTool) -> Bool {
+        phase == .connected && (tool != .composeText || acceptsInput) && uiState.presentedTool == nil
+            && !uiState.isFilesPresented && !uiState.isPasswordEntryPresented && prompts.pending == nil
+    }
+
+    /// Let go of any remote modifiers and gestures before the sheet gets keyboard focus.
+    public func setPresentedTool(_ tool: SessionTool?) {
+        guard tool != uiState.presentedTool else { return }
+        if let tool {
+            guard canPresent(tool) else { return }
+            releaseAllInput()
+        }
+        uiState.presentedTool = tool
+    }
+
+    /// Send only on explicit confirmation and never after this connection has ended.
+    public func submitComposedText(_ text: String) {
+        guard uiState.isComposingText, acceptsInput, !text.isEmpty else { return }
+        uiState.presentedTool = nil
+        insertText(text)
     }
 
     /// Shows or hides the field for a password to type at the remote machine. The field takes the
     /// keyboard from the remote display, so whatever is held there is let go of first.
     public func setPasswordEntryPresented(_ presented: Bool) {
-        guard presented != uiState.isPasswordEntryPresented, acceptsInput || !presented else { return }
+        guard presented != uiState.isPasswordEntryPresented, (acceptsInput && uiState.presentedTool == nil) || !presented else { return }
         if presented { releaseAllInput() }
         uiState.isPasswordEntryPresented = presented
         if uiState.deckSurface == nil { setDeckOverlap(0) }
@@ -1176,18 +1233,23 @@ public final class SessionModel: Identifiable {
         updateObstruction()
     }
 
-    /// How far the opened input deck reaches up into the stage view (zero when docked beside it).
+    /// The bottom panel, or zero to take the deck out of the way entirely.
     public func setDeckOverlap(_ height: Double) {
-        deckOverlap = max(0, height)
+        setDeckOverlap(ViewInsets(bottom: max(0, height)))
+    }
+
+    /// Overlay only. A change of orientation swaps the bottom and side insets together.
+    public func setDeckOverlap(_ insets: ViewInsets) {
+        deckOverlap = uiState.hasOverlayDeck ? insets : .zero
         updateObstruction()
     }
 
     private func updateObstruction() {
-        let insets = ViewInsets(bottom: max(keyboardOverlap, deckOverlap))
-        if insets.bottom != uiState.bottomObstruction { uiState.bottomObstruction = insets.bottom }
+        let insets = deckOverlap.union(ViewInsets(bottom: keyboardOverlap))
+        if insets != uiState.inputInsets { uiState.inputInsets = insets }
         guard insets != uiState.viewport.obstructionInsets else { return }
         uiState.viewport.obstructionInsets = insets
-        if acceptsInput, uiState.inputMode == .trackpad || insets.bottom > 0 {
+        if acceptsInput, uiState.inputMode == .trackpad || insets != .zero {
             uiState.viewport.reveal(uiState.pointer)
         }
         pushGeometry()
@@ -1839,13 +1901,25 @@ public final class SessionModel: Identifiable {
     /// live modifier state miss a chord sent in one burst.
     public func perform(_ shortcut: Shortcut) {
         guard acceptsInput else { return }
-        send(shortcut.pressEvents)
-        let token = attempt
-        Task { [weak self] in
+        finishShortcut()
+        let chord = shortcut.chord(holding: keyboard.modifiers)
+        send(chord.press)
+        // Reserve one-shot modifiers for this chord before another press can see them.
+        let release = chord.release + updateLatch { $0.consumeOneShots() }
+        let timer = Task { [weak self] in
             try? await Task.sleep(for: Shortcut.holdDuration)
-            guard let self, self.attempt == token else { return }
-            self.send(shortcut.releaseEvents)
+            guard !Task.isCancelled else { return }
+            self?.finishShortcut()
         }
+        activeShortcut = (release, timer)
+    }
+
+    /// End a chord before another input can inherit its modifiers or reuse one of its keys.
+    private func finishShortcut(notifyingRemote: Bool = true) {
+        guard let shortcut = activeShortcut else { return }
+        activeShortcut = nil
+        shortcut.timer.cancel()
+        if notifyingRemote { send(shortcut.release) }
     }
 
     /// A key went down, on the on-screen keyboard or a hardware one. Auto-repeats from the system
@@ -1859,9 +1933,8 @@ public final class SessionModel: Identifiable {
         source: KeyboardState.Source = .onScreen
     ) {
         guard acceptsInput else { return }
-        keyboard.latchedModifiers = uiState.modifiers.activeModifiers
         let events = keyboard.keyDown(key, characters: characters, charactersIgnoringModifiers: charactersIgnoringModifiers, source: source)
-        send(events)
+        sendKeyPresses(events)
         if !events.isEmpty, KeyboardState.repeats(key) { startRepeating(key, source: source) }
     }
 
@@ -1882,9 +1955,8 @@ public final class SessionModel: Identifiable {
 
     /// The matching key-up. Releasing a non-modifier key uses up one-shot modifiers.
     public func keyUp(_ key: KeyCode, source: KeyboardState.Source = .onScreen) {
-        keyboard.latchedModifiers = uiState.modifiers.activeModifiers
         let events = keyboard.keyUp(key, source: source)
-        send(events)
+        sendKeyPresses(events)
         if !events.isEmpty, key.modifier == nil { consumeOneShotModifiers() }
     }
 
@@ -1897,7 +1969,7 @@ public final class SessionModel: Identifiable {
     /// went elsewhere (Stage Manager, a ⌘ chord iPadOS kept) is let go of here and on the remote
     /// machine. See ``KeyboardState/synchronize(flags:)``.
     public func synchronizeHardwareModifiers(_ flags: KeyModifiers) {
-        send(keyboard.synchronize(flags: flags))
+        sendKeyPresses(keyboard.synchronize(flags: flags))
     }
 
     /// Whether any key is held right now (on screen or hardware).
@@ -1995,7 +2067,7 @@ public final class SessionModel: Identifiable {
     /// ⌘V for the remote machine. If ⌘ is already down there (held on a hardware keyboard, or
     /// latched on screen) only V is pressed, so ⌘ is not let go of under the user's finger.
     private func pasteKeys() -> (events: [InputEvent], usesOneShots: Bool) {
-        keyboard.latchedModifiers = uiState.modifiers.activeModifiers
+        finishShortcut()
         let held = keyboard.modifiers
         if held.hasCommand {
             return ([
@@ -2010,18 +2082,33 @@ public final class SessionModel: Identifiable {
     /// keys pass `.right`, so the remote machine sees the right-hand key.
     public func tapModifier(_ modifier: ModifierLatch.Modifier, side: ModifierLatch.Side = .left) {
         guard acceptsInput else { return }
-        var latch = uiState.modifiers
-        let events = latch.tap(modifier, side: side)
-        uiState.modifiers = latch
-        send(events.map(InputEvent.key))
+        send(updateLatch { $0.tap(modifier, side: side) })
     }
 
     private func consumeOneShotModifiers() {
         guard uiState.modifiers.hasOneShots else { return }
-        var latch = uiState.modifiers
-        let events = latch.consumeOneShots()
-        uiState.modifiers = latch
-        send(events.map(InputEvent.key))
+        send(updateLatch { $0.consumeOneShots() })
+    }
+
+    /// A modifier held both physically and by the latch has only one down and one up on the
+    /// remote machine. A change from either source leaves the other source's exact side alone.
+    private func updateLatch(_ change: (inout ModifierLatch) -> [KeyEvent]) -> [InputEvent] {
+        let changes = change(&uiState.modifiers)
+        keyboard.latchedModifiers = uiState.modifiers.activeModifiers
+        let held = keyboard.hardwareModifiers.subtracting(.function)
+        return changes.compactMap { key in
+            guard let flag = key.key?.modifier, held.isDisjoint(with: flag) else { return nil }
+            var key = key
+            key.modifiers.formUnion(held)
+            return .key(key)
+        }
+    }
+
+    private func sendKeyPresses(_ events: [InputEvent]) {
+        for event in events {
+            if case .key(let key) = event, let flag = key.key?.modifier, keyboard.latchedModifiers.contains(flag) { continue }
+            deliver(event)
+        }
     }
 
     private func send(_ events: [InputEvent]) {
@@ -2029,6 +2116,7 @@ public final class SessionModel: Identifiable {
     }
 
     private func deliver(_ event: InputEvent, isSecret: Bool = false) {
+        finishShortcut()
         switch event {
         case .pointer(let pointer):
             // While a drag of this device's files is over the picture, its place is the pointer's
@@ -2082,18 +2170,17 @@ public final class SessionModel: Identifiable {
     }
 
     private func releaseAllInput(notifyingRemote: Bool) {
+        finishShortcut(notifyingRemote: notifyingRemote)
         // A drag of this device's files over the picture holds the remote button too.
         fileDrags.dragExited()
         fileDrags.inputWillBeReleased(everything: notifyingRemote)
         cancelGestures()
         interact(relative: false) { pointerInterpreter.cancel(context: &$0) }
         let keyUps = keyboard.releaseAll()
-        if notifyingRemote { send(keyUps) }
+        if notifyingRemote { sendKeyPresses(keyUps) }
         if !uiState.modifiers.isEmpty {
-            var latch = uiState.modifiers
-            let events = latch.releaseAll()
-            uiState.modifiers = latch
-            if notifyingRemote { send(events.map(InputEvent.key)) }
+            let events = updateLatch { $0.releaseAll() }
+            if notifyingRemote { send(events) }
         }
         if notifyingRemote { deliver(.releaseAll) }
     }
@@ -2153,8 +2240,12 @@ public final class SessionModel: Identifiable {
     /// - Parameter dockedInputPanel: A choice for the lower pane folded like a laptop made just now.
     ///   Without one the stored choice is left as it is.
     private func savePreferences(dockedInputPanel: InputPanel? = nil) {
+        guard let savedDefaults else {
+            if let dockedInputPanel { inputPreferences.dockedInputPanel = dockedInputPanel }
+            return
+        }
         // Start from what is stored, so settings changed elsewhere while this session was open are kept.
-        var preferences = SessionPreferences(defaults: dependencies.defaults)
+        var preferences = SessionPreferences(defaults: savedDefaults)
         preferences.inputMode = inputModeBeforeExternal ?? uiState.inputMode
         if !computer.observeOnly { preferences.inputPanel = inputPanelBeforeDocking ?? uiState.inputPanel }
         if let dockedInputPanel { preferences.dockedInputPanel = dockedInputPanel }
@@ -2164,7 +2255,7 @@ public final class SessionModel: Identifiable {
         if uiState.zoomMode != .free { preferences.zoomMode = uiState.zoomMode }
         preferences.isAudioMuted = isAudioMuted
         preferences.isHDREnabled = isHDREnabled
-        preferences.save(to: dependencies.defaults)
+        preferences.save(to: savedDefaults)
     }
 }
 

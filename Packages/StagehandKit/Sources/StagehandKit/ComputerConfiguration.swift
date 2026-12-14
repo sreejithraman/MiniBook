@@ -1,5 +1,6 @@
 // Copyright © 2026 Turing Software, LLC
 // SPDX-License-Identifier: Apache-2.0
+// Modified 2026-12-13 for Stagehand.
 
 public import Foundation
 public import RemoteDesktopCore
@@ -182,6 +183,9 @@ public struct ComputerConfiguration: Sendable, Hashable, Codable, Identifiable {
         host: "demo.local",
         backendID: BackendID.simulated,
         username: "demo",
+        display: .remoteDisplays,
+        audioEnabled: false,
+        clipboardEnabled: false,
         isDemo: true
     )
 }

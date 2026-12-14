@@ -1,5 +1,6 @@
 // Copyright © 2026 Turing Software, LLC
 // SPDX-License-Identifier: Apache-2.0
+// Modified 2026-12-13 for Stagehand.
 
 import Foundation
 public import RemoteDesktopCore
@@ -61,6 +62,8 @@ public struct SimulationScenario: Sendable {
     }
 
     public var remoteName = "Demo Mac"
+    /// Draw an interactive practice window instead of the frame counter and input diagnostics.
+    public var showsPracticeDesktop = false
     /// Modes the simulated server offers. `automatic` picks the first that the path allows.
     public var offeredModes: [SessionMode] = [.highPerformance, .standard]
     public var displays: [Display] = [Display(name: String(localized: "Built-in Display", bundle: #bundle), pixelSize: PixelSize(width: 2560, height: 1600))]

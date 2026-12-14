@@ -1,5 +1,6 @@
 // Copyright © 2026 Turing Software, LLC
 // SPDX-License-Identifier: Apache-2.0
+// Modified 2026-12-13 for Stagehand.
 
 public import Foundation
 import Observation
@@ -31,14 +32,14 @@ public final class SessionStore {
     /// Opens a session with a computer and presents it; an already open one is brought back instead.
     @discardableResult
     public func open(_ computer: ComputerConfiguration) -> SessionModel {
-        // The demo has no button of its own: a computer whose address is "demo" is the demo
-        // (App Store review uses it).
-        let computer = computer.isDemoAddress ? .demo : computer
+        // Keep the original “demo” address working alongside the library's Try Demo action.
+        let computer = computer.isDemo || computer.isDemoAddress ? .demo : computer
         if let existing = sessions.first(where: { $0.computer.id == computer.id }) {
             presented = existing
             return existing
         }
-        let session = SessionModel(computer: computer, dependencies: makeDependencies())
+        let dependencies = makeDependencies()
+        let session = SessionModel(computer: computer, dependencies: computer.isDemo ? dependencies.forPractice() : dependencies)
         session.onClose = { [weak self] closed in self?.didClose(closed) }
         sessions.append(session)
         presented = session

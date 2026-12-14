@@ -15,7 +15,8 @@ struct ControlStrip: View {
     var placement: ControlStripLayout?
 
     @State private var gripFrame = CGRect.zero
-    @State private var inputPanelFrame = CGRect.zero
+    @State private var keyboardFrame = CGRect.zero
+    @State private var trackpadFrame = CGRect.zero
     @State private var fullScreenFrame = CGRect.zero
     @State private var previousTarget: CGRect?
     @GestureState private var translation: CGSize = .zero
@@ -42,13 +43,17 @@ struct ControlStrip: View {
                 .trackTarget($gripFrame)
             if !collapsed {
                 inputModeButton
-                inputPanelButton
-                    .trackTarget($inputPanelFrame)
                 if session.acceptsInput {
+                    panelButton(.systemKeyboard, frame: $keyboardFrame)
+                    panelButton(.trackpad, frame: $trackpadFrame)
+                }
+                if session.offersDevicePaste {
                     SessionPasteControl(session: session, tipArrowEdge: tipEdge(placement.edge))
                 }
                 groupDivider(spacing: placement.actions.groupSpacing, vertical: vertical)
-                if placement.actions.inline.contains(.zoom) {
+                if placement.actions.combinesZoomButtons {
+                    if ui.zoomMode == .fit { actualSizeButton } else { fitButton }
+                } else if placement.actions.inline.contains(.zoom) {
                     actualSizeButton
                     fitButton
                 }
@@ -77,7 +82,8 @@ struct ControlStrip: View {
         }
         .padding(vertical ? .vertical : .horizontal, collapsed ? 0 : 4)
         .frame(width: placement.frame.width, height: placement.frame.height)
-        .glassEffect(.regular, in: .capsule)
+        // Even a white window on the remote desktop needs to leave the white glyphs legible.
+        .glassEffect(.regular.tint(.black.opacity(0.4)), in: .capsule)
         .contentShape(.rect)
         .environment(\.layoutDirection, layoutDirection)
         .highPriorityGesture(
@@ -91,7 +97,7 @@ struct ControlStrip: View {
         .accessibilityIdentifier("control-strip")
         .position(placement.centre(translation: translation))
         .animation(reduceMotion ? nil : .snappy, value: ui.controlStripPosition)
-        .animation(reduceMotion ? nil : .snappy, value: ui.bottomObstruction)
+        .animation(reduceMotion ? nil : .snappy, value: ui.inputInsets)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // A second tap where a button was can land on Paste or the desktop as the strip moves.
         .overlay {
@@ -121,7 +127,8 @@ struct ControlStrip: View {
         GeometryReader { proxy in
             let actions = ControlStripActions.laptop(
                 width: proxy.size.width, available: session.controlStripActions,
-                acceptsInput: session.acceptsInput, transferring: session.transfers.hasActivity
+                acceptsInput: session.acceptsInput, transferring: session.transfers.hasActivity,
+                allowsPaste: session.offersDevicePaste
             )
             // The row already adds two points on each side of a divider.
             let gap = max(0, actions.groupSpacing - 4)
@@ -129,9 +136,7 @@ struct ControlStrip: View {
                 connectionMenu
                 Spacer(minLength: 0)
                 inputModeButton
-                if session.acceptsInput {
-                    SessionPasteControl(session: session)
-                }
+                if session.offersDevicePaste { SessionPasteControl(session: session) }
                 groupDivider(spacing: gap)
                 if actions.inline.contains(.zoom) {
                     actualSizeButton
@@ -159,12 +164,14 @@ struct ControlStrip: View {
     }
 
     private var connectionMenu: some View {
-        let warning = session.info != nil && !session.isSessionEncrypted
+        let warning = !session.computer.isDemo && session.info != nil && !session.isSessionEncrypted
         return Menu {
             SessionConnectionMenu(session: session)
         } label: {
             HStack(spacing: 6) {
-                if session.info != nil {
+                if session.computer.isDemo {
+                    Image(systemName: "play.circle").foregroundStyle(.secondary)
+                } else if session.info != nil {
                     Image(systemName: warning ? "lock.open.fill" : "lock.fill")
                         .foregroundStyle(warning ? .yellow : Color.secondary)
                 }
@@ -299,23 +306,26 @@ struct ControlStrip: View {
         .disabled(session.externalDisplayMode == .externalOnly)
     }
 
-    /// A press shows or hides the last panel. A long press chooses one.
-    private var inputPanelButton: some View {
-        let panel = session.uiState.inputPanel
-        // No Large Content Viewer here, unlike the other glyphs: it is shown by holding, and holding
-        // this one opens its menu.
-        // The glyph is the panel on screen, or the one a press brings up: never a "hide" glyph.
+    /// Keep each panel under the same finger. The selected button dismisses its panel.
+    private func panelButton(_ panel: InputPanel, frame: Binding<CGRect>) -> some View {
+        let selected = session.uiState.inputPanel == panel
         return Button {
-            previousTarget = inputPanelFrame
-            session.toggleInputPanel()
+            previousTarget = frame.wrappedValue
+            session.setInputPanel(selected ? .hidden : panel)
         } label: {
-            glyph(Self.symbol(for: session.panelForKeyboardControl))
+            glyph(Self.symbol(for: panel))
+                .background {
+                    if selected {
+                        Circle().fill(Color.prominentFill).padding(4)
+                    }
+                }
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("On-Screen Input")
-        .accessibilityValue(panel.title)
-        .accessibilityHint("Shows or hides the on-screen input. Press and hold to choose input type")
-        .accessibilityIdentifier("input-panel")
+        .buttonStyle(StripButtonStyle())
+        .accessibilityLabel(panel.title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityHint(selected ? "Hides this panel" : "Shows this panel")
+        .accessibilityIdentifier(panel == .trackpad ? "show-trackpad" : "show-system-keyboard")
+        .trackTarget(frame)
         .contextMenu {
             ForEach(InputPanel.choices(docked: false), id: \.self) { option in
                 Toggle(isOn: Binding(get: { session.uiState.inputPanel == option }, set: { if $0 { session.setInputPanel(option) } })) {
@@ -323,7 +333,6 @@ struct ControlStrip: View {
                 }
             }
         }
-        .disabled(!session.acceptsInput)
     }
 
     /// The glyph for a panel, here and on the deck's own button.
@@ -386,6 +395,11 @@ struct ControlStrip: View {
 
     private func moreMenu(_ overflow: Set<ControlStripAction>) -> some View {
         stripMenu("More", symbol: "ellipsis") {
+            if session.acceptsInput {
+                Button("Compose Text…", systemImage: "square.and.pencil") { session.setPresentedTool(.composeText) }
+                    .disabled(!session.canPresent(.composeText))
+                    .accessibilityIdentifier("compose-text")
+            }
             if !session.uiState.isDeckDocked {
                 Button("Desktop Only", systemImage: "display") { session.showDesktopOnly() }
                     .accessibilityIdentifier("desktop-only")
@@ -432,6 +446,9 @@ struct ControlStrip: View {
                     .accessibilityIdentifier("mute-sound")
             }
             Section {
+                Button("Controls and Gestures", systemImage: "questionmark.circle") { session.setPresentedTool(.gestureGuide) }
+                    .disabled(!session.canPresent(.gestureGuide))
+                    .accessibilityIdentifier("guide-in-menu")
                 Button("Disconnect", systemImage: "xmark.circle", role: .destructive) { session.disconnect() }
             }
         }

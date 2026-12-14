@@ -1,5 +1,6 @@
 // Copyright © 2026 Turing Software, LLC
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Modified 2026-12-13 for Stagehand.
 
 import RemoteDesktopCore
 import RemoteDesktopInteraction
@@ -122,7 +123,7 @@ struct KeyboardAccessoryBar: View {
         pageButton(title: String(localized: "F1–F12"), name: String(localized: "Function Keys"), target: .functionKeys)
         pageButton(title: String(localized: "more"), name: String(localized: "More Keys"), target: .moreKeys)
         shortcutsMenu
-        pasteButton
+        if session.offersDevicePaste { pasteButton }
     }
 
     @ViewBuilder
@@ -209,9 +210,21 @@ final class KeyboardAccessoryView: UIView {
         backgroundColor = .clear
         host.view.backgroundColor = .clear
         host.safeAreaRegions = []
-        host.view.frame = bounds
-        host.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         addSubview(host.view)
+    }
+
+    override func safeAreaInsetsDidChange() {
+        super.safeAreaInsetsDidChange()
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        // The keyboard runs edge to edge in landscape, including behind the camera. The first
+        // modifier and the dismiss button have to stay reachable on either side of the cutout.
+        let insets = window?.safeAreaInsets ?? safeAreaInsets
+        let width = max(0, bounds.width - insets.left - insets.right)
+        host.view.frame = CGRect(x: insets.left, y: 0, width: width, height: bounds.height)
     }
 
     @available(*, unavailable)

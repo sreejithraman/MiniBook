@@ -1,5 +1,6 @@
 // Copyright © 2026 Turing Software, LLC
 // SPDX-License-Identifier: Apache-2.0
+// Modified 2026-12-13 for Stagehand.
 
 import Foundation
 public import RemoteDesktopCore
@@ -35,30 +36,32 @@ public struct Shortcut: Sendable, Hashable, Identifiable {
     /// The whole chord in one burst: ``pressEvents`` then ``releaseEvents``. Prefer sending the two
     /// halves ``holdDuration`` apart.
     public var events: [InputEvent] {
-        pressEvents + releaseEvents
+        let chord = chord(holding: [])
+        return chord.press + chord.release
     }
 
     /// The first half of the chord: modifier keys down in order, then the key down.
-    public var pressEvents: [InputEvent] {
-        var held: KeyModifiers = []
-        var events: [InputEvent] = []
-        for modifierKey in KeyTranslator.keys(for: modifiers) {
-            events.append(.key(KeyEvent(key: modifierKey, modifiers: held, phase: .down)))
-            if let flag = modifierKey.modifier { held.insert(flag) }
-        }
-        return events + KeyTranslator().stroke(key, modifiers: held).prefix(1)
-    }
+    public var pressEvents: [InputEvent] { chord(holding: []).press }
 
     /// The second half: the key up, then the modifier keys up in reverse order.
-    public var releaseEvents: [InputEvent] {
-        let modifierKeys = KeyTranslator.keys(for: modifiers)
-        var held: KeyModifiers = modifierKeys.reduce(into: []) { held, key in if let flag = key.modifier { held.insert(flag) } }
-        var events = Array(KeyTranslator().stroke(key, modifiers: held).suffix(1))
-        for modifierKey in modifierKeys.reversed() {
-            if let flag = modifierKey.modifier { held.remove(flag) }
-            events.append(.key(KeyEvent(key: modifierKey, modifiers: held, phase: .up)))
+    public var releaseEvents: [InputEvent] { chord(holding: []).release }
+
+    /// Borrow either side of a modifier already down. Only lift keys this shortcut pressed.
+    package func chord(holding initial: KeyModifiers) -> (press: [InputEvent], release: [InputEvent]) {
+        var needed = modifiers
+        for kind: KeyModifiers in [.shift, .control, .option, .command] where !initial.isDisjoint(with: kind) {
+            needed.subtract(kind)
         }
-        return events
+        var held = initial.subtracting(.function)
+        var press: [InputEvent] = []
+        var release: [InputEvent] = []
+        for modifierKey in KeyTranslator.keys(for: needed) {
+            press.append(.key(KeyEvent(key: modifierKey, modifiers: held, phase: .down)))
+            release.append(.key(KeyEvent(key: modifierKey, modifiers: held, phase: .up)))
+            if let flag = modifierKey.modifier { held.insert(flag) }
+        }
+        let stroke = KeyTranslator().stroke(key, modifiers: held)
+        return (press + stroke.prefix(1), stroke.suffix(1) + release.reversed())
     }
 }
 

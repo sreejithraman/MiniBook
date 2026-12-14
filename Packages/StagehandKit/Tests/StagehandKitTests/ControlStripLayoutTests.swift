@@ -1,5 +1,6 @@
 // Copyright © 2026 Turing Software, LLC
 // SPDX-License-Identifier: Apache-2.0
+// Modified 2026-12-13 for Stagehand.
 
 import Foundation
 import Testing
@@ -28,7 +29,7 @@ import Testing
     @Test func promotesEachAvailableCommandOnceAtItsExactFit() {
         let all = Set(ControlStripAction.allCases)
         let steps: [(CGFloat, ControlStripAction)] = [
-            (360, .zoom), (404, .files), (448, .mute), (492, .displays), (536, .quality),
+            (360, .zoom), (448, .files), (492, .mute), (536, .displays), (580, .quality),
         ]
         var expected: Set<ControlStripAction> = []
         for (width, action) in steps {
@@ -48,14 +49,35 @@ import Testing
 
     @Test(arguments: DisplayEdge.allCases)
     func groupGapsShrinkBeforeButtonsMoveIntoMore(_ edge: DisplayEdge) {
-        for (length, gap) in [(404, 0), (414, 5), (420, 8), (500, 8)] {
+        for (length, gap) in [(448, 0), (458, 5), (464, 8), (500, 8)] {
             let area = CGRect(x: 0, y: 0, width: length, height: length)
             let strip = layout(edge, in: area)
             #expect(strip.actions.inline == [.zoom, .files])
             #expect(strip.actions.groupSpacing == CGFloat(gap))
-            #expect(strip.lengthWithoutSpacing == 404)
-            #expect((strip.vertical ? strip.frame.height : strip.frame.width) == CGFloat(404 + 2 * gap))
+            #expect(strip.lengthWithoutSpacing == 448)
+            #expect((strip.vertical ? strip.frame.height : strip.frame.width) == CGFloat(448 + 2 * gap))
         }
+    }
+
+    @Test(arguments: [359, 360, 386, 403, 404, 448])
+    func thePhoneCanKeepBothInputButtonsByCombiningZoom(_ length: Int) {
+        let area = CGRect(x: 0, y: 0, width: length, height: length)
+        let strip = layout(.bottom, in: area)
+        #expect(strip.actions.combinesZoomButtons == (360..<404).contains(length))
+        #expect(strip.actions.inline.contains(.zoom) == (length >= 360))
+        #expect(strip.actions.overflow.contains(.zoom) == (length < 360))
+        #expect(area.contains(strip.frame))
+    }
+
+    @Test func aPracticeSessionCanUseTheSpaceOfThePasteControlForZoom() {
+        let area = CGRect(x: 8, y: 10, width: 359, height: 524)
+        let strip = ControlStripLayout(bounds: area, position: .init(edge: .bottom), collapsed: false,
+                                       acceptsInput: true, windowed: false, transferring: false,
+                                       availableActions: [.zoom, .files], allowsPaste: false)
+        #expect(strip.actions.inline == [.zoom])
+        #expect(strip.actions.combinesZoomButtons)
+        #expect(area.contains(strip.frame))
+        #expect(layout(.bottom, in: area).actions.overflow.contains(.zoom))
     }
 
     @Test func noEmptyViewGroupInACompactWindow() {
@@ -68,7 +90,7 @@ import Testing
     }
 
     @Test func unavailableCommandsTakeNoSpaceAndProgressReplacesFiles() {
-        let area = CGRect(x: 0, y: 0, width: 448, height: 500)
+        let area = CGRect(x: 0, y: 0, width: 492, height: 500)
         let available: Set<ControlStripAction> = [.zoom, .files, .quality]
         let regular = layout(.bottom, in: area, available: available)
         #expect(regular.actions.inline == available)
@@ -143,5 +165,17 @@ import Testing
         #expect(handle.edge == .right)
         #expect(handle.actions.groupSpacing == 0)
         #expect(handle.frame.size == CGSize(width: 44, height: 44))
+    }
+
+    @Test func aLandscapeKeyboardLeavesRoomForTheDesktopBesideTheStrip() {
+        let gap = CGRect(x: 70, y: 8, width: 734, height: 152)
+        let strip = ControlStripLayout(bounds: gap, position: .init(edge: .bottom), collapsed: false,
+                                       acceptsInput: true, windowed: false, transferring: false,
+                                       availableActions: [.zoom, .files], aboveKeyboard: true)
+        #expect(strip.besidePicture)
+        #expect(strip.frame.minX >= gap.midX)
+        #expect(gap.contains(strip.frame))
+        #expect(strip.actions.combinesZoomButtons)
+        #expect(!layout(.bottom, in: gap).besidePicture)
     }
 }

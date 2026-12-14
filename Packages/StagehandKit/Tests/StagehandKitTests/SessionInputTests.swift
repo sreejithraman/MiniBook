@@ -11,6 +11,118 @@ import Testing
 
 @MainActor
 @Suite struct SessionInputTests {
+    @Test func movingTheDeckBesideTheDesktopReplacesItsBottomInset() async throws {
+        let fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        model.setInputPanel(.trackpad)
+        model.setDeckOverlap(146)
+        model.stageLayoutChanged(size: CGSize(width: 840, height: 380), safeArea: .zero, deviceScale: 3)
+        model.setDeckOverlap(ViewInsets(right: 310))
+        #expect(model.uiState.bottomObstruction == 0)
+        #expect(model.uiState.viewport.availableRect.width == 530)
+        #expect(model.uiState.viewport.availableRect.height == 380)
+        model.setKeyboardOverlap(90)
+        #expect(model.uiState.inputInsets == ViewInsets(bottom: 90, right: 310))
+        model.setInputPanel(.systemKeyboard)
+        model.setDeckOverlap(ViewInsets(right: 310))  // The outgoing panel finishes its transition.
+        #expect(model.uiState.inputInsets == ViewInsets(bottom: 90))
+        model.setKeyboardOverlap(0)
+        #expect(model.uiState.inputInsets == .zero)
+        model.setInputPanel(.trackpad)
+        model.setDeckDocked(true)
+        #expect(!model.uiState.hasOverlayDeck)
+        model.setDeckOverlap(ViewInsets(right: 310))
+        #expect(model.uiState.inputInsets == .zero)
+        model.setDeckDocked(false)
+        #expect(model.uiState.hasOverlayDeck)
+        model.setDeckOverlap(ViewInsets(right: 310))
+        #expect(model.uiState.viewport.availableRect.width == 530)
+        model.disconnect()
+    }
+
+    @Test func aLocalDraftReleasesModifiersAndSendsOnlyOnConfirmation() async throws {
+        let fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        let session = fixture.backend.sessions[0]
+        model.setInputPanel(.trackpad)
+        model.tapModifier(.command)
+        model.setPresentedTool(.composeText)
+        #expect(model.uiState.isComposingText)
+        #expect(model.uiState.modifiers.isEmpty)
+        #expect(session.receivedInput.last == .releaseAll)
+        model.submitComposedText("")
+        #expect(model.uiState.isComposingText)
+        model.setPresentedTool(nil)
+        model.submitComposedText("cancelled")
+        #expect(model.inputTally.typed.isEmpty)
+        model.setPresentedTool(.composeText)
+        model.submitComposedText("an edited draft")
+        model.submitComposedText("again")
+        #expect(!model.uiState.isComposingText)
+        #expect(model.inputTally.typed == "an edited draft")
+        #expect(session.receivedInput.last == .text("an edited draft"))
+        #expect(model.uiState.inputPanel == .trackpad)
+        model.disconnect()
+    }
+
+    @Test func toolsWaitForThePasswordFieldAndFileBrowserToClose() async throws {
+        let fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        model.setPasswordEntryPresented(true)
+        #expect(!model.canPresent(.composeText) && !model.canPresent(.gestureGuide))
+        model.setPresentedTool(.gestureGuide)
+        #expect(model.uiState.presentedTool == nil)
+        model.setPasswordEntryPresented(false)
+        model.setFilesPresented(true)
+        #expect(!model.canPresent(.composeText) && !model.canPresent(.gestureGuide))
+        model.setFilesPresented(false)
+        #expect(model.canPresent(.composeText) && model.canPresent(.gestureGuide))
+    }
+
+    @Test func aLocalDraftCannotGoToANewConnectionOrAReadOnlyScreen() async throws {
+        var fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        model.setPresentedTool(.composeText)
+        fixture.backend.sessions[0].simulateDisconnect(.connectionLost(detail: ""))
+        try await waitUntil { !model.uiState.isComposingText }
+        try await waitUntil { model.phase == .connected }
+        model.submitComposedText("expired")
+        #expect(model.inputTally.typed.isEmpty)
+        model.disconnect()
+        fixture.computer.observeOnly = true
+        let observer = try await fixture.connectedModel()
+        #expect(!observer.canPresent(.composeText) && observer.canPresent(.gestureGuide))
+        observer.setPresentedTool(.composeText)
+        #expect(!observer.uiState.isComposingText)
+        observer.disconnect()
+    }
+
+    @Test func trackpadZoomFollowsThePointerWithoutSendingInput() async throws {
+        let fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        let session = fixture.backend.sessions[0]
+        model.pointerMoved(to: ViewPoint(x: 130, y: 112))
+        let fitted = model.uiState.viewport
+        let pointer = model.uiState.pointer
+        let anchor = fitted.viewPoint(for: pointer)
+        let count = session.receivedInput.count
+        model.zoomFromTrackpad(to: .nan)
+        #expect(model.uiState.viewport == fitted)
+        model.zoomFromTrackpad(to: fitted.fitScale * 2)
+        let zoomed = model.uiState.viewport
+        #expect(zoomed.mode == .free)
+        #expect(zoomed.scale == fitted.fitScale * 2)
+        #expect(abs(zoomed.viewPoint(for: pointer).x - anchor.x) < 0.01)
+        #expect(abs(zoomed.viewPoint(for: pointer).y - anchor.y) < 0.01)
+        model.zoomFromTrackpad(to: fitted.maximumScale * 2)
+        #expect(model.uiState.viewport.scale == fitted.maximumScale)
+        model.zoomFromTrackpad(to: 0)
+        #expect(model.uiState.viewport == fitted)
+        #expect(session.receivedInput.count == count)
+        model.disconnect()
+    }
+
     @Test func aHardwareKeyIsOneDownAndOneUpHoweverLongItIsHeld() async throws {
         let fixture = try Fixture()
         let model = try await fixture.connectedModel()
@@ -56,6 +168,103 @@ import Testing
         #expect(keys[1].modifiers == .rightCommand)
         #expect(keys[3].modifiers.isEmpty)
         model.disconnect()
+    }
+
+    @Test func copyBorrowsTheHardwareCommandKeyUntilTheUserReleasesIt() async throws {
+        let fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        model.keyDown(.rightCommand, source: .hardware)
+        model.perform(try #require(ShortcutCatalog.shortcut(withID: "editing.copy")))
+        try await waitUntil { session.receivedInput.compactMap(\.key).contains { $0.key == .c && $0.phase == .up } }
+        let keys = session.receivedInput.compactMap(\.key)
+        #expect(keys.map(\.key) == [.rightCommand, .c, .c])
+        #expect(keys.last?.modifiers == .rightCommand)
+        model.keyUp(.rightCommand, source: .hardware)
+        let released = session.receivedInput.compactMap(\.key).last
+        #expect(released?.key == .rightCommand && released?.phase == .up)
+    }
+
+    @Test(arguments: [false, true])
+    func copyUsesOneShotCommandButLeavesALockAlone(locked: Bool) async throws {
+        let fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        model.tapModifier(.command)
+        if locked { model.tapModifier(.command) }
+        model.perform(try #require(ShortcutCatalog.shortcut(withID: "editing.copy")))
+        model.pressKey(.tab)
+        let keys = session.receivedInput.compactMap(\.key)
+        #expect(model.uiState.modifiers.isEmpty == !locked)
+        let expected: [KeyCode?] = locked
+            ? [.leftCommand, .c, .c, .tab, .tab]
+            : [.leftCommand, .c, .c, .leftCommand, .tab, .tab]
+        #expect(keys.map(\.key) == expected)
+        #expect(keys.last?.modifiers.hasCommand == locked)
+    }
+
+    @Test(arguments: [true, false])
+    func hardwareAndOneShotCommandShareOneRemotePress(hardwareFirst: Bool) async throws {
+        let fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        if hardwareFirst { model.keyDown(.leftCommand, source: .hardware) }
+        model.tapModifier(.command)
+        if !hardwareFirst { model.keyDown(.leftCommand, source: .hardware) }
+        let copy = try #require(ShortcutCatalog.shortcut(withID: "editing.copy"))
+        model.perform(copy)
+        model.perform(copy)
+        model.keyUp(.leftCommand, source: .hardware)
+        let keys = session.receivedInput.compactMap(\.key)
+        #expect(model.uiState.modifiers.isEmpty)
+        #expect(keys.map(\.key) == [.leftCommand, .c, .c, .c, .c, .leftCommand])
+        #expect(keys.map(\.phase) == [.down, .down, .up, .down, .up, .up])
+        #expect(keys.filter { $0.key == .c }.allSatisfy { $0.modifiers == .leftCommand })
+    }
+
+    @Test func releasingHardwareCommandWhileItIsLockedLeavesTheLatchInCharge() async throws {
+        let fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        model.keyDown(.leftCommand, source: .hardware)
+        model.tapModifier(.command)
+        model.tapModifier(.command)
+        model.synchronizeHardwareModifiers([])
+        model.pressKey(.tab)
+        model.tapModifier(.command)
+        let keys = session.receivedInput.compactMap(\.key)
+        #expect(keys.map(\.key) == [.leftCommand, .tab, .tab, .leftCommand])
+        #expect(keys.map(\.phase) == [.down, .down, .up, .up])
+    }
+
+    @Test func releasingOneShotCommandKeepsTheOtherSideHeld() async throws {
+        let fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        model.keyDown(.rightCommand, source: .hardware)
+        model.tapModifier(.command)
+        model.perform(try #require(ShortcutCatalog.shortcut(withID: "editing.copy")))
+        model.keyUp(.rightCommand, source: .hardware)
+        let keys = session.receivedInput.compactMap(\.key)
+        #expect(keys.map(\.key) == [.rightCommand, .leftCommand, .c, .c, .leftCommand, .rightCommand])
+        #expect(keys.filter { $0.key == .leftCommand }.allSatisfy { $0.modifiers == .rightCommand })
+    }
+
+    @Test func rapidShortcutsFinishBeforeTheNextPressAndBeforeReleaseAll() async throws {
+        let fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        let copy = try #require(ShortcutCatalog.shortcut(withID: "editing.copy"))
+        model.perform(copy)
+        model.perform(copy)
+        model.releaseAllInput()
+        #expect(session.receivedInput == copy.events + copy.events + [.releaseAll])
     }
 
     @Test func aLatchedModifierAppliesToAHardwareKeyAndIsUsedUpByIt() async throws {
@@ -180,8 +389,10 @@ import Testing
         model.disconnect()
     }
 
-    @Test func scrollDirectionAndPointerSpeedComeFromTheSavedSettings() async throws {
-        let fixture = try Fixture()
+    @Test(arguments: [false, true])
+    func scrollDirectionAndPointerSpeedComeFromTheSavedSettings(practice: Bool) async throws {
+        var fixture = try Fixture()
+        fixture.computer.isDemo = practice
         var preferences = SessionPreferences()
         #expect(preferences.naturalScrolling && preferences.pointerSpeed == 1)
         preferences.naturalScrolling = false
@@ -198,11 +409,23 @@ import Testing
             if case .scroll(let scroll) = event { scroll } else { nil }
         }.first
         #expect((scroll?.deltaY ?? 0) < 0, "with natural scrolling off the direction is reversed")
-        // Closing the session keeps the input settings it did not change.
+        // At a steady 120 pt/s there is no acceleration. A 12-point move at 2× travels 24 points.
         model.setInputMode(.trackpad)
+        func slide(_ phase: TouchSample.Phase, _ x: Double, _ timestamp: Double) {
+            let sample = TouchSample(id: 1, phase: phase, location: ViewPoint(x: x, y: 100), timestamp: timestamp)
+            model.handleTouches([sample], on: .stage)
+        }
+        slide(.began, 100, 1)
+        slide(.moved, 112, 1.1)
+        let before = model.uiState.pointer.x
+        slide(.moved, 124, 1.2)
+        let travel = (model.uiState.pointer.x - before) * model.uiState.viewport.scale
+        #expect(abs(travel - 24) < 0.01)
+        slide(.ended, 124, 1.3)
         model.disconnect()
         let after = SessionPreferences(defaults: fixture.defaults)
-        #expect(after.inputMode == .trackpad && !after.naturalScrolling && after.pointerSpeed == 2)
+        #expect(after.inputMode == (practice ? .touch : .trackpad))
+        #expect(!after.naturalScrolling && after.pointerSpeed == 2)
     }
 
     @Test func aPaneLearnedAfterConnectingStillGetsItsFittedDisplay() async throws {

@@ -1,5 +1,6 @@
 // Copyright © 2026 Turing Software, LLC
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Modified 2026-12-13 for Stagehand.
 
 import RemoteDesktopCore
 import SwiftUI
@@ -10,20 +11,20 @@ struct ComputerCard: View {
     let item: LibraryModel.Item
     let now: Date
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(\.colorScheme) private var colorScheme
 
     private var configuration: ComputerConfiguration { item.configuration }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Thumbnail(data: item.record.thumbnail)
+            Thumbnail(data: item.record.thumbnail, symbolName: configuration.tunnel.isEnabled ? "lock.desktopcomputer" : "desktopcomputer")
                 .overlay(alignment: .topTrailing) {
-                    if item.isOnline {
-                        Circle()
-                            // The system's green is too pale against a light surround.
-                            .fill(colorScheme == .dark ? Color.green : Color(red: 0.141, green: 0.541, blue: 0.239))
-                            .stroke(.background, lineWidth: 2)
-                            .frame(width: 12, height: 12)
+                    if item.isOnline || item.isActive {
+                        Image(systemName: item.isActive ? "play.fill" : "wifi")
+                            .font(.caption2.bold())
+                            .foregroundStyle(.white)
+                            .padding(6)
+                            .frame(minWidth: 26, minHeight: 26)
+                            .background(.black.opacity(0.68), in: .capsule)
                             .padding(8)
                             .accessibilityHidden(true)
                     }
@@ -33,8 +34,8 @@ struct ComputerCard: View {
                     .font(.headline)
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
                 Text(subtitle)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .font(.footnote)
+                    .foregroundStyle(Color.supportingText)
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
             }
         }
@@ -48,6 +49,7 @@ struct ComputerCard: View {
     }
 
     private var subtitle: String {
+        if item.isActive { return String(localized: "Connected") }
         if let date = item.record.lastConnected {
             let formatter = RelativeDateTimeFormatter()
             formatter.unitsStyle = .full
@@ -57,25 +59,39 @@ struct ComputerCard: View {
     }
 }
 
-/// A machine found on the network that is not saved yet.
-struct DiscoveredCard: View {
+/// Nearby machines don't have a last frame. Keep the address and port visible for disambiguation.
+struct DiscoveredRow: View {
     let computer: DiscoveredComputer
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Thumbnail(data: nil)
-            VStack(alignment: .leading, spacing: 2) {
+        HStack(spacing: 14) {
+            if !dynamicTypeSize.isAccessibilitySize {
+                Image(systemName: "desktopcomputer")
+                    .font(.title2)
+                    .foregroundStyle(.tint)
+                    .frame(width: 46, height: 46)
+                    .background(.tint.opacity(0.10), in: .rect(cornerRadius: 13))
+                    .accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: 3) {
                 Text(computer.name)
                     .font(.headline)
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
-                Text(computer.host)
+                Text(computer.port == 5900 ? computer.host : Endpoint(host: computer.host, port: computer.port).description)
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
+                    .foregroundStyle(Color.supportingText)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
                     .truncationMode(.middle)
             }
+            Spacer(minLength: 0)
+            Image(systemName: "arrow.up.forward")
+                .font(.callout.weight(.semibold))
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
         }
+        .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
@@ -86,7 +102,7 @@ struct DiscoveredCard: View {
 /// The last frame of a computer's screen, or a placeholder in the same shape.
 private struct Thumbnail: View {
     let data: Data?
-    var symbolName = "desktopcomputer"
+    let symbolName: String
 
     var body: some View {
         Color.clear
@@ -98,10 +114,11 @@ private struct Thumbnail: View {
                         .scaledToFill()
                 } else {
                     ZStack {
-                        Rectangle().fill(.fill.tertiary)
+                        LinearGradient(colors: [.accentColor.opacity(0.18), .accentColor.opacity(0.06)],
+                                       startPoint: .topLeading, endPoint: .bottomTrailing)
                         Image(systemName: symbolName)
-                            .font(.largeTitle)
-                            .foregroundStyle(.secondary)
+                            .font(.largeTitle.weight(.medium))
+                            .foregroundStyle(.tint)
                     }
                 }
             }

@@ -221,6 +221,49 @@ private func pq10(_ value: UInt8) -> UInt32 {
         try await SimulatedBackend(scenario: scenario).connectSimulated(request(options))
     }
 
+    @Test func practiceDesktopRespondsToEachTaskAndDoesNotAnimateWhenIdle() async throws {
+        var scenario = fastScenario()
+        scenario.showsPracticeDesktop = true
+        scenario.fileDrags = nil
+        scenario.frameRate = 0
+        let session = try await connect(scenario)
+        let events = session.events()
+        let display = try #require(session.layout.displays.first?.id)
+        let generation = session.layout.generation
+        let position = PixelPoint(x: 90, y: 40)
+        // A fresh subscription replays the latest frame, even if this step did not draw one.
+        func latest() async throws -> UInt64 {
+            await session.waitForInputToBeRendered()
+            let frame = try #require(await session.frames(for: display).next())
+            return frame.sequence
+        }
+        var sequence = try await latest()
+        let steps: [InputEvent] = [
+            .pointer(PointerEvent(display: display, position: position, buttons: .primary, layoutGeneration: generation)),
+            .scroll(ScrollEvent(display: display, position: position, deltaX: 0, deltaY: 10, isPrecise: true, layoutGeneration: generation)),
+            .key(KeyEvent(key: .c, characters: "c", modifiers: .leftCommand, phase: .down)),
+            .text("Hello"),
+        ]
+        for event in steps {
+            session.input.send(event)
+            let next = try await latest()
+            #expect(next > sequence)
+            session.input.send(.releaseAll)
+            #expect(try await latest() == next)
+            sequence = next
+        }
+        session.input.send(.pointer(PointerEvent(display: display, position: .zero, layoutGeneration: generation)))
+        #expect(try await latest() == sequence, "the cursor moves independently of the desktop")
+        await session.disconnect()
+        var progress: [String] = []
+        for await event in events {
+            if case .notice(.message(let text)) = event { progress.append(text) }
+        }
+        #expect(progress.count == steps.count)
+        #expect(Set(progress).count == steps.count)
+        #expect(progress.allSatisfy { !$0.contains("Hello") })
+    }
+
     @Test func inputArrivesInOrderAndIsEchoedIntoAFrame() async throws {
         let session = try await connect()
         let display = try #require(session.layout.displays.first)

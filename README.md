@@ -20,8 +20,29 @@ mode, and with VNC servers.
   <em>iPhone Duo simulator running the built-in demo session.</em>
 </p>
 
+## Getting started
+
+Choose a Mac under **On This Network** or tap **+** to enter a host name or IP address. On the Mac,
+turn on Screen Sharing in **System Settings → General → Sharing** and allow your account to connect.
+
+To practise without a Mac, tap **Try Demo** in Computers. If you already have saved computers,
+look in the **More** menu. The demo runs on your device. Try clicking, scrolling, sending a shortcut
+and typing a few words. Tap **Done** to return to your computers. If the title bar is hidden,
+choose **More → Disconnect**.
+
 ## Using the session controls
 
+- **Switch between typing and pointing.** Tap the keyboard or trackpad on the toolbar. Tap the
+  selected button to hide the panel. In landscape the trackpad can sit beside the desktop.
+  Hold iPhone Duo like a book to put the desktop on one side and the trackpad on the other.
+- **Use the trackpad.** Tap to click, tap with two fingers to right-click, or slide two fingers
+  to scroll. Slide the zoom control to magnify the area around the pointer. Tap the percentage
+  to fit the whole desktop. Tap ⌘C and ⌘V below the pad to copy and paste on the remote computer.
+  To paste from your iPhone or iPad, tap the clipboard on the toolbar.
+- **Review text before sending.** Tap the pencil below the trackpad or choose **More → Compose Text**.
+  Type or dictate, then tap **Send** to type the draft at the remote cursor. Stagehand asks before
+  sending line breaks, which can run commands or send messages. It adds no Return at the end.
+  If the connection drops, Stagehand discards the draft so it cannot reach a new session.
 - **Move the toolbar.** Drag it to any edge of the display. It turns to follow the edge and remembers
   its position. Tap the six-dot grip to collapse the toolbar. Tap the grip again to reopen it.
   When there’s room, zoom controls, Files, Mute Sound, View and Quality move out of More and onto
@@ -33,8 +54,7 @@ mode, and with VNC servers.
 - **Unfold for the desktop.** Choose **More → Desktop Only** to fit the whole Mac, hide the keyboard
   and collapse the controls. Tap the grip to reopen the toolbar.
   Folding and unfolding restores the last layout for each position.
-- **Type on the remote computer.** Outside laptop mode the keyboard button opens the system
-  keyboard. Hold the button to choose the trackpad instead.
+- **Check a gesture.** Tap **?** by the computer name or choose **More → Controls and Gestures**.
 
 ## Features
 

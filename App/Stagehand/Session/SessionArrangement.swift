@@ -1,18 +1,14 @@
 // Copyright © 2026 Turing Software, LLC
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Modified 2026-12-13 for Stagehand.
 
 import SwiftUI
 import StagehandKit
 
 /// Arranges the remote display and the input deck.
 ///
-/// On iOS 27.1, an `ArrangementView` in the overlay style, vertical axis only: the input deck is the
-/// *primary* view, anchored to the bottom edge; the remote display is the *secondary* view. Closed or
-/// flat, the deck overlays a full-bleed remote display; divided at the fold, the display takes the
-/// pane above and the deck the pane below. Both stay the same views in the same tree, so nothing is
-/// swapped on folding; their state lives in the session model.
-///
-/// Earlier systems, which have no fold, get the same two views in a `ZStack`.
+/// The deck overlays the remote display until the device folds like a laptop. Then each gets its
+/// own pane. Both layouts use the same renderer and keep input state in the session model.
 struct SessionArrangement<Stage: View, Deck: View>: View {
     var foldOverride: FoldOverride?
     /// Told the pose whenever it changes, so that bars outside the arrangement can follow it.
@@ -23,6 +19,8 @@ struct SessionArrangement<Stage: View, Deck: View>: View {
     var body: some View {
         GeometryReader { proxy in
             let context = foldOverride.map { FoldContext.simulated($0, in: proxy.size) } ?? FoldContext.resolve(proxy)
+            // A crossfade would keep two stages alive during rotation. The outgoing one can
+            // reclaim keyboard focus and overwrite the new pane's last size.
             Group {
                 if foldOverride != nil {
                     SimulatedFoldArrangement(context: context) { stage } deck: { deck }
@@ -31,9 +29,11 @@ struct SessionArrangement<Stage: View, Deck: View>: View {
                     // transition, which on iPhone Duo leaves the deck filling the screen, its top empty.
                     DockedArrangement(context: context) { stage } deck: { deck }
                         .environment(\.foldContext, context)
+                        .transition(.identity)
                 } else {
                     systemArrangement
                         .environment(\.foldContext, context)
+                        .transition(.identity)
                 }
             }
             .onChange(of: context.pose, initial: true) { _, pose in onPoseChange(pose) }
@@ -61,8 +61,8 @@ struct SessionArrangement<Stage: View, Deck: View>: View {
     }
 }
 
-/// A stand-in for the hinge, selected with `-StagehandFoldOverride`, since the simulator cannot be
-/// folded from the command line. Lays the panes out as the system is *expected* to when the device is
+/// A stand-in for the hinge, selected with `-StagehandFoldOverride` for tests that cannot move the
+/// fold. Lays the panes out as the system is *expected* to when the device is
 /// partly open, and labels itself on screen. It tests this app's layout, not the system's.
 private struct SimulatedFoldArrangement<Stage: View, Deck: View>: View {
     let context: FoldContext

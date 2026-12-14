@@ -11,6 +11,7 @@ import StagehandKit
 /// What the library offers the menu bar. Absent while a session covers the library.
 struct LibraryActions {
     var newComputer: () -> Void
+    var tryDemo: () -> Void
     var lookAgain: () -> Void
     var showSettings: () -> Void
     var showSSHKeys: () -> Void
@@ -126,13 +127,16 @@ struct StagehandCommands: Commands {
                 }
             }
             .disabled(session?.acceptsInput != true)
-            Menu("Paste") {
-                Button("From Clipboard") { session?.pasteDeviceClipboard() }
-                Button("Password…") { session?.setPasswordEntryPresented(true) }
-                Button("Login Password") { session?.pasteLoginPassword() }
-                    .disabled(session?.hasLoginPassword != true)
+            Button("Compose Text…") { session?.setPresentedTool(.composeText) }
+                .disabled(session?.canPresent(.composeText) != true)
+            if session?.offersDevicePaste == true {
+                Menu("Paste") {
+                    Button("From Clipboard") { session?.pasteDeviceClipboard() }
+                    Button("Password…") { session?.setPasswordEntryPresented(true) }
+                    Button("Login Password") { session?.pasteLoginPassword() }
+                        .disabled(session?.hasLoginPassword != true)
+                }
             }
-            .disabled(session?.acceptsInput != true)
             Divider()
             Button("Scale to Fit") { session?.setScaleToFit(true) }
                 .disabled(session == nil || session?.uiState.zoomMode == .fit)
@@ -179,7 +183,7 @@ struct StagehandCommands: Commands {
             Button("Disconnect") { session?.disconnect() }
                 .keyboardShortcut(KeyEquivalent(AppShortcut.disconnect), modifiers: AppShortcut.modifiers)
             }
-            .disabled(session == nil)
+            .disabled(session == nil || session?.uiState.presentedTool != nil)
         }
         // For keys iPadOS keeps for itself (⌘Tab, ⌘Space, ⌘H, Globe) or when no keyboard is
         // attached. No shortcuts here: with a keyboard, the real combination goes to the Mac.
@@ -202,10 +206,14 @@ struct StagehandCommands: Commands {
                 }
             }
             }
-            .disabled(session == nil || session?.acceptsInput != true)
+            .disabled(session == nil || session?.acceptsInput != true || session?.uiState.presentedTool != nil)
         }
         CommandGroup(replacing: .help) {
+            Button("Controls and Gestures") { session?.setPresentedTool(.gestureGuide) }
+                .disabled(session?.canPresent(.gestureGuide) != true)
             Button("Setting Up a Mac") { library?.showHelp() }
+                .disabled(library == nil)
+            Button("Try Demo") { library?.tryDemo() }
                 .disabled(library == nil)
         }
     }

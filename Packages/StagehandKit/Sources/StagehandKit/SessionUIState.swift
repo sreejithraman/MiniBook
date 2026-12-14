@@ -15,7 +15,7 @@ public enum InputMode: String, Sendable, Hashable, Codable, CaseIterable {
     case trackpad
 }
 
-/// What the keyboard control has put at the bottom of the screen. One control steps through these.
+/// What the input controls have put at the bottom of the screen.
 public enum InputPanel: String, Sendable, Hashable, Codable, CaseIterable {
     /// A trackpad surface that works like a Mac's.
     case trackpad
@@ -65,6 +65,14 @@ public enum DeckSurface: Sendable, Hashable {
     case trackpad
     /// The Mac keyboard, with a trackpad in whatever room the keys leave beside them.
     case keyboard
+}
+
+/// Local tasks that temporarily take the keyboard away from the remote desktop.
+public enum SessionTool: Sendable, Identifiable {
+    case composeText
+    case gestureGuide
+
+    public var id: Self { self }
 }
 
 /// Which keys the bar above the system keyboard is showing.
@@ -170,6 +178,17 @@ public struct SessionPreferences: Sendable, Hashable {
     public static let pointerSpeedRange: ClosedRange<Double> = 0.5...2.0
 
     public init() {}
+
+    /// Practice with the same pointer and scrolling as a real connection, starting from a clean desk.
+    var practice: Self {
+        var settings = Self()
+        settings.naturalScrolling = naturalScrolling
+        settings.pointerSpeed = pointerSpeed
+        settings.inputPanel = .trackpad
+        settings.dockedInputPanel = .deckKeyboard
+        settings.clipboardMode = .off
+        return settings
+    }
 
     private static let inputModeKey = "session.inputMode"
     private static let inputPanelKey = "session.inputPanel"
@@ -294,12 +313,14 @@ public final class SessionUIState {
     public internal(set) var areControlsCollapsed: Bool
     /// Until the first drag, the toolbar follows the system's bar placement.
     public internal(set) var controlStripPosition: ControlStripPosition?
-    /// How far the keyboard or the deck reaches up from the bottom of the stage; the control strip
-    /// stays above it.
-    public internal(set) var bottomObstruction = 0.0
+    /// Insets left for the keyboard and deck. Separate so toolbar layout need not observe every pan.
+    public internal(set) var inputInsets = ViewInsets.zero
+    public var bottomObstruction: Double { inputInsets.bottom }
     public internal(set) var modifiers = ModifierLatch()
     public internal(set) var accessoryPage: AccessoryPage = .keys
     public internal(set) var isFilesPresented = false
+    public internal(set) var presentedTool: SessionTool?
+    public var isComposingText: Bool { presentedTool == .composeText }
     /// The field for a password to type at the remote machine is showing. It has the keyboard while
     /// it does.
     public internal(set) var isPasswordEntryPresented = false
@@ -323,6 +344,9 @@ public final class SessionUIState {
         if isPasswordEntryPresented { return nil }
         return inputPanel == .trackpad ? .trackpad : nil
     }
+
+    /// Only the overlay needs space in the viewport. A docked deck has a separate pane.
+    public var hasOverlayDeck: Bool { !isDeckDocked && deckSurface != nil }
 
     /// Whether the system keyboard should be up. Never while the deck has a pane of its own.
     public var isKeyboardRequested: Bool { !isDeckDocked && inputPanel == .systemKeyboard }

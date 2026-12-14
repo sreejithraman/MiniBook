@@ -249,6 +249,23 @@ private final class ScriptedBrowser: BonjourBrowsing {
         await library.stopDiscovery()
     }
 
+    @Test func returningFromSettingsRestartsADeniedSearch() async throws {
+        let browser = ScriptedBrowser(addresses: addresses)
+        let library = await LibraryModel(
+            repository: ComputerRepository(container: try ComputerRepository.makeContainer(inMemory: true)),
+            secrets: InMemorySecretStore(), discovery: BonjourDiscoveryProvider(browser: browser), clock: SystemClock()
+        )
+        await library.startDiscovery()
+        await eventually { browser.browsedTypes.count == 1 }
+        browser.send(.permissionDenied)
+        try await waitUntil { library.discoveryState == .denied }
+        await library.resumeDiscovery()
+        await eventually { browser.browsedTypes.count == 2 }
+        browser.advertise("Studio Mac")
+        try await waitUntil { library.discovered.map(\.host) == ["Studio-Mac.local"] }
+        await library.stopDiscovery()
+    }
+
     @Test func theLibrarySearchesThroughTheProvider() async throws {
         let browser = ScriptedBrowser(addresses: addresses)
         let library = await LibraryModel(

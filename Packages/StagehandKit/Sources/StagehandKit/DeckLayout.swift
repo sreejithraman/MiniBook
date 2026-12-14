@@ -27,10 +27,6 @@ public struct DeckLayout: Sendable, Hashable {
     }
     /// The available trackpad surface beside the keys, empty if only the keys fit.
     public var trackpadRegions: [ViewRect]
-    /// The button that switches between the keyboard and the trackpad alone. It lies on the trackpad
-    /// region nearest the bottom right corner, or in that corner when there is none, so that it stays
-    /// where it is when the keys go.
-    public var trackpadButton: ViewRect
 
     /// The tallest a row of keys is drawn; a row of the function keys is ``MacKeyboardLayout/Row/heightFactor`` of it.
     public static let maximumRowHeight = 54.0
@@ -52,6 +48,19 @@ public struct DeckLayout: Sendable, Hashable {
     /// Keep space for the display and its controls even in a short landscape window.
     public static func panelHeight(availableHeight: Double) -> Double {
         min(420, max(0, availableHeight) * 0.50)
+    }
+
+    /// Keep 310 points for each pane so that the toolbar and the pad's six most common keys fit.
+    /// Held like a book, use the entire pane beyond the fold, even in a nearly square window.
+    public static func sidePanelWidth(in size: ViewSize, bookFold: Range<Double>? = nil) -> Double? {
+        let minimum = 310.0
+        guard size.height >= 220, size.width >= minimum * 2 else { return nil }
+        if let bookFold {
+            let width = size.width - bookFold.upperBound
+            return bookFold.lowerBound >= minimum && width >= minimum ? width : nil
+        }
+        guard size.width >= size.height * 1.3 else { return nil }
+        return min(420, max(minimum, (size.width * 0.36).rounded()))
     }
 
     public init(in size: ViewSize, docked: Bool = false) {
@@ -90,17 +99,6 @@ public struct DeckLayout: Sendable, Hashable {
         }
 
         (keyFrames, keyUnit) = Self.frames(of: keyboard, in: keys)
-
-        let home = trackpadRegions.last ?? whole
-        let margin = min(8.0, max(2, (home.height - 32) / 2))
-        let height = max(0, min(40, home.height - 2 * margin))
-        let width = max(0, min(52, home.width - 2 * margin))
-        trackpadButton = ViewRect(
-            x: home.maxX - margin - width,
-            y: home.height < 60 ? home.midY - height / 2 : home.maxY - margin - height,
-            width: width,
-            height: height
-        )
     }
 
     /// Rows as tall as the height allows up to ``maximumRowHeight``, keys as wide as the width

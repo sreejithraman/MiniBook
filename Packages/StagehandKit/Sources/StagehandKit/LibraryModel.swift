@@ -1,5 +1,6 @@
 // Copyright © 2026 Turing Software, LLC
 // SPDX-License-Identifier: Apache-2.0
+// Modified 2026-12-13 for Stagehand.
 
 public import Foundation
 import Observation
@@ -57,9 +58,9 @@ public final class LibraryModel {
     // MARK: Saved computers
 
     public var items: [Item] {
-        let onlineHosts = Set(found.map { $0.host.lowercased() })
+        let nearby = Set(found.map { Endpoint(host: $0.host, port: $0.port).discoveryKey })
         return records.map {
-            Item(record: $0, isOnline: onlineHosts.contains($0.configuration.host.lowercased()), isActive: activeComputerIDs.contains($0.id))
+            Item(record: $0, isOnline: nearby.contains($0.configuration.endpoint.discoveryKey), isActive: activeComputerIDs.contains($0.id))
         }
     }
 
@@ -136,8 +137,8 @@ public final class LibraryModel {
 
     /// Machines on the network that are not saved yet.
     public var discovered: [DiscoveredComputer] {
-        let savedHosts = Set(records.map { $0.configuration.host.lowercased() })
-        return found.filter { !savedHosts.contains($0.host.lowercased()) }
+        let saved = Set(records.map { $0.configuration.endpoint.discoveryKey })
+        return found.filter { !saved.contains(Endpoint(host: $0.host, port: $0.port).discoveryKey) }
     }
 
     /// Starts looking for machines, if not looking already. The first call makes the system ask for
@@ -168,10 +169,9 @@ public final class LibraryModel {
         }
     }
 
-    /// Makes sure a search is running, as when the app comes back to the foreground. One that is
-    /// running is left alone; one that stopped is started again.
+    /// A return from Settings may mean local network access is now allowed. A running search is
+    /// left alone. A denial never retries on its own.
     public func resumeDiscovery() {
-        guard discoveryState != .denied else { return }
         startDiscovery()
     }
 
@@ -188,5 +188,14 @@ public final class LibraryModel {
         discoveryTask = nil
         found = []
         discoveryState = .idle
+    }
+}
+
+private extension Endpoint {
+    /// DNS-SD strips the trailing dot from a fully qualified name. Two VNC services on the same
+    /// machine can have different ports. Never change the address used to connect or look up secrets.
+    var discoveryKey: Endpoint {
+        let name = host.hasSuffix(".") ? String(host.dropLast()) : host
+        return Endpoint(host: name.lowercased(), port: port)
     }
 }

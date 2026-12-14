@@ -1,5 +1,6 @@
 // Copyright © 2026 Turing Software, LLC
 // SPDX-License-Identifier: Apache-2.0
+// Modified 2026-12-13 for Stagehand.
 
 import Foundation
 import RemoteDesktopCore
@@ -49,7 +50,10 @@ extension SimulatedSessionCore {
             ? .unavailable(.requiresMode(.standard))
             : .available(SimulatedQuality())
         capabilities.control = .available(SimulatedControl(core: self))
-        capabilities.remoteActions = .available(SimulatedActions(core: self))
+        // Diagnostic actions only echo their name. The practice desktop announces its checklist.
+        if !scenario.showsPracticeDesktop {
+            capabilities.remoteActions = .available(SimulatedActions(core: self))
+        }
         capabilities.curtain = isHighPerformance
             ? .unavailable(.requiresMode(.standard))
             : .available(SimulatedCurtain(core: self, isCurtained: false))

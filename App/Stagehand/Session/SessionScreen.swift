@@ -42,7 +42,7 @@ struct SessionScreen: View {
         NavigationStack {
             content
                 .navigationTitle(session.title)
-                .navigationSubtitle(session.statusLine)
+                .navigationSubtitle(showsRemoteDisplay ? session.statusLine : "")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { toolbar }
                 .toolbarTitleMenu { SessionConnectionMenu(session: session) }
@@ -71,6 +71,15 @@ struct SessionScreen: View {
             FilesSheet(session: session)
                 .preferredColorScheme(userColorScheme)
         }
+        .sheet(item: Binding(get: { session.uiState.presentedTool }, set: { session.setPresentedTool($0) })) { tool in
+            Group {
+                switch tool {
+                case .composeText: ComposeTextSheet(session: session)
+                case .gestureGuide: GestureGuide(session: session)
+                }
+            }
+            .preferredColorScheme(userColorScheme)
+        }
         // Connection status changes on its own, so it is announced.
         .onChange(of: spokenStatus) { _, status in
             AccessibilityNotification.Announcement(status).post()
@@ -95,7 +104,7 @@ struct SessionScreen: View {
 
     private var spokenStatus: String {
         switch session.phase {
-        case .connected: String(localized: "Connected")
+        case .connected: session.demoProgress ?? String(localized: "Connected")
         case .ended(let reason): reason.title
         case .failed(let failure): failure.title
         default: session.statusLine
@@ -133,7 +142,20 @@ struct SessionScreen: View {
 
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
-        if !showsRemoteDisplay {
+        if session.phase == .connected {
+            if session.computer.isDemo {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Done") { session.disconnect() }
+                        .accessibilityHint("Returns to Computers")
+                        .accessibilityIdentifier("finish-demo")
+                }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Controls and Gestures", systemImage: "questionmark") { session.setPresentedTool(.gestureGuide) }
+                    .disabled(!session.canPresent(.gestureGuide))
+                    .accessibilityIdentifier("gesture-guide")
+            }
+        } else if !showsRemoteDisplay {
             ToolbarItem(placement: .topBarLeading) {
                 if session.phase.isConnecting {
                     Button("Cancel", role: .cancel) { session.disconnect() }
@@ -151,7 +173,9 @@ struct SessionConnectionMenu: View {
     let session: SessionModel
 
     var body: some View {
-        if let info = session.info {
+        if session.computer.isDemo {
+            Label("This demo runs entirely on your device.", systemImage: "hand.tap")
+        } else if let info = session.info {
             Section(info.remoteName) {
                 Label(info.mode.title, systemImage: info.mode == .highPerformance ? "bolt.fill" : "display")
                 if info.isTunnelled {

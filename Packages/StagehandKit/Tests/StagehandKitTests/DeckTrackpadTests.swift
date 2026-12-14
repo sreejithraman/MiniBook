@@ -75,6 +75,28 @@ private func cell(of layout: DeckLayout) -> (width: Double, height: Double) {
         #expect(panel == min(420, height / 2))
     }
 
+    @Test(arguments: [Surface.iPhoneUpright, ViewSize(width: 402, height: 764),
+                      ViewSize(width: 600, height: 350), ViewSize(width: 800, height: 200),
+                      ViewSize(width: 834, height: 1120)])
+    func aNarrowOrUprightWindowKeepsTheTrackpadBelowTheDesktop(size: ViewSize) {
+        #expect(DeckLayout.sidePanelWidth(in: size) == nil)
+    }
+
+    @Test(arguments: [ViewSize(width: 620, height: 370), ViewSize(width: 734, height: 380),
+                      ViewSize(width: 1174, height: 750), ViewSize(width: 1366, height: 990)])
+    func aWideWindowLeavesRoomForTheToolbarAndPadSideBySide(size: ViewSize) throws {
+        let width = try #require(DeckLayout.sidePanelWidth(in: size))
+        #expect((310...420).contains(width))
+        #expect(size.width - width >= 310)
+    }
+
+    @Test func bookPlacesTheTrackpadBeyondTheHingeWhenBothPanesFit() {
+        let size = ViewSize(width: 870, height: 800)
+        #expect(DeckLayout.sidePanelWidth(in: size, bookFold: 428..<440) == 430)
+        #expect(DeckLayout.sidePanelWidth(in: size, bookFold: 309..<321) == nil)
+        #expect(DeckLayout.sidePanelWidth(in: size, bookFold: 549..<561) == nil)
+    }
+
     @Test(arguments: [Surface.iPhoneOnItsSide, Surface.duoOpenOnItsSide])
     func aShortWideDeckGivesItsExcessWidthToAColumn(size: ViewSize) {
         let layout = DeckLayout(in: size)
@@ -105,15 +127,9 @@ private func cell(of layout: DeckLayout) -> (width: Double, height: Double) {
             rect.minX >= 0 && rect.minY >= 0 && rect.maxX <= surface.maxX + 0.001 && rect.maxY <= surface.maxY + 0.001
         }
         #expect(isInside(layout.keys))
-        #expect(isInside(layout.trackpadButton))
-        #expect(layout.trackpadButton.width >= 44 && layout.trackpadButton.height >= 28)
         for region in layout.trackpadRegions {
             #expect(isInside(region))
             #expect(!intersects(region, layout.keys))
-        }
-        if let home = layout.trackpadRegions.last {
-            #expect(home.contains(layout.trackpadButton.center), "the button lies on the trackpad")
-            #expect(!intersects(layout.trackpadButton, layout.keys))
         }
     }
 
