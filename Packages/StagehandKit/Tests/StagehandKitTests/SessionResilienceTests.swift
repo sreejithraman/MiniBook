@@ -5,6 +5,7 @@
 
 import Foundation
 import RemoteDesktopCore
+@testable import RemoteDesktopRender
 import RemoteDesktopSimulated
 import Testing
 @testable import StagehandKit
@@ -97,6 +98,28 @@ import Testing
 
     // MARK: Background
 
+    @Test func backgroundStopsAudioBeforeTheRemoteSessionSuspends() async throws {
+        var scenario = fastScenario()
+        scenario.playsTone = true
+        scenario.suspendDelay = .milliseconds(100)
+        var fixture = try Fixture([scenario])
+        let player = AudioPlayer(output: .offline(sampleRate: 48_000, channelCount: 2))
+        fixture.audioPlayer = player
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        try await waitUntil(timeout: .seconds(45)) { player.isEngineRunning }
+
+        toBackground(model)
+        #expect(!player.isEngineRunning)
+        let scheduled = player.scheduledChunkCount
+        try await waitUntil { fixture.backend.sessions[0].state == .suspended }
+        #expect(player.scheduledChunkCount == scheduled)
+
+        toForeground(model)
+        try await waitUntil(timeout: .seconds(45)) { player.isEngineRunning && player.scheduledChunkCount > scheduled }
+        #expect(player.isMuted)
+    }
+
     @Test func aDropInTheBackgroundWaitsForTheForegroundAndIsThenRedialledAtOnce() async throws {
         var fixture = try Fixture([fastScenario(), fastScenario()])
         fixture.reconnection = Self.slow
@@ -144,16 +167,22 @@ import Testing
     @Test func aSessionThatReconnectsInTheBackgroundIsSuspendedAndDrawsNothing() async throws {
         var slow = fastScenario()
         slow.phaseDelay = .milliseconds(80)
-        let fixture = try Fixture([dropping(), slow])
+        slow.playsTone = true
+        slow.suspendDelay = .milliseconds(100)
+        var fixture = try Fixture([dropping(), slow])
+        let player = AudioPlayer(output: .offline(sampleRate: 48_000, channelCount: 2))
+        fixture.audioPlayer = player
         let model = try await fixture.connectedModel()
         try await waitUntil { fixture.backend.attempts == 2 }
         toBackground(model)
         try await waitUntil { model.phase == .connected }
         try await waitUntil { fixture.backend.sessions[1].state == .suspended }
         #expect(model.renderer.isDrawingSuspended)
+        #expect(player.scheduledChunkCount == 0)
         toForeground(model)
         try await waitUntil { fixture.backend.sessions[1].state == .connected }
         #expect(!model.renderer.isDrawingSuspended)
+        try await waitUntil(timeout: .seconds(45)) { player.isEngineRunning }
         model.disconnect()
     }
 
