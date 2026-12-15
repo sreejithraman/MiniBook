@@ -122,7 +122,7 @@ struct ControlStrip: View {
 
     // MARK: Laptop
 
-    /// Keep both switches in place when the trackpad expands, clear of every key and gesture.
+    /// Keep the panel picker in place when the trackpad expands, clear of every key and gesture.
     private var laptopControls: some View {
         GeometryReader { proxy in
             let actions = ControlStripActions.laptop(
@@ -147,13 +147,9 @@ struct ControlStrip: View {
                     StripTransferIndicator(session: session)
                 }
                 additionalControls(actions)
-                HStack(spacing: 0) {
-                    deckChoice(.deckKeyboard, symbol: "keyboard", id: "show-mac-keyboard")
-                    deckChoice(.trackpad, symbol: Self.symbol(for: .trackpad), id: "expand-trackpad")
-                }
-                .background(.quaternary, in: .capsule)
-                .padding(.leading, 6)
-                .disabled(!session.acceptsInput)
+                deckPicker
+                    .padding(.leading, 6)
+                    .disabled(!session.acceptsInput)
             }
             .padding(.horizontal, 10)
             .frame(height: 48)
@@ -194,22 +190,32 @@ struct ControlStrip: View {
         .accessibilityIdentifier("connection-menu")
     }
 
-    private func deckChoice(_ panel: InputPanel, symbol: String, id: String) -> some View {
-        let selected = session.uiState.inputPanel.docked == panel
-        return Button {
-            session.setInputPanel(panel)
-        } label: {
-            glyph(symbol)
-                .frame(width: 48, height: 40)
-                .background(selected ? Color(uiColor: .systemGray3) : .clear, in: .capsule)
-                .contentShape(.rect)
-                .frame(height: 44)
+    private var deckPicker: some View {
+        Picker("Keyboard and Trackpad", selection: Binding(
+            get: { session.uiState.inputPanel.docked },
+            set: { session.setInputPanel($0) }
+        )) {
+            Label(InputPanel.deckKeyboard.title, systemImage: "keyboard")
+                .accessibilityIdentifier("show-mac-keyboard")
+                .tag(InputPanel.deckKeyboard)
+            Label(InputPanel.trackpad.title, systemImage: Self.symbol(for: .trackpad))
+                .accessibilityIdentifier("expand-trackpad")
+                .tag(InputPanel.trackpad)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(panel.title)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityShowsLargeContentViewer { Label(panel.title, systemImage: symbol) }
-        .accessibilityIdentifier(id)
+        .labelStyle(.iconOnly)
+        .pickerStyle(.segmented)
+        .fixedSize()
+        .frame(minWidth: 96, minHeight: 44)
+        // The picker handles its own gestures. Only taps in the extra space reach the background.
+        .background {
+            HStack(spacing: 0) {
+                ForEach([InputPanel.deckKeyboard, .trackpad], id: \.self) { panel in
+                    Color.clear.contentShape(.rect)
+                        .onTapGesture { session.setInputPanel(panel) }
+                }
+            }
+            .accessibilityHidden(true)
+        }
     }
 
     // MARK: Pieces

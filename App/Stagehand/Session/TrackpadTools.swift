@@ -92,6 +92,7 @@ struct TrackpadZoom: View {
             let end: CGFloat = 44
             let radius: CGFloat = 9
             let travel = max(1, rail.size.height - 2 * (end + radius))
+            let progress = travel * fraction
             let zoom = { (position: Double) in
                 session.zoomFromTrackpad(to: viewport.fitScale * exp(min(1, max(0, position)) * range))
             }
@@ -108,15 +109,18 @@ struct TrackpadZoom: View {
             VStack(spacing: 0) {
                 Image(systemName: "plus.magnifyingglass")
                     .frame(height: end)
-                ZStack(alignment: .bottom) {
-                    Capsule().fill(.quaternary)
-                    Capsule().fill(.tint).frame(height: radius + travel * fraction)
-                    Circle().fill(.primary)
-                        .frame(width: radius * 2, height: radius * 2)
-                        .shadow(color: .black.opacity(0.22), radius: 2, y: 1)
-                        .offset(y: -travel * fraction)
-                }
-                .frame(width: 4)
+                Capsule().fill(.quaternary)
+                    .overlay(alignment: .bottom) {
+                        Capsule().fill(.tint).frame(height: progress)
+                    }
+                    .frame(width: 4)
+                    .padding(.vertical, radius)
+                    .overlay(alignment: .bottom) {
+                        Circle().fill(.primary)
+                            .frame(width: radius * 2, height: radius * 2)
+                            .shadow(color: .black.opacity(0.22), radius: 2, y: 1)
+                            .offset(y: -progress)
+                    }
                 Text(viewport.mode == .fit ? String(localized: "Fit") : percent)
                     .font(.caption2.weight(.semibold).monospacedDigit())
                     .lineLimit(1)

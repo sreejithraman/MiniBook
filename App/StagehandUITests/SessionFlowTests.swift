@@ -994,6 +994,7 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertFalse(app.buttons["expand-controls"].exists)
         XCTAssertFalse(app.buttons["enter-full-screen"].exists)
         XCTAssertTrue(keys.isSelected)
+        XCTAssertFalse(expand.isSelected)
         XCTAssertLessThanOrEqual(app.remoteDisplay.frame.maxY, controls.frame.minY)
         XCTAssertLessThanOrEqual(controls.frame.maxY, keyboard.frame.minY)
         XCTAssertLessThanOrEqual(keyboard.frame.maxY, trackpad.frame.minY)
@@ -1006,14 +1007,18 @@ final class SessionFlowTests: XCTestCase {
         app.buttons["toggle-input-mode"].tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "trackpad mode"))
         XCTAssertTrue(keyboard.exists)
-        expand.tap()
+        // The native picker is shorter than the toolbar. Its top and bottom margins still take taps.
+        let centre = CGVector(dx: 0.5, dy: 0.5)
+        expand.coordinate(withNormalizedOffset: centre).withOffset(CGVector(dx: 0, dy: -20)).tap()
         XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
         XCTAssertTrue(expand.isSelected)
+        XCTAssertFalse(keys.isSelected)
         XCTAssertGreaterThan(trackpad.frame.height, smallPad.height)
         XCTAssertLessThanOrEqual(controls.frame.maxY, trackpad.frame.minY)
-        keys.tap()
+        keys.coordinate(withNormalizedOffset: centre).withOffset(CGVector(dx: 0, dy: 20)).tap()
         keyboard.waitToExist()
         XCTAssertTrue(keys.isSelected)
+        XCTAssertFalse(expand.isSelected)
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 clicks"))
     }
 
