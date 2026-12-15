@@ -282,7 +282,6 @@ private final class Pipeline: @unchecked Sendable {
     private var consecutiveDroppedFrames = 0
     private var cushion: PlayoutCushion
     private var nextPresentation: ContinuousClock.Instant?
-    private var isSessionConfigured = false
     private var retryStartAfter: ContinuousClock.Instant?
     private var startFailures = 0
     /// Set when the system pulled the engine or the media services from under it.
@@ -330,9 +329,9 @@ private final class Pipeline: @unchecked Sendable {
         case .drop:
             consecutiveDroppedFrames += frames
             if Double(consecutiveDroppedFrames) / chunk.sampleRate > 1 {
-                // A full second of drops means the queue is not draining at all (the node lost its
-                // place after a route change, say). Start it afresh rather than stay silent.
-                flush(node)
+                // The engine can still claim to be running when the output has stalled.
+                // Replaying that node can abort in AVFAudio. Start fresh on the next chunk.
+                tearDown()
             }
             return .dropped
         case .play(let silence):
@@ -366,6 +365,13 @@ private final class Pipeline: @unchecked Sendable {
             }
         }
         enqueue(buffer, frames: frames, on: node)
+        if !node.isPlaying {
+            guard isRunning else {
+                tearDown()
+                return .dropped
+            }
+            node.play()
+        }
         return .scheduled
     }
 
@@ -423,9 +429,8 @@ private final class Pipeline: @unchecked Sendable {
 
     /// The system changed the engine's configuration or reset the media services: everything is
     /// built again on the next chunk.
-    func systemReset(sessionToo: Bool) {
+    func systemReset() {
         needsRebuild = true
-        if sessionToo { isSessionConfigured = false }
     }
 
     // MARK: Engine
@@ -482,7 +487,7 @@ private final class Pipeline: @unchecked Sendable {
                 // chunk; after a few failures build everything again, audio session included.
                 startFailures += 1
                 if startFailures >= Self.startFailuresBeforeRebuild {
-                    systemReset(sessionToo: true)
+                    systemReset()
                     startFailures = 0
                 }
                 retryStartAfter = .now + .seconds(1)
@@ -490,7 +495,6 @@ private final class Pipeline: @unchecked Sendable {
             }
             flush(node)
         }
-        if !node.isPlaying { node.play() }
         return true
     }
 
@@ -500,7 +504,6 @@ private final class Pipeline: @unchecked Sendable {
         scheduledFrames = 0
         consecutiveDroppedFrames = 0
         cushion.restart()
-        if engine?.isRunning == true { node.play() }
     }
 
     private func observe(_ engine: AVAudioEngine) {
@@ -510,19 +513,19 @@ private final class Pipeline: @unchecked Sendable {
         // may no longer fit its connections.
         observers.append(center.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { [weak self] _ in
             let pipeline = self
-            queue.async { pipeline?.systemReset(sessionToo: false) }
+            queue.async { pipeline?.systemReset() }
         })
         #if !os(macOS)
         let session = AVAudioSession.sharedInstance()
         observers.append(center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: session, queue: nil) { [weak self] _ in
             let pipeline = self
-            queue.async { pipeline?.systemReset(sessionToo: true) }
+            queue.async { pipeline?.systemReset() }
         })
         observers.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: session, queue: nil) { [weak self] notification in
             let ended = (notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init) == .ended
             // The session must be made active again before the engine will start.
             let pipeline = self
-            if ended { queue.async { pipeline?.systemReset(sessionToo: true) } }
+            if ended { queue.async { pipeline?.systemReset() } }
         })
         #endif
     }
@@ -531,7 +534,7 @@ private final class Pipeline: @unchecked Sendable {
     /// is tried again a while later.
     private func configureSessionIfNeeded() -> Bool {
         #if !os(macOS)
-        guard output == .device, !isSessionConfigured else { return true }
+        guard output == .device else { return true }
         let session = AVAudioSession.sharedInstance()
         // Remote sound is the point of the session, so it plays with the silent switch on, but it
         // mixes with whatever else is playing instead of taking over.
@@ -542,7 +545,6 @@ private final class Pipeline: @unchecked Sendable {
             retryStartAfter = .now + .seconds(1)
             return false
         }
-        isSessionConfigured = true
         #endif
         return true
     }

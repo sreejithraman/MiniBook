@@ -163,14 +163,23 @@ struct AudioPlayerTests {
         player.stop()
     }
 
-    @Test func recoversWhenTheQueueNeverDrains() {
+    @Test func recoversWhenTheQueueNeverDrains() throws {
         let player = offlinePlayer()
-        // Well over a second of consecutive drops: the player flushes and starts again.
-        for _ in 0..<200 { player.enqueue(tone()) }
+        defer { player.stop() }
+        let start = ContinuousClock.now
+        // Without a render pull, 21 chunks fill the queue. Another 101 are dropped.
+        for index in 0..<122 {
+            player.enqueue(tone(amplitude: 0.2, at: start + .milliseconds(10 * index)))
+        }
         player.waitUntilIdle()
-        #expect(player.scheduledChunkCount > 27)
+        #expect(player.droppedChunkCount == 101)
+        #expect(!player.isEngineRunning, "Never restart a stalled player while dropping audio")
+
+        // Only fresh input should start playback again.
+        player.enqueue(tone(amplitude: 0.8, at: start + .milliseconds(1220)))
+        player.waitUntilIdle()
         #expect(player.isEngineRunning)
-        player.stop()
+        #expect(peak(try #require(player.renderOffline(frameCount: 480))) > 0.6)
     }
 
     @Test func followsAFormatChange() throws {

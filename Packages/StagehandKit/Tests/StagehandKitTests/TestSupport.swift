@@ -5,6 +5,7 @@
 import Foundation
 import RemoteDesktopCore
 import RemoteDesktopInteraction
+import RemoteDesktopRender
 import RemoteDesktopSimulated
 import Synchronization
 import Testing
@@ -74,6 +75,7 @@ struct Fixture {
     /// Where received files go; the temporary directory when `nil`.
     var downloadsDirectory: URL?
     var owner: OwnerAuthentication = .simulated
+    var audioPlayer: AudioPlayer?
 
     init(_ scenarios: [SimulationScenario] = [fastScenario()], claimedModes: [SessionMode]? = nil, savePassword: Bool = true) throws {
         backend = RecordingBackend(scenarios, claimedModes: claimedModes)
@@ -103,6 +105,7 @@ struct Fixture {
             ladder: ladder, secrets: secrets, pasteboard: localPasteboard ?? pasteboard, clock: clock, repository: repository, defaults: defaults
         )
         dependencies.mutesAudio = true
+        if let audioPlayer { dependencies.makeAudioPlayer = { audioPlayer } }
         dependencies.bannerDuration = nil
         dependencies.reconnection = reconnection
         dependencies.clipboardPollInterval = clipboardPollInterval

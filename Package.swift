@@ -245,7 +245,7 @@ let package = Package(
             name: "StagehandKitTests",
             dependencies: [
                 "StagehandKit", "RemoteDesktopCore", "RemoteDesktopSimulated", "RemoteDesktopInteraction",
-                "RemoteDesktopTransport", "SwiftSSH2TestSupport",
+                "RemoteDesktopRender", "RemoteDesktopTransport", "SwiftSSH2TestSupport",
             ],
             path: "Packages/StagehandKit/Tests/StagehandKitTests"
         ),

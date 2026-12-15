@@ -37,6 +37,7 @@ public final class SessionModel: Identifiable {
         public var defaults: UserDefaults
         /// Keeps remote audio silent (tests, screenshots).
         public var mutesAudio = false
+        var makeAudioPlayer = { AudioPlayer() }
         /// How long a banner stays up; `nil` keeps it until dismissed.
         public var bannerDuration: Duration? = .seconds(6)
         /// How automatic reconnection paces its attempts, and how many it makes.
@@ -133,7 +134,7 @@ public final class SessionModel: Identifiable {
     @ObservationIgnored private var pendingExternalMode: ExternalDisplayMode?
     /// Where ``externalRenderer`` puts the display, in the monitor's points. For tests.
     @ObservationIgnored public private(set) var externalContentFrame: ViewRect?
-    @ObservationIgnored private let audio = AudioPlayer()
+    @ObservationIgnored private let audio: AudioPlayer
     @ObservationIgnored private let dependencies: Dependencies
     @ObservationIgnored private let translator = KeyTranslator()
     @ObservationIgnored private var session: (any RemoteSession)?
@@ -249,6 +250,7 @@ public final class SessionModel: Identifiable {
         id = UUID()
         self.computer = computer
         self.dependencies = dependencies
+        audio = dependencies.makeAudioPlayer()
         quality = computer.quality == .full ? .full : .adaptive
         let settings = SessionPreferences(defaults: dependencies.defaults)
         let preferences = computer.isDemo ? settings.practice : settings
@@ -585,7 +587,7 @@ public final class SessionModel: Identifiable {
 
     private func startCapabilityConsumers(for session: any RemoteSession) {
         let capabilities = session.capabilities
-        if let output = capabilities.audio.value {
+        if !isInBackground, let output = capabilities.audio.value {
             audio.start(output.chunks())
         }
         files.sessionConnected(computer: computer, tunnel: tunnel, builtIn: capabilities.fileTransfer.value)
@@ -881,6 +883,9 @@ public final class SessionModel: Identifiable {
 
     public func sceneDidEnterBackground() {
         isInBackground = true
+        // The remote pause is asynchronous. Invalidate queued audio and stop the local
+        // engine now, even if the connection keeps delivering chunks in the meantime.
+        audio.stop()
         // Whoever has the device next must pass Face ID again before protected secrets are used.
         prompts.lockProtectedSecrets()
         // Already stopped when the app resigned active; this covers a path that skipped that.
@@ -907,6 +912,9 @@ public final class SessionModel: Identifiable {
         clipboard.setActive(true)
         if let session { setSuspended(false, session) }
         guard wasInBackground else { return }
+        if let output = session?.capabilities.audio.value {
+            audio.start(output.chunks())
+        }
         foregroundRedialUntil = dependencies.clock.uptime + Self.foregroundRedialWindow
         if let attemptsUsed = heldReconnect {
             heldReconnect = nil
