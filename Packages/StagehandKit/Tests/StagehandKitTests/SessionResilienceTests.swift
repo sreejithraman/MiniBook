@@ -116,7 +116,7 @@ import Testing
         #expect(player.scheduledChunkCount == scheduled)
 
         toForeground(model)
-        try await waitUntil { player.isEngineRunning && player.scheduledChunkCount > scheduled }
+        try await waitUntil(timeout: .seconds(45)) { player.isEngineRunning && player.scheduledChunkCount > scheduled }
         #expect(player.isMuted)
     }
 

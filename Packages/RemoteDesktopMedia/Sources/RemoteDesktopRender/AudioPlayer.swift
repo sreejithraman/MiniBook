@@ -154,6 +154,11 @@ public final class AudioPlayer: Sendable {
         queue.sync { pipeline.renderOffline(frameCount: frameCount) }
     }
 
+    /// The current offline engine's position, in rendered frames. For tests.
+    var offlineSampleTime: Int64? {
+        queue.sync { pipeline.offlineSampleTime }
+    }
+
     /// Whether the engine has reported every scheduled frame played. It reports from its own
     /// thread a moment after rendering them, and until then the player counts them as queued.
     /// For tests.
@@ -269,8 +274,6 @@ private final class Pipeline: @unchecked Sendable {
     /// A presentation time this far from where the previous chunk ended is a new stream, or a
     /// gap long enough that what is queued is stale.
     static let discontinuity: Duration = .milliseconds(250)
-    /// Starts that fail this many times in a row rebuild the engine and the audio session.
-    static let startFailuresBeforeRebuild = 3
 
     private let output: AudioPlayer.Output
     private let queue: DispatchQueue
@@ -283,7 +286,6 @@ private final class Pipeline: @unchecked Sendable {
     private var cushion: PlayoutCushion
     private var nextPresentation: ContinuousClock.Instant?
     private var retryStartAfter: ContinuousClock.Instant?
-    private var startFailures = 0
     /// Set when the system pulled the engine or the media services from under it.
     private var needsRebuild = false
     private var observers: [any NSObjectProtocol] = []
@@ -299,6 +301,7 @@ private final class Pipeline: @unchecked Sendable {
     }
 
     var isRunning: Bool { engine?.isRunning ?? false }
+    var offlineSampleTime: Int64? { engine?.manualRenderingSampleTime }
     var underruns: Int { cushion.underruns }
     var queuedFrames: Int { max(0, scheduledFrames - counter.value) }
 
@@ -314,13 +317,13 @@ private final class Pipeline: @unchecked Sendable {
             interleaved: false
         ) else { return .ignored }
 
-        guard prepare(for: chunkFormat, muted: muted), let node else { return .dropped }
-
-        let duration = Duration.seconds(Double(frames) / chunk.sampleRate)
         if let expected = nextPresentation, abs(Self.seconds(chunk.presentationTime - expected)) > Self.seconds(Self.discontinuity) {
-            // A new stream, or sound after a long gap: what is queued belongs to the past.
-            flush(node)
+            // Discard queued sound from the previous stream.
+            needsRebuild = true
         }
+        guard prepare(for: chunkFormat, muted: muted), let node else { return .dropped }
+        let startsPlayback = scheduledFrames == 0
+        let duration = Duration.seconds(Double(frames) / chunk.sampleRate)
         nextPresentation = chunk.presentationTime + duration
 
         let queued = Duration.seconds(Double(queuedFrames) / chunk.sampleRate)
@@ -365,7 +368,7 @@ private final class Pipeline: @unchecked Sendable {
             }
         }
         enqueue(buffer, frames: frames, on: node)
-        if !node.isPlaying {
+        if startsPlayback {
             guard isRunning else {
                 tearDown()
                 return .dropped
@@ -402,7 +405,6 @@ private final class Pipeline: @unchecked Sendable {
         cushion.restart()
         nextPresentation = nil
         retryStartAfter = nil
-        startFailures = 0
         needsRebuild = false
         // The shared audio session is left active: with `.mixWithOthers` an idle, active session
         // costs nothing and ducks nobody, and another player of this app (a second window's
@@ -427,83 +429,43 @@ private final class Pipeline: @unchecked Sendable {
         return result
     }
 
-    /// The system changed the engine's configuration or reset the media services: everything is
-    /// built again on the next chunk.
-    func systemReset() {
-        needsRebuild = true
-    }
-
     // MARK: Engine
 
-    /// Makes sure a running engine exists whose player node takes `chunkFormat`.
+    /// Each node plays once. If playback stops or its stream changes, discard the graph
+    /// instead of asking a stopped node to play again on a possibly stalled engine.
     private func prepare(for chunkFormat: AVAudioFormat, muted: Bool) -> Bool {
         if let retryStartAfter {
             guard ContinuousClock.now >= retryStartAfter else { return false }
             self.retryStartAfter = nil
         }
-        if needsRebuild {
-            let failures = startFailures
+        if engine != nil {
+            if !needsRebuild, format == chunkFormat, isRunning, node?.isPlaying == true { return true }
             tearDown()
-            startFailures = failures
         }
 
-        if engine == nil {
-            guard configureSessionIfNeeded() else { return false }
-            let engine = AVAudioEngine()
-            let node = AVAudioPlayerNode()
-            engine.attach(node)
-            engine.connect(node, to: engine.mainMixerNode, format: chunkFormat)
-            if case .offline(let sampleRate, let channelCount) = output,
-               let renderFormat = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: AVAudioChannelCount(channelCount)) {
-                do {
-                    try engine.enableManualRenderingMode(.offline, format: renderFormat, maximumFrameCount: 4096)
-                } catch {
-                    retryStartAfter = .now + .seconds(1)
-                    return false
-                }
+        guard configureSession() else { return false }
+        let engine = AVAudioEngine()
+        let node = AVAudioPlayerNode()
+        engine.attach(node)
+        engine.connect(node, to: engine.mainMixerNode, format: chunkFormat)
+        do {
+            if case .offline(let sampleRate, let channelCount) = output {
+                guard let renderFormat = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: AVAudioChannelCount(channelCount)) else { return false }
+                try engine.enableManualRenderingMode(.offline, format: renderFormat, maximumFrameCount: 4096)
             }
             engine.mainMixerNode.outputVolume = muted ? 0 : 1
-            self.engine = engine
-            self.node = node
-            format = chunkFormat
-            observe(engine)
+            try engine.start()
+        } catch {
+            // No output device, or the session is interrupted. Retry on fresh input, at most once a second.
+            retryStartAfter = .now + .seconds(1)
+            return false
         }
-        guard let engine, let node else { return false }
-
-        if format != chunkFormat {
-            flush(node)
-            engine.disconnectNodeOutput(node)
-            engine.connect(node, to: engine.mainMixerNode, format: chunkFormat)
-            format = chunkFormat
-        }
-
-        if !engine.isRunning {
-            // First chunk, or the system stopped the engine (route change, interruption).
-            do {
-                try engine.start()
-                startFailures = 0
-            } catch {
-                // No output device, or the session is interrupted. Try again shortly, not per
-                // chunk; after a few failures build everything again, audio session included.
-                startFailures += 1
-                if startFailures >= Self.startFailuresBeforeRebuild {
-                    systemReset()
-                    startFailures = 0
-                }
-                retryStartAfter = .now + .seconds(1)
-                return false
-            }
-            flush(node)
-        }
+        self.engine = engine
+        self.node = node
+        format = chunkFormat
+        needsRebuild = false
+        observe(engine)
         return true
-    }
-
-    private func flush(_ node: AVAudioPlayerNode) {
-        node.stop()
-        counter = PlaybackCounter()
-        scheduledFrames = 0
-        consecutiveDroppedFrames = 0
-        cushion.restart()
     }
 
     private func observe(_ engine: AVAudioEngine) {
@@ -513,26 +475,23 @@ private final class Pipeline: @unchecked Sendable {
         // may no longer fit its connections.
         observers.append(center.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { [weak self] _ in
             let pipeline = self
-            queue.async { pipeline?.systemReset() }
+            queue.async { pipeline?.needsRebuild = true }
         })
         #if !os(macOS)
         let session = AVAudioSession.sharedInstance()
-        observers.append(center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: session, queue: nil) { [weak self] _ in
-            let pipeline = self
-            queue.async { pipeline?.systemReset() }
-        })
-        observers.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: session, queue: nil) { [weak self] notification in
-            let ended = (notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init) == .ended
-            // The session must be made active again before the engine will start.
-            let pipeline = self
-            if ended { queue.async { pipeline?.systemReset() } }
-        })
+        // On either edge of an interruption, recheck activation before accepting more audio.
+        for name in [AVAudioSession.mediaServicesWereResetNotification, AVAudioSession.interruptionNotification] {
+            observers.append(center.addObserver(forName: name, object: session, queue: nil) { [weak self] _ in
+                let pipeline = self
+                queue.async { pipeline?.needsRebuild = true }
+            })
+        }
         #endif
     }
 
     /// Activates the shared audio session for playback. False while it cannot be, in which case it
     /// is tried again a while later.
-    private func configureSessionIfNeeded() -> Bool {
+    private func configureSession() -> Bool {
         #if !os(macOS)
         guard output == .device else { return true }
         let session = AVAudioSession.sharedInstance()

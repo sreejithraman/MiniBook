@@ -163,6 +163,33 @@ struct AudioPlayerTests {
         player.stop()
     }
 
+    @Test(arguments: [false, true])
+    func aStreamChangeDuringDropsStartsOnAFreshEngine(formatChange: Bool) throws {
+        let player = offlinePlayer()
+        defer { player.stop() }
+        let start = ContinuousClock.now
+        player.enqueue(tone(at: start))
+        _ = try #require(player.renderOffline(frameCount: 480))
+        // Stop pulling audio until the player drops chunks, short of the one-second reset.
+        for index in 1...30 {
+            player.enqueue(tone(amplitude: 0.2, at: start + .milliseconds(10 * index)))
+        }
+        player.waitUntilIdle()
+        try #require(player.droppedChunkCount > 0)
+        #expect(player.offlineSampleTime == 480)
+
+        if formatChange {
+            player.enqueue(tone(channels: 1, amplitude: 0.8, at: start + .milliseconds(310)))
+        } else {
+            player.enqueue(tone(amplitude: 0.8, at: start + .seconds(2)))
+        }
+        player.waitUntilIdle()
+        #expect(player.offlineSampleTime == 0)
+        // The adaptive cushion can grow after the initial render emptied the queue.
+        let output = try #require(player.renderOffline(frameCount: 12_000))
+        #expect(peak(output) > 0.6)
+    }
+
     @Test func recoversWhenTheQueueNeverDrains() throws {
         let player = offlinePlayer()
         defer { player.stop() }
