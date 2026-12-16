@@ -61,6 +61,13 @@ jobs:
       - name: Check TestFlight scripts without credentials
         run: .github/scripts/test-delivery.sh
 
+      - name: Check that the project's former name is gone
+        run: |
+          if git ls-files | grep -i 'stage[h]and' || git grep -n -I -i 'stage[h]and'; then
+            echo "::error::Use the name MiniBook." >&2
+            exit 1
+          fi
+
   archive:
     needs: checks
     if: needs.checks.outputs.scope != 'docs'
