@@ -311,7 +311,10 @@ the proposed merge with the base branch to select the Mac jobs.
 | Only `App/` and any of the files above | Release archive |
 | Any other file, or a run outside a pull request | Release archive and all package tests |
 
-The `test` check verifies that every selected job passed. The package tests run in one job, as
+The `test` check verifies that every selected job passed. When GitHub cancels a pull request's Mac
+job without giving it a machine, [Restart unstarted jobs](../.github/workflows/restart.yml) runs the
+failed jobs once more. It leaves alone any run in which a job started and failed, and runs on
+`main`, where a second attempt cannot sign a beta. The package tests run in one job, as
 `Scripts/test.sh` does locally.
 The archive job keeps the unsigned `MiniBook.xcarchive` zip for 30 days.
 
