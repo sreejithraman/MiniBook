@@ -31,7 +31,7 @@ and verifies automatic access for MiniBook Internal. Group membership is a separ
 ## Configure a release environment
 
 1. Register the explicit iOS app ID `world.sree.minibook`. Create an iOS record for
-   **MiniBook — Remote Desktop** with primary language English (US) and SKU `minibook-ios`.
+   **MiniBook: Remote Desktop** with primary language English (US) and SKU `minibook-ios`.
    [Check the identifiers before uploading](https://developer.apple.com/help/app-store-connect/reference/app-information/app-information/).
 2. In TestFlight, create **MiniBook Internal** as an
    [internal group](https://developer.apple.com/help/app-store-connect/test-a-beta-version/add-internal-testers/)
