@@ -1,4 +1,4 @@
-# MiniBook — Remote Desktop
+# MiniBook: Remote Desktop
 
 <p align="center">
   <img src="Docs/images/icon.png" width="128" alt="MiniBook app icon">
