@@ -44,3 +44,28 @@ if Scripts/test.sh; then
     echo "A failed suite must fail the tests." >&2
     exit 1
 fi
+
+# Restart only jobs that GitHub cancelled before they ran anything.
+job() { jq -nc --arg name "$1" --arg conclusion "$2" --arg runner "${3:-}" \
+    '{name:$name, status:"completed", conclusion:$conclusion, runner_name:$runner,
+      steps:(if $runner == "" then [] else [{name:"Set up job"}] end)}'; }
+decide() { jq -s '{jobs:.}' | jq -r -f "$root/.github/scripts/unstarted.jq"; }
+expect() { actual="$(decide)"; echo "Expected $1, decided $actual"; [[ "$actual" == "$1" ]]; }
+{ job checks success runner; job archive success runner; job packages cancelled
+  job test failure runner; job iphone skipped; } | expect restart
+{ job checks success runner; job archive cancelled; job packages failure runner
+  job test failure runner; } | expect "a job ran and failed"
+{ job checks failure runner; job archive cancelled; job test failure runner; } | expect "a job ran and failed"
+# A job cancelled after it started, as by its time limit, is a result.
+{ job checks success runner; job packages cancelled runner; job test failure runner; } \
+    | expect "no unstarted jobs"
+{ job checks success runner; job test success runner; } | expect "no unstarted jobs"
+{ job checks success runner; job archive cancelled; job packages cancelled runner
+  job test failure runner; } | expect "a job ran and failed"
+{ job checks success runner; job archive cancelled; job packages timed_out runner
+  job test failure runner; } | expect "a job ran and failed"
+jq -n '{jobs:[{name:"archive", status:"completed", conclusion:"cancelled", runner_name:null, steps:null},
+    {name:"test", status:"completed", conclusion:"failure", runner_name:"r", steps:[{}]}]}' \
+    | jq -r -f "$root/.github/scripts/unstarted.jq" | grep -Fx restart
+{ job checks success runner; job packages cancelled; } \
+    | jq -c 'if .name == "checks" then .status = "in_progress" end' | expect wait
