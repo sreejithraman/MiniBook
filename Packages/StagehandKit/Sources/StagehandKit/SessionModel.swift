@@ -523,8 +523,11 @@ public final class SessionModel: Identifiable {
         demotion = nil
         heldReconnect = nil
         noteDetectedProtocol(outcome)
+        // A VNC server's desktop name is not the name the computer advertises nearby, and plain VNC
+        // reaching a Mac says nothing about which Mac it is.
         dependencies.repository?.recordConnection(
-            id: computer.id, mode: session.info.mode, remoteName: session.info.remoteName, at: dependencies.clock.now
+            id: computer.id, mode: session.info.mode,
+            remoteName: outcome.step.backendID == BackendID.vnc ? nil : session.info.remoteName, at: dependencies.clock.now
         )
         if session.info.isServerAuthenticated, computer.backendID == BackendID.appleScreenSharing,
            dependencies.repository?.record(id: computer.id) != nil {

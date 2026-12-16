@@ -399,14 +399,16 @@ import Testing
         notAMac.failure = (.negotiating, .otherProtocol(detail: "RFB 003.008"))
         var fixture = try Fixture([notAMac], claimedModes: [.highPerformance, .standard])
         fixture.vnc = RecordingBackend([fastScenario(.genericVNC)], id: BackendID.vnc)
-        fixture.repository.recordConnection(id: fixture.computer.id, mode: .highPerformance, at: Date(timeIntervalSince1970: 10))
+        fixture.repository.recordConnection(id: fixture.computer.id, mode: .highPerformance, remoteName: "Test Mac", at: Date(timeIntervalSince1970: 10))
         let model = fixture.makeModel()
         model.start()
         try await waitUntil { model.prompts.pending != nil }
         #expect(model.prompts.pending?.isFromFallbackRung == true)
         model.prompts.reply(.credentials(username: "demo", password: "demo"), remember: false)
         try await waitUntil { model.phase == .connected }
-        #expect(fixture.repository.record(id: fixture.computer.id)?.configuration.backendID == BackendID.appleScreenSharing)
+        let record = fixture.repository.record(id: fixture.computer.id)
+        #expect(record?.configuration.backendID == BackendID.appleScreenSharing)
+        #expect(record?.remoteName == "Test Mac", "the VNC desktop's name is not the Mac's")
         model.disconnect()
     }
 
