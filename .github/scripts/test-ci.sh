@@ -28,3 +28,19 @@ check_scope full
 touch Packages/source.swift project.yml
 check_scope full
 
+
+# Scripts/test.sh runs every package test with no live host, and fails when swift test does.
+mkdir Scripts
+cp "$root/Scripts/test.sh" Scripts/
+cat > Scripts/swift <<'FAKE'
+#!/bin/bash
+[[ "$*" == test && -z "${MINIBOOK_TEST_HOST:-}" ]] && echo "all tests"
+FAKE
+chmod +x Scripts/swift
+export PATH="$work/Scripts:$PATH" SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=1
+[[ "$(MINIBOOK_TEST_HOST=unused Scripts/test.sh)" == "all tests" ]]
+printf '#!/bin/bash\nexit 1\n' > Scripts/swift
+if Scripts/test.sh; then
+    echo "A failed suite must fail the tests." >&2
+    exit 1
+fi
