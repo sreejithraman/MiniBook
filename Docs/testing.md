@@ -315,6 +315,11 @@ The `test` check verifies that every selected job passed. The package tests run 
 groups. To repeat one locally, run `Scripts/test.sh --group apple`, `app` or `network`.
 The archive job keeps the unsigned `MiniBook.xcarchive` zip for 30 days.
 
+The Mac jobs run on GitHub's `xcode-27` runners. To move them to another runner, set the
+repository variable `MINIBOOK_MAC_RUNNER` to its label; delete the variable to move back. Pull
+requests from forks stay on GitHub's runners, and so do the archive that may be signed for
+TestFlight and the signing job itself.
+
 On `main`, an independent iPhone job compiles the UI tests before starting the simulator and reports
 their results in the workflow summary. Only `main` saves the archive job's Xcode compilation cache.
 It is keyed on content and carries over to a fresh checkout.

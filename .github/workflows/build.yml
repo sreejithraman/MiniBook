@@ -38,6 +38,8 @@ jobs:
     timeout-minutes: 5
     outputs:
       scope: ${{ steps.changes.outputs.scope }}
+      mac: ${{ steps.runner.outputs.mac }}
+      archive: ${{ steps.runner.outputs.archive }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -54,6 +56,13 @@ jobs:
             scope="$(.github/scripts/pr-scope.sh HEAD^1 HEAD)"
           fi
           echo "scope=$scope" >> "$GITHUB_OUTPUT"
+
+      - name: Choose the Mac runners
+        id: runner
+        env:
+          MINIBOOK_MAC_RUNNER: ${{ vars.MINIBOOK_MAC_RUNNER }}
+          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+        run: .github/scripts/mac-runner.sh | tee -a "$GITHUB_OUTPUT"
 
       - name: Check pull request selection and package groups
         run: .github/scripts/test-ci.sh
@@ -76,7 +85,7 @@ jobs:
       build: ${{ steps.archive.outputs.build }}
       digest: ${{ steps.archive.outputs.digest }}
       xcode: ${{ steps.xcode.outputs.version }}
-    runs-on: xcode-27
+    runs-on: ${{ needs.checks.outputs.archive }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -146,7 +155,7 @@ jobs:
       fail-fast: false
       matrix:
         group: [apple, app, network]
-    runs-on: xcode-27
+    runs-on: ${{ needs.checks.outputs.mac }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -181,8 +190,9 @@ jobs:
 
   iphone:
     name: iPhone UI tests
+    needs: checks
     if: github.ref == 'refs/heads/main'
-    runs-on: xcode-27
+    runs-on: ${{ needs.checks.outputs.mac }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

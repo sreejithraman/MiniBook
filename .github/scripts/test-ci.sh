@@ -63,3 +63,17 @@ if Scripts/test.sh --group app; then
     echo "A failed suite must fail its group." >&2
     exit 1
 fi
+
+# Only the project's own builds leave GitHub's Macs, and a build that may be signed archives there.
+runner() {
+    actual="$(GITHUB_REPOSITORY=owner/MiniBook GITHUB_EVENT_NAME="$1" HEAD_REPOSITORY="$2" \
+        MINIBOOK_MAC_RUNNER="$3" "$root/.github/scripts/mac-runner.sh" | tr '\n' ' ')"
+    echo "Expected $4, chose $actual"
+    [[ "$actual" == "$4 " ]]
+}
+runner pull_request owner/MiniBook "" "mac=xcode-27 archive=xcode-27"
+runner pull_request owner/MiniBook other "mac=other archive=other"
+runner pull_request fork/MiniBook other "mac=xcode-27 archive=xcode-27"
+runner merge_group "" other "mac=other archive=other"
+runner push "" other "mac=other archive=xcode-27"
+runner workflow_dispatch "" other "mac=other archive=xcode-27"
