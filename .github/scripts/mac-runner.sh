@@ -4,7 +4,8 @@
 #
 # Prints the runner labels for the Mac jobs: mac=<label> and archive=<label>.
 # MINIBOOK_MAC_RUNNER (a repository variable) moves them off GitHub's xcode-27 Macs, except:
-# - a pull request from a fork, which must not reach a machine the project does not dispose of;
+# - a pull request from a fork, by default only: a fork's pull request runs its own copy of this
+#   script, so only fork approval and the runner's own settings can keep it off that runner;
 # - the archive of a build that may be signed, whose Xcode must match the hosted signing Mac.
 set -euo pipefail
 hosted=xcode-27

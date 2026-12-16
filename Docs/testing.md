@@ -316,9 +316,12 @@ groups. To repeat one locally, run `Scripts/test.sh --group apple`, `app` or `ne
 The archive job keeps the unsigned `MiniBook.xcarchive` zip for 30 days.
 
 The Mac jobs run on GitHub's `xcode-27` runners. To move them to another runner, set the
-repository variable `MINIBOOK_MAC_RUNNER` to its label; delete the variable to move back. Pull
-requests from forks stay on GitHub's runners, and so do the archive that may be signed for
-TestFlight and the signing job itself.
+repository variable `MINIBOOK_MAC_RUNNER` to its label; delete the variable to move back. The
+archive that may be signed for TestFlight, and the signing job itself, stay on GitHub's runners, and
+that archive compiles without the shared compilation cache. Pull requests from forks use GitHub's
+runners by default, but a fork can edit the workflow it runs. Before setting the variable, require
+approval for workflows from all outside contributors and use a runner that is disposable and
+limited in spend; never a personal Mac.
 
 On `main`, an independent iPhone job compiles the UI tests before starting the simulator and reports
 their results in the workflow summary. Only `main` saves the archive job's Xcode compilation cache.
