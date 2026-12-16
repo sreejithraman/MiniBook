@@ -1,6 +1,6 @@
 # Testing
 
-Run `Scripts/bootstrap.sh` to generate the app project. Package tests and `stagehandctl` work
+Run `Scripts/bootstrap.sh` to generate the app project. Package tests and `minibookctl` work
 directly from a fresh checkout. The first build needs network access to resolve dependencies.
 In the commands, replace each `<…>` with a value. `xcrun simctl list devices available` lists
 the simulators and their identifiers.
@@ -12,16 +12,16 @@ which git ignores. `.env.example` lists the keys; a variable set in the environm
 
 | Key | What it is | Used by |
 |---|---|---|
-| `STAGEHAND_DEVELOPMENT_PROFILE` | path to a development profile that covers `app.stagehand.remotedesktop` and the device | building for a device, `Scripts/sign-archive.sh device` |
-| `STAGEHAND_DEVICE` | the device's UDID | the same |
-| `STAGEHAND_DISTRIBUTION_PROFILE` | path to an App Store profile for `app.stagehand.remotedesktop` | `Scripts/sign-archive.sh upload` |
-| `STAGEHAND_ASC_KEY`, `STAGEHAND_ASC_ISSUER` | path to an App Store Connect API key (`AuthKey_<key id>.p8`) and its issuer ID; `STAGEHAND_ASC_KEY_ID` when the file name does not give the key ID | the same |
-| `STAGEHAND_TEST_HOST_PROFILE` | the keychain profile `Scripts/with-test-host.sh` uses without `--profile` | live tests |
+| `MINIBOOK_DEVELOPMENT_PROFILE` | path to a development profile that covers `world.sree.minibook` and the device | building for a device, `Scripts/sign-archive.sh device` |
+| `MINIBOOK_DEVICE` | the device's UDID | the same |
+| `MINIBOOK_DISTRIBUTION_PROFILE` | path to an App Store profile for `world.sree.minibook` | `Scripts/sign-archive.sh upload` |
+| `MINIBOOK_ASC_KEY`, `MINIBOOK_ASC_ISSUER` | path to an App Store Connect API key (`AuthKey_<key id>.p8`) and its issuer ID; `MINIBOOK_ASC_KEY_ID` when the file name does not give the key ID | the same |
+| `MINIBOOK_TEST_HOST_PROFILE` | the keychain profile `Scripts/with-test-host.sh` uses without `--profile` | live tests |
 
 ```
-Scripts/env.sh set STAGEHAND_DEVELOPMENT_PROFILE ~/Downloads/Stagehand_Development.mobileprovision
-Scripts/env.sh set STAGEHAND_DEVICE --connected [model]    # the iPhone or iPad that is connected
-Scripts/env.sh check STAGEHAND_DEVELOPMENT_PROFILE STAGEHAND_DEVICE
+Scripts/env.sh set MINIBOOK_DEVELOPMENT_PROFILE ~/Downloads/MiniBook_Development.mobileprovision
+Scripts/env.sh set MINIBOOK_DEVICE --connected [model]    # the iPhone or iPad that is connected
+Scripts/env.sh check MINIBOOK_DEVELOPMENT_PROFILE MINIBOOK_DEVICE
 ```
 
 `Scripts/env.sh` prints no values, so it can be run where its output is shared. A profile's team and
@@ -60,7 +60,7 @@ Scripts/build-deps.sh
 Scripts/test-deps.sh
 ```
 
-The test script verifies `Artifacts/Native/SHA256SUMS` and sets `STAGEHAND_TEST_NATIVE=1` for
+The test script verifies `Artifacts/Native/SHA256SUMS` and sets `MINIBOOK_TEST_NATIVE=1` for
 its child processes so the manifest uses the local archives. It runs the package tests and links
 the unsigned Release app for device and simulator. The workflow keeps the tested files as its
 `Native` artifact. It has no publication credentials.
@@ -83,11 +83,11 @@ an hour for each:
 ```
 Scripts/ui-test.sh                      # builds, then runs the suite on the iPhone and on the iPad
 Scripts/ui-test.sh --pause-vms iphone   # one device; UTM's running virtual machines stopped meanwhile
-Scripts/ui-test.sh --no-build ipad -only-testing:StagehandUITests/SessionFlowTests/testKeyboardAccessory
+Scripts/ui-test.sh --no-build ipad -only-testing:MiniBookUITests/SessionFlowTests/testKeyboardAccessory
 ```
 
 A failure from this script is the test's or the app's, not left-over state. It keeps its own
-simulators, named "Stagehand UI Tests …", and gives each run a fresh clone of a template that has
+simulators, named "MiniBook UI Tests …", and gives each run a fresh clone of a template that has
 been through its first boot, so nothing from an earlier run, another test or someone's own use of a
 simulator carries over. Results are kept in `Artifacts/ui-tests/<device>/`; open one in Xcode for a
 failure's screenshots. What it cannot control, it checks:
@@ -125,7 +125,7 @@ pasteboard measurement in the same test target skip themselves unless their envi
 are set.
 
 `xcodebuild` passes a variable to the tests only when its name starts with `TEST_RUNNER_`, which it
-strips: `TEST_RUNNER_STAGEHAND_TEST_HOST=… xcodebuild test …`. The scripts do this.
+strips: `TEST_RUNNER_MINIBOOK_TEST_HOST=… xcodebuild test …`. The scripts do this.
 
 ### The iPhone Duo simulator
 
@@ -142,7 +142,7 @@ iOS 27.2 simulator. `simctl` has no command for either action.
 - Half open and upright is the laptop pose: the system reports the fold, and a session docks, the
   picture above the fold and the input deck below. No launch argument is involved.
 - To check a change of pose, leave animations enabled and launch with
-  `-StagehandScenario empty -StagehandAutoConnect -StagehandDiagnostics`.
+  `-MiniBookScenario empty -MiniBookAutoConnect -MiniBookDiagnostics`.
   With the device half open like a book,
   rotate it into the laptop pose. The fitted demo should fill the width of the upper pane and
   keep its aspect ratio. Before tapping anything, check that `remote-display` still reports
@@ -157,21 +157,21 @@ iOS 27.2 simulator. `simctl` has no command for either action.
 ### What simulators cannot do
 
 - `simctl` cannot open or turn the iPhone Duo simulator, so
-  `Scripts/screenshots.sh` captures only its outer display. `-StagehandFoldOverride` lays the
+  `Scripts/screenshots.sh` captures only its outer display. `-MiniBookFoldOverride` lays the
   session out as the app expects the system to when the device is partly open; these screenshots
   say "Simulated fold" on screen and in their file names.
 - Hardware key presses from XCUITest never arrive on the iPhone Duo simulator, so the tests that
   press keys fail there. Run the suite on other simulators and only Duo-specific tests on the Duo.
 - The iOS 27.0 iPad simulator crashes while tiling windows; `testDroppingFromTheFilesAppOntoTheMac`
   runs on an iOS 26 iPad.
-- Simulators share this Mac's network ports, so only one of them, or `stagehandctl`, can hold a
+- Simulators share this Mac's network ports, so only one of them, or `minibookctl`, can hold a
   High Performance session at a time. The others get Standard.
 - A hinge at an angle DeviceHub's poses do not offer, a real external monitor, HDR, a hardware
   keyboard on a Duo and hardware HEVC 4:4:4 decoding need a device.
 
 ## On a device
 
-Run the Stagehand scheme from Xcode, or, with the device and a development profile in
+Run the MiniBook scheme from Xcode, or, with the device and a development profile in
 [local settings](#local-settings), build, install and launch from a terminal:
 
 ```
@@ -181,11 +181,11 @@ Run the Stagehand scheme from Xcode, or, with the device and a development profi
 or by hand:
 
 ```
-xcodebuild build -project Stagehand.xcodeproj -scheme Stagehand -destination 'id=<device udid>' \
+xcodebuild build -project MiniBook.xcodeproj -scheme MiniBook -destination 'id=<device udid>' \
     -derivedDataPath DerivedData-device CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=<team id> \
-    CODE_SIGN_IDENTITY="Apple Development" STAGEHAND_PROVISIONING_PROFILE=<profile uuid>
-xcrun devicectl device install app --device <device udid> DerivedData-device/Build/Products/Debug-iphoneos/Stagehand.app
-xcrun devicectl device process launch --device <device udid> --terminate-existing app.stagehand.remotedesktop
+    CODE_SIGN_IDENTITY="Apple Development" MINIBOOK_PROVISIONING_PROFILE=<profile uuid>
+xcrun devicectl device install app --device <device udid> DerivedData-device/Build/Products/Debug-iphoneos/MiniBook.app
+xcrun devicectl device process launch --device <device udid> --terminate-existing world.sree.minibook
 ```
 
 `xcrun devicectl list devices` lists the devices. Launching fails while the device is locked; the
@@ -194,29 +194,29 @@ install still succeeds. Launch arguments follow a `--`.
 ## Testing by hand
 
 ```
-xcodebuild build-for-testing -project Stagehand.xcodeproj -scheme Stagehand \
+xcodebuild build-for-testing -project MiniBook.xcodeproj -scheme MiniBook \
     -destination 'generic/platform=iOS Simulator' -derivedDataPath DerivedData
 Scripts/with-test-host.sh Scripts/add-test-computers.sh <simulator udid>…
 ```
 
 installs the app on each simulator and adds the saved Mac, and the VNC server named by
-`STAGEHAND_TEST_VNC_ADDRESS`, to its library through the app's own editor. The simulators are left
+`MINIBOOK_TEST_VNC_ADDRESS`, to its library through the app's own editor. The simulators are left
 booted, ready to use.
 
 ### Launch arguments
 
 | Argument | Effect |
 |---|---|
-| `-StagehandScenario <name>` | Uses the simulated back end in the named scenario (`hp`, `standard`, `vnc`, `ssh`, `bad-password`, `host-key-changed`, `session-select`, `unreliable-network`, `showcase`, …). For input tests, `controls` uses the same desktop in points as `hp` at 1× and two frames per second. See `ScenarioCatalog` in `Packages/StagehandKit`. |
-| `-StagehandUITestMode` | A seeded library, a fixed clock and no animations. |
-| `-StagehandAutoConnect` | Opens the scenario's computer at launch. |
-| `-StagehandFoldOverride docked\|book` | Lays a session out as on a partly open iPhone Duo. |
-| `-StagehandAppearance light\|dark` | Forces the appearance (XCUITest does not apply the simulator's). |
-| `-StagehandClipboardMode explicit\|automatic\|off` | Overrides the clipboard setting. |
-| `-StagehandExternalMode mirror\|externalOnly\|dual` | Overrides the external display mode. |
-| `-StagehandWindowed` | Behaves as in a window smaller than the screen. |
-| `-StagehandThumbnails <folder>` | A JPEG in the folder named after a seeded computer (`Studio Mac.jpg`) is its thumbnail in the library. |
-| `-StagehandDiagnostics` | Puts what UI tests read (zoom, display size, input received) in the remote display's accessibility value, also against a real computer. Implied by `-StagehandUITestMode`. |
+| `-MiniBookScenario <name>` | Uses the simulated back end in the named scenario (`hp`, `standard`, `vnc`, `ssh`, `bad-password`, `host-key-changed`, `session-select`, `unreliable-network`, `showcase`, …). For input tests, `controls` uses the same desktop in points as `hp` at 1× and two frames per second. See `ScenarioCatalog` in `Packages/MiniBookKit`. |
+| `-MiniBookUITestMode` | A seeded library, a fixed clock and no animations. |
+| `-MiniBookAutoConnect` | Opens the scenario's computer at launch. |
+| `-MiniBookFoldOverride docked\|book` | Lays a session out as on a partly open iPhone Duo. |
+| `-MiniBookAppearance light\|dark` | Forces the appearance (XCUITest does not apply the simulator's). |
+| `-MiniBookClipboardMode explicit\|automatic\|off` | Overrides the clipboard setting. |
+| `-MiniBookExternalMode mirror\|externalOnly\|dual` | Overrides the external display mode. |
+| `-MiniBookWindowed` | Behaves as in a window smaller than the screen. |
+| `-MiniBookThumbnails <folder>` | A JPEG in the folder named after a seeded computer (`Studio Mac.jpg`) is its thumbnail in the library. |
+| `-MiniBookDiagnostics` | Puts what UI tests read (zoom, display size, input received) in the remote display's accessibility value, also against a real computer. Implied by `-MiniBookUITestMode`. |
 
 ## Live tests
 
@@ -225,17 +225,17 @@ must be allowed to use Screen Sharing. [Test machines](test-machines.md) describ
 second account, the desktop the drag tests expect and the VNC servers.
 
 ```
-STAGEHAND_TEST_HOST=<mac> STAGEHAND_TEST_USER=<account> STAGEHAND_TEST_PASSWORD=<password> Scripts/test.sh --live
+MINIBOOK_TEST_HOST=<mac> MINIBOOK_TEST_USER=<account> MINIBOOK_TEST_PASSWORD=<password> Scripts/test.sh --live
 Scripts/live-ui-test.sh <simulator udid> testHighPerformance      # one live UI test; screenshots to Artifacts/screenshots/live/
 Scripts/live-app-checks.sh <simulator udid> [test name…]          # UI tests that also check the Mac's side over SSH
 ```
 
-Optional variables: `STAGEHAND_TEST_USER2` and `STAGEHAND_TEST_PASSWORD2` name a second account for
-session select; `STAGEHAND_TEST_VNC_ADDRESS` (`host:port`) and `STAGEHAND_TEST_VNC_PASSWORD` name a
+Optional variables: `MINIBOOK_TEST_USER2` and `MINIBOOK_TEST_PASSWORD2` name a second account for
+session select; `MINIBOOK_TEST_VNC_ADDRESS` (`host:port`) and `MINIBOOK_TEST_VNC_PASSWORD` name a
 VNC server that is not a Mac.
 
 A Mac serves High Performance to one viewer at a time on fixed UDP ports, so run only one live session
-at a time: package tests, UI tests, `stagehandctl` and the app all count. A High Performance test
+at a time: package tests, UI tests, `minibookctl` and the app all count. A High Performance test
 that ends up in Standard usually means another session held the ports.
 
 Live tests write to the Mac: files under `~/Downloads` and on the desktop, and its clipboard. The
@@ -245,7 +245,7 @@ clipboard test also replaces the clipboard of the Mac running the simulator.
 
 Save a Mac's address, account and password in the login keychain once, then run commands through
 `Scripts/with-test-host.sh`. It sets the variables above for that command only (and
-`STAGEHAND_MAC_SHELL`, an SSH shell on the Mac), and replaces the three values with placeholders in
+`MINIBOOK_MAC_SHELL`, an SSH shell on the Mac), and replaces the three values with placeholders in
 everything the command prints. UI tests log the text they type, passwords included, so this matters.
 
 ```
@@ -255,18 +255,18 @@ Scripts/with-test-host.sh --profile studio Scripts/live-app-checks.sh <simulator
 Scripts/set-test-host.sh --delete studio
 ```
 
-## stagehandctl
+## minibookctl
 
-`Tools/stagehandctl` drives the same back ends as the app from a terminal. Build it with
-`swift build --product stagehandctl`. Run `swift run stagehandctl` without arguments for help.
+`Tools/minibookctl` drives the same back ends as the app from a terminal. Build it with
+`swift build --product minibookctl`. Run `swift run minibookctl` without arguments for help.
 
 ```
-swift run stagehandctl probe <mac>
-swift run stagehandctl session <mac> --mode hp --stats --trace
-swift run stagehandctl session <mac> --mode hp --loss 1 --seed 7   # seeded packet loss
-swift run stagehandctl session <mac> --backend vnc
-swift run stagehandctl session <mac> --ssh --files
-swift run stagehandctl proxy <mac> --output DIR
+swift run minibookctl probe <mac>
+swift run minibookctl session <mac> --mode hp --stats --trace
+swift run minibookctl session <mac> --mode hp --loss 1 --seed 7   # seeded packet loss
+swift run minibookctl session <mac> --backend vnc
+swift run minibookctl session <mac> --ssh --files
+swift run minibookctl proxy <mac> --output DIR
 ```
 
 `proxy` stands in for the Mac on `127.0.0.1:55900` and records, in plaintext, what Apple's Screen
@@ -275,7 +275,7 @@ Continue when Screen Sharing warns that it cannot verify the server.
 
 `session --script` plays input such as `"key:cmd+space; text:Terminal; key:return; wait:1500"`. Every
 step, including file drags, gestures and raw messages, is listed above `runInputScript` in
-`Tools/stagehandctl/Sources/stagehandctl/Session.swift`.
+`Tools/minibookctl/Sources/minibookctl/Session.swift`.
 
 - `--timeout` limits the whole run, not the connection attempt: keep it above `--seconds`.
 - `proxy` prints every decrypted byte. Send its output to a file, and search `DIR/NN/log.txt` with
@@ -313,7 +313,7 @@ the proposed merge with the base branch to select the Mac jobs.
 
 The `test` check verifies that every selected job passed. The package tests run in three parallel
 groups. To repeat one locally, run `Scripts/test.sh --group apple`, `app` or `network`.
-The archive job keeps the unsigned `Stagehand.xcarchive` zip for 30 days.
+The archive job keeps the unsigned `MiniBook.xcarchive` zip for 30 days.
 
 On `main`, an independent iPhone job compiles the UI tests before starting the simulator and reports
 their results in the workflow summary. Only `main` saves the archive job's Xcode compilation cache.
@@ -322,9 +322,9 @@ It is keyed on content and carries over to a fresh checkout.
 `Scripts/sign-archive.sh` signs such an archive, or the zip of one, with the settings above:
 
 ```
-gh run download <run id> -n Stagehand.xcarchive -D <folder>
-Scripts/sign-archive.sh device <folder>/Stagehand.xcarchive.zip     # installs and launches on STAGEHAND_DEVICE
-Scripts/sign-archive.sh upload <folder>/Stagehand.xcarchive.zip     # uploads to App Store Connect
+gh run download <run id> -n MiniBook.xcarchive -D <folder>
+Scripts/sign-archive.sh device <folder>/MiniBook.xcarchive.zip     # installs and launches on MINIBOOK_DEVICE
+Scripts/sign-archive.sh upload <folder>/MiniBook.xcarchive.zip     # uploads to App Store Connect
 Scripts/sign-archive.sh check device|upload                          # checks the settings only
 ```
 

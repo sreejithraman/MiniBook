@@ -1,5 +1,5 @@
 #!/bin/bash
-# Copyright © 2026 Stagehand contributors
+# Copyright © 2026 MiniBook contributors
 # SPDX-License-Identifier: Apache-2.0
 #
 # Exercise the actual delivery scripts with no network or Apple credentials.
@@ -31,7 +31,7 @@ cat > "$work/asc" <<'FAKE'
 set -euo pipefail
 case "$1 $2 $3" in
     "builds wait --app")
-        [[ "$*" == "builds wait --app app.stagehand.remotedesktop --platform IOS --version 1.1.0 --build-number 42 --timeout 30m --fail-on-invalid --output json" ]]
+        [[ "$*" == "builds wait --app world.sree.minibook --platform IOS --version 1.1.0 --build-number 42 --timeout 30m --fail-on-invalid --output json" ]]
         [[ "$CASE" != timeout ]] || exit 1
         number=42
         state=VALID
@@ -59,7 +59,7 @@ case "$1 $2 $3" in
     "testflight groups list")
         [[ "$*" == "testflight groups list --build-id build-id --internal --output json" ]]
         jq -n --arg test "$CASE" '{complete:true,buildId:"build-id",groups:[
-            {type:"internal",name:"Stagehand Internal",hasAccessToAllBuilds:($test != "manual")}
+            {type:"internal",name:"MiniBook Internal",hasAccessToAllBuilds:($test != "manual")}
         ]}'
         ;;
     *) exit 1 ;;
@@ -93,16 +93,16 @@ reject Scripts/testflight-notes.sh 1.1.0 42
 grep -q 'automatic access' "$work/log"
 
 # No upload from a branch, a developer's Mac, or an unconfigured environment.
-mkdir "$work/Stagehand.xcarchive"
-touch "$work/Stagehand.xcarchive/Info.plist"
+mkdir "$work/MiniBook.xcarchive"
+touch "$work/MiniBook.xcarchive/Info.plist"
 export GITHUB_REF=refs/heads/example RUNNER_ENVIRONMENT=github-hosted
 unset APPLE_API_KEY_ID
-reject .github/scripts/upload-ios.sh "$work/Stagehand.xcarchive"
+reject .github/scripts/upload-ios.sh "$work/MiniBook.xcarchive"
 grep -q 'hosted runner on main' "$work/log"
 export GITHUB_REF=refs/heads/main RUNNER_ENVIRONMENT=self-hosted
-reject .github/scripts/upload-ios.sh "$work/Stagehand.xcarchive"
+reject .github/scripts/upload-ios.sh "$work/MiniBook.xcarchive"
 grep -q 'hosted runner on main' "$work/log"
 export RUNNER_ENVIRONMENT=github-hosted
-reject .github/scripts/upload-ios.sh "$work/Stagehand.xcarchive"
+reject .github/scripts/upload-ios.sh "$work/MiniBook.xcarchive"
 grep -q 'Missing apple-release secret APPLE_API_KEY_ID' "$work/log"
 echo "TestFlight delivery checks passed."

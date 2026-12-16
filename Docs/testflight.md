@@ -1,4 +1,4 @@
-# Stagehand on TestFlight
+# MiniBook on TestFlight
 
 On `main`, [Build](../.github/workflows/build.yml) creates one unsigned iOS archive for iPhone and
 iPad, runs the package tests and checks the laptop controls, Desktop Only and About in an iPhone
@@ -26,14 +26,14 @@ checks the Xcode version and the archive's SHA-256, then signs that same archive
 keychain. It checks the bundle ID, team, version, build number and entitlements before upload.
 The notes job waits for that exact iOS build to finish processing and reads back its en-US notes.
 It checks [Apple's internal testing state](https://developer.apple.com/documentation/appstoreconnectapi/internalbetastate)
-and verifies automatic access for Stagehand Internal. Group membership is a separate step.
+and verifies automatic access for MiniBook Internal. Group membership is a separate step.
 
 ## Configure a release environment
 
-1. Register the explicit iOS app ID `app.stagehand.remotedesktop`. Create an iOS record for
-   **Stagehand — Remote Desktop** with primary language English (US) and SKU `stagehand-ios`.
+1. Register the explicit iOS app ID `world.sree.minibook`. Create an iOS record for
+   **MiniBook — Remote Desktop** with primary language English (US) and SKU `minibook-ios`.
    [Check the identifiers before uploading](https://developer.apple.com/help/app-store-connect/reference/app-information/app-information/).
-2. In TestFlight, create **Stagehand Internal** as an
+2. In TestFlight, create **MiniBook Internal** as an
    [internal group](https://developer.apple.com/help/app-store-connect/test-a-beta-version/add-internal-testers/)
    with automatic distribution and feedback enabled. Membership is managed in App Store Connect.
    The workflow sends no invitations, creates no public link and makes no App Review submission.
@@ -53,7 +53,7 @@ and verifies automatic access for Stagehand Internal. Group membership is a sepa
 | `IOS_APP_STORE_PROFILE_BASE64` | Base64 of the App Store profile for this app and certificate |
 
 5. Run Build once without delivery. After the checks pass, set the **repository variable**
-   `STAGEHAND_BETA_DELIVERY_ENABLED` to `true`. Dispatch the first beta. Set the variable to
+   `MINIBOOK_BETA_DELIVERY_ENABLED` to `true`. Dispatch the first beta. Set the variable to
    `false` to stop new deliveries while keeping unsigned builds and tests running. An upload that
    has already started may still finish.
 
@@ -64,7 +64,7 @@ and verifies automatic access for Stagehand Internal. Group membership is a sepa
 - **Processing timeout or missing notes.** Re-run only the failed notes job. From the same commit
   with [asc](https://github.com/rorkai/App-Store-Connect-CLI) 7.18.0 authenticated, the equivalent
   command is `Scripts/testflight-notes.sh <version> <build>`. It never uploads another binary.
-- **Missing compliance.** The publisher confirmed that Stagehand's current encryption use is
+- **Missing compliance.** The publisher confirmed that MiniBook's current encryption use is
   exempt. [project.yml](../project.yml) sets `ITSAppUsesNonExemptEncryption` to `false` in the
   generated app Info.plist. Recheck [Apple's export compliance questions](https://developer.apple.com/help/app-store-connect/manage-app-information/overview-of-export-compliance)
   if the app's encryption or distribution territories change. For an already uploaded build,

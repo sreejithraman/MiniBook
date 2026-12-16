@@ -1,9 +1,9 @@
 ---
 name: project-review
-description: Review a Stagehand diff, branch or proposed pull request for regressions, missing coverage and release risks.
+description: Review a MiniBook diff, branch or proposed pull request for regressions, missing coverage and release risks.
 ---
 
-# Review a Stagehand change
+# Review a MiniBook change
 
 Identify the requested diff and base. Include uncommitted work when reviewing the current worktree.
 If the scope is unclear, check the branch history and working tree before asking.

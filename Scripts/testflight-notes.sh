@@ -1,5 +1,5 @@
 #!/bin/bash
-# Copyright © 2026 Stagehand contributors
+# Copyright © 2026 MiniBook contributors
 # SPDX-License-Identifier: Apache-2.0
 #
 #   Scripts/testflight-notes.sh <marketing version> <build number>
@@ -16,7 +16,7 @@ fail() { echo "error: $*" >&2; exit 1; }
 notes="$(cat App/TestFlight.txt)"
 [[ "$notes" =~ [^[:space:]] && ${#notes} -le 4000 ]] || fail "Check the length of App/TestFlight.txt."
 
-result="$(asc builds wait --app app.stagehand.remotedesktop --platform IOS --version "$1" \
+result="$(asc builds wait --app world.sree.minibook --platform IOS --version "$1" \
     --build-number "$2" --timeout 30m --fail-on-invalid --output json)"
 id="$(jq -er --arg number "$2" '.data | select(.attributes.processingState == "VALID"
     and .attributes.version == $number) | .id | strings | select(length > 0)' <<<"$result")" \
@@ -28,7 +28,7 @@ asc builds test-notes list --build-id "$id" --paginate --output json \
     | jq -e --arg notes "$notes" 'any(.data[].attributes; .locale == "en-US" and .whatsNew == $notes)' >/dev/null \
     || fail "Apple's en-US What to Test notes differ from App/TestFlight.txt."
 
-echo "Verified Stagehand $1 ($2) processing and en-US What to Test notes."
+echo "Verified MiniBook $1 ($2) processing and en-US What to Test notes."
 
 # Apple's processing state can be VALID while internal distribution is still on hold.
 state="$(asc builds build-beta-detail view --build-id "$id" --output json \
@@ -41,6 +41,6 @@ case "$state" in
 esac
 asc testflight groups list --build-id "$id" --internal --output json \
     | jq -e --arg id "$id" '.complete and .buildId == $id and any(.groups[];
-        .type == "internal" and .name == "Stagehand Internal" and .hasAccessToAllBuilds)' >/dev/null \
-    || fail "Could not verify automatic access for Stagehand Internal."
-echo "Verified Stagehand Internal access for $1 ($2). Apple reports $state."
+        .type == "internal" and .name == "MiniBook Internal" and .hasAccessToAllBuilds)' >/dev/null \
+    || fail "Could not verify automatic access for MiniBook Internal."
+echo "Verified MiniBook Internal access for $1 ($2). Apple reports $state."

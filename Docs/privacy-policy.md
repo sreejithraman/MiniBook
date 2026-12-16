@@ -1,9 +1,9 @@
-# Stagehand Privacy Policy
+# MiniBook Privacy Policy
 
-Stagehand is an independent fork of [Marionette](https://github.com/TuringSoftware/Marionette).
-This policy covers Stagehand for iPhone and iPad. “We” refers to the Stagehand maintainers.
+MiniBook is an independent fork of [Marionette](https://github.com/TuringSoftware/Marionette).
+This policy covers MiniBook for iPhone and iPad. “We” refers to the MiniBook maintainers.
 
-## What Stagehand does not do
+## What MiniBook does not do
 
 - It does not collect, sell or share personal data.
 - It has no analytics, advertising or tracking code, ours or any third party's.

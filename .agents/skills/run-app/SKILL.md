@@ -1,9 +1,9 @@
 ---
 name: run-app
-description: Build, launch or debug Stagehand on an assigned simulator or device, including crash and freeze investigation.
+description: Build, launch or debug MiniBook on an assigned simulator or device, including crash and freeze investigation.
 ---
 
-# Run Stagehand
+# Run MiniBook
 
 Choose the host's supported build and device tools. Use an assigned simulator or a device the user
 authorised. Keep other sessions intact. Never erase a device to clear application state.
@@ -15,7 +15,7 @@ first app build or after changing the project inputs. Keep concurrent builds in 
 data directories and avoid regenerating a project in use.
 
 Use the [launch arguments](../../../Docs/testing.md#launch-arguments) to reach the state under test.
-For example, `-StagehandUITestMode -StagehandScenario hp -StagehandAutoConnect` opens a simulated
+For example, `-MiniBookUITestMode -MiniBookScenario hp -MiniBookAutoConnect` opens a simulated
 High Performance session with a seeded library. Omit auto-connect to inspect the library.
 [Live testing](../live-testing/SKILL.md) covers real connections.
 
@@ -24,7 +24,7 @@ build. Release borrowed devices after use and leave other simulators running.
 
 ## Physical devices
 
-Check local configuration with `Scripts/env.sh check STAGEHAND_DEVELOPMENT_PROFILE STAGEHAND_DEVICE`.
+Check local configuration with `Scripts/env.sh check MINIBOOK_DEVELOPMENT_PROFILE MINIBOOK_DEVICE`.
 On a Mac, [install-on-device.sh](scripts/install-on-device.sh) builds, installs and launches using
 that configuration. For an existing CI archive use the [signing instructions](../../../Docs/testing.md#continuous-integration-and-releases).
 

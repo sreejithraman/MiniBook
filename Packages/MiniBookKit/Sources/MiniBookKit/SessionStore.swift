@@ -1,0 +1,81 @@
+// Copyright © 2026 Turing Software, LLC
+// SPDX-License-Identifier: Apache-2.0
+// Modified 2026-12-13 for MiniBook.
+
+public import Foundation
+import Observation
+
+/// The sessions that are open, and which one is on screen.
+@MainActor
+@Observable
+public final class SessionStore {
+    public private(set) var sessions: [SessionModel] = []
+    /// The session shown full screen over the library.
+    public var presented: SessionModel?
+    /// A computer whose editor should open, set when a failed session asks to edit its connection.
+    public var editRequest: UUID?
+
+    @ObservationIgnored private let makeDependencies: () -> SessionModel.Dependencies
+    /// Called when a session closes, so the library can refresh thumbnails and dates.
+    @ObservationIgnored public var onSessionClosed: (() -> Void)?
+
+    public init(dependencies: @escaping () -> SessionModel.Dependencies) {
+        makeDependencies = dependencies
+    }
+
+    public var activeComputerIDs: Set<UUID> { Set(sessions.map(\.computer.id)) }
+
+    public func session(id: UUID) -> SessionModel? {
+        sessions.first { $0.id == id }
+    }
+
+    /// Opens a session with a computer and presents it; an already open one is brought back instead.
+    @discardableResult
+    public func open(_ computer: ComputerConfiguration) -> SessionModel {
+        // Keep the original “demo” address working alongside the library's Try Demo action.
+        let computer = computer.isDemo || computer.isDemoAddress ? .demo : computer
+        if let existing = sessions.first(where: { $0.computer.id == computer.id }) {
+            presented = existing
+            return existing
+        }
+        let dependencies = makeDependencies()
+        let session = SessionModel(computer: computer, dependencies: computer.isDemo ? dependencies.forPractice() : dependencies)
+        session.onClose = { [weak self] closed in self?.didClose(closed) }
+        sessions.append(session)
+        presented = session
+        session.start()
+        return session
+    }
+
+    // MARK: App life cycle, for every open session
+
+    /// Call synchronously from the system's notification: drawing stops before anything is suspended.
+    public func applicationWillResignActive() {
+        for session in sessions { session.sceneDidResignActive() }
+    }
+
+    public func applicationDidEnterBackground() {
+        for session in sessions { session.sceneDidEnterBackground() }
+    }
+
+    public func applicationWillEnterForeground() {
+        for session in sessions { session.sceneWillEnterForeground() }
+    }
+
+    public func applicationDidBecomeActive() {
+        for session in sessions { session.sceneDidBecomeActive() }
+    }
+
+    /// The background grace period is over: see ``SessionModel/backgroundTimeExpired()``. Returns
+    /// once every session has ended cleanly.
+    public func backgroundTimeExpired() async {
+        for session in sessions { await session.backgroundTimeExpired() }
+    }
+
+    private func didClose(_ session: SessionModel) {
+        sessions.removeAll { $0.id == session.id }
+        if presented?.id == session.id { presented = nil }
+        if session.wantsEditor, !session.computer.isDemo { editRequest = session.computer.id }
+        onSessionClosed?()
+    }
+}

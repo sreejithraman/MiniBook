@@ -1,6 +1,6 @@
 // Copyright © 2026 Turing Software, LLC
 // SPDX-License-Identifier: Apache-2.0
-// Modified 2026-12-12 for Stagehand.
+// Modified 2026-12-12 for MiniBook.
 
 @testable import ARDProtocol
 @testable import AppleScreenSharing
@@ -1120,7 +1120,7 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
         #expect(asked == [SessionSelectRequest(consoleUser: "Ada", choices: [.askToShareConsole, .logInAsSelf])])
         #expect(phases.withLock { $0 }.contains(.waitingForRemoteUser))
         let answers = transport.latest.record.withLock { $0.sessionSelectAnswers }
-        #expect(answers == [SessionSelectAnswer(command: .askConsoleUser, viewerName: "Stagehand")])
+        #expect(answers == [SessionSelectAnswer(command: .askConsoleUser, viewerName: "MiniBook")])
         #expect(transport.latest.record.withLock { $0.isEncrypted })
         await session.disconnect()
     }

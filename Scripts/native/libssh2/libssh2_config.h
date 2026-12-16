@@ -1,13 +1,13 @@
 /*
  * Copyright © 2026 Turing Software, LLC
  * SPDX-License-Identifier: Apache-2.0
- * Modified 2026-12-12 for Stagehand.
+ * Modified 2026-12-12 for MiniBook.
  *
  * Build configuration for libssh2 on Apple platforms, written by hand in place of the one its
  * CMake build would generate. Crypto comes from OpenSSL.
  */
-#ifndef STAGEHAND_LIBSSH2_CONFIG_H
-#define STAGEHAND_LIBSSH2_CONFIG_H
+#ifndef MINIBOOK_LIBSSH2_CONFIG_H
+#define MINIBOOK_LIBSSH2_CONFIG_H
 
 #define LIBSSH2_OPENSSL 1
 

@@ -8,12 +8,12 @@
  *
  * One client must only ever be used from one thread.
  */
-#ifndef STAGEHAND_CLIBVNCCLIENT_H
-#define STAGEHAND_CLIBVNCCLIENT_H
+#ifndef MINIBOOK_CLIBVNCCLIENT_H
+#define MINIBOOK_CLIBVNCCLIENT_H
 
 #include <stdint.h>
 
-typedef struct stagehand_vnc_client stagehand_vnc_client;
+typedef struct minibook_vnc_client minibook_vnc_client;
 
 typedef struct {
     void *context;
@@ -42,118 +42,118 @@ typedef struct {
      * UTF-8 from many servers.
      */
     void (*clipboard)(void *context, const char *text, int length, int is_utf8);
-} stagehand_vnc_callbacks;
+} minibook_vnc_callbacks;
 
 /** Why a connect failed, as far as the server or LibVNCClient said. */
 typedef enum {
     /** Nothing more specific than the error text: the connection broke, or the server is not VNC. */
-    STAGEHAND_VNC_FAILURE_OTHER = 0,
+    MINIBOOK_VNC_FAILURE_OTHER = 0,
     /** The server turned the connection away before authentication, with `reason`. */
-    STAGEHAND_VNC_FAILURE_REFUSED = 1,
+    MINIBOOK_VNC_FAILURE_REFUSED = 1,
     /** The server rejected the credentials, with `reason` when it sent one. */
-    STAGEHAND_VNC_FAILURE_REJECTED = 2,
+    MINIBOOK_VNC_FAILURE_REJECTED = 2,
     /** The server rejected the credentials and will not take more attempts for now. */
-    STAGEHAND_VNC_FAILURE_TOO_MANY_ATTEMPTS = 3,
+    MINIBOOK_VNC_FAILURE_TOO_MANY_ATTEMPTS = 3,
     /** The server offers no authentication LibVNCClient can do. */
-    STAGEHAND_VNC_FAILURE_UNSUPPORTED_AUTHENTICATION = 4,
-} stagehand_vnc_failure_kind;
+    MINIBOOK_VNC_FAILURE_UNSUPPORTED_AUTHENTICATION = 4,
+} minibook_vnc_failure_kind;
 
 /** Creates a client that will deliver 32-bit B, G, R, X pixels. */
-stagehand_vnc_client *stagehand_vnc_create(const stagehand_vnc_callbacks *callbacks);
+minibook_vnc_client *minibook_vnc_create(const minibook_vnc_callbacks *callbacks);
 
 /** Space-separated encoding names in order of preference, and levels 0–9; a quality of -1 asks for no JPEG. */
-void stagehand_vnc_set_encodings(stagehand_vnc_client *client, const char *encodings, int compress_level, int quality_level);
+void minibook_vnc_set_encodings(minibook_vnc_client *client, const char *encodings, int compress_level, int quality_level);
 
 /**
  * Changes the JPEG quality, 0 (small) to 9 (faithful), or -1 for none, and tells a connected server
  * at once. Returns 0 if the message could not be sent.
  */
-int stagehand_vnc_set_quality(stagehand_vnc_client *client, int quality_level);
+int minibook_vnc_set_quality(minibook_vnc_client *client, int quality_level);
 
 /**
  * Asks for full colour (1) or 256 colours (0), from the end of the next framebuffer update; the
  * framebuffer handed to `resize` stays in 32-bit pixels throughout. In 256 colours JPEG is not asked
  * for. With `refresh`, the whole desktop is asked for again once back in full colour. Returns 0, and
- * changes nothing, when the depth can no longer change (see `stagehand_vnc_can_change_colour`).
+ * changes nothing, when the depth can no longer change (see `minibook_vnc_can_change_colour`).
  */
-int stagehand_vnc_set_full_colour(stagehand_vnc_client *client, int full_colour, int refresh);
+int minibook_vnc_set_full_colour(minibook_vnc_client *client, int full_colour, int refresh);
 
 /**
  * Keeps the session in full colour from now on, for a server that refuses fewer colours. Call it
  * before the first update ends.
  */
-void stagehand_vnc_keep_full_colour(stagehand_vnc_client *client);
+void minibook_vnc_keep_full_colour(minibook_vnc_client *client);
 
 /**
  * Whether the colour depth can still change: not with a server before RFB 3.8, nor in a session that
- * has used `stagehand_vnc_request_update` or `stagehand_vnc_keep_full_colour`. Meaningful once
+ * has used `minibook_vnc_request_update` or `minibook_vnc_keep_full_colour`. Meaningful once
  * connected.
  */
-int stagehand_vnc_can_change_colour(const stagehand_vnc_client *client);
+int minibook_vnc_can_change_colour(const minibook_vnc_client *client);
 
 /**
  * Runs the RFB handshake and authentication over an already connected socket.
  * Returns 1 on success. On failure returns 0 and the client has been destroyed; see
- * `stagehand_vnc_last_failure` and `stagehand_vnc_last_error` for why.
+ * `minibook_vnc_last_failure` and `minibook_vnc_last_error` for why.
  */
-int stagehand_vnc_connect(stagehand_vnc_client *client, int socket, int shared);
+int minibook_vnc_connect(minibook_vnc_client *client, int socket, int shared);
 
-int stagehand_vnc_width(const stagehand_vnc_client *client);
-int stagehand_vnc_height(const stagehand_vnc_client *client);
+int minibook_vnc_width(const minibook_vnc_client *client);
+int minibook_vnc_height(const minibook_vnc_client *client);
 /** The server's name for the desktop, valid until the client is destroyed. */
-const char *stagehand_vnc_desktop_name(const stagehand_vnc_client *client);
+const char *minibook_vnc_desktop_name(const minibook_vnc_client *client);
 
 /**
  * The protocol version the server announced on this thread's most recent connect, before
  * LibVNCClient settled on one it speaks (Apple's server says 3.889). Zero when none was seen.
  */
-void stagehand_vnc_server_version(int *major, int *minor);
+void minibook_vnc_server_version(int *major, int *minor);
 
 /**
  * Waits until the server has sent something or `wake_fd` is readable.
  * Returns a bit set: 1 server data, 2 wake; 0 on timeout, -1 on error.
  */
-int stagehand_vnc_wait(stagehand_vnc_client *client, int wake_fd, int timeout_ms);
+int minibook_vnc_wait(minibook_vnc_client *client, int wake_fd, int timeout_ms);
 
 /**
  * Bytes handed to the client's socket that it has not consumed yet: those still in the socket and
  * those LibVNCClient has read ahead.
  */
-long stagehand_vnc_unread_bytes(const stagehand_vnc_client *client);
+long minibook_vnc_unread_bytes(const minibook_vnc_client *client);
 
 /** Handles every server message that is ready. Returns 0 when the connection is over. */
-int stagehand_vnc_process(stagehand_vnc_client *client);
+int minibook_vnc_process(minibook_vnc_client *client);
 
-int stagehand_vnc_send_key(stagehand_vnc_client *client, uint32_t keysym, int down);
-int stagehand_vnc_send_pointer(stagehand_vnc_client *client, int x, int y, int button_mask);
+int minibook_vnc_send_key(minibook_vnc_client *client, uint32_t keysym, int down);
+int minibook_vnc_send_pointer(minibook_vnc_client *client, int x, int y, int button_mask);
 /**
  * Sets the server's clipboard text. Where the server has the extended clipboard the UTF-8 form is
  * announced and handed over when the server asks for it; otherwise the Latin-1 form goes as
  * classic cut text.
  */
-int stagehand_vnc_send_clipboard(stagehand_vnc_client *client, const char *utf8, int utf8_length, const char *latin1, int latin1_length);
+int minibook_vnc_send_clipboard(minibook_vnc_client *client, const char *utf8, int utf8_length, const char *latin1, int latin1_length);
 /**
  * Checks that both the old ciphers VNC passwords need and the modern ones are usable, in the order
  * that would expose one disabling the other. Returns 1 when they are.
  */
-int stagehand_vnc_crypto_self_test(void);
+int minibook_vnc_crypto_self_test(void);
 /**
  * Asks for an update at once, beside the one the client keeps outstanding: for a still desktop,
  * which leaves that one unanswered. From then on the colour depth stays as it is (see
- * `stagehand_vnc_set_full_colour`).
+ * `minibook_vnc_set_full_colour`).
  */
-int stagehand_vnc_request_update(stagehand_vnc_client *client, int x, int y, int width, int height, int incremental);
+int minibook_vnc_request_update(minibook_vnc_client *client, int x, int y, int width, int height, int incremental);
 
-void stagehand_vnc_destroy(stagehand_vnc_client *client);
+void minibook_vnc_destroy(minibook_vnc_client *client);
 
 /** The most recent error LibVNCClient reported on this thread, or an empty string. */
-const char *stagehand_vnc_last_error(void);
+const char *minibook_vnc_last_error(void);
 
 /**
  * What ended this thread's most recent failed connect, and the server's own words for it in
  * `reason` (empty when it gave none), valid until the next connect on this thread.
  */
-stagehand_vnc_failure_kind stagehand_vnc_last_failure(const char **reason);
+minibook_vnc_failure_kind minibook_vnc_last_failure(const char **reason);
 
 /**
  * Decodes a JPEG into 32-bit pixels: `pixels` points at the top-left pixel and rows are
@@ -161,6 +161,6 @@ stagehand_vnc_failure_kind stagehand_vnc_last_failure(const char **reason);
  * Returns 1 when the JPEG was exactly `width` × `height` and decoded. Used for Tight's JPEG
  * rectangles; exposed for tests.
  */
-int stagehand_vnc_decode_jpeg(const uint8_t *jpeg, unsigned long length, uint8_t *pixels, int width, int height, int bytes_per_row, int blue_first);
+int minibook_vnc_decode_jpeg(const uint8_t *jpeg, unsigned long length, uint8_t *pixels, int width, int height, int bytes_per_row, int blue_first);
 
 #endif

@@ -1,7 +1,7 @@
 // swift-tools-version: 6.2
 // Copyright © 2026 Turing Software, LLC
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Modified for Stagehand by Stagehand contributors.
+// Modified for MiniBook by MiniBook contributors.
 
 import PackageDescription
 
@@ -9,22 +9,22 @@ let nativeRelease = "native-1.0.0"
 
 func nativeLibrary(_ name: String, checksum: String) -> Target {
     let archive = "\(name).xcframework.zip"
-    if Context.environment["STAGEHAND_TEST_NATIVE"] == "1" {
+    if Context.environment["MINIBOOK_TEST_NATIVE"] == "1" {
         return .binaryTarget(name: name, path: "Artifacts/Native/\(archive)")
     }
     return .binaryTarget(
         name: name,
-        url: "https://github.com/sreejithraman/Stagehand/releases/download/\(nativeRelease)/\(archive)",
+        url: "https://github.com/sreejithraman/MiniBook/releases/download/\(nativeRelease)/\(archive)",
         checksum: checksum
     )
 }
 
 let package = Package(
-    name: "StagehandLibraries",
+    name: "MiniBookLibraries",
     defaultLocalization: "en",
     platforms: [.iOS(.v26), .macOS(.v26), .visionOS(.v26)],
     products: [
-        .library(name: "StagehandKit", targets: ["StagehandKit"]),
+        .library(name: "MiniBookKit", targets: ["MiniBookKit"]),
         .library(name: "RemoteDesktopCore", targets: ["RemoteDesktopCore"]),
         .library(name: "RemoteDesktopSimulated", targets: ["RemoteDesktopSimulated"]),
         .library(name: "RemoteDesktopConformance", targets: ["RemoteDesktopConformance"]),
@@ -41,7 +41,7 @@ let package = Package(
         .library(name: "SwiftSRTP", targets: ["SwiftSRTP"]),
         .library(name: "SwiftVNCClient", targets: ["SwiftVNCClient"]),
         .library(name: "VNCBackend", targets: ["VNCBackend"]),
-        .executable(name: "stagehandctl", targets: ["stagehandctl"]),
+        .executable(name: "minibookctl", targets: ["minibookctl"]),
     ],
     dependencies: [
         .package(url: "https://github.com/attaswift/BigInt.git", exact: "5.7.0"),
@@ -147,21 +147,21 @@ let package = Package(
         // MARK: App and command-line tool
 
         .target(
-            name: "StagehandKit",
+            name: "MiniBookKit",
             dependencies: [
                 "RemoteDesktopCore", "RemoteDesktopSimulated", "RemoteDesktopTransport", "SwiftSSH2",
                 "AppleScreenSharing", "VNCBackend", "RemoteDesktopInteraction", "RemoteDesktopRender",
             ],
-            path: "Packages/StagehandKit/Sources/StagehandKit",
+            path: "Packages/MiniBookKit/Sources/MiniBookKit",
             resources: [.process("Resources")]
         ),
         .executableTarget(
-            name: "stagehandctl",
+            name: "minibookctl",
             dependencies: [
                 "RemoteDesktopCore", "RemoteDesktopTransport", "AppleScreenSharing", "ARDProtocol",
                 "ARDCrypto", "RemoteDesktopDecode", "RemoteDesktopRender", "VNCBackend",
             ],
-            path: "Tools/stagehandctl/Sources/stagehandctl"
+            path: "Tools/minibookctl/Sources/minibookctl"
         ),
 
         // MARK: Test support
@@ -242,12 +242,12 @@ let package = Package(
             path: "Packages/AppleScreenSharing/Tests/AppleScreenSharingTests"
         ),
         .testTarget(
-            name: "StagehandKitTests",
+            name: "MiniBookKitTests",
             dependencies: [
-                "StagehandKit", "RemoteDesktopCore", "RemoteDesktopSimulated", "RemoteDesktopInteraction",
+                "MiniBookKit", "RemoteDesktopCore", "RemoteDesktopSimulated", "RemoteDesktopInteraction",
                 "RemoteDesktopRender", "RemoteDesktopTransport", "SwiftSSH2TestSupport",
             ],
-            path: "Packages/StagehandKit/Tests/StagehandKitTests"
+            path: "Packages/MiniBookKit/Tests/MiniBookKitTests"
         ),
     ],
     swiftLanguageModes: [.v6]

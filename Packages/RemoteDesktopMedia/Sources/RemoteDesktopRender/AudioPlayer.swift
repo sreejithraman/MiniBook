@@ -1,6 +1,6 @@
 // Copyright © 2026 Turing Software, LLC
 // SPDX-License-Identifier: Apache-2.0
-// Modified 2026-12-12 for Stagehand.
+// Modified 2026-12-12 for MiniBook.
 
 import AVFAudio
 import Foundation
@@ -48,7 +48,7 @@ public final class AudioPlayer: Sendable {
     }
 
     private let shared = Mutex(Shared())
-    private let queue = DispatchQueue(label: "app.stagehand.remotedesktop.audio", qos: .userInitiated)
+    private let queue = DispatchQueue(label: "world.sree.minibook.audio", qos: .userInitiated)
     private let pipeline: Pipeline
 
     public init() {

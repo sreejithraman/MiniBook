@@ -1,7 +1,7 @@
 #!/bin/bash
 # Copyright © 2026 Turing Software, LLC
 # SPDX-License-Identifier: Apache-2.0
-# Modified 2026-12-12 for Stagehand.
+# Modified 2026-12-12 for MiniBook.
 #
 # Sets MARKETING_VERSION and CURRENT_PROJECT_VERSION in project.yml and prints the change.
 #
@@ -10,10 +10,10 @@
 #   set-version.sh <version> <build>
 #
 # The build number only goes up: App Store Connect refuses a build it has seen for a version.
-# STAGEHAND_PROJECT_FILE names another file to edit.
+# MINIBOOK_PROJECT_FILE names another file to edit.
 set -euo pipefail
 cd "$(dirname "$0")/../../../.."
-file="${STAGEHAND_PROJECT_FILE:-project.yml}"
+file="${MINIBOOK_PROJECT_FILE:-project.yml}"
 
 current() { sed -nE "s/^    $1: \"([^\"]*)\"$/\1/p" "$file"; }
 old_version="$(current MARKETING_VERSION)"

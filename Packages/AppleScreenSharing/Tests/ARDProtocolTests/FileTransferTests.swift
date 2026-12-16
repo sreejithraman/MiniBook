@@ -1,6 +1,6 @@
 // Copyright © 2026 Turing Software, LLC
 // SPDX-License-Identifier: Apache-2.0
-// Modified 2026-12-12 for Stagehand.
+// Modified 2026-12-12 for MiniBook.
 
 import ARDTestSupport
 import Foundation
@@ -9,7 +9,7 @@ import Testing
 @testable import ARDProtocol
 
 /// Native file transfer against what Screen Sharing.app and macOS 27.0.1 actually sent
-/// (`Fixtures/file-transfer`, recorded through `stagehandctl proxy`).
+/// (`Fixtures/file-transfer`, recorded through `minibookctl proxy`).
 struct FileTransferTests {
     static func fixture(_ name: String) throws -> Data {
         let url = try #require(Bundle.module.url(forResource: "Fixtures/file-transfer/\(name)", withExtension: "bin"))

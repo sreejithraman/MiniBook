@@ -1,4 +1,4 @@
-# Stagehand
+# MiniBook
 
 Take implementation work through verification. Choose the approach, experiment, refactor across
 modules and update callers, tests and docs as needed. Make reversible decisions yourself. Respect
@@ -19,7 +19,7 @@ read-only requests and preserve other people's changes.
 
 ## Working safely
 
-- Open pull requests only against `sreejithraman/Stagehand` unless the user explicitly requests
+- Open pull requests only against `sreejithraman/MiniBook` unless the user explicitly requests
   another repository. Verify the target owner and repository before creating the PR. If a tool
   cannot confirm the destination, use one that lets you specify it explicitly.
 - Keep public project URLs, credits and licences. Keep secrets, private machine details and raw

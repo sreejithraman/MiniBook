@@ -1,5 +1,5 @@
 #!/bin/bash
-# Copyright © 2026 Stagehand contributors
+# Copyright © 2026 MiniBook contributors
 # SPDX-License-Identifier: Apache-2.0
 #
 # Run only on the disposable GitHub-hosted Mac in the apple-release environment.
@@ -8,13 +8,13 @@ umask 077
 fail() { echo "::error::$*" >&2; exit 1; }
 [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted && "${GITHUB_REF:-}" == refs/heads/main ]] \
     || fail "Signing requires a hosted runner on main."
-[[ $# == 1 && -f "$1/Info.plist" ]] || fail "Expected the verified Stagehand archive."
+[[ $# == 1 && -f "$1/Info.plist" ]] || fail "Expected the verified MiniBook archive."
 for setting in APPLE_API_KEY_ID APPLE_API_ISSUER_ID APPLE_API_PRIVATE_KEY APPLE_TEAM_ID \
     IOS_DISTRIBUTION_CERTIFICATE_BASE64 IOS_DISTRIBUTION_CERTIFICATE_PASSWORD IOS_APP_STORE_PROFILE_BASE64; do
     [[ -n "${!setting:-}" ]] || fail "Missing apple-release secret $setting."
 done
 
-work="$(mktemp -d "$RUNNER_TEMP/stagehand.XXXXXXXX")"
+work="$(mktemp -d "$RUNNER_TEMP/minibook.XXXXXXXX")"
 keychain="$work/signing.keychain-db"
 installed=""
 cleanup() {
@@ -24,18 +24,18 @@ cleanup() {
 }
 trap cleanup EXIT
 
-export STAGEHAND_DISTRIBUTION_PROFILE="$work/app.mobileprovision"
-export STAGEHAND_ASC_KEY="$work/AuthKey.p8"
-export STAGEHAND_ASC_KEY_ID="$APPLE_API_KEY_ID"
-export STAGEHAND_ASC_ISSUER="$APPLE_API_ISSUER_ID"
-export STAGEHAND_RELEASE_TEAM="$APPLE_TEAM_ID"
-printf '%s\n' "$APPLE_API_PRIVATE_KEY" > "$STAGEHAND_ASC_KEY"
-printf '%s' "$IOS_APP_STORE_PROFILE_BASE64" | base64 -D > "$STAGEHAND_DISTRIBUTION_PROFILE"
+export MINIBOOK_DISTRIBUTION_PROFILE="$work/app.mobileprovision"
+export MINIBOOK_ASC_KEY="$work/AuthKey.p8"
+export MINIBOOK_ASC_KEY_ID="$APPLE_API_KEY_ID"
+export MINIBOOK_ASC_ISSUER="$APPLE_API_ISSUER_ID"
+export MINIBOOK_RELEASE_TEAM="$APPLE_TEAM_ID"
+printf '%s\n' "$APPLE_API_PRIVATE_KEY" > "$MINIBOOK_ASC_KEY"
+printf '%s' "$IOS_APP_STORE_PROFILE_BASE64" | base64 -D > "$MINIBOOK_DISTRIBUTION_PROFILE"
 printf '%s' "$IOS_DISTRIBUTION_CERTIFICATE_BASE64" | base64 -D > "$work/distribution.p12"
 unset APPLE_API_PRIVATE_KEY IOS_APP_STORE_PROFILE_BASE64 IOS_DISTRIBUTION_CERTIFICATE_BASE64
 
 # Do not replace an existing profile. The signing script installs this copy after validation.
-uuid="$(security cms -D -i "$STAGEHAND_DISTRIBUTION_PROFILE" | plutil -extract UUID raw -o - -)"
+uuid="$(security cms -D -i "$MINIBOOK_DISTRIBUTION_PROFILE" | plutil -extract UUID raw -o - -)"
 [[ "$uuid" =~ ^[0-9A-Fa-f-]{36}$ ]] || fail "Invalid profile identifier."
 path="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles/$uuid.mobileprovision"
 [[ ! -e "$path" ]] || fail "A profile with this ID is already installed."

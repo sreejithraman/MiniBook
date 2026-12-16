@@ -2,16 +2,16 @@
 # Copyright © 2026 Turing Software, LLC
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# Builds Stagehand, runs the screenshot UI tests on each simulator of the review matrix, and collects the
+# Builds MiniBook, runs the screenshot UI tests on each simulator of the review matrix, and collects the
 # PNGs into Artifacts/screenshots/<device>/<name>-<light|dark>.png.
 #
 #   Scripts/screenshots.sh                 every device, light and dark
 #   Scripts/screenshots.sh "iPhone 17"     only the devices whose label contains the argument
-#   STAGEHAND_SCREENSHOT_TESTS=testSession,testFiles Scripts/screenshots.sh     only these test methods
+#   MINIBOOK_SCREENSHOT_TESTS=testSession,testFiles Scripts/screenshots.sh     only these test methods
 #
 # The iPhone Duo simulator boots closed and nothing public can open it, so its inner display cannot be
 # captured. The Duo pass therefore covers the outer display, plus the two partly-open poses laid out by
-# the app's own -StagehandFoldOverride stand-in; those files are named *-simulated-fold-*.png.
+# the app's own -MiniBookFoldOverride stand-in; those files are named *-simulated-fold-*.png.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -19,17 +19,17 @@ cd "$(dirname "$0")/.."
 MATRIX=(
     "iPhone 17 (iOS 26.1)|iPhone 17|iOS-26-1|"
     "iPad Pro 13-inch M5 (iOS 27.0)|iPad Pro 13-inch (M5)|iOS-27-0|"
-    "iPhone Duo outer display (iOS 27.1)|iPhone Duo|iOS-27-1|STAGEHAND_SCREENSHOT_FOLD=1"
+    "iPhone Duo outer display (iOS 27.1)|iPhone Duo|iOS-27-1|MINIBOOK_SCREENSHOT_FOLD=1"
 )
 FILTER="${1:-}"
 DERIVED="DerivedData"
 OUTPUT="Artifacts/screenshots"
-RUNNER_BUNDLE_ID="app.stagehand.remotedesktop.UITests.xctrunner"
+RUNNER_BUNDLE_ID="world.sree.minibook.UITests.xctrunner"
 
 if command -v xcodegen >/dev/null 2>&1; then
     xcodegen generate --quiet
-elif [[ ! -d Stagehand.xcodeproj ]]; then
-    echo "error: Stagehand.xcodeproj is generated from project.yml; install xcodegen (brew install xcodegen)." >&2
+elif [[ ! -d MiniBook.xcodeproj ]]; then
+    echo "error: MiniBook.xcodeproj is generated from project.yml; install xcodegen (brew install xcodegen)." >&2
     exit 1
 fi
 
@@ -46,7 +46,7 @@ sys.exit(1)' "$1" "$2"
 }
 
 echo "==> Building"
-xcodebuild build-for-testing -project Stagehand.xcodeproj -scheme Stagehand \
+xcodebuild build-for-testing -project MiniBook.xcodeproj -scheme MiniBook \
     -destination "generic/platform=iOS Simulator" -derivedDataPath "$DERIVED" -quiet
 
 status=0
@@ -73,18 +73,18 @@ for row in "${MATRIX[@]}"; do
     xcrun simctl spawn "$udid" defaults write com.apple.keyboard.preferences AutomaticMinimizationEnabled -bool false
     xcrun simctl uninstall "$udid" "$RUNNER_BUNDLE_ID" >/dev/null 2>&1 || true
 
-    only=("-only-testing:StagehandUITests/ScreenshotTests")
-    if [[ -n "${STAGEHAND_SCREENSHOT_TESTS:-}" ]]; then
+    only=("-only-testing:MiniBookUITests/ScreenshotTests")
+    if [[ -n "${MINIBOOK_SCREENSHOT_TESTS:-}" ]]; then
         only=()
-        IFS=',' read -ra methods <<<"$STAGEHAND_SCREENSHOT_TESTS"
-        for method in "${methods[@]}"; do only+=("-only-testing:StagehandUITests/ScreenshotTests/$method"); done
+        IFS=',' read -ra methods <<<"$MINIBOOK_SCREENSHOT_TESTS"
+        for method in "${methods[@]}"; do only+=("-only-testing:MiniBookUITests/ScreenshotTests/$method"); done
     fi
     for appearance in light dark; do
         echo "    $appearance"
         xcrun simctl ui "$udid" appearance "$appearance"
-        environment=("TEST_RUNNER_STAGEHAND_SCREENSHOT_APPEARANCE=$appearance")
+        environment=("TEST_RUNNER_MINIBOOK_SCREENSHOT_APPEARANCE=$appearance")
         if [[ -n "$extra" ]]; then environment+=("TEST_RUNNER_$extra"); fi
-        if ! env "${environment[@]}" xcodebuild test-without-building -project Stagehand.xcodeproj -scheme Stagehand \
+        if ! env "${environment[@]}" xcodebuild test-without-building -project MiniBook.xcodeproj -scheme MiniBook \
             -destination "platform=iOS Simulator,id=$udid" -derivedDataPath "$DERIVED" "${only[@]}" \
             -parallel-testing-enabled NO -collect-test-diagnostics never 2>&1 \
             | grep --line-buffered -E "Test Case .* failed|error:|\*\* TEST|Executed .* tests" | sed 's/^/      /'; then
@@ -98,7 +98,7 @@ for row in "${MATRIX[@]}"; do
     if container="$(xcrun simctl get_app_container "$udid" "$RUNNER_BUNDLE_ID" data 2>/dev/null)" \
         && compgen -G "$container/Documents/Screenshots/*.png" >/dev/null; then
         # A full run replaces the device's set, so screenshots of removed tests do not linger.
-        if [[ -z "${STAGEHAND_SCREENSHOT_TESTS:-}" ]]; then rm -f "${destination:?}"/*.png; fi
+        if [[ -z "${MINIBOOK_SCREENSHOT_TESTS:-}" ]]; then rm -f "${destination:?}"/*.png; fi
         cp "$container"/Documents/Screenshots/*.png "$destination/"
         # XCUITest captures the screen in its native orientation; stand landscape shots upright.
         for sideways in "$destination"/*-landscape-*.png; do

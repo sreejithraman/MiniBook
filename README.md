@@ -1,13 +1,13 @@
-# Stagehand — Remote Desktop
+# MiniBook — Remote Desktop
 
 <p align="center">
-  <img src="Docs/images/icon.png" width="128" alt="Stagehand app icon">
+  <img src="Docs/images/icon.png" width="128" alt="MiniBook app icon">
 </p>
 
 Control your Mac from an iPhone, iPhone Duo or iPad. Fold the Duo like a laptop to put a
 keyboard and trackpad under the Mac display. Open it flat for a full-screen desktop.
 
-Stagehand works with the Screen Sharing server built into macOS, including High Performance
+MiniBook works with the Screen Sharing server built into macOS, including High Performance
 mode, and with VNC servers.
 
 <p align="center">
@@ -40,9 +40,9 @@ choose **More → Disconnect**.
   to fit the whole desktop. Tap ⌘C and ⌘V below the pad to copy and paste on the remote computer.
   To paste from your iPhone or iPad, tap the clipboard on the toolbar.
 - **Review text before sending.** Tap the pencil below the trackpad or choose **More → Compose Text**.
-  Type or dictate, then tap **Send** to type the draft at the remote cursor. Stagehand asks before
+  Type or dictate, then tap **Send** to type the draft at the remote cursor. MiniBook asks before
   sending line breaks, which can run commands or send messages. It adds no Return at the end.
-  If the connection drops, Stagehand discards the draft so it cannot reach a new session.
+  If the connection drops, MiniBook discards the draft so it cannot reach a new session.
 - **Move the toolbar.** Drag it to any edge of the display. It turns to follow the edge and remembers
   its position. Tap the six-dot grip to collapse the toolbar. Tap the grip again to reopen it.
   When there’s room, zoom controls, Files, Mute Sound, View and Quality move out of More and onto
@@ -83,8 +83,8 @@ choose **More → Disconnect**.
 
 ## Installing alongside Marionette
 
-Stagehand has its own app identifier (`app.stagehand.remotedesktop`), storage and Keychain
-service. Add your computers in Stagehand to get started. Your existing Marionette library,
+MiniBook has its own app identifier (`world.sree.minibook`), storage and Keychain
+service. Add your computers in MiniBook to get started. Your existing Marionette library,
 passwords and SSH keys stay in that app.
 
 ## Building
@@ -93,9 +93,9 @@ Needs an Apple silicon Mac with Xcode 27.1 or later (with the iOS platform) and 
 (`brew install xcodegen`). The app runs on iOS and iPadOS 26 or later.
 
 ```
-git clone https://github.com/sreejithraman/Stagehand.git && cd Stagehand
+git clone https://github.com/sreejithraman/MiniBook.git && cd MiniBook
 Scripts/bootstrap.sh          # generates the Xcode project
-open Stagehand.xcodeproj      # run the Stagehand scheme on an iOS simulator
+open MiniBook.xcodeproj      # run the MiniBook scheme on an iOS simulator
 ```
 
 The first build needs network access. Swift Package Manager downloads BigInt and the four
@@ -108,7 +108,7 @@ Both work before generating the app project.
 
 Run `Scripts/bootstrap.sh` again after changes to `project.yml` or the app's file list.
 To run on your own device, choose your team under Signing & Capabilities. For command-line
-signing, pass `STAGEHAND_PROVISIONING_PROFILE=<uuid>` to `xcodebuild` in place of `PROVISIONING_PROFILE`.
+signing, pass `MINIBOOK_PROVISIONING_PROFILE=<uuid>` to `xcodebuild` in place of `PROVISIONING_PROFILE`.
 
 On the Mac you connect to, turn on **Screen Sharing** (System Settings › General › Sharing). Turn on
 **Remote Login** as well to use SSH tunnels and file browsing.
@@ -116,7 +116,7 @@ On the Mac you connect to, turn on **Screen Sharing** (System Settings › Gener
 ## Documentation
 
 - [Architecture](Docs/architecture.md): the layers, modules and decisions behind them.
-- [Testing](Docs/testing.md): unit, UI, screenshot and live tests, `stagehandctl`, continuous
+- [Testing](Docs/testing.md): unit, UI, screenshot and live tests, `minibookctl`, continuous
   integration and releases.
 - [TestFlight](Docs/testflight.md) covers automatic iOS betas, protected signing and build recovery.
 - [Test machines](Docs/test-machines.md): setting up the Macs and VNC servers the live tests use.
@@ -129,13 +129,13 @@ On the Mac you connect to, turn on **Screen Sharing** (System Settings › Gener
 
 ## Licence
 
-Stagehand is an independent fork of [Turing Software’s Marionette](https://github.com/TuringSoftware/Marionette).
+MiniBook is an independent fork of [Turing Software’s Marionette](https://github.com/TuringSoftware/Marionette).
 It preserves the original history and licences. Changes since 12 December 2026 include the
-laptop controls, Desktop Only mode and the Stagehand name and artwork.
+laptop controls, Desktop Only mode and the MiniBook name and artwork.
 
-Marionette copyright © 2026 Turing Software, LLC. Stagehand changes © 2026 Stagehand contributors.
+Marionette copyright © 2026 Turing Software, LLC. MiniBook changes © 2026 MiniBook contributors.
 
-Stagehand as a whole is licensed under the [GNU General Public License, version 3 or later](LICENSE),
+MiniBook as a whole is licensed under the [GNU General Public License, version 3 or later](LICENSE),
 because it links LibVNCClient (GPL-2.0-or-later). Source that contains no GPL code, which includes
 the modules under `Packages/` outside `SwiftVNCClient`, is licensed under the
 [Apache License 2.0](LICENSE-APACHE). Each source file states its licence in an SPDX header.

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Copyright © 2026 Stagehand contributors
+# Copyright © 2026 MiniBook contributors
 # SPDX-License-Identifier: Apache-2.0
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -36,7 +36,7 @@ echo 'NewTests.sample()' >> modules
 cat > Scripts/swift <<'FAKE'
 #!/bin/bash
 set -eu
-[[ "$1" == test && -z "${STAGEHAND_TEST_HOST:-}" ]]
+[[ "$1" == test && -z "${MINIBOOK_TEST_HOST:-}" ]]
 case "$2" in
     --filter) grep -E "$3" modules ;;
     --skip)   grep -Ev "$3" modules ;;
@@ -45,12 +45,12 @@ esac
 FAKE
 chmod +x Scripts/swift
 export PATH="$work/Scripts:$PATH" SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=1
-export STAGEHAND_TEST_HOST=unused
+export MINIBOOK_TEST_HOST=unused
 for group in apple app network; do
     Scripts/test.sh --group "$group" > "$group.tests"
 done
 grep -Fx 'ARDProtocolTests.sample()' apple.tests
-grep -Fx 'StagehandKitTests.sample()' app.tests
+grep -Fx 'MiniBookKitTests.sample()' app.tests
 grep -Fx 'NewTests.sample()' network.tests
 sort modules > expected
 sort apple.tests app.tests network.tests | diff -u expected -

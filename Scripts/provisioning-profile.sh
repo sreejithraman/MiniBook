@@ -1,9 +1,9 @@
 #!/bin/bash
 # Copyright © 2026 Turing Software, LLC
 # SPDX-License-Identifier: Apache-2.0
-# Modified 2026-12-12 for Stagehand.
+# Modified 2026-12-12 for MiniBook.
 #
-# Checks that a provisioning profile can sign Stagehand and installs it where Xcode looks for
+# Checks that a provisioning profile can sign MiniBook and installs it where Xcode looks for
 # profiles. Prints "<profile uuid> <team id>" on standard output for the calling script, and
 # explains any problem on standard error without naming the profile, the team or a device.
 #
@@ -13,7 +13,7 @@
 # A development profile must allow debugging and, when a device is given, include it. An App Store
 # profile must list no devices.
 set -euo pipefail
-bundle_id="app.stagehand.remotedesktop"
+bundle_id="world.sree.minibook"
 
 kind="${1:-}"
 profile="${2:-}"
@@ -53,8 +53,8 @@ case "$kind" in
         fi
         ;;
     app-store)
-        [[ "$pattern" == "$bundle_id" ]] || fail "must be for Stagehand's explicit app ID."
-        [[ -z "${STAGEHAND_RELEASE_TEAM:-}" || "$team" == "$STAGEHAND_RELEASE_TEAM" ]] || fail "belongs to a different team."
+        [[ "$pattern" == "$bundle_id" ]] || fail "must be for MiniBook's explicit app ID."
+        [[ -z "${MINIBOOK_RELEASE_TEAM:-}" || "$team" == "$MINIBOOK_RELEASE_TEAM" ]] || fail "belongs to a different team."
         [[ "$debuggable" != true ]] || fail "is a development profile."
         ! has ProvisionedDevices || fail "lists devices, so it is for ad hoc distribution, not the App Store."
         ! has ProvisionsAllDevices || fail "is an enterprise profile."

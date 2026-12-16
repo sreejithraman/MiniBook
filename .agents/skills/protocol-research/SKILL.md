@@ -1,6 +1,6 @@
 ---
 name: protocol-research
-description: Investigate undocumented Apple Screen Sharing behaviour, reconcile conflicting evidence or document a protocol finding for Stagehand.
+description: Investigate undocumented Apple Screen Sharing behaviour, reconcile conflicting evidence or document a protocol finding for MiniBook.
 ---
 
 # Protocol research
@@ -13,7 +13,7 @@ question. Follow [live testing](../live-testing/SKILL.md) for real connections.
 ## Sources of evidence
 
 - Reproduce behaviour with a fixture or `ScriptedMac`. For an authorised real session, use
-  [stagehandctl](../../../Docs/testing.md#stagehandctl) and compare the result on the Mac.
+  [minibookctl](../../../Docs/testing.md#minibookctl) and compare the result on the Mac.
   [Server logs](../../../Docs/testing.md#debugging-against-a-mac) can explain a refusal or fallback.
   Busy hosts may keep only a few minutes of logs.
 - To compare with Apple's viewer, follow the proxy procedure in the protocol reference. Treat

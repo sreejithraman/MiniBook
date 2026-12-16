@@ -1,4 +1,4 @@
-# Stagehand coding guide
+# MiniBook coding guide
 
 These are defaults for working in an existing codebase. Prefer the simplest design that makes
 the behaviour clear and testable. Change a convention when the task warrants it, and keep related
@@ -29,14 +29,14 @@ without launching the app.
 
 ## Design and wording
 
-Use native controls and familiar platform behaviour. Follow the user's references and Stagehand's
+Use native controls and familiar platform behaviour. Follow the user's references and MiniBook's
 existing patterns. For a new component, consult the relevant [Apple interface guidance](https://developer.apple.com/design/human-interface-guidelines).
 Screen Sharing on macOS is a useful reference for input, shortcuts and display controls.
 
 - Keep the remote desktop usable at the smallest affected width. Remote pixels can be any colour,
   so check overlay contrast on both dark and bright content. Use shared colour tokens. Keep the
   input deck opaque and reserve glass for floating controls.
-- Keep `StagehandCommands` on iPad in sync with the actions in the toolbar and the session strip.
+- Keep `MiniBookCommands` on iPad in sync with the actions in the toolbar and the session strip.
   Confirm discarding unsaved changes before dismissing an editor.
 - Preserve the active session and view identity across Duo folds. `FoldContext` and
   `SessionArrangement` isolate the division APIs and provide a fallback for earlier systems.
