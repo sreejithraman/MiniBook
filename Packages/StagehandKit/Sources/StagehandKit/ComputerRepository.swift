@@ -80,6 +80,10 @@ public final class ComputerRepository {
     /// Inserts or updates.
     public func save(_ configuration: ComputerConfiguration, now: Date) {
         if let existing = model(id: configuration.id) {
+            if existing.configuration?.remoteDesktopRoute != configuration.remoteDesktopRoute {
+                // Another address may be another machine, with a name of its own.
+                existing.remoteName = nil
+            }
             existing.configuration = configuration
         } else {
             context.insert(SavedComputer(configuration: configuration, createdAt: now))
@@ -98,7 +102,7 @@ public final class ComputerRepository {
         guard let existing = model(id: id) else { return }
         existing.lastConnected = date
         existing.lastModeRaw = mode.rawValue
-        if let name = remoteName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+        if let name = remoteName?.trimmingCharacters(in: .whitespacesAndNewlines.union(.controlCharacters)), !name.isEmpty {
             existing.remoteName = name
         }
         try? context.save()

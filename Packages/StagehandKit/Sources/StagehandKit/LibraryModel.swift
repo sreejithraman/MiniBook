@@ -193,18 +193,25 @@ public final class LibraryModel {
 
 /// What ties a saved computer to a machine found on the network. A Mac saved under its Tailscale or
 /// VPN name ("studio-mac", "studio-mac.tailnet.ts.net") is advertised here as "Studio-Mac.local",
-/// so besides the address, names count, compared without case, spaces or punctuation: the name the
-/// Mac gave for itself when last connected (the one it also advertises), else what it was saved
-/// as and the first label of its host name. The port must match too: two VNC services on one
-/// machine are two computers. Never used for the address to connect to or to look up secrets.
+/// so besides the address, names count, compared without case, accents, spaces or punctuation.
+/// A Mac that gave its own name when last connected (the one it also advertises) is known by that
+/// alone; otherwise by what it was saved as and the first label of its host name. The port must
+/// match too: two VNC services on one machine are two computers. Never used for the address to
+/// connect to or to look up secrets.
 enum DiscoveryMatchKey: Hashable {
     case address(host: String, port: UInt16)
     case machine(name: String, port: UInt16)
 
-    static func keys(host: String, port: UInt16, names: [String]) -> Set<DiscoveryMatchKey> {
+    /// `ownName` is the name the machine gave for itself; when it has one, `names` and the host
+    /// name's label are not used, since another machine may share them.
+    static func keys(host: String, port: UInt16, ownName: String? = nil, names: [String]) -> Set<DiscoveryMatchKey> {
         var host = host.lowercased()
         if host.hasSuffix(".") { host.removeLast() }
         var keys: Set<DiscoveryMatchKey> = [.address(host: host, port: port)]
+        if let own = ownName.flatMap(machineName) {
+            keys.insert(.machine(name: own, port: port))
+            return keys
+        }
         if let label = machineLabel(ofHost: host) { keys.insert(.machine(name: label, port: port)) }
         for name in names.compactMap(machineName) { keys.insert(.machine(name: name, port: port)) }
         return keys
@@ -218,9 +225,11 @@ enum DiscoveryMatchKey: Hashable {
         return machineName(String(label))
     }
 
-    /// "jamiesmacbookpro" for "Jamie’s MacBook Pro" and "jamies-macbook-pro" alike.
+    /// "jamiesmacbookpro" for "Jamie’s MacBook Pro" and "jamies-macbook-pro" alike; "renesmac" for
+    /// "René’s Mac" in either Unicode form, as for the "Renes-Mac" macOS makes its host name from.
     private static func machineName(_ name: String) -> String? {
-        let folded = String(name.lowercased().unicodeScalars.filter(CharacterSet.alphanumerics.contains).map(Character.init))
+        let plain = name.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+        let folded = String(String.UnicodeScalarView(plain.unicodeScalars.filter(CharacterSet.alphanumerics.contains)))
         return folded.isEmpty ? nil : folded
     }
 }
@@ -232,6 +241,8 @@ extension DiscoveredComputer {
 extension ComputerRecord {
     var matchKeys: Set<DiscoveryMatchKey> {
         let endpoint = configuration.endpoint
-        return DiscoveryMatchKey.keys(host: endpoint.host, port: endpoint.port, names: [configuration.name] + (remoteName.map { [$0] } ?? []))
+        // A VNC server's desktop name ("jamie's X desktop (studio:1)") is not what it advertises.
+        let ownName = configuration.isKnownVNCServer ? nil : remoteName
+        return DiscoveryMatchKey.keys(host: endpoint.host, port: endpoint.port, ownName: ownName, names: [configuration.name])
     }
 }

@@ -77,6 +77,14 @@ import Testing
         repository.recordConnection(id: first.id, mode: .standard, remoteName: "Studio Mac", at: Date(timeIntervalSince1970: 60))
         repository.recordConnection(id: first.id, mode: .standard, remoteName: "  ", at: Date(timeIntervalSince1970: 70))
         #expect(repository.record(id: first.id)?.remoteName == "Studio Mac", "a blank name keeps the one before")
+        repository.recordConnection(id: first.id, mode: .standard, remoteName: " Studio Mac 2\u{0}", at: Date(timeIntervalSince1970: 80))
+        #expect(repository.record(id: first.id)?.remoteName == "Studio Mac 2")
+        first.name = "Renamed again"
+        repository.save(first, now: Date(timeIntervalSince1970: 90))
+        #expect(repository.record(id: first.id)?.remoteName == "Studio Mac 2", "a new name is still the same machine")
+        first.host = "other.local"
+        repository.save(first, now: Date(timeIntervalSince1970: 95))
+        #expect(repository.record(id: first.id)?.remoteName == nil, "another address may be another machine")
         repository.delete(id: first.id)
         #expect(repository.records().map(\.id) == [second.id])
     }
@@ -293,6 +301,16 @@ private enum StoreBeforeRemoteNames {
         #expect(online[savedIP.id] == false)
     }
 
+    @Test func namesMatchWithoutCaseAccentsOrPunctuation() {
+        let composed = DiscoveryMatchKey.keys(host: "100.101.102.103", port: 5900, names: ["Ren\u{e9}\u{2019}s Mac"])
+        let decomposed = DiscoveryMatchKey.keys(host: "Renes-Mac.local", port: 5900, names: ["Rene\u{301}\u{2019}s Mac"])
+        #expect(composed.contains(.machine(name: "renesmac", port: 5900)))
+        #expect(decomposed == [.address(host: "renes-mac.local", port: 5900), .machine(name: "renesmac", port: 5900)])
+        // An address names no machine.
+        #expect(DiscoveryMatchKey.keys(host: "fd7a:115c:a1e0::1", port: 5900, names: []) == [.address(host: "fd7a:115c:a1e0::1", port: 5900)])
+        #expect(DiscoveryMatchKey.keys(host: "100.101.102.103", port: 5900, names: []) == [.address(host: "100.101.102.103", port: 5900)])
+    }
+
     @Test func aComputerIsKnownNearbyByTheNameItGaveWhenConnected() async throws {
         let found = DiscoveredComputer(name: "Jamie’s MacBook Pro", host: "Jamies-MacBook-Pro.local", port: 5900, backendID: BackendID.appleScreenSharing)
         let repository = ComputerRepository(container: try ComputerRepository.makeContainer(inMemory: true))
@@ -313,6 +331,32 @@ private enum StoreBeforeRemoteNames {
         library.reload()
         #expect(library.discovered.isEmpty)
         #expect(library.items.first?.isOnline == true)
+    }
+
+    @Test func theNameAMacGaveOutranksTheNamesItWasSavedUnder() async throws {
+        // Someone else's iMac, saved by its Tailscale name, and the iMac at home.
+        let home = DiscoveredComputer(name: "iMac", host: "iMac.local", port: 5900, backendID: BackendID.appleScreenSharing)
+        let repository = ComputerRepository(container: try ComputerRepository.makeContainer(inMemory: true))
+        let library = LibraryModel(
+            repository: repository, secrets: InMemorySecretStore(),
+            discovery: SimulatedDiscoveryProvider(computers: [home], delay: .milliseconds(5)), clock: FixedClock()
+        )
+        library.startDiscovery()
+        defer { library.stopDiscovery() }
+        let away = ComputerConfiguration(name: "iMac", host: "imac.tail1234.ts.net")
+        repository.save(away, now: Date(timeIntervalSince1970: 0))
+        let server = ComputerConfiguration(name: "Build Server", host: "build.tail1234.ts.net", backendID: BackendID.vnc)
+        repository.save(server, now: Date(timeIntervalSince1970: 1))
+        library.reload()
+        try await waitUntil { library.items.first?.isOnline == true }
+        #expect(library.discovered.isEmpty, "with nothing better to go on, the names decide")
+
+        repository.recordConnection(id: away.id, mode: .highPerformance, remoteName: "Mom’s iMac", at: Date(timeIntervalSince1970: 10))
+        // A VNC server's desktop name is not what it advertises, so it never decides.
+        repository.recordConnection(id: server.id, mode: .standard, remoteName: "iMac", at: Date(timeIntervalSince1970: 11))
+        library.reload()
+        #expect(library.discovered == [home])
+        #expect(library.items.allSatisfy { !$0.isOnline })
     }
 }
 
