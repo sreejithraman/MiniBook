@@ -311,8 +311,8 @@ the proposed merge with the base branch to select the Mac jobs.
 | Only `App/` and any of the files above | Release archive |
 | Any other file, or a run outside a pull request | Release archive and all package tests |
 
-The `test` check verifies that every selected job passed. The package tests run in three parallel
-groups. To repeat one locally, run `Scripts/test.sh --group apple`, `app` or `network`.
+The `test` check verifies that every selected job passed. The package tests run in one job, as
+`Scripts/test.sh` does locally.
 The archive job keeps the unsigned `MiniBook.xcarchive` zip for 30 days.
 
 On `main`, an independent iPhone job compiles the UI tests before starting the simulator and reports
