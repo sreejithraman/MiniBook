@@ -25,6 +25,7 @@ import Testing
         try await waitUntil { model.hasFirstFrame }
         #expect(model.renderer.lastFramePixelSize == PixelSize(width: 640, height: 400))
         #expect(fixture.repository.record(id: fixture.computer.id)?.lastMode == .highPerformance)
+        #expect(fixture.repository.record(id: fixture.computer.id)?.remoteName == model.info?.remoteName)
         model.disconnect()
         #expect(model.phase == .closed)
     }

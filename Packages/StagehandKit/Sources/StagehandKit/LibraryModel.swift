@@ -58,9 +58,9 @@ public final class LibraryModel {
     // MARK: Saved computers
 
     public var items: [Item] {
-        let nearby = Set(found.map { Endpoint(host: $0.host, port: $0.port).discoveryKey })
+        let nearby = Set(found.flatMap(\.matchKeys))
         return records.map {
-            Item(record: $0, isOnline: nearby.contains($0.configuration.endpoint.discoveryKey), isActive: activeComputerIDs.contains($0.id))
+            Item(record: $0, isOnline: !nearby.isDisjoint(with: $0.matchKeys), isActive: activeComputerIDs.contains($0.id))
         }
     }
 
@@ -135,10 +135,10 @@ public final class LibraryModel {
 
     // MARK: Discovery
 
-    /// Machines on the network that are not saved yet.
+    /// Machines on the network that are not saved yet, under this address or another one.
     public var discovered: [DiscoveredComputer] {
-        let saved = Set(records.map { $0.configuration.endpoint.discoveryKey })
-        return found.filter { !saved.contains(Endpoint(host: $0.host, port: $0.port).discoveryKey) }
+        let saved = Set(records.flatMap(\.matchKeys))
+        return found.filter { saved.isDisjoint(with: $0.matchKeys) }
     }
 
     /// Starts looking for machines, if not looking already. The first call makes the system ask for
@@ -191,11 +191,58 @@ public final class LibraryModel {
     }
 }
 
-private extension Endpoint {
-    /// DNS-SD strips the trailing dot from a fully qualified name. Two VNC services on the same
-    /// machine can have different ports. Never change the address used to connect or look up secrets.
-    var discoveryKey: Endpoint {
-        let name = host.hasSuffix(".") ? String(host.dropLast()) : host
-        return Endpoint(host: name.lowercased(), port: port)
+/// What ties a saved computer to a machine found on the network. A Mac saved under its Tailscale or
+/// VPN name ("studio-mac", "studio-mac.tailnet.ts.net") is advertised here as "Studio-Mac.local",
+/// so besides the address, names count, compared without case, accents, spaces or punctuation.
+/// A Mac that gave its own name when last connected (the one it also advertises) is known by that
+/// alone; otherwise by what it was saved as and the first label of its host name. The port must
+/// match too: two VNC services on one machine are two computers. Never used for the address to
+/// connect to or to look up secrets.
+enum DiscoveryMatchKey: Hashable {
+    case address(host: String, port: UInt16)
+    case machine(name: String, port: UInt16)
+
+    /// `ownName` is the name the machine gave for itself; when it has one, `names` and the host
+    /// name's label are not used, since another machine may share them.
+    static func keys(host: String, port: UInt16, ownName: String? = nil, names: [String]) -> Set<DiscoveryMatchKey> {
+        var host = host.lowercased()
+        if host.hasSuffix(".") { host.removeLast() }
+        var keys: Set<DiscoveryMatchKey> = [.address(host: host, port: port)]
+        if let own = ownName.flatMap(machineName) {
+            keys.insert(.machine(name: own, port: port))
+            return keys
+        }
+        if let label = machineLabel(ofHost: host) { keys.insert(.machine(name: label, port: port)) }
+        for name in names.compactMap(machineName) { keys.insert(.machine(name: name, port: port)) }
+        return keys
+    }
+
+    /// "studiomac" for "Studio-Mac.local" or "studio-mac.tail1234.ts.net"; nothing
+    /// for an IP address, whose first part names no machine.
+    private static func machineLabel(ofHost host: String) -> String? {
+        let isIPAddress = host.contains(":") || host.allSatisfy { $0.isNumber || $0 == "." }
+        guard !isIPAddress, let label = host.split(separator: ".").first else { return nil }
+        return machineName(String(label))
+    }
+
+    /// "jamiesmacbookpro" for "Jamie’s MacBook Pro" and "jamies-macbook-pro" alike; "renesmac" for
+    /// "René’s Mac" in either Unicode form, as for the "Renes-Mac" macOS makes its host name from.
+    private static func machineName(_ name: String) -> String? {
+        let plain = name.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+        let folded = String(String.UnicodeScalarView(plain.unicodeScalars.filter(CharacterSet.alphanumerics.contains)))
+        return folded.isEmpty ? nil : folded
+    }
+}
+
+extension DiscoveredComputer {
+    var matchKeys: Set<DiscoveryMatchKey> { DiscoveryMatchKey.keys(host: host, port: port, names: [name]) }
+}
+
+extension ComputerRecord {
+    var matchKeys: Set<DiscoveryMatchKey> {
+        let endpoint = configuration.endpoint
+        // A VNC server's desktop name ("jamie's X desktop (studio:1)") is not what it advertises.
+        let ownName = configuration.isKnownVNCServer ? nil : remoteName
+        return DiscoveryMatchKey.keys(host: endpoint.host, port: endpoint.port, ownName: ownName, names: [configuration.name])
     }
 }
