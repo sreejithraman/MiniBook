@@ -4,7 +4,6 @@
 # Modified for MiniBook by MiniBook contributors.
 #
 #   Scripts/test.sh [--live] [swift test options]
-#   Scripts/test.sh --group apple|app|network
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -18,17 +17,6 @@ if [[ "${1:-}" == --live ]]; then
     set -- "$@" --no-parallel
 else
     unset MINIBOOK_TEST_HOST
-    if [[ "${1:-}" == --group ]]; then
-        # A new test module joins the network group until it needs rebalancing.
-        apple='ARDProtocol|ARDCrypto|AppleScreenSharing|RemoteDesktopCore|RemoteDesktopDecode|SwiftSRTP'
-        app='MiniBookKit|RemoteDesktopInteraction|RemoteDesktopRender'
-        case "$#/${2:-}" in
-            2/apple)   set -- --filter "^($apple)Tests[./]" ;;
-            2/app)     set -- --filter "^($app)Tests[./]" ;;
-            2/network) set -- --skip "^($apple|$app)Tests[./]" ;;
-            *) echo "Usage: Scripts/test.sh --group apple|app|network" >&2; exit 2 ;;
-        esac
-    fi
 fi
 
 # An unbounded run creates hundreds of sessions competing for the main actor.

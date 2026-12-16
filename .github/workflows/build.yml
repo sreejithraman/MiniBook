@@ -55,7 +55,7 @@ jobs:
           fi
           echo "scope=$scope" >> "$GITHUB_OUTPUT"
 
-      - name: Check pull request selection and package groups
+      - name: Check pull request selection
         run: .github/scripts/test-ci.sh
 
       - name: Check TestFlight scripts without credentials
@@ -139,13 +139,11 @@ jobs:
           # Already compressed.
           compression-level: 0
 
+  # One Mac compiles the package graph once. Split across Macs, each one spent three of its five
+  # minutes compiling the same graph, and each was one more machine to wait for.
   packages:
     needs: checks
     if: needs.checks.outputs.scope == 'full'
-    strategy:
-      fail-fast: false
-      matrix:
-        group: [apple, app, network]
     runs-on: xcode-27
     timeout-minutes: 90
     steps:
@@ -156,7 +154,7 @@ jobs:
       - uses: ./.github/actions/xcode
 
       - name: Test
-        run: Scripts/test.sh --group "${{ matrix.group }}"
+        run: Scripts/test.sh
 
   # Keep one check name for branch rules, including when a pull request needs no Mac.
   test:
