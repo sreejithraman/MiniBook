@@ -1,7 +1,7 @@
 #!/bin/bash
 # Copyright © 2026 Turing Software, LLC
 # SPDX-License-Identifier: Apache-2.0
-# Modified 2026-12-12 for Stagehand.
+# Modified 2026-12-12 for MiniBook.
 #
 # Generate the Xcode project. SwiftPM resolves dependencies on first use.
 set -euo pipefail
@@ -19,4 +19,4 @@ echo "    Xcode $xcode_version, xcodegen $(xcodegen --version | awk '{ print $NF
 
 echo "==> Making the Xcode project"
 xcodegen generate --quiet
-echo "==> Done. Next: Scripts/test.sh, or open Stagehand.xcodeproj"
+echo "==> Done. Next: Scripts/test.sh, or open MiniBook.xcodeproj"

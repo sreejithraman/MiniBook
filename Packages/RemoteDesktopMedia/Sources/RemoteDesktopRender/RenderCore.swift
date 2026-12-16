@@ -1,6 +1,6 @@
 // Copyright © 2026 Turing Software, LLC
 // SPDX-License-Identifier: Apache-2.0
-// Modified 2026-12-12 for Stagehand.
+// Modified 2026-12-12 for MiniBook.
 
 import CoreGraphics
 import CoreVideo
@@ -74,7 +74,7 @@ final class RenderCore {
         guard let commandQueue = device.makeCommandQueue() else { return nil }
         self.device = device
         self.commandQueue = commandQueue
-        commandQueue.label = "Stagehand display"
+        commandQueue.label = "MiniBook display"
     }
 
     // MARK: Targets
@@ -402,13 +402,13 @@ final class RenderCore {
             }
 
             let frameDescriptor = MTLRenderPipelineDescriptor()
-            frameDescriptor.label = "Stagehand frame"
+            frameDescriptor.label = "MiniBook frame"
             frameDescriptor.vertexFunction = vertex
             frameDescriptor.fragmentFunction = frameFragment
             frameDescriptor.colorAttachments[0].pixelFormat = format
 
             let cursorDescriptor = MTLRenderPipelineDescriptor()
-            cursorDescriptor.label = "Stagehand cursor"
+            cursorDescriptor.label = "MiniBook cursor"
             cursorDescriptor.vertexFunction = vertex
             cursorDescriptor.fragmentFunction = cursorFragment
             let attachment = cursorDescriptor.colorAttachments[0]!
@@ -448,7 +448,7 @@ final class RenderCore {
             return made
         } catch {
             pipelinesFailed = true
-            assertionFailure("Stagehand shaders failed to build: \(error)")
+            assertionFailure("MiniBook shaders failed to build: \(error)")
             return nil
         }
     }

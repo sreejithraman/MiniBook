@@ -1,6 +1,6 @@
 // Copyright © 2026 Turing Software, LLC
 // SPDX-License-Identifier: Apache-2.0
-// Modified 2026-12-13 for Stagehand.
+// Modified 2026-12-13 for MiniBook.
 
 import CoreGraphics
 import CoreText
@@ -391,7 +391,7 @@ final class SimulatedCanvas {
         }
         let rows = practice.rows
         let count = rows.count(where: { $0.done })
-        let title = count == rows.count ? String(localized: "All done", bundle: #bundle) : String(localized: "Try Stagehand", bundle: #bundle)
+        let title = count == rows.count ? String(localized: "All done", bundle: #bundle) : String(localized: "Try MiniBook", bundle: #bundle)
         context.saveGState()
         context.setShadow(offset: CGSize(width: 0, height: 12), blur: 36 * scale, color: color(0.03, 0.04, 0.19, 0.36))
         panel(CGRect(x: 62, y: 50, width: 676, height: 420), radius: 26, fill: color(0.98, 0.98, 1))

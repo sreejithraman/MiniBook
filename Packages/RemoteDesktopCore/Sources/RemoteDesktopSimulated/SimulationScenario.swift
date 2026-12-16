@@ -1,6 +1,6 @@
 // Copyright © 2026 Turing Software, LLC
 // SPDX-License-Identifier: Apache-2.0
-// Modified 2026-12-13 for Stagehand.
+// Modified 2026-12-13 for MiniBook.
 
 import Foundation
 public import RemoteDesktopCore

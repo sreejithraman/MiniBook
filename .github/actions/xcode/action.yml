@@ -1,4 +1,4 @@
-# Copyright © 2026 Stagehand contributors
+# Copyright © 2026 MiniBook contributors
 # SPDX-License-Identifier: Apache-2.0
 name: Select Xcode
 description: Use the latest stable Xcode 27.1 or later on the runner.

@@ -1,6 +1,6 @@
 ---
 name: app-store-assets
-description: Capture or render Stagehand’s App Store screenshots, promotional images, product page header and search result image. Use for store artwork or template changes.
+description: Capture or render MiniBook’s App Store screenshots, promotional images, product page header and search result image. Use for store artwork or template changes.
 ---
 
 # App Store assets

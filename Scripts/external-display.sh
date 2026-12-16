@@ -15,7 +15,7 @@ udid="$1"
 label="$2"
 out="Artifacts/screenshots/external/$label"
 mkdir -p "$out"
-app="DerivedData/Build/Products/Debug-iphonesimulator/Stagehand.app"
+app="DerivedData/Build/Products/Debug-iphonesimulator/MiniBook.app"
 
 booted_here=0
 if ! xcrun simctl list devices booted | grep -q "$udid"; then
@@ -41,8 +41,8 @@ unplug() {
 
 for mode in mirror externalOnly dual; do
     for appearance in light dark; do
-        xcrun simctl launch --terminate-running-process "$udid" app.stagehand.remotedesktop \
-            -StagehandUITestMode -StagehandScenario two-displays -StagehandAutoConnect -StagehandExternalMode "$mode" -StagehandAppearance "$appearance" >/dev/null
+        xcrun simctl launch --terminate-running-process "$udid" world.sree.minibook \
+            -MiniBookUITestMode -MiniBookScenario two-displays -MiniBookAutoConnect -MiniBookExternalMode "$mode" -MiniBookAppearance "$appearance" >/dev/null
         sleep 4
         plug_in
         xcrun simctl io "$udid" screenshot --display=2 "$out/$mode-monitor-$appearance.png" >/dev/null 2>&1
@@ -50,12 +50,12 @@ for mode in mirror externalOnly dual; do
         unplug
     done
 done
-xcrun simctl terminate "$udid" app.stagehand.remotedesktop || true
+xcrun simctl terminate "$udid" world.sree.minibook || true
 echo "screenshots in $out"
 
 ( sleep 25; xcrun simctl io "$udid" screenConfig --display=2 power on >/dev/null ) &
-TEST_RUNNER_STAGEHAND_EXTERNAL_DISPLAY=1 xcodebuild test-without-building -project Stagehand.xcodeproj -scheme Stagehand -destination "platform=iOS Simulator,id=$udid" \
-    -derivedDataPath DerivedData -only-testing:StagehandUITests/ExternalDisplayTests -parallel-testing-enabled NO \
+TEST_RUNNER_MINIBOOK_EXTERNAL_DISPLAY=1 xcodebuild test-without-building -project MiniBook.xcodeproj -scheme MiniBook -destination "platform=iOS Simulator,id=$udid" \
+    -derivedDataPath DerivedData -only-testing:MiniBookUITests/ExternalDisplayTests -parallel-testing-enabled NO \
     -collect-test-diagnostics never 2>&1 | grep -E "Test Case .*(passed|failed|skipped)|error:" || true
 
 xcrun simctl io "$udid" screenConfig --display=2 power off >/dev/null

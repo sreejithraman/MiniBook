@@ -1,6 +1,6 @@
 // Copyright © 2026 Turing Software, LLC
 // SPDX-License-Identifier: Apache-2.0
-// Modified 2026-12-12 for Stagehand.
+// Modified 2026-12-12 for MiniBook.
 
 import CoreVideo
 import Foundation
@@ -433,7 +433,7 @@ private func pq10(_ value: UInt8) -> UInt32 {
         #expect(try await files.list(directory: "/Users/demo").map(\.name) == ["Documents", "Pictures"])
         #expect(try await files.list(directory: "/Users/demo/Documents").map(\.name) == ["Notes.txt", "Readme.txt"])
 
-        let folder = FileManager.default.temporaryDirectory.appending(path: "stagehand-sim-\(UUID().uuidString)")
+        let folder = FileManager.default.temporaryDirectory.appending(path: "minibook-sim-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
 

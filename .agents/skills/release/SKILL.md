@@ -1,9 +1,9 @@
 ---
 name: release
-description: Deliver a tested Stagehand iOS build to internal TestFlight or diagnose a failed delivery. Use for version changes, beta uploads and verifying processing and What to Test notes.
+description: Deliver a tested MiniBook iOS build to internal TestFlight or diagnose a failed delivery. Use for version changes, beta uploads and verifying processing and What to Test notes.
 ---
 
-# Deliver a Stagehand beta
+# Deliver a MiniBook beta
 
 Read [TestFlight](../../../Docs/testflight.md) and the local settings section in
 [Testing](../../../Docs/testing.md). Keep tester invitations, a public link, store submission and
@@ -23,14 +23,14 @@ release tags separate from a beta upload. Never include credentials in the repos
 ## Deliver and verify
 
 - Verify the branch-only `apple-release` deployment policy, environment secret names and
-  `STAGEHAND_BETA_DELIVERY_ENABLED` repository variable. Leave a disabled workflow disabled
+  `MINIBOOK_BETA_DELIVERY_ENABLED` repository variable. Leave a disabled workflow disabled
   unless the maintainer authorized enabling it.
 - For a requested fresh beta, run `gh workflow run build.yml --ref main -f testflight=true`.
   Follow the run through the unsigned archive, tests, signing, processing and notes. A green run
   with a skipped upload is an unsigned build.
 - If delivery fails, use the recovery steps in [TestFlight](../../../Docs/testflight.md). Retry
   notes on their own. Never resubmit a build already accepted by Apple.
-- For a manual upload outside CI, use the tested run's `Stagehand.xcarchive` artifact and compare
+- For a manual upload outside CI, use the tested run's `MiniBook.xcarchive` artifact and compare
   its SHA-256, version and build with the run summary. Use `Scripts/sign-archive.sh check upload`
   and then `Scripts/sign-archive.sh upload <archive>`. Run `Scripts/testflight-notes.sh <version>
   <build>` from the matching commit.

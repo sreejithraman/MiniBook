@@ -1,6 +1,6 @@
 // Copyright © 2026 Turing Software, LLC
 // SPDX-License-Identifier: Apache-2.0
-// Modified 2026-12-12 for Stagehand.
+// Modified 2026-12-12 for MiniBook.
 
 import Foundation
 import SwiftSSH2
@@ -9,12 +9,12 @@ import Synchronization
 import Testing
 
 /// Logins that need a real account's password, which the private test server cannot offer. Run
-/// only when `STAGEHAND_TEST_HOST` names a machine with Remote Login on (an IPv4 address).
+/// only when `MINIBOOK_TEST_HOST` names a machine with Remote Login on (an IPv4 address).
 private enum LiveSSH {
     static let environment = ProcessInfo.processInfo.environment
-    static let host = environment["STAGEHAND_TEST_HOST"]
-    static let user = environment["STAGEHAND_TEST_USER"] ?? ""
-    static let password = environment["STAGEHAND_TEST_PASSWORD"] ?? "password"
+    static let host = environment["MINIBOOK_TEST_HOST"]
+    static let user = environment["MINIBOOK_TEST_USER"] ?? ""
+    static let password = environment["MINIBOOK_TEST_PASSWORD"] ?? "password"
 
     static func connect() async throws -> SSHSession {
         try await SSHSession.connect(over: try SocketTransport(host: host ?? "", port: 22))

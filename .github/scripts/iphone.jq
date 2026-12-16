@@ -1,4 +1,4 @@
-# Copyright © 2026 Stagehand contributors
+# Copyright © 2026 MiniBook contributors
 # SPDX-License-Identifier: Apache-2.0
 
 # Runtime identifiers can include a hardware suffix after the iOS version.

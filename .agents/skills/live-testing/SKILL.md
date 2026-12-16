@@ -1,6 +1,6 @@
 ---
 name: live-testing
-description: Run or diagnose Stagehand sessions against an authorised real Mac or VNC server. Use for live tests, remote desktop captures and stagehandctl connections.
+description: Run or diagnose MiniBook sessions against an authorised real Mac or VNC server. Use for live tests, remote desktop captures and minibookctl connections.
 ---
 
 # Test a live session
@@ -12,7 +12,7 @@ reproduction when real server behaviour is irrelevant. A connection can wake a s
 ## Protect the host and its data
 
 - Use an existing authorised profile through `Scripts/with-test-host.sh [--profile NAME]`. Check
-  local selection with `Scripts/env.sh check STAGEHAND_TEST_HOST_PROFILE`. The default profile is
+  local selection with `Scripts/env.sh check MINIBOOK_TEST_HOST_PROFILE`. The default profile is
   `default`. Use the host's approved secret flow for a missing credential. A person can provision
   the Mac keychain with `Scripts/set-test-host.sh`.
 - Keep credentials and private addresses, logins and device details out of chat, logs and Git.
@@ -33,7 +33,7 @@ viewer, including UI tests and proxy captures. For example, on a Mac with an aut
 .agents/skills/live-testing/scripts/one-session.sh Scripts/with-test-host.sh Scripts/test.sh --live
 ```
 
-Give `stagehandctl` a timeout. Monitor long runs. Swift Testing can buffer its output, so check
+Give `minibookctl` a timeout. Monitor long runs. Swift Testing can buffer its output, so check
 process activity and host health before diagnosing a hang. Keep the host available for other users.
 
 On macOS 15 the Screen Sharing daemon can hang. Run

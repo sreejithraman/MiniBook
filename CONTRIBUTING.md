@@ -1,4 +1,4 @@
-# Contributing to Stagehand
+# Contributing to MiniBook
 
 Start with the [build instructions](README.md#building). A focused change can include the refactor,
 tests, tooling and documentation needed to make it work. Follow the [coding guide](Docs/coding-guide.md)
@@ -12,7 +12,7 @@ regression test when practical. Expand coverage to the callers and platforms tha
 | Change | Useful evidence |
 |---|---|
 | One module | Run the affected tests on a Mac, e.g. `Scripts/test.sh --filter SwiftSRTPTests`. Use a test name for a narrower check. |
-| Shared API, session behaviour or build graph | Run `Scripts/test.sh` and build affected clients, including `swift build --product stagehandctl` when it consumes the change. |
+| Shared API, session behaviour or build graph | Run `Scripts/test.sh` and build affected clients, including `swift build --product minibookctl` when it consumes the change. |
 | UI or interaction | Exercise the affected flow with simulated data. Check the sizes, input modes and accessibility settings the change affects. Use the full iPhone and iPad suites for broad changes. |
 | Protocol or transport | Test against a scripted peer. Use an authorised live host when end-to-end behaviour depends on it. Record new observations and their evidence in the [protocol reference](Docs/protocol/apple-screen-sharing.md). |
 | Native dependency | [Test the candidate archives](Docs/testing.md#native-libraries) and confirm a clean build resolves the published pins. |

@@ -2,12 +2,12 @@
 <!--
     Copyright © 2026 Turing Software, LLC
     SPDX-License-Identifier: Apache-2.0
-    Modified 2026-12-12 for Stagehand.
+    Modified 2026-12-12 for MiniBook.
 -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Stagehand laptop pose</title>
+<title>MiniBook laptop pose</title>
 <link rel="stylesheet" href="style.css">
 <style>
     /* The second iPhone Duo promo: one phrase and the half-open device. Same field, lockup and type
@@ -34,7 +34,7 @@
     // laptop.html?phrase=…    ("|" breaks the line)
     // captures/duo/laptop-pose.png is the half-open device cut out of DeviceHub's window.
     const options = Store.parameters({ phrase: "Fold your phone|into a laptop." });
-    document.getElementById("lockup").innerHTML = Store.iconSVG() + "<span>Stagehand</span>";
+    document.getElementById("lockup").innerHTML = Store.iconSVG() + "<span>MiniBook</span>";
     document.getElementById("phrase").textContent = options.phrase.replaceAll("|", "\n");
     document.getElementById("pose").src = Store.capture("duo", "laptop-pose");
 </script>

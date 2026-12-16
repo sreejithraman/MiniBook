@@ -1,9 +1,9 @@
 ---
 name: ui-review
-description: Design or check Stagehand screens, gestures and user-facing flows across the devices and input modes affected by a change.
+description: Design or check MiniBook screens, gestures and user-facing flows across the devices and input modes affected by a change.
 ---
 
-# Check a Stagehand interaction
+# Check a MiniBook interaction
 
 Start from what the user should be able to do. Use the supplied reference, nearby screens and the
 [coding guide](../../../Docs/coding-guide.md). Consult Apple's guidance for an unfamiliar control

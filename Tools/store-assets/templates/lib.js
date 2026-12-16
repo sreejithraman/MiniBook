@@ -1,6 +1,6 @@
 // Copyright © 2026 Turing Software, LLC
 // SPDX-License-Identifier: Apache-2.0
-// Modified 2026-12-14 for Stagehand.
+// Modified 2026-12-14 for MiniBook.
 //
 // Vector device frames, the app icon and paths to simulator captures. Scripts/store-assets.sh
 // opens these pages as local files, so they share a classic script.
@@ -18,7 +18,7 @@
     // Everything a page reads is found from the templates' own place in the repository, so a page
     // needs no parameters to find its pictures.
     const CAPTURES = "../../../Artifacts/app-store/captures";
-    const ICON = "../../../App/Stagehand/Resources/AppIcon.icon";
+    const ICON = "../../../App/MiniBook/Resources/AppIcon.icon";
 
     let serial = 0;
 
@@ -44,7 +44,7 @@
             const specialized = item["fill-specializations"];
             if (!specialized) return null;
             const [start, end] = specialized[0].value["linear-gradient"];
-            const id = `stagehand-${gradients.length}`;
+            const id = `minibook-${gradients.length}`;
             const rgb = colour => colour.slice("srgb:".length).split(",").slice(0, 3)
                 .map(channel => Math.round(Number(channel) * 255)).join(",");
             gradients.push(`<linearGradient id="${id}" x2="0" y2="1">

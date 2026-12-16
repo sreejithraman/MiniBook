@@ -1,6 +1,6 @@
 // Copyright © 2026 Turing Software, LLC
 // SPDX-License-Identifier: Apache-2.0
-// Modified 2026-12-12 for Stagehand.
+// Modified 2026-12-12 for MiniBook.
 
 public import RemoteDesktopCore
 import Foundation
@@ -336,8 +336,8 @@ public final class ImpairedDatagramChannel: DatagramChannel {
             generator: SeededGenerator(seed: seed),
             outboundGenerator: SeededGenerator(seed: seed ^ 0x5555_5555_5555_5555)
         ))
-        arrivals = DelayLine(label: "app.stagehand.remotedesktop.impairment.in")
-        departures = DelayLine(label: "app.stagehand.remotedesktop.impairment.out")
+        arrivals = DelayLine(label: "world.sree.minibook.impairment.in")
+        departures = DelayLine(label: "world.sree.minibook.impairment.out")
     }
 
     public var localPort: UInt16 { base.localPort }

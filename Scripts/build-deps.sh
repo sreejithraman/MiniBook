@@ -1,7 +1,7 @@
 #!/bin/bash
 # Copyright © 2026 Turing Software, LLC
 # SPDX-License-Identifier: Apache-2.0
-# Modified for Stagehand by Stagehand contributors.
+# Modified for MiniBook by MiniBook contributors.
 #
 # Build the SwiftPM archives for a native dependency release on an Apple silicon Mac.
 # In the extracted NativeSources archive, --offline uses its bundled sources.
@@ -60,11 +60,11 @@ build_openssl() (
     # git archive sets file modification times to the commit time.
     SOURCE_DATE_EPOCH="$(stat -f %m ../../Source/openssl/Configure)"
     # OpenSSL embeds its configured paths and compiler flags in libcrypto.
-    ../../Source/openssl/Configure "$target" "${OPTIONS[@]}" --prefix=/opt/stagehand --libdir=lib \
-        --openssldir=/opt/stagehand/ssl "$deployment" >configure.log 2>&1 || { tail -40 configure.log; exit 1; }
+    ../../Source/openssl/Configure "$target" "${OPTIONS[@]}" --prefix=/opt/minibook --libdir=lib \
+        --openssldir=/opt/minibook/ssl "$deployment" >configure.log 2>&1 || { tail -40 configure.log; exit 1; }
     make -j"$JOBS" build_libs >build.log 2>&1 || { tail -40 build.log; exit 1; }
     make install_dev DESTDIR="$PWD/install" >install.log 2>&1 || { tail -40 install.log; exit 1; }
-    prefix=install/opt/stagehand
+    prefix=install/opt/minibook
     libtool -static -o ../libOpenSSL.a "$prefix/lib/libssl.a" "$prefix/lib/libcrypto.a"
     mv "$prefix/include" ../OpenSSL
 )

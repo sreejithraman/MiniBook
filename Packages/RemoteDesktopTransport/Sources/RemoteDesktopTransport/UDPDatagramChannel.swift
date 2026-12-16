@@ -1,6 +1,6 @@
 // Copyright © 2026 Turing Software, LLC
 // SPDX-License-Identifier: Apache-2.0
-// Modified 2026-12-12 for Stagehand.
+// Modified 2026-12-12 for MiniBook.
 
 import Darwin
 import Foundation
@@ -31,7 +31,7 @@ public final class UDPDatagramChannel: DatagramChannel {
     private init(descriptor: Int32, localPort: UInt16, receiveBufferSize: Int) {
         self.localPort = localPort
         self.receiveBufferSize = receiveBufferSize
-        queue = DispatchQueue(label: "app.stagehand.remotedesktop.udp.\(localPort)", qos: .userInteractive)
+        queue = DispatchQueue(label: "world.sree.minibook.udp.\(localPort)", qos: .userInteractive)
         state = Mutex(State(descriptor: descriptor))
     }
 

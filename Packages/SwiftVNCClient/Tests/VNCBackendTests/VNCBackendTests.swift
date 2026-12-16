@@ -620,12 +620,12 @@ private func until(_ what: String, timeout: Duration = .seconds(5), _ condition:
     }
 }
 
-/// Against a real Mac, used as a plain VNC server (`STAGEHAND_TEST_HOST`, `Scripts/test.sh --live`).
+/// Against a real Mac, used as a plain VNC server (`MINIBOOK_TEST_HOST`, `Scripts/test.sh --live`).
 private enum LiveHost {
     static let environment = ProcessInfo.processInfo.environment
-    static let host = environment["STAGEHAND_TEST_HOST"]
-    static let user = environment["STAGEHAND_TEST_USER"] ?? ""
-    static let password = environment["STAGEHAND_TEST_PASSWORD"] ?? "password"
+    static let host = environment["MINIBOOK_TEST_HOST"]
+    static let user = environment["MINIBOOK_TEST_USER"] ?? ""
+    static let password = environment["MINIBOOK_TEST_PASSWORD"] ?? "password"
 
     static func request(password: String = password) -> ConnectionRequest {
         ConnectionRequest(
