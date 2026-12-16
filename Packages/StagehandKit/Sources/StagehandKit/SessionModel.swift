@@ -523,7 +523,9 @@ public final class SessionModel: Identifiable {
         demotion = nil
         heldReconnect = nil
         noteDetectedProtocol(outcome)
-        dependencies.repository?.recordConnection(id: computer.id, mode: session.info.mode, at: dependencies.clock.now)
+        dependencies.repository?.recordConnection(
+            id: computer.id, mode: session.info.mode, remoteName: session.info.remoteName, at: dependencies.clock.now
+        )
         if session.info.isServerAuthenticated, computer.backendID == BackendID.appleScreenSharing,
            dependencies.repository?.record(id: computer.id) != nil {
             try? dependencies.secrets.setSecret("1", for: .provenIdentity(for: computer), protection: computer.passwordProtection.withoutUserPresence)

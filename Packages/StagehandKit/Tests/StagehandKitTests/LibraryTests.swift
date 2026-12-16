@@ -5,6 +5,7 @@
 import Foundation
 import RemoteDesktopCore
 import RemoteDesktopSimulated
+import SwiftData
 import Testing
 @testable import StagehandKit
 
@@ -72,8 +73,58 @@ import Testing
         #expect(record.lastMode == .standard)
         #expect(record.lastConnected == Date(timeIntervalSince1970: 50))
         #expect(record.thumbnail == Data([1, 2, 3]))
+        #expect(record.remoteName == nil)
+        repository.recordConnection(id: first.id, mode: .standard, remoteName: "Studio Mac", at: Date(timeIntervalSince1970: 60))
+        repository.recordConnection(id: first.id, mode: .standard, remoteName: "  ", at: Date(timeIntervalSince1970: 70))
+        #expect(repository.record(id: first.id)?.remoteName == "Studio Mac", "a blank name keeps the one before")
         repository.delete(id: first.id)
         #expect(repository.records().map(\.id) == [second.id])
+    }
+
+    /// The store from before computers remembered their own names opens, and keeps its computers.
+    @Test func aStoreWithoutRemoteNamesOpens() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "StagehandKitTests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appending(path: "default.store")
+        let configuration = ComputerConfiguration(name: "Studio Mac", host: "studio-mac.local")
+        do {
+            let old = try ModelContainer(for: StoreBeforeRemoteNames.SavedComputer.self, configurations: ModelConfiguration(url: url))
+            old.mainContext.insert(
+                StoreBeforeRemoteNames.SavedComputer(
+                    id: configuration.id, name: configuration.displayName, createdAt: Date(timeIntervalSince1970: 10),
+                    configurationData: try JSONEncoder().encode(configuration)
+                )
+            )
+            try old.mainContext.save()
+        }
+        let repository = ComputerRepository(container: try ModelContainer(for: SavedComputer.self, configurations: ModelConfiguration(url: url)))
+        let record = try #require(repository.record(id: configuration.id))
+        #expect(record.configuration == configuration)
+        #expect(record.remoteName == nil)
+        repository.recordConnection(id: configuration.id, mode: .standard, remoteName: "Studio Mac", at: Date(timeIntervalSince1970: 20))
+        #expect(repository.record(id: configuration.id)?.remoteName == "Studio Mac")
+    }
+}
+
+/// ``SavedComputer`` as stores written before it had `remoteName` hold it.
+private enum StoreBeforeRemoteNames {
+    @Model
+    final class SavedComputer {
+        @Attribute(.unique) var id: UUID
+        var name: String
+        var createdAt: Date
+        var lastConnected: Date?
+        var lastModeRaw: String?
+        var configurationData: Data
+        @Attribute(.externalStorage) var thumbnail: Data?
+
+        init(id: UUID, name: String, createdAt: Date, configurationData: Data) {
+            self.id = id
+            self.name = name
+            self.createdAt = createdAt
+            self.configurationData = configurationData
+        }
     }
 }
 
@@ -211,6 +262,57 @@ import Testing
         let saved = try #require(await other.save())
         #expect(library.items.first { $0.id == saved.id }?.isOnline == false)
         #expect(library.discovered == [second])
+    }
+
+    @Test func aMacSavedUnderItsTailscaleNameIsTheOneFoundNearby() async throws {
+        let pro = DiscoveredComputer(name: "Jamie’s MacBook Pro", host: "Jamies-MacBook-Pro.local", port: 5900, backendID: BackendID.appleScreenSharing)
+        let imac = DiscoveredComputer(name: "kitchen-imac", host: "kitchen-imac.local", port: 5900, backendID: BackendID.appleScreenSharing)
+        let vm = DiscoveredComputer(name: "Jamie’s MacBook Pro", host: "Jamies-MacBook-Pro.local", port: 5901, backendID: BackendID.vnc)
+        let studio = DiscoveredComputer(name: "Studio", host: "studio.local", port: 5900, backendID: BackendID.appleScreenSharing)
+        let (library, _) = try makeLibrary(discovery: SimulatedDiscoveryProvider(computers: [pro, imac, vm, studio], delay: .milliseconds(5)))
+        library.startDiscovery()
+        defer { library.stopDiscovery() }
+        try await waitUntil { library.discovered.count == 4 }
+
+        // By host name over MagicDNS, by the name it was saved under, and not by an IP address.
+        let byHost = library.editorForNewComputer()
+        byHost.address = "jamies-macbook-pro.tail1234.ts.net"
+        let savedPro = try #require(await byHost.save())
+        let byName = library.editorForNewComputer()
+        byName.configuration.name = "Kitchen iMac"
+        byName.address = "100.101.102.103"
+        let savedIMac = try #require(await byName.save())
+        let unnamed = library.editorForNewComputer()
+        unnamed.address = "100.101.102.104"
+        let savedIP = try #require(await unnamed.save())
+
+        #expect(library.discovered == [vm, studio])
+        let online = Dictionary(uniqueKeysWithValues: library.items.map { ($0.id, $0.isOnline) })
+        #expect(online[savedPro.id] == true)
+        #expect(online[savedIMac.id] == true)
+        #expect(online[savedIP.id] == false)
+    }
+
+    @Test func aComputerIsKnownNearbyByTheNameItGaveWhenConnected() async throws {
+        let found = DiscoveredComputer(name: "Jamie’s MacBook Pro", host: "Jamies-MacBook-Pro.local", port: 5900, backendID: BackendID.appleScreenSharing)
+        let repository = ComputerRepository(container: try ComputerRepository.makeContainer(inMemory: true))
+        let library = LibraryModel(
+            repository: repository, secrets: InMemorySecretStore(),
+            discovery: SimulatedDiscoveryProvider(computers: [found], delay: .milliseconds(5)), clock: FixedClock()
+        )
+        library.startDiscovery()
+        defer { library.stopDiscovery() }
+        // Saved by address under a name of the person's own, so nothing else ties the two.
+        let saved = ComputerConfiguration(name: "Work laptop", host: "100.101.102.103")
+        repository.save(saved, now: Date(timeIntervalSince1970: 0))
+        library.reload()
+        try await waitUntil { library.discovered == [found] }
+        #expect(library.items.first?.isOnline == false)
+
+        repository.recordConnection(id: saved.id, mode: .highPerformance, remoteName: "Jamie’s MacBook Pro", at: Date(timeIntervalSince1970: 10))
+        library.reload()
+        #expect(library.discovered.isEmpty)
+        #expect(library.items.first?.isOnline == true)
     }
 }
 

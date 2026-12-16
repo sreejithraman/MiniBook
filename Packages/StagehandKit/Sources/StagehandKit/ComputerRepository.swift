@@ -16,6 +16,8 @@ public final class SavedComputer {
     public var createdAt: Date
     public var lastConnected: Date?
     public var lastModeRaw: String?
+    /// The name the computer gave for itself when last connected.
+    public var remoteName: String?
     public var configurationData: Data
     @Attribute(.externalStorage) public var thumbnail: Data?
 
@@ -41,7 +43,8 @@ public final class SavedComputer {
             configuration: configuration,
             thumbnail: thumbnail,
             lastConnected: lastConnected,
-            lastMode: lastModeRaw.flatMap(SessionMode.init(rawValue:))
+            lastMode: lastModeRaw.flatMap(SessionMode.init(rawValue:)),
+            remoteName: remoteName
         )
     }
 }
@@ -90,10 +93,14 @@ public final class ComputerRepository {
         try? context.save()
     }
 
-    public func recordConnection(id: UUID, mode: SessionMode, at date: Date) {
+    /// Notes a successful connection. A blank `remoteName` keeps the one from before.
+    public func recordConnection(id: UUID, mode: SessionMode, remoteName: String? = nil, at date: Date) {
         guard let existing = model(id: id) else { return }
         existing.lastConnected = date
         existing.lastModeRaw = mode.rawValue
+        if let name = remoteName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+            existing.remoteName = name
+        }
         try? context.save()
     }
 

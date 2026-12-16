@@ -198,12 +198,19 @@ public struct ComputerRecord: Sendable, Hashable, Identifiable {
     public var lastConnected: Date?
     /// The mode the last session negotiated.
     public var lastMode: SessionMode?
+    /// The name the computer gave for itself when last connected. A Mac reports its computer name,
+    /// the one it also advertises to computers nearby.
+    public var remoteName: String?
 
-    public init(configuration: ComputerConfiguration, thumbnail: Data? = nil, lastConnected: Date? = nil, lastMode: SessionMode? = nil) {
+    public init(
+        configuration: ComputerConfiguration, thumbnail: Data? = nil, lastConnected: Date? = nil, lastMode: SessionMode? = nil,
+        remoteName: String? = nil
+    ) {
         self.configuration = configuration
         self.thumbnail = thumbnail
         self.lastConnected = lastConnected
         self.lastMode = lastMode
+        self.remoteName = remoteName
     }
 
     public var id: UUID { configuration.id }
