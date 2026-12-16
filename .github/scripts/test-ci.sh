@@ -77,3 +77,5 @@ runner pull_request fork/MiniBook other "mac=xcode-27 archive=xcode-27"
 runner merge_group "" other "mac=other archive=other"
 runner push "" other "mac=other archive=xcode-27"
 runner workflow_dispatch "" other "mac=other archive=xcode-27"
+# A pull request whose fork was deleted has no head repository.
+runner pull_request "" other "mac=xcode-27 archive=xcode-27"
