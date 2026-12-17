@@ -141,37 +141,66 @@ private struct ClientStuck: Error, CustomStringConvertible {
 }
 
 /// The result of `operation`, or `ClientStuck` once `limit` has passed. It does not wait for
-/// `operation` to end: a client stuck in C ignores cancellation, and the test must still end.
+/// `operation` to end: a client stuck in C ignores cancellation, and the test must still end. Once
+/// the time is up the outcome is settled, so an operation that ends while the stacks are being
+/// sampled neither passes nor cuts the sample short.
 private func within<T: Sendable>(
     _ limit: Duration, _ what: String, _ operation: @escaping @Sendable () async throws -> T
 ) async throws -> T {
-    let resumed = Mutex(false)
+    let settled = Mutex(false)
+    @Sendable func settle() -> Bool { settled.withLock { let first = !$0; $0 = true; return first } }
     return try await withCheckedThrowingContinuation { continuation in
-        @Sendable func finish(_ result: Result<T, any Error>) {
-            guard resumed.withLock({ let first = !$0; $0 = true; return first }) else { return }
-            continuation.resume(with: result)
-        }
         let timer = Task {
             try await Task.sleep(for: limit)
+            guard settle() else { return }
             await printThreadStacks()
-            finish(.failure(ClientStuck(description: "\(what) took longer than \(limit)")))
+            continuation.resume(throwing: ClientStuck(description: "\(what) took longer than \(limit)"))
         }
         Task {
+            let result: Result<T, any Error>
             do {
-                finish(.success(try await operation()))
+                result = .success(try await operation())
             } catch {
-                finish(.failure(error))
+                result = .failure(error)
             }
+            guard settle() else { return }
             timer.cancel()
+            continuation.resume(with: result)
         }
     }
 }
 
+/// The call graphs, from a `sample` report, of the threads that involve the VNC client, its bridge
+/// or this test, with the home directory written as `~`, in at most `limit` lines. The rest of the
+/// report describes the machine and every loaded image, which a log does not need.
+private func relevantStacks(in report: String, home: String = NSHomeDirectory(), limit: Int = 400) -> String {
+    let lines = report.split(separator: "\n", omittingEmptySubsequences: false)
+    guard let start = lines.firstIndex(where: { $0.hasPrefix("Call graph:") }) else { return "" }
+    var threads: [[Substring]] = []
+    for line in lines[(start + 1)...] {
+        if line.trimmingCharacters(in: .whitespaces).isEmpty || line.hasPrefix("Total number") { break }
+        if line.firstMatch(of: #/^ {4}\d+ Thread_/#) != nil {
+            threads.append([line])
+        } else if !threads.isEmpty {
+            threads[threads.count - 1].append(line)
+        }
+    }
+    let markers = ["SwiftVNCClient", "minibook_vnc", "VNCClient", "ScriptedServer", "PipeBuffer", "VNCFuzzTests"]
+    var kept = threads.filter { thread in thread.contains { line in markers.contains { line.contains($0) } } }.flatMap { $0 }
+    if kept.count > limit {
+        let dropped = kept.count - limit
+        kept = Array(kept.prefix(limit)) + ["… \(dropped) more lines"]
+    }
+    var text = kept.joined(separator: "\n")
+    if home.count > 1 { text = text.replacingOccurrences(of: home, with: "~") }
+    return text.replacingOccurrences(of: #"/Users/[^/\s]+"#, with: "~", options: .regularExpression)
+}
+
 private let stacksPrinted = Mutex(false)
 
-/// Prints the test process's thread stacks, once per process, to show where a stuck client is
-/// stuck. Best effort: bounded, and nothing in it fails the test. On GitHub's Macs `sample` takes
-/// about 30 s, most of it symbolicating.
+/// Prints the stacks of the test process's VNC threads, once per process, to show where a stuck
+/// client is stuck. Best effort: bounded, and nothing in it fails the test. On GitHub's Macs
+/// `sample` takes about 30 s, most of it symbolicating.
 private func printThreadStacks() async {
     guard stacksPrinted.withLock({ let first = !$0; $0 = true; return first }) else { return }
     #if os(macOS)
@@ -197,7 +226,8 @@ private func printThreadStacks() async {
         print("VNCFuzzTests found no thread sample (sample exited with \(sample.terminationStatus))")
         return
     }
-    print("VNCFuzzTests thread stacks, with a client stuck after the hang-up:\n\(stacks)")
+    let relevant = relevantStacks(in: stacks)
+    print("VNCFuzzTests thread stacks of the client, its bridge and this test:\n\(relevant.isEmpty ? "none found" : relevant)")
     #endif
 }
 
@@ -210,11 +240,11 @@ private func printThreadStacks() async {
     /// One connection: the handshake, the first picture, then `payload` as the server's next
     /// messages, then a hang-up. The client must end, and end without crashing. With `lowColour`
     /// the client asks for 256 colours from the first picture on, so the payload is decoded, and
-    /// converted, as 8-bit pixels. Returns how many bells the client reported before it ended, or
-    /// nil if it never got that far. Throws `ClientStuck` if the client takes 30 s to connect or
-    /// misses `endLimit`.
+    /// converted, as 8-bit pixels. Returns how many bells the client reported before it ended.
+    /// Throws `ClientStuck` if the client takes 30 s to connect, shows no first picture within 3 s,
+    /// misses `endLimit`, or ends without its bridge closing the transport.
     @discardableResult
-    private func run(_ payload: Data, lowColour: Bool = false) async throws -> Int? {
+    private func run(_ payload: Data, lowColour: Bool = false) async throws -> Int {
         let (clientEnd, serverEnd) = PipeEnd.pair()
         let server = ScriptedServer(end: serverEnd)
         let served = Mutex(false)
@@ -244,9 +274,8 @@ private func printThreadStacks() async {
             let start = ContinuousClock.now
             while !updated.withLock({ $0 }), ContinuousClock.now - start < .seconds(3) { try await Task.sleep(for: .milliseconds(2)) }
             guard updated.withLock({ $0 }) else {
-                Issue.record("the client never showed the first picture")
-                await hangUpAndDisconnect()
-                return nil
+                await printThreadStacks()
+                throw ClientStuck(description: "the client showed no first picture within 3 s of connecting")
             }
             // A request beside the client's own keeps the colour depth fixed for the rest of the session.
             client.requestFullUpdate()
@@ -271,6 +300,15 @@ private func printThreadStacks() async {
                     Payload: \(payload.map { String(format: "%02x", $0) }.joined())
                     """)
             }
+            // The library's end closing ends the bridge, which closes the transport: a connection to
+            // the server left open would outlive the session.
+            if let ended {
+                while !clientEnd.isClosed, ContinuousClock.now - ended < endLimit { try await Task.sleep(for: .milliseconds(5)) }
+                guard clientEnd.isClosed else {
+                    await printThreadStacks()
+                    throw ClientStuck(description: "the client ended, but its bridge had not closed the transport \(endLimit) later")
+                }
+            }
         } catch {
             await hangUpAndDisconnect()
             throw error
@@ -285,6 +323,39 @@ private func printThreadStacks() async {
         #expect(missedEnd(hungUp: hungUp, ended: hungUp + .milliseconds(4_999)) == nil)
         #expect(missedEnd(hungUp: hungUp, ended: hungUp + .milliseconds(5_001))?.hasPrefix("ended 5.0") == true)
         #expect(missedEnd(hungUp: hungUp, ended: nil)?.hasPrefix("had not ended") == true)
+    }
+
+    /// A thread sample keeps the client's threads, without the machine's details or home directory.
+    @Test func threadStacksKeepOnlyTheClientsThreadsAndNoHomeDirectory() {
+        let report = """
+            Process:         swiftpm-testing-helper [123]
+            Path:            /Users/someone/Library/Developer/helper
+            Date/Time:       2026-01-01 00:00:00 +0000
+
+            Call graph:
+                10 Thread_1   DispatchQueue_1: com.apple.main-thread  (serial)
+                + 10 start  (in dyld) + 1  [0x1]
+                10 Thread_2: world.sree.minibook.SwiftVNCClient
+                + 10 VNCClient.run(librarySocket:wakeReader:connected:)  (in Tests) + 1  [0x2]  /Users/someone/src/VNCClient.swift:472
+                +   10 read  (in libsystem_kernel.dylib) + 8  [0x3]
+
+            Total number in stack (recursive counted multiple, when >=5):
+
+            Binary Images:
+                   0x1 -        0x2 +minibook.SwiftVNCClientTests (0) <ABC> /Users/someone/SwiftVNCClientTests
+            """
+        let stacks = relevantStacks(in: report, home: "/Users/someone")
+        #expect(stacks.hasPrefix("    10 Thread_2: world.sree.minibook.SwiftVNCClient"))
+        #expect(stacks.contains("read  (in libsystem_kernel.dylib)"))
+        #expect(stacks.contains("~/src/VNCClient.swift:472"))
+        for leak in ["someone", "main-thread", "Binary Images", "Path:", "Date/Time"] {
+            #expect(!stacks.contains(leak), "\(leak) is in the output")
+        }
+        #expect(relevantStacks(in: report, home: "/elsewhere").contains("~/src/VNCClient.swift"))
+        let long = "Call graph:\n    1 Thread_9: world.sree.minibook.SwiftVNCClient\n" + String(repeating: "    + 1 frame\n", count: 1_000)
+        let capped = relevantStacks(in: long, limit: 50).split(separator: "\n")
+        #expect(capped.count == 51)
+        #expect(capped.last == "… 951 more lines")
     }
 
     /// The payload must reach the client before the hang-up ends it, or every fuzz case passes
