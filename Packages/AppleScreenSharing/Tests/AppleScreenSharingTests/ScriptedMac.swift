@@ -1410,8 +1410,21 @@ extension ScriptedMac {
         }
     }
 
+    func sendStrips(_ numbers: [Int], cycle: UInt16 = 0) {
+        guard let leg = media.withLock({ $0.legs.first }),
+              let channel = media.withLock({ $0.channels[leg.port] }) else { return }
+        for number in numbers {
+            let packets = WayShareVideo.packets(number, base: leg.ssrc & ~15, cycle: cycle).compactMap { try? leg.outbound.protect($0) }
+            for packet in packets.reversed() { channel.arrive(packet) }
+        }
+    }
+
     /// A keyframe of one leg's display, cut into packets as a Mac cuts its H.264.
     func sendKeyframe(leg index: Int) {
+        if options.wayshareHighPerformance {
+            sendStrips([2, 0, 3, 1])
+            return
+        }
         guard let leg = media.withLock({ $0.legs.indices.contains(index) ? $0.legs[index] : nil }),
               let picture = try? ScriptedH264Encoder.shared.keyframe(width: leg.width, height: leg.height)
         else { return }

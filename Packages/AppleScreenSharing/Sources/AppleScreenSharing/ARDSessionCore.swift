@@ -915,8 +915,16 @@ final class ARDSessionCore: Sendable, InputSink {
         audioDecoder.withLock { $0.restart() }
     }
 
-    /// The picture codec High Performance asks the Mac for.
+    /// WayShare requires four HEVC strips. A Mac sends whole pictures.
+    var usesStrips: Bool { !isMac && videoCodec == .hevc }
     let videoCodec: MediaVideoCodec
+
+    func formatName(_ codec: MediaVideoCodec, hdr: Bool = false) -> String {
+        guard codec == .hevc else { return "H.264" }
+        if usesStrips { return "HEVC 4:2:0" }
+        return hdr ? "HEVC 4:4:4 10-bit HDR" : "HEVC 4:4:4"
+    }
+
     /// Whether this device takes HDR pictures at all: displays asked for HDR get it only then.
     let allowsHDR: Bool
 
@@ -964,7 +972,7 @@ final class ARDSessionCore: Sendable, InputSink {
         let receiver = shared.withLock { $0.mediaReceiver }
         let picture = EncodedPicture(
             codec: unit.codec == .hevc ? .hevc : .h264, nalUnits: unit.nalUnits, isKeyframe: unit.isKeyframe,
-            timestamp: unit.timestamp, source: unit.ssrc
+            timestamp: unit.timestamp, source: StripCanvas.source(for: unit)
         )
         do {
             try slot.decoder.decode(picture)
@@ -1012,6 +1020,7 @@ final class ARDSessionCore: Sendable, InputSink {
         slot.health.withLock { $0.stall.noteDelivered() }
         switch result {
         case .failure(.noImage):
+            if usesStrips { shared.withLock { $0.mediaReceiver }?.requestKeyframe(leg: leg) }
             // A picture the decoder dropped, or one not meant for output: nothing to show or mend.
             let count = slot.health.withLock { health -> Int in
                 health.imagelessPictures += 1
@@ -1023,36 +1032,74 @@ final class ARDSessionCore: Sendable, InputSink {
             shared.withLock { $0.mediaReceiver }?.requestRefresh(leg: leg)
         case .failure(let error):
             decoderRecovery.async { [weak self] in self?.rebuild(slot, because: "decoding failed (\(error))") }
-        case .success(let picture):
-            // The Mac may now predict a refresh picture from this one, which the decoder holds.
-            shared.withLock { $0.mediaReceiver }?.acknowledge(leg: leg, ssrc: picture.source, timestamp: picture.timestamp)
-            let isHDR = picture.isHDR
-            let target: (hub: FrameHub, id: DisplayID, generation: UInt64, layoutChanged: Bool)? = shared.withLock { shared in
-                guard shared.legDisplays.indices.contains(leg) else { return nil }
-                let id = shared.legDisplays[leg]
-                guard let hub = shared.hubs[id], let display = shared.layout[id] else { return nil }
-                // A picture of the size the layout promises is the display coming up.
-                guard display.pixelSize == PixelSize(width: picture.width, height: picture.height),
-                      let index = shared.layout.displays.firstIndex(where: { $0.id == id })
-                else { return nil }
-                var changed = false
-                if display.state != .live, !shared.awaitingNewLayout {
-                    shared.layout.displays[index].state = .live
-                    changed = true
+        case .success(let decoded):
+            if usesStrips {
+                let size = shared.withLock { state -> PixelSize? in
+                    guard state.legDisplays.indices.contains(leg) else { return nil }
+                    return state.layout[state.legDisplays[leg]]?.pixelSize
                 }
-                // Whether a display is HDR is what its pictures are, whatever was asked for.
-                if display.isHDR != isHDR {
-                    shared.layout.displays[index].isHDR = isHDR
-                    changed = true
+                guard let size else { return }
+                do {
+                    try slot.canvas.withLock { canvas in
+                        try canvas.take(decoded, size: size)
+                        publishStrips(&canvas, slot: slot)
+                    }
+                } catch {
+                    shared.withLock { $0.mediaReceiver }?.requestKeyframe(leg: leg)
                 }
-                return (hub, id, shared.layout.generation, changed)
+            } else {
+                // A Mac may now predict a refresh picture from this one, which the decoder holds.
+                shared.withLock { $0.mediaReceiver }?.acknowledge(leg: leg, ssrc: decoded.source, timestamp: decoded.timestamp)
+                publish(decoded, leg: leg)
             }
-            guard let target else { return }
-            let size = PixelSize(width: picture.width, height: picture.height)
-            target.hub.publish(DisplayFrame(display: target.id, surface: picture.surface, pixelSize: size, damage: .full(size), layoutGeneration: target.generation))
-            if target.layoutChanged { announceLayout() }
-            displaysMayBeReady()
         }
+    }
+
+    /// A still screen may never send another strip. Retry the latest complete frame
+    /// when the renderer holds every buffer, serializing retries with decoder output.
+    private func publishStrips(_ canvas: inout StripCanvas, slot: LegDecoder) {
+        guard canvas.needsSnapshot else { return }
+        if let frame = canvas.snapshot() {
+            publish(frame, leg: slot.leg)
+        } else if !canvas.retryScheduled {
+            canvas.retryScheduled = true
+            decoderRecovery.asyncAfter(deadline: .now() + .milliseconds(20)) { [weak self, weak slot] in
+                guard let self, let slot, videoDecoders.withLock({ $0.indices.contains(slot.leg) && $0[slot.leg] === slot }) else { return }
+                slot.canvas.withLock { canvas in
+                    canvas.retryScheduled = false
+                    publishStrips(&canvas, slot: slot)
+                }
+            }
+        }
+    }
+
+    private func publish(_ picture: DecodedPicture, leg: Int) {
+        let isHDR = picture.isHDR
+        let target: (hub: FrameHub, id: DisplayID, generation: UInt64, layoutChanged: Bool)? = shared.withLock { shared in
+            guard shared.legDisplays.indices.contains(leg) else { return nil }
+            let id = shared.legDisplays[leg]
+            guard let hub = shared.hubs[id], let display = shared.layout[id] else { return nil }
+            // A picture of the size the layout promises is the display coming up.
+            guard display.pixelSize == PixelSize(width: picture.width, height: picture.height),
+                  let index = shared.layout.displays.firstIndex(where: { $0.id == id })
+            else { return nil }
+            var changed = false
+            if display.state != .live, !shared.awaitingNewLayout {
+                shared.layout.displays[index].state = .live
+                changed = true
+            }
+            // Whether a display is HDR is what its pictures are, whatever was asked for.
+            if display.isHDR != isHDR {
+                shared.layout.displays[index].isHDR = isHDR
+                changed = true
+            }
+            return (hub, id, shared.layout.generation, changed)
+        }
+        guard let target else { return }
+        let size = PixelSize(width: picture.width, height: picture.height)
+        target.hub.publish(DisplayFrame(display: target.id, surface: picture.surface, pixelSize: size, damage: .full(size), layoutGeneration: target.generation))
+        if target.layoutChanged { announceLayout() }
+        displaysMayBeReady()
     }
 
     // MARK: Pasteboard
@@ -1362,6 +1409,7 @@ final class LegDecoder: Sendable {
     let token: UInt64
     let decoder: VideoDecoder
     let health = Mutex(Health())
+    let canvas = Mutex(StripCanvas())
 
     init(leg: Int, core: ARDSessionCore) {
         let token = Self.tokens.add(1, ordering: .relaxed).newValue

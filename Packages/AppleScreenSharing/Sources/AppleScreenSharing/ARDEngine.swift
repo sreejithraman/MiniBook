@@ -173,12 +173,13 @@ actor ARDEngine {
 
     private func beginHighPerformance(requests: [VirtualDisplayRequest]) {
         guard let core else { return }
-        var offer = Self.makeOffer(legs: requests.count, codec: core.videoCodec)
+        let strips = core.usesStrips
+        var offer = Self.makeOffer(legs: requests.count, codec: core.videoCodec, tiles: strips ? 4 : 1)
         offer.bandwidthProfile = core.timing.bandwidthProfile
         let allowsHDR = core.allowsHDR && offer.bandwidthProfile == .full
         let desired = requests.map { Self.mode(for: $0, profile: offer.bandwidthProfile, allowsHDR: allowsHDR) }
         highPerformance = HighPerformance(offer: offer, requests: requests, desired: desired, allowsHDR: allowsHDR)
-        core.note("asking for \(core.videoCodec == .hevc ? "HEVC 4:4:4" : "H.264") pictures")
+        core.note("asking for \(core.formatName(core.videoCodec)) pictures")
         // A Mac takes 1.5–2 s and a new stream for each configuration, so the first is already the
         // session's own size and HDR.
         connection.send(ClientMessage.setDisplayConfiguration(desired, dynamic: true))
@@ -246,7 +247,7 @@ actor ARDEngine {
         return mode
     }
 
-    private static func makeOffer(legs: Int, codec: MediaVideoCodec) -> MediaOffer {
+    private static func makeOffer(legs: Int, codec: MediaVideoCodec, tiles: Int) -> MediaOffer {
         var flags: MediaOffer.Flags = [.sixtyFramesPerSecond, .omitCursor]
         if legs > 1 { flags.insert(.sixtyFramesPerSecondSecondStream) }
         let unkeyed = MediaKey(bytes: Data(count: MediaKey.length))
@@ -254,7 +255,7 @@ actor ARDEngine {
             sessionID: UUID(), flags: flags,
             audioSSRC: 0, audioKeys: MediaLegKeys(viewerToServer: unkeyed, serverToViewer: unkeyed),
             videos: (0..<legs).map { _ in
-                MediaOffer.Video(ssrc: 0, keys: MediaLegKeys(viewerToServer: unkeyed, serverToViewer: unkeyed), width: 0, height: 0, codec: codec, tilesPerFrame: 1)
+                MediaOffer.Video(ssrc: 0, keys: MediaLegKeys(viewerToServer: unkeyed, serverToViewer: unkeyed), width: 0, height: 0, codec: codec, tilesPerFrame: tiles)
             }
         ))
     }

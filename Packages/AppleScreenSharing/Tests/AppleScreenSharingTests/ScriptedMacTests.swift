@@ -1316,13 +1316,36 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
         let transport = ScriptedMacTransport(options: options, supportsDatagrams: true)
         var request = Self.request(transport, displays: [Self.size(922, 1356)])
         if !fitToDevice { request.options.displays = .physical(.all) }
-        let session = try await Self.backend.connect(request)
+        let session = try await AppleScreenSharingBackend().connect(request)
         #expect(session.info.isEncrypted)
         #expect(session.info.mode == .highPerformance)
         #expect(transport.latest.offerCount == 1)
         let display = try Self.display(session)
-        let frame = try #require(await session.frames(for: display.id).next())
+        let frames = session.frames(for: display.id)
+        let frame = try #require(await Self.nextFrame(frames))
         #expect(frame.pixelSize == PixelSize(width: 640, height: 360))
+        #expect(Self.stripColors(frame) == [4, 2, 1, 7])
+        #expect(session.capabilities.highDynamicRange.unavailableReason == .notSupportedByServer)
+        let stats = try #require(session.capabilities.statistics.value)
+        var samples = stats.statistics().makeAsyncIterator()
+        #expect(await samples.next()?.videoCodec == "HEVC 4:2:0")
+
+        // Hold all three output buffers through the last sparse change. Releasing a
+        // frame should allow publication even if the screen never changes again.
+        var held: [DisplayFrame] = []
+        for cycle: UInt16 in 1...2 {
+            transport.latest.sendStrips([0, 1, 2, 3], cycle: cycle)
+            held.append(try #require(await Self.nextFrame(frames)))
+        }
+        let connected = try #require(session as? ARDSession)
+        let slot = try #require(connected.core.videoDecoders.withLock { $0.first })
+        transport.latest.sendStrips([4], cycle: 2)
+        await until("the last update to be waiting for a buffer") { slot.canvas.withLock { $0.retryScheduled } }
+        held.removeAll()
+        let update = try #require(await Self.nextFrame(frames))
+        #expect(Self.stripColors(update) == [4, 6, 1, 7])
+        #expect(Self.stripColors(frame) == [4, 2, 1, 7])
+
         if fitToDevice {
             let configuration = try #require(session.capabilities.displayConfiguration.value)
             try await configuration.setVirtualDisplays([Self.size(1356, 922)])
@@ -1331,6 +1354,30 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
             #expect(try Self.display(session).pixelSize == frame.pixelSize)
         }
         await session.disconnect()
+    }
+
+    private static func nextFrame(_ frames: FrameMailbox) async -> DisplayFrame? {
+        let read = Task { await frames.next() }
+        let timeout = Task {
+            try await Task.sleep(for: .seconds(3))
+            read.cancel()
+        }
+        defer { timeout.cancel() }
+        return await read.value
+    }
+
+    private static func stripColors(_ frame: DisplayFrame) -> [Int] {
+        frame.surface.withUnsafeBuffer { buffer in
+            guard CVPixelBufferGetHeight(buffer) == 360, CVPixelBufferLockBaseAddress(buffer, .readOnly) == kCVReturnSuccess else { return [] }
+            defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+            let pixels = CVPixelBufferGetBaseAddress(buffer)!.assumingMemoryBound(to: UInt8.self)
+            return [0, 96, 192, 359].map { row in
+                let at = row * CVPixelBufferGetBytesPerRow(buffer)
+                var rgb = 0
+                for channel in 0..<3 where pixels[at + channel] > 128 { rgb |= 1 << channel }
+                return rgb
+            }
+        }
     }
 
     @Test func theComputersOwnDisplaysAreMadeAsVirtualOnesOfTheirSize() async throws {

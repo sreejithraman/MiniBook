@@ -126,7 +126,17 @@ public final class MediaStreamReceiver: Sendable {
         var lastSenderReport: (time: UInt32, arrival: ContinuousClock.Instant)?
         var reportedExpected = 0
         var reportedReceived = 0
-        var sequence = SequenceTracker()
+        // Each strip has its own sequence space. Report their combined losses, with
+        // the first source's highest sequence number in the base SSRC's report block.
+        var sequences = [SequenceTracker()]
+        var strips: WayShareStrips?
+        var expected: Int { sequences.reduce(expectedBefore) { $0 + $1.expected } }
+
+        mutating func configureStrips(_ video: MediaOffer.Video) {
+            strips = video.codec == .hevc && video.tilesPerFrame == 4 ? WayShareStrips() : nil
+            sequences = Array(repeating: SequenceTracker(), count: strips == nil ? 1 : 4)
+        }
+
         /// Packets expected on earlier streams of this leg; a new offer restarts the numbering.
         var expectedBefore = 0
         /// The last packet put in order: a gap after it is a run of lost packets.
@@ -166,7 +176,7 @@ public final class MediaStreamReceiver: Sendable {
             return now - since >= gap
         }
 
-        /// Whether the timer should make (or repeat) the request now.
+        /// Whether to make (or repeat) the request now, on loss or from the timer.
         func owesRestartRequest(at now: ContinuousClock.Instant, timing: Timing) -> Bool {
             guard depacketizer.isWaitingForRestart, mediaSSRC != nil, acceptsRestartRequest(at: now, gap: timing.serverGap) else { return false }
             guard let requested = restartRequestedAt else { return true }
@@ -179,14 +189,15 @@ public final class MediaStreamReceiver: Sendable {
             if let old = mediaSSRC {
                 if !retired.contains(old) { retired.append(old) }
                 if retired.count > 8 { retired.removeFirst(retired.count - 8) }
-                inbound.removeStream(ssrc: old)
+                for offset in sequences.indices { inbound.removeStream(ssrc: old &+ UInt32(offset)) }
             }
             mediaSSRC = nil
             reorder.reset()
             releaseScheduledFor = nil
             depacketizer = VideoDepacketizer(codec: depacketizer.codec)
-            expectedBefore += sequence.expected
-            sequence = SequenceTracker()
+            expectedBefore = expected
+            if strips != nil { strips = WayShareStrips() }
+            sequences = Array(repeating: SequenceTracker(), count: sequences.count)
             lastOrdered = nil
             restartRequestedAt = nil
             streamStartedAt = nil
@@ -303,20 +314,22 @@ public final class MediaStreamReceiver: Sendable {
         var video: [Leg] = []
         do {
             for (port, description) in zip(ports.video, offer.videos) {
-                video.append(try await leg(
+                var stream = try await leg(
                     port: port, keys: description.keys, ssrc: description.ssrc,
                     size: (description.width, description.height), buffer: Self.videoReceiveBuffer
-                ))
+                )
+                stream.configureStrips(description)
+                video.append(stream)
             }
         } catch {
             audio.channel.close()
             for opened in video { opened.channel.close() }
             throw error
         }
-        state = Mutex(State(audio: audio, video: video))
         self.handler = handler
         audioInbox = Inbox(label: "world.sree.minibook.media.sound")
         videoInboxes = video.indices.map { Inbox(label: "world.sree.minibook.media.picture.\($0)") }
+        state = Mutex(State(audio: audio, video: video))
     }
 
     deinit {
@@ -392,7 +405,7 @@ public final class MediaStreamReceiver: Sendable {
             statistics.waitingForRestartSince = state.video[leg].waitingSince
             if state.video[leg].mediaSSRC != nil { statistics.codec = state.video[leg].depacketizer.codec }
             statistics.withheldPictures = state.video[leg].depacketizer.withheld
-            statistics.spoiledPictures = state.video[leg].depacketizer.spoiled
+            statistics.spoiledPictures = state.video[leg].strips == nil ? state.video[leg].depacketizer.spoiled : statistics.losses
             if let last = state.video[leg].depacketizer.lastWithheld {
                 statistics.lastWithheld = "NAL types \(last.types)\(last.isRefresh ? ", marked refresh" : "")"
             }
@@ -440,6 +453,7 @@ public final class MediaStreamReceiver: Sendable {
             }
             state.audio.ssrc = offer.audioSSRC
             for (index, video) in offer.videos.enumerated() {
+                state.video[index].configureStrips(video)
                 state.video[index].ssrc = video.ssrc
                 state.video[index].pictureSize = (video.width, video.height)
             }
@@ -475,7 +489,7 @@ public final class MediaStreamReceiver: Sendable {
     /// for a picture of a stream the leg has moved on from.
     public func acknowledge(leg: Int, ssrc: UInt32, timestamp: UInt32) {
         let packet: (any DatagramChannel, Data)? = state.withLock { state in
-            guard !state.isStopped, state.video.indices.contains(leg), state.video[leg].mediaSSRC == ssrc else { return nil }
+            guard !state.isStopped, state.video.indices.contains(leg), state.video[leg].strips == nil, state.video[leg].mediaSSRC == ssrc else { return nil }
             return Self.acknowledgement(&state.video[leg], timestamp: timestamp).map { (state.video[leg].channel, $0) }
         }
         if let packet { packet.0.send(packet.1) }
@@ -495,6 +509,7 @@ public final class MediaStreamReceiver: Sendable {
     private struct Admission {
         let session: SRTPSession
         let epoch: UInt64
+        let source: UInt32
         let mayHaveJumped: Bool
     }
 
@@ -517,17 +532,18 @@ public final class MediaStreamReceiver: Sendable {
                     state[id].statistics.rejected += 1
                     return nil
                 }
-                guard !state[id].retired.contains(claimed) else {
+                let source = state[id].strips == nil ? claimed : claimed & ~15
+                guard !state[id].retired.contains(source) else {
                     state[id].statistics.stalePackets += 1
                     return nil
                 }
                 let leg = state[id]
                 let quiet = leg.lastAuthenticMedia.map { arrival - $0 >= Self.jumpSilence } ?? false
-                let mayHaveJumped = kind == .rtp && claimed == leg.mediaSSRC
+                let mayHaveJumped = kind == .rtp && source == leg.mediaSSRC
                     && (quiet || leg.rejectedSinceAuthentic >= Self.jumpRejections)
                     && leg.lastJumpRecovery.map { arrival - $0 >= Self.jumpRecoveryInterval } ?? true
                 if mayHaveJumped { state[id].lastJumpRecovery = arrival }
-                return Admission(session: leg.inbound, epoch: leg.epoch, mayHaveJumped: mayHaveJumped)
+                return Admission(session: leg.inbound, epoch: leg.epoch, source: source, mayHaveJumped: mayHaveJumped)
             }
             guard let admission else { continue }
             let authentic: Bool
@@ -545,7 +561,7 @@ public final class MediaStreamReceiver: Sendable {
                 guard !state.isStopped, state[id].epoch == admission.epoch else { return }
                 guard authentic else {
                     state[id].statistics.rejected += 1
-                    if kind == .rtp, claimed == state[id].mediaSSRC { state[id].rejectedSinceAuthentic += 1 }
+                    if kind == .rtp, admission.source == state[id].mediaSSRC { state[id].rejectedSinceAuthentic += 1 }
                     return
                 }
                 if kind == .rtcp {
@@ -589,11 +605,25 @@ public final class MediaStreamReceiver: Sendable {
         _ packet: RTPPacket, size: Int, arrival: ContinuousClock.Instant, leg: inout Leg, index: Int,
         events: inout [MediaStreamEvent], replies: inout [Data]
     ) {
-        noteAuthentic(packet, arrival: arrival, leg: &leg)
+        let strip = leg.strips == nil ? 0 : Int(packet.ssrc & 15)
+        if leg.strips != nil, packet.payloadType != MediaVideoCodec.hevc.payloadType || strip >= 4 {
+            leg.statistics.rejected += 1
+            return
+        }
+        var base = packet
+        base.ssrc -= UInt32(strip)
+        noteAuthentic(base, arrival: arrival, leg: &leg, strip: strip)
         leg.rate.received(
-            ssrc: packet.ssrc, timestamp: packet.timestamp, at: arrival, size: size, marker: packet.marker,
+            ssrc: base.ssrc, timestamp: packet.timestamp, at: arrival, size: size, marker: packet.marker,
             startsProbe: packet.payload.first.map(ReceiveBandwidthEstimator.startsProbe) ?? false
         )
+        if let strips = leg.strips {
+            let results = strips.push(packet, at: arrival, decoder: &leg.depacketizer)
+            for result in results {
+                record(result, leg: &leg, index: index, arrival: arrival, events: &events, replies: &replies)
+            }
+            return
+        }
         if let control = packet.mediaControl, !control.isFamiliar, !leg.notedExtension {
             leg.notedExtension = true
             diagnostics?("leg \(index): an unfamiliar picture header extension, 0x\(String(control.profile, radix: 16))")
@@ -608,7 +638,7 @@ public final class MediaStreamReceiver: Sendable {
 
     /// Bookkeeping for every authentic media packet, before reordering. A packet of a new SSRC
     /// starts a new stream; the old one is retired.
-    private func noteAuthentic(_ packet: RTPPacket, arrival: ContinuousClock.Instant, leg: inout Leg) {
+    private func noteAuthentic(_ packet: RTPPacket, arrival: ContinuousClock.Instant, leg: inout Leg, strip: Int = 0) {
         if leg.mediaSSRC != packet.ssrc {
             if leg.mediaSSRC != nil { leg.retireStream() }
             leg.mediaSSRC = packet.ssrc
@@ -621,8 +651,8 @@ public final class MediaStreamReceiver: Sendable {
         leg.statistics.lastAuthenticPacket = arrival
         leg.lastAuthenticMedia = arrival
         leg.rejectedSinceAuthentic = 0
-        leg.sequence.note(packet.sequence)
-        leg.statistics.expectedPackets = leg.expectedBefore + leg.sequence.expected
+        leg.sequences[strip].note(packet.sequence)
+        leg.statistics.expectedPackets = leg.expected
     }
 
     /// Counts the packets missing before one now in order, as a burst for the rate report.
@@ -656,23 +686,34 @@ public final class MediaStreamReceiver: Sendable {
         events: inout [MediaStreamEvent], replies: inout [Data]
     ) {
         noteOrdered(packet, leg: &leg)
-        switch leg.depacketizer.push(packet) {
+        let result = leg.depacketizer.push(packet)
+        record(result, leg: &leg, index: index, arrival: arrival, events: &events, replies: &replies)
+    }
+
+    private func record(
+        _ result: VideoDepacketizer.Output, leg: inout Leg, index: Int, arrival: ContinuousClock.Instant,
+        events: inout [MediaStreamEvent], replies: inout [Data]
+    ) {
+        switch result {
         case .none:
             break
         case .loss:
             leg.statistics.losses += 1
+            if leg.strips != nil { leg.rate.lost(run: 1) }
             events.append(.pictureLoss(leg: index))
-            // Asked at once where the Mac will listen; otherwise the timer asks the moment it will.
-            leg.restartRequestedAt = nil
+            // More strips can expire while the same keyframe request is outstanding.
             if leg.waitingSince == nil { leg.waitingSince = arrival }
-            if leg.acceptsRestartRequest(at: arrival, gap: timing.serverGap), let request = Self.restartRequest(&leg) { replies.append(request) }
+            if leg.owesRestartRequest(at: arrival, timing: timing), let request = Self.restartRequest(&leg) { replies.append(request) }
         case .picture(let unit):
-            leg.statistics.pictures += 1
+            // A partial keyframe cannot end the wait for a usable display frame.
+            if unit.strip?.endsFrame != false {
+                leg.statistics.pictures += 1
+                leg.restartRequestedAt = nil
+                leg.waitingSince = nil
+            }
             if unit.isKeyframe { leg.statistics.keyframes += 1 }
             if unit.isKeyframe || unit.isRefresh { leg.lastRestartPointAt = arrival }
-            leg.restartRequestedAt = nil
-            leg.waitingSince = nil
-            if acknowledgesOnAssembly, let acknowledgement = Self.acknowledgement(&leg, timestamp: unit.timestamp) {
+            if unit.strip == nil, acknowledgesOnAssembly, let acknowledgement = Self.acknowledgement(&leg, timestamp: unit.timestamp) {
                 replies.append(acknowledgement)
             }
             events.append(.picture(leg: index, unit, arrival: arrival))
@@ -701,8 +742,8 @@ public final class MediaStreamReceiver: Sendable {
     /// as Apple's viewer sends it.
     private static func receiverReport(_ leg: inout Leg, now: ContinuousClock.Instant, withDescription: Bool) -> Data {
         let description = withDescription ? RTCPMessage.sourceDescription(ssrc: leg.ssrc) : Data()
-        guard let media = leg.mediaSSRC, leg.sequence.expected > 0 else { return RTCPMessage.receiverReport(ssrc: leg.ssrc) + description }
-        let expected = leg.expectedBefore + leg.sequence.expected
+        guard let media = leg.mediaSSRC, leg.sequences[0].expected > 0 else { return RTCPMessage.receiverReport(ssrc: leg.ssrc) + description }
+        let expected = leg.expected
         let received = leg.statistics.packets
         let expectedSince = expected - leg.reportedExpected
         let lostSince = max(0, expectedSince - (received - leg.reportedReceived))
@@ -720,7 +761,7 @@ public final class MediaStreamReceiver: Sendable {
             mediaSSRC: media,
             fractionLost: expectedSince > 0 ? UInt8(clamping: lostSince * 256 / expectedSince) : 0,
             cumulativeLost: UInt32(clamping: max(0, expected - received)),
-            extendedHighestSequence: leg.sequence.extendedHighest,
+            extendedHighestSequence: leg.sequences[0].extendedHighest,
             jitter: 0,
             lastSenderReport: echoed,
             delaySinceLastSenderReport: delay
@@ -737,6 +778,10 @@ public final class MediaStreamReceiver: Sendable {
             guard !state.isStopped else { return nil }
             state[id].releaseScheduledFor = nil
             let now = ContinuousClock.now
+            if case .video(let index) = id, let strips = state[id].strips {
+                let result = strips.expire(at: now, decoder: &state.video[index].depacketizer)
+                record(result, leg: &state.video[index], index: index, arrival: now, events: &events, replies: &replies)
+            }
             for packet in state[id].reorder.release(at: now) {
                 switch id {
                 case .audio:
@@ -758,7 +803,7 @@ public final class MediaStreamReceiver: Sendable {
     /// Makes sure the leg's queue looks again when what its reorder buffer holds falls due.
     private func scheduleRelease(leg id: LegID) {
         let deadline: ContinuousClock.Instant? = state.withLock { state in
-            guard !state.isStopped, let deadline = state[id].reorder.deadline else { return nil }
+            guard !state.isStopped, let deadline = state[id].strips?.deadline ?? state[id].reorder.deadline else { return nil }
             if let scheduled = state[id].releaseScheduledFor, scheduled <= deadline { return nil }
             state[id].releaseScheduledFor = deadline
             return deadline
