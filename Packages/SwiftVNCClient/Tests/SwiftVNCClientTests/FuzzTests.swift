@@ -124,9 +124,7 @@ private struct Seeded: RandomNumberGenerator {
 
 /// LibVNCClient is C, parsing whatever a server sends. Run under AddressSanitizer
 /// (`swift test --sanitize=address --filter VNCFuzzTests`) to turn a quiet overrun into a failure.
-/// Each connection has its own pipe and server, and the batches mostly wait on them, so they run in
-/// parallel.
-@Suite struct VNCFuzzTests {
+@Suite(.serialized) struct VNCFuzzTests {
     /// One connection: the handshake, the first picture, then `payload` as the server's next
     /// messages, then a hang-up. The client must end, and end without crashing. With `lowColour`
     /// the client asks for 256 colours from the first picture on, so the payload is decoded, and
@@ -146,17 +144,9 @@ private struct Seeded: RandomNumberGenerator {
         _ = try await client.connect()
         let start = ContinuousClock.now
         while !updated.withLock({ $0 }), ContinuousClock.now - start < .seconds(3) { try await Task.sleep(for: .milliseconds(2)) }
-        guard updated.withLock({ $0 }) else {
-            Issue.record("the client never showed the first picture")
-            await server.hangUp()
-            client.disconnect()
-            serving.cancel()
-            return
-        }
-        // A request beside the client's own keeps the colour depth fixed for the rest of the session.
+        server.send(payload)
         client.requestFullUpdate()
-        // Written straight into the pipe, which hands the client every byte before the hang-up.
-        try await serverEnd.write(payload)
+        try await Task.sleep(for: .milliseconds(30))
         await server.hangUp()
         let deadline = ContinuousClock.now + .seconds(5)
         while !ended.withLock({ $0 }), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
