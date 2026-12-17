@@ -1,12 +1,13 @@
 # Copyright © 2026 MiniBook contributors
 # SPDX-License-Identifier: Apache-2.0
 name: Select Xcode
-description: Use the latest stable Xcode 27.1 or later on the runner, or the one another job used.
+description: Use the latest stable Xcode 27.1 or later on the runner, or exactly the one another job used.
 inputs:
   match:
     description: >-
-      The version output of the job whose Xcode to use, if this runner has it. Images update at
-      different times, so two runners in one build may have different newest versions.
+      The version output of the job whose Xcode to use. The step fails if this runner lacks it.
+      Images update at different times, so two runners in one build may have different newest
+      versions.
     required: false
     default: ''
 outputs:
@@ -24,19 +25,33 @@ runs:
       run: |
         version() { DEVELOPER_DIR="$1/Contents/Developer" xcodebuild -version | tr -s ' \n' '--' | sed 's/-$//'; }
         # An image can name a release candidate or beta by its version alone: Xcode_27.3.app links to
-        # Xcode_27.3_Release_Candidate.app.
-        candidates="$(for app in /Applications/Xcode_27.*.app; do
-            [[ "$app" =~ /Xcode_27\.[1-9][0-9]*(\.[0-9]+)?\.app$ ]] || continue
-            real="$(realpath "$app")" || continue
-            [[ "$real" =~ [Bb]eta|Release_Candidate ]] || echo "$app"
-          done | sort -Vr)"
+        # Xcode_27.3_Release_Candidate.app. Every check exits by itself, since /bin/bash 3.2 does not
+        # stop `set -e` for a failed [[ ]].
+        stable=()
+        for app in /Applications/Xcode_27.*.app; do
+          [[ "$app" =~ /Xcode_27\.[1-9][0-9]*(\.[0-9]+)?\.app$ ]] || continue
+          real="$(realpath "$app")" || continue
+          if [[ "$real" =~ [Bb]eta|Release_Candidate ]]; then
+            echo "Skipped $app, which is $real."
+          else
+            stable+=("$app")
+          fi
+        done
+        [[ ${#stable[@]} -gt 0 ]] || { echo "::error::No stable Xcode 27.1 or later on this image."; exit 1; }
+        candidates="$(printf '%s\n' "${stable[@]}" | sort -Vr)"
+        echo "Stable candidates, newest first: $(tr '\n' ' ' <<<"$candidates")"
         xcode="$(head -1 <<<"$candidates")"
         if [[ -n "$MATCH" ]]; then
+          # Sign with the archive's Xcode or not at all.
+          xcode=""
+          found=""
           while IFS= read -r app; do
-            if [[ -n "$app" && "$(version "$app")" == "$MATCH" ]]; then xcode="$app"; break; fi
+            this="$(version "$app")"
+            found="$found $app=$this"
+            if [[ "$this" == "$MATCH" ]]; then xcode="$app"; break; fi
           done <<<"$candidates"
+          [[ -n "$xcode" ]] || { echo "::error::This runner lacks $MATCH (stable candidates:$found)."; exit 1; }
         fi
-        [[ -d "$xcode" ]] || { echo "::error::No stable Xcode 27.1 or later on this image."; exit 1; }
         export DEVELOPER_DIR="$xcode/Contents/Developer"
         echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
         xcodebuild -version
