@@ -143,14 +143,16 @@ public enum PasteboardArchive {
 
     /// The complete message that puts `items` on the Mac's pasteboard.
     ///
-    /// Kept to ``maximumSentLength`` compressed, as Apple's viewer keeps it: flavors other than text
-    /// are left out, largest first, until it fits. Text is never left out; text that does not fit
-    /// alone is ``PasteboardError/tooLarge``.
-    public static func message(_ items: [ClipboardItem], token: UInt32 = 0) throws(PasteboardError) -> Data {
+    /// Kept to `limit` compressed, ``maximumSentLength`` as Apple's viewer keeps it: flavors other
+    /// than text are left out, largest first, until it fits. Text is never left out; text that does
+    /// not fit alone is ``PasteboardError/tooLarge``.
+    public static func message(
+        _ items: [ClipboardItem], token: UInt32 = 0, limit: Int = maximumSentLength
+    ) throws(PasteboardError) -> Data {
         var items = items
         var archive = encode(items)
         var compressed = Deflate.compressSyncFlushed(archive)
-        while compressed.count > maximumSentLength {
+        while compressed.count > limit {
             let candidates = items.indices.flatMap { index in
                 items[index].representations.filter { !textFlavors.contains($0.key) }.map { (index: index, name: $0.key, size: $0.value.count) }
             }

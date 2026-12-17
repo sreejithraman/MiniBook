@@ -272,14 +272,16 @@ import Testing
     }
 
     @Test func anOversizedPasteboardKeepsItsText() throws {
-        // Random bytes do not compress, so 8 MiB of them cannot go; the text and the small image can.
+        // Random bytes do not compress, so 128 KiB of them cannot go under a 64 KiB limit; the text
+        // and the small image can.
+        let limit = 64 << 10
         var generator = SeededGenerator(seed: 11)
-        let noise = Data((0..<(8 << 20)).map { _ in UInt8.random(in: .min ... .max, using: &generator) })
+        let noise = Data((0..<(128 << 10)).map { _ in UInt8.random(in: .min ... .max, using: &generator) })
         let items = [
             ClipboardItem(representations: ["public.utf8-plain-text": Data("caption".utf8), "public.tiff": noise, "public.png": Data(count: 100)]),
         ]
-        let message = try PasteboardArchive.message(items)
-        #expect(message.count <= PasteboardArchive.maximumSentLength + 16)
+        let message = try PasteboardArchive.message(items, limit: limit)
+        #expect(message.count <= limit + 16)
         var reader = WireReader(message)
         try reader.skip(8)
         let uncompressed = try reader.u32()
@@ -287,7 +289,7 @@ import Testing
         let sent = try PasteboardArchive.items(from: PasteboardData(isPromisesOnly: false, token: 0, uncompressedLength: uncompressed, compressed: compressed))
         #expect(sent == [ClipboardItem(representations: ["public.utf8-plain-text": Data("caption".utf8), "public.png": Data(count: 100)])])
         // An image alone that cannot fit is refused rather than sent as an empty pasteboard.
-        #expect(throws: PasteboardError.tooLarge) { try PasteboardArchive.message([ClipboardItem(representations: ["public.tiff": noise])]) }
+        #expect(throws: PasteboardError.tooLarge) { try PasteboardArchive.message([ClipboardItem(representations: ["public.tiff": noise])], limit: limit) }
     }
 
     @Test func survivesRandomMutation() throws {

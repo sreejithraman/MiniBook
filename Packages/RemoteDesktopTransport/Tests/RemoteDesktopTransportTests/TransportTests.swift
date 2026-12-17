@@ -92,17 +92,6 @@ private func readExactly(_ count: Int, from stream: any ByteStream) async throws
         await stream.close()
     }
 
-    @Test func refusedConnectionIsUnreachable() async throws {
-        // Bind then release a port so nothing is listening on it.
-        let server = try await EchoServer()
-        let port = server.port
-        server.listener.cancel()
-        try await Task.sleep(for: .milliseconds(100))
-        await #expect(throws: TransportError.self) {
-            _ = try await TCPByteStream.connect(to: Endpoint(host: "127.0.0.1", port: port), timeout: .seconds(3))
-        }
-    }
-
     @Test func connectHonoursTimeout() async {
         // 203.0.113.0/24 is reserved for documentation and routes nowhere.
         let start = ContinuousClock.now
@@ -211,12 +200,14 @@ private final class CoalescingSOCKSProxy: Sendable {
         probe.listener.cancel()
         try await Task.sleep(for: .milliseconds(100))
         let start = ContinuousClock.now
-        await #expect(throws: TransportError.self) {
-            _ = try await TCPByteStream.connect(to: Endpoint(host: "127.0.0.1", port: port), timeout: .seconds(10))
+        await TCPByteStream.$redialDelays.withValue([.milliseconds(100), .milliseconds(200)]) {
+            await #expect(throws: TransportError.self) {
+                _ = try await TCPByteStream.connect(to: Endpoint(host: "127.0.0.1", port: port), timeout: .seconds(10))
+            }
         }
-        // Three attempts, a second then two apart: well inside the timeout.
+        // Three attempts, the redial delays apart: well inside the timeout.
         let elapsed = ContinuousClock.now - start
-        #expect(elapsed >= .seconds(3) && elapsed < .seconds(6))
+        #expect(elapsed >= .milliseconds(300) && elapsed < .seconds(3))
     }
 
     @Test func theConnectedPeerIsNumericAndKeepsItsScope() async throws {

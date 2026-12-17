@@ -184,6 +184,7 @@ private func finger(_ id: Int, _ x: Double, _ y: Double, _ phase: TouchEvent.Con
         let transport = ScriptedMacTransport(options: options, supportsDatagrams: true)
         var backend = ScriptedHighPerformanceTests.backend
         backend.sessionTiming.displayChangeInputHold = .zero
+        backend.sessionTiming.inputSettlingTime = .zero
         let session = try await backend.connect(ScriptedHighPerformanceTests.request(transport))
         let mac = transport.latest
         #expect(session.capabilities.touch.isAvailable)

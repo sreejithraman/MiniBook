@@ -38,6 +38,13 @@ Pass a filter to run just one module or test, e.g. `Scripts/test.sh --filter Swi
 The script clears the live host unless given `--live` and limits concurrency to the Mac's core
 count. Override `SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH` to tune it on a busy machine.
 
+A test that hunts a rare race runs a short version by default. `MINIBOOK_STRESS=1` runs it in full,
+for example 300 SSH commands instead of 30:
+
+```
+MINIBOOK_STRESS=1 Scripts/test.sh --filter manyShortCommandsAllComeBack
+```
+
 After SwiftPM resolves the dependencies, the local tests need no external network. Protocol code is
 tested against recorded fixtures and scripted servers (`ScriptedMac` for Apple's protocol, a scripted
 RFB server for LibVNCClient, an `sshd` on the loopback interface for SSH), and network conditions

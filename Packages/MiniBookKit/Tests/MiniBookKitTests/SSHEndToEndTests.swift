@@ -4,7 +4,7 @@
 
 import Foundation
 import RemoteDesktopCore
-import RemoteDesktopTransport
+@testable import RemoteDesktopTransport
 import SwiftSSH2TestSupport
 import Synchronization
 import Testing
@@ -138,15 +138,19 @@ import Testing
         var rig = Rig(server: try server, remoteDesktopPort: 5900)
         defer { rig.cleanUp() }
         rig.computer.tunnel.port = freePort()
-        do {
-            _ = try await rig.factory.makeTransport(for: rig.computer, prompts: ScriptedPrompts())
-            Issue.record("connected to a closed port")
-        } catch {
-            guard case .tunnelFailed(let detail) = error else {
-                Issue.record("expected a tunnel failure, got \(error)")
-                return
+        let computer = rig.computer, factory = rig.factory
+        // A refused connection is tried again after the redial delays; these are short.
+        await TCPByteStream.$redialDelays.withValue([.milliseconds(50), .milliseconds(50)]) {
+            do {
+                _ = try await factory.makeTransport(for: computer, prompts: ScriptedPrompts())
+                Issue.record("connected to a closed port")
+            } catch {
+                guard case .tunnelFailed(let detail) = error else {
+                    Issue.record("expected a tunnel failure, got \(error)")
+                    return
+                }
+                #expect(detail.hasPrefix("The SSH server at 127.0.0.1:\(computer.tunnel.port) couldn’t be reached"))
             }
-            #expect(detail.hasPrefix("The SSH server at 127.0.0.1:\(rig.computer.tunnel.port) couldn’t be reached"))
         }
     }
 }

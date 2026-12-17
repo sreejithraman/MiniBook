@@ -20,8 +20,9 @@ public final class TCPByteStream: ByteStream {
     public let usesProxy: Bool
 
     /// Waits before each new attempt when the first finds no usable path: the first packet to an
-    /// on-demand VPN (Tailscale, say) wakes the tunnel before any route through it exists.
-    static let redialDelays: [Duration] = [.seconds(1), .seconds(2)]
+    /// on-demand VPN (Tailscale, say) wakes the tunnel before any route through it exists. Tests
+    /// shorten them for the task that connects.
+    @TaskLocal static var redialDelays: [Duration] = [.seconds(1), .seconds(2)]
 
     /// Keepalive: first probe after 30 s of silence, then every 10 s, giving up after 6, so a
     /// vanished peer is found within about 90 s rather than the system's ~11 minutes. Not shorter:
@@ -96,6 +97,8 @@ public final class TCPByteStream: ByteStream {
         let queue = DispatchQueue(label: "world.sree.minibook.tcp")
         let connection = NWConnection(host: NWEndpoint.Host(endpoint.host), port: port, using: parameters)
         let attempt = ConnectAttempt()
+        // Read here: the state handler runs on the connection's queue, outside this task.
+        let redialDelays = Self.redialDelays
 
         do {
             try await withTaskCancellationHandler {

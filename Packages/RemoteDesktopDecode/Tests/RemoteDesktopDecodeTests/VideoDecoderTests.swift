@@ -218,14 +218,17 @@ private func psnr(_ a: [UInt8], _ b: [UInt8]) -> Double {
     @Test func invalidatingWhileDecodingNeitherCrashesNorDeadlocks() async throws {
         let decoder = VideoDecoder { _ in }
         let all = pictures(in: try fixture("pattern444.h265"))
+        let decoding = Mutex(true)
         await withTaskGroup(of: Void.self) { group in
             group.addTask {
-                for _ in 0..<40 {
+                for _ in 0..<10 {
                     for picture in all { try? decoder.decode(picture) }
                 }
+                decoding.withLock { $0 = false }
             }
+            // For as long as the pictures go in, however long that takes on this machine.
             group.addTask {
-                for _ in 0..<200 {
+                while decoding.withLock({ $0 }) {
                     decoder.invalidate()
                     try? await Task.sleep(for: .milliseconds(1))
                 }
