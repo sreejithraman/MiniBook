@@ -309,8 +309,9 @@ step, including file drags, gestures and raw messages, is listed above `runInput
 manual dispatches. A new commit cancels the previous run for that pull request. To build a branch
 before opening a pull request, run Build manually on that branch.
 
-Every run checks the delivery scripts without credentials. For a pull request, the workflow compares
-the proposed merge with the base branch to select the Mac jobs.
+Every run checks the delivery scripts without credentials, and that no check in the scripts the Macs
+run is a bare `[[ ]]` or `(( ))`: their `/bin/bash` 3.2 does not stop `set -e` when one fails. For a
+pull request, the workflow compares the proposed merge with the base branch to select the Mac jobs.
 
 | Changes | Mac work |
 | --- | --- |
@@ -325,9 +326,12 @@ failed jobs once more. It leaves alone any run in which a job started and failed
 job, so a pull request waits for one machine. The tests run as `Scripts/test.sh` does locally.
 The archive job keeps the unsigned `MiniBook.xcarchive` zip for 30 days.
 
-On `main`, an independent iPhone job compiles the UI tests before starting the simulator and reports
-their results in the workflow summary. Only `main` saves the archive job's Xcode compilation cache.
-It is keyed on content and carries over to a fresh checkout.
+On `main`, an independent iPhone job compiles the UI tests, starts the simulator and runs them from
+the build's `.xctestrun` file. It reports their results in the workflow summary. A manual run of
+Build on a branch also runs this job, so a change to it can be measured before it reaches `main`;
+only `main` can sign. The simulator's first boot slows the whole runner for several minutes, so it
+starts after the build. The archive and iPhone jobs each keep an Xcode compilation cache, saved only
+from `main`. It is keyed on content and carries over to a fresh checkout.
 
 `Scripts/sign-archive.sh` signs such an archive, or the zip of one, with the settings above:
 

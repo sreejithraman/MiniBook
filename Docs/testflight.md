@@ -22,8 +22,9 @@ in `project.yml` is for local development. Edit [What to Test](../App/TestFlight
 the changes testers should try.
 
 Signing runs one build at a time. After testing, a superseded commit skips signing. The upload job
-checks the Xcode version and the archive's SHA-256, then signs that same archive with a temporary
-keychain. It checks the bundle ID, team, version, build number and entitlements before upload.
+selects the Xcode the archive was built with, checks it and the archive's SHA-256, then signs that
+same archive with a temporary keychain. If its runner lacks that Xcode, it stops before signing. It
+checks the bundle ID, team, version, build number and entitlements before upload.
 The notes job waits for that exact iOS build to finish processing and reads back its en-US notes.
 It checks [Apple's internal testing state](https://developer.apple.com/documentation/appstoreconnectapi/internalbetastate)
 and verifies automatic access for MiniBook Internal. Group membership is a separate step.
@@ -64,7 +65,8 @@ and verifies automatic access for MiniBook Internal. Group membership is a separ
 ## Resolve a blocked build
 
 - **Failed tests or signing.** Fix the reported cause, then dispatch a fresh build. Re-running the
-  upload job would reuse a build number that Apple may already have received.
+  upload job would reuse a build number that Apple may already have received. This includes a
+  signing runner without the archive's Xcode, which happens while GitHub updates its images.
 - **Processing timeout or missing notes.** Re-run only the failed notes job. From the same commit
   with [asc](https://github.com/rorkai/App-Store-Connect-CLI) 7.18.0 authenticated, the equivalent
   command is `Scripts/testflight-notes.sh <version> <build>`. It never uploads another binary. If
