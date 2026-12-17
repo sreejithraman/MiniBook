@@ -131,12 +131,14 @@ import Testing
         var context = fittedContext()
         _ = pointer.setButtons(.primary, at: ViewPoint(x: 10, y: 10), context: &context)
         context.target = nil
-        #expect(pointer.move(to: ViewPoint(x: 90, y: 90), context: &context).pointers.allSatisfy { $0.buttons.isEmpty || $0.display == testDisplay })
-        let released = pointer.cancel(context: &context)
+        #expect(
+            pointer.move(to: ViewPoint(x: 90, y: 90), context: &context).pointers == [RemoteDesktopInteractionTests.pointer(20, 20)],
+            "released where it was pressed, on the display it was pressed on, without moving"
+        )
         #expect(pointer.heldButtons.isEmpty)
-        #expect(released.pointers.last?.buttons == [] || released.pointers.isEmpty)
-        #expect(pointer.setButtons(.primary, at: ViewPoint(x: 10, y: 10), context: &context).pointers.isEmpty, "no target, no new press")
-        #expect(pointer.heldButtons.isEmpty || pointer.cancel(context: &context).isEmpty == false)
+        #expect(pointer.cancel(context: &context).isEmpty, "nothing left to release")
+        #expect(pointer.setButtons(.primary, at: ViewPoint(x: 10, y: 10), context: &context).isEmpty, "no target, no new press")
+        #expect(pointer.heldButtons.isEmpty)
     }
 
     @Test func noSequenceLeavesAButtonHeldAfterCancel() {

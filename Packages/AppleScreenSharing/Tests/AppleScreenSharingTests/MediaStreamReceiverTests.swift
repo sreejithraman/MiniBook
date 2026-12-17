@@ -575,14 +575,17 @@ final class FakeMac {
         mac.send(broken)
         await mac.settle()
         #expect(mac.events.last == "loss")
-        try await Task.sleep(until: began + .milliseconds(800))
-        let early = mac.requests()
-        // Only meaningful if this really looked before the second was up; a busy machine may not have.
-        if ContinuousClock.now - began < .milliseconds(1000) {
-            #expect(early.allSatisfy { $0.hasPrefix("ack") }, "asked while the Mac would not listen")
+        // The keyframe arrived after `began`, so a request sent within a second of `began` came
+        // within a second of the keyframe. The channel notes when each one was sent.
+        var request: (name: String, at: ContinuousClock.Instant)?
+        await until("the refresh request", timeout: .seconds(3)) {
+            request = request ?? mac.timedRequests().first { !$0.name.hasPrefix("ack") }
+            return request != nil
         }
-        let requests = early.filter { !$0.hasPrefix("ack") }.isEmpty ? await mac.nextRequests("the refresh request", timeout: .seconds(2)) : early.filter { !$0.hasPrefix("ack") }
-        #expect(!requests.isEmpty && requests.allSatisfy { $0 == "refresh request 1280x800" })
+        #expect(request?.name == "refresh request 1280x800")
+        if let request {
+            #expect(request.at - began >= .seconds(1), "asked while the Mac would not listen")
+        }
     }
 
     /// A Mac reads a report block out of every receiver report, whether one is there or not, so

@@ -135,7 +135,7 @@ struct FileTransferLocalTests {
                 delivered.increment()
             }
         }
-        try await Task.sleep(for: .milliseconds(300))
+        await until("a delivery waiting for room") { inbox.hasWaitingDeliverer }
         // The delivery that filled the inbox has not returned.
         #expect(delivered.value == pieces - 1)
         var iterator = inbox.bodies.makeAsyncIterator()
@@ -147,7 +147,7 @@ struct FileTransferLocalTests {
         #expect(delivered.value == pieces + 3)
         // Full again with the next piece; closing lets the waiting deliverer go.
         let stuck = Task { await inbox.deliver(.data(piece)) }
-        try await Task.sleep(for: .milliseconds(100))
+        await until("a delivery waiting for room") { inbox.hasWaitingDeliverer }
         inbox.close()
         await stuck.value
     }

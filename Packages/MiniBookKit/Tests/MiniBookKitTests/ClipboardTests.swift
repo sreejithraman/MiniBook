@@ -33,9 +33,11 @@ import Testing
         await fixture.pasteboard.write(items, localOnly: false)
     }
 
-    /// Lets a few polls of the local change count go by.
-    private func settle() async throws {
-        try await Task.sleep(for: .milliseconds(80))
+    /// Waits until two looks at the local clipboard have finished: the second began after this was
+    /// called, so it has seen whatever the test did before.
+    private func settle(_ model: SessionModel) async throws {
+        let polls = model.clipboard.finishedPolls
+        try await waitUntil { model.clipboard.finishedPolls >= polls + 2 }
     }
 
     // MARK: Preferences
@@ -61,7 +63,7 @@ import Testing
         #expect(model.clipboard.isAvailable)
         try await waitUntil { await fixture.pasteboard.items.first?.text == "from the Mac" }
         #expect(await fixture.pasteboard.lastWriteWasLocalOnly)
-        try await settle()
+        try await settle(model)
         // Our own write is not a local change: no dot, and nothing goes back.
         #expect(!model.clipboard.hasUnsentChange)
         #expect(await fixture.pasteboard.readCount == 0)
@@ -75,7 +77,9 @@ import Testing
         #expect(!model.features.clipboard.isAvailable, "the session is not even asked for the clipboard")
         #expect(!model.routesHardwarePaste)
         await copyLocally(fixture, [ClipboardItem(text: "secret")])
-        try await settle()
+        // Nothing looks at the clipboard in this mode, so there is no look to wait for.
+        try await Task.sleep(for: .milliseconds(80))
+        #expect(model.clipboard.finishedPolls == 0)
         #expect(await fixture.pasteboard.items.first?.text == "secret")
         #expect(!model.clipboard.hasUnsentChange)
         #expect(fixture.backend.sessions[0].remoteClipboard.first?.text == "from the Mac")
@@ -90,7 +94,7 @@ import Testing
         let session = fixture.backend.sessions[0]
         session.simulateRemoteCopy("from the Mac")
         try await waitUntil { await fixture.pasteboard.items.first?.text == "from the Mac" }
-        try await settle()
+        try await settle(model)
         #expect(!model.clipboard.hasUnsentChange)
         await copyLocally(fixture, [ClipboardItem(text: "copied here at once")])
         try await waitUntil { model.clipboard.hasUnsentChange }
@@ -137,7 +141,7 @@ import Testing
         fixture.backend.sessions[0].simulateRemoteCopy("from the Mac")
         try await waitUntil { await pasteboard.items.first?.text == "from the Mac" }
         await pasteboard.catchUp()
-        try await settle()
+        try await settle(model)
         #expect(!model.clipboard.hasUnsentChange)
         await pasteboard.write([ClipboardItem(text: "copied here")], localOnly: false)
         try await waitUntil { model.clipboard.hasUnsentChange }
@@ -154,7 +158,7 @@ import Testing
         try await waitUntil { model.clipboard.hasUnsentChange }
         // The Mac announces its unchanged clipboard again after a click.
         session.simulateRemoteCopy("from the Mac")
-        try await settle()
+        try await waitUntil { model.clipboard.handledOffers == 2 }
         #expect(await fixture.pasteboard.items.first?.text == "newer, from the phone")
         #expect(model.clipboard.hasUnsentChange)
 
@@ -173,7 +177,7 @@ import Testing
         try await waitUntil { await fixture.pasteboard.items.first?.text == "from the Mac" }
         let count = await fixture.pasteboard.changeCount
         fixture.backend.sessions[0].simulateRemoteCopy("from the Mac")
-        try await settle()
+        try await waitUntil { model.clipboard.handledOffers == 2 }
         #expect(await fixture.pasteboard.changeCount == count)
         model.disconnect()
     }
@@ -184,12 +188,12 @@ import Testing
         let fixture = try fixture(mode: .explicit)
         let model = try await connected(fixture)
         let session = fixture.backend.sessions[0]
-        try await settle()
+        try await settle(model)
         #expect(!model.clipboard.hasUnsentChange, "what was there before the session is not news")
 
         await copyLocally(fixture, [ClipboardItem(text: "from the phone")])
         try await waitUntil { model.clipboard.hasUnsentChange }
-        try await settle()
+        try await settle(model)
         #expect(session.remoteClipboard.isEmpty)
         #expect(await fixture.pasteboard.readCount == 0, "explicit mode never reads the clipboard by itself")
 
@@ -220,14 +224,14 @@ import Testing
         let session = fixture.backend.sessions[0]
         await copyLocally(fixture, [ClipboardItem(text: "from the phone")])
         try await waitUntil { session.remoteClipboard.first?.text == "from the phone" }
-        try await settle()
+        try await settle(model)
         #expect(await fixture.pasteboard.readCount == 1, "one change, one read (one paste prompt at most)")
         #expect(!model.clipboard.hasUnsentChange)
         #expect(session.receivedInput.compactMap(\.key).isEmpty, "sending is not pasting")
 
         session.simulateRemoteCopy("from the Mac")
         try await waitUntil { await fixture.pasteboard.items.first?.text == "from the Mac" }
-        try await settle()
+        try await settle(model)
         #expect(await fixture.pasteboard.readCount == 1)
         model.disconnect()
     }
@@ -243,7 +247,7 @@ import Testing
         #expect(model.clipboard.isAvailable && !model.clipboard.sendsAutomatically)
         await copyLocally(fixture, [ClipboardItem(text: "a password")])
         try await waitUntil { model.clipboard.hasUnsentChange }
-        try await settle()
+        try await settle(model)
         #expect(fixture.backend.sessions[0].remoteClipboard.isEmpty)
         #expect(await fixture.pasteboard.readCount == 0)
         model.disconnect()
@@ -259,7 +263,7 @@ import Testing
         ])
         await copyLocally(fixture, [password])
         try await waitUntil { model.clipboard.hasUnsentChange }
-        try await settle()
+        try await settle(model)
         #expect(session.remoteClipboard.isEmpty)
         #expect(await fixture.pasteboard.readCount == 0, "concealed contents are not even read")
         model.paste("hunter2")
@@ -274,7 +278,7 @@ import Testing
         // A refused paste prompt reads as an empty clipboard.
         await copyLocally(fixture, [])
         try await waitUntil { await fixture.pasteboard.readCount == 1 }
-        try await settle()
+        try await settle(model)
         #expect(await fixture.pasteboard.readCount == 1)
         #expect(fixture.backend.sessions[0].remoteClipboard.isEmpty)
         model.disconnect()
@@ -285,7 +289,7 @@ import Testing
         let model = try await connected(fixture)
         model.sceneDidEnterBackground()
         await copyLocally(fixture, [ClipboardItem(text: "later")])
-        try await settle()
+        try await settle(model)
         #expect(await fixture.pasteboard.readCount == 0)
         model.sceneWillEnterForeground()
         try await waitUntil { fixture.backend.sessions[0].remoteClipboard.first?.text == "later" }

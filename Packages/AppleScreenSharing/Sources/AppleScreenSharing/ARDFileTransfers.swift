@@ -494,6 +494,9 @@ final class DownloadInbox: Sendable {
         }
     }
 
+    /// Whether a ``deliver(_:)`` is waiting for the writer to catch up, for tests.
+    var hasWaitingDeliverer: Bool { state.withLock { $0.waiter != nil } }
+
     /// The writer is done with `body`: its bytes no longer count against the limit.
     func consumed(_ body: FileTransferMessage.Body) {
         let size = Self.size(of: body)

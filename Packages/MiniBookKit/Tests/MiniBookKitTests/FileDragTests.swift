@@ -434,9 +434,13 @@ private func centre(_ rect: PixelRect) -> PixelPoint {
         #expect(model.uiState.pointer != before)
         let pointer = model.uiState.viewport.viewPoint(for: model.uiState.pointer)
         #expect(!model.fileDrags.isPointerOverDropWell)
-        model.fileDrags.setDropWellFrame(ViewRect(x: pointer.x - 40, y: pointer.y - 20, width: 80, height: 40))
+        let well = ViewRect(x: pointer.x - 40, y: pointer.y - 20, width: 80, height: 40)
+        let lift = ViewPoint(x: 252, y: 214)
+        // The finger lifts outside the well: only the pointer can take the drag there.
+        #expect(!well.contains(lift))
+        model.fileDrags.setDropWellFrame(well)
         #expect(model.fileDrags.isPointerOverDropWell)
-        model.handleTouches([TouchSample(id: 1, phase: .ended, location: ViewPoint(x: 252, y: 214), timestamp: ProcessInfo.processInfo.systemUptime)], on: .stage)
+        model.handleTouches([TouchSample(id: 1, phase: .ended, location: lift, timestamp: ProcessInfo.processInfo.systemUptime)], on: .stage)
 
         #expect(session.fileDragEvents == [.remoteDragStarted(paths: paths), .remoteDragTaken])
         #expect(model.transfers.items.count == 2)

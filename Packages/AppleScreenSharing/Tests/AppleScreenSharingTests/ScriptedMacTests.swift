@@ -241,16 +241,12 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
 
     @Test func threeWrongPasswordsEndAsAnAuthenticationFailure() async {
         let prompts = PasswordList(["a", "b", "c", "d"])
-        await #expect(throws: ConnectionFailure.self) {
+        let error = await #expect(throws: ConnectionFailure.self) {
             _ = try await AppleScreenSharingBackend().connect(request(ScriptedMacTransport(), prompts: prompts))
         }
-        do {
-            _ = try await AppleScreenSharingBackend().connect(request(ScriptedMacTransport(), prompts: PasswordList(["a", "b", "c", "d"])))
-        } catch {
-            guard case .authenticationFailed = error else {
-                Issue.record("failed as \(error)")
-                return
-            }
+        guard case .authenticationFailed = error else {
+            Issue.record("expected authenticationFailed, got \(String(describing: error))")
+            return
         }
         #expect(prompts.asked.withLock { $0.count } == 3)
     }
