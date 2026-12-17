@@ -26,9 +26,9 @@ public struct AppleScreenSharingBackend: RemoteDesktopBackend {
     /// for tools and support logs. Called from any thread; must not block.
     public var diagnostics: (@Sendable (String) -> Void)?
 
-    /// Which picture codec to ask a Mac for in High Performance.
+    /// Which picture codec to ask for in High Performance.
     public enum VideoCodecPreference: Sendable, Hashable {
-        /// HEVC 4:4:4 where this device decodes it in hardware, H.264 elsewhere.
+        /// HEVC for WayShare. For Macs, HEVC 4:4:4 with hardware support and H.264 elsewhere.
         case automatic
         /// HEVC Range Extensions 4:4:4: sharper text and colour, half the bit rate of H.264.
         case hevc
@@ -238,15 +238,18 @@ public struct AppleScreenSharingBackend: RemoteDesktopBackend {
                 diagnostics?("on a cellular or metered network: starting in the constrained media profile")
                 timing.bandwidthProfile = .constrained
             }
+            let isMac = ARDConnection.isMac(offering: established.offeredSecurityTypes)
+            // WayShare uses 4:2:0 HEVC. It does not need the Mac's 4:4:4 hardware decoder.
+            let wantsMacCodec = mode == .highPerformance && (isMac || videoCodec != .automatic)
             let session = ARDSession(
                 connection: connection, transport: transport, serverInit: established.serverInit, mode: mode,
                 options: request.options,
                 security: established.isEncrypted ? "\(established.usedSecurityType), AES-128 records" : "\(established.usedSecurityType), not encrypted",
                 isEncrypted: established.isEncrypted,
                 serverAuthenticated: established.usedSecurityType == .srp,
-                videoCodec: mode == .highPerformance ? resolvedVideoCodec : .hevc,
-                allowsHDR: mode == .highPerformance && allowsHDR,
-                isMac: ARDConnection.isMac(offering: established.offeredSecurityTypes),
+                videoCodec: wantsMacCodec ? resolvedVideoCodec : .hevc,
+                allowsHDR: mode == .highPerformance && isMac && allowsHDR,
+                isMac: isMac,
                 inputKey: established.inputKey, timing: timing, diagnostics: diagnostics
             )
             await session.start()
@@ -709,7 +712,9 @@ public final class ARDSession: RemoteSession {
             capabilities.audio = .available(ARDAudio(core: core))
             capabilities.statistics = .available(ARDStatistics(core: core))
             // A Mac makes HDR pictures only in the full media profile.
-            if !core.allowsHDR {
+            if !core.isMac {
+                capabilities.highDynamicRange = .unavailable(.notSupportedByServer)
+            } else if !core.allowsHDR {
                 capabilities.highDynamicRange = .unavailable(.notSupportedByDevice)
             } else if core.timing.bandwidthProfile == .constrained {
                 capabilities.highDynamicRange = .unavailable(.lowBandwidth)
@@ -897,8 +902,7 @@ final class ARDStatistics: SessionStatisticsSource {
                         roundTripTime: nil,
                         decodeLatency: nil,
                         videoCodec: current.first?.codec.map { codec in
-                            guard codec == .hevc else { return "H.264" }
-                            return core.shared.withLock { $0.layout.displays.contains(where: \.isHDR) } ? "HEVC 4:4:4 10-bit HDR" : "HEVC 4:4:4"
+                            core.formatName(codec, hdr: core.shared.withLock { $0.layout.displays.contains(where: \.isHDR) })
                         }
                     ))
                     previous = current

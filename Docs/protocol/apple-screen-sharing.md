@@ -484,9 +484,19 @@ decode HEVC 4:4:4:
 - It has no refresh pictures, so every lost packet costs a keyframe. At 1 % loss each way the picture
   froze at the first loss and stayed frozen.
 
-**Strips** (`tilesPerFrame` 4) are, according to the reference, one HEVC stream cut into four strips
-that predict from each other, with no refresh pictures *(reference; not used)*. They allow a keyframe
-every 10 ms, which makes a lossy start possible by brute force but every later loss expensive.
+**Strips**. For [WayShare v0.4.0](https://github.com/wesleygrimes/wayshare/blob/v0.4.0/src/encode/mod.rs)
+MiniBook offers HEVC with `tilesPerFrame` set to 4. A Mac still gets one picture per display.
+WayShare encodes four horizontal strips in one prediction chain. Each strip is a quarter of the
+display height rounded up to 16 rows. The bottom of the last strip may need cropping.
+
+The [packetizer](https://github.com/wesleygrimes/wayshare/blob/v0.4.0/src/hp/packetizer.rs) sends
+each strip on its own SSRC (aligned base plus strip index), with independent packet numbers.
+The packet count and marker apply to that strip. A 16-bit decoding order number follows the HEVC
+payload header, including on every fragment. It advances once per transmitted strip, skipping
+unchanged regions without leaving gaps. The final slice has an escaped control trailer whose
+end-of-display bit marks the last strip sent. MiniBook submits the strips in decoding order to
+one decoder and publishes a complete frame at that mark, retaining unchanged strips. A lost
+strip requires a new keyframe.
 
 ### Sound
 
@@ -939,6 +949,9 @@ A new request during High Performance stops the old stream and reoffers media po
 A still desktop can leave the control channel idle. In Standard mode MiniBook requests a single
 pixel after a quiet interval. A non-incremental request gets an immediate reply even without
 damage. In High Performance mode the video sender continues reporting over UDP.
+
+The simulator tests cover this startup sequence and synthetic encrypted strip packets.
+The test-pattern server alone does not exercise the live Hyprland encoder.
 
 ## A Mac as a plain VNC server
 

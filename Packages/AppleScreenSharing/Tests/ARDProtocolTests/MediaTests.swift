@@ -122,14 +122,17 @@ private let sampleOffer = MediaOffer(
         #expect(fields.suffix(2).map(\.field) == [14, 16])
     }
 
-    @Test func videoBlobCarriesSizeTilesAndBothCodecs() throws {
-        let blob = try open(try dissect(sampleOffer.message()).videos[0].offer).blob
+    @Test(arguments: [1, 4])
+    func videoBlobCarriesSizeTilesAndBothCodecs(tiles: Int) throws {
+        var offer = sampleOffer
+        offer.videos[0].tilesPerFrame = tiles
+        let blob = try open(try dissect(offer.message()).videos[0].offer).blob
         let fields = protobufFields(blob)
         let stream = protobufFields(try #require(fields.first { $0.field == 5 }?.bytes))
         #expect(stream.first { $0.field == 1 }?.value == 0x3333_4444)
         #expect(stream.first { $0.field == 4 }?.value == 2880)
         #expect(stream.first { $0.field == 5 }?.value == 1800)
-        #expect(stream.first { $0.field == 6 }?.value == 1)
+        #expect(stream.first { $0.field == 6 }?.value == UInt64(tiles))
         let codecs = stream.filter { $0.field == 3 }.compactMap(\.bytes).map(protobufFields)
         #expect(codecs.map { $0.first?.value } == [123, 100])
         #expect(String(decoding: try #require(codecs[1].first { $0.field == 3 }?.bytes), as: UTF8.self).hasPrefix("FLS;LF:-1;POS:5;"))

@@ -16,6 +16,21 @@ public struct AccessUnit: Sendable, Equatable {
     /// The Mac asked for this picture to be acknowledged.
     public var wantsAcknowledgement: Bool
 
+    /// A horizontal part of the display in a multi-strip HEVC stream.
+    public struct Strip: Sendable, Equatable {
+        public let index: Int
+        public let order: UInt16
+        public let endsFrame: Bool
+
+        public init(index: Int, order: UInt16, endsFrame: Bool) {
+            self.index = index
+            self.order = order
+            self.endsFrame = endsFrame
+        }
+    }
+
+    public var strip: Strip?
+
     /// The picture as an Annex B byte stream: each NAL unit behind a four-byte start code.
     public var annexB: Data {
         var output = Data(capacity: nalUnits.reduce(0) { $0 + $1.count + 4 })
