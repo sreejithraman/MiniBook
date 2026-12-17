@@ -224,8 +224,11 @@ jobs:
         id: iphone
         shell: bash
         run: |
-          xcodebuild test-without-building -project MiniBook.xcodeproj -scheme MiniBook \
-            -destination "platform=iOS Simulator,id=$TEST_PHONE" -derivedDataPath DerivedData \
+          # The test run file the build wrote. Unlike the project, it needs no package resolution.
+          runs=(DerivedData/Build/Products/*.xctestrun)
+          [[ ${#runs[@]} == 1 && -f "${runs[0]}" ]] || { echo "::error::Expected one .xctestrun, found: ${runs[*]}"; exit 1; }
+          xcodebuild test-without-building -xctestrun "${runs[0]}" \
+            -destination "platform=iOS Simulator,id=$TEST_PHONE" \
             -test-timeouts-enabled YES -default-test-execution-time-allowance 600 \
             -resultBundlePath "$RUNNER_TEMP/MiniBook.xcresult" \
             -parallel-testing-enabled NO -collect-test-diagnostics never \
