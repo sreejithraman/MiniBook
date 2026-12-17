@@ -45,6 +45,25 @@ if Scripts/test.sh; then
     exit 1
 fi
 
+# With --cache, xcodebuild tests the package, not the app project, against the given cache.
+cat > Scripts/xcodebuild <<'FAKE'
+#!/bin/bash
+[[ -z "${MINIBOOK_TEST_HOST:-}" && "$TEST_RUNNER_SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH" == 1 ]] || exit 1
+[[ " $* " == *" test -scheme MiniBookLibraries-Package "* && " $* " == *" COMPILATION_CACHE_CAS_PATH=/cas -quiet "* ]] && echo "package tests"
+FAKE
+chmod +x Scripts/xcodebuild
+[[ "$(MINIBOOK_TEST_HOST=unused Scripts/test.sh --cache /cas -quiet)" == "package tests" ]]
+if Scripts/test.sh --cache cas 2>/dev/null; then
+    echo "The cache must be an absolute path." >&2
+    exit 1
+fi
+mkdir MiniBook.xcodeproj
+if Scripts/test.sh --cache /cas 2>/dev/null; then
+    echo "xcodebuild must not test the app project in place of the package." >&2
+    exit 1
+fi
+rmdir MiniBook.xcodeproj
+
 # Restart only jobs that GitHub cancelled before they ran anything.
 job() { jq -nc --arg name "$1" --arg conclusion "$2" --arg runner "${3:-}" \
     '{name:$name, status:"completed", conclusion:$conclusion, runner_name:$runner,

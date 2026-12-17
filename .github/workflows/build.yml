@@ -68,7 +68,7 @@ jobs:
             exit 1
           fi
 
-  # One Mac archives the app, then runs the package tests unless only the app changed. GitHub often
+  # One Mac runs the package tests, unless only the app changed, then archives the app. GitHub often
   # never starts a Mac job (actions/runner-images#15291), so every extra Mac job is another chance
   # of a run that waits 15 minutes for nothing.
   archive:
@@ -88,6 +88,42 @@ jobs:
 
       - uses: ./.github/actions/xcode
         id: xcode
+
+      # Before XcodeGen: xcodebuild tests the package only where there is no app project.
+      - name: Restore the package compilation cache
+        id: package-cas
+        if: needs.checks.outputs.scope == 'full'
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ${{ runner.temp }}/package-compilation-cache
+          key: cas-packages-${{ steps.xcode.outputs.version }}-${{ github.sha }}
+          restore-keys: cas-packages-${{ steps.xcode.outputs.version }}-
+
+      - name: Test the packages
+        id: packages
+        if: needs.checks.outputs.scope == 'full'
+        run: |
+          Scripts/test.sh --cache "$RUNNER_TEMP/package-compilation-cache" \
+            -resultBundlePath "$RUNNER_TEMP/Packages.xcresult" -quiet
+
+      - name: Report the package tests
+        if: always() && (steps.packages.outcome == 'success' || steps.packages.outcome == 'failure')
+        shell: bash
+        run: |
+          report="$RUNNER_TEMP/package-tests.json"
+          xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/Packages.xcresult" > "$report"
+          jq -r '"Package tests — \(.passedTests) passed, \(.failedTests) failed, \(.skippedTests) skipped."' "$report" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+          jq -r '.testFailures[]? | .testName + " — " + .failureText' "$report"
+          # swift test counted about 1,400. Far fewer means a test bundle did not run.
+          jq -e '.totalTestCount >= 1000' "$report" >/dev/null || { echo "::error::Too few package tests ran."; exit 1; }
+
+      - name: Save the package compilation cache
+        if: env.SAVE_CACHES == 'true' && needs.checks.outputs.scope == 'full'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ${{ runner.temp }}/package-compilation-cache
+          key: ${{ steps.package-cas.outputs.cache-primary-key }}
 
       - name: Install XcodeGen
         run: brew install xcodegen
@@ -141,10 +177,6 @@ jobs:
           retention-days: 30
           # Already compressed.
           compression-level: 0
-
-      - name: Test the packages
-        if: needs.checks.outputs.scope == 'full'
-        run: Scripts/test.sh
 
   # Keep one check name for branch rules, including when a pull request needs no Mac.
   test:
