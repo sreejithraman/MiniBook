@@ -230,7 +230,7 @@ struct ControlStrip: View {
     }
 
     private func grip(collapsed: Bool, vertical: Bool) -> some View {
-        Button {
+        let button = Button {
             previousTarget = gripFrame
             session.setControlsCollapsed(!collapsed)
         } label: {
@@ -244,15 +244,18 @@ struct ControlStrip: View {
         .accessibilityAction(named: "Move Right") { session.moveControls(to: ControlStripPosition(edge: .right)) }
         .accessibilityAction(named: "Move Up") { session.moveControls(to: ControlStripPosition(edge: .top)) }
         .accessibilityAction(named: "Move Down") { session.moveControls(to: ControlStripPosition(edge: .bottom)) }
-        .accessibilityLabel(collapsed ? "Show Controls" : "Hide Controls")
-        .accessibilityShowsLargeContentViewer {
-            Label {
-                Text(collapsed ? "Show Controls" : "Hide Controls")
-            } icon: {
-                gripDots(vertical: vertical, diameter: 8)
+
+        let title: LocalizedStringKey = collapsed ? "Show Controls" : "Hide Controls"
+        return button
+            .accessibilityLabel(title)
+            .accessibilityShowsLargeContentViewer {
+                Label {
+                    Text(title)
+                } icon: {
+                    gripDots(vertical: vertical, diameter: 8)
+                }
             }
-        }
-        .accessibilityIdentifier(collapsed ? "expand-controls" : "collapse-controls")
+            .accessibilityIdentifier(collapsed ? "expand-controls" : "collapse-controls")
     }
 
     private func gripDots(vertical: Bool, diameter: CGFloat) -> some View {
