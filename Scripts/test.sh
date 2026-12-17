@@ -30,7 +30,7 @@ if [[ "${1:-}" == --cache ]]; then
     export TEST_RUNNER_SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH="$width"
     # One test bundle at a time, as swift test runs them: the timing-sensitive suites need the cores.
     exec xcodebuild test -scheme MiniBookLibraries-Package -destination 'platform=macOS,arch=arm64' \
-        -derivedDataPath DerivedData-packages -parallel-testing-enabled NO \
+        -derivedDataPath DerivedData-packages -parallel-testing-enabled NO -enableCodeCoverage NO \
         COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH="$cas" "$@"
 fi
 

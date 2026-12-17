@@ -117,6 +117,12 @@ jobs:
           jq -r '.testFailures[]? | .testName + " — " + .failureText' "$report"
           # swift test counted about 1,400. Far fewer means a test bundle did not run.
           jq -e '.totalTestCount >= 1000' "$report" >/dev/null || { echo "::error::Too few package tests ran."; exit 1; }
+          # Where the time went: the slowest bundles and tests.
+          xcrun xcresulttool get test-results tests --path "$RUNNER_TEMP/Packages.xcresult" > "$RUNNER_TEMP/package-tests-all.json"
+          jq -r '[.. | objects | select(.nodeType? == "Unit test bundle")] | sort_by(-(.durationInSeconds // 0))
+              | .[] | "\(.durationInSeconds // "?")s  \(.name)"' "$RUNNER_TEMP/package-tests-all.json" || true
+          jq -r '[.. | objects | select(.nodeType? == "Test Case")] | sort_by(-(.durationInSeconds // 0)) | .[:15]
+              | .[] | "\(.durationInSeconds // "?")s  \(.name)"' "$RUNNER_TEMP/package-tests-all.json" || true
 
       - name: Save the package compilation cache
         if: env.SAVE_CACHES == 'true' && needs.checks.outputs.scope == 'full'
