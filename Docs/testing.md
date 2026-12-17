@@ -305,17 +305,17 @@ before opening a pull request, run Build manually on that branch.
 Every run checks the delivery scripts without credentials. For a pull request, the workflow compares
 the proposed merge with the base branch to select the Mac jobs.
 
-| Changes | Mac jobs |
+| Changes | Mac work |
 | --- | --- |
 | Only `Docs/`, `.agents/` or Markdown at the repository root | None |
 | Only `App/` and any of the files above | Release archive |
-| Any other file, or a run outside a pull request | Release archive and all package tests |
+| Any other file, or a run outside a pull request | Release archive, then all package tests |
 
 The `test` check verifies that every selected job passed. When GitHub cancels a pull request's Mac
 job without giving it a machine, [Restart unstarted jobs](../.github/workflows/restart.yml) runs the
 failed jobs once more. It leaves alone any run in which a job started and failed, and runs on
-`main`, where a second attempt cannot sign a beta. The package tests run in one job, as
-`Scripts/test.sh` does locally.
+`main`, where a second attempt cannot sign a beta. The archive and the package tests share one Mac
+job, so a pull request waits for one machine. The tests run as `Scripts/test.sh` does locally.
 The archive job keeps the unsigned `MiniBook.xcarchive` zip for 30 days.
 
 On `main`, an independent iPhone job compiles the UI tests before starting the simulator and reports

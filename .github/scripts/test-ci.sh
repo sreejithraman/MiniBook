@@ -56,6 +56,8 @@ expect() { actual="$(decide)"; echo "Expected $1, decided $actual"; [[ "$actual"
 { job checks success runner; job archive cancelled; job packages failure runner
   job test failure runner; } | expect "a job ran and failed"
 { job checks failure runner; job archive cancelled; job test failure runner; } | expect "a job ran and failed"
+# The one Mac job ran and its package tests failed: a result, not something to start again.
+{ job checks success runner; job archive failure runner; job test failure runner; } | expect "no unstarted jobs"
 # A job cancelled after it started, as by its time limit, is a result.
 { job checks success runner; job packages cancelled runner; job test failure runner; } \
     | expect "no unstarted jobs"

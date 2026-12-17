@@ -68,6 +68,9 @@ jobs:
             exit 1
           fi
 
+  # One Mac archives the app, then runs the package tests unless only the app changed. GitHub often
+  # never starts a Mac job (actions/runner-images#15291), so every extra Mac job is another chance
+  # of a run that waits 15 minutes for nothing.
   archive:
     needs: checks
     if: needs.checks.outputs.scope != 'docs'
@@ -130,6 +133,11 @@ jobs:
           path: ${{ runner.temp }}/compilation-cache
           key: ${{ steps.cas.outputs.cache-primary-key }}
 
+      # Before the upload: a re-run of a failed job would upload the same artifact name again.
+      - name: Test the packages
+        if: needs.checks.outputs.scope == 'full'
+        run: Scripts/test.sh
+
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: MiniBook.xcarchive
@@ -139,26 +147,9 @@ jobs:
           # Already compressed.
           compression-level: 0
 
-  # One Mac compiles the package graph once. Split across Macs, each one spent three of its five
-  # minutes compiling the same graph, and each was one more machine to wait for.
-  packages:
-    needs: checks
-    if: needs.checks.outputs.scope == 'full'
-    runs-on: xcode-27
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: ./.github/actions/xcode
-
-      - name: Test
-        run: Scripts/test.sh
-
   # Keep one check name for branch rules, including when a pull request needs no Mac.
   test:
-    needs: [checks, archive, packages]
+    needs: [checks, archive]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -168,12 +159,11 @@ jobs:
           CHECKS: ${{ needs.checks.result }}
           SCOPE: ${{ needs.checks.outputs.scope }}
           ARCHIVE: ${{ needs.archive.result }}
-          PACKAGES: ${{ needs.packages.result }}
         run: |
-          echo "Checks $CHECKS, scope $SCOPE, archive $ARCHIVE, packages $PACKAGES"
+          echo "Checks $CHECKS, scope $SCOPE, archive $ARCHIVE"
           [[ "$CHECKS" == success ]]
-          case "$SCOPE/$ARCHIVE/$PACKAGES" in
-            docs/skipped/skipped|app/success/skipped|full/success/success) ;;
+          case "$SCOPE/$ARCHIVE" in
+            docs/skipped|app/success|full/success) ;;
             *) exit 1 ;;
           esac
 
