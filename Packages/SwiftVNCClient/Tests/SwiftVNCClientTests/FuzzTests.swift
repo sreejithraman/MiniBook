@@ -124,7 +124,9 @@ private struct Seeded: RandomNumberGenerator {
 
 /// LibVNCClient is C, parsing whatever a server sends. Run under AddressSanitizer
 /// (`swift test --sanitize=address --filter VNCFuzzTests`) to turn a quiet overrun into a failure.
-@Suite(.serialized) struct VNCFuzzTests {
+/// Each connection has its own pipe and server, and the batches mostly wait on them, so they run in
+/// parallel.
+@Suite struct VNCFuzzTests {
     /// One connection: the handshake, the first picture, then `payload` as the server's next
     /// messages, then a hang-up. The client must end, and end without crashing. With `lowColour`
     /// the client asks for 256 colours from the first picture on, so the payload is decoded, and
