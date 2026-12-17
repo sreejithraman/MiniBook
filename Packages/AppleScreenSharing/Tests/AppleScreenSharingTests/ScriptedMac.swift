@@ -1153,8 +1153,10 @@ final class ScriptedMac: Sendable {
                     } else if drag.isHeld {
                         viewerDrag = nil
                         // A Mac goes along with a drag only for a viewer whose pointer events are
-                        // sealed, and names a folder only when one is under the drop.
+                        // sealed, and names a folder only when one is under the drop. It is
+                        // recorded first: a test may look as soon as the viewer has the answer.
                         guard sealed != nil, let folder = options.dropFolder else { break }
+                        record.withLock { $0.namedDrops.append(drag.token) }
                         var destination = WireWriter()
                         destination.u8(ServerMessageType.dropDestination)
                         destination.zeros(3)
@@ -1162,7 +1164,6 @@ final class ScriptedMac: Sendable {
                         destination.u32(UInt32(folder.utf8.count))
                         destination.bytes(folder.utf8)
                         send(destination.data)
-                        record.withLock { $0.namedDrops.append(drag.token) }
                     }
                 case .encodings(let list):
                     if options.wayshareHighPerformance {
