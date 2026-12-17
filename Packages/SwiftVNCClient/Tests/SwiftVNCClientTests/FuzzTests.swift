@@ -135,10 +135,36 @@ private func missedEnd(hungUp: ContinuousClock.Instant, ended: ContinuousClock.I
     return ended - hungUp > endLimit ? "ended \(ended - hungUp) after the server hung up" : nil
 }
 
-/// Ends a test at its first client that misses `endLimit`, so its remaining runs do not each
-/// wait `lateWatch` as well.
-private struct ClientDidNotEnd: Error, CustomStringConvertible {
+/// Ends a test at its first stuck client, so its remaining runs do not each wait as long.
+private struct ClientStuck: Error, CustomStringConvertible {
     let description: String
+}
+
+/// The result of `operation`, or `ClientStuck` once `limit` has passed. It does not wait for
+/// `operation` to end: a client stuck in C ignores cancellation, and the test must still end.
+private func within<T: Sendable>(
+    _ limit: Duration, _ what: String, _ operation: @escaping @Sendable () async throws -> T
+) async throws -> T {
+    let resumed = Mutex(false)
+    return try await withCheckedThrowingContinuation { continuation in
+        @Sendable func finish(_ result: Result<T, any Error>) {
+            guard resumed.withLock({ let first = !$0; $0 = true; return first }) else { return }
+            continuation.resume(with: result)
+        }
+        let timer = Task {
+            try await Task.sleep(for: limit)
+            await printThreadStacks()
+            finish(.failure(ClientStuck(description: "\(what) took longer than \(limit)")))
+        }
+        Task {
+            do {
+                finish(.success(try await operation()))
+            } catch {
+                finish(.failure(error))
+            }
+            timer.cancel()
+        }
+    }
 }
 
 private let stacksPrinted = Mutex(false)
@@ -161,10 +187,10 @@ private func printThreadStacks() async {
         return
     }
     let deadline = ContinuousClock.now + .seconds(60)
-    while sample.isRunning, ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(50)) }
+    while sample.isRunning, ContinuousClock.now < deadline, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(50)) }
     guard !sample.isRunning else {
         sample.terminate()
-        print("VNCFuzzTests gave up sampling its threads after 60 s")
+        print("VNCFuzzTests gave up sampling its threads")
         return
     }
     guard let stacks = try? String(contentsOf: file, encoding: .utf8) else {
@@ -178,13 +204,15 @@ private func printThreadStacks() async {
 /// LibVNCClient is C, parsing whatever a server sends. Run under AddressSanitizer
 /// (`swift test --sanitize=address --filter VNCFuzzTests`) to turn a quiet overrun into a failure.
 /// Each connection has its own pipe and server, and the batches mostly wait on them, so they run in
-/// parallel.
-@Suite struct VNCFuzzTests {
+/// parallel. A test that runs past its time limit is cancelled and fails, rather than holding up the
+/// whole run: a stuck client takes at most about 1.5 minutes to report.
+@Suite(.timeLimit(.minutes(2))) struct VNCFuzzTests {
     /// One connection: the handshake, the first picture, then `payload` as the server's next
     /// messages, then a hang-up. The client must end, and end without crashing. With `lowColour`
     /// the client asks for 256 colours from the first picture on, so the payload is decoded, and
     /// converted, as 8-bit pixels. Returns how many bells the client reported before it ended, or
-    /// nil if it never got that far. Throws `ClientDidNotEnd` if the client misses `endLimit`.
+    /// nil if it never got that far. Throws `ClientStuck` if the client takes 30 s to connect or
+    /// misses `endLimit`.
     @discardableResult
     private func run(_ payload: Data, lowColour: Bool = false) async throws -> Int? {
         let (clientEnd, serverEnd) = PipeEnd.pair()
@@ -212,7 +240,7 @@ private func printThreadStacks() async {
             serving.cancel()
         }
         do {
-            _ = try await client.connect()
+            _ = try await within(.seconds(30), "connecting") { try await client.connect() }
             let start = ContinuousClock.now
             while !updated.withLock({ $0 }), ContinuousClock.now - start < .seconds(3) { try await Task.sleep(for: .milliseconds(2)) }
             guard updated.withLock({ $0 }) else {
@@ -237,7 +265,7 @@ private func printThreadStacks() async {
                 try await waitForTheEnd(within: lateWatch)
                 let missed = missedEnd(hungUp: hungUp, ended: observed.withLock { $0.ended }) ?? "ended in time"
                 let serverState = served.withLock { $0 } ? "had finished" : "had not finished"
-                throw ClientDidNotEnd(description: """
+                throw ClientStuck(description: """
                     the client did not end within \(endLimit) of the hang-up: it \(missed), watched for \
                     \(ContinuousClock.now - hungUp). The server task \(serverState). \
                     Payload: \(payload.map { String(format: "%02x", $0) }.joined())
