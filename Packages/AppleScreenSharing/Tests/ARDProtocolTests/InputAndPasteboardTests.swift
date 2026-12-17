@@ -1,7 +1,7 @@
 // Copyright © 2026 Turing Software, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-import ARDProtocol
+@testable import ARDProtocol
 import ARDTestSupport
 import Foundation
 import RemoteDesktopCore
