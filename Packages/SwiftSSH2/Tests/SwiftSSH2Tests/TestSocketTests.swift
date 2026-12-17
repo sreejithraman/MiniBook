@@ -15,25 +15,17 @@ import Testing
     @Test func aReceiveThatTimesOutIsNotTheEndOfTheStream() throws {
         let echo = try EchoServer()
         defer { withExtendedLifetime(echo) {} }
-        let descriptor = socket(AF_INET, SOCK_STREAM, 0)
-        try #require(descriptor >= 0)
+        let descriptor = try connectedSocket(port: echo.port)
         defer { close(descriptor) }
-        var address = sockaddr_in()
-        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-        address.sin_family = sa_family_t(AF_INET)
-        address.sin_port = echo.port.bigEndian
-        address.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
-        let connected = withUnsafePointer(to: &address) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(descriptor, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
-        }
-        try #require(connected == 0)
-        var bound = timeval(tv_sec: 0, tv_usec: 100_000)
-        try #require(setsockopt(descriptor, SOL_SOCKET, SO_RCVTIMEO, &bound, socklen_t(MemoryLayout<timeval>.size)) == 0)
 
         var byte: UInt8 = 0
         let start = ContinuousClock.now
-        let timedOut = recv(descriptor, &byte, 1, 0)
-        let error = errno
+        var timedOut: Int
+        var error: Int32
+        repeat {
+            timedOut = recv(descriptor, &byte, 1, 0)
+            error = errno
+        } while timedOut < 0 && error == EINTR
         #expect(timedOut == -1)
         #expect(error == EAGAIN)
         #expect(ContinuousClock.now - start < .seconds(2))
@@ -43,14 +35,12 @@ import Testing
             let deadline = ContinuousClock.now + .seconds(10)
             while true {
                 let count = recv(descriptor, &byte, 1, 0)
-                guard count < 0, errno == EAGAIN, ContinuousClock.now < deadline else { return count }
+                guard count < 0, isWorthRetrying(errno), ContinuousClock.now < deadline else { return count }
             }
         }
         // Data and the end of the stream still come through as before.
-        byte = 7
-        let sent = send(descriptor, &byte, 1, 0)
-        #expect(sent == 1)
-        byte = 0
+        let sent = withUnsafeBytes(of: UInt8(7)) { sendAll($0, to: descriptor) }
+        #expect(sent == .sent)
         let echoed = receive()
         #expect(echoed == 1)
         #expect(byte == 7)
@@ -59,8 +49,8 @@ import Testing
         #expect(ended == 0)
     }
 
-    /// A read waits through any number of its timeouts and still gets the data; closing the
-    /// transport ends a waiting read at once, and later writes fail.
+    /// A read waits through its timeouts and still gets the data; closing the transport ends a
+    /// waiting read at once, and later writes fail.
     @Test func aTransportWaitsThroughItsTimeoutsAndStopsWhenClosed() async throws {
         let echo = try EchoServer()
         defer { withExtendedLifetime(echo) {} }
@@ -74,13 +64,15 @@ import Testing
             }
             return collected
         }
-        // Several of the read's 100 ms timeouts pass with nothing to read.
-        try await Task.sleep(for: .milliseconds(350))
+        let retried = try await becomesTrue { transport.timedOutReceives >= 2 }
+        try #require(retried, "the read never timed out and tried again")
         try await transport.write(late)
         #expect(try await reader.value == late)
 
+        let before = transport.timedOutReceives
         let waiting = Task { try await transport.read(upTo: 100) }
-        try await Task.sleep(for: .milliseconds(150))
+        let waited = try await becomesTrue { transport.timedOutReceives > before }
+        try #require(waited, "the second read never timed out and tried again")
         let start = ContinuousClock.now
         transport.closeNow()
         #expect(try await waiting.value == nil)
@@ -88,35 +80,83 @@ import Testing
         await #expect(throws: TestFailure.self) { try await transport.write(Data("too late".utf8)) }
     }
 
-    /// A time limit cancels a hung test and then waits for it to return, and an `SSHSession`
-    /// exchange carries on through cancellation. So the trait closes a test's connections when it is
-    /// cancelled, and whatever waits on them ends.
-    @Test func cancellingATestClosesItsConnections() async throws {
+    /// A time limit cancels a hung test and then waits for it to return. So the trait closes the
+    /// connections of a test that is cancelled, and whatever waits on them ends; another test's
+    /// connections, in a scope of their own, carry on.
+    @Test func cancellingATestClosesItsConnectionsAndNoOneElses() async throws {
         let echo = try EchoServer()
         defer { withExtendedLifetime(echo) {} }
         let test = try #require(Test.current)
         let testCase = Test.Case.current
         let trait: ClosesConnectionsWhenCancelled = .closesConnectionsWhenCancelled
-        let opened = Mutex<SocketTransport?>(nil)
+        let opened = Mutex<[String: SocketTransport]>([:])
         let outcome = Mutex<String?>(nil)
-        let scoped = Task {
+        let otherMayEnd = Mutex(false)
+        defer {
+            // Ends both scopes whatever happens below, so a failure cannot hang the run.
+            otherMayEnd.withLock { $0 = true }
+            for transport in opened.withLock({ Array($0.values) }) { transport.closeNow() }
+        }
+
+        let cancelled = Task {
             try await trait.provideScope(for: test, testCase: testCase) {
                 let transport = try SocketTransport(port: echo.port)
-                opened.withLock { $0 = transport }
+                opened.withLock { $0["cancelled"] = transport }
                 // Nothing is sent, so nothing comes back: the read waits until the connection closes.
                 let read = try await transport.read(upTo: 1)
                 outcome.withLock { $0 = read == nil ? "end of stream" : "data" }
             }
         }
-        try await Task.sleep(for: .milliseconds(200))
-        scoped.cancel()
-        let deadline = ContinuousClock.now + .seconds(5)
-        while outcome.withLock({ $0 }) == nil, ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(10))
+        let other = Task {
+            try await trait.provideScope(for: test, testCase: testCase) {
+                let transport = try SocketTransport(port: echo.port)
+                opened.withLock { $0["other"] = transport }
+                while !otherMayEnd.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(10)) }
+            }
         }
-        #expect(outcome.withLock { $0 } == "end of stream", "the read was still waiting 5 s after its test was cancelled")
-        // Ends the read whatever happened above, so a failure here cannot hang the run.
-        opened.withLock { $0 }?.closeNow()
-        try await scoped.value
+
+        let waiting = try await becomesTrue {
+            (opened.withLock { $0["cancelled"] }?.timedOutReceives ?? 0) >= 1 && opened.withLock { $0["other"] } != nil
+        }
+        try #require(waiting, "the read never started waiting")
+        cancelled.cancel()
+        let ended = try await becomesTrue(within: .seconds(5)) { outcome.withLock { $0 } != nil }
+        #expect(ended, "the read was still waiting 5 s after its test was cancelled")
+        #expect(outcome.withLock { $0 } == "end of stream")
+        try await cancelled.value
+
+        let survivor = try #require(opened.withLock { $0["other"] })
+        try await survivor.write(Data("ok".utf8))
+        var echoed = Data()
+        while echoed.count < 2, let chunk = try await survivor.read(upTo: 2 - echoed.count) { echoed.append(chunk) }
+        #expect(echoed == Data("ok".utf8))
+        otherMayEnd.withLock { $0 = true }
+        try await other.value
+    }
+
+    /// The suite's own trait, found by Swift Testing, holds this test's connections: ending them
+    /// ends a read on them, and a connection opened afterwards works.
+    @Test func theSuitesTraitHoldsThisTestsConnections() async throws {
+        let echo = try EchoServer()
+        defer { withExtendedLifetime(echo) {} }
+        let transport = try SocketTransport(port: echo.port)
+        defer { transport.closeNow() }
+        let reader = Task { try await transport.read(upTo: 1) }
+        let waiting = try await becomesTrue { transport.timedOutReceives >= 1 }
+        try #require(waiting, "the read never started waiting")
+
+        let start = ContinuousClock.now
+        let closed = ClosesConnectionsWhenCancelled.closeCurrentTestsConnections()
+        #expect(closed, "the suite's trait is not in effect")
+        if !closed { transport.closeNow() }
+        #expect(try await reader.value == nil)
+        #expect(ContinuousClock.now - start < .seconds(2))
+
+        let fresh = try SocketTransport(port: echo.port)
+        defer { fresh.closeNow() }
+        try await fresh.write(Data("ok".utf8))
+        var echoed = Data()
+        while echoed.count < 2, let chunk = try await fresh.read(upTo: 2 - echoed.count) { echoed.append(chunk) }
+        #expect(echoed == Data("ok".utf8))
     }
 }

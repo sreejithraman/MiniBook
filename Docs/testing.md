@@ -52,11 +52,15 @@ are simulated with a seeded impairment layer. Every back end also has to pass th
 `RemoteDesktopConformance`.
 
 On macOS a thread blocked on a socket can sleep through the data or the end of the stream it waits
-for, so test code bounds every wait on a socket and then tries again, as `SocketTransport` and
-`EchoServer` in `SwiftSSH2TestSupport` do with 100 ms timeouts. Give a suite that uses sockets a
-`.timeLimit`. A time limit only cancels a test and then waits for it, and `SSHSession` handshakes,
-logins and commands carry on through cancellation, so SSH suites also take
-`.closesConnectionsWhenCancelled`, which closes the test's `SocketTransport`s when it is cancelled.
+for, so test code bounds every wait on a socket and then tries again. `SwiftSSH2TestSupport` does this
+with 100 ms timeouts: `SocketTransport` (the transport of `SSHSessionTests`, `SFTPClientTests`,
+`LiveSSHTests` and `TestSocketTests`), `EchoServer`, and `connectedSocket` and `sendAll` for a test
+that works on a raw socket. Give a suite that uses sockets a `.timeLimit`. A time limit only cancels a
+test and then waits for it, and once an `SSHSession` is connected its logins, commands and SFTP calls
+carry on through cancellation. So SSH suites also take `.closesConnectionsWhenCancelled`, which aborts
+the test's sessions and closes its `SocketTransport`s when the test is cancelled or ends. It finds
+sessions however they connect, including `SSHConnectionTests` and `SSHEndToEndTests`, which go through
+`TCPByteStream`.
 
 ## Native libraries
 

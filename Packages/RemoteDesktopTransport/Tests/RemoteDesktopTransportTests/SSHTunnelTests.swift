@@ -27,12 +27,16 @@ private final class ScriptedPrompts: PromptHandler {
     }
 }
 
-@Suite(.serialized, .timeLimit(.minutes(2))) struct SSHConnectionTests {
+@Suite(.serialized, .timeLimit(.minutes(2)), .closesConnectionsWhenCancelled) struct SSHConnectionTests {
     static let server = Result { try LocalSSHServer() }
     var server: LocalSSHServer { get throws { try Self.server.get() } }
 
     private func login(key: String = "ed25519") throws -> SSHLogin {
-        SSHLogin(server: Endpoint(host: "127.0.0.1", port: try server.port), username: try server.username, privateKey: try server.keys[key], keyName: key)
+        login(to: try server, key: key)
+    }
+
+    private func login(to server: LocalSSHServer, key: String = "ed25519") -> SSHLogin {
+        SSHLogin(server: Endpoint(host: "127.0.0.1", port: server.port), username: server.username, privateKey: server.keys[key], keyName: key)
     }
 
     @Test func firstConnectionAsksAboutTheHostKeyAndLaterOnesDoNot() async throws {
@@ -164,6 +168,30 @@ private final class ScriptedPrompts: PromptHandler {
         await #expect(throws: TransportError.self) { _ = try await provider.openStream(port: freePort()) }
         let again = try await provider.openStream(port: echo.port)
         await again.close()
+        await connection.close()
+    }
+
+    /// Once logged in, a file exchange the server never answers carries on through cancellation, so a
+    /// time limit alone would leave the run waiting for this test. The suite's trait aborts the
+    /// test's sessions, the dedicated one for files included, and the exchange fails.
+    @Test func aStalledFileExchangeEndsWhenTheTestsConnectionsAreClosed() async throws {
+        let stalled = try LocalSSHServer(sftpNeverAnswers: true)
+        defer { stalled.stop() }
+        let echo = try EchoServer()
+        defer { withExtendedLifetime(echo) {} }
+        let connection = try await SSHConnection.establish(login(to: stalled), prompts: ScriptedPrompts([.trustHostKey(remember: false)]), hostKeys: InMemoryHostKeyStore())
+        // With a stream open, files get a connection of their own.
+        let stream = try await connection.openStream(toHost: "127.0.0.1", port: echo.port)
+        let files = SFTPFileTransfer(connection: connection)
+        let listing = Task { try await files.list(directory: NSHomeDirectory()) }
+        let stuck = try await becomesTrue { stalled.sftpStarted }
+        try #require(stuck, "the client never reached the stalled SFTP server")
+
+        let start = ContinuousClock.now
+        #expect(ClosesConnectionsWhenCancelled.closeCurrentTestsConnections(), "the suite's trait is not in effect")
+        await #expect(throws: (any Error).self) { _ = try await listing.value }
+        #expect(ContinuousClock.now - start < .seconds(3))
+        await stream.close()
         await connection.close()
     }
 

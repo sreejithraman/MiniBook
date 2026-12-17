@@ -63,8 +63,97 @@ func boundWaits(on descriptor: Int32) throws {
 
 /// Whether a failed receive or send should simply be tried again: it timed out (see
 /// ``waitSliceMilliseconds``) or a signal interrupted it.
-private func isWorthRetrying(_ code: Int32) -> Bool {
+public func isWorthRetrying(_ code: Int32) -> Bool {
     code == EAGAIN || code == EINTR
+}
+
+/// A TCP socket connected to `host:port`, on which every receive and send times out after
+/// ``waitSliceMilliseconds``. The connect itself runs without blocking and is waited for in slices,
+/// as a blocked `connect` or `poll` could sleep through its wakeup too; it gives up after `timeout`.
+public func connectedSocket(host: String = "127.0.0.1", port: UInt16, timeout: Duration = .seconds(10)) throws -> Int32 {
+    let descriptor = socket(AF_INET, SOCK_STREAM, 0)
+    guard descriptor >= 0 else { throw TestFailure("socket: \(String(cString: strerror(errno)))") }
+    do {
+        var one: Int32 = 1
+        setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
+        try boundWaits(on: descriptor)
+        var address = sockaddr_in()
+        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_port = port.bigEndian
+        address.sin_addr = in_addr(s_addr: inet_addr(host))
+        try connect(descriptor, to: address, within: timeout)
+    } catch {
+        close(descriptor)
+        throw TestFailure("connect to port \(port) failed: \(error)")
+    }
+    return descriptor
+}
+
+private func connect(_ descriptor: Int32, to address: sockaddr_in, within timeout: Duration) throws {
+    let flags = fcntl(descriptor, F_GETFL)
+    guard flags >= 0, fcntl(descriptor, F_SETFL, flags | O_NONBLOCK) == 0 else {
+        throw TestFailure("fcntl: \(String(cString: strerror(errno)))")
+    }
+    var address = address
+    let started = withUnsafePointer(to: &address) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.connect(descriptor, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+    }
+    if started != 0 {
+        let code = errno
+        guard code == EINPROGRESS || code == EINTR else { throw TestFailure(String(cString: strerror(code))) }
+        let deadline = ContinuousClock.now + timeout
+        while true {
+            var entry = pollfd(fd: descriptor, events: Int16(POLLOUT), revents: 0)
+            if poll(&entry, 1, waitSliceMilliseconds) > 0 { break }
+            guard ContinuousClock.now < deadline else { throw TestFailure("timed out after \(timeout)") }
+        }
+        var failure: Int32 = 0
+        var length = socklen_t(MemoryLayout<Int32>.size)
+        guard getsockopt(descriptor, SOL_SOCKET, SO_ERROR, &failure, &length) == 0 else {
+            throw TestFailure("getsockopt: \(String(cString: strerror(errno)))")
+        }
+        guard failure == 0 else { throw TestFailure(String(cString: strerror(failure))) }
+    }
+    guard fcntl(descriptor, F_SETFL, flags) == 0 else { throw TestFailure("fcntl: \(String(cString: strerror(errno)))") }
+}
+
+/// What came of ``sendAll(_:to:unless:)``.
+public enum SendOutcome: Equatable, Sendable {
+    case sent
+    /// `isClosed` said to stop before everything was sent.
+    case closed
+    /// `send` failed with this error.
+    case failed(Int32)
+}
+
+/// Sends all of `bytes` on a socket whose sends time out (see ``waitSliceMilliseconds``), through
+/// partial sends, timeouts and interruptions. `isClosed` is asked before each attempt, so a send to
+/// a connection that has been closed stops instead of reaching a descriptor that may have been reused.
+public func sendAll(_ bytes: UnsafeRawBufferPointer, to descriptor: Int32, unless isClosed: () -> Bool = { false }) -> SendOutcome {
+    var offset = 0
+    while offset < bytes.count {
+        if isClosed() { return .closed }
+        let sent = send(descriptor, bytes.baseAddress! + offset, bytes.count - offset, 0)
+        if sent > 0 {
+            offset += sent
+            continue
+        }
+        let code = errno
+        if sent < 0, isWorthRetrying(code) { continue }
+        return .failed(code)
+    }
+    return .sent
+}
+
+/// Whether `condition` holds within `limit`, looked at every 10 ms.
+public func becomesTrue(within limit: Duration = .seconds(10), _ condition: () -> Bool) async throws -> Bool {
+    let deadline = ContinuousClock.now + limit
+    while !condition() {
+        guard ContinuousClock.now < deadline else { return false }
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    return true
 }
 
 /// A TCP connection as an `SSHTransport`, on blocking sockets driven from a dispatch queue. Every
@@ -75,59 +164,19 @@ public final class SocketTransport: SSHTransport, @unchecked Sendable {
     private let writeQueue = DispatchQueue(label: "test.socket.write")
     private let lock = NSLock()
     private var isClosed = false
+    private var receiveTimeouts = 0
 
     /// Connects, giving up after `timeout`.
     public init(host: String = "127.0.0.1", port: UInt16, timeout: Duration = .seconds(10)) throws {
-        descriptor = socket(AF_INET, SOCK_STREAM, 0)
-        guard descriptor >= 0 else { throw TestFailure("socket: \(String(cString: strerror(errno)))") }
-        do {
-            var one: Int32 = 1
-            setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
-            try boundWaits(on: descriptor)
-            var address = sockaddr_in()
-            address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-            address.sin_family = sa_family_t(AF_INET)
-            address.sin_port = port.bigEndian
-            address.sin_addr = in_addr(s_addr: inet_addr(host))
-            try Self.connect(descriptor, to: address, within: timeout)
-        } catch {
-            Darwin.close(descriptor)
-            throw TestFailure("connect to port \(port) failed: \(error)")
-        }
+        descriptor = try connectedSocket(host: host, port: port, timeout: timeout)
         OpenedConnections.current?.add(self)
     }
 
-    /// Connects without blocking and waits for it in slices, as a blocked `connect` or `poll` could
-    /// sleep through its wakeup too.
-    private static func connect(_ descriptor: Int32, to address: sockaddr_in, within timeout: Duration) throws {
-        let flags = fcntl(descriptor, F_GETFL)
-        guard flags >= 0, fcntl(descriptor, F_SETFL, flags | O_NONBLOCK) == 0 else {
-            throw TestFailure("fcntl: \(String(cString: strerror(errno)))")
-        }
-        var address = address
-        let started = withUnsafePointer(to: &address) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.connect(descriptor, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
-        }
-        if started != 0 {
-            let code = errno
-            guard code == EINPROGRESS || code == EINTR else { throw TestFailure(String(cString: strerror(code))) }
-            let deadline = ContinuousClock.now + timeout
-            while true {
-                var entry = pollfd(fd: descriptor, events: Int16(POLLOUT), revents: 0)
-                if poll(&entry, 1, waitSliceMilliseconds) > 0 { break }
-                guard ContinuousClock.now < deadline else { throw TestFailure("timed out after \(timeout)") }
-            }
-            var failure: Int32 = 0
-            var length = socklen_t(MemoryLayout<Int32>.size)
-            guard getsockopt(descriptor, SOL_SOCKET, SO_ERROR, &failure, &length) == 0 else {
-                throw TestFailure("getsockopt: \(String(cString: strerror(errno)))")
-            }
-            guard failure == 0 else { throw TestFailure(String(cString: strerror(failure))) }
-        }
-        guard fcntl(descriptor, F_SETFL, flags) == 0 else { throw TestFailure("fcntl: \(String(cString: strerror(errno)))") }
-    }
-
     private var closed: Bool { lock.withLock { isClosed } }
+
+    /// How many of this transport's receives have timed out and been tried again: for a test that
+    /// needs to know a read really waited.
+    public var timedOutReceives: Int { lock.withLock { receiveTimeouts } }
 
     public func read(upTo maxLength: Int) async throws -> Data? {
         try await withCheckedThrowingContinuation { continuation in
@@ -142,6 +191,7 @@ public final class SocketTransport: SSHTransport, @unchecked Sendable {
                     }
                     if count == 0 { break }
                     let code = errno
+                    if code == EAGAIN { lock.withLock { receiveTimeouts += 1 } }
                     if isWorthRetrying(code) { continue }
                     continuation.resume(throwing: TestFailure("recv: \(String(cString: strerror(code)))"))
                     return
@@ -154,23 +204,14 @@ public final class SocketTransport: SSHTransport, @unchecked Sendable {
     public func write(_ data: Data) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
             writeQueue.async { [self] in
-                var offset = 0
-                while offset < data.count {
-                    guard !closed else {
-                        continuation.resume(throwing: TestFailure("send: the connection is closed"))
-                        return
-                    }
-                    let sent = data.withUnsafeBytes { send(descriptor, $0.baseAddress! + offset, data.count - offset, 0) }
-                    if sent > 0 {
-                        offset += sent
-                        continue
-                    }
-                    let code = errno
-                    if sent < 0, isWorthRetrying(code) { continue }
+                switch data.withUnsafeBytes({ sendAll($0, to: descriptor, unless: { self.closed }) }) {
+                case .sent:
+                    continuation.resume()
+                case .closed:
+                    continuation.resume(throwing: TestFailure("send: the connection is closed"))
+                case .failed(let code):
                     continuation.resume(throwing: TestFailure("send: \(String(cString: strerror(code)))"))
-                    return
                 }
-                continuation.resume()
             }
         }
     }
@@ -212,7 +253,10 @@ public final class LocalSSHServer: @unchecked Sendable {
     public private(set) var keys: [String: Data] = [:]
     public private(set) var hostFingerprint = ""
 
-    public init() throws {
+    /// Set `sftpNeverAnswers` for a server whose SFTP subsystem starts, takes what it is sent and
+    /// never replies, as a stalled file server would; ``sftpStarted`` then says when a client has
+    /// reached it.
+    public init(sftpNeverAnswers: Bool = false) throws {
         directory = FileManager.default.temporaryDirectory.appending(path: "swiftssh2-\(UUID().uuidString.prefix(8))")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         port = freePort()
@@ -238,6 +282,11 @@ public final class LocalSSHServer: @unchecked Sendable {
         }
         try authorized.write(toFile: path("authorized_keys"), atomically: true, encoding: .utf8)
 
+        // sshd runs a subsystem with the user's shell; the stalled one marks that it started, then
+        // reads until the channel closes.
+        let sftp = sftpNeverAnswers
+            ? "/usr/bin/touch '\(path("sftp-started"))'; exec /bin/cat > /dev/null"
+            : "/usr/libexec/sftp-server -u 022"
         let configuration = """
         Port \(port)
         ListenAddress 127.0.0.1
@@ -251,7 +300,7 @@ public final class LocalSSHServer: @unchecked Sendable {
         PubkeyAuthentication yes
         AllowTcpForwarding yes
         # File-mode assertions need a known mask even when the test runner uses 077.
-        Subsystem sftp /usr/libexec/sftp-server -u 022
+        Subsystem sftp \(sftp)
         LogLevel DEBUG1
         # Tests fail logins on purpose, all from 127.0.0.1. OpenSSH 9.8 and later then refuse the
         # address for a while once its failures add up to 15 s of penalty (four failed logins),
@@ -293,6 +342,11 @@ public final class LocalSSHServer: @unchecked Sendable {
     deinit {
         stop()
         try? FileManager.default.removeItem(at: directory)
+    }
+
+    /// Whether a client has reached the SFTP subsystem of a server made with `sftpNeverAnswers`.
+    public var sftpStarted: Bool {
+        FileManager.default.fileExists(atPath: directory.appending(path: "sftp-started").path)
     }
 
     public func stop() {
@@ -415,17 +469,8 @@ public final class EchoServer: @unchecked Sendable {
                 if isWorthRetrying(errno) { continue }
                 return
             }
-            var offset = 0
-            while offset < count {
-                let sent = buffer.withUnsafeBytes { send(client, $0.baseAddress! + offset, count - offset, 0) }
-                if sent > 0 {
-                    offset += sent
-                } else if sent < 0, isWorthRetrying(errno) {
-                    continue
-                } else {
-                    return
-                }
-            }
+            let echoed = buffer.withUnsafeBytes { sendAll(UnsafeRawBufferPointer(rebasing: $0[0..<count]), to: client) }
+            guard echoed == .sent else { return }
         }
     }
 }
