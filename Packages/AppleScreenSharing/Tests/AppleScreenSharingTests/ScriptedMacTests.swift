@@ -432,7 +432,7 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
         #expect(colours(of: try #require(await session.frames(for: display.id).next())) == expected(width: 64, height: 48))
         await session.disconnect()
 
-        await #expect(throws: ConnectionFailure.modeUnavailable(mode: .highPerformance, reason: .notPermitted)) {
+        await #expect(throws: ConnectionFailure.modeUnavailable(mode: .highPerformance, reason: .requiresStreamEncryption)) {
             _ = try await AppleScreenSharingBackend().connect(ConnectionRequest(
                 options: SessionOptions(mode: .require(.highPerformance)), transport: ScriptedMacTransport(options: options, supportsDatagrams: true),
                 prompts: StaticPromptHandler(username: "tester", password: "s3cret")
@@ -493,6 +493,32 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
         await until("the key", timeout: .seconds(5)) { keys().count >= 2 }
         // Meta, a Mac's Option, is Command to wayshare.
         #expect(keys() == [.key(keysym: 0xffe9, isDown: true), .key(keysym: 0xffe9, isDown: false)])
+
+        // An idle WayShare desktop sends no Mac status heartbeats.
+        let connected = try #require(session as? ARDSession)
+        let idle = ContinuousClock.now + .seconds(30)
+        let before = connected.core.connection.lastReceivedAt
+        connected.core.checkControlHealth(at: idle)
+        await until("the idle screen to answer the probe") {
+            server.record.withLock { $0.messages.contains(.updateRequest(incremental: false, x: 0, y: 0, width: 1, height: 1)) }
+                && connected.core.connection.lastReceivedAt > before
+        }
+        connected.core.checkControlHealth(at: idle + .seconds(20))
+        #expect(session.state == .connected)
+        await session.disconnect()
+    }
+
+    @Test func anUnansweredWayShareProbeEndsAStandardSession() async throws {
+        var options = Self.wayshare
+        options.ignoresPixelProbes = true
+        let transport = ScriptedMacTransport(options: options)
+        let session = try await AppleScreenSharingBackend().connect(request(transport))
+        let connected = try #require(session as? ARDSession)
+        let idle = ContinuousClock.now + .seconds(30)
+        connected.core.checkControlHealth(at: idle)
+        #expect(session.state == .connected)
+        connected.core.checkControlHealth(at: idle + .seconds(20))
+        #expect(session.state.isDisconnected)
         await session.disconnect()
     }
 
@@ -979,10 +1005,11 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
                 break
             }
         }
-        guard case .connectionLost = reason else {
+        guard case .connectionLost(let detail) = reason else {
             Issue.record("ended as \(String(describing: reason))")
             return
         }
+        #expect(detail == "The remote computer stopped responding.")
     }
 
     /// Switching to observing lets go of what the viewer holds: an observer's input, releases
@@ -1276,6 +1303,34 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
 
     static func display(_ session: any RemoteSession) throws -> RemoteDisplay {
         try #require(session.layout.displays.first)
+    }
+
+    @Test(arguments: [true, false])
+    func wayshareStartsVideoAtItsActualSize(fitToDevice: Bool) async throws {
+        var options = ScriptedMac.Options()
+        options.securityTypes = [36]
+        options.isWayshare = true
+        options.wayshareHighPerformance = true
+        options.width = 640
+        options.height = 360
+        let transport = ScriptedMacTransport(options: options, supportsDatagrams: true)
+        var request = Self.request(transport, displays: [Self.size(922, 1356)])
+        if !fitToDevice { request.options.displays = .physical(.all) }
+        let session = try await Self.backend.connect(request)
+        #expect(session.info.isEncrypted)
+        #expect(session.info.mode == .highPerformance)
+        #expect(transport.latest.offerCount == 1)
+        let display = try Self.display(session)
+        let frame = try #require(await session.frames(for: display.id).next())
+        #expect(frame.pixelSize == PixelSize(width: 640, height: 360))
+        if fitToDevice {
+            let configuration = try #require(session.capabilities.displayConfiguration.value)
+            try await configuration.setVirtualDisplays([Self.size(1356, 922)])
+            await until("the resized session to come back") { (try? Self.display(session).state) == .live }
+            #expect(transport.latest.offerCount == 2)
+            #expect(try Self.display(session).pixelSize == frame.pixelSize)
+        }
+        await session.disconnect()
     }
 
     @Test func theComputersOwnDisplaysAreMadeAsVirtualOnesOfTheirSize() async throws {

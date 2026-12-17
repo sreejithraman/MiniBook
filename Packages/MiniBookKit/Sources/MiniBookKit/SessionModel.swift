@@ -2220,7 +2220,7 @@ public final class SessionModel: Identifiable {
         if !info.isEncrypted, !info.isTunnelled {
             show(SessionBanner(
                 kind: .fallback,
-                title: String(localized: "Connected Without Encryption", bundle: #bundle),
+                title: String(localized: "Screen Sharing Isn’t Encrypted", bundle: #bundle),
                 message: String(localized: "\(fallback.step.mode.title) isn’t available. \(why) \(SessionBanner.notEncryptedMessage)", bundle: #bundle)
             ))
             return

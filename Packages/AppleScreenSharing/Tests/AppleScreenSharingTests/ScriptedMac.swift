@@ -209,6 +209,9 @@ final class ScriptedMac: Sendable {
         /// wayshare only: offer the record layer, as `--stream-encryption` does. It sends the keys
         /// once the viewer asks, and drops a viewer whose switch to records comes before them.
         var wayshareEncrypts = true
+        /// A single WayShare output with High Performance enabled and resizing disabled.
+        var wayshareHighPerformance = false
+        var ignoresPixelProbes = false
         /// Someone else is at the console: a viewer that asks gets a session-select offer.
         var consoleUser: String?
         /// The console user's answers to successive requests to share; true lets the viewer in.
@@ -985,7 +988,10 @@ final class ScriptedMac: Sendable {
             // One display, and wayshare's messages.
             nameField.u16(0)
             nameField.u32(1 << 5)
-            nameField.bytes(Data(MessageBitmap(types: [0, 2, 3, 4, 5, 6, 9, 33] + (options.wayshareEncrypts ? [18] : []), byteCount: 16).bytes))
+            var types: [UInt8] = [0, 2, 3, 4, 5, 6, 9, 33]
+            if options.wayshareEncrypts { types.append(18) }
+            if options.wayshareHighPerformance { types += [28, 29] }
+            nameField.bytes(Data(MessageBitmap(types: types, byteCount: 16).bytes))
         } else if !options.answersInPlainForm {
             nameField.u16(0)
             // May control (or only watch), extended, two virtual displays; and session select
@@ -1109,6 +1115,7 @@ final class ScriptedMac: Sendable {
         var ciphertext = InboundBuffer()
         var plaintext = InboundBuffer()
         var codec: Int32?
+        var acceptsLayout = false
         // Sealed input is taken only by a Mac that said so, under the record layer's key.
         let inputKey = options.takesEncryptedInput && !options.isWayshare ? keys?.key : nil
         // The viewer's drag over the picture: its token, and whether its button has gone down.
@@ -1158,6 +1165,11 @@ final class ScriptedMac: Sendable {
                         record.withLock { $0.namedDrops.append(drag.token) }
                     }
                 case .encodings(let list):
+                    if options.wayshareHighPerformance {
+                        acceptsLayout = list.contains(Encoding.appleDisplayLayout.rawValue)
+                        if list.contains(Encoding.appleMediaStream.rawValue), offerCount == 0 { sendPorts() }
+                        break
+                    }
                     // A Mac codes the picture with the first picture codec the list names.
                     let first = list.first { $0 == Encoding.zlib.rawValue || $0 == Encoding.appleAdaptive.rawValue }
                     // In High Performance the layout is of the displays the viewer configures.
@@ -1168,9 +1180,20 @@ final class ScriptedMac: Sendable {
                 case .curtain(let curtained, _) where options.standardLayoutFlags.contains(.curtain):
                     send(layoutUpdate(flags: curtained ? [.onVirtualDisplay, .curtain] : [.onConsole, .lockScreen]))
                 case .displayConfiguration(let modes, _):
+                    if options.wayshareHighPerformance {
+                        // WayShare replies immediately, and never replays a skipped layout.
+                        guard acceptsLayout else { break }
+                        let width = UInt32(options.width), height = UInt32(options.height)
+                        media.withLock { $0.screens = [VirtualDisplayMode(pixelWidth: width, pixelHeight: height, pointWidth: width, pointHeight: height)] }
+                        sendLayout(flags: [.onVirtualDisplay, .onConsole])
+                        if offerCount > 0 { sendPorts() }
+                        break
+                    }
                     configured(modes)
                 case .mediaOffer(let keys):
                     offered(keys)
+                case .updateRequest(incremental: false, _, _, 1, 1) where options.ignoresPixelProbes:
+                    break
                 case .updateRequest(incremental: false, _, _, _, _):
                     if codec == Encoding.appleAdaptive.rawValue {
                         for update in adaptiveWhiteScreen() { send(update) }
