@@ -176,7 +176,7 @@ public final class MediaStreamReceiver: Sendable {
             return now - since >= gap
         }
 
-        /// Whether the timer should make (or repeat) the request now.
+        /// Whether to make (or repeat) the request now, on loss or from the timer.
         func owesRestartRequest(at now: ContinuousClock.Instant, timing: Timing) -> Bool {
             guard depacketizer.isWaitingForRestart, mediaSSRC != nil, acceptsRestartRequest(at: now, gap: timing.serverGap) else { return false }
             guard let requested = restartRequestedAt else { return true }
@@ -701,10 +701,9 @@ public final class MediaStreamReceiver: Sendable {
             leg.statistics.losses += 1
             if leg.strips != nil { leg.rate.lost(run: 1) }
             events.append(.pictureLoss(leg: index))
-            // Asked at once where the Mac will listen; otherwise the timer asks the moment it will.
-            leg.restartRequestedAt = nil
+            // More strips can expire while the same keyframe request is outstanding.
             if leg.waitingSince == nil { leg.waitingSince = arrival }
-            if leg.acceptsRestartRequest(at: arrival, gap: timing.serverGap), let request = Self.restartRequest(&leg) { replies.append(request) }
+            if leg.owesRestartRequest(at: arrival, timing: timing), let request = Self.restartRequest(&leg) { replies.append(request) }
         case .picture(let unit):
             // A partial keyframe cannot end the wait for a usable display frame.
             if unit.strip?.endsFrame != false {

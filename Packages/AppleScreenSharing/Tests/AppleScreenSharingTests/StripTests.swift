@@ -42,7 +42,9 @@ import Testing
 
     @Test(arguments: [1, 3])
     func aMissingStripRequiresAKeyframeEvenOnAStillDesktop(missing: Int) async throws {
-        let peer = try await FakeMac(decodes: false)
+        var timing = FakeMac.quick
+        timing.repeatInterval = .seconds(3)
+        let peer = try await FakeMac(timing: timing, decodes: false)
         defer { peer.receiver.stop() }
         var offer = FakeMac.offer
         offer.videos[0].tilesPerFrame = 4
@@ -56,10 +58,15 @@ import Testing
         #expect(peer.receiver.videoStatistics(leg: 0).streamStartedAt == waiting)
         #expect(peer.units.count == missing)
         #expect(peer.receiver.videoStatistics(leg: 0).pictures == 0)
-        #expect(await peer.nextRequests("a new intra picture").contains("keyframe request"))
+        #expect(await peer.nextRequests("a new intra picture") == ["keyframe request"])
 
-        // A delta cannot repair the prediction chain. The next complete keyframe can.
+        // Expiring a delta while waiting for the keyframe must respect the retry interval.
         for packet in WayShareVideo.packets(4) { peer.channel.arrive(try sender.protect(packet)) }
+        await until("the delta expires", timeout: .seconds(1)) { peer.events.filter { $0 == "loss" }.count == 2 }
+        await peer.settle()
+        #expect(peer.requests().isEmpty)
+
+        // The next complete keyframe restores the prediction chain.
         for index in 0..<4 {
             for var packet in WayShareVideo.packets(index, start: 5) {
                 packet[3] &+= 10
