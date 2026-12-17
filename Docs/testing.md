@@ -309,20 +309,18 @@ the proposed merge with the base branch to select the Mac jobs.
 | --- | --- |
 | Only `Docs/`, `.agents/` or Markdown at the repository root | None |
 | Only `App/` and any of the files above | Release archive |
-| Any other file, or a run outside a pull request | All package tests, then the release archive |
+| Any other file, or a run outside a pull request | Release archive, then all package tests |
 
 The `test` check verifies that every selected job passed. When GitHub cancels a pull request's Mac
 job without giving it a machine, [Restart unstarted jobs](../.github/workflows/restart.yml) runs the
 failed jobs once more. It leaves alone any run in which a job started and failed, and runs on
-`main`, where a second attempt cannot sign a beta. The package tests and the archive share one Mac
-job, so a pull request waits for one machine. The job runs the tests with `Scripts/test.sh --cache`,
-which tests the package with `xcodebuild` instead of `swift test` so that, like the archive, it reuses
-compilation results that `main` saved. Run it from a checkout without the generated Xcode project.
+`main`, where a second attempt cannot sign a beta. The archive and the package tests share one Mac
+job, so a pull request waits for one machine. The tests run as `Scripts/test.sh` does locally.
 The archive job keeps the unsigned `MiniBook.xcarchive` zip for 30 days.
 
 On `main`, an independent iPhone job compiles the UI tests before starting the simulator and reports
-their results in the workflow summary. Only `main` saves the archive job's Xcode compilation caches.
-They are keyed on content and carry over to a fresh checkout.
+their results in the workflow summary. Only `main` saves the archive job's Xcode compilation cache.
+It is keyed on content and carries over to a fresh checkout.
 
 `Scripts/sign-archive.sh` signs such an archive, or the zip of one, with the settings above:
 
