@@ -107,19 +107,22 @@ private func finger(_ id: Int, _ x: Double, _ y: Double, _ phase: TouchEvent.Con
         await session.disconnect()
     }
 
-    @Test func aMacBefore27Point3TakesNoTouches() async throws {
-        let (session, mac) = try await Self.connect { $0.takesTouches = false }
-        #expect(session.capabilities.touch.unavailableReason == .notSupportedByServer)
-        try session.touch([finger(0, 1, 1)])
-        try session.point(1, 1)
-        await until("the pointer") { mac.pointerEvents == 1 }
-        #expect(mac.touches.isEmpty)
-        await session.disconnect()
+    enum WithoutTouches: CaseIterable {
+        case aMacBefore27Point3
+        /// A Mac passes touches on only for the session on its own screen.
+        case aSessionOfOnesOwn
+
+        func configure(_ options: inout ScriptedMac.Options) {
+            switch self {
+            case .aMacBefore27Point3: options.takesTouches = false
+            case .aSessionOfOnesOwn: options.standardLayoutFlags = [.onVirtualDisplay]
+            }
+        }
     }
 
-    /// A Mac passes touches on only for the session on its own screen.
-    @Test func aSessionOfOnesOwnTakesNoTouches() async throws {
-        let (session, mac) = try await Self.connect { $0.standardLayoutFlags = [.onVirtualDisplay] }
+    @Test(arguments: WithoutTouches.allCases)
+    func aServerThatTakesNoTouchesGetsThePointerInstead(_ server: WithoutTouches) async throws {
+        let (session, mac) = try await Self.connect { server.configure(&$0) }
         #expect(session.capabilities.touch.unavailableReason == .notSupportedByServer)
         try session.touch([finger(0, 1, 1)])
         try session.point(1, 1)
@@ -184,6 +187,7 @@ private func finger(_ id: Int, _ x: Double, _ y: Double, _ phase: TouchEvent.Con
         let transport = ScriptedMacTransport(options: options, supportsDatagrams: true)
         var backend = ScriptedHighPerformanceTests.backend
         backend.sessionTiming.displayChangeInputHold = .zero
+        backend.sessionTiming.inputSettlingTime = .zero
         let session = try await backend.connect(ScriptedHighPerformanceTests.request(transport))
         let mac = transport.latest
         #expect(session.capabilities.touch.isAvailable)

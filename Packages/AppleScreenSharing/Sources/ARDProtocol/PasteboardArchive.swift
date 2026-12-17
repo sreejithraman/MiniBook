@@ -147,10 +147,15 @@ public enum PasteboardArchive {
     /// are left out, largest first, until it fits. Text is never left out; text that does not fit
     /// alone is ``PasteboardError/tooLarge``.
     public static func message(_ items: [ClipboardItem], token: UInt32 = 0) throws(PasteboardError) -> Data {
+        try message(items, token: token, limit: maximumSentLength)
+    }
+
+    /// ``message(_:token:)`` kept to `limit` compressed bytes, so tests need not build megabytes.
+    static func message(_ items: [ClipboardItem], token: UInt32 = 0, limit: Int) throws(PasteboardError) -> Data {
         var items = items
         var archive = encode(items)
         var compressed = Deflate.compressSyncFlushed(archive)
-        while compressed.count > maximumSentLength {
+        while compressed.count > limit {
             let candidates = items.indices.flatMap { index in
                 items[index].representations.filter { !textFlavors.contains($0.key) }.map { (index: index, name: $0.key, size: $0.value.count) }
             }

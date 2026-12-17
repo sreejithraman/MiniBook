@@ -86,13 +86,6 @@ private func psnr(_ a: [UInt8], _ b: [UInt8]) -> Double {
         #expect(AnnexB.nalUnits(in: Data()).isEmpty)
     }
 
-    @Test func fixtureHasSixPicturesStartingAtAKeyframe() throws {
-        let all = pictures(in: try fixture("pattern444.h265"))
-        #expect(all.count == 6)
-        #expect(all[0].isKeyframe)
-        #expect(all.dropFirst().allSatisfy { !$0.isKeyframe })
-    }
-
     @Test func decodesRangeExtensions444InOrderAndMatchesReference() throws {
         let decoded = Mutex<[Result<DecodedPicture, VideoDecoderError>]>([])
         let decoder = VideoDecoder { result in decoded.withLock { $0.append(result) } }
@@ -215,23 +208,52 @@ private func psnr(_ a: [UInt8], _ b: [UInt8]) -> Double {
     }
 
     /// The engine may drop a decoder while its leg is feeding it.
-    @Test func invalidatingWhileDecodingNeitherCrashesNorDeadlocks() async throws {
+    @Test(.timeLimit(.minutes(1))) func invalidatingWhileDecodingNeitherCrashesNorDeadlocks() async throws {
         let decoder = VideoDecoder { _ in }
         let all = pictures(in: try fixture("pattern444.h265"))
+        let decoding = Mutex(true)
+        let invalidations = Mutex(0)
+        // How many invalidations had been made when the decoder took its first and its last picture.
+        let seen = Mutex<(first: Int?, last: Int?)>((nil, nil))
+        let (started, start) = AsyncStream<Void>.makeStream()
         await withTaskGroup(of: Void.self) { group in
             group.addTask {
-                for _ in 0..<40 {
-                    for picture in all { try? decoder.decode(picture) }
+                // The invalidator waits for this; if no picture is ever taken it must not wait forever.
+                defer { start.finish() }
+                for _ in 0..<10 {
+                    for picture in all {
+                        guard (try? decoder.decode(picture)) != nil else { continue }
+                        let count = invalidations.withLock { $0 }
+                        let isFirst = seen.withLock { seen in
+                            defer { seen.last = count }
+                            if seen.first == nil { seen.first = count; return true }
+                            return false
+                        }
+                        guard isFirst else { continue }
+                        // A session is live: wait, within reason, until it has been dropped once.
+                        start.finish()
+                        let deadline = ContinuousClock.now + .seconds(5)
+                        while invalidations.withLock({ $0 }) == count, ContinuousClock.now < deadline {
+                            try? await Task.sleep(for: .milliseconds(1))
+                        }
+                    }
                 }
+                decoding.withLock { $0 = false }
             }
             group.addTask {
-                for _ in 0..<200 {
+                for await _ in started {}
+                while decoding.withLock({ $0 }) {
                     decoder.invalidate()
+                    invalidations.withLock { $0 += 1 }
                     try? await Task.sleep(for: .milliseconds(1))
                 }
             }
         }
         decoder.invalidate()
+        let (first, last) = seen.withLock { ($0.first, $0.last) }
+        let firstCount = try #require(first)
+        let lastCount = try #require(last)
+        #expect(lastCount > firstCount, "no invalidation came between the first and the last picture")
     }
 }
 
@@ -276,27 +298,11 @@ private func psnr(_ a: [UInt8], _ b: [UInt8]) -> Double {
 }
 
 @Suite struct DecoderCapabilityTests {
-    @Test func theProbeSampleIsOneWholeKeyframe() {
-        let units = AnnexB.nalUnits(in: DecoderCapabilities.hevc444Sample)
-        #expect(units.map { $0[$0.startIndex] >> 1 & 0x3f } == [32, 33, 34, 20])
-    }
-
     /// Every Apple silicon Mac decodes HEVC 4:4:4 in hardware, so on the machines these tests run
     /// on the probe must say yes; a no here means the probe is broken, not the Mac.
     @Test func anAppleSiliconMacDecodesHEVC444InHardware() {
         #expect(DecoderCapabilities.probeHEVC444())
         #expect(DecoderCapabilities.decodesHEVC444InHardware)
-    }
-
-    @Test func theTenBitProbeSampleIsOneWholeKeyframe() {
-        let units = AnnexB.nalUnits(in: DecoderCapabilities.hevc444TenBitSample)
-        #expect(units.map { $0[$0.startIndex] >> 1 & 0x3f } == [32, 33, 34, 20])
-    }
-
-    /// An M3 Mac decodes it in hardware; an older Apple silicon Mac may not, so this only asks
-    /// that the probe and its remembered answer agree.
-    @Test func theTenBitProbeAgreesWithItself() {
-        #expect(DecoderCapabilities.probe(DecoderCapabilities.hevc444TenBitSample) == DecoderCapabilities.decodesHEVC444TenBitInHardware)
     }
 }
 

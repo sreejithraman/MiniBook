@@ -95,13 +95,6 @@ struct FileTransferTests {
         #expect(Array(steps.suffix(2)) == [.fileComplete, .finished])
     }
 
-    @Test func theMacsDragNamesTheFileItCarries() throws {
-        var reader = WireReader(try Self.fixture("drag-from-mac"))
-        let drag = try DragPasteboard.parse(&reader)
-        #expect(drag.token == 1)
-        #expect(try drag.fileURLs() == [URL(string: "file:///Users/dev/Desktop/wfh-transfer-test.txt")!])
-    }
-
     @Test func theServerParserReadsTheNewMessages() throws {
         var buffer = InboundBuffer()
         for name in ["drop-destination", "received-from-mac", "drag-from-mac", "download-file-from-mac"] {
@@ -135,7 +128,10 @@ struct FileTransferTests {
     /// POSIX path that a fetch takes, and the picture Finder showed under the pointer.
     @Test func theMacsDragCarriesThePathAndThePictureUnderThePointer() throws {
         var reader = WireReader(try Self.fixture("drag-from-mac"))
-        let contents = try DragPasteboard.parse(&reader).contents()
+        let drag = try DragPasteboard.parse(&reader)
+        #expect(drag.token == 1)
+        #expect(try drag.fileURLs() == [URL(string: "file:///Users/dev/Desktop/wfh-transfer-test.txt")!])
+        let contents = try drag.contents()
         #expect(contents.paths == ["/Users/dev/Desktop/wfh-transfer-test.txt"])
         let picture = try #require(contents.imagePNG)
         #expect(picture.count == 3342)

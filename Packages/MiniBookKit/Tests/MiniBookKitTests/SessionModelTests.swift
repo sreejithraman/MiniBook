@@ -174,11 +174,15 @@ import Testing
         model.tapModifier(.option)
         model.tapModifier(.option)
         model.handleTouches([TouchSample(id: 1, phase: .began, location: ViewPoint(x: 200, y: 150), timestamp: 1)], on: .stage)
+        model.pointerButtons(.primary, at: ViewPoint(x: 200, y: 150))
         model.sceneDidResignActive()
         #expect(model.uiState.modifiers.isEmpty)
         let received = fixture.backend.sessions[0].receivedInput
         #expect(received.last == .releaseAll)
-        #expect(received.compactMap(\.pointer).allSatisfy { $0.buttons.isEmpty } || received.compactMap(\.pointer).last?.buttons == [])
+        let pointers = received.compactMap(\.pointer)
+        #expect(pointers.contains { $0.buttons == .primary }, "the mouse button went down")
+        #expect(pointers.last?.buttons == [], "and came up again")
+        #expect(received.compactMap(\.key).filter { $0.key == .leftOption }.map(\.phase) == [.down, .up], "the locked Option came up")
         model.disconnect()
     }
 
@@ -330,8 +334,10 @@ import Testing
         // Input after the end goes nowhere and does not crash.
         model.insertText("x")
         for samples in tap(at: ViewPoint(x: 10, y: 10)) { model.handleTouches(samples, on: .stage) }
+        // Reconnecting is the person's to ask for: it starts one new attempt, which ends the same way.
         model.reconnect()
-        try await waitUntil { model.phase == .connected || model.phase == .ended(.remoteClosed(detail: nil)) }
+        #expect({ if case .connecting = model.phase { true } else { false } }())
+        try await waitUntil { fixture.backend.attempts == 2 && model.phase == .ended(.remoteClosed(detail: nil)) }
         model.disconnect()
     }
 
@@ -372,10 +378,20 @@ import Testing
         let fixture = try Fixture()
         let model = try await fixture.connectedModel()
         let before = model.uiState.viewport
+        #expect(before.contentFrame.height == 250, "a 16:10 desktop fitted to the 400 pt width, letterboxed")
+        // A short keyboard leaves room for it: it slides up, still centred in what is left.
+        model.setKeyboardOverlap(40)
+        let short = model.uiState.viewport
+        #expect(short.scale == before.scale)
+        #expect(!short.isPannable)
+        #expect(short.contentFrame.minY < before.contentFrame.minY)
+        #expect(short.contentFrame.maxY <= 300 - 40 + 0.5, "clear of the keyboard")
+        // A tall one does not: the desktop keeps its size and can be dragged up past the keyboard.
         model.setKeyboardOverlap(140)
-        let after = model.uiState.viewport
-        #expect(after.scale == before.scale)
-        #expect(after.contentFrame.maxY <= 300 - 140 + 0.5 || after.isPannable)
+        let tall = model.uiState.viewport
+        #expect(tall.scale == before.scale)
+        #expect(tall.isPannable)
+        #expect(tall.contentFrame.minY < before.contentFrame.minY)
         model.setKeyboardOverlap(0)
         #expect(model.uiState.viewport.contentFrame == before.contentFrame)
         model.disconnect()

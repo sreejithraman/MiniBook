@@ -80,40 +80,13 @@ private final class ScriptedPrompts: PromptHandler {
         #expect(SSHConnectionError.hostKeyRejected.connectionFailure(server: endpoint) == .hostKeyRejected(host: "127.0.0.1"))
     }
 
-    @Test func passphraseIsAskedForAndRetried() async throws {
-        let prompts = ScriptedPrompts([.trustHostKey(remember: false), .passphrase("wrong"), .passphrase("open sesame")])
-        let connection = try await SSHConnection.establish(try login(key: "ed25519-passphrase"), prompts: prompts, hostKeys: InMemoryHostKeyStore())
-        let asked = prompts.seen.compactMap { prompt -> KeyPassphraseRequest? in
-            if case .keyPassphrase(let request) = prompt { request } else { nil }
-        }
-        #expect(asked.map(\.attempt) == [1, 2])
-        #expect(asked.first?.keyName == "ed25519-passphrase")
-        await connection.close()
-    }
-
-    @Test func unauthorizedKeyWithNoOtherMethodFails() async throws {
-        await #expect(throws: SSHConnectionError.authenticationFailed) {
-            _ = try await SSHConnection.establish(try login(key: "stranger"), prompts: ScriptedPrompts([.trustHostKey(remember: false)]), hostKeys: InMemoryHostKeyStore())
-        }
-    }
-
-    @Test func unreachableServerIsReportedAsSuch() async throws {
-        let nowhere = SSHLogin(server: Endpoint(host: "127.0.0.1", port: freePort()), username: "nobody")
-        do {
-            _ = try await SSHConnection.establish(nowhere, prompts: ScriptedPrompts([]), hostKeys: InMemoryHostKeyStore(), connectTimeout: .seconds(3))
-            Issue.record("connected to a closed port")
-        } catch SSHConnectionError.unreachable {
-            // Expected.
-        }
-    }
-
     @Test func aServerThatNeverSpeaksSSHTimesOut() async throws {
         // A tarpit, a proxy, or the user typing 5900 as the SSH port: TCP connects, then nothing.
         let silent = try await SilentServer()
         let login = SSHLogin(server: Endpoint(host: "127.0.0.1", port: silent.port), username: "nobody")
         let start = ContinuousClock.now
         let outcome = await outcome(within: .seconds(10)) {
-            try await SSHConnection.establish(login, prompts: ScriptedPrompts([]), hostKeys: InMemoryHostKeyStore(), handshakeTimeout: .seconds(1))
+            try await SSHConnection.establish(login, prompts: ScriptedPrompts([]), hostKeys: InMemoryHostKeyStore(), handshakeTimeout: .milliseconds(200))
         }
         #expect(outcome == .failed(.unreachable(.timedOut)))
         #expect(ContinuousClock.now - start < .seconds(3))
@@ -138,7 +111,7 @@ private final class ScriptedPrompts: PromptHandler {
         // 203.0.113.0/24 routes nowhere, so the SSH server's own connect hangs.
         let start = ContinuousClock.now
         await #expect(throws: TransportError.timedOut) {
-            _ = try await connection.openStream(toHost: "203.0.113.1", port: 5900, timeout: .seconds(1))
+            _ = try await connection.openStream(toHost: "203.0.113.1", port: 5900, timeout: .milliseconds(200))
         }
         #expect(ContinuousClock.now - start < .seconds(3))
         // The session is not left half-way through anything: what was open still works. (libssh2

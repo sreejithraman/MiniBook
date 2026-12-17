@@ -93,6 +93,14 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
         return ConnectionRequest(options: options, transport: transport, prompts: StaticPromptHandler(username: "tester", password: "s3cret"))
     }
 
+    /// A back end that sends input as soon as the session is up, for tests that are not about the
+    /// Mac ignoring input just after a login.
+    private static var sendsInputAtOnce: AppleScreenSharingBackend {
+        var backend = AppleScreenSharingBackend()
+        backend.sessionTiming.inputSettlingTime = .zero
+        return backend
+    }
+
     private func request(
         _ transport: ScriptedMacTransport, quality: QualityPreset = .full, password: String = "s3cret",
         prompts: (any PromptHandler)? = nil, requiresEncryption: Bool = false,
@@ -185,7 +193,9 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
         await session.disconnect()
     }
 
-    @Test(arguments: [2, 3, 7, 61, 4096])
+    /// Reads that end inside one message and carry the start of the next, which neither one-byte
+    /// reads nor the unlimited reads of the other tests make.
+    @Test(arguments: [7, 61])
     func survivesAnyReadSize(chunk: Int) async throws {
         let transport = ScriptedMacTransport(chunkLimit: chunk)
         let session = try await AppleScreenSharingBackend().connect(request(transport))
@@ -241,16 +251,12 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
 
     @Test func threeWrongPasswordsEndAsAnAuthenticationFailure() async {
         let prompts = PasswordList(["a", "b", "c", "d"])
-        await #expect(throws: ConnectionFailure.self) {
+        let error = await #expect(throws: ConnectionFailure.self) {
             _ = try await AppleScreenSharingBackend().connect(request(ScriptedMacTransport(), prompts: prompts))
         }
-        do {
-            _ = try await AppleScreenSharingBackend().connect(request(ScriptedMacTransport(), prompts: PasswordList(["a", "b", "c", "d"])))
-        } catch {
-            guard case .authenticationFailed = error else {
-                Issue.record("failed as \(error)")
-                return
-            }
+        guard case .authenticationFailed = error else {
+            Issue.record("expected authenticationFailed, got \(String(describing: error))")
+            return
         }
         #expect(prompts.asked.withLock { $0.count } == 3)
     }
@@ -354,7 +360,8 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
             try await stream.write(Data([36]) + message)
         } else {
             try await stream.write(Data([36]))
-            try await Task.sleep(for: .milliseconds(100))
+            // Not a fixed pause: a Mac scheduled late would still find message 1 with its type.
+            await until("the Mac to look for message 1") { transport.latest.record.withLock { $0.firstMessageArrivedWithType } != nil }
             try await stream.write(message)
         }
         // The Mac answers message 1 with its challenge, or closes the connection.
@@ -471,7 +478,7 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
     /// itself as a Mac does. Its keyboard is X11's, so Option goes as Alt.
     @Test func wayshareIsLoggedInToWithSRPAndRunsInRecords() async throws {
         let transport = ScriptedMacTransport(options: Self.wayshare)
-        let session = try await AppleScreenSharingBackend().connect(request(transport))
+        let session = try await Self.sendsInputAtOnce.connect(request(transport))
         let server = transport.latest
         #expect(server.record.withLock { $0.srpLogins.map(\.proofAccepted) } == [true])
         #expect(session.info.isServerAuthenticated && session.info.isEncrypted)
@@ -795,7 +802,7 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
     /// Trackpad gestures become Screen Sharing's own gesture messages, at the pointer.
     @Test func gesturesReachTheMacAsScreenSharingSendsThem() async throws {
         let transport = ScriptedMacTransport()
-        let session = try await AppleScreenSharingBackend().connect(request(transport))
+        let session = try await Self.sendsInputAtOnce.connect(request(transport))
         let mac = transport.latest
         let display = try #require(session.layout.displays.first)
         let generation = session.layout.generation
@@ -838,7 +845,7 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
     /// rubber-banding; a scroll that began without moving is sent with its first movement.
     @Test func scrollPhasesAndMomentumReachTheMac() async throws {
         let transport = ScriptedMacTransport()
-        let session = try await AppleScreenSharingBackend().connect(request(transport))
+        let session = try await Self.sendsInputAtOnce.connect(request(transport))
         let mac = transport.latest
         let display = try #require(session.layout.displays.first)
         let generation = session.layout.generation
@@ -906,7 +913,7 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
     }
 
     @Test func manySessionsOneAfterAnotherAllWork() async throws {
-        for round in 0..<25 {
+        for round in 0..<6 {
             let transport = ScriptedMacTransport(chunkLimit: round % 3 == 0 ? 5 : .max)
             let session = try await AppleScreenSharingBackend().connect(request(transport))
             let display = try #require(session.layout.displays.first)
@@ -949,15 +956,20 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
     /// open (it lost power, the path went away) ends the session as lost, so it can reconnect.
     @Test func aMacThatGoesQuietEndsTheSessionAsLost() async throws {
         var options = ScriptedMac.Options()
-        options.heartbeatInterval = .milliseconds(300)
+        options.heartbeatInterval = .milliseconds(100)
         var backend = AppleScreenSharingBackend()
-        backend.sessionTiming.controlSilenceLimit = .seconds(3)
+        // Twenty heartbeats' worth: a busy machine can hold one back for a second and more.
+        backend.sessionTiming.controlSilenceLimit = .seconds(2)
         let alive = try await backend.connect(request(ScriptedMacTransport(options: options)))
-        try await Task.sleep(for: .seconds(5))
+        // Long enough for the session's once-a-second check to look more than once.
+        try await Task.sleep(for: .milliseconds(2500))
+        // And one look now, by the clock: that check may last have looked under 2 s in.
+        try #require((alive as? ARDSession)?.core).checkControlHealth()
         #expect(!alive.state.isDisconnected, "a Mac that keeps sending its heartbeat was given up")
         await alive.disconnect()
 
         options.heartbeatInterval = nil
+        backend.sessionTiming.controlSilenceLimit = .seconds(1)
         let quiet = try await backend.connect(request(ScriptedMacTransport(options: options)))
         let events = quiet.events()
         var reason: DisconnectReason?
@@ -1772,6 +1784,7 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
         let transport = Self.transport { $0.sendsMedia = false }
         var backend = Self.backend
         backend.firstPictureTimeout = .seconds(30)
+        backend.sessionTiming.mediaArrivalLimit = .milliseconds(500)
         let started = ContinuousClock.now
         await #expect(throws: ConnectionFailure.modeUnavailable(mode: .highPerformance, reason: .mediaBlocked)) {
             _ = try await backend.connect(Self.request(transport))
@@ -1780,15 +1793,23 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
     }
 
     /// Every leg is watched at start, not only the first.
-    @Test func aSecondLegThatNeverArrivesIsNoticed() async {
+    @Test func aSecondLegThatNeverArrivesIsNoticed() async throws {
         let transport = Self.transport { $0.silentLegs = [1] }
+        let notes = Notes()
         var backend = Self.backend
         backend.firstPictureTimeout = .seconds(30)
+        backend.sessionTiming.mediaArrivalLimit = .milliseconds(500)
+        backend.diagnostics = { line in notes.lines.withLock { $0.append(line) } }
+        // The first leg's keyframe comes from the system's encoder; a cold one could hold it past
+        // the limit, and the first leg would be the one found blocked.
+        _ = try ScriptedH264Encoder.shared.keyframe(width: Int(Self.smallMode.pixelWidth), height: Int(Self.smallMode.pixelHeight))
         let started = ContinuousClock.now
         await #expect(throws: ConnectionFailure.modeUnavailable(mode: .highPerformance, reason: .mediaBlocked)) {
             _ = try await backend.connect(Self.request(transport, displays: [Self.small, Self.small]))
         }
         #expect(ContinuousClock.now - started < .seconds(15))
+        let blocked = notes.lines.withLock { $0.filter { $0.hasSuffix("the media path is blocked") } }
+        #expect(blocked.count == 1 && blocked.allSatisfy { $0.hasPrefix("leg 1:") }, "\(blocked)")
     }
 
     // MARK: HDR

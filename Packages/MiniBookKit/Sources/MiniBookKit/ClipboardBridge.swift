@@ -61,6 +61,13 @@ public final class ClipboardBridge {
     public private(set) var sendsAutomatically = false
     /// How many times this device's clipboard has been sent, for accessibility and tests.
     @ObservationIgnored public private(set) var sendCount = 0
+    /// How many looks at this device's clipboard have finished, for tests to wait on.
+    @ObservationIgnored private(set) var finishedPolls = 0
+    /// How many of the remote computer's clipboard offers have been dealt with, for tests to wait on.
+    @ObservationIgnored private(set) var handledOffers = 0
+    /// Whether anything watches either clipboard: the remote computer's offers or this device's
+    /// change count. Nothing does with sharing off or no session.
+    var isWatching: Bool { !tasks.isEmpty }
 
     @ObservationIgnored private let pasteboard: any LocalPasteboard
     @ObservationIgnored private let clock: any AppClock
@@ -121,6 +128,7 @@ public final class ClipboardBridge {
             for await offer in sync.remoteOffers() {
                 guard let self, self.generation == token else { return }
                 await self.receive(offer, token: token)
+                self.handledOffers += 1
             }
         })
         tasks.append(Task { [weak self, clock, pollInterval] in
@@ -130,6 +138,7 @@ public final class ClipboardBridge {
                 try? await clock.sleep(for: pollInterval)
                 guard let self, self.generation == token, !Task.isCancelled else { return }
                 await self.checkLocalPasteboard()
+                self.finishedPolls += 1
             }
         })
     }

@@ -126,10 +126,12 @@ import Testing
     }
 
     /// A short command's output, error output and exit can all arrive in one go, between this
-    /// client looking at one stream and at the other. Run often enough to meet every interleaving.
+    /// client looking at one stream and at the other. `MINIBOOK_STRESS=1` runs often enough to meet
+    /// every interleaving; an ordinary run makes a tenth of the rounds.
     @Test(.timeLimit(.minutes(2))) func manyShortCommandsAllComeBack() async throws {
+        let rounds = ProcessInfo.processInfo.environment["MINIBOOK_STRESS"] == "1" ? 300 : 30
         let session = try await server.login()
-        for round in 0..<300 {
+        for round in 0..<rounds {
             let result = try await session.run("printf out\(round); printf err\(round) >&2; exit \(round % 7)")
             #expect(String(decoding: result.standardOutput, as: UTF8.self) == "out\(round)")
             #expect(String(decoding: result.standardError, as: UTF8.self) == "err\(round)")

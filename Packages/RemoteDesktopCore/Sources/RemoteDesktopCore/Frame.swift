@@ -86,6 +86,9 @@ public final class FrameMailbox: Sendable, AsyncSequence {
         waiter?.resume(returning: nil)
     }
 
+    /// Whether a consumer is waiting in ``next()``, for tests.
+    var hasWaitingConsumer: Bool { state.withLock { $0.waiter != nil } }
+
     /// The next frame, or `nil` once the mailbox is finished or the task is cancelled.
     public func next() async -> DisplayFrame? {
         await withTaskCancellationHandler {

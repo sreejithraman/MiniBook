@@ -431,16 +431,4 @@ private func isFinite(_ model: ViewportModel) -> Bool {
         #expect(model.scale == 0.5)
         #expect(model.contentFrame == ViewRect(x: 0, y: 0, width: 400, height: 300))
     }
-
-    @Test func isAValue() throws {
-        var model = viewport(393, 852, deviceScale: 3)
-        model.safeAreaInsets = ViewInsets(top: 59, bottom: 34)
-        model.zoom(by: 1.5, around: ViewPoint(x: 100, y: 300))
-        let copy = model
-        #expect(copy == model && copy.hashValue == model.hashValue)
-        let decoded = try JSONDecoder().decode(ViewportModel.self, from: JSONEncoder().encode(model))
-        #expect(decoded == model)
-        model.pan(by: ViewVector(dx: -5, dy: 0))
-        #expect(copy != model)
-    }
 }

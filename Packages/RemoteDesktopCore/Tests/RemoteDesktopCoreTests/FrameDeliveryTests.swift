@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import CoreVideo
-import RemoteDesktopCore
+@testable import RemoteDesktopCore
 import Testing
 
 private func makeFrame(size: PixelSize = PixelSize(width: 64, height: 32), damage: PixelRect, generation: UInt64 = 1) -> DisplayFrame {
@@ -15,6 +15,18 @@ private func makeFrame(size: PixelSize = PixelSize(width: 64, height: 32), damag
         damage: DamageRegion(damage),
         layoutGeneration: generation
     )
+}
+
+/// Returns once `mailbox` has a consumer waiting for a frame, or records an issue after 5 s.
+private func consumerIsWaiting(on mailbox: FrameMailbox, sourceLocation: SourceLocation = #_sourceLocation) async {
+    let deadline = ContinuousClock.now + .seconds(5)
+    while !mailbox.hasWaitingConsumer {
+        guard ContinuousClock.now < deadline else {
+            Issue.record("no consumer started waiting", sourceLocation: sourceLocation)
+            return
+        }
+        try? await Task.sleep(for: .milliseconds(1))
+    }
 }
 
 @Suite struct FrameMailboxTests {
@@ -46,7 +58,7 @@ private func makeFrame(size: PixelSize = PixelSize(width: 64, height: 32), damag
     @Test func waitingConsumerIsWoken() async {
         let mailbox = FrameMailbox()
         let consumer = Task { await mailbox.next() }
-        try? await Task.sleep(for: .milliseconds(20))
+        await consumerIsWaiting(on: mailbox)
         mailbox.publish(makeFrame(damage: PixelRect(x: 2, y: 2, width: 2, height: 2)))
         #expect(await consumer.value != nil)
     }
@@ -54,7 +66,7 @@ private func makeFrame(size: PixelSize = PixelSize(width: 64, height: 32), damag
     @Test func finishEndsSequenceAndDropsLaterFrames() async {
         let mailbox = FrameMailbox()
         let consumer = Task { await mailbox.next() }
-        try? await Task.sleep(for: .milliseconds(20))
+        await consumerIsWaiting(on: mailbox)
         mailbox.finish()
         #expect(await consumer.value == nil)
         mailbox.publish(makeFrame(damage: PixelRect(x: 0, y: 0, width: 1, height: 1)))
@@ -64,7 +76,7 @@ private func makeFrame(size: PixelSize = PixelSize(width: 64, height: 32), damag
     @Test func cancellationReturnsNil() async {
         let mailbox = FrameMailbox()
         let consumer = Task { await mailbox.next() }
-        try? await Task.sleep(for: .milliseconds(20))
+        await consumerIsWaiting(on: mailbox)
         consumer.cancel()
         #expect(await consumer.value == nil)
         // The mailbox stays usable for a later consumer.

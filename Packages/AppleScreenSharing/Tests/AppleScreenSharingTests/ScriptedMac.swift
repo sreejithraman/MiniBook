@@ -323,6 +323,9 @@ final class ScriptedMac: Sendable {
         /// SRP's first message was misread: it came with the login type yet began with the type
         /// again (``Options/loopsOnAMisreadFirstMessage``).
         var misreadFirstMessage = false
+        /// Whether the SRP login's first message had arrived with its type byte when the Mac
+        /// looked, 50 ms after reading the type; `nil` until it has looked.
+        var firstMessageArrivedWithType: Bool?
         /// The session-select answers, with the name and password of a request to log in.
         var sessionSelectAnswers: [SessionSelectAnswer] = []
         var sessionLogins: [(username: String, password: String)] = []
@@ -783,6 +786,7 @@ final class ScriptedMac: Sendable {
         // it, as for a daemon slow to read.
         if chosen == 36 { try await Task.sleep(for: .milliseconds(50)) }
         let readWithType = await stream.availableCount() > 0
+        if chosen == 36 { record.withLock { $0.firstMessageArrivedWithType = readWithType } }
         let wrapKey: Data?
         switch chosen {
         case 2:

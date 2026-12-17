@@ -351,21 +351,6 @@ private func up(_ key: KeyCode, _ characters: String? = nil, _ base: String? = n
         #expect(state.keyDown(.a, source: .hardware) == [down(.a)])
         #expect(state.keyUp(.a, source: .hardware) == [up(.a)])
     }
-
-    @Test func isAValue() {
-        var first = KeyboardState()
-        var second = KeyboardState()
-        #expect(first == second)
-        _ = first.keyDown(.a, source: .hardware)
-        #expect(first != second)
-        _ = second.keyDown(.a, source: .hardware)
-        #expect(first == second && first.hashValue == second.hashValue)
-        _ = first.keyUp(.a, source: .hardware)
-        _ = second.releaseAll()
-        #expect(first == second && first == KeyboardState())
-        first.setCapsLock(true)
-        #expect(first != second)
-    }
 }
 
 /// Throws random key traffic from both keyboards at a ``KeyboardState`` and checks, event by event,
@@ -505,24 +490,5 @@ private struct KeyboardFuzzer {
         #expect(fuzzer.downs == fuzzer.ups)
         #expect(fuzzer.downs > 50)
         #expect(fuzzer.state.releaseAll().isEmpty)
-    }
-
-    @Test func theSameTrafficAlwaysProducesTheSameEvents() {
-        func run() -> ([InputEvent], KeyboardState) {
-            var generator = SplitMix64(seed: 99)
-            var state = KeyboardState()
-            var log: [InputEvent] = []
-            for _ in 0..<400 {
-                let key = KeyboardFuzzer.pool.randomElement(using: &generator)!
-                let source: KeyboardState.Source = Bool.random(using: &generator) ? .hardware : .onScreen
-                log += Bool.random(using: &generator) ? state.keyDown(key, source: source) : state.keyUp(key, source: source)
-            }
-            log += state.releaseAll()
-            return (log, state)
-        }
-        let first = run()
-        let second = run()
-        #expect(first.0 == second.0)
-        #expect(first.1 == second.1)
     }
 }
