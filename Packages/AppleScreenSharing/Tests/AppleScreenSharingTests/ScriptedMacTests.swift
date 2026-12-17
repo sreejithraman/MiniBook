@@ -963,6 +963,8 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
         let alive = try await backend.connect(request(ScriptedMacTransport(options: options)))
         // Long enough for the session's once-a-second check to look more than once.
         try await Task.sleep(for: .milliseconds(2500))
+        // And one look now, by the clock: that check may last have looked under 2 s in.
+        try #require((alive as? ARDSession)?.core).checkControlHealth()
         #expect(!alive.state.isDisconnected, "a Mac that keeps sending its heartbeat was given up")
         await alive.disconnect()
 
