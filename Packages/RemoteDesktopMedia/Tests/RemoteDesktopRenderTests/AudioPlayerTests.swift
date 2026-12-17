@@ -31,11 +31,46 @@ private func peak(_ samples: [Float]) -> Float {
     samples.reduce(0) { max($0, abs($1)) }
 }
 
+/// How many samples can be heard: a tone's zero crossings cannot.
+private func audibleSamples(_ samples: [Float]) -> Int {
+    samples.filter { abs($0) >= 0.001 }.count
+}
+
+/// The first channel of a chunk.
+private func firstChannel(_ chunk: AudioChunk) -> [Float] {
+    chunk.samples.withUnsafeBytes { raw in
+        (0..<chunk.frameCount).map { frame in
+            raw.loadUnaligned(fromByteOffset: frame * chunk.channelCount * MemoryLayout<Float32>.size, as: Float32.self)
+        }
+    }
+}
+
+/// Renders until the engine reports every scheduled frame played, and returns all of it.
+///
+/// A buffer scheduled on a player node that is already playing does not always reach the next
+/// offline render: now and then (about one time in 140 on a loaded CI runner) it and the buffers
+/// after it come out at the start of the render after. What is queued is therefore gathered over
+/// as many renders as it takes, never read from a single render.
+private func renderUntilPlayed(_ player: AudioPlayer, sourceLocation: SourceLocation = #_sourceLocation) async throws -> [Float] {
+    var output: [Float] = []
+    let deadline = ContinuousClock.now + .seconds(5)
+    // The engine reports frames played a moment after rendering them, so a few silent renders
+    // can follow; a second of audio is more than any test queues.
+    while !player.hasPlayedEverything, ContinuousClock.now < deadline {
+        if output.count < 48_000 {
+            output += try #require(player.renderOffline(frameCount: 960), sourceLocation: sourceLocation)
+        }
+        try await Task.sleep(for: .milliseconds(1))
+    }
+    #expect(player.hasPlayedEverything, "the engine reports everything queued played", sourceLocation: sourceLocation)
+    return output
+}
+
 /// Every test plays into an offline engine: nothing reaches the speakers.
 @Suite(.serialized)
 struct AudioPlayerTests {
-    /// Without a cushion, so that what is queued plays at once; ``PlayoutCushionTests`` and the
-    /// tests at the end cover the cushion.
+    /// Without a cushion, so that no silence is queued ahead of the sound; ``PlayoutCushionTests``
+    /// and the tests at the end cover the cushion.
     private func offlinePlayer(cushion: PlayoutCushion = PlayoutCushion(floor: .zero)) -> AudioPlayer {
         AudioPlayer(output: .offline(sampleRate: 48_000, channelCount: 2), cushion: cushion)
     }
@@ -64,17 +99,19 @@ struct AudioPlayerTests {
         #expect(!player.isEngineRunning)
     }
 
-    @Test func chunksComeOutOfTheEngine() throws {
+    @Test func chunksComeOutOfTheEngine() async throws {
         let player = offlinePlayer()
         for _ in 0..<4 { player.enqueue(tone()) }
         player.waitUntilIdle()
         #expect(player.scheduledChunkCount == 4)
         #expect(player.droppedChunkCount == 0)
+        #expect(player.statistics.underruns == 0)
 
-        let rendered = try #require(player.renderOffline(frameCount: 1920))
-        #expect(rendered.count == 1920)
+        let rendered = try await renderUntilPlayed(player)
         #expect(peak(rendered) > 0.3)
         #expect(peak(rendered) < 0.6)
+        // Every sample of the four chunks is heard, and nothing else.
+        #expect(audibleSamples(rendered) == 4 * audibleSamples(firstChannel(tone())))
 
         let after = try #require(player.renderOffline(frameCount: 960))
         #expect(peak(after) < 0.001)
@@ -96,25 +133,25 @@ struct AudioPlayerTests {
         player.waitUntilIdle()
         #expect(player.isEngineRunning)
         #expect(player.scheduledChunkCount == 2)
-        #expect(peak(try #require(player.renderOffline(frameCount: 960))) < 0.001)
-        // The engine says it has played them a moment after rendering them.
-        #expect(await eventually { player.hasPlayedEverything })
+        #expect(peak(try await renderUntilPlayed(player)) < 0.001)
 
         player.isMuted = false
         for _ in 0..<2 { player.enqueue(next()) }
         player.waitUntilIdle()
         // The queue had run dry, so the cushion grew: 40 ms of silence come first.
-        #expect(peak(try #require(player.renderOffline(frameCount: 1920 + 960))) > 0.3)
+        let unmuted = try await renderUntilPlayed(player)
+        #expect(peak(Array(unmuted.prefix(1920))) < 0.001)
+        #expect(peak(unmuted) > 0.3)
 
         // Muting while running takes effect on audio already queued. Having run dry again, the queue
         // starts with 80 ms of silence, over which the mixer fades out; the tones after it are
         // what is checked.
-        #expect(await eventually { player.hasPlayedEverything })
         for _ in 0..<4 { player.enqueue(next()) }
         player.isMuted = true
         player.waitUntilIdle()
-        _ = try #require(player.renderOffline(frameCount: 3840))
-        #expect(peak(try #require(player.renderOffline(frameCount: 1920))) < 0.001)
+        let muted = try await renderUntilPlayed(player)
+        #expect(muted.count >= 3840 + 1920)
+        #expect(peak(Array(muted.dropFirst(3840))) < 0.001)
         player.stop()
     }
 
@@ -130,8 +167,7 @@ struct AudioPlayerTests {
         #expect(statistics.droppedChunks == 39)
 
         // Once the queue drains, chunks are accepted again; having run dry, it keeps more in hand.
-        _ = try #require(player.renderOffline(frameCount: 48_000 / 2))
-        #expect(await eventually { player.hasPlayedEverything })
+        _ = try await renderUntilPlayed(player)
         player.enqueue(tone())
         player.waitUntilIdle()
         #expect(player.scheduledChunkCount == statistics.scheduledChunks + 1)
