@@ -93,6 +93,9 @@ int minibook_vnc_can_change_colour(const minibook_vnc_client *client);
 
 /**
  * Runs the RFB handshake and authentication over an already connected socket.
+ * The client reads and writes its own duplicate of `socket`, and gives the socket a 100 ms receive
+ * timeout (SO_RCVTIMEO), which `socket` shares: a read that times out is retried, so a wakeup the
+ * kernel misses delays the client by at most that. Writes stay blocking.
  * Returns 1 on success. On failure returns 0 and the client has been destroyed; see
  * `minibook_vnc_last_failure` and `minibook_vnc_last_error` for why.
  */

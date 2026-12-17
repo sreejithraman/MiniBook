@@ -2,7 +2,6 @@
  * Copyright © 2026 Turing Software, LLC
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
-#include <fcntl.h>
 #include <poll.h>
 #include <pthread.h>
 #include <stdarg.h>
@@ -11,6 +10,7 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <unistd.h>
 #include <zlib.h>
 #include <openssl/provider.h>
@@ -786,14 +786,16 @@ int minibook_vnc_connect(minibook_vnc_client *handle, int socket, int shared) {
     }
     int one = 1;
     setsockopt(own, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
-    /* A read blocked in the kernel can sleep through what wakes it. On macOS 27 a blocked read
-       stayed asleep with the end of the stream already pending: the descriptor polled readable,
-       and peeked at end of stream, for as long as it was watched. Without blocking, LibVNCClient
-       reads, and on EWOULDBLOCK waits in select() for at most 100 ms before reading again, so
-       neither the end of the stream nor data can be missed for longer than that. */
-    int flags = fcntl(own, F_GETFL);
-    if (flags < 0 || fcntl(own, F_SETFL, flags | O_NONBLOCK) < 0) {
-        snprintf(last_error, sizeof(last_error), "could not make the socket non-blocking");
+    /* A read blocked in the kernel can sleep through what should wake it: on macOS 27 a blocked
+       read stayed asleep with the end of the stream already pending, the descriptor polling
+       readable, for as long as it was watched. A receive timeout bounds every such sleep. A read
+       that times out fails with EWOULDBLOCK, which LibVNCClient (and OpenSSL under it) treats as
+       "wait in select() for up to 100 ms, then read again", so neither data nor the end of the
+       stream waits longer than that. Writes stay blocking: O_NONBLOCK would bound them too, but
+       OpenSSL's write loop retries a would-block at once, spinning while the socket is full. */
+    struct timeval receive_timeout = {.tv_sec = 0, .tv_usec = 100000};
+    if (setsockopt(own, SOL_SOCKET, SO_RCVTIMEO, &receive_timeout, sizeof(receive_timeout)) != 0) {
+        snprintf(last_error, sizeof(last_error), "could not bound the socket's reads");
         close(own);
         free_state(state_of(client));
         rfbClientCleanup(client);

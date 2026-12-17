@@ -48,6 +48,10 @@ package actor PipeBuffer {
 package final class PipeEnd: VNCTransport {
     private let incoming: PipeBuffer
     private let outgoing: PipeBuffer
+    private let closed = Mutex(false)
+
+    /// Whether this end has been closed: for a client's end, whether the client let its connection go.
+    package var isClosed: Bool { closed.withLock { $0 } }
 
     package init(incoming: PipeBuffer, outgoing: PipeBuffer) {
         self.incoming = incoming
@@ -68,6 +72,7 @@ package final class PipeEnd: VNCTransport {
     }
 
     package func close() async {
+        closed.withLock { $0 = true }
         await outgoing.close()
         await incoming.close()
     }

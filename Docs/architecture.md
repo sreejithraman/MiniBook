@@ -54,7 +54,9 @@ Each layer depends only on the ones below it.
   screenshots through named scenarios (`ScenarioCatalog`).
 - **C libraries keep to one thread each.** libssh2 runs non-blocking on a serial queue; LibVNCClient
   runs on its own thread and talks to Swift through a socket pair, because it wants a file
-  descriptor and blocking reads.
+  descriptor. Every wait on that pair is bounded and then retried: reads after 100 ms, the bridge's
+  reads and writes after 100 ms, the client's idle wait after a second. On macOS a blocked read can
+  sleep through the end of the stream, and a session would then never end.
 - **Plain VNC adapts in the client.** `SwiftVNCClient` measures the throughput of each update and
   picks the JPEG quality and colour depth; the shim in `CLibVNCClient` keeps one update request
   outstanding, so that a change of pixel format never meets an update already on its way, and
