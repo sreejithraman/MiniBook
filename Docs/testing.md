@@ -309,8 +309,9 @@ step, including file drags, gestures and raw messages, is listed above `runInput
 manual dispatches. A new commit cancels the previous run for that pull request. To build a branch
 before opening a pull request, run Build manually on that branch.
 
-Every run checks the delivery scripts without credentials. For a pull request, the workflow compares
-the proposed merge with the base branch to select the Mac jobs.
+Every run checks the delivery scripts without credentials, and that no check in the scripts the Macs
+run is a bare `[[ ]]` or `(( ))`: their `/bin/bash` 3.2 does not stop `set -e` when one fails. For a
+pull request, the workflow compares the proposed merge with the base branch to select the Mac jobs.
 
 | Changes | Mac work |
 | --- | --- |

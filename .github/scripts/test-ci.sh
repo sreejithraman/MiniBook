@@ -71,3 +71,56 @@ jq -n '{jobs:[{name:"archive", status:"completed", conclusion:"cancelled", runne
     | jq -r -f "$root/.github/scripts/unstarted.jq" | grep -Fx restart
 { job checks success runner; job packages cancelled; } \
     | jq -c 'if .name == "checks" then .status = "in_progress" end' | expect wait
+
+# The Macs run steps with /bin/bash 3.2, where a failed bare [[ ]] or (( )) does not stop `set -e`.
+# Everything they run must make each such check exit by itself.
+"$root/.github/scripts/bare-tests.sh" "$root/.github/workflows/build.yml" \
+    "$root/.github/actions/xcode/action.yml" "$root/.github/scripts/upload-ios.sh" \
+    "$root/Scripts/sign-archive.sh" "$root/Scripts/test.sh" "$root/Scripts/redact.sh"
+cat > guarded.yml <<'YAML'
+on: push
+jobs:
+  mac:
+    runs-on: xcode-27
+    steps:
+      - name: Not a script [[ "$x" == y ]]
+        run: |
+          [[ "$x" == y ]] || { echo "::error::x is $x"; exit 1; }
+          if [[ "$x" == y ]]; then echo y; fi
+          [[ -n "$x" ]] && echo set
+          [[ "$x" == y &&
+             "$z" == w ]] || exit 1
+          [[ "$x" == y ]] \
+            || exit 1
+      - run: (( 1 + 1 == 2 )) || exit 1
+YAML
+"$root/.github/scripts/bare-tests.sh" guarded.yml
+cat > bare.yml <<'YAML'
+on: push
+jobs:
+  mac:
+    steps:
+      - run: |
+          echo start
+          [[ "$x" == y ]]
+YAML
+cat > bare-arithmetic.yml <<'YAML'
+on: push
+jobs:
+  mac:
+    steps:
+      - run: (( count > 0 ))
+YAML
+cat > bare.sh <<'SHELL'
+#!/bin/bash
+set -e
+for x in a; do [[ "$x" == b ]]; done
+SHELL
+for fixture in bare.yml bare-arithmetic.yml bare.sh; do
+    # Quietly: its report would show as an error annotation on the run.
+    if "$root/.github/scripts/bare-tests.sh" "$fixture" >/dev/null 2>&1; then
+        echo "The bare check in $fixture must be reported." >&2
+        exit 1
+    fi
+    echo "Reported the bare check in $fixture."
+done

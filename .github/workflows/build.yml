@@ -121,9 +121,15 @@ jobs:
           ditto -c -k --keepParent build/MiniBook.xcarchive build/MiniBook.xcarchive.zip
           plist=build/MiniBook.xcarchive/Info.plist
           version="$(plutil -extract ApplicationProperties.CFBundleShortVersionString raw "$plist")"
-          [[ "$version" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]]
-          [[ "$(plutil -extract ApplicationProperties.CFBundleVersion raw "$plist")" == "$build" ]]
-          [[ "$(plutil -extract ApplicationProperties.CFBundleIdentifier raw "$plist")" == world.sree.minibook ]]
+          # Each check exits by itself: /bin/bash 3.2 does not stop `set -e` for a failed [[ ]].
+          [[ "$version" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]] \
+            || { echo "::error::The archive's version '$version' is not a release version."; exit 1; }
+          bundle_build="$(plutil -extract ApplicationProperties.CFBundleVersion raw "$plist")"
+          [[ "$bundle_build" == "$build" ]] \
+            || { echo "::error::The archive's build number is '$bundle_build', not $build."; exit 1; }
+          bundle_id="$(plutil -extract ApplicationProperties.CFBundleIdentifier raw "$plist")"
+          [[ "$bundle_id" == world.sree.minibook ]] \
+            || { echo "::error::The archive's bundle ID is '$bundle_id', not world.sree.minibook."; exit 1; }
           digest="$(shasum -a 256 build/MiniBook.xcarchive.zip | cut -d' ' -f1)"
           printf 'version=%s\nbuild=%s\ndigest=%s\n' "$version" "$build" "$digest" >> "$GITHUB_OUTPUT"
           printf 'MiniBook %s (%s) from %s, unsigned. SHA-256 %s\n' "$version" "$build" "$GITHUB_SHA" "$digest" >> "$GITHUB_STEP_SUMMARY"
@@ -163,7 +169,7 @@ jobs:
           ARCHIVE: ${{ needs.archive.result }}
         run: |
           echo "Checks $CHECKS, scope $SCOPE, archive $ARCHIVE"
-          [[ "$CHECKS" == success ]]
+          [[ "$CHECKS" == success ]] || { echo "::error::The checks job ended in $CHECKS."; exit 1; }
           case "$SCOPE/$ARCHIVE" in
             docs/skipped|app/success|full/success) ;;
             *) exit 1 ;;
@@ -306,8 +312,11 @@ jobs:
           SIGNING_XCODE: ${{ steps.xcode.outputs.version }}
         shell: bash
         run: |
-          [[ -n "$ARCHIVE_XCODE" && "$ARCHIVE_XCODE" == "$SIGNING_XCODE" ]]
-          [[ "$ARCHIVE_SHA" =~ ^[0-9a-f]{64}$ ]]
+          # Each check exits by itself: /bin/bash 3.2 does not stop `set -e` for a failed [[ ]].
+          [[ -n "$ARCHIVE_XCODE" && "$ARCHIVE_XCODE" == "$SIGNING_XCODE" ]] \
+            || { echo "::error::Archived with '$ARCHIVE_XCODE' but signing with '$SIGNING_XCODE'. Dispatch a new build."; exit 1; }
+          [[ "$ARCHIVE_SHA" =~ ^[0-9a-f]{64}$ ]] \
+            || { echo "::error::The archive job gave no SHA-256 digest ('$ARCHIVE_SHA')."; exit 1; }
           printf '%s  build/MiniBook.xcarchive.zip\n' "$ARCHIVE_SHA" | shasum -a 256 -c -
           ditto -x -k build/MiniBook.xcarchive.zip build
 
