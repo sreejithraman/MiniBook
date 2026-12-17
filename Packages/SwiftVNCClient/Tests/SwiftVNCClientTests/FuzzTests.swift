@@ -124,6 +124,57 @@ private struct Seeded: RandomNumberGenerator {
     }
 }
 
+/// How long a client may take to end after the server hangs up.
+private let endLimit = Duration.seconds(5)
+/// How long a client that misses `endLimit` is watched, to tell a late end from none.
+private let lateWatch = Duration.seconds(30)
+
+/// What is wrong with a client's end, timed by its disconnect callback, or nil if it was in time.
+private func missedEnd(hungUp: ContinuousClock.Instant, ended: ContinuousClock.Instant?) -> String? {
+    guard let ended else { return "had not ended" }
+    return ended - hungUp > endLimit ? "ended \(ended - hungUp) after the server hung up" : nil
+}
+
+/// Ends a test at its first client that misses `endLimit`, so its remaining runs do not each
+/// wait `lateWatch` as well.
+private struct ClientDidNotEnd: Error, CustomStringConvertible {
+    let description: String
+}
+
+private let stacksPrinted = Mutex(false)
+
+/// Prints the test process's thread stacks, once per process, to show where a stuck client is
+/// stuck. Best effort: bounded, and nothing in it fails the test. On GitHub's Macs `sample` takes
+/// about 30 s, most of it symbolicating.
+private func printThreadStacks() async {
+    guard stacksPrinted.withLock({ let first = !$0; $0 = true; return first }) else { return }
+    #if os(macOS)
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("VNCFuzzTests-\(UUID().uuidString).txt")
+    defer { try? FileManager.default.removeItem(at: file) }
+    let sample = Process()
+    sample.executableURL = URL(fileURLWithPath: "/usr/bin/sample")
+    sample.arguments = [String(getpid()), "1", "-mayDie", "-file", file.path]
+    sample.standardOutput = FileHandle.nullDevice
+    sample.standardError = FileHandle.nullDevice
+    do { try sample.run() } catch {
+        print("VNCFuzzTests could not sample its threads: \(error)")
+        return
+    }
+    let deadline = ContinuousClock.now + .seconds(60)
+    while sample.isRunning, ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(50)) }
+    guard !sample.isRunning else {
+        sample.terminate()
+        print("VNCFuzzTests gave up sampling its threads after 60 s")
+        return
+    }
+    guard let stacks = try? String(contentsOf: file, encoding: .utf8) else {
+        print("VNCFuzzTests found no thread sample (sample exited with \(sample.terminationStatus))")
+        return
+    }
+    print("VNCFuzzTests thread stacks, with a client stuck after the hang-up:\n\(stacks)")
+    #endif
+}
+
 /// LibVNCClient is C, parsing whatever a server sends. Run under AddressSanitizer
 /// (`swift test --sanitize=address --filter VNCFuzzTests`) to turn a quiet overrun into a failure.
 /// Each connection has its own pipe and server, and the batches mostly wait on them, so they run in
@@ -133,19 +184,23 @@ private struct Seeded: RandomNumberGenerator {
     /// messages, then a hang-up. The client must end, and end without crashing. With `lowColour`
     /// the client asks for 256 colours from the first picture on, so the payload is decoded, and
     /// converted, as 8-bit pixels. Returns how many bells the client reported before it ended, or
-    /// nil if it never got that far.
+    /// nil if it never got that far. Throws `ClientDidNotEnd` if the client misses `endLimit`.
     @discardableResult
     private func run(_ payload: Data, lowColour: Bool = false) async throws -> Int? {
         let (clientEnd, serverEnd) = PipeEnd.pair()
         let server = ScriptedServer(end: serverEnd)
-        let serving = Task { try? await server.run() }
-        let bells = Mutex(0)
-        let bellsAtEnd = Mutex<Int?>(nil)
+        let served = Mutex(false)
+        let serving = Task {
+            try? await server.run()
+            served.withLock { $0 = true }
+        }
+        // Both callbacks come from the client's thread, so no bell is counted after its end.
+        let observed = Mutex<(bells: Int, ended: ContinuousClock.Instant?)>((0, nil))
         let updated = Mutex(false)
         var handlers = VNCHandlers()
         handlers.updated = { _, _ in updated.withLock { $0 = true } }
-        handlers.bell = { bells.withLock { $0 += 1 } }
-        handlers.disconnected = { _ in bellsAtEnd.withLock { $0 = bells.withLock { $0 } } }
+        handlers.bell = { observed.withLock { $0.bells += 1 } }
+        handlers.disconnected = { _ in observed.withLock { $0.ended = .now } }
         var configuration = VNCConfiguration()
         if lowColour { configuration.initialBitsPerSecond = 1_000 }
         let client = VNCClient(transport: clientEnd, configuration: configuration, handlers: handlers)
@@ -171,20 +226,37 @@ private struct Seeded: RandomNumberGenerator {
             try await serverEnd.write(payload)
             await server.hangUp()
             let hungUp = ContinuousClock.now
-            // The client must end within 5 s. Waiting past that lets a failure say whether it was
-            // slow or stuck, and with which payload.
-            while bellsAtEnd.withLock({ $0 }) == nil, ContinuousClock.now - hungUp < .seconds(30) { try await Task.sleep(for: .milliseconds(5)) }
-            let took = ContinuousClock.now - hungUp
-            if took > .seconds(5) {
-                let outcome = bellsAtEnd.withLock({ $0 }) == nil ? "had not ended after \(took)" : "ended after \(took)"
-                Issue.record("the client did not end within 5 s of the server hanging up: it \(outcome). Payload: \(payload.map { String(format: "%02x", $0) }.joined())")
+            func waitForTheEnd(within limit: Duration) async throws {
+                while observed.withLock({ $0.ended }) == nil, ContinuousClock.now - hungUp < limit { try await Task.sleep(for: .milliseconds(5)) }
+            }
+            try await waitForTheEnd(within: endLimit)
+            let ended = observed.withLock { $0.ended }
+            if missedEnd(hungUp: hungUp, ended: ended) != nil {
+                // Only the first such run in a test watches longer: the error ends the test.
+                if ended == nil { await printThreadStacks() }
+                try await waitForTheEnd(within: lateWatch)
+                let missed = missedEnd(hungUp: hungUp, ended: observed.withLock { $0.ended }) ?? "ended in time"
+                let serverState = served.withLock { $0 } ? "had finished" : "had not finished"
+                throw ClientDidNotEnd(description: """
+                    the client did not end within \(endLimit) of the hang-up: it \(missed), watched for \
+                    \(ContinuousClock.now - hungUp). The server task \(serverState). \
+                    Payload: \(payload.map { String(format: "%02x", $0) }.joined())
+                    """)
             }
         } catch {
             await hangUpAndDisconnect()
             throw error
         }
         await hangUpAndDisconnect()
-        return bellsAtEnd.withLock { $0 }
+        return observed.withLock { $0.bells }
+    }
+
+    /// The end is timed from the disconnect callback, not from when the test next looks.
+    @Test func theEndIsTimedFromTheDisconnectCallback() {
+        let hungUp = ContinuousClock.now
+        #expect(missedEnd(hungUp: hungUp, ended: hungUp + .milliseconds(4_999)) == nil)
+        #expect(missedEnd(hungUp: hungUp, ended: hungUp + .milliseconds(5_001))?.hasPrefix("ended 5.0") == true)
+        #expect(missedEnd(hungUp: hungUp, ended: nil)?.hasPrefix("had not ended") == true)
     }
 
     /// The payload must reach the client before the hang-up ends it, or every fuzz case passes
