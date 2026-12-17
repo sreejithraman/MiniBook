@@ -55,6 +55,14 @@ jobs:
           fi
           echo "Build attempt $ATTEMPT: $decision" | tee -a "$GITHUB_STEP_SUMMARY"
           if [[ "$decision" == restart ]]; then
-            gh run rerun "$RUN" --failed -R "$REPO"
+            # Someone may have re-run the jobs by hand since the check above; that is what we wanted.
+            if ! failure="$(gh run rerun "$RUN" --failed -R "$REPO" 2>&1)"; then
+              if [[ "$failure" == *"already running"* ]]; then
+                echo "Attempt $((ATTEMPT + 1)) was already started." | tee -a "$GITHUB_STEP_SUMMARY"
+                exit 0
+              fi
+              echo "$failure" >&2
+              exit 1
+            fi
             echo "Started the unstarted jobs again as attempt $((ATTEMPT + 1))." >> "$GITHUB_STEP_SUMMARY"
           fi
