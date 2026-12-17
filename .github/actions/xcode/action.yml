@@ -1,7 +1,14 @@
 # Copyright © 2026 MiniBook contributors
 # SPDX-License-Identifier: Apache-2.0
 name: Select Xcode
-description: Use the latest stable Xcode 27.1 or later on the runner.
+description: Use the latest stable Xcode 27.1 or later on the runner, or the one another job used.
+inputs:
+  match:
+    description: >-
+      The version output of the job whose Xcode to use, if this runner has it. Images update at
+      different times, so two runners in one build may have different newest versions.
+    required: false
+    default: ''
 outputs:
   version:
     description: Xcode version and build used in the cache key.
@@ -12,16 +19,25 @@ runs:
   steps:
     - id: xcode
       shell: bash
+      env:
+        MATCH: ${{ inputs.match }}
       run: |
+        version() { DEVELOPER_DIR="$1/Contents/Developer" xcodebuild -version | tr -s ' \n' '--' | sed 's/-$//'; }
         # An image can name a release candidate or beta by its version alone: Xcode_27.3.app links to
         # Xcode_27.3_Release_Candidate.app.
-        xcode="$(for app in /Applications/Xcode_27.*.app; do
+        candidates="$(for app in /Applications/Xcode_27.*.app; do
             [[ "$app" =~ /Xcode_27\.[1-9][0-9]*(\.[0-9]+)?\.app$ ]] || continue
             real="$(realpath "$app")" || continue
             [[ "$real" =~ [Bb]eta|Release_Candidate ]] || echo "$app"
-          done | sort -V | tail -1)"
+          done | sort -Vr)"
+        xcode="$(head -1 <<<"$candidates")"
+        if [[ -n "$MATCH" ]]; then
+          while IFS= read -r app; do
+            if [[ -n "$app" && "$(version "$app")" == "$MATCH" ]]; then xcode="$app"; break; fi
+          done <<<"$candidates"
+        fi
         [[ -d "$xcode" ]] || { echo "::error::No stable Xcode 27.1 or later on this image."; exit 1; }
         export DEVELOPER_DIR="$xcode/Contents/Developer"
         echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
         xcodebuild -version
-        echo "version=$(xcodebuild -version | tr -s ' \n' '--' | sed 's/-$//')" >> "$GITHUB_OUTPUT"
+        echo "version=$(version "$xcode")" >> "$GITHUB_OUTPUT"

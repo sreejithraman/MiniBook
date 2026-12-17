@@ -22,8 +22,8 @@ in `project.yml` is for local development. Edit [What to Test](../App/TestFlight
 the changes testers should try.
 
 Signing runs one build at a time. After testing, a superseded commit skips signing. The upload job
-checks the Xcode version and the archive's SHA-256, then signs that same archive with a temporary
-keychain. It checks the bundle ID, team, version, build number and entitlements before upload.
+uses the archive's Xcode if its runner has it, checks the Xcode version and the archive's SHA-256,
+then signs that same archive with a temporary keychain. It checks the bundle ID, team, version, build number and entitlements before upload.
 The notes job waits for that exact iOS build to finish processing and reads back its en-US notes.
 It checks [Apple's internal testing state](https://developer.apple.com/documentation/appstoreconnectapi/internalbetastate)
 and verifies automatic access for MiniBook Internal. Group membership is a separate step.
