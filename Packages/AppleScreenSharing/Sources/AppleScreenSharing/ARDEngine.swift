@@ -101,6 +101,12 @@ actor ARDEngine {
         case .highPerformance:
             let limit = max(1, core.serverInit.flags?.maximumVirtualDisplays ?? 1)
             if case .virtual(let wanted) = core.options.displays, !wanted.isEmpty {
+                // WayShare only replies with a layout if the viewer already accepts it when
+                // the display request arrives. The physical-display path lists it below.
+                // Leave the media encoding until after the request so ports follow the layout.
+                if !core.isMac {
+                    connection.send(ClientMessage.setEncodings([.appleDisplayLayout]))
+                }
                 beginHighPerformance(requests: Array(wanted.prefix(limit)))
                 return
             }

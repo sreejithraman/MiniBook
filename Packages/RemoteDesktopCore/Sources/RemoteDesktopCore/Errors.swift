@@ -140,6 +140,8 @@ public enum UnavailableReason: Sendable, Hashable {
     case tunnelled
     /// Only exists in another session mode.
     case requiresMode(SessionMode)
+    /// The mode exchanges keys over the screen sharing stream and needs it encrypted.
+    case requiresStreamEncryption
     /// The account lacks the privilege.
     case notPermitted
     /// This device cannot do it (for example, no suitable video decoder).

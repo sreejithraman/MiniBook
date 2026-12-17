@@ -303,15 +303,16 @@ final class ARDSessionCore: Sendable, InputSink {
         return false
     }
 
-    /// Ends a session whose Mac has sent nothing for too long, in any mode: a Mac that lost power or
-    /// a path that went away leaves TCP waiting for minutes, and the picture would simply freeze.
+    /// A Mac sends status heartbeats even while idle. WayShare can stay silent indefinitely
+    /// on a still desktop, so rely on TCP keepalive and the video timeouts there.
     func checkControlHealth(at now: ContinuousClock.Instant = .now) {
+        guard isMac else { return }
         let (watching, epoch) = shared.withLock { ($0.state == .connected && !$0.isSuspended, $0.controlWatchEpoch) }
         guard watching else { return }
         let silence = now - max(connection.lastReceivedAt, epoch)
         guard silence >= timing.controlSilenceLimit else { return }
         note("nothing has arrived from the Mac for \(silence); the connection is gone")
-        finish(.connectionLost(detail: String(localized: "The Mac stopped responding.", bundle: #bundle)))
+        finish(.connectionLost(detail: String(localized: "The remote computer stopped responding.", bundle: #bundle)))
     }
 
     /// Whether the stream has lost too much for long enough that a lighter one should be tried:
@@ -351,8 +352,9 @@ final class ARDSessionCore: Sendable, InputSink {
     let serverInit: ServerInit
     let options: SessionOptions
     let info: SessionInfo
-    /// How keys become keysyms: a Mac's own table, or plain X11 for other servers (wayshare).
-    let keyStyle: X11Keysym.ModifierStyle
+    let isMac: Bool
+    /// WayShare reads Meta, a Mac's Option, as Command, and its own Option from Alt.
+    private var keyStyle: X11Keysym.ModifierStyle { isMac ? .mac : .standard }
     /// Seals keys and pointer events; `nil` when they go as plain messages (no record layer, or a
     /// server that does not take the encrypted kind).
     let inputCipher: InputCipher?
@@ -380,12 +382,12 @@ final class ARDSessionCore: Sendable, InputSink {
     init(
         connection: ARDConnection, transport: any TransportProvider, serverInit: ServerInit, mode: SessionMode, options: SessionOptions,
         security: String, isEncrypted: Bool = true, serverAuthenticated: Bool = false, videoCodec: MediaVideoCodec = .hevc,
-        allowsHDR: Bool = false, keyStyle: X11Keysym.ModifierStyle = .mac, inputKey: Data? = nil, timing: SessionTiming = SessionTiming(),
+        allowsHDR: Bool = false, isMac: Bool = true, inputKey: Data? = nil, timing: SessionTiming = SessionTiming(),
         diagnostics: (@Sendable (String) -> Void)? = nil
     ) {
         self.videoCodec = videoCodec
         self.allowsHDR = allowsHDR && videoCodec == .hevc
-        self.keyStyle = keyStyle
+        self.isMac = isMac
         inputCipher = timing.encryptsInput ? inputKey.flatMap { try? InputCipher(key: $0) } : nil
         self.timing = timing
         shared = Mutex(Shared(inputHeldUntil: .now + timing.inputSettlingTime))

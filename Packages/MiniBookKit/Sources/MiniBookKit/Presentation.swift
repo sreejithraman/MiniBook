@@ -70,6 +70,7 @@ extension UnavailableReason {
         case .notSupportedByServer: String(localized: "The remote computer doesn’t offer this.", bundle: #bundle)
         case .tunnelled: String(localized: "Not available through an SSH tunnel.", bundle: #bundle)
         case .requiresMode(let mode): String(localized: "Only available in \(mode.title) mode.", bundle: #bundle)
+        case .requiresStreamEncryption: String(localized: "This mode requires stream encryption.", bundle: #bundle)
         case .notPermitted: String(localized: "Your account on the remote computer isn’t allowed to do this.", bundle: #bundle)
         case .notSupportedByDevice: String(localized: "This device doesn’t support it.", bundle: #bundle)
         case .unreliableNetwork: String(localized: "The network is losing too much data for it.", bundle: #bundle)

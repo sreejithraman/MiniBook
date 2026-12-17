@@ -82,7 +82,7 @@ public struct SessionBanner: Sendable, Hashable, Identifiable {
     }
 
     /// Said wherever a session that is not encrypted is described.
-    public static let notEncryptedMessage = String(localized: "This connection isn’t encrypted. What you see and type can be read on the network.", bundle: #bundle)
+    public static let notEncryptedMessage = String(localized: "Without an encrypted tunnel between devices, others on the network could see your screen and what you type.", bundle: #bundle)
 }
 
 /// A value snapshot of a session's optional features, for building menus.

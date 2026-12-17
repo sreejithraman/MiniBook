@@ -351,7 +351,7 @@ import Testing
         model.prompts.reply(.credentials(username: "demo", password: "demo"), remember: true)
         try await waitUntil { model.phase == .connected }
         #expect(fixture.vnc?.attempts == 1)
-        #expect(model.banner?.title == "Connected Without Encryption")
+        #expect(model.banner?.title == "Screen Sharing Isn’t Encrypted")
         #expect(model.clipboard.isAvailable && !model.clipboard.sendsAutomatically)
         #expect(try fixture.secrets.secret(for: .remoteDesktopPassword(for: fixture.computer)) == "mac-secret", "never saved")
         model.disconnect()
@@ -460,6 +460,19 @@ import Testing
         }
         #expect(!failure.recoveryActions.contains(.connectWithoutVerifying), "no way to go ahead in clear")
         #expect(fixture.vnc?.attempts == 0, "no fallback to plain VNC, which never encrypts")
+    }
+
+    @Test func highPerformanceFallbackExplainsMissingEncryption() async throws {
+        var blocked = fastScenario()
+        blocked.failure = (.negotiating, .modeUnavailable(mode: .highPerformance, reason: .requiresStreamEncryption))
+        var standard = fastScenario()
+        standard.encryptsSession = false
+        let fixture = try Fixture([blocked, standard], claimedModes: [.highPerformance, .standard])
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        #expect(model.info?.mode == .standard)
+        #expect(model.banner?.title == "Screen Sharing Isn’t Encrypted")
+        #expect(model.banner?.message == "High Performance isn’t available. This mode requires stream encryption. \(SessionBanner.notEncryptedMessage)")
     }
 
     /// A computer that never encrypted (a server that leaves sessions in clear) is the user's to

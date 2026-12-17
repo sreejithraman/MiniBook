@@ -246,8 +246,7 @@ public struct AppleScreenSharingBackend: RemoteDesktopBackend {
                 serverAuthenticated: established.usedSecurityType == .srp,
                 videoCodec: mode == .highPerformance ? resolvedVideoCodec : .hevc,
                 allowsHDR: mode == .highPerformance && allowsHDR,
-                // wayshare reads Meta, a Mac's Option, as Command, and its own Option from Alt.
-                keyStyle: ARDConnection.isMac(offering: established.offeredSecurityTypes) ? .mac : .standard,
+                isMac: ARDConnection.isMac(offering: established.offeredSecurityTypes),
                 inputKey: established.inputKey, timing: timing, diagnostics: diagnostics
             )
             await session.start()
@@ -381,7 +380,7 @@ public struct AppleScreenSharingBackend: RemoteDesktopBackend {
             if transport.isTunnelled || !transport.supportsDatagrams { return .tunnelled }
             // The media offer carries the stream's keys; in a session in clear anyone on the path
             // could read them, and the pictures with them.
-            if !isEncrypted { return .notPermitted }
+            if !isEncrypted { return .requiresStreamEncryption }
             if !serverInit.supportsHighPerformance { return .notSupportedByServer }
             return nil
         }()
@@ -594,12 +593,12 @@ public final class ARDSession: RemoteSession {
     init(
         connection: ARDConnection, transport: any TransportProvider, serverInit: ServerInit, mode: SessionMode, options: SessionOptions,
         security: String, isEncrypted: Bool = true, serverAuthenticated: Bool = false, videoCodec: MediaVideoCodec = .hevc,
-        allowsHDR: Bool = false, keyStyle: X11Keysym.ModifierStyle = .mac, inputKey: Data? = nil, timing: SessionTiming = SessionTiming(),
+        allowsHDR: Bool = false, isMac: Bool = true, inputKey: Data? = nil, timing: SessionTiming = SessionTiming(),
         diagnostics: (@Sendable (String) -> Void)? = nil
     ) {
         core = ARDSessionCore(
             connection: connection, transport: transport, serverInit: serverInit, mode: mode, options: options, security: security,
-            isEncrypted: isEncrypted, serverAuthenticated: serverAuthenticated, videoCodec: videoCodec, allowsHDR: allowsHDR, keyStyle: keyStyle,
+            isEncrypted: isEncrypted, serverAuthenticated: serverAuthenticated, videoCodec: videoCodec, allowsHDR: allowsHDR, isMac: isMac,
             inputKey: inputKey, timing: timing, diagnostics: diagnostics
         )
         engine = ARDEngine(core: core)
