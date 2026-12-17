@@ -168,16 +168,21 @@ private struct Seeded: RandomNumberGenerator {
             // Written straight into the pipe, which hands the client every byte before the hang-up.
             try await serverEnd.write(payload)
             await server.hangUp()
-            let deadline = ContinuousClock.now + .seconds(5)
-            while bellsAtEnd.withLock({ $0 }) == nil, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+            let hungUp = ContinuousClock.now
+            // The client must end within 5 s. Waiting past that lets a failure say whether it was
+            // slow or stuck, and with which payload.
+            while bellsAtEnd.withLock({ $0 }) == nil, ContinuousClock.now - hungUp < .seconds(30) { try await Task.sleep(for: .milliseconds(5)) }
+            let took = ContinuousClock.now - hungUp
+            if took > .seconds(5) {
+                let outcome = bellsAtEnd.withLock({ $0 }) == nil ? "had not ended after \(took)" : "ended after \(took)"
+                Issue.record("the client did not end within 5 s of the server hanging up: it \(outcome). Payload: \(payload.map { String(format: "%02x", $0) }.joined())")
+            }
         } catch {
             await hangUpAndDisconnect()
             throw error
         }
         await hangUpAndDisconnect()
-        let result = bellsAtEnd.withLock { $0 }
-        #expect(result != nil, "the client did not end after the server hung up")
-        return result
+        return bellsAtEnd.withLock { $0 }
     }
 
     /// The payload must reach the client before the hang-up ends it, or every fuzz case passes
