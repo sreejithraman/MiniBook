@@ -267,6 +267,26 @@ import Testing
         model.disconnect()
     }
 
+    /// Turned away and back while the resize those turns cost is on its way: the turn back asks for
+    /// the display that is coming, so nothing more is asked of the Mac.
+    @Test func turningAwayAndBackWhileTheNextResizeIsOnItsWayCostsNothing() async throws {
+        let (model, mac) = try await heldResizes()
+        let asked = mac.requestedDisplays.count
+        model.stageLayoutChanged(size: Self.upright, safeArea: .zero, deviceScale: 2)
+        try await waitUntil { mac.requestedDisplays.count == asked + 1 }
+        await turn(model, Self.onItsSide)
+        await mac.answerDisplayChange()
+        // The upright display is made, and the one on its side goes to the Mac in its place.
+        try await waitUntil { mac.requestedDisplays.count == asked + 2 }
+        for size in [Self.upright, Self.onItsSide] { await turn(model, size) }
+        await mac.stopHoldingDisplayChanges()
+        await model.waitUntilPaneIsSizedFor(answered: true)
+        let sent = mac.requestedDisplays.dropFirst(asked).compactMap(\.first?.pointSize)
+        #expect(sent.map { $0.width > $0.height } == [false, true], "the display on its side was asked for twice")
+        try await waitUntil { (model.selectedDisplay?.pixelSize.width ?? 0) > (model.selectedDisplay?.pixelSize.height ?? 0) && !model.isDisplayReconfiguring }
+        model.disconnect()
+    }
+
     @Test func movingTheControlsChangesTheLocalFitWithoutResizingTheVirtualDisplay() async throws {
         var fixture = try Fixture()
         fixture.computer.display = .fitToDevice

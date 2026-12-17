@@ -154,6 +154,9 @@ public final class SessionModel: Identifiable {
     /// The first display of the newest request, until the back end has answered that request.
     @ObservationIgnored private var displayOnItsWay: VirtualDisplayRequest?
     @ObservationIgnored private var displayRequestSerial = 0
+    /// The displays this session's back end was last sent, by the request with this serial, until
+    /// it fails to make them.
+    @ObservationIgnored private var sentDisplays: (serial: Int, requests: [VirtualDisplayRequest])?
     /// What the connection's options asked of displays the back end makes by itself.
     @ObservationIgnored private var wantsHDRAtConnect = false
     /// Bumped for every connection attempt so late callbacks from an old one are ignored.
@@ -726,6 +729,7 @@ public final class SessionModel: Identifiable {
         displayRequestTask?.cancel()
         displayRequestTask = nil
         displayOnItsWay = nil
+        sentDisplays = nil
         timerTask?.cancel()
         timerTask = nil
         audio.stop()
@@ -1374,9 +1378,15 @@ public final class SessionModel: Identifiable {
             defer { if serial == displayRequestSerial { displayOnItsWay = nil } }
             await previous?.value
             // One overtaken while it waited is not sent: the newest says everything it said, and
-            // each costs the Mac a couple of seconds.
-            guard !Task.isCancelled, serial == displayRequestSerial else { return }
-            try? await configuration.setVirtualDisplays(requests)
+            // each costs the Mac a couple of seconds. Nor is one for the displays last sent: the
+            // device was turned away and back while they were on their way.
+            guard !Task.isCancelled, serial == displayRequestSerial, requests != sentDisplays?.requests else { return }
+            sentDisplays = (serial, requests)
+            do {
+                try await configuration.setVirtualDisplays(requests)
+            } catch {
+                if sentDisplays?.serial == serial { sentDisplays = nil }
+            }
         }
     }
 
