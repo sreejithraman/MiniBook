@@ -27,7 +27,7 @@ private final class ScriptedPrompts: PromptHandler {
     }
 }
 
-@Suite(.serialized) struct SSHConnectionTests {
+@Suite(.serialized, .timeLimit(.minutes(2))) struct SSHConnectionTests {
     static let server = Result { try LocalSSHServer() }
     var server: LocalSSHServer { get throws { try Self.server.get() } }
 

@@ -11,7 +11,7 @@ import Testing
 
 /// These tests talk to a real OpenSSH server started for the purpose (see `LocalSSHServer`), so
 /// they exercise the same protocol paths as a connection to a Mac with Remote Login on.
-@Suite(.serialized) struct SSHSessionTests {
+@Suite(.serialized, .timeLimit(.minutes(2)), .closesConnectionsWhenCancelled) struct SSHSessionTests {
     static let server = Result { try LocalSSHServer() }
     var server: LocalSSHServer { get throws { try Self.server.get() } }
 
@@ -128,7 +128,7 @@ import Testing
     /// A short command's output, error output and exit can all arrive in one go, between this
     /// client looking at one stream and at the other. `MINIBOOK_STRESS=1` runs often enough to meet
     /// every interleaving; an ordinary run makes a tenth of the rounds.
-    @Test(.timeLimit(.minutes(2))) func manyShortCommandsAllComeBack() async throws {
+    @Test func manyShortCommandsAllComeBack() async throws {
         let rounds = ProcessInfo.processInfo.environment["MINIBOOK_STRESS"] == "1" ? 300 : 30
         let session = try await server.login()
         for round in 0..<rounds {
@@ -249,7 +249,7 @@ import Testing
     }
 }
 
-@Suite(.serialized) struct SFTPClientTests {
+@Suite(.serialized, .timeLimit(.minutes(2)), .closesConnectionsWhenCancelled) struct SFTPClientTests {
     var server: LocalSSHServer { get throws { try SSHSessionTests.server.get() } }
 
     @Test func fileRoundTripAndDirectoryOperations() async throws {

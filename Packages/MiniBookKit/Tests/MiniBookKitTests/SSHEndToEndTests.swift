@@ -11,7 +11,7 @@ import Testing
 @testable import MiniBookKit
 
 /// The live connector against a private OpenSSH server on a loopback port (public-key logins only).
-@Suite(.serialized) struct SSHEndToEndTests {
+@Suite(.serialized, .timeLimit(.minutes(2))) struct SSHEndToEndTests {
     static let server = Result { try LocalSSHServer() }
     var server: LocalSSHServer { get throws { try Self.server.get() } }
 

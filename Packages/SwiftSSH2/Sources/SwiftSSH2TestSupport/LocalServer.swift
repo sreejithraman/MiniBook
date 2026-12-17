@@ -94,6 +94,7 @@ public final class SocketTransport: SSHTransport, @unchecked Sendable {
             Darwin.close(descriptor)
             throw TestFailure("connect to port \(port) failed: \(error)")
         }
+        OpenedConnections.current?.add(self)
     }
 
     /// Connects without blocking and waits for it in slices, as a blocked `connect` or `poll` could
