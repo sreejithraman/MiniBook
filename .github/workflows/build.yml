@@ -92,7 +92,12 @@ jobs:
       - uses: ./.github/actions/xcode
         id: xcode
 
+      - name: Resize and drag soak (DIAGNOSTIC)
+        timeout-minutes: 85
+        run: .github/diag/flake-soak.sh
+
       - name: Install XcodeGen
+        if: false
         run: brew install xcodegen
 
       - name: Restore the compilation cache
@@ -104,6 +109,7 @@ jobs:
           restore-keys: cas-archive-${{ steps.xcode.outputs.version }}-
 
       - name: Archive
+        if: false
         id: archive
         shell: bash
         run: |
@@ -143,10 +149,11 @@ jobs:
 
       # Before the upload: a re-run of a failed job would upload the same artifact name again.
       - name: Test the packages
-        if: needs.checks.outputs.scope == 'full'
+        if: false
         run: Scripts/test.sh
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: false
         with:
           name: MiniBook.xcarchive
           path: build/MiniBook.xcarchive.zip
@@ -178,7 +185,7 @@ jobs:
   # Runs on main, and on a manual run of any branch so that a change to it can be measured first.
   iphone:
     name: iPhone UI tests
-    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    if: false
     runs-on: xcode-27
     timeout-minutes: 60
     steps:
