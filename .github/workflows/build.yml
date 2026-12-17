@@ -133,6 +133,11 @@ jobs:
           path: ${{ runner.temp }}/compilation-cache
           key: ${{ steps.cas.outputs.cache-primary-key }}
 
+      # Before the upload: a re-run of a failed job would upload the same artifact name again.
+      - name: Test the packages
+        if: needs.checks.outputs.scope == 'full'
+        run: Scripts/test.sh
+
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: MiniBook.xcarchive
@@ -141,10 +146,6 @@ jobs:
           retention-days: 30
           # Already compressed.
           compression-level: 0
-
-      - name: Test the packages
-        if: needs.checks.outputs.scope == 'full'
-        run: Scripts/test.sh
 
   # Keep one check name for branch rules, including when a pull request needs no Mac.
   test:
