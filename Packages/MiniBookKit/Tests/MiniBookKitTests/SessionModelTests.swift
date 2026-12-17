@@ -338,7 +338,6 @@ import Testing
         model.reconnect()
         #expect({ if case .connecting = model.phase { true } else { false } }())
         try await waitUntil { fixture.backend.attempts == 2 && model.phase == .ended(.remoteClosed(detail: nil)) }
-        #expect(fixture.backend.attempts == 2)
         model.disconnect()
     }
 

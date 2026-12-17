@@ -212,22 +212,46 @@ private func psnr(_ a: [UInt8], _ b: [UInt8]) -> Double {
         let decoder = VideoDecoder { _ in }
         let all = pictures(in: try fixture("pattern444.h265"))
         let decoding = Mutex(true)
+        let invalidations = Mutex(0)
+        // How many invalidations had been made when the decoder took its first and its last picture.
+        let seen = Mutex<(first: Int?, last: Int?)>((nil, nil))
+        let (started, start) = AsyncStream<Void>.makeStream()
         await withTaskGroup(of: Void.self) { group in
             group.addTask {
                 for _ in 0..<10 {
-                    for picture in all { try? decoder.decode(picture) }
+                    for picture in all {
+                        guard (try? decoder.decode(picture)) != nil else { continue }
+                        let count = invalidations.withLock { $0 }
+                        let isFirst = seen.withLock { seen in
+                            defer { seen.last = count }
+                            if seen.first == nil { seen.first = count; return true }
+                            return false
+                        }
+                        guard isFirst else { continue }
+                        // A session is live: wait, within reason, until it has been dropped once.
+                        start.finish()
+                        let deadline = ContinuousClock.now + .seconds(5)
+                        while invalidations.withLock({ $0 }) == count, ContinuousClock.now < deadline {
+                            try? await Task.sleep(for: .milliseconds(1))
+                        }
+                    }
                 }
                 decoding.withLock { $0 = false }
             }
-            // For as long as the pictures go in, however long that takes on this machine.
             group.addTask {
+                for await _ in started {}
                 while decoding.withLock({ $0 }) {
                     decoder.invalidate()
+                    invalidations.withLock { $0 += 1 }
                     try? await Task.sleep(for: .milliseconds(1))
                 }
             }
         }
         decoder.invalidate()
+        let (first, last) = seen.withLock { ($0.first, $0.last) }
+        let firstCount = try #require(first)
+        let lastCount = try #require(last)
+        #expect(lastCount > firstCount, "no invalidation came between the first and the last picture")
     }
 }
 
@@ -272,7 +296,6 @@ private func psnr(_ a: [UInt8], _ b: [UInt8]) -> Double {
 }
 
 @Suite struct DecoderCapabilityTests {
-
     /// Every Apple silicon Mac decodes HEVC 4:4:4 in hardware, so on the machines these tests run
     /// on the probe must say yes; a no here means the probe is broken, not the Mac.
     @Test func anAppleSiliconMacDecodesHEVC444InHardware() {

@@ -61,6 +61,7 @@ import Testing
         let fixture = try fixture(mode: mode, remoteText: "from the Mac")
         let model = try await connected(fixture)
         #expect(model.clipboard.isAvailable)
+        #expect(model.clipboard.isWatching)
         try await waitUntil { await fixture.pasteboard.items.first?.text == "from the Mac" }
         #expect(await fixture.pasteboard.lastWriteWasLocalOnly)
         try await settle(model)
@@ -74,12 +75,10 @@ import Testing
         let fixture = try fixture(mode: .off, remoteText: "from the Mac")
         let model = try await connected(fixture)
         #expect(!model.clipboard.isAvailable)
+        #expect(!model.clipboard.isWatching, "nothing looks at either clipboard")
         #expect(!model.features.clipboard.isAvailable, "the session is not even asked for the clipboard")
         #expect(!model.routesHardwarePaste)
         await copyLocally(fixture, [ClipboardItem(text: "secret")])
-        // Nothing looks at the clipboard in this mode, so there is no look to wait for.
-        try await Task.sleep(for: .milliseconds(80))
-        #expect(model.clipboard.finishedPolls == 0)
         #expect(await fixture.pasteboard.items.first?.text == "secret")
         #expect(!model.clipboard.hasUnsentChange)
         #expect(fixture.backend.sessions[0].remoteClipboard.first?.text == "from the Mac")

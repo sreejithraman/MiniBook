@@ -1788,16 +1788,23 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
     }
 
     /// Every leg is watched at start, not only the first.
-    @Test func aSecondLegThatNeverArrivesIsNoticed() async {
+    @Test func aSecondLegThatNeverArrivesIsNoticed() async throws {
         let transport = Self.transport { $0.silentLegs = [1] }
+        let notes = Notes()
         var backend = Self.backend
         backend.firstPictureTimeout = .seconds(30)
         backend.sessionTiming.mediaArrivalLimit = .milliseconds(500)
+        backend.diagnostics = { line in notes.lines.withLock { $0.append(line) } }
+        // The first leg's keyframe comes from the system's encoder; a cold one could hold it past
+        // the limit, and the first leg would be the one found blocked.
+        _ = try ScriptedH264Encoder.shared.keyframe(width: Int(Self.smallMode.pixelWidth), height: Int(Self.smallMode.pixelHeight))
         let started = ContinuousClock.now
         await #expect(throws: ConnectionFailure.modeUnavailable(mode: .highPerformance, reason: .mediaBlocked)) {
             _ = try await backend.connect(Self.request(transport, displays: [Self.small, Self.small]))
         }
         #expect(ContinuousClock.now - started < .seconds(15))
+        let blocked = notes.lines.withLock { $0.filter { $0.hasSuffix("the media path is blocked") } }
+        #expect(blocked.count == 1 && blocked.allSatisfy { $0.hasPrefix("leg 1:") }, "\(blocked)")
     }
 
     // MARK: HDR

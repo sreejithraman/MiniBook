@@ -68,6 +68,8 @@ final class EventLog: Sendable {
     let entries = Mutex<[String]>([])
     let units = Mutex<[AccessUnit]>([])
     let audio = Mutex<[UInt32]>([])
+    /// When each keyframe or refresh picture arrived, as the receiver reported it.
+    let restartPointArrivals = Mutex<[ContinuousClock.Instant]>([])
     /// The receiver, for the handler to acknowledge pictures as a decoder would.
     let receiver = Mutex<MediaStreamReceiver?>(nil)
     /// Holds the handler on its first picture, as a slow decoder would.
@@ -124,7 +126,7 @@ final class FakeMac {
             acknowledgesOnAssembly: acknowledgesOnAssembly
         ) { event in
             switch event {
-            case .picture(let leg, let unit, _):
+            case .picture(let leg, let unit, let arrival):
                 if let pause = log.stall.withLock({ value -> Duration? in
                     defer { value = nil }
                     return value
@@ -132,6 +134,7 @@ final class FakeMac {
                     Thread.sleep(forTimeInterval: Double(pause.components.seconds) + Double(pause.components.attoseconds) / 1e18)
                 }
                 log.units.withLock { $0.append(unit) }
+                if unit.isKeyframe || unit.isRefresh { log.restartPointArrivals.withLock { $0.append(arrival) } }
                 log.entries.withLock { $0.append("\(unit.isKeyframe ? "keyframe" : unit.isRefresh ? "refresh" : "picture") \(unit.timestamp)") }
                 if decodes { log.receiver.withLock { $0 }?.acknowledge(leg: leg, ssrc: unit.ssrc, timestamp: unit.timestamp) }
             case .pictureLoss: log.entries.withLock { $0.append("loss") }
@@ -567,24 +570,23 @@ final class FakeMac {
     @Test func requestsWaitOutTheMacsSecond() async throws {
         let mac = try await FakeMac(timing: MediaStreamReceiver.Timing())
         defer { mac.receiver.stop() }
-        let began = ContinuousClock.now
         mac.send(mac.picture(keyframe: true))
         await mac.settle()
+        let keyframeArrived = try #require(mac.log.restartPointArrivals.withLock { $0.first })
         var broken = mac.picture(fragments: 8)
         broken.remove(at: 1)
         mac.send(broken)
         await mac.settle()
         #expect(mac.events.last == "loss")
-        // The keyframe arrived after `began`, so a request sent within a second of `began` came
-        // within a second of the keyframe. The channel notes when each one was sent.
-        var request: (name: String, at: ContinuousClock.Instant)?
+        // The channel notes when each request was sent.
+        var requests: [(name: String, at: ContinuousClock.Instant)] = []
         await until("the refresh request", timeout: .seconds(3)) {
-            request = request ?? mac.timedRequests().first { !$0.name.hasPrefix("ack") }
-            return request != nil
+            requests += mac.timedRequests().filter { !$0.name.hasPrefix("ack") }
+            return !requests.isEmpty
         }
-        #expect(request?.name == "refresh request 1280x800")
-        if let request {
-            #expect(request.at - began >= .seconds(1), "asked while the Mac would not listen")
+        #expect(!requests.isEmpty && requests.allSatisfy { $0.name == "refresh request 1280x800" })
+        if let first = requests.first {
+            #expect(first.at - keyframeArrived >= .seconds(1), "asked while the Mac would not listen")
         }
     }
 

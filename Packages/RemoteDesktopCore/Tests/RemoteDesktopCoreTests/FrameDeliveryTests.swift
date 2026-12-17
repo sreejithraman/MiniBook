@@ -17,17 +17,15 @@ private func makeFrame(size: PixelSize = PixelSize(width: 64, height: 32), damag
     )
 }
 
-private struct NoConsumerWaited: Error {}
-
-/// Returns once `mailbox` has a consumer waiting for a frame.
-private func consumerIsWaiting(on mailbox: FrameMailbox, sourceLocation: SourceLocation = #_sourceLocation) async throws {
+/// Returns once `mailbox` has a consumer waiting for a frame, or records an issue after 5 s.
+private func consumerIsWaiting(on mailbox: FrameMailbox, sourceLocation: SourceLocation = #_sourceLocation) async {
     let deadline = ContinuousClock.now + .seconds(5)
     while !mailbox.hasWaitingConsumer {
         guard ContinuousClock.now < deadline else {
             Issue.record("no consumer started waiting", sourceLocation: sourceLocation)
-            throw NoConsumerWaited()
+            return
         }
-        try await Task.sleep(for: .milliseconds(1))
+        try? await Task.sleep(for: .milliseconds(1))
     }
 }
 
@@ -57,28 +55,28 @@ private func consumerIsWaiting(on mailbox: FrameMailbox, sourceLocation: SourceL
         #expect(frame?.damage.bounds == PixelRect(x: 0, y: 0, width: 64, height: 32))
     }
 
-    @Test func waitingConsumerIsWoken() async throws {
+    @Test func waitingConsumerIsWoken() async {
         let mailbox = FrameMailbox()
         let consumer = Task { await mailbox.next() }
-        try await consumerIsWaiting(on: mailbox)
+        await consumerIsWaiting(on: mailbox)
         mailbox.publish(makeFrame(damage: PixelRect(x: 2, y: 2, width: 2, height: 2)))
         #expect(await consumer.value != nil)
     }
 
-    @Test func finishEndsSequenceAndDropsLaterFrames() async throws {
+    @Test func finishEndsSequenceAndDropsLaterFrames() async {
         let mailbox = FrameMailbox()
         let consumer = Task { await mailbox.next() }
-        try await consumerIsWaiting(on: mailbox)
+        await consumerIsWaiting(on: mailbox)
         mailbox.finish()
         #expect(await consumer.value == nil)
         mailbox.publish(makeFrame(damage: PixelRect(x: 0, y: 0, width: 1, height: 1)))
         #expect(await mailbox.next() == nil)
     }
 
-    @Test func cancellationReturnsNil() async throws {
+    @Test func cancellationReturnsNil() async {
         let mailbox = FrameMailbox()
         let consumer = Task { await mailbox.next() }
-        try await consumerIsWaiting(on: mailbox)
+        await consumerIsWaiting(on: mailbox)
         consumer.cancel()
         #expect(await consumer.value == nil)
         // The mailbox stays usable for a later consumer.
