@@ -211,6 +211,7 @@ final class ScriptedMac: Sendable {
         var wayshareEncrypts = true
         /// A single WayShare output with High Performance enabled and resizing disabled.
         var wayshareHighPerformance = false
+        var ignoresPixelProbes = false
         /// Someone else is at the console: a viewer that asks gets a session-select offer.
         var consoleUser: String?
         /// The console user's answers to successive requests to share; true lets the viewer in.
@@ -1181,11 +1182,14 @@ final class ScriptedMac: Sendable {
                         let width = UInt32(options.width), height = UInt32(options.height)
                         media.withLock { $0.screens = [VirtualDisplayMode(pixelWidth: width, pixelHeight: height, pointWidth: width, pointHeight: height)] }
                         sendLayout(flags: [.onVirtualDisplay, .onConsole])
+                        if offerCount > 0 { sendPorts() }
                         break
                     }
                     configured(modes)
                 case .mediaOffer(let keys):
                     offered(keys)
+                case .updateRequest(incremental: false, _, _, 1, 1) where options.ignoresPixelProbes:
+                    break
                 case .updateRequest(incremental: false, _, _, _, _):
                     if codec == Encoding.appleAdaptive.rawValue {
                         for update in adaptiveWhiteScreen() { send(update) }

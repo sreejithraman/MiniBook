@@ -931,6 +931,15 @@ with Marionette's client: SRP login with and without the record layer, 140–190
 text and keys as listed, and a wrong password and an unknown name refused. The 3072-bit group was not
 seen on any server.
 
+[WayShare v0.4.0](https://github.com/wesleygrimes/wayshare/blob/v0.4.0/src/rfb/session.rs)
+only replies to a display configuration request with DisplayInfo2 if the viewer has already
+advertised that encoding. With resizing disabled, the layout describes the current display.
+A new request during High Performance stops the old stream and reoffers media ports.
+
+A still desktop can leave the control channel idle. In Standard mode MiniBook requests a single
+pixel after a quiet interval. A non-incremental request gets an immediate reply even without
+damage. In High Performance mode the video sender continues reporting over UDP.
+
 ## A Mac as a plain VNC server
 
 A viewer that answers the Mac's `003.889` with `003.008` (LibVNCClient does) gets plain RFB:

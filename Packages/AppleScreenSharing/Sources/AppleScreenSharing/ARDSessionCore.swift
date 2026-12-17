@@ -224,6 +224,7 @@ final class ARDSessionCore: Sendable, InputSink {
         /// The control connection's silence counts from here: the start, or the return from the
         /// background, where sockets do not run.
         var controlWatchEpoch = ContinuousClock.now
+        var controlProbe: (lastHeard: ContinuousClock.Instant, sent: ContinuousClock.Instant)?
     }
 
     /// Tells subscribers the layout as it is now. The engine and each display's decoder change it
@@ -303,15 +304,23 @@ final class ARDSessionCore: Sendable, InputSink {
         return false
     }
 
-    /// A Mac sends status heartbeats even while idle. WayShare can stay silent indefinitely
-    /// on a still desktop, so rely on TCP keepalive and the video timeouts there.
+    /// Macs send status heartbeats. A still WayShare desktop can stay quiet until
+    /// asked for pixels in Standard mode. High Performance has its own media watchdog.
     func checkControlHealth(at now: ContinuousClock.Instant = .now) {
-        guard isMac else { return }
-        let (watching, epoch) = shared.withLock { ($0.state == .connected && !$0.isSuspended, $0.controlWatchEpoch) }
+        guard isMac || info.mode == .standard else { return }
+        let (watching, epoch, probe) = shared.withLock { ($0.state == .connected && !$0.isSuspended, $0.controlWatchEpoch, $0.controlProbe) }
         guard watching else { return }
-        let silence = now - max(connection.lastReceivedAt, epoch)
-        guard silence >= timing.controlSilenceLimit else { return }
-        note("nothing has arrived from the Mac for \(silence); the connection is gone")
+        let lastHeard = max(connection.lastReceivedAt, epoch)
+        guard now - lastHeard >= timing.controlSilenceLimit else { return }
+        if !isMac {
+            guard let probe, probe.lastHeard == lastHeard else {
+                shared.withLock { $0.controlProbe = (lastHeard, now) }
+                connection.send(ClientMessage.framebufferUpdateRequest(incremental: false, x: 0, y: 0, width: 1, height: 1))
+                return
+            }
+            guard now - probe.sent >= timing.controlSilenceLimit else { return }
+        }
+        note("nothing has arrived from the remote computer for \(now - lastHeard)")
         finish(.connectionLost(detail: String(localized: "The remote computer stopped responding.", bundle: #bundle)))
     }
 
