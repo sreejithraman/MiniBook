@@ -571,13 +571,12 @@ final class FakeMac {
         let mac = try await FakeMac(timing: MediaStreamReceiver.Timing())
         defer { mac.receiver.stop() }
         mac.send(mac.picture(keyframe: true))
-        await mac.settle()
+        await until("the keyframe") { mac.log.restartPointArrivals.withLock { !$0.isEmpty } }
         let keyframeArrived = try #require(mac.log.restartPointArrivals.withLock { $0.first })
         var broken = mac.picture(fragments: 8)
         broken.remove(at: 1)
         mac.send(broken)
-        await mac.settle()
-        #expect(mac.events.last == "loss")
+        await until("the loss to be noticed") { mac.events.last == "loss" }
         // The channel notes when each request was sent.
         var requests: [(name: String, at: ContinuousClock.Instant)] = []
         await until("the refresh request", timeout: .seconds(3)) {

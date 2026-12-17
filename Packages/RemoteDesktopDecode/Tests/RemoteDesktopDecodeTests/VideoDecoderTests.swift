@@ -208,7 +208,7 @@ private func psnr(_ a: [UInt8], _ b: [UInt8]) -> Double {
     }
 
     /// The engine may drop a decoder while its leg is feeding it.
-    @Test func invalidatingWhileDecodingNeitherCrashesNorDeadlocks() async throws {
+    @Test(.timeLimit(.minutes(1))) func invalidatingWhileDecodingNeitherCrashesNorDeadlocks() async throws {
         let decoder = VideoDecoder { _ in }
         let all = pictures(in: try fixture("pattern444.h265"))
         let decoding = Mutex(true)
@@ -218,6 +218,8 @@ private func psnr(_ a: [UInt8], _ b: [UInt8]) -> Double {
         let (started, start) = AsyncStream<Void>.makeStream()
         await withTaskGroup(of: Void.self) { group in
             group.addTask {
+                // The invalidator waits for this; if no picture is ever taken it must not wait forever.
+                defer { start.finish() }
                 for _ in 0..<10 {
                     for picture in all {
                         guard (try? decoder.decode(picture)) != nil else { continue }

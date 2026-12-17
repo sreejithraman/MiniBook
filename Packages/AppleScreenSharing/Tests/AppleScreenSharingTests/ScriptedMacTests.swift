@@ -958,7 +958,8 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
         var options = ScriptedMac.Options()
         options.heartbeatInterval = .milliseconds(100)
         var backend = AppleScreenSharingBackend()
-        backend.sessionTiming.controlSilenceLimit = .seconds(1)
+        // Twenty heartbeats' worth: a busy machine can hold one back for a second and more.
+        backend.sessionTiming.controlSilenceLimit = .seconds(2)
         let alive = try await backend.connect(request(ScriptedMacTransport(options: options)))
         // Long enough for the session's once-a-second check to look more than once.
         try await Task.sleep(for: .milliseconds(2500))
@@ -966,6 +967,7 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
         await alive.disconnect()
 
         options.heartbeatInterval = nil
+        backend.sessionTiming.controlSilenceLimit = .seconds(1)
         let quiet = try await backend.connect(request(ScriptedMacTransport(options: options)))
         let events = quiet.events()
         var reason: DisconnectReason?
