@@ -37,6 +37,10 @@ and verifies automatic access for MiniBook Internal. Group membership is a separ
    [internal group](https://developer.apple.com/help/app-store-connect/test-a-beta-version/add-internal-testers/)
    with automatic distribution and feedback enabled. Membership is managed in App Store Connect.
    The workflow sends no invitations, creates no public link and makes no App Review submission.
+   Under **TestFlight → Additional → Test Information**, save the English (US)
+   [test information](https://developer.apple.com/help/app-store-connect/test-a-beta-version/provide-test-information/)
+   once. The notes job adds What to Test to each build, but the release API key may not be allowed
+   to create this app-level record.
 3. Create the GitHub environment `apple-release`. Under **Deployment branches and tags**, use
    **Selected branches and tags** with one branch rule for `main` and no tag rules. Only trusted
    maintainers should be able to land changes to `main`, including changes to release scripts.
@@ -63,7 +67,10 @@ and verifies automatic access for MiniBook Internal. Group membership is a separ
   upload job would reuse a build number that Apple may already have received.
 - **Processing timeout or missing notes.** Re-run only the failed notes job. From the same commit
   with [asc](https://github.com/rorkai/App-Store-Connect-CLI) 7.18.0 authenticated, the equivalent
-  command is `Scripts/testflight-notes.sh <version> <build>`. It never uploads another binary.
+  command is `Scripts/testflight-notes.sh <version> <build>`. It never uploads another binary. If
+  asc reports `failed to create TestFlight app localization for locale "en-US"`, save the English
+  (US) test information as in [step 2](#configure-a-release-environment), then re-run only the
+  failed notes job.
 - **Missing compliance.** The publisher confirmed that MiniBook's current encryption use is
   exempt. [project.yml](../project.yml) sets `ITSAppUsesNonExemptEncryption` to `false` in the
   generated app Info.plist. Recheck [Apple's export compliance questions](https://developer.apple.com/help/app-store-connect/manage-app-information/overview-of-export-compliance)
