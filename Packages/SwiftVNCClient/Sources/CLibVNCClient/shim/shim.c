@@ -2,6 +2,7 @@
  * Copyright © 2026 Turing Software, LLC
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
+#include <fcntl.h>
 #include <poll.h>
 #include <pthread.h>
 #include <stdarg.h>
@@ -785,6 +786,19 @@ int minibook_vnc_connect(minibook_vnc_client *handle, int socket, int shared) {
     }
     int one = 1;
     setsockopt(own, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
+    /* A read blocked in the kernel can sleep through what wakes it. On macOS 27 a blocked read
+       stayed asleep with the end of the stream already pending: the descriptor polled readable,
+       and peeked at end of stream, for as long as it was watched. Without blocking, LibVNCClient
+       reads, and on EWOULDBLOCK waits in select() for at most 100 ms before reading again, so
+       neither the end of the stream nor data can be missed for longer than that. */
+    int flags = fcntl(own, F_GETFL);
+    if (flags < 0 || fcntl(own, F_SETFL, flags | O_NONBLOCK) < 0) {
+        snprintf(last_error, sizeof(last_error), "could not make the socket non-blocking");
+        close(own);
+        free_state(state_of(client));
+        rfbClientCleanup(client);
+        return 0;
+    }
     client->sock = own;
     /* "Listening" is how LibVNCClient is told the socket is already connected. */
     client->listenSpecified = TRUE;
