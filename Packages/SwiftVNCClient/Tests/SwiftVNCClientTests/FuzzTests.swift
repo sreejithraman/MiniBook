@@ -146,13 +146,17 @@ private struct Seeded: RandomNumberGenerator {
         _ = try await client.connect()
         let start = ContinuousClock.now
         while !updated.withLock({ $0 }), ContinuousClock.now - start < .seconds(3) { try await Task.sleep(for: .milliseconds(2)) }
-        try #require(updated.withLock { $0 }, "the client never showed the first picture")
-        server.send(payload)
+        guard updated.withLock({ $0 }) else {
+            Issue.record("the client never showed the first picture")
+            await server.hangUp()
+            client.disconnect()
+            serving.cancel()
+            return
+        }
+        // A request beside the client's own keeps the colour depth fixed for the rest of the session.
         client.requestFullUpdate()
-        try await Task.sleep(for: .milliseconds(30))
-        // The server sends the payload when the request arrives. Under load it may not have yet,
-        // and hanging up first would end the client without it, so send whatever is still queued.
-        try await server.sendQueued()
+        // Written straight into the pipe, which hands the client every byte before the hang-up.
+        try await serverEnd.write(payload)
         await server.hangUp()
         let deadline = ContinuousClock.now + .seconds(5)
         while !ended.withLock({ $0 }), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
