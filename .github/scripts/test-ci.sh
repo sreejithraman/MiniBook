@@ -73,10 +73,15 @@ jq -n '{jobs:[{name:"archive", status:"completed", conclusion:"cancelled", runne
     | jq -c 'if .name == "checks" then .status = "in_progress" end' | expect wait
 
 # The Macs run steps with /bin/bash 3.2, where a failed bare [[ ]] or (( )) does not stop `set -e`.
-# Everything they run must make each such check exit by itself.
+# Everything a Mac may run must make each such check exit by itself: every script but these checks,
+# which run on Ubuntu.
+scripts=()
+for script in "$root"/Scripts/*.sh "$root"/.github/scripts/*.sh; do
+    case "${script##*/}" in test-ci.sh|test-delivery.sh) continue ;; esac
+    scripts+=("$script")
+done
 "$root/.github/scripts/bare-tests.sh" "$root/.github/workflows/build.yml" \
-    "$root/.github/actions/xcode/action.yml" "$root/.github/scripts/upload-ios.sh" \
-    "$root/Scripts/sign-archive.sh" "$root/Scripts/test.sh" "$root/Scripts/redact.sh"
+    "$root/.github/actions/xcode/action.yml" "${scripts[@]}"
 cat > guarded.yml <<'YAML'
 on: push
 jobs:
