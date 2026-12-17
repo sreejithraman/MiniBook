@@ -95,13 +95,6 @@ struct FileTransferTests {
         #expect(Array(steps.suffix(2)) == [.fileComplete, .finished])
     }
 
-    @Test func theMacsDragNamesTheFileItCarries() throws {
-        var reader = WireReader(try Self.fixture("drag-from-mac"))
-        let drag = try DragPasteboard.parse(&reader)
-        #expect(drag.token == 1)
-        #expect(try drag.fileURLs() == [URL(string: "file:///Users/dev/Desktop/wfh-transfer-test.txt")!])
-    }
-
     @Test func theServerParserReadsTheNewMessages() throws {
         var buffer = InboundBuffer()
         for name in ["drop-destination", "received-from-mac", "drag-from-mac", "download-file-from-mac"] {

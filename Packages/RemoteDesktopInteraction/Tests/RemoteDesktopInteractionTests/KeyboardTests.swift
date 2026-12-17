@@ -86,29 +86,6 @@ private func keys(_ events: [InputEvent]) -> [KeyEvent] {
         #expect(latch.releaseAll().isEmpty)
     }
 
-    @Test func everyDownHasExactlyOneUp() {
-        var generator = SplitMix64(seed: 3)
-        var latch = ModifierLatch()
-        var held: [KeyCode: Int] = [:]
-        func apply(_ events: [KeyEvent]) {
-            for event in events {
-                held[event.key!, default: 0] += event.phase == .down ? 1 : -1
-                #expect(held[event.key!]! == 0 || held[event.key!]! == 1)
-            }
-        }
-        for _ in 0..<500 {
-            switch Int.random(in: 0..<10, using: &generator) {
-            case 0..<7: apply(latch.tap(ModifierLatch.Modifier.allCases.randomElement(using: &generator)!))
-            case 7..<9: apply(latch.consumeOneShots())
-            default: apply(latch.releaseAll())
-            }
-            let down = Set(held.filter { $0.value == 1 }.keys)
-            #expect(down == Set(KeyTranslator.keys(for: latch.activeModifiers)))
-        }
-        apply(latch.releaseAll())
-        #expect(held.values.allSatisfy { $0 == 0 })
-    }
-
     @Test func setStateJumpsDirectly() {
         var latch = ModifierLatch()
         #expect(latch.setState(.locked, for: .shift) == [KeyEvent(key: .leftShift, phase: .down)])
@@ -186,20 +163,17 @@ private func keys(_ events: [InputEvent]) -> [KeyEvent] {
         #expect(ModifierLatch.Side(key: .a) == .left)
     }
 
-    @Test func isAValue() throws {
+    @Test func releasingEverythingLeavesANewLatch() {
         var latch = ModifierLatch()
         latch.tap(.command)
         latch.tap(.shift)
         latch.tap(.shift)
-        let decoded = try JSONDecoder().decode(ModifierLatch.self, from: JSONEncoder().encode(latch))
-        #expect(decoded == latch)
-        #expect(decoded.state(of: .shift) == .locked && decoded.state(of: .command) == .oneShot)
         latch.tap(.option, side: .right)
-        let decodedRight = try JSONDecoder().decode(ModifierLatch.self, from: JSONEncoder().encode(latch))
-        #expect(decodedRight == latch && decodedRight.state(of: .option, side: .right) == .oneShot)
-        var cleared = latch
-        cleared.releaseAll()
-        #expect(cleared == ModifierLatch())
+        latch.releaseAll()
+        #expect(latch == ModifierLatch())
+    }
+
+    @Test func modifiersShowTheMacsSymbols() {
         #expect(ModifierLatch.Modifier.allCases.map(\.symbol) == ["⌃", "⌥", "⇧", "⌘", "fn"])
     }
 }

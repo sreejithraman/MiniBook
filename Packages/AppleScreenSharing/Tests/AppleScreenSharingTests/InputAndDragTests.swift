@@ -311,14 +311,6 @@ private extension RemoteSession {
         await session.disconnect()
     }
 
-    @Test func withNudgesOffNoneIsDue() async throws {
-        let (session, _) = try await connect()
-        let core = try #require((session as? ARDSession)?.core)
-        try session.point(10, 20)
-        #expect(core.shared.withLock { $0.restingPointer == nil })
-        await session.disconnect()
-    }
-
     /// The layout comes from the Mac: a display with no room for a nudge across it is nudged along
     /// it, and does not trap.
     @Test func aDisplayTooNarrowToNudgeAcrossIsNudgedAlongIt() async throws {

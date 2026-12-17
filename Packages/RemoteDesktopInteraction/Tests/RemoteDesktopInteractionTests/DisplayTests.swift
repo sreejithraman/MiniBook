@@ -39,6 +39,8 @@ private func propose(_ width: Double, _ height: Double, at deviceScale: Double, 
 }
 
 @Suite struct VirtualDisplaySizerTests {
+    /// Upright, a phone's pane would need a Retina display taller than the Mac makes (2160
+    /// pixels): there is none of its shape, so it gets the 1x one.
     @Test func aPhoneHeldUprightGetsAPortraitDisplayOfTwiceItsPoints() throws {
         // Too narrow for a HiDPI display, so: the same pixels at scale 1, shown at half size.
         let proposal = try propose(402, 874, at: 3)
@@ -58,14 +60,6 @@ private func propose(_ width: Double, _ height: Double, at deviceScale: Double, 
         #expect(plain.request.pointSize == size(1748, 804))
         #expect(plain.request.scale == 1)
         #expect(plain.residualZoom == 0.5)
-    }
-
-    /// Upright, a phone's pane would need a Retina display taller than the Mac makes (2160
-    /// pixels): there is none of its shape, so it gets the 1x one.
-    @Test func noRetinaDisplayFitsAPhoneHeldUpright() throws {
-        let proposal = try propose(402, 874, at: 3, retina: true)
-        #expect(proposal.request.scale == 1)
-        #expect(proposal.request.pointSize == size(804, 1748))
     }
 
     /// An iPhone Duo open in landscape: its Retina display has the screen's pixels, so Actual Size

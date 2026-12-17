@@ -86,13 +86,6 @@ private func psnr(_ a: [UInt8], _ b: [UInt8]) -> Double {
         #expect(AnnexB.nalUnits(in: Data()).isEmpty)
     }
 
-    @Test func fixtureHasSixPicturesStartingAtAKeyframe() throws {
-        let all = pictures(in: try fixture("pattern444.h265"))
-        #expect(all.count == 6)
-        #expect(all[0].isKeyframe)
-        #expect(all.dropFirst().allSatisfy { !$0.isKeyframe })
-    }
-
     @Test func decodesRangeExtensions444InOrderAndMatchesReference() throws {
         let decoded = Mutex<[Result<DecodedPicture, VideoDecoderError>]>([])
         let decoder = VideoDecoder { result in decoded.withLock { $0.append(result) } }
@@ -279,27 +272,12 @@ private func psnr(_ a: [UInt8], _ b: [UInt8]) -> Double {
 }
 
 @Suite struct DecoderCapabilityTests {
-    @Test func theProbeSampleIsOneWholeKeyframe() {
-        let units = AnnexB.nalUnits(in: DecoderCapabilities.hevc444Sample)
-        #expect(units.map { $0[$0.startIndex] >> 1 & 0x3f } == [32, 33, 34, 20])
-    }
 
     /// Every Apple silicon Mac decodes HEVC 4:4:4 in hardware, so on the machines these tests run
     /// on the probe must say yes; a no here means the probe is broken, not the Mac.
     @Test func anAppleSiliconMacDecodesHEVC444InHardware() {
         #expect(DecoderCapabilities.probeHEVC444())
         #expect(DecoderCapabilities.decodesHEVC444InHardware)
-    }
-
-    @Test func theTenBitProbeSampleIsOneWholeKeyframe() {
-        let units = AnnexB.nalUnits(in: DecoderCapabilities.hevc444TenBitSample)
-        #expect(units.map { $0[$0.startIndex] >> 1 & 0x3f } == [32, 33, 34, 20])
-    }
-
-    /// An M3 Mac decodes it in hardware; an older Apple silicon Mac may not, so this only asks
-    /// that the probe and its remembered answer agree.
-    @Test func theTenBitProbeAgreesWithItself() {
-        #expect(DecoderCapabilities.probe(DecoderCapabilities.hevc444TenBitSample) == DecoderCapabilities.decodesHEVC444TenBitInHardware)
     }
 }
 

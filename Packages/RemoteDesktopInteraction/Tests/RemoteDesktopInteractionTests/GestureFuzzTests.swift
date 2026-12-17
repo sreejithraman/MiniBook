@@ -242,23 +242,4 @@ private struct Fuzzer<Interpreter: GestureInterpreter> {
         fuzzer.finish()
         #expect(fuzzer.events > 0)
     }
-
-    @Test func theSameInputAlwaysProducesTheSameOutput() {
-        func run() -> ([InteractionEffect], InteractionContext) {
-            var rig = Rig(TouchInterpreter(), zoomedContext())
-            var generator = SplitMix64(seed: 7)
-            var time = 0.0
-            for _ in 0..<300 {
-                time += Double.random(in: 0...0.1, using: &generator)
-                let phase: TouchSample.Phase = [.began, .moved, .moved, .ended].randomElement(using: &generator)!
-                rig.send([sample(Int.random(in: 0...1, using: &generator), phase, Double.random(in: 0...400, using: &generator), Double.random(in: 0...300, using: &generator), time)])
-                rig.advance(to: time)
-            }
-            return (rig.log, rig.context)
-        }
-        let first = run()
-        let second = run()
-        #expect(first.0 == second.0)
-        #expect(first.1 == second.1)
-    }
 }

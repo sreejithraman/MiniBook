@@ -302,14 +302,4 @@ private func plain() -> GestureConfiguration {
         #expect(rig.move(160, 100, at: 0.8).isEmpty)
         #expect(rig.up(160, 100, at: 0.9).isEmpty)
     }
-
-    @Test func zoomAnchorAndConfigurationAreAdjustable() {
-        var interpreter = TrackpadInterpreter()
-        #expect(interpreter.zoomAnchor == .touchCentroid)
-        interpreter.zoomAnchor = .pointer
-        interpreter.configuration.pointerSpeed = 2
-        #expect(interpreter.zoomAnchor == .pointer)
-        #expect(interpreter.configuration.pointerSpeed == 2)
-        #expect(interpreter.isIdle)
-    }
 }

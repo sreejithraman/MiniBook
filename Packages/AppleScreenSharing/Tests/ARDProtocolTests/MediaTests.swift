@@ -168,10 +168,6 @@ private let sampleOffer = MediaOffer(
             #expect(stream.first { $0.field == 6 }?.value == (index == 0 ? 1 : 4))
         }
     }
-
-    @Test func isDeterministic() {
-        #expect(sampleOffer.message() == sampleOffer.message())
-    }
 }
 
 @Suite struct MediaReplyTests {

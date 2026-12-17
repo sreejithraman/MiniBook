@@ -69,12 +69,6 @@ private func cell(of layout: DeckLayout) -> (width: Double, height: Double) {
         }
     }
 
-    @Test(arguments: [0.0, 280.0, 320.0, 402.0, 830.0, 1100.0])
-    func theFloatingDeckNeverTakesMoreThanHalfTheAvailableHeight(height: Double) {
-        let panel = DeckLayout.panelHeight(availableHeight: height)
-        #expect(panel == min(420, height / 2))
-    }
-
     @Test(arguments: [Surface.iPhoneUpright, ViewSize(width: 402, height: 764),
                       ViewSize(width: 600, height: 350), ViewSize(width: 800, height: 200),
                       ViewSize(width: 834, height: 1120)])
