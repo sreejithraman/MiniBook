@@ -167,9 +167,10 @@ jobs:
             *) exit 1 ;;
           esac
 
+  # Runs on main, and on a manual run of any branch so that a change to it can be measured first.
   iphone:
     name: iPhone UI tests
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
     runs-on: xcode-27
     timeout-minutes: 60
     steps:
