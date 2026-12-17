@@ -214,46 +214,50 @@ import Testing
         model.disconnect()
     }
 
-    @Test func turningBackWhileAResizeIsOnItsWayAsksForTheFirstSizeAgain() async throws {
-        var slow = fastScenario()
-        slow.reconfigurationDelay = .milliseconds(1200)
-        var fixture = try Fixture([slow])
+    private static let onItsSide = CGSize(width: 1376, height: 1032)
+    private static let upright = CGSize(width: 1032, height: 1376)
+
+    /// A fitted session connected on its side, with the Mac's display changes held until answered.
+    private func heldResizes() async throws -> (SessionModel, SimulatedSession) {
+        var fixture = try Fixture()
         fixture.computer.display = .fitToDevice
         let model = fixture.makeModel()
-        model.stageLayoutChanged(size: CGSize(width: 1376, height: 1032), safeArea: .zero, deviceScale: 2)
+        model.stageLayoutChanged(size: Self.onItsSide, safeArea: .zero, deviceScale: 2)
         model.start()
         try await waitUntil { model.phase == .connected && model.selectedDisplay?.kind == .virtual && !model.isDisplayReconfiguring }
-        model.stageLayoutChanged(size: CGSize(width: 1032, height: 1376), safeArea: .zero, deviceScale: 2)
+        let mac = try #require(fixture.backend.sessions.last)
+        await mac.holdDisplayChanges()
+        return (model, mac)
+    }
+
+    private func turn(_ model: SessionModel, _ size: CGSize) async {
+        model.stageLayoutChanged(size: size, safeArea: .zero, deviceScale: 2)
+        await model.waitUntilPaneIsSizedFor()
+    }
+
+    @Test func turningBackWhileAResizeIsOnItsWayAsksForTheFirstSizeAgain() async throws {
+        let (model, mac) = try await heldResizes()
+        model.stageLayoutChanged(size: Self.upright, safeArea: .zero, deviceScale: 2)
         try await waitUntil { model.isDisplayReconfiguring }
         // Turned back before the Mac has made the upright display: the layout still shows the one
         // lying on its side, which is no longer what is coming.
-        model.stageLayoutChanged(size: CGSize(width: 1376, height: 1032), safeArea: .zero, deviceScale: 2)
+        await turn(model, Self.onItsSide)
+        await mac.answerDisplayChange()
         try await waitUntil { (model.selectedDisplay?.pixelSize.height ?? 0) > (model.selectedDisplay?.pixelSize.width ?? 0) }
+        await mac.stopHoldingDisplayChanges()
         try await waitUntil { (model.selectedDisplay?.pixelSize.width ?? 0) > (model.selectedDisplay?.pixelSize.height ?? 0) && !model.isDisplayReconfiguring }
         model.disconnect()
     }
 
     @Test func turnsMadeWhileAResizeIsOnItsWayCostOneMoreResize() async throws {
-        var slow = fastScenario()
-        slow.reconfigurationDelay = .seconds(3)
-        var fixture = try Fixture([slow])
-        fixture.computer.display = .fitToDevice
-        let model = fixture.makeModel()
-        let onItsSide = CGSize(width: 1376, height: 1032)
-        let upright = CGSize(width: 1032, height: 1376)
-        model.stageLayoutChanged(size: onItsSide, safeArea: .zero, deviceScale: 2)
-        model.start()
-        try await waitUntil { model.phase == .connected && model.selectedDisplay?.kind == .virtual && !model.isDisplayReconfiguring }
-        let mac = try #require(fixture.backend.sessions.last)
+        let (model, mac) = try await heldResizes()
         let asked = mac.requestedDisplays.count
-        model.stageLayoutChanged(size: upright, safeArea: .zero, deviceScale: 2)
+        model.stageLayoutChanged(size: Self.upright, safeArea: .zero, deviceScale: 2)
         try await waitUntil { mac.requestedDisplays.count == asked + 1 }
         // Each turn is asked for before the next is made, and all before the first is answered.
-        for size in [onItsSide, upright, onItsSide] {
-            model.stageLayoutChanged(size: size, safeArea: .zero, deviceScale: 2)
-            await model.waitUntilPaneIsSizedFor()
-        }
-        #expect(mac.requestedDisplays.count == asked + 1, "the first resize was answered before the turns were made")
+        for size in [Self.onItsSide, Self.upright, Self.onItsSide] { await turn(model, size) }
+        #expect(mac.requestedDisplays.count == asked + 1, "a turn went to the Mac while it was still making a display")
+        await mac.stopHoldingDisplayChanges()
         await model.waitUntilPaneIsSizedFor(answered: true)
         // The upright display that was on its way, then the one on its side: the two turns between
         // were never asked of the Mac.
