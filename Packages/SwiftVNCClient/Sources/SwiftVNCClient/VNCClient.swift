@@ -235,6 +235,12 @@ public final class VNCClient: @unchecked Sendable {
         let (librarySocket, bridgeSocket) = (sockets[0], sockets[1])
         var one: Int32 = 1
         setsockopt(bridgeSocket, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
+        // A blocked read or write can sleep through what should wake it (see `minibook_vnc_connect`).
+        // Timeouts end every wait on the bridge within 100 ms, and the bridge then tries again, so a
+        // missed end of stream cannot keep the connection to the server open after the session.
+        var bound = timeval(tv_sec: 0, tv_usec: 100_000)
+        setsockopt(bridgeSocket, SOL_SOCKET, SO_RCVTIMEO, &bound, socklen_t(MemoryLayout<timeval>.size))
+        setsockopt(bridgeSocket, SOL_SOCKET, SO_SNDTIMEO, &bound, socklen_t(MemoryLayout<timeval>.size))
         let (wakeReader, wakeWriterEnd) = (wake[0], wake[1])
         // A write after the reader is gone fails rather than raising SIGPIPE, which would end the
         // process; and one into a full pipe returns at once, as a byte waiting already wakes the loop.
@@ -301,7 +307,7 @@ public final class VNCClient: @unchecked Sendable {
                             let slice = min(data.count - offset, Self.bridgeSlice)
                             let sent = data.withUnsafeBytes { Darwin.send(bridge, $0.baseAddress! + offset, slice, 0) }
                             if sent <= 0 {
-                                if sent < 0, errno == EINTR { continue }
+                                if sent < 0, errno == EINTR || errno == EAGAIN { continue }
                                 continuation.resume(returning: false)
                                 return
                             }
@@ -325,7 +331,7 @@ public final class VNCClient: @unchecked Sendable {
                 let count = recv(bridge, &buffer, buffer.count, 0)
                 if count > 0 {
                     continuation.yield(Data(buffer[0..<count]))
-                } else if count < 0, errno == EINTR {
+                } else if count < 0, errno == EINTR || errno == EAGAIN {
                     continue
                 } else {
                     break
@@ -449,7 +455,8 @@ public final class VNCClient: @unchecked Sendable {
 
         var requested = false
         loop: while true {
-            let ready = minibook_vnc_wait(client, wakeReader, -1)
+            // Bounded, as a poll can sleep through its wakeup too: on a timeout the loop looks again.
+            let ready = minibook_vnc_wait(client, wakeReader, 1000)
             if ready < 0 {
                 if errno == EINTR { continue }
                 break

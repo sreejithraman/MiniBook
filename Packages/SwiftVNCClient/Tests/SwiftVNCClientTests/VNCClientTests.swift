@@ -423,6 +423,54 @@ private final class Observed: Sendable {
         await #expect(throws: VNCError.alreadyStarted) { _ = try await client.connect() }
     }
 
+    /// The bridge closes the transport once the session ends, so the connection to the server
+    /// does not outlive it.
+    @Test func disconnectingClosesTheTransport() async throws {
+        let (clientEnd, serverEnd) = PipeEnd.pair()
+        let server = ScriptedServer(end: serverEnd)
+        let observed = Observed()
+        let client = VNCClient(transport: clientEnd, configuration: VNCConfiguration(), handlers: observed.handlers())
+        let serving = Task { try await server.run() }
+        defer { serving.cancel() }
+        _ = try await client.connect()
+        await observed.wait("the first update") { !$0.updates.isEmpty }
+        #expect(!clientEnd.isClosed)
+        client.disconnect()
+        await observed.wait("the disconnect") { !$0.disconnects.isEmpty }
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !clientEnd.isClosed, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(clientEnd.isClosed, "the transport was still open 5 s after the session ended")
+    }
+
+    /// The shim and the bridge bound their reads of the socket pair with SO_RCVTIMEO and read again
+    /// when one times out. That relies on a timed-out read failing with EAGAIN, and not returning 0,
+    /// which would read as the end of the stream.
+    @Test func aReadThatTimesOutOnTheSocketPairIsNotTheEndOfTheStream() throws {
+        var sockets: [Int32] = [0, 0]
+        try #require(socketpair(AF_UNIX, SOCK_STREAM, 0, &sockets) == 0)
+        defer {
+            Darwin.close(sockets[0])
+            Darwin.close(sockets[1])
+        }
+        var bound = timeval(tv_sec: 0, tv_usec: 100_000)
+        try #require(setsockopt(sockets[0], SOL_SOCKET, SO_RCVTIMEO, &bound, socklen_t(MemoryLayout<timeval>.size)) == 0)
+        var byte: UInt8 = 0
+        let start = ContinuousClock.now
+        let timedOut = Darwin.read(sockets[0], &byte, 1)
+        let error = errno
+        #expect(timedOut == -1)
+        #expect(error == EAGAIN)
+        #expect(ContinuousClock.now - start < .seconds(2))
+        // Data and the end of the stream still come through as before.
+        byte = 7
+        #expect(Darwin.write(sockets[1], &byte, 1) == 1)
+        byte = 0
+        #expect(Darwin.read(sockets[0], &byte, 1) == 1)
+        #expect(byte == 7)
+        #expect(shutdown(sockets[1], SHUT_WR) == 0)
+        #expect(Darwin.read(sockets[0], &byte, 1) == 0)
+    }
+
     @Test func manySessionsOneAfterAnotherLeaveNothingBehind() async throws {
         let before = openDescriptorCount()
         for _ in 0..<25 {

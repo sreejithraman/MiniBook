@@ -10,6 +10,7 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <unistd.h>
 #include <zlib.h>
 #include <openssl/provider.h>
@@ -785,6 +786,21 @@ int minibook_vnc_connect(minibook_vnc_client *handle, int socket, int shared) {
     }
     int one = 1;
     setsockopt(own, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
+    /* A read blocked in the kernel can sleep through what should wake it: on macOS 27 a blocked
+       read stayed asleep with the end of the stream already pending, the descriptor polling
+       readable, for as long as it was watched. A receive timeout bounds every such sleep. A read
+       that times out fails with EWOULDBLOCK, which LibVNCClient (and OpenSSL under it) treats as
+       "wait in select() for up to 100 ms, then read again", so neither data nor the end of the
+       stream waits longer than that. Writes stay blocking: O_NONBLOCK would bound them too, but
+       OpenSSL's write loop retries a would-block at once, spinning while the socket is full. */
+    struct timeval receive_timeout = {.tv_sec = 0, .tv_usec = 100000};
+    if (setsockopt(own, SOL_SOCKET, SO_RCVTIMEO, &receive_timeout, sizeof(receive_timeout)) != 0) {
+        snprintf(last_error, sizeof(last_error), "could not bound the socket's reads");
+        close(own);
+        free_state(state_of(client));
+        rfbClientCleanup(client);
+        return 0;
+    }
     client->sock = own;
     /* "Listening" is how LibVNCClient is told the socket is already connected. */
     client->listenSpecified = TRUE;
