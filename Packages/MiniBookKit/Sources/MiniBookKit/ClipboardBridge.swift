@@ -81,9 +81,11 @@ public final class ClipboardBridge {
     @ObservationIgnored private var acknowledgedChangeCount: Int?
     /// True while MiniBook is writing remote contents locally; the change that causes is not the user's.
     @ObservationIgnored private var isWriting = false
-    /// Counts MiniBook's writes. A look at the change count that one of them overtook answers
-    /// with the count from before it, which is no change of the user's.
-    @ObservationIgnored private var writes = 0
+    /// Counts the times MiniBook has dealt with the local clipboard: written remote contents there,
+    /// or sent what it holds because the user pasted. A look at the change count that one of them
+    /// overtook is stale: it can answer with the count from before a write, which is no change of
+    /// the user's, or find a change that a paste has just sent.
+    @ObservationIgnored private var acknowledgements = 0
     /// A private pasteboard type, new for each write, that MiniBook's last write carries. The
     /// change count an app sees can move after its own write with nothing new on the clipboard:
     /// it catches up late with writes made in other processes before (seen in the iOS 27.0
@@ -173,7 +175,7 @@ public final class ClipboardBridge {
         guard generation == token, !converted.isEmpty else { return }
         if let lastWritten, lastWritten.items == converted, await pasteboard.changeCount == lastWritten.changeCount { return }
         isWriting = true
-        writes += 1
+        acknowledgements += 1
         let stamp = "world.sree.minibook.write.\(UUID().uuidString)"
         var stamped = converted
         stamped[0].representations[stamp] = Data([1])
@@ -191,14 +193,17 @@ public final class ClipboardBridge {
     /// Looks at the local change count; flags a change, and in automatic mode sends it.
     public func checkLocalPasteboard() async {
         guard let sync, isActive, !isWriting else { return }
-        let token = generation, writesBefore = writes
+        let token = generation, acknowledgementsBefore = acknowledgements
+        // Checked after every wait: a write or a paste while this look was away has dealt with the
+        // clipboard, and what the look found is no longer news.
+        func isCurrent() -> Bool { generation == token && !isWriting && acknowledgements == acknowledgementsBefore }
         let count = await pasteboard.changeCount
-        guard generation == token, !isWriting, writes == writesBefore, let acknowledged = acknowledgedChangeCount, count != acknowledged else { return }
+        guard isCurrent(), let acknowledged = acknowledgedChangeCount, count != acknowledged else { return }
         if let ownStamp, await pasteboard.contains(ownStamp) {
-            if generation == token, !isWriting, writes == writesBefore { acknowledgedChangeCount = count }
+            if isCurrent() { acknowledgedChangeCount = count }
             return
         }
-        guard generation == token, !isWriting, writes == writesBefore else { return }
+        guard isCurrent() else { return }
         guard sendsAutomatically else {
             hasUnsentChange = true
             return
@@ -208,11 +213,11 @@ public final class ClipboardBridge {
         acknowledgedChangeCount = count
         if await pasteboard.isConcealed {
             // Never sent by itself; the user can still paste it on purpose.
-            hasUnsentChange = true
+            if isCurrent() { hasUnsentChange = true }
             return
         }
         let items = await pasteboard.read()
-        guard generation == token, !items.isEmpty else { return }
+        guard isCurrent(), !items.isEmpty else { return }
         do {
             try await sync.sendToRemote(items)
             sendCount += 1
@@ -235,6 +240,7 @@ public final class ClipboardBridge {
         guard generation == token else { return }
         noteSent(items)
         acknowledgedChangeCount = count
+        acknowledgements += 1
         hasUnsentChange = false
     }
 

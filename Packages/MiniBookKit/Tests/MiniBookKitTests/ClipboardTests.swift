@@ -170,6 +170,32 @@ import Testing
         model.disconnect()
     }
 
+    /// A look at the clipboard that a paste overtakes found a copy the paste has just sent; that is
+    /// not news, and the dot stays out.
+    @Test func aLookThatAPasteOvertakesDoesNotBringTheDotBack() async throws {
+        var fixture = try fixture(mode: .explicit)
+        let pasteboard = HoldsStampLooks()
+        fixture.localPasteboard = pasteboard
+        let model = try await connected(fixture)
+        let session = fixture.backend.sessions[0]
+        session.simulateRemoteCopy("from the Mac")
+        try await waitUntil { await pasteboard.items.first?.text == "from the Mac" }
+        await pasteboard.hold()
+        await pasteboard.write([ClipboardItem(text: "from the phone")], localOnly: false)
+        // A look has seen the new count and asks whether MiniBook's own write is still there.
+        try await waitUntil { await pasteboard.heldLooks == 1 }
+        model.paste("from the phone")
+        try await waitUntil { model.clipboard.sendCount == 1 }
+        #expect(session.remoteClipboard.first?.text == "from the phone")
+        await pasteboard.release()
+        try await settle(model)
+        #expect(!model.clipboard.hasUnsentChange)
+        // A copy made after the paste is still news.
+        await pasteboard.write([ClipboardItem(text: "copied after")], localOnly: false)
+        try await waitUntil { model.clipboard.hasUnsentChange }
+        model.disconnect()
+    }
+
     @Test func aRepeatedDeliveryOfWhatIsAlreadyHereIsNotWrittenAgain() async throws {
         let fixture = try fixture(mode: .explicit, remoteText: "from the Mac")
         let model = try await connected(fixture)
@@ -525,6 +551,46 @@ private actor CatchesUpLate: LocalPasteboard {
     var isConcealed: Bool { false }
 
     func contains(_ type: String) -> Bool { items.contains { $0.representations[type] != nil } }
+
+    func read() -> [ClipboardItem] { items }
+
+    @discardableResult
+    func write(_ items: [ClipboardItem], localOnly: Bool) -> Int {
+        self.items = items
+        changeCount += 1
+        return changeCount
+    }
+}
+
+/// A clipboard that, once told to, keeps MiniBook waiting when it asks whether its own write is
+/// still there, until told to answer.
+private actor HoldsStampLooks: LocalPasteboard {
+    private(set) var items: [ClipboardItem] = []
+    private(set) var changeCount = 0
+    /// How many looks have been kept waiting.
+    private(set) var heldLooks = 0
+    private var isHolding = false
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+
+    func hold() { isHolding = true }
+
+    func release() {
+        isHolding = false
+        for continuation in waiting { continuation.resume() }
+        waiting.removeAll()
+    }
+
+    var isConcealed: Bool { false }
+
+    func contains(_ type: String) async -> Bool {
+        if isHolding {
+            heldLooks += 1
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                waiting.append(continuation)
+            }
+        }
+        return items.contains { $0.representations[type] != nil }
+    }
 
     func read() -> [ClipboardItem] { items }
 
