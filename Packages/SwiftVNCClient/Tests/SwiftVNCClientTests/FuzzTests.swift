@@ -42,6 +42,8 @@ private enum Messages {
         return data
     }
 
+    static let bell = Data([2])
+
     static func pixels(_ count: Int) -> Data { join((0..<count).map { pixel($0) }) }
 
     static func counted(_ body: Data) -> Data { join([u32(body.count), body]) }
@@ -88,7 +90,7 @@ private enum Messages {
         if let jpeg = VNCClientTests.jpeg(width: 16, height: 8, red: 9, green: 99, blue: 199) {
             messages.append(update([join([header(4, 4, 16, 8, encoding: 7), Data([0x90, UInt8(jpeg.count & 0x7f | 0x80), UInt8(jpeg.count >> 7)]), jpeg])]))
         }
-        messages.append(Data([2]))
+        messages.append(bell)
         messages.append(join([Data([1, 0]), u16(0), u16(2), Data(repeating: 0x80, count: 12)]))
         return messages
     }()
@@ -128,31 +130,61 @@ private struct Seeded: RandomNumberGenerator {
     /// One connection: the handshake, the first picture, then `payload` as the server's next
     /// messages, then a hang-up. The client must end, and end without crashing. With `lowColour`
     /// the client asks for 256 colours from the first picture on, so the payload is decoded, and
-    /// converted, as 8-bit pixels.
-    private func run(_ payload: Data, lowColour: Bool = false) async throws {
+    /// converted, as 8-bit pixels. Returns how many bells the client reported before it ended, or
+    /// nil if it never got that far.
+    @discardableResult
+    private func run(_ payload: Data, lowColour: Bool = false) async throws -> Int? {
         let (clientEnd, serverEnd) = PipeEnd.pair()
         let server = ScriptedServer(end: serverEnd)
         let serving = Task { try? await server.run() }
-        let ended = Mutex(false)
+        let bells = Mutex(0)
+        let bellsAtEnd = Mutex<Int?>(nil)
         let updated = Mutex(false)
         var handlers = VNCHandlers()
         handlers.updated = { _, _ in updated.withLock { $0 = true } }
-        handlers.disconnected = { _ in ended.withLock { $0 = true } }
+        handlers.bell = { bells.withLock { $0 += 1 } }
+        handlers.disconnected = { _ in bellsAtEnd.withLock { $0 = bells.withLock { $0 } } }
         var configuration = VNCConfiguration()
         if lowColour { configuration.initialBitsPerSecond = 1_000 }
         let client = VNCClient(transport: clientEnd, configuration: configuration, handlers: handlers)
-        _ = try await client.connect()
-        let start = ContinuousClock.now
-        while !updated.withLock({ $0 }), ContinuousClock.now - start < .seconds(3) { try await Task.sleep(for: .milliseconds(2)) }
-        server.send(payload)
-        client.requestFullUpdate()
-        try await Task.sleep(for: .milliseconds(30))
-        await server.hangUp()
-        let deadline = ContinuousClock.now + .seconds(5)
-        while !ended.withLock({ $0 }), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
-        #expect(ended.withLock { $0 }, "the client did not end after the server hung up")
-        client.disconnect()
-        serving.cancel()
+        // Every way out closes the connection. A server left reading the pipe ignores
+        // cancellation, and the client's thread waits on it, so both would outlive the test.
+        func hangUpAndDisconnect() async {
+            await server.hangUp()
+            client.disconnect()
+            serving.cancel()
+        }
+        do {
+            _ = try await client.connect()
+            let start = ContinuousClock.now
+            while !updated.withLock({ $0 }), ContinuousClock.now - start < .seconds(3) { try await Task.sleep(for: .milliseconds(2)) }
+            guard updated.withLock({ $0 }) else {
+                Issue.record("the client never showed the first picture")
+                await hangUpAndDisconnect()
+                return nil
+            }
+            // A request beside the client's own keeps the colour depth fixed for the rest of the session.
+            client.requestFullUpdate()
+            // Written straight into the pipe, which hands the client every byte before the hang-up.
+            try await serverEnd.write(payload)
+            await server.hangUp()
+            let deadline = ContinuousClock.now + .seconds(5)
+            while bellsAtEnd.withLock({ $0 }) == nil, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        } catch {
+            await hangUpAndDisconnect()
+            throw error
+        }
+        await hangUpAndDisconnect()
+        let result = bellsAtEnd.withLock { $0 }
+        #expect(result != nil, "the client did not end after the server hung up")
+        return result
+    }
+
+    /// The payload must reach the client before the hang-up ends it, or every fuzz case passes
+    /// without testing anything. A bell is a message the client reports.
+    @Test func thePayloadReachesTheClient() async throws {
+        let bells = try await run(Messages.bell)
+        #expect(bells == 1)
     }
 
     @Test func wellFormedMessagesAreAllHandled() async throws {
