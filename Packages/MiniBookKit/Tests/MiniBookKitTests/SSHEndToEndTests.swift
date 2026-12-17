@@ -141,7 +141,7 @@ import Testing
         let computer = rig.computer, factory = rig.factory
         // A refused connection is tried again after the redial delays; these are short.
         await TCPByteStream.$redialDelays.withValue([.milliseconds(50), .milliseconds(50)]) {
-            do {
+            do throws(ConnectionFailure) {
                 _ = try await factory.makeTransport(for: computer, prompts: ScriptedPrompts())
                 Issue.record("connected to a closed port")
             } catch {
