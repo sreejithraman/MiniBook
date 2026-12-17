@@ -360,7 +360,8 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
             try await stream.write(Data([36]) + message)
         } else {
             try await stream.write(Data([36]))
-            try await Task.sleep(for: .milliseconds(100))
+            // Not a fixed pause: a Mac scheduled late would still find message 1 with its type.
+            await until("the Mac to look for message 1") { transport.latest.record.withLock { $0.firstMessageArrivedWithType } != nil }
             try await stream.write(message)
         }
         // The Mac answers message 1 with its challenge, or closes the connection.
