@@ -56,11 +56,14 @@ for, so test code bounds every wait on a socket and then tries again. `SwiftSSH2
 with 100 ms timeouts: `SocketTransport` (the transport of `SSHSessionTests`, `SFTPClientTests`,
 `LiveSSHTests` and `TestSocketTests`), `EchoServer`, and `connectedSocket` and `sendAll` for a test
 that works on a raw socket. Give a suite that uses sockets a `.timeLimit`. A time limit only cancels a
-test and then waits for it, and once an `SSHSession` is connected its logins, commands and SFTP calls
-carry on through cancellation. So SSH suites also take `.closesConnectionsWhenCancelled`, which aborts
-the test's sessions and closes its `SocketTransport`s when the test is cancelled or ends. It finds
-sessions however they connect, including `SSHConnectionTests` and `SSHEndToEndTests`, which go through
-`TCPByteStream`.
+test and then waits for it, and some single exchanges with a connected `SSHSession` (a login, opening
+a channel or SFTP, one SFTP request) carry on through cancellation. So SSH suites also take
+`.closesConnectionsWhenCancelled`, which aborts the test's sessions and closes its `SocketTransport`s
+when the test is cancelled or ends. It finds sessions however they connect, including those of
+`SSHConnectionTests` and `SSHEndToEndTests`, which go through `TCPByteStream`, but only sessions
+connected from the test's task or a task that inherits its task-local values, not a detached one. A
+test of a hang awaits its work through `settled(_:within:)`, so that it fails rather than hangs when
+what it tests is broken.
 
 ## Native libraries
 

@@ -156,6 +156,26 @@ public func becomesTrue(within limit: Duration = .seconds(10), _ condition: () -
     return true
 }
 
+/// What `task` came to, if it finishes within `limit`; `nil`, without waiting any longer, if it does
+/// not, and the task runs on. A test of something that could hang awaits its work through this, so
+/// that it fails rather than hangs when what it tests is broken.
+public func settled<Value: Sendable>(_ task: Task<Value, any Error>, within limit: Duration) async -> Result<Value, any Error>? {
+    await withCheckedContinuation { (continuation: CheckedContinuation<Result<Value, any Error>?, Never>) in
+        let once = Mutex<CheckedContinuation<Result<Value, any Error>?, Never>?>(continuation)
+        @Sendable func finish(_ result: Result<Value, any Error>?) {
+            once.withLock { pending in
+                pending?.resume(returning: result)
+                pending = nil
+            }
+        }
+        Task { finish(await task.result) }
+        Task {
+            try? await Task.sleep(for: limit)
+            finish(nil)
+        }
+    }
+}
+
 /// A TCP connection as an `SSHTransport`, on blocking sockets driven from a dispatch queue. Every
 /// wait is bounded by ``waitSliceMilliseconds`` and then retried.
 public final class SocketTransport: SSHTransport, @unchecked Sendable {

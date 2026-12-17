@@ -171,8 +171,8 @@ private final class ScriptedPrompts: PromptHandler {
         await connection.close()
     }
 
-    /// Once logged in, a file exchange the server never answers carries on through cancellation, so a
-    /// time limit alone would leave the run waiting for this test. The suite's trait aborts the
+    /// Once logged in, opening SFTP on a server that never answers carries on through cancellation,
+    /// so a time limit alone would leave the run waiting for this test. The suite's trait aborts the
     /// test's sessions, the dedicated one for files included, and the exchange fails.
     @Test func aStalledFileExchangeEndsWhenTheTestsConnectionsAreClosed() async throws {
         let stalled = try LocalSSHServer(sftpNeverAnswers: true)
@@ -183,14 +183,29 @@ private final class ScriptedPrompts: PromptHandler {
         // With a stream open, files get a connection of their own.
         let stream = try await connection.openStream(toHost: "127.0.0.1", port: echo.port)
         let files = SFTPFileTransfer(connection: connection)
-        let listing = Task { try await files.list(directory: NSHomeDirectory()) }
-        let stuck = try await becomesTrue { stalled.sftpStarted }
-        try #require(stuck, "the client never reached the stalled SFTP server")
+        let listingEnded = Mutex(false)
+        let listing = Task { () async throws -> [RemoteFileEntry] in
+            defer { listingEnded.withLock { $0 = true } }
+            return try await files.list(directory: NSHomeDirectory())
+        }
+        let reached = try await becomesTrue { stalled.sftpStarted }
+        try #require(reached, "the client never reached the stalled SFTP server")
+        try #require(!listingEnded.withLock { $0 }, "the listing ended before anything closed it")
+        // The tunnel's session and the dedicated one for files, not the tunnel's shared as a fallback.
+        #expect(ClosesConnectionsWhenCancelled.currentTestsSessionCount == 2)
 
-        let start = ContinuousClock.now
         #expect(ClosesConnectionsWhenCancelled.closeCurrentTestsConnections(), "the suite's trait is not in effect")
-        await #expect(throws: (any Error).self) { _ = try await listing.value }
-        #expect(ContinuousClock.now - start < .seconds(3))
+        var listed = await settled(listing, within: .seconds(3))
+        if listed == nil {
+            Issue.record("the listing still waited 3 s after the test's connections were closed")
+            await connection.close()
+            listed = await settled(listing, within: .seconds(5))
+        }
+        guard let result = listed else {
+            Issue.record("closing the connection did not end the listing either")
+            return
+        }
+        #expect(throws: (any Error).self) { _ = try result.get() }
         await stream.close()
         await connection.close()
     }

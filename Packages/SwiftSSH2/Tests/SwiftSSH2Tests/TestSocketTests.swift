@@ -57,26 +57,26 @@ import Testing
         let transport = try SocketTransport(port: echo.port)
         defer { transport.closeNow() }
         let late = Data("late".utf8)
-        let reader = Task {
-            var collected = Data()
-            while collected.count < late.count, let chunk = try await transport.read(upTo: late.count - collected.count) {
-                collected.append(chunk)
-            }
-            return collected
-        }
+        let reader = Task { try await receiveAll(late.count, from: transport) }
         let retried = try await becomesTrue { transport.timedOutReceives >= 2 }
         try #require(retried, "the read never timed out and tried again")
         try await transport.write(late)
-        #expect(try await reader.value == late)
+        guard let read = await settled(reader, within: .seconds(10)) else {
+            Issue.record("the read did not get the data within 10 s")
+            return
+        }
+        #expect(try read.get() == late)
 
         let before = transport.timedOutReceives
         let waiting = Task { try await transport.read(upTo: 100) }
         let waited = try await becomesTrue { transport.timedOutReceives > before }
         try #require(waited, "the second read never timed out and tried again")
-        let start = ContinuousClock.now
         transport.closeNow()
-        #expect(try await waiting.value == nil)
-        #expect(ContinuousClock.now - start < .seconds(2))
+        guard let ended = await settled(waiting, within: .seconds(2)) else {
+            Issue.record("a read was still waiting 2 s after its transport was closed")
+            return
+        }
+        #expect(try ended.get() == nil)
         await #expect(throws: TestFailure.self) { try await transport.write(Data("too late".utf8)) }
     }
 
@@ -90,14 +90,15 @@ import Testing
         let testCase = Test.Case.current
         let trait: ClosesConnectionsWhenCancelled = .closesConnectionsWhenCancelled
         let opened = Mutex<[String: SocketTransport]>([:])
-        let outcome = Mutex<String?>(nil)
         let otherMayEnd = Mutex(false)
         defer {
-            // Ends both scopes whatever happens below, so a failure cannot hang the run.
+            // Ends both scopes whatever happens below, without relying on the trait, so a failure
+            // cannot leave anything waiting.
             otherMayEnd.withLock { $0 = true }
             for transport in opened.withLock({ Array($0.values) }) { transport.closeNow() }
         }
 
+        let outcome = Mutex<String?>(nil)
         let cancelled = Task {
             try await trait.provideScope(for: test, testCase: testCase) {
                 let transport = try SocketTransport(port: echo.port)
@@ -120,18 +121,27 @@ import Testing
         }
         try #require(waiting, "the read never started waiting")
         cancelled.cancel()
-        let ended = try await becomesTrue(within: .seconds(5)) { outcome.withLock { $0 } != nil }
-        #expect(ended, "the read was still waiting 5 s after its test was cancelled")
+        guard let ended = await settled(cancelled, within: .seconds(5)) else {
+            Issue.record("the read was still waiting 5 s after its test was cancelled")
+            return
+        }
+        try ended.get()
         #expect(outcome.withLock { $0 } == "end of stream")
-        try await cancelled.value
 
         let survivor = try #require(opened.withLock { $0["other"] })
         try await survivor.write(Data("ok".utf8))
-        var echoed = Data()
-        while echoed.count < 2, let chunk = try await survivor.read(upTo: 2 - echoed.count) { echoed.append(chunk) }
-        #expect(echoed == Data("ok".utf8))
+        let echoed = Task { try await receiveAll(2, from: survivor) }
+        guard let back = await settled(echoed, within: .seconds(10)) else {
+            Issue.record("the other test's connection did not echo within 10 s")
+            return
+        }
+        #expect(try back.get() == Data("ok".utf8))
         otherMayEnd.withLock { $0 = true }
-        try await other.value
+        guard let otherEnded = await settled(other, within: .seconds(5)) else {
+            Issue.record("the other test's scope did not end")
+            return
+        }
+        try otherEnded.get()
     }
 
     /// The suite's own trait, found by Swift Testing, holds this test's connections: ending them
@@ -145,18 +155,30 @@ import Testing
         let waiting = try await becomesTrue { transport.timedOutReceives >= 1 }
         try #require(waiting, "the read never started waiting")
 
-        let start = ContinuousClock.now
-        let closed = ClosesConnectionsWhenCancelled.closeCurrentTestsConnections()
-        #expect(closed, "the suite's trait is not in effect")
-        if !closed { transport.closeNow() }
-        #expect(try await reader.value == nil)
-        #expect(ContinuousClock.now - start < .seconds(2))
+        #expect(ClosesConnectionsWhenCancelled.closeCurrentTestsConnections(), "the suite's trait is not in effect")
+        guard let ended = await settled(reader, within: .seconds(2)) else {
+            Issue.record("a read was still waiting 2 s after the test's connections were closed")
+            return
+        }
+        #expect(try ended.get() == nil)
 
         let fresh = try SocketTransport(port: echo.port)
         defer { fresh.closeNow() }
         try await fresh.write(Data("ok".utf8))
-        var echoed = Data()
-        while echoed.count < 2, let chunk = try await fresh.read(upTo: 2 - echoed.count) { echoed.append(chunk) }
-        #expect(echoed == Data("ok".utf8))
+        let echoed = Task { try await receiveAll(2, from: fresh) }
+        guard let back = await settled(echoed, within: .seconds(10)) else {
+            Issue.record("a connection opened afterwards did not echo within 10 s")
+            return
+        }
+        #expect(try back.get() == Data("ok".utf8))
     }
+}
+
+/// Reads `count` bytes from `transport`, or fewer if it ends first.
+private func receiveAll(_ count: Int, from transport: SocketTransport) async throws -> Data {
+    var collected = Data()
+    while collected.count < count, let chunk = try await transport.read(upTo: count - collected.count) {
+        collected.append(chunk)
+    }
+    return collected
 }

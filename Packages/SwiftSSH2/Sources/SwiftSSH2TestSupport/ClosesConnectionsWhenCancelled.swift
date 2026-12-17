@@ -9,12 +9,14 @@ public import Testing
 /// Testing cancels a test that runs past its time limit, and again when the test ends.
 ///
 /// A time limit alone does not end a hung test: Swift Testing cancels the test and then waits for it
-/// to return. Once connected, `SSHSession` logins, commands and SFTP calls carry on through
-/// cancellation by design, so a test stuck in one would still hold up the whole run. Aborting the
-/// session fails every call waiting on it, and the test then fails instead of hanging. Sessions are
-/// found however the test reaches them (through `SSHConnection`, a dedicated file-transfer
-/// connection or a tunnel), as long as they are connected from the test's own task or a task it
-/// starts.
+/// to return. Some single exchanges with a connected `SSHSession` carry on through cancellation by
+/// design (a login, opening a channel or SFTP, one SFTP request), so a test stuck in one would still
+/// hold up the whole run. Aborting the session fails every call waiting on it, and the test then
+/// fails instead of hanging.
+///
+/// The trait finds a session however it is connected (through `SSHConnection`, a dedicated
+/// file-transfer connection or a tunnel), but only from the test's own task or a task that inherits
+/// its task-local values: not from a detached task.
 public struct ClosesConnectionsWhenCancelled: TestTrait, SuiteTrait, TestScoping {
     public var isRecursive: Bool { true }
 
@@ -31,6 +33,12 @@ public struct ClosesConnectionsWhenCancelled: TestTrait, SuiteTrait, TestScoping
         } onCancel: {
             opened.closeAll(andLater: true)
         }
+    }
+
+    /// How many SSH sessions the trait holds for the current test that still exist, or `nil` if the
+    /// trait is not in effect for this test.
+    public static var currentTestsSessionCount: Int? {
+        OpenedConnections.current?.sessionCount
     }
 
     /// Ends the current test's sessions and connections now, as its cancellation would; ones it
@@ -82,6 +90,10 @@ final class OpenedConnections: Sendable {
             return state.isClosed
         }
         if tooLate { session.abort() }
+    }
+
+    var sessionCount: Int {
+        state.withLock { state in state.sessions.filter { $0.session != nil }.count }
     }
 
     /// Aborts the sessions and closes the connections opened so far, and with `andLater`, every one

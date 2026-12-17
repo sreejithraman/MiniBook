@@ -197,7 +197,8 @@ public final class SSHSession: @unchecked Sendable {
 
     /// For tests: told of each session as it starts to connect, in the task that connects it and
     /// the tasks that task starts. `SwiftSSH2TestSupport` uses it to abort a test's sessions when
-    /// the test's time limit runs out, as logins and SFTP calls carry on through cancellation.
+    /// the test's time limit runs out, as some single exchanges, such as a login or opening SFTP,
+    /// carry on through cancellation.
     @TaskLocal package static var connecting: (@Sendable (SSHSession) -> Void)? = nil
 
     /// Runs the SSH handshake over `transport`. The server is not yet trusted and the user not yet
