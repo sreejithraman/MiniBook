@@ -663,9 +663,11 @@ final class SessionFlowTests: XCTestCase {
         app.typeFirstHardwareKey()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 key presses"))
 
+        // A copy can arrive while the paste key is already on screen.
+        app.showInputPanel("System Keyboard")
+        app.element("accessory-paste").waitToExist()
         UIPasteboard.general.string = "from the phone"
         app.element("clipboard-changed").waitToExist(10)
-        app.showInputPanel("System Keyboard")
         app.element("accessory-paste").waitToExist().tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 clipboard sends"))
         // ⌘ down, then V down: the paste reached the Mac as ⌘V.

@@ -5,9 +5,11 @@
 import CoreGraphics
 import Foundation
 import ImageIO
+import Observation
 import RemoteDesktopCore
 import RemoteDesktopInteraction
 import RemoteDesktopSimulated
+import Synchronization
 import Testing
 @testable import MiniBookKit
 
@@ -162,12 +164,199 @@ import Testing
         #expect(model.clipboard.hasUnsentChange)
 
         // Once something has been pasted there, the Mac's earlier contents are a change again.
-        model.paste("newer, from the phone")
+        model.paste("newer, from the phone", changeCount: await fixture.pasteboard.changeCount)
         // The Mac holds it before the send returns; the dot goes once MiniBook has noted the send.
         try await waitUntil { session.remoteClipboard.first?.text == "newer, from the phone" && !model.clipboard.hasUnsentChange }
         session.simulateRemoteCopy("from the Mac")
         try await waitUntil { await fixture.pasteboard.items.first?.text == "from the Mac" }
         model.disconnect()
+    }
+
+    /// A look at the clipboard that a paste overtakes found a copy the paste has just sent; that is
+    /// not news, and the dot stays out.
+    @Test func aLookThatAPasteOvertakesDoesNotBringTheDotBack() async throws {
+        var fixture = try fixture(mode: .explicit)
+        let pasteboard = HoldingPasteboard()
+        fixture.localPasteboard = pasteboard
+        let model = try await connected(fixture)
+        let session = fixture.backend.sessions[0]
+        session.simulateRemoteCopy("from the Mac")
+        try await waitUntil { await pasteboard.items.first?.text == "from the Mac" }
+        await pasteboard.hold(.stamp)
+        await pasteboard.write([ClipboardItem(text: "from the phone")], localOnly: false)
+        // A look has seen the new count and asks whether MiniBook's own write is still there.
+        try await waitUntil { await pasteboard.heldLooks == 1 }
+        model.paste("from the phone", changeCount: await pasteboard.changeCount)
+        try await waitUntil { model.clipboard.sendCount == 1 }
+        #expect(session.remoteClipboard.first?.text == "from the phone")
+        await pasteboard.release()
+        try await settle(model)
+        #expect(!model.clipboard.hasUnsentChange)
+        // A copy made after the paste is still news.
+        await pasteboard.write([ClipboardItem(text: "copied after")], localOnly: false)
+        try await waitUntil { model.clipboard.hasUnsentChange }
+        model.disconnect()
+    }
+
+    /// A paste sends the copy read with it. Another app can copy again before the paste is on its
+    /// way; that copy is newer and stays news, even when a look had found it before the paste went.
+    @Test func aCopyMadeAfterThePastedOneStaysNews() async throws {
+        var fixture = try fixture(mode: .explicit)
+        let pasteboard = HoldingPasteboard()
+        fixture.localPasteboard = pasteboard
+        let model = try await connected(fixture)
+        let session = fixture.backend.sessions[0]
+        session.simulateRemoteCopy("from the Mac")
+        try await waitUntil { await pasteboard.items.first?.text == "from the Mac" }
+        // Nothing looks while the app is in the background, so both copies are made before any look.
+        model.sceneDidEnterBackground()
+        await pasteboard.write([ClipboardItem(text: "first")], localOnly: false)
+        let first = await pasteboard.changeCount
+        await pasteboard.write([ClipboardItem(text: "second")], localOnly: false)
+        await pasteboard.hold(.stamp)
+        model.sceneWillEnterForeground()
+        // A look has found the second copy and asks whether MiniBook's own write is still there.
+        try await waitUntil { await pasteboard.heldLooks >= 1 }
+        model.paste("first", changeCount: first)
+        try await waitUntil { model.clipboard.sendCount == 1 }
+        #expect(session.remoteClipboard.first?.text == "first")
+        await pasteboard.release()
+        try await waitUntil { model.clipboard.hasUnsentChange }
+        try await settle(model)
+        #expect(model.clipboard.hasUnsentChange)
+        model.disconnect()
+    }
+
+    /// As above, in automatic mode: the newer copy is still sent.
+    @Test func automaticSendsACopyMadeAfterThePastedOne() async throws {
+        var fixture = try fixture(mode: .automatic)
+        let pasteboard = HoldingPasteboard()
+        fixture.localPasteboard = pasteboard
+        let model = try await connected(fixture)
+        let session = fixture.backend.sessions[0]
+        model.sceneDidEnterBackground()
+        await pasteboard.write([ClipboardItem(text: "first")], localOnly: false)
+        let first = await pasteboard.changeCount
+        await pasteboard.write([ClipboardItem(text: "second")], localOnly: false)
+        await pasteboard.hold(.contents)
+        model.sceneWillEnterForeground()
+        // A look has found the second copy and is reading it.
+        try await waitUntil { await pasteboard.heldLooks == 1 }
+        model.paste("first", changeCount: first)
+        try await waitUntil { model.clipboard.sendCount == 1 }
+        #expect(session.remoteClipboard.first?.text == "first")
+        await pasteboard.release()
+        // The simulated Mac updates its clipboard before the send returns to the bridge.
+        try await waitUntil { model.clipboard.sendCount == 2 }
+        #expect(session.remoteClipboard.first?.text == "second")
+        #expect(!model.clipboard.hasUnsentChange)
+        model.disconnect()
+    }
+
+    /// The paste key must refresh when the copy changes even if the dot was already up. The old
+    /// key may still deliver its text, but only the new key can clear the dot.
+    @Test func anotherUnsentCopyRefreshesThePasteKey() async throws {
+        let fixture = try fixture(mode: .explicit)
+        let model = try await connected(fixture)
+        defer { model.disconnect() }
+        await copyLocally(fixture, [ClipboardItem(text: "first")])
+        try await waitUntil { model.clipboard.hasUnsentChange }
+        let changed = Mutex(false)
+        _ = withObservationTracking { model.clipboard.hasUnsentChange } onChange: {
+            changed.withLock { $0 = true }
+        }
+        await copyLocally(fixture, [ClipboardItem(text: "second")])
+        try await settle(model)
+        #expect(changed.withLock { $0 })
+        model.paste("first", changeCount: nil)
+        try await waitUntil { model.clipboard.sendCount == 1 }
+        #expect(model.clipboard.hasUnsentChange)
+        model.paste("second", changeCount: await fixture.pasteboard.changeCount)
+        try await waitUntil { model.clipboard.sendCount == 2 }
+        try await settle(model)
+        #expect(!model.clipboard.hasUnsentChange)
+    }
+
+    /// A paste of the very copy a look is asking about settles it: the look reads nothing, so iOS
+    /// asks nothing, and sends nothing.
+    @Test func aLookThatAPasteOvertakesReadsNothing() async throws {
+        var fixture = try fixture(mode: .automatic)
+        let pasteboard = HoldingPasteboard()
+        fixture.localPasteboard = pasteboard
+        let model = try await connected(fixture)
+        await pasteboard.hold(.concealment)
+        await pasteboard.write([ClipboardItem(text: "from the phone")], localOnly: false)
+        try await waitUntil { await pasteboard.heldLooks == 1 }
+        model.paste("from the phone", changeCount: await pasteboard.changeCount)
+        try await waitUntil { model.clipboard.sendCount == 1 }
+        await pasteboard.release()
+        try await settle(model)
+        #expect(await pasteboard.readCount == 0)
+        #expect(model.clipboard.sendCount == 1)
+        #expect(!model.clipboard.hasUnsentChange)
+        model.disconnect()
+    }
+
+    /// A look that found a copy can stay away while that copy and a later one are both pasted. It
+    /// has nothing left to do: it neither raises the dot nor reads the clipboard.
+    @Test(arguments: [ClipboardMode.explicit, .automatic])
+    func aLookOvertakenByTwoPastesDoesNothing(mode: ClipboardMode) async throws {
+        var fixture = try fixture(mode: mode)
+        let pasteboard = HoldingPasteboard()
+        fixture.localPasteboard = pasteboard
+        let model = try await connected(fixture)
+        let session = fixture.backend.sessions[0]
+        if mode == .explicit {
+            // The look waits where it asks whether MiniBook's own write is still there.
+            session.simulateRemoteCopy("from the Mac")
+            try await waitUntil { await pasteboard.items.first?.text == "from the Mac" }
+            await pasteboard.hold(.stamp)
+        } else {
+            await pasteboard.hold(.concealment)
+        }
+        await pasteboard.write([ClipboardItem(text: "first")], localOnly: false)
+        try await waitUntil { await pasteboard.heldLooks == 1 }
+        model.paste("first", changeCount: await pasteboard.changeCount)
+        try await waitUntil { model.clipboard.sendCount == 1 }
+        await pasteboard.write([ClipboardItem(text: "second")], localOnly: false)
+        model.paste("second", changeCount: await pasteboard.changeCount)
+        try await waitUntil { model.clipboard.sendCount == 2 }
+        await pasteboard.release()
+        try await settle(model)
+        #expect(!model.clipboard.hasUnsentChange)
+        #expect(await pasteboard.readCount == 0)
+        #expect(model.clipboard.sendCount == 2)
+        #expect(session.remoteClipboard.first?.text == "second")
+        model.disconnect()
+    }
+
+    /// An automatic send that fails after a paste sent the same copy, or after the session ended,
+    /// raises no dot: the copy has gone, or there is nowhere left to paste it.
+    @Test(arguments: [false, true])
+    func aSendThatFailsLateRaisesNoDot(disconnecting: Bool) async throws {
+        let pasteboard = InMemoryPasteboard()
+        let bridge = ClipboardBridge(mode: .automatic, pasteboard: pasteboard, clock: SystemClock(), pollInterval: .milliseconds(10))
+        let sync = FailsTheFirstSend()
+        bridge.connected(sync, isEncrypted: true)
+        // The count at the start has been read, and is no news.
+        try await waitUntil { bridge.finishedPolls >= 2 }
+        await pasteboard.write([ClipboardItem(text: "from the phone")], localOnly: false)
+        try await waitUntil { sync.isHoldingASend }
+        if disconnecting {
+            bridge.disconnected()
+        } else {
+            try await bridge.sendPasted([ClipboardItem(text: "from the phone")], changeCount: await pasteboard.changeCount)
+        }
+        let polls = bridge.finishedPolls
+        sync.failTheHeldSend()
+        // The look whose send failed has finished.
+        try await waitUntil { bridge.finishedPolls > polls }
+        #expect(!bridge.hasUnsentChange)
+        if !disconnecting {
+            try await waitUntil { bridge.finishedPolls >= polls + 3 }
+            #expect(!bridge.hasUnsentChange)
+            bridge.disconnected()
+        }
     }
 
     @Test func aRepeatedDeliveryOfWhatIsAlreadyHereIsNotWrittenAgain() async throws {
@@ -196,7 +385,7 @@ import Testing
         #expect(session.remoteClipboard.isEmpty)
         #expect(await fixture.pasteboard.readCount == 0, "explicit mode never reads the clipboard by itself")
 
-        model.paste("from the phone")
+        model.paste("from the phone", changeCount: await fixture.pasteboard.changeCount)
         try await waitUntil { session.receivedInput.compactMap(\.key).contains { $0.key == .v && $0.phase == .up } }
         #expect(session.remoteClipboard.first?.text == "from the phone")
         #expect(!model.clipboard.hasUnsentChange)
@@ -265,7 +454,7 @@ import Testing
         try await settle(model)
         #expect(session.remoteClipboard.isEmpty)
         #expect(await fixture.pasteboard.readCount == 0, "concealed contents are not even read")
-        model.paste("hunter2")
+        model.paste("hunter2", changeCount: await fixture.pasteboard.changeCount)
         // The Mac holds it before the send returns, so the dot can go out a moment later.
         try await waitUntil { session.remoteClipboard.first?.text == "hunter2" && !model.clipboard.hasUnsentChange }
         model.disconnect()
@@ -303,7 +492,7 @@ import Testing
         let session = fixture.backend.sessions[0]
         #expect(model.routesHardwarePaste)
         model.keyDown(.leftCommand, source: .hardware)
-        model.pasteFromHardwareKeyboard("from the phone")
+        model.pasteFromHardwareKeyboard("from the phone", changeCount: nil)
         try await waitUntil { session.receivedInput.compactMap(\.key).contains { $0.key == .v && $0.phase == .up } }
         #expect(session.remoteClipboard.first?.text == "from the phone")
         model.keyUp(.leftCommand, source: .hardware)
@@ -320,7 +509,7 @@ import Testing
         let model = try await connected(fixture)
         let session = fixture.backend.sessions[0]
         model.keyDown(.leftCommand, source: .hardware)
-        model.pasteFromHardwareKeyboard("from the phone")
+        model.pasteFromHardwareKeyboard("from the phone", changeCount: nil)
         // Before the clipboard has arrived: ⌘ is let go of and X is typed.
         model.keyUp(.leftCommand, source: .hardware)
         model.keyDown(.x, characters: "x", charactersIgnoringModifiers: "x", source: .hardware)
@@ -339,7 +528,7 @@ import Testing
         let fixture = try fixture(mode: .explicit, remoteText: "already there")
         let model = try await connected(fixture)
         let session = fixture.backend.sessions[0]
-        model.pasteFromHardwareKeyboard(nil)
+        model.pasteFromHardwareKeyboard(nil, changeCount: nil)
         let keys = session.receivedInput.compactMap(\.key)
         #expect(keys.map(\.key) == [.leftCommand, .v, .v, .leftCommand])
         #expect(session.remoteClipboard.first?.text == "already there")
@@ -352,7 +541,7 @@ import Testing
         let session = fixture.backend.sessions[0]
         model.tapModifier(.command)
         model.tapModifier(.command)   // locked
-        model.paste("text")
+        model.paste("text", changeCount: nil)
         try await waitUntil { session.receivedInput.compactMap(\.key).contains { $0.key == .v && $0.phase == .up } }
         let keys = session.receivedInput.compactMap(\.key)
         #expect(keys.map(\.key) == [.leftCommand, .v, .v])
@@ -364,7 +553,7 @@ import Testing
         let fixture = try fixture(mode: .off)
         let model = try await connected(fixture)
         let session = fixture.backend.sessions[0]
-        model.paste("hi")
+        model.paste("hi", changeCount: nil)
         #expect(session.receivedInput == [.text("hi")])
         model.disconnect()
     }
@@ -533,5 +722,106 @@ private actor CatchesUpLate: LocalPasteboard {
         self.items = items
         changeCount += 1
         return changeCount
+    }
+}
+
+/// A clipboard that, once told to, keeps MiniBook waiting at the chosen kinds of look until told
+/// to answer.
+private actor HoldingPasteboard: LocalPasteboard {
+    enum Look: Hashable {
+        /// Whether MiniBook's own write is still there.
+        case stamp
+        /// Whether the contents are concealed.
+        case concealment
+        /// The contents themselves.
+        case contents
+    }
+
+    private(set) var items: [ClipboardItem] = []
+    private(set) var changeCount = 0
+    /// How many times the contents were read (each would be a paste prompt on iOS).
+    private(set) var readCount = 0
+    /// How many looks have been kept waiting.
+    private(set) var heldLooks = 0
+    private var holding: Set<Look> = []
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+
+    func hold(_ look: Look) { holding.insert(look) }
+
+    func release() {
+        holding.removeAll()
+        for continuation in waiting { continuation.resume() }
+        waiting.removeAll()
+    }
+
+    private func pass(_ look: Look) async {
+        guard holding.contains(look) else { return }
+        heldLooks += 1
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            waiting.append(continuation)
+        }
+    }
+
+    var isConcealed: Bool {
+        get async {
+            await pass(.concealment)
+            return false
+        }
+    }
+
+    func contains(_ type: String) async -> Bool {
+        await pass(.stamp)
+        return items.contains { $0.representations[type] != nil }
+    }
+
+    func read() async -> [ClipboardItem] {
+        readCount += 1
+        await pass(.contents)
+        return items
+    }
+
+    @discardableResult
+    func write(_ items: [ClipboardItem], localOnly: Bool) -> Int {
+        self.items = items
+        changeCount += 1
+        return changeCount
+    }
+}
+
+private struct SendFailed: Error {}
+
+/// A remote clipboard whose first send waits until told to fail; later sends succeed.
+private final class FailsTheFirstSend: ClipboardSync {
+    private struct State {
+        var sends = 0
+        var held: CheckedContinuation<Void, Never>?
+    }
+
+    private let state = Mutex(State())
+
+    var isHoldingASend: Bool { state.withLock { $0.held != nil } }
+
+    func remoteOffers() -> AsyncStream<RemoteClipboardOffer> {
+        AsyncStream { _ in }
+    }
+
+    func sendToRemote(_ items: [ClipboardItem]) async throws {
+        let isFirst = state.withLock { state in
+            state.sends += 1
+            return state.sends == 1
+        }
+        guard isFirst else { return }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            state.withLock { $0.held = continuation }
+        }
+        throw SendFailed()
+    }
+
+    func failTheHeldSend() {
+        let held: CheckedContinuation<Void, Never>? = state.withLock { state in
+            defer { state.held = nil }
+            return state.held
+        }
+        held?.resume()
     }
 }

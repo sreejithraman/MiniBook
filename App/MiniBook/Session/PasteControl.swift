@@ -38,10 +38,16 @@ struct SessionPasteControl: View {
 
     var body: some View {
         if isKeyCap {
+            // Give each copy its own button. Its callback can arrive after the next copy has
+            // appeared, so capture the count here and never acknowledge a newer one on delivery.
+            let offeredCount = UIPasteboard.general.changeCount
             HStack(alignment: .top, spacing: 2) {
                 PasteButton(payloadType: String.self) { strings in
-                    session.paste(strings.joined(separator: "\n"))
+                    let count = UIPasteboard.general.changeCount
+                    session.paste(strings.joined(separator: "\n"), changeCount: count == offeredCount ? count : nil)
                 }
+                .id(offeredCount)
+                .transition(.identity)
                 .labelStyle(.iconOnly)
                 .buttonBorderShape(.roundedRectangle(radius: 6))
                 .tint(Color(uiColor: .systemGray))
@@ -134,8 +140,9 @@ extension SessionModel {
     /// Returns whether anything was pasted.
     @discardableResult
     func pasteDeviceClipboard() -> Bool {
+        let count = UIPasteboard.general.changeCount
         guard UIPasteboard.general.hasStrings, let text = UIPasteboard.general.string, !text.isEmpty else { return false }
-        paste(text)
+        paste(text, changeCount: UIPasteboard.general.changeCount == count ? count : nil)
         return true
     }
 }

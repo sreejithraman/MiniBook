@@ -53,7 +53,7 @@ public final class ClipboardBridge {
     public let mode: ClipboardMode
     /// This device's clipboard has changed since MiniBook last sent it or wrote to it. Drives the dot on
     /// the paste control.
-    public private(set) var hasUnsentChange = false
+    public var hasUnsentChange: Bool { flaggedChangeCount != nil }
     /// The session can take this device's clipboard right now.
     public private(set) var isAvailable = false
     /// What this device copies is sent without a paste: ``ClipboardMode/automatic`` on an
@@ -84,6 +84,13 @@ public final class ClipboardBridge {
     /// Counts MiniBook's writes. A look at the change count that one of them overtook answers
     /// with the count from before it, which is no change of the user's.
     @ObservationIgnored private var writes = 0
+    /// The change count of the copy a paste sent last, read together with what was pasted. A look
+    /// that found that copy or an earlier one has nothing left to do; a look that found a later
+    /// copy still has.
+    @ObservationIgnored private var pastedChangeCount: Int?
+    /// The latest change count the dot stands for. A paste of an earlier copy leaves the dot.
+    /// Observed so the keyboard's paste button also refreshes when one unsent copy replaces another.
+    private var flaggedChangeCount: Int?
     /// A private pasteboard type, new for each write, that MiniBook's last write carries. The
     /// change count an app sees can move after its own write with nothing new on the clipboard:
     /// it catches up late with writes made in other processes before (seen in the iOS 27.0
@@ -150,7 +157,7 @@ public final class ClipboardBridge {
         sync = nil
         isAvailable = false
         sendsAutomatically = false
-        hasUnsentChange = false
+        clearFlag()
         isWriting = false
     }
 
@@ -185,7 +192,7 @@ public final class ClipboardBridge {
         acknowledgedChangeCount = count
         lastWritten = (converted, count)
         lastSent = nil
-        hasUnsentChange = false
+        clearFlag()
     }
 
     /// Looks at the local change count; flags a change, and in automatic mode sends it.
@@ -193,49 +200,73 @@ public final class ClipboardBridge {
         guard let sync, isActive, !isWriting else { return }
         let token = generation, writesBefore = writes
         let count = await pasteboard.changeCount
-        guard generation == token, !isWriting, writes == writesBefore, let acknowledged = acknowledgedChangeCount, count != acknowledged else { return }
+        // Checked after each wait before this look reads the clipboard or raises the dot: the session
+        // is the same, no write of remote contents has replaced what the look found, and neither a
+        // paste nor another look has dealt with this copy or a later one. The count only rises.
+        func isCurrent() -> Bool {
+            generation == token && !isWriting && writes == writesBefore
+                && (pastedChangeCount ?? .min) < count && (acknowledgedChangeCount ?? .min) <= count
+        }
+        guard isCurrent(), let acknowledged = acknowledgedChangeCount, count != acknowledged else { return }
         if let ownStamp, await pasteboard.contains(ownStamp) {
-            if generation == token, !isWriting, writes == writesBefore { acknowledgedChangeCount = count }
+            if isCurrent() { acknowledgedChangeCount = count }
             return
         }
-        guard generation == token, !isWriting, writes == writesBefore else { return }
+        guard isCurrent() else { return }
         guard sendsAutomatically else {
-            hasUnsentChange = true
+            flag(count)
             return
         }
         // Whatever happens next, this change has had its turn: a refused paste prompt must not come
         // back every second.
         acknowledgedChangeCount = count
-        if await pasteboard.isConcealed {
+        let isConcealed = await pasteboard.isConcealed
+        guard isCurrent() else { return }
+        if isConcealed {
             // Never sent by itself; the user can still paste it on purpose.
-            hasUnsentChange = true
+            flag(count)
             return
         }
         let items = await pasteboard.read()
-        guard generation == token, !items.isEmpty else { return }
+        guard isCurrent(), !items.isEmpty else { return }
         do {
             try await sync.sendToRemote(items)
             sendCount += 1
             guard generation == token else { return }
             noteSent(items)
-            hasUnsentChange = false
+            clearFlag(upTo: count)
         } catch {
-            hasUnsentChange = true
+            guard isCurrent() else { return }
+            flag(count)
         }
     }
 
-    /// Puts items on the remote clipboard because the user pasted them. They are what the local
-    /// clipboard holds now, so the dot goes out.
-    func sendPasted(_ items: [ClipboardItem]) async throws {
+    /// Puts items on the remote clipboard because the user pasted them. `changeCount` is the local
+    /// clipboard's change count read together with the items; nil when they did not come from the
+    /// clipboard, or it changed while they were read. That copy has then been sent, and the dot
+    /// goes out unless it stands for a later one.
+    func sendPasted(_ items: [ClipboardItem], changeCount: Int?) async throws {
         guard let sync else { throw CancellationError() }
         let token = generation
-        let count = await pasteboard.changeCount
         try await sync.sendToRemote(items)
         sendCount += 1
         guard generation == token else { return }
         noteSent(items)
-        acknowledgedChangeCount = count
-        hasUnsentChange = false
+        guard let changeCount else { return }
+        pastedChangeCount = max(pastedChangeCount ?? changeCount, changeCount)
+        // Never back: a look that already acknowledged a later copy has dealt with it.
+        if acknowledgedChangeCount.map({ changeCount > $0 }) ?? true { acknowledgedChangeCount = changeCount }
+        clearFlag(upTo: changeCount)
+    }
+
+    private func flag(_ count: Int) {
+        if count > (flaggedChangeCount ?? .min) { flaggedChangeCount = count }
+    }
+
+    /// Takes the dot down, unless it stands for a copy after `count`.
+    private func clearFlag(upTo count: Int? = nil) {
+        if let count, let flagged = flaggedChangeCount, flagged > count { return }
+        flaggedChangeCount = nil
     }
 
     /// The remote clipboard now holds `items`: whatever it delivers next, even what it held
@@ -248,8 +279,11 @@ public final class ClipboardBridge {
     /// Sends whatever the local clipboard holds. Reading it this way may make iOS ask first.
     func sendCurrentContents() async {
         guard sync != nil else { return }
+        let before = await pasteboard.changeCount
         let items = await pasteboard.read()
         guard !items.isEmpty else { return }
-        try? await sendPasted(items)
+        // The count only rises, so the same count on both sides of the read is the copy it read.
+        let after = await pasteboard.changeCount
+        try? await sendPasted(items, changeCount: before == after ? before : nil)
     }
 }

@@ -387,12 +387,13 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
         guard surface == .stage, let session else { return }
         guard session.routesHardwarePaste else {
             // Clipboard sharing is off: ⌘V reaches the remote machine as keys and pastes what it has.
-            session.pasteFromHardwareKeyboard(nil)
+            session.pasteFromHardwareKeyboard(nil, changeCount: nil)
             return
         }
         // Read inside the action: that is when the system allows it without a prompt.
+        let count = UIPasteboard.general.changeCount
         let text = UIPasteboard.general.hasStrings ? UIPasteboard.general.string : nil
-        session.pasteFromHardwareKeyboard(text)
+        session.pasteFromHardwareKeyboard(text, changeCount: UIPasteboard.general.changeCount == count ? count : nil)
     }
 
     // MARK: Software keyboard

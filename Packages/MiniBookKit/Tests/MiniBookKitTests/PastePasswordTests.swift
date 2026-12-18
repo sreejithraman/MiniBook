@@ -165,7 +165,7 @@ import Testing
         let fixture = try Fixture()
         let model = try await fixture.connectedModel()
         let session = fixture.backend.sessions[0]
-        model.paste("from the phone")
+        model.paste("from the phone", changeCount: nil)
         model.typePassword("hunter2")
         #expect(model.inputTally.passwords == 0)
         try await waitUntil { text(sentTo: session) == "hunter2" }
