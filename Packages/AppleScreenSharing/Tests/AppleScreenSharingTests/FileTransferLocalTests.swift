@@ -167,17 +167,17 @@ struct FileTransferLocalTests {
 
 /// The outbound queue's room waits, which an upload makes before each piece.
 struct OutboundRoomTests {
-    /// Takes no bytes at all, as a peer advertising a zero window does, or fails every write.
+    /// Takes no bytes at all, as a peer advertising a zero window does, until the test fails the write.
     final class StuckStream: ByteStream {
-        let fails: Bool
-        init(fails: Bool = false) { self.fails = fails }
+        private let failure = AsyncStream<Void>.makeStream()
+        func failWrite() { failure.continuation.finish() }
         func read(upTo maxLength: Int) async throws -> Data? {
             try await Task.sleep(for: .seconds(3600))
             return nil
         }
         func write(_ data: Data) async throws {
-            if fails { throw TransportError.closed }
-            try await Task.sleep(for: .seconds(3600))
+            for await _ in failure.stream {}
+            throw TransportError.closed
         }
         func close() async {}
     }
@@ -191,12 +191,12 @@ struct OutboundRoomTests {
         }
     }
 
-    @Test func aWaitEndsWhenItsTaskIsCancelled() async throws {
+    @Test func aWaitEndsWhenItsTaskIsCancelled() async {
         let outbound = ARDOutbound(stream: StuckStream()) { _ in }
         defer { outbound.cancel() }
         outbound.send(Data(count: 1000))
         let waiter = Task { await Self.waitOutcome(outbound) }
-        try await Task.sleep(for: .milliseconds(100))
+        await until("a sender waiting for room") { outbound.hasRoomWaiter }
         waiter.cancel()
         #expect(await waiter.value == .cancelled)
     }
@@ -212,22 +212,26 @@ struct OutboundRoomTests {
 
     @Test func aWriteFailureEndsEveryWaitNowAndLater() async throws {
         let failures = Counter()
-        let outbound = ARDOutbound(stream: StuckStream(fails: true)) { _ in failures.increment() }
+        let stream = StuckStream()
+        let outbound = ARDOutbound(stream: stream) { _ in failures.increment() }
         defer { outbound.cancel() }
-        let waiter = Task { await Self.waitOutcome(outbound) }
         outbound.send(Data(count: 1000))
-        #expect(await waiter.value == .closedByPeer)
-        #expect(failures.value == 1)
+        let waiter = Task { await Self.waitOutcome(outbound) }
+        await until("a sender waiting for room") { outbound.hasRoomWaiter }
+        stream.failWrite()
+        try #require(await waiter.value == .closedByPeer)
         outbound.send(Data(count: 1000))
         #expect(await Self.waitOutcome(outbound) == .closedByPeer)
+        await outbound.drained()
+        #expect(failures.value == 1)
     }
 
-    @Test func finishingEndsWaits() async throws {
+    @Test func finishingEndsWaits() async {
         let outbound = ARDOutbound(stream: StuckStream()) { _ in }
         defer { outbound.cancel() }
         outbound.send(Data(count: 1000))
         let waiter = Task { await Self.waitOutcome(outbound) }
-        try await Task.sleep(for: .milliseconds(100))
+        await until("a sender waiting for room") { outbound.hasRoomWaiter }
         outbound.finish()
         #expect(await waiter.value == .closedByPeer)
     }
