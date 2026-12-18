@@ -141,21 +141,15 @@ public final class SimulatedSession: RemoteSession {
         await core.engine.renderNow()
     }
 
-    /// From now on a display change asked for is made only when the test answers it, not after
-    /// the scenario's delay: a test can tell what is asked while a change is on its way, however
-    /// slowly it runs. Stop holding before the session ends.
-    public func holdDisplayChanges() async {
-        await core.engine.holdReconfigurations()
+    /// Hold display changes while the test makes its requests. Release any still waiting when
+    /// the test returns or throws. The test can release a single change with ``answerDisplayChange()``.
+    public func withDisplayChangesHeld(_ body: @isolated(any) @Sendable () async throws -> Void) async rethrows {
+        try await core.engine.withReconfigurationsHeld(body)
     }
 
     /// Makes the oldest held display change, or the next one asked for when none is held yet.
     public func answerDisplayChange() async {
         await core.engine.answerReconfiguration()
-    }
-
-    /// Makes every held display change, and holds no more.
-    public func stopHoldingDisplayChanges() async {
-        await core.engine.stopHoldingReconfigurations()
     }
 }
 
@@ -576,23 +570,24 @@ actor SimulatedEngine {
         apply(displays: displays, kind: kind)
     }
 
-    func holdReconfigurations() {
+    func withReconfigurationsHeld(_ body: @isolated(any) @Sendable () async throws -> Void) async rethrows {
         holdsReconfigurations = true
+        defer {
+            holdsReconfigurations = false
+            answeredAhead = 0
+            for held in heldReconfigurations { held.resume() }
+            heldReconfigurations.removeAll()
+        }
+        try await body()
     }
 
     func answerReconfiguration() {
+        guard holdsReconfigurations else { return }
         if heldReconfigurations.isEmpty {
             answeredAhead += 1
         } else {
             heldReconfigurations.removeFirst().resume()
         }
-    }
-
-    func stopHoldingReconfigurations() {
-        holdsReconfigurations = false
-        answeredAhead = 0
-        for held in heldReconfigurations { held.resume() }
-        heldReconfigurations.removeAll()
     }
 
     private func apply(displays: [SimulationScenario.Display], kind: RemoteDisplay.Kind) {
