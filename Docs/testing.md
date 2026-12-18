@@ -65,6 +65,10 @@ connected from the test's task or a task that inherits its task-local values, no
 test of a hang awaits its work through `settled(_:within:)`, so that it fails rather than hangs when
 what it tests is broken.
 
+For tests that need an already logged-in session, `LocalSSHServer.login()` gives the handshake and
+login a shared 20 seconds per attempt. A timeout or failed handshake gets a fresh connection, up
+to three attempts in all. A rejected key or a failure after login fails the test immediately.
+
 ## Native libraries
 
 SwiftPM resolves static XCFrameworks for arm64 macOS, iOS devices and iOS Simulator. The SSH

@@ -3,6 +3,7 @@
 // Modified 2026-12-12 for MiniBook.
 
 import Foundation
+import Observation
 import RemoteDesktopCore
 import RemoteDesktopSimulated
 import SwiftData
@@ -610,10 +611,16 @@ private enum StoreBeforeRemoteNames {
         #expect(!reopened.uiState.areControlsCollapsed && reopened.uiState.controlStripPosition == nil)
     }
 
-    @Test func aFailedSessionCanAskForTheEditor() async throws {
+    @Test(.timeLimit(.minutes(1))) func aFailedSessionCanAskForTheEditor() async {
         let environment = await AppEnvironment.make(arguments: ["MiniBook", "-MiniBookScenario", "unreachable"], pasteboard: InMemoryPasteboard())
         let session = environment.sessions.open(environment.autoConnectComputer)
-        try await waitUntil { if case .failed = session.phase { true } else { false } }
+        session.windowScreenChanged(showsHDR: false)
+        let phase = await Observations { session.phase }.first { @Sendable in !$0.isConnecting }
+        guard case .failed(.unreachable) = phase else {
+            Issue.record("Expected an unreachable computer, got \(String(describing: phase))")
+            return
+        }
+        #expect(environment.sessions.presented === session)
         session.perform(.editConnection)
         #expect(environment.sessions.presented == nil)
         #expect(environment.sessions.editRequest == session.computer.id)

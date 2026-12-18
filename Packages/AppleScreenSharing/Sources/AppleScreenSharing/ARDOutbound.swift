@@ -102,6 +102,9 @@ final class ARDOutbound: Sendable {
     /// Bytes handed to ``send(_:)`` and not yet written.
     var queuedBytes: Int { box.state.withLock { $0.queuedBytes } }
 
+    /// Whether a sender is waiting for room, for tests.
+    var hasRoomWaiter: Bool { box.state.withLock { !$0.roomWaiters.isEmpty } }
+
     /// Waits until fewer than `limit` bytes are queued, so a bulk sender (a file transfer) keeps the
     /// queue short: input queued behind it then waits milliseconds, not the length of the file.
     ///

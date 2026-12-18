@@ -375,23 +375,41 @@ public final class LocalSSHServer: @unchecked Sendable {
     }
 
     /// A connected session, not logged in.
-    ///
-    /// On GitHub's runner a connection now and then gets no banner, until sshd gives up on it
-    /// two minutes later. In those caught with sshd's log it was the first connection to a new
-    /// server, and sshd had not started the process that answers it.
-    /// Such a handshake is abandoned after `handshakeLimit` and tried again, and recorded as a
-    /// warning with the end of sshd's log.
     public func connect() async throws -> SSHSession {
+        try await connect(logIn: false)
+    }
+
+    /// A connected session, logged in with the ed25519 key.
+    public func login() async throws -> SSHSession {
+        try await connect(logIn: true)
+    }
+
+    /// On GitHub's runners the first connection can wait two minutes for a banner. A login
+    /// has also taken that long to fail. Give setup one deadline per connection, leaving time
+    /// for a fresh connection without repeating a rejected login or any of the test's work.
+    private func connect(logIn: Bool) async throws -> SSHSession {
         var attempt = 1
         while true {
+            try Task.checkCancellation()
+            let deadline = ContinuousClock.now + .seconds(20)
+            var stage = "handshake"
             do {
-                return try await SSHSession.connect(over: try SocketTransport(port: port), timeout: Self.handshakeLimit)
+                let transport = try SocketTransport(port: port)
+                let session = try await SSHSession.connect(over: transport, timeout: deadline - .now)
+                if logIn {
+                    stage = "login"
+                    try await Self.authenticate(until: deadline, abort: { session.abort() }) { [self] in
+                        try await session.authenticate(username: username, with: .privateKey(keys["ed25519"]!, passphrase: nil))
+                    }
+                }
+                return session
             } catch let error as SSHError where attempt < 3 {
+                try Task.checkCancellation()
                 switch error {
                 case .timedOut, .handshakeFailed:
                     let log = (try? String(contentsOf: directory.appending(path: "sshd.log"), encoding: .utf8)) ?? ""
                     let tail = log.split(separator: "\n").suffix(40).joined(separator: " | ")
-                    Issue.record("handshake \(attempt) with the local sshd failed (\(error)); sshd's log ends: \(tail)", severity: .warning)
+                    Issue.record("\(stage) \(attempt) with the local sshd failed (\(error)); sshd's log ends: \(tail)", severity: .warning)
                     attempt += 1
                 default:
                     throw error
@@ -400,8 +418,27 @@ public final class LocalSSHServer: @unchecked Sendable {
         }
     }
 
-    /// Far longer than a handshake with the local sshd takes on a loaded machine.
-    static let handshakeLimit = Duration.seconds(20)
+    /// A login carries on through cancellation. Abort the session before waiting for the group
+    /// to exit, and preserve the timeout even if aborting makes the login report a rejection.
+    static func authenticate(
+        until deadline: ContinuousClock.Instant, abort: @Sendable () -> Void,
+        login: @escaping @Sendable () async throws -> Void
+    ) async throws {
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            group.addTask(operation: login)
+            group.addTask {
+                try await Task.sleep(until: deadline)
+                throw SSHError.timedOut
+            }
+            defer { group.cancelAll() }
+            do {
+                _ = try await group.next()
+            } catch {
+                abort()
+                throw error
+            }
+        }
+    }
 
     private let authorizing = NSLock()
 
@@ -413,13 +450,6 @@ public final class LocalSSHServer: @unchecked Sendable {
             try handle.seekToEnd()
             try handle.write(contentsOf: Data((line + "\n").utf8))
         }
-    }
-
-    /// A connected session, logged in with the ed25519 key.
-    public func login() async throws -> SSHSession {
-        let session = try await connect()
-        try await session.authenticate(username: username, with: .privateKey(keys["ed25519"]!, passphrase: nil))
-        return session
     }
 }
 
