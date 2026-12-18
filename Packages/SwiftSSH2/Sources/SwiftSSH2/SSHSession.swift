@@ -195,6 +195,12 @@ public final class SSHSession: @unchecked Sendable {
 
     // MARK: Connecting
 
+    /// For tests: told of each session as it starts to connect, in the task that connects it and
+    /// the tasks that task starts. `SwiftSSH2TestSupport` uses it to abort a test's sessions when
+    /// the test's time limit runs out, as some single exchanges, such as a login or opening SFTP,
+    /// carry on through cancellation.
+    @TaskLocal package static var connecting: (@Sendable (SSHSession) -> Void)? = nil
+
     /// Runs the SSH handshake over `transport`. The server is not yet trusted and the user not yet
     /// authenticated: check ``hostKey``, then call ``authenticate(username:with:)``.
     ///
@@ -204,6 +210,7 @@ public final class SSHSession: @unchecked Sendable {
     public static func connect(over transport: any SSHTransport, timeout: Duration? = nil) async throws -> SSHSession {
         guard libraryReady else { throw SSHError.library(code: -1, message: "libssh2 failed to initialise") }
         let session = SSHSession(transport: transport)
+        connecting?(session)
         do {
             let expired = Latch()
             let timer = timeout.map { timeout in

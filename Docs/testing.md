@@ -51,6 +51,20 @@ RFB server for LibVNCClient, an `sshd` on the loopback interface for SSH), and n
 are simulated with a seeded impairment layer. Every back end also has to pass the conformance suite in
 `RemoteDesktopConformance`.
 
+On macOS a thread blocked on a socket can sleep through the data or the end of the stream it waits
+for, so test code bounds every wait on a socket and then tries again. `SwiftSSH2TestSupport` does this
+with 100 ms timeouts: `SocketTransport` (the transport of `SSHSessionTests`, `SFTPClientTests`,
+`LiveSSHTests` and `TestSocketTests`), `EchoServer`, and `connectedSocket` and `sendAll` for a test
+that works on a raw socket. Give a suite that uses sockets a `.timeLimit`. A time limit only cancels a
+test and then waits for it, and some single exchanges with a connected `SSHSession` (a login, opening
+a channel or SFTP, one SFTP request) carry on through cancellation. So SSH suites also take
+`.closesConnectionsWhenCancelled`, which aborts the test's sessions and closes its `SocketTransport`s
+when the test is cancelled or ends. It finds sessions however they connect, including those of
+`SSHConnectionTests` and `SSHEndToEndTests`, which go through `TCPByteStream`, but only sessions
+connected from the test's task or a task that inherits its task-local values, not a detached one. A
+test of a hang awaits its work through `settled(_:within:)`, so that it fails rather than hangs when
+what it tests is broken.
+
 ## Native libraries
 
 SwiftPM resolves static XCFrameworks for arm64 macOS, iOS devices and iOS Simulator. The SSH

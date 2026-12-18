@@ -21,7 +21,7 @@ private enum LiveSSH {
     }
 }
 
-@Suite(.serialized, .enabled(if: LiveSSH.host != nil))
+@Suite(.serialized, .enabled(if: LiveSSH.host != nil), .timeLimit(.minutes(2)), .closesConnectionsWhenCancelled)
 struct LiveSSHTests {
     @Test func passwordLoginRunsCommandsAndSFTP() async throws {
         let session = try await LiveSSH.connect()
