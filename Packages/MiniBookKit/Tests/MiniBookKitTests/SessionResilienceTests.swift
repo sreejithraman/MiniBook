@@ -229,6 +229,8 @@ import Testing
         return (model, mac)
     }
 
+    /// Let the pane's sizing task finish before timing the Mac's response. The test can hold
+    /// that response, so wait only for sizing here.
     private func turn(_ model: SessionModel, _ size: CGSize) async {
         model.stageLayoutChanged(size: size, safeArea: .zero, deviceScale: 2)
         await model.waitUntilPaneIsSizedFor()
@@ -238,7 +240,7 @@ import Testing
         let (model, mac) = try await fittedSession()
         defer { model.disconnect() }
         try await mac.withDisplayChangesHeld { @MainActor in
-            model.stageLayoutChanged(size: Self.upright, safeArea: .zero, deviceScale: 2)
+            await turn(model, Self.upright)
             try await waitUntil { model.isDisplayReconfiguring }
             // Turned back before the Mac has made the upright display: the layout still shows the one
             // lying on its side, which is no longer what is coming.
@@ -254,7 +256,7 @@ import Testing
         defer { model.disconnect() }
         let asked = mac.requestedDisplays.count
         try await mac.withDisplayChangesHeld { @MainActor in
-            model.stageLayoutChanged(size: Self.upright, safeArea: .zero, deviceScale: 2)
+            await turn(model, Self.upright)
             try await waitUntil { mac.requestedDisplays.count == asked + 1 }
             // Each turn is asked for before the next is made, and all before the first is answered.
             for size in [Self.onItsSide, Self.upright, Self.onItsSide] { await turn(model, size) }
@@ -275,7 +277,7 @@ import Testing
         defer { model.disconnect() }
         let asked = mac.requestedDisplays.count
         try await mac.withDisplayChangesHeld { @MainActor in
-            model.stageLayoutChanged(size: Self.upright, safeArea: .zero, deviceScale: 2)
+            await turn(model, Self.upright)
             try await waitUntil { mac.requestedDisplays.count == asked + 1 }
             await turn(model, Self.onItsSide)
             await mac.answerDisplayChange()
