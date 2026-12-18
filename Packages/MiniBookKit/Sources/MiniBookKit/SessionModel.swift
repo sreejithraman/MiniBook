@@ -149,14 +149,11 @@ public final class SessionModel: Identifiable {
     @ObservationIgnored private var bannerTask: Task<Void, Never>?
     @ObservationIgnored private var timerTask: Task<Void, Never>?
     @ObservationIgnored private var sizerTask: Task<Void, Never>?
-    /// The latest display request on its way; the next waits for it.
-    @ObservationIgnored private var displayRequestTask: Task<Void, Never>?
+    /// The latest pending request. It passes the displays actually applied to the next queued request.
+    @ObservationIgnored private var displayRequestTask: Task<[VirtualDisplayRequest]?, Never>?
     /// The first display of the newest request, until the back end has answered that request.
     @ObservationIgnored private var displayOnItsWay: VirtualDisplayRequest?
     @ObservationIgnored private var displayRequestSerial = 0
-    /// The displays this session's back end was last sent, by the request with this serial, until
-    /// it fails to make them.
-    @ObservationIgnored private var sentDisplays: (serial: Int, requests: [VirtualDisplayRequest])?
     /// What the connection's options asked of displays the back end makes by itself.
     @ObservationIgnored private var wantsHDRAtConnect = false
     /// Bumped for every connection attempt so late callbacks from an old one are ignored.
@@ -729,7 +726,6 @@ public final class SessionModel: Identifiable {
         displayRequestTask?.cancel()
         displayRequestTask = nil
         displayOnItsWay = nil
-        sentDisplays = nil
         timerTask?.cancel()
         timerTask = nil
         audio.stop()
@@ -1373,19 +1369,22 @@ public final class SessionModel: Identifiable {
         displayOnItsWay = requests.first
         let previous = displayRequestTask
         displayRequestTask = Task {
-            // Answered or given up, the layout says what there is; until then it shows the display
-            // this request replaces.
-            defer { if serial == displayRequestSerial { displayOnItsWay = nil } }
-            await previous?.value
-            // One overtaken while it waited is not sent: the newest says everything it said, and
-            // each costs the Mac a couple of seconds. Nor is one for the displays last sent: the
-            // device was turned away and back while they were on their way.
-            guard !Task.isCancelled, serial == displayRequestSerial, requests != sentDisplays?.requests else { return }
-            sentDisplays = (serial, requests)
+            // Once the queue drains, the layout is authoritative again.
+            defer {
+                if serial == displayRequestSerial {
+                    displayOnItsWay = nil
+                    displayRequestTask = nil
+                }
+            }
+            let applied = await previous?.value
+            // Skip superseded requests and pass the last successful one along. A turn away and
+            // back while the Mac is resizing should not ask it to make the same displays twice.
+            guard !Task.isCancelled, serial == displayRequestSerial, requests != applied else { return applied }
             do {
                 try await configuration.setVirtualDisplays(requests)
+                return requests
             } catch {
-                if sentDisplays?.serial == serial { sentDisplays = nil }
+                return nil
             }
         }
     }
@@ -1462,7 +1461,7 @@ public final class SessionModel: Identifiable {
     /// `answered`, also until every display request made has been answered or dropped. For tests.
     public func waitUntilPaneIsSizedFor(answered: Bool = false) async {
         await sizerTask?.value
-        if answered { await displayRequestTask?.value }
+        if answered { _ = await displayRequestTask?.value }
     }
 
     private func paneChanged() {
