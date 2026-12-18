@@ -53,7 +53,7 @@ public final class ClipboardBridge {
     public let mode: ClipboardMode
     /// This device's clipboard has changed since MiniBook last sent it or wrote to it. Drives the dot on
     /// the paste control.
-    public private(set) var hasUnsentChange = false
+    public var hasUnsentChange: Bool { flaggedChangeCount != nil }
     /// The session can take this device's clipboard right now.
     public private(set) var isAvailable = false
     /// What this device copies is sent without a paste: ``ClipboardMode/automatic`` on an
@@ -89,7 +89,8 @@ public final class ClipboardBridge {
     /// copy still has.
     @ObservationIgnored private var pastedChangeCount: Int?
     /// The latest change count the dot stands for. A paste of an earlier copy leaves the dot.
-    @ObservationIgnored private var flaggedChangeCount: Int?
+    /// Observed so the keyboard's paste button also refreshes when one unsent copy replaces another.
+    private var flaggedChangeCount: Int?
     /// A private pasteboard type, new for each write, that MiniBook's last write carries. The
     /// change count an app sees can move after its own write with nothing new on the clipboard:
     /// it catches up late with writes made in other processes before (seen in the iOS 27.0
@@ -259,14 +260,12 @@ public final class ClipboardBridge {
     }
 
     private func flag(_ count: Int) {
-        hasUnsentChange = true
-        flaggedChangeCount = max(flaggedChangeCount ?? count, count)
+        if count > (flaggedChangeCount ?? .min) { flaggedChangeCount = count }
     }
 
     /// Takes the dot down, unless it stands for a copy after `count`.
     private func clearFlag(upTo count: Int? = nil) {
         if let count, let flagged = flaggedChangeCount, flagged > count { return }
-        hasUnsentChange = false
         flaggedChangeCount = nil
     }
 

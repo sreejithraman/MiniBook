@@ -5,6 +5,7 @@
 import CoreGraphics
 import Foundation
 import ImageIO
+import Observation
 import RemoteDesktopCore
 import RemoteDesktopInteraction
 import RemoteDesktopSimulated
@@ -245,10 +246,35 @@ import Testing
         try await waitUntil { model.clipboard.sendCount == 1 }
         #expect(session.remoteClipboard.first?.text == "first")
         await pasteboard.release()
-        try await waitUntil { session.remoteClipboard.first?.text == "second" }
-        #expect(model.clipboard.sendCount == 2)
+        // The simulated Mac updates its clipboard before the send returns to the bridge.
+        try await waitUntil { model.clipboard.sendCount == 2 }
+        #expect(session.remoteClipboard.first?.text == "second")
         #expect(!model.clipboard.hasUnsentChange)
         model.disconnect()
+    }
+
+    /// The paste key must refresh when the copy changes even if the dot was already up. The old
+    /// key may still deliver its text, but only the new key can clear the dot.
+    @Test func anotherUnsentCopyRefreshesThePasteKey() async throws {
+        let fixture = try fixture(mode: .explicit)
+        let model = try await connected(fixture)
+        defer { model.disconnect() }
+        await copyLocally(fixture, [ClipboardItem(text: "first")])
+        try await waitUntil { model.clipboard.hasUnsentChange }
+        let changed = Mutex(false)
+        _ = withObservationTracking { model.clipboard.hasUnsentChange } onChange: {
+            changed.withLock { $0 = true }
+        }
+        await copyLocally(fixture, [ClipboardItem(text: "second")])
+        try await settle(model)
+        #expect(changed.withLock { $0 })
+        model.paste("first", changeCount: nil)
+        try await waitUntil { model.clipboard.sendCount == 1 }
+        #expect(model.clipboard.hasUnsentChange)
+        model.paste("second", changeCount: await fixture.pasteboard.changeCount)
+        try await waitUntil { model.clipboard.sendCount == 2 }
+        try await settle(model)
+        #expect(!model.clipboard.hasUnsentChange)
     }
 
     /// A paste of the very copy a look is asking about settles it: the look reads nothing, so iOS

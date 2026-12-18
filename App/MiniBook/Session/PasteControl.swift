@@ -28,11 +28,6 @@ struct SessionPasteControl: View {
     var tipArrowEdge: Edge = .bottom
 
     @State private var hasText = false
-    /// The clipboard's change count, read only at moments that come before any press of the key cap
-    /// they are compared with: when it appears and when the app becomes active, which is when a copy
-    /// made in another app arrives. A copy can arrive between a press and its paste, so a read at a
-    /// change or after a paste could be later than the press.
-    @State private var seenChangeCount: Int?
     private let optionsTip = PasteOptionsTip()
 
     private var hasNews: Bool { session.clipboard.hasUnsentChange }
@@ -41,20 +36,18 @@ struct SessionPasteControl: View {
         hasText = UIPasteboard.general.hasStrings
     }
 
-    private func noteChangeCount() {
-        seenChangeCount = UIPasteboard.general.changeCount
-    }
-
     var body: some View {
         if isKeyCap {
+            // Give each copy its own button. Its callback can arrive after the next copy has
+            // appeared, so capture the count here and never acknowledge a newer one on delivery.
+            let offeredCount = UIPasteboard.general.changeCount
             HStack(alignment: .top, spacing: 2) {
                 PasteButton(payloadType: String.self) { strings in
-                    // iOS reads the strings at the press, unseen, and hands them over later. They are
-                    // the copy at the count seen before the press only if it has not moved since;
-                    // otherwise which copy they are is not known, and none is taken as sent.
                     let count = UIPasteboard.general.changeCount
-                    session.paste(strings.joined(separator: "\n"), changeCount: count == seenChangeCount ? count : nil)
+                    session.paste(strings.joined(separator: "\n"), changeCount: count == offeredCount ? count : nil)
                 }
+                .id(offeredCount)
+                .transition(.identity)
                 .labelStyle(.iconOnly)
                 .buttonBorderShape(.roundedRectangle(radius: 6))
                 .tint(Color(uiColor: .systemGray))
@@ -63,8 +56,6 @@ struct SessionPasteControl: View {
                 if hasNews { dot.padding(.top, 2) }
             }
             .animation(.snappy, value: hasNews)
-            .onAppear(perform: noteChangeCount)
-            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in noteChangeCount() }
         } else {
             // No Large Content Viewer, and never disabled: holding the glyph opens its menu, which
             // has more than the clipboard in it.
