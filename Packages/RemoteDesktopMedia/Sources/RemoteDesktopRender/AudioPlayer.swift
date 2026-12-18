@@ -165,6 +165,12 @@ public final class AudioPlayer: Sendable {
     var hasPlayedEverything: Bool {
         queue.sync { pipeline.queuedFrames == 0 }
     }
+
+    /// How many frames, the cushion's silence included, are scheduled and not yet reported played.
+    /// For tests.
+    var queuedFrameCount: Int {
+        queue.sync { pipeline.queuedFrames }
+    }
 }
 
 /// Counts frames the player node has finished with. Written from the audio engine's callback thread,

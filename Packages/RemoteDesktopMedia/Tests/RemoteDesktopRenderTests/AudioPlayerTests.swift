@@ -31,6 +31,17 @@ private func peak(_ samples: [Float]) -> Float {
     samples.reduce(0) { max($0, abs($1)) }
 }
 
+/// Tones stamped back to back, 10 ms apart, however long the test takes to make them: stamps
+/// taken from the clock would look like a new stream after a stall of a quarter of a second.
+private final class ToneStream {
+    private var presentation = ContinuousClock.now
+
+    func next(amplitude: Float = 0.5) -> AudioChunk {
+        defer { presentation += .milliseconds(10) }
+        return tone(amplitude: amplitude, at: presentation)
+    }
+}
+
 /// How many samples can be heard: a tone's zero crossings cannot.
 private func audibleSamples(_ samples: [Float]) -> Int {
     samples.filter { abs($0) >= 0.001 }.count
@@ -43,6 +54,49 @@ private func firstChannel(_ chunk: AudioChunk) -> [Float] {
             raw.loadUnaligned(fromByteOffset: frame * chunk.channelCount * MemoryLayout<Float32>.size, as: Float32.self)
         }
     }
+}
+
+/// Where each stretch of sound in `samples` starts, after silence of more than 8 samples. A
+/// tone's zero crossings are single silent samples, and each chunk of it starts with one.
+private func soundStarts(_ samples: [Float]) -> [Int] {
+    var starts: [Int] = []
+    var last: Int?
+    for (index, value) in samples.enumerated() where abs(value) >= 0.001 {
+        if last.map({ index - $0 > 8 }) ?? true { starts.append(index) }
+        last = index
+    }
+    return starts
+}
+
+/// The frames rendered at a time by ``renderUntilPlayed(_:sourceLocation:)``. Not a multiple of a
+/// chunk's 480 frames, so a render's start is never where a chunk or the cushion's silence
+/// would end anyway.
+private let pullFrames = 1000
+
+/// What is wrong with `output`, rendered ``pullFrames`` at a time, as the sound of `chunks` tone
+/// chunks queued behind `leadIn` frames of silence. Empty if nothing is.
+///
+/// All of every chunk must be heard, at its level, and nothing else. The only silence allowed
+/// besides the lead-in is the wait for buffers that reached the engine a render late (see
+/// ``renderUntilPlayed(_:sourceLocation:)``): it ends where a render starts. A chunk queued before
+/// the node started playing (`firstChunkIsOnTime`) is never late.
+private func flaws(in output: [Float], chunks: Int, leadIn: Int = 0, firstChunkIsOnTime: Bool) -> [String] {
+    var flaws: [String] = []
+    let audible = audibleSamples(output), expected = chunks * audibleSamples(firstChannel(tone()))
+    if audible != expected { flaws.append("\(audible) audible samples, not \(expected)") }
+    let loudest = peak(output)
+    if !(loudest > 0.3 && loudest < 0.6) { flaws.append("peak \(loudest)") }
+    let starts = soundStarts(output)
+    guard let first = starts.first else { return flaws + ["no sound"] }
+    // A chunk starts with a silent sample.
+    let onset = first - 1
+    let onsetFits = onset == leadIn
+        || !firstChunkIsOnTime && onset > leadIn && (onset % pullFrames == 0 || (onset - leadIn) % pullFrames == 0)
+    if !onsetFits { flaws.append("the sound starts at frame \(onset), not \(leadIn)") }
+    for start in starts.dropFirst() where (start - 1) % pullFrames != 0 {
+        flaws.append("silence up to frame \(start - 1), where no render starts")
+    }
+    return flaws
 }
 
 /// Renders until the engine reports every scheduled frame played, and returns all of it.
@@ -58,7 +112,9 @@ private func renderUntilPlayed(_ player: AudioPlayer, sourceLocation: SourceLoca
     // can follow; a second of audio is more than any test queues.
     while !player.hasPlayedEverything, ContinuousClock.now < deadline {
         if output.count < 48_000 {
-            output += try #require(player.renderOffline(frameCount: 960), sourceLocation: sourceLocation)
+            let pulled = try #require(player.renderOffline(frameCount: pullFrames), sourceLocation: sourceLocation)
+            #expect(pulled.count == pullFrames, sourceLocation: sourceLocation)
+            output += pulled
         }
         try await Task.sleep(for: .milliseconds(1))
     }
@@ -101,17 +157,18 @@ struct AudioPlayerTests {
 
     @Test func chunksComeOutOfTheEngine() async throws {
         let player = offlinePlayer()
-        for _ in 0..<4 { player.enqueue(tone()) }
+        let tones = ToneStream()
+        for _ in 0..<4 { player.enqueue(tones.next()) }
         player.waitUntilIdle()
         #expect(player.scheduledChunkCount == 4)
         #expect(player.droppedChunkCount == 0)
         #expect(player.statistics.underruns == 0)
+        // The four chunks, with no silence queued ahead of them.
+        #expect(player.queuedFrameCount == 4 * 480)
 
         let rendered = try await renderUntilPlayed(player)
-        #expect(peak(rendered) > 0.3)
-        #expect(peak(rendered) < 0.6)
-        // Every sample of the four chunks is heard, and nothing else.
-        #expect(audibleSamples(rendered) == 4 * audibleSamples(firstChannel(tone())))
+        let found = flaws(in: rendered, chunks: 4, firstChunkIsOnTime: true)
+        #expect(found.isEmpty, "\(found)")
 
         let after = try #require(player.renderOffline(frameCount: 960))
         #expect(peak(after) < 0.001)
@@ -122,33 +179,34 @@ struct AudioPlayerTests {
         let player = offlinePlayer()
         // One stream throughout, however long the test takes: chunks stamped as they are made
         // would look like a new stream after a pause, which starts without the cushion's silence.
-        var presentation = ContinuousClock.now
-        func next() -> AudioChunk {
-            defer { presentation += .milliseconds(10) }
-            return tone(at: presentation)
-        }
+        let tones = ToneStream()
         player.isMuted = true
         #expect(player.isMuted)
-        for _ in 0..<2 { player.enqueue(next()) }
+        for _ in 0..<2 { player.enqueue(tones.next()) }
         player.waitUntilIdle()
         #expect(player.isEngineRunning)
         #expect(player.scheduledChunkCount == 2)
+        #expect(player.queuedFrameCount == 2 * 480)
         #expect(peak(try await renderUntilPlayed(player)) < 0.001)
 
         player.isMuted = false
-        for _ in 0..<2 { player.enqueue(next()) }
+        for _ in 0..<2 { player.enqueue(tones.next()) }
         player.waitUntilIdle()
         // The queue had run dry, so the cushion grew: 40 ms of silence come first.
+        #expect(player.statistics.underruns == 1)
+        #expect(player.queuedFrameCount == 1920 + 2 * 480)
         let unmuted = try await renderUntilPlayed(player)
-        #expect(peak(Array(unmuted.prefix(1920))) < 0.001)
-        #expect(peak(unmuted) > 0.3)
+        let found = flaws(in: unmuted, chunks: 2, leadIn: 1920, firstChunkIsOnTime: false)
+        #expect(found.isEmpty, "\(found)")
 
         // Muting while running takes effect on audio already queued. Having run dry again, the queue
         // starts with 80 ms of silence, over which the mixer fades out; the tones after it are
         // what is checked.
-        for _ in 0..<4 { player.enqueue(next()) }
+        for _ in 0..<4 { player.enqueue(tones.next()) }
         player.isMuted = true
         player.waitUntilIdle()
+        #expect(player.statistics.underruns == 2)
+        #expect(player.queuedFrameCount == 3840 + 4 * 480)
         let muted = try await renderUntilPlayed(player)
         #expect(muted.count >= 3840 + 1920)
         #expect(peak(Array(muted.dropFirst(3840))) < 0.001)
@@ -157,8 +215,9 @@ struct AudioPlayerTests {
 
     @Test func dropsChunksWhenPlaybackFallsBehind() async throws {
         let player = offlinePlayer()
+        let tones = ToneStream()
         // 600 ms of audio with nobody pulling it out of the engine.
-        for _ in 0..<60 { player.enqueue(tone()) }
+        for _ in 0..<60 { player.enqueue(tones.next()) }
         player.waitUntilIdle()
         let statistics = player.statistics
         #expect(statistics.scheduledChunks + statistics.droppedChunks == 60)
@@ -168,7 +227,7 @@ struct AudioPlayerTests {
 
         // Once the queue drains, chunks are accepted again; having run dry, it keeps more in hand.
         _ = try await renderUntilPlayed(player)
-        player.enqueue(tone())
+        player.enqueue(tones.next())
         player.waitUntilIdle()
         #expect(player.scheduledChunkCount == statistics.scheduledChunks + 1)
         #expect(player.statistics.underruns == 1)
@@ -177,7 +236,8 @@ struct AudioPlayerTests {
 
     @Test func theFirstChunkWaitsBehindTheCushion() throws {
         let player = offlinePlayer(cushion: PlayoutCushion())
-        for _ in 0..<4 { player.enqueue(tone()) }
+        let tones = ToneStream()
+        for _ in 0..<4 { player.enqueue(tones.next()) }
         player.waitUntilIdle()
         #expect(player.scheduledChunkCount == 4)
         // 60 ms of silence, in which later chunks can arrive late without a gap, then the sound.
@@ -317,6 +377,71 @@ struct AudioPlayerTests {
         #expect(peak(rendered) > 0.02)
         player.stop()
         await session.disconnect()
+    }
+}
+
+/// ``flaws(in:chunks:leadIn:firstChunkIsOnTime:)`` on sound laid out by hand: it accepts what
+/// buffers that reach the engine a render late explain, and nothing else.
+@Suite struct LateRenderTests {
+    /// Chunks of tone starting at the given frames, in 6000 frames of silence.
+    private func sound(_ starts: [Int]) -> [Float] {
+        let chunk = firstChannel(tone())
+        var output = [Float](repeating: 0, count: 6000)
+        for start in starts { output.replaceSubrange(start..<(start + chunk.count), with: chunk) }
+        return output
+    }
+
+    @Test(arguments: [
+        [0, 480, 960, 1440],    // on time
+        [0, 1000, 1480, 1960],  // the second chunk and those after it a render late, as on CI
+        [0, 2000, 2480, 2960],  // two renders late
+        [0, 480, 1000, 1480],   // the third chunk and the fourth a render late
+    ])
+    func soundALateRenderExplainsPasses(starts: [Int]) {
+        let found = flaws(in: sound(starts), chunks: 4, firstChunkIsOnTime: true)
+        #expect(found.isEmpty, "\(found)")
+    }
+
+    @Test(arguments: [
+        [2880, 3360, 3840, 4320],   // 60 ms of silence ahead of the first chunk
+        [1000, 1480, 1960, 2440],   // the first chunk late, although it was queued before the node played
+        [0, 2400, 2880, 3360],      // 40 ms of silence ahead of the second chunk
+        [0, 700, 1180, 1660],       // silence that ends where no render starts
+        [0, 480, 960],              // a chunk missing
+        [0, 480, 960, 1440, 1920],  // a chunk too many
+        [],                         // nothing at all
+    ])
+    func soundALateRenderDoesNotExplainFails(starts: [Int]) {
+        #expect(!flaws(in: sound(starts), chunks: 4, firstChunkIsOnTime: true).isEmpty)
+    }
+
+    @Test func aCutChunkOrTheWrongLevelFails() {
+        var cut = sound([0, 480, 960, 1440])
+        cut.replaceSubrange(1700..<1920, with: repeatElement(0, count: 220))
+        #expect(!flaws(in: cut, chunks: 4, firstChunkIsOnTime: true).isEmpty)
+        let loud = sound([0, 480, 960, 1440]).map { $0 * 1.6 }
+        #expect(!flaws(in: loud, chunks: 4, firstChunkIsOnTime: true).isEmpty)
+        let quiet = sound([0, 480, 960, 1440]).map { $0 * 0.4 }
+        #expect(!flaws(in: quiet, chunks: 4, firstChunkIsOnTime: true).isEmpty)
+    }
+
+    @Test(arguments: [
+        [1920, 2400],  // on time, behind the 40 ms of silence
+        [2920, 3400],  // the silence and the chunks a render late
+        [2000, 2480],  // the chunks a render late, after the silence has played
+    ])
+    func soundBehindALeadInThatALateRenderExplainsPasses(starts: [Int]) {
+        let found = flaws(in: sound(starts), chunks: 2, leadIn: 1920, firstChunkIsOnTime: false)
+        #expect(found.isEmpty, "\(found)")
+    }
+
+    @Test(arguments: [
+        [1440, 1920],  // too little silence ahead
+        [2400, 2880],  // too much, ending where no render starts
+        [0, 480],      // none
+    ])
+    func soundBehindALeadInThatALateRenderDoesNotExplainFails(starts: [Int]) {
+        #expect(!flaws(in: sound(starts), chunks: 2, leadIn: 1920, firstChunkIsOnTime: false).isEmpty)
     }
 }
 
