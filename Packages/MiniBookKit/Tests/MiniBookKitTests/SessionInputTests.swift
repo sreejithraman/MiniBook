@@ -368,7 +368,7 @@ import Testing
         let fixture = try Fixture()
         let model = try await fixture.connectedModel()
         let session = fixture.backend.sessions[0]
-        model.paste("from the phone")
+        model.paste("from the phone", changeCount: nil)
         try await waitUntil { session.receivedInput.compactMap(\.key).contains { $0.key == .v && $0.phase == .up } }
         #expect(session.remoteClipboard.first?.text == "from the phone")
         let keys = session.receivedInput.compactMap(\.key)

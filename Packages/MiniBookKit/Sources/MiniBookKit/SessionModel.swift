@@ -1989,14 +1989,16 @@ public final class SessionModel: Identifiable {
     public var hasHeldKeys: Bool { !keyboard.isEmpty }
 
     /// Pastes text from this device: puts it on the remote clipboard and presses ⌘V there. Without
-    /// clipboard sharing the text is typed instead.
-    public func paste(_ text: String) {
+    /// clipboard sharing the text is typed instead. `changeCount` is this device's clipboard change
+    /// count read together with `text` (nil if it was not read from the clipboard, or the count moved
+    /// while it was): that copy, and no later one, has then gone over.
+    public func paste(_ text: String, changeCount: Int?) {
         guard acceptsInput, !text.isEmpty else { return }
         guard clipboard.isAvailable else {
             insertText(text)
             return
         }
-        bringClipboardOver(text)
+        bringClipboardOver(text, changeCount: changeCount)
     }
 
     /// Types a password at the remote machine as key presses. It goes on neither clipboard and is
@@ -2031,15 +2033,15 @@ public final class SessionModel: Identifiable {
         }
     }
 
-    /// Whether ⌘V on a hardware keyboard should come to ``pasteFromHardwareKeyboard(_:)`` (through
+    /// Whether ⌘V on a hardware keyboard should come to ``pasteFromHardwareKeyboard(_:changeCount:)`` (through
     /// the responder's `paste(_:)`, which gets the clipboard without a prompt) rather than travel as
     /// plain keys.
     public var routesHardwarePaste: Bool { acceptsInput && clipboard.isAvailable }
 
     /// ⌘V on a hardware keyboard: this device's clipboard goes to the remote one first, then the
     /// remote machine gets ⌘V. ⌘ is normally still held at that point and is already down there, so
-    /// only V is pressed.
-    public func pasteFromHardwareKeyboard(_ text: String?) {
+    /// only V is pressed. `changeCount` is as for ``paste(_:changeCount:)``.
+    public func pasteFromHardwareKeyboard(_ text: String?, changeCount: Int?) {
         guard acceptsInput else { return }
         guard let text, !text.isEmpty, clipboard.isAvailable else {
             // Nothing to bring over: the remote machine pastes what it has.
@@ -2048,13 +2050,13 @@ public final class SessionModel: Identifiable {
             if keys.usesOneShots { consumeOneShotModifiers() }
             return
         }
-        bringClipboardOver(text)
+        bringClipboardOver(text, changeCount: changeCount)
     }
 
     /// Puts `text` on the remote clipboard, then presses ⌘V there. Input that comes in meanwhile
     /// (typing straight after ⌘V, letting go of ⌘) is held and follows the paste's keys, so the remote
     /// machine sees everything in the order it was done.
-    private func bringClipboardOver(_ text: String) {
+    private func bringClipboardOver(_ text: String, changeCount: Int?) {
         // The keys are settled now, while ⌘ is (or is not) held, not when the clipboard has arrived.
         let keys = pasteKeys()
         pastesInFlight += 1
@@ -2063,7 +2065,7 @@ public final class SessionModel: Identifiable {
             guard let self else { return }
             let sent: Bool
             do {
-                try await self.clipboard.sendPasted([ClipboardItem(text: text)])
+                try await self.clipboard.sendPasted([ClipboardItem(text: text)], changeCount: changeCount)
                 sent = true
             } catch {
                 sent = false
