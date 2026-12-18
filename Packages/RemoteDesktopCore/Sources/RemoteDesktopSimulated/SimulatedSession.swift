@@ -140,6 +140,17 @@ public final class SimulatedSession: RemoteSession {
     public func waitForInputToBeRendered() async {
         await core.engine.renderNow()
     }
+
+    /// Hold display changes while the test makes its requests. Release any still waiting when
+    /// the test returns or throws. The test can release a single change with ``answerDisplayChange()``.
+    public func withDisplayChangesHeld(_ body: @isolated(any) @Sendable () async throws -> Void) async rethrows {
+        try await core.engine.withReconfigurationsHeld(body)
+    }
+
+    /// Makes the oldest held display change, or the next one asked for when none is held yet.
+    public func answerDisplayChange() async {
+        await core.engine.answerReconfiguration()
+    }
 }
 
 /// Shared state and plumbing of a simulated session. Capability objects and the render engine hold
@@ -525,6 +536,11 @@ actor SimulatedEngine {
     private var clicks: [DisplayID: [PixelPoint]] = [:]
     private var echo = SimulatedDesktopContent()
     private var configurationToken: UInt64 = 0
+    /// Reconfigurations wait for an answer from the test while this is set; ``answeredAhead`` is
+    /// how many may still pass without waiting.
+    private var holdsReconfigurations = false
+    private var answeredAhead = 0
+    private var heldReconfigurations: [CheckedContinuation<Void, Never>] = []
 
     func configure(core: SimulatedSessionCore, displays: [SimulationScenario.Display], kind: RemoteDisplay.Kind) {
         self.core = core
@@ -543,8 +559,35 @@ actor SimulatedEngine {
             core.events.send(.layoutChanged(pending))
         }
         try await Task.sleep(for: delay)
+        if holdsReconfigurations {
+            if answeredAhead > 0 {
+                answeredAhead -= 1
+            } else {
+                await withCheckedContinuation { heldReconfigurations.append($0) }
+            }
+        }
         guard token == configurationToken else { return }
         apply(displays: displays, kind: kind)
+    }
+
+    func withReconfigurationsHeld(_ body: @isolated(any) @Sendable () async throws -> Void) async rethrows {
+        holdsReconfigurations = true
+        defer {
+            holdsReconfigurations = false
+            answeredAhead = 0
+            for held in heldReconfigurations { held.resume() }
+            heldReconfigurations.removeAll()
+        }
+        try await body()
+    }
+
+    func answerReconfiguration() {
+        guard holdsReconfigurations else { return }
+        if heldReconfigurations.isEmpty {
+            answeredAhead += 1
+        } else {
+            heldReconfigurations.removeFirst().resume()
+        }
     }
 
     private func apply(displays: [SimulationScenario.Display], kind: RemoteDisplay.Kind) {
