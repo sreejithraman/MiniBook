@@ -2,13 +2,39 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import Foundation
-import SwiftSSH2TestSupport
+import SwiftSSH2
+@testable import SwiftSSH2TestSupport
 import Synchronization
 import Testing
 
 /// The sockets the SSH tests talk through. Each of their waits ends after 100 ms and is tried again,
 /// because on macOS a blocked wait can sleep through the data or the end of the stream it waits for.
 @Suite(.timeLimit(.minutes(1)), .closesConnectionsWhenCancelled) struct TestSocketTests {
+    /// Like a login, this wait ignores task cancellation and ends only when aborted.
+    @Test func aStalledLoginIsAbortedAndReportsATimeout() async throws {
+        let gate = AsyncStream<Void>.makeStream()
+        defer { gate.continuation.finish() }
+        let reply = Task {
+            for await _ in gate.stream {}
+            throw SSHError.authenticationFailed
+        }
+        let attempt = Task {
+            try await LocalSSHServer.authenticate(until: .now + .milliseconds(10), abort: { gate.continuation.finish() }) {
+                _ = try await reply.value
+            }
+        }
+        let result = try #require(await settled(attempt, within: .seconds(5)))
+        #expect(throws: SSHError.timedOut) { try result.get() }
+    }
+
+    @Test func aRejectedLoginIsNotATimeout() async {
+        await #expect(throws: SSHError.authenticationFailed) {
+            try await LocalSSHServer.authenticate(until: .now + .seconds(20), abort: {}) {
+                throw SSHError.authenticationFailed
+            }
+        }
+    }
+
     /// `SocketTransport` and `EchoServer` bound their waits with SO_RCVTIMEO and SO_SNDTIMEO and wait
     /// again when one times out. That relies on a receive that times out on a TCP socket failing with
     /// EAGAIN, and not returning 0, which would read as the end of the stream.
