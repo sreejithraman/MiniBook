@@ -87,9 +87,9 @@ final class StoreScreenshots: XCTestCase {
             print("STORE not High Performance: \(app.remoteDisplay.value as? String ?? "")")
         }
         if tidy {
+            app.showInputPanel("Hidden")
             app.showControls()
             if app.buttons["enter-full-screen"].waitForExistence(timeout: 8) { app.enterFullScreen() }
-            app.showInputPanel("Hidden")
         }
         return app
     }
@@ -155,7 +155,8 @@ final class StoreScreenshots: XCTestCase {
         print("STORE \(displayShape(app))")
         // The picture moves to stay clear of the keyboard.
         Thread.sleep(forTimeInterval: 3)
-        captureStrip(app, as: "session-keyboard")
+        pointAtDocument(app)
+        capture("session-keyboard-chevron", settle: 0.3)
     }
 
     /// The laptop pose of a half-open iPhone Duo, which is set in DeviceHub before this runs: the

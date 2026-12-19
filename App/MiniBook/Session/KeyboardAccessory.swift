@@ -10,17 +10,14 @@ import MiniBookKit
 
 /// The bar above the system keyboard: the keys a Mac needs that the system keyboard lacks.
 ///
-/// Modifiers latch (tap: next key only; tap again: locked; third tap: off). Escape, tab, forward
-/// delete and the arrows are held for as long as they are pressed, so the Mac repeats them. A second
-/// page has F1 to F12, and a third every other key the remote keyboard can send. The bar itself is
-/// Liquid Glass; the key caps on it are opaque.
+/// Modifiers latch on a completed tap. Holding a remote key starts repeat after the scroll
+/// gesture has had time to cancel the press.
 struct KeyboardAccessoryBar: View {
     let session: SessionModel
 
     private static let editingKeys: [(key: KeyCode, title: String, name: String, image: String?)] = [
         (.escape, String(localized: "esc"), String(localized: "Escape"), nil),
         (.tab, String(localized: "tab"), String(localized: "Tab"), "arrow.right.to.line"),
-        (.deleteForward, String(localized: "del"), String(localized: "Forward Delete"), "delete.forward"),
     ]
 
     private static let arrowKeys: [(key: KeyCode, name: String, image: String)] = [
@@ -62,88 +59,144 @@ struct KeyboardAccessoryBar: View {
     ]
 
     var body: some View {
-        HStack(spacing: 6) {
-            ScrollView(.horizontal) {
-                HStack(spacing: 6) {
-                    switch session.uiState.accessoryPage {
-                    case .keys: keysPage
-                    case .functionKeys: functionPage
-                    case .moreKeys: moreKeysPage
-                    }
-                }
-                .padding(.horizontal, 8)
-                .frame(height: 36)
-            }
-            .scrollIndicators(.hidden)
-            .scrollBounceBehavior(.basedOnSize)
-            // Each page starts scrolled to its beginning.
-            .id(session.uiState.accessoryPage)
+        GeometryReader { proxy in
+            let transferring = session.transfers.hasActivity
+            let fixedButtons = transferring ? 3 : 2
+            let scrollingWidth = max(0, proxy.size.width - CGFloat(fixedButtons * 44) - 12)
+            // More and Hide stay put even while the user scrolls through function or keypad keys.
+            HStack(spacing: 0) {
+                scrollingKeys(width: scrollingWidth)
+                    .frame(width: scrollingWidth, height: 38)
+                    // Keep the keys inside the glass, including during a bounce. The fixed buttons
+                    // sit outside both the scroll view's drawing area and its gesture region.
+                    .clipShape(.rect(topLeadingRadius: 16, bottomLeadingRadius: 16,
+                                     bottomTrailingRadius: 6, topTrailingRadius: 6))
+                    .padding(.horizontal, 6)
+                    .scrollIndicators(.hidden)
+                    .scrollBounceBehavior(.basedOnSize)
+                    .disabled(!session.acceptsInput)
+                    .accessibilityIdentifier("keyboard-key-scroll")
+                    .id(session.uiState.accessoryPage)
 
-            Button("Hide Keyboard", systemImage: "keyboard.chevron.compact.down") {
-                session.setInputPanel(.hidden)
+                if transferring {
+                    StripTransferIndicator(session: session, compact: true)
+                        .frame(width: 44)
+                }
+                SessionMoreMenu(session: session)
+                    .frame(width: 44)
+                Button("Hide Keyboard", systemImage: "keyboard.chevron.compact.down") {
+                    session.setInputPanel(.hidden)
+                }
+                .labelStyle(.iconOnly)
+                .font(.body.weight(.medium))
+                .foregroundStyle(.primary)
+                .frame(width: 44, height: 44)
+                .contentShape(.rect)
+                .accessibilityShowsLargeContentViewer { Label("Hide Keyboard", systemImage: "keyboard.chevron.compact.down") }
+                .accessibilityIdentifier("accessory-dismiss")
             }
-            .labelStyle(.iconOnly)
-            .font(.body.weight(.medium))
-            .foregroundStyle(.primary)
-            .frame(width: 44, height: 36)
-            .contentShape(.rect)
-            .accessibilityShowsLargeContentViewer { Label("Hide Keyboard", systemImage: "keyboard.chevron.compact.down") }
-            .accessibilityIdentifier("accessory-dismiss")
-            .padding(.trailing, 4)
+            .frame(height: 48)
         }
-        .padding(.vertical, 6)
+        .frame(height: 48)
+        .clipShape(.rect(cornerRadius: 22))
         .glassEffect(.regular, in: .rect(cornerRadius: 22))
         .padding(.horizontal, 6)
         .padding(.bottom, 4)
         // Fixed height, like the keyboard under it: keys stop growing at the largest
         // non-accessibility size.
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-        .disabled(!session.acceptsInput)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("keyboard-accessory")
     }
 
+    /// On phones, stop at a whole group of keys. A sideways swipe never leaves part of a
+    /// button at the rounded edge. Wider keyboards keep their natural key widths.
     @ViewBuilder
-    private var keysPage: some View {
-        ForEach(ModifierLatch.Modifier.allCases, id: \.self) { modifier in
-            ModifierKeyCap(session: session, modifier: modifier)
-                .frame(width: 40)
+    private func scrollingKeys(width: CGFloat) -> some View {
+        if width < 536 {
+            let count = max(1, min(7, Int((width + 4) / 38)))
+            ScrollView(.horizontal) {
+                Group(subviews: keyContent(compact: true)) { keys in
+                    HStack(spacing: 0) {
+                        ForEach(Array(stride(from: 0, to: keys.count, by: count)), id: \.self) { start in
+                            HStack(spacing: 4) {
+                                ForEach(keys[start..<min(start + count, keys.count)]) { key in
+                                    key.frame(maxWidth: 60)
+                                }
+                            }
+                            .frame(width: width)
+                        }
+                    }
+                }
+            }
+            .scrollTargetBehavior(.paging)
+        } else {
+            ScrollView(.horizontal) {
+                HStack(spacing: 4) { keyContent(compact: false) }
+            }
         }
-        separator
+    }
+
+    @ViewBuilder
+    private func keyContent(compact: Bool) -> some View {
+        switch session.uiState.accessoryPage {
+        case .keys: keysPage(compact: compact)
+        case .functionKeys: functionPage(compact: compact)
+        case .moreKeys: moreKeysPage(compact: compact)
+        }
+    }
+
+    @ViewBuilder
+    private func keysPage(compact: Bool) -> some View {
+        // On a portrait phone, fit Escape, Tab, Command and all four arrows first.
+        let keyWidth: CGFloat? = compact ? nil : 40
         ForEach(Self.editingKeys, id: \.name) { entry in
             SessionKeyCap(session: session, key: entry.key, title: entry.title, name: entry.name, systemImage: entry.image)
-                .frame(width: 42)
+                .frame(width: keyWidth)
         }
-        separator
+        if !compact { otherModifiers(width: keyWidth) }
+        ModifierKeyCap(session: session, modifier: .command)
+            .frame(width: keyWidth)
         ForEach(Self.arrowKeys, id: \.name) { entry in
             SessionKeyCap(session: session, key: entry.key, title: "", name: entry.name, systemImage: entry.image)
-                .frame(width: 40)
+                .frame(width: keyWidth)
         }
-        separator
-        pageButton(title: String(localized: "F1–F12"), name: String(localized: "Function Keys"), target: .functionKeys)
-        pageButton(title: String(localized: "more"), name: String(localized: "More Keys"), target: .moreKeys)
-        shortcutsMenu
         if session.offersDevicePaste { pasteButton }
+        if compact { otherModifiers(width: keyWidth) } else { separator }
+        SessionKeyCap(session: session, key: .deleteForward, title: String(localized: "del"),
+                      name: String(localized: "Forward Delete"), systemImage: "delete.forward")
+            .frame(width: compact ? nil : 42)
+        if !compact {
+            pageButton(name: String(localized: "Function Keys"), target: .functionKeys) {
+                Text("F1–F12")
+            }
+            .fixedSize(horizontal: true, vertical: false)
+        }
+    }
+
+    private func otherModifiers(width: CGFloat?) -> some View {
+        ForEach(ModifierLatch.Modifier.allCases.filter { $0 != .command }, id: \.self) { modifier in
+            ModifierKeyCap(session: session, modifier: modifier)
+                .frame(width: width)
+        }
     }
 
     @ViewBuilder
-    private var functionPage: some View {
-        pageButton(title: "⌘ ⌥ …", name: String(localized: "Modifier Keys"), target: .keys)
-        separator
+    private func functionPage(compact: Bool) -> some View {
+        modifierPageButton(compact: compact)
+        if !compact { separator }
         ForEach(Array(Self.functionKeys.enumerated()), id: \.offset) { index, key in
             SessionKeyCap(session: session, key: key, title: "F\(index + 1)", name: "F\(index + 1)")
-                .frame(width: 42)
+                .frame(width: compact ? nil : 42)
         }
-        separator
-        pageButton(title: String(localized: "more"), name: String(localized: "More Keys"), target: .moreKeys)
     }
 
     @ViewBuilder
-    private var moreKeysPage: some View {
-        pageButton(title: "⌘ ⌥ …", name: String(localized: "Modifier Keys"), target: .keys)
+    private func moreKeysPage(compact: Bool) -> some View {
+        modifierPageButton(compact: compact)
         ForEach(Array(Self.moreKeyGroups.enumerated()), id: \.offset) { index, group in
-            separator
-            if index == Self.moreKeyGroups.count - 1 {
+            if !compact { separator }
+            if !compact, index == Self.moreKeyGroups.count - 1 {
                 Text("keypad")
                     .font(.caption2.weight(.medium))
                     .fixedSize()
@@ -151,7 +204,7 @@ struct KeyboardAccessoryBar: View {
             }
             ForEach(group, id: \.name) { entry in
                 SessionKeyCap(session: session, key: entry.key, title: entry.title, name: entry.name)
-                    .frame(width: entry.title.count > 3 ? 50 : 40)
+                    .frame(width: compact ? nil : (entry.title.count > 3 ? 50 : 40))
             }
         }
     }
@@ -160,36 +213,27 @@ struct KeyboardAccessoryBar: View {
         Divider().frame(height: 22)
     }
 
-    private func pageButton(title: String, name: String, target: AccessoryPage) -> some View {
-        KeyCap(accessibilityName: name, onPress: {}, onRelease: { session.setAccessoryPage(target) }) {
-            Text(title)
+    private func modifierPageButton(compact: Bool) -> some View {
+        pageButton(name: String(localized: "Modifier Keys"), target: .keys) {
+            if compact {
+                Image(systemName: "chevron.backward")
+            } else {
+                Text(verbatim: "⌘ ⌥ …")
+            }
+        }
+        .fixedSize(horizontal: !compact, vertical: false)
+    }
+
+    private func pageButton(name: String, target: AccessoryPage, @ViewBuilder label: () -> some View) -> some View {
+        Button { session.setAccessoryPage(target) } label: {
+            label()
                 .font(.system(.footnote, design: .rounded).weight(.medium))
                 .lineLimit(1)
                 .padding(.horizontal, 8)
         }
-        .fixedSize(horizontal: true, vertical: false)
+        .buttonStyle(KeyCapButtonStyle())
+        .accessibilityLabel(name)
         .accessibilityIdentifier("accessory-page-\(target.rawValue)")
-    }
-
-    private var shortcutsMenu: some View {
-        Menu {
-            ForEach(ShortcutCatalog.Category.allCases, id: \.self) { category in
-                Section(category.title) {
-                    ForEach(ShortcutCatalog.shortcuts(in: category)) { shortcut in
-                        Button("\(shortcut.title)  \(shortcut.symbols)") { session.perform(shortcut) }
-                    }
-                }
-            }
-        } label: {
-            Image(systemName: "command")
-                .font(.system(.callout, design: .rounded).weight(.medium))
-                .frame(width: 40, height: 36)
-                .foregroundStyle(.primary)
-                .background(Color(uiColor: .systemGray3), in: .rect(cornerRadius: 6))
-        }
-        .accessibilityLabel("Keyboard Shortcuts")
-        .accessibilityShowsLargeContentViewer { Label("Keyboard Shortcuts", systemImage: "command") }
-        .accessibilityIdentifier("accessory-shortcuts")
     }
 
     /// The system paste control: hands over the clipboard without the "Allow Paste" prompt. Shown
@@ -211,6 +255,11 @@ final class KeyboardAccessoryView: UIView {
         host.view.backgroundColor = .clear
         host.safeAreaRegions = []
         addSubview(host.view)
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        host.rootView.session.setKeyboardAccessoryVisible(window != nil)
     }
 
     override func safeAreaInsetsDidChange() {

@@ -32,8 +32,10 @@ choose **More → Disconnect**.
 
 ## Using the session controls
 
-- **Switch between typing and pointing.** Tap the keyboard or trackpad on the toolbar. Tap the
-  selected button to hide the panel. In landscape the trackpad can sit beside the desktop.
+- **Switch between typing and pointing.** Tap the keyboard or trackpad on the toolbar. With the
+  iOS keyboard open, swipe along the row above it for more keys. Tap **More** for session controls
+  or the keyboard with a down arrow to dismiss it. Tap the selected trackpad to close it.
+  In landscape the trackpad can sit beside the desktop.
   Hold iPhone Duo like a book to put the desktop on one side and the trackpad on the other.
 - **Use the trackpad.** Tap to click, tap with two fingers to right-click, or slide two fingers
   to scroll. Slide the zoom control to magnify the area around the pointer. Tap the percentage
@@ -44,15 +46,17 @@ choose **More → Disconnect**.
   sending line breaks, which can run commands or send messages. It adds no Return at the end.
   If the connection drops, MiniBook discards the draft so it cannot reach a new session.
 - **Move the toolbar.** Drag it to any edge of the display. It turns to follow the edge and remembers
-  its position. Tap the six-dot grip to collapse the toolbar. Tap the grip again to reopen it.
+  its position. Tap the double chevron to collapse or reopen the toolbar. The keyboard
+  stays one tap away when the toolbar is collapsed.
   When there’s room, zoom controls, Files, Mute Sound, View and Quality move out of More and onto
   the toolbar. During a transfer, tap the progress ring to open Files. Disconnect is in More and in
   the computer name menu.
 - **Fold like a laptop.** Type on the Mac keyboard and use the trackpad below the space bar.
   The switch on the right expands the trackpad or brings back the keys. Tap the computer name
-  on the left to check the connection or disconnect.
+  on the left to check the connection or disconnect. In **Settings → Mac Keyboard**, choose
+  whether to preview characters, feel a tap or hear a click as you type.
 - **Unfold for the desktop.** Choose **More → Desktop Only** to fit the whole Mac, hide the keyboard
-  and collapse the controls. Tap the grip to reopen the toolbar.
+  and collapse the controls. Tap the double chevron to reopen the toolbar.
   Folding and unfolding restores the last layout for each position.
 - **Check a gesture.** Tap **?** by the computer name or choose **More → Controls and Gestures**.
 

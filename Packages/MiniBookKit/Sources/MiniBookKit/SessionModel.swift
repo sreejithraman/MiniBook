@@ -174,7 +174,8 @@ public final class SessionModel: Identifiable {
     /// Mouse, trackpad and Pencil: an absolute pointer with its own set of held buttons.
     @ObservationIgnored private var pointerInterpreter = PointerInterpreter()
     /// Every key currently held, on screen or on a hardware keyboard.
-    @ObservationIgnored private var keyboard = KeyboardState()
+    private var keyboard = KeyboardState()
+    @ObservationIgnored private var pendingModifiers: [ModifierLatch.Modifier: () -> Void] = [:]
     /// Repeats the held key; ends by itself once that key is up.
     @ObservationIgnored private var keyRepeat: Task<Void, Never>?
     @ObservationIgnored private var activeShortcut: (release: [InputEvent], timer: Task<Void, Never>)?
@@ -241,6 +242,8 @@ public final class SessionModel: Identifiable {
     private var chosenDisplayKey: String { "session.display.\(computer.id.uuidString)" }
     @ObservationIgnored private var keyboardOverlap = 0.0
     @ObservationIgnored private var deckOverlap = ViewInsets.zero
+    /// Once per accepted laptop key, never for trackpad gestures or synthetic repeats.
+    @ObservationIgnored public var onDeckKey: ((KeyCode) -> Void)?
     /// Plays haptics for gesture milestones; set by the platform layer.
     @ObservationIgnored public var onFeedback: ((InteractionEffect.Feedback) -> Void)?
     /// Called once when the session reaches ``SessionPhase/closed``.
@@ -1138,7 +1141,7 @@ public final class SessionModel: Identifiable {
 
     /// One step from a keyboard or a zoomed view to just the fitted Mac.
     public func showDesktopOnly() {
-        guard !uiState.isDeckDocked else { return }
+        guard uiState.canShowDesktopOnly else { return }
         setInputPanel(.hidden)
         setZoomMode(.fit)
         setFullScreen(true)
@@ -1161,9 +1164,14 @@ public final class SessionModel: Identifiable {
         uiState.isWindowed = windowed
     }
 
+    /// Report when the accessory attaches to or leaves a window, independently of keyboard height.
+    public func setKeyboardAccessoryVisible(_ visible: Bool) {
+        uiState.keyboardAccessoryVisible = visible
+    }
+
     /// Folds the control strip into its handle, or opens it again. Kept for the next session.
     public func setControlsCollapsed(_ collapsed: Bool) {
-        guard !uiState.isDeckDocked else { return }
+        guard uiState.canCollapseControls else { return }
         uiState.areControlsCollapsed = collapsed
         savePreferences()
     }
@@ -1661,15 +1669,24 @@ public final class SessionModel: Identifiable {
         for effect in effects {
             switch effect {
             case .trackpad(let samples): runTouches(samples, on: .deck)
-            case .keyDown(let key): keyDown(key.key)
+            case .keyDown(let key), .modifierTapped(let key): pressDeckKey(key)
             case .keyUp(let key): keyUp(key.key)
-            case .modifierTapped(let key):
-                if case .modifier(let modifier) = key.role { tapModifier(modifier, side: key.modifierSide) }
             }
         }
         if uiState.deckTrackpadGrowth != deckTouches.growth { uiState.deckTrackpadGrowth = deckTouches.growth }
         if uiState.deckPressedKeys != deckTouches.pressedKeys { uiState.deckPressedKeys = deckTouches.pressedKeys }
         scheduleTimer()
+    }
+
+    /// Touch and accessibility activation share the same feedback boundary.
+    public func pressDeckKey(_ key: MacKeyboardLayout.Key) {
+        guard acceptsInput else { return }
+        if case .modifier(let modifier) = key.role {
+            tapModifier(modifier, side: key.modifierSide)
+        } else {
+            guard beginKeyPress(key.key, source: .onScreen) else { return }
+        }
+        onDeckKey?(key.key)
     }
 
     private func runTouches(_ samples: [TouchSample], on surface: TouchSurface) {
@@ -1781,8 +1798,17 @@ public final class SessionModel: Identifiable {
         var pressed = hadButtons
         for effect in effects {
             switch effect {
+            case .input(.scroll(var scroll)) where !pendingModifiers.isEmpty
+                && scroll.momentumPhase == .none && (scroll.phase == .began || scroll.phase == .none):
+                commitAccessoryModifiers()
+                scroll.modifiers = keyboard.modifiers
+                deliver(.scroll(scroll))
             case .input(let event):
-                if case .pointer(let pointer) = event, !pointer.buttons.isEmpty { pressed = true }
+                // Mouse, Pencil and finger clicks share this path. Hover and cancelled touches do not press.
+                if case .pointer(let pointer) = event, !pointer.buttons.isEmpty {
+                    if !pressed { commitAccessoryModifiers() }
+                    pressed = true
+                }
                 deliver(event)
             case .viewportChanged:
                 if onMonitor == nil { pushGeometry() }
@@ -1902,12 +1928,14 @@ public final class SessionModel: Identifiable {
     /// Text from the software keyboard, an input method or dictation.
     public func insertText(_ text: String) {
         guard acceptsInput, !text.isEmpty else { return }
+        commitAccessoryModifiers()
         send(translator.events(forInsertedText: text, modifiers: uiState.modifiers.activeModifiers))
         consumeOneShotModifiers()
     }
 
     public func deleteBackward() {
         guard acceptsInput else { return }
+        commitAccessoryModifiers()
         send(translator.eventsForDeleteBackward(modifiers: uiState.modifiers.activeModifiers))
         consumeOneShotModifiers()
     }
@@ -1915,6 +1943,7 @@ public final class SessionModel: Identifiable {
     /// One press of a non-character key (Escape, Tab, arrows), with the latched modifiers.
     public func pressKey(_ key: KeyCode) {
         guard acceptsInput else { return }
+        commitAccessoryModifiers()
         send(translator.stroke(key, modifiers: uiState.modifiers.activeModifiers))
         consumeOneShotModifiers()
     }
@@ -1924,6 +1953,7 @@ public final class SessionModel: Identifiable {
     public func perform(_ shortcut: Shortcut) {
         guard acceptsInput else { return }
         finishShortcut()
+        commitAccessoryModifiers()
         let chord = shortcut.chord(holding: keyboard.modifiers)
         send(chord.press)
         // Reserve one-shot modifiers for this chord before another press can see them.
@@ -1944,6 +1974,14 @@ public final class SessionModel: Identifiable {
         if notifyingRemote { send(shortcut.release) }
     }
 
+    /// Match the modifiers used for an on-screen key event, including hardware Shift and Caps Lock.
+    public func deckLegend(for key: MacKeyboardLayout.Key) -> String {
+        guard let shifted = key.shiftedLabel else { return key.label }
+        let held = keyboard.modifiers
+        let capitalized = held.contains(.capsLock) && key.label.first?.isLetter == true
+        return held.hasShift || capitalized ? shifted : key.label
+    }
+
     /// A key went down, on the on-screen keyboard or a hardware one. Auto-repeats from the system
     /// are swallowed; instead a held key repeats on a timer of its own, the way a Mac's keyboard
     /// does, because the remote machine does not repeat a key a viewer holds. Latched on-screen
@@ -1954,10 +1992,18 @@ public final class SessionModel: Identifiable {
         charactersIgnoringModifiers: String? = nil,
         source: KeyboardState.Source = .onScreen
     ) {
-        guard acceptsInput else { return }
+        _ = beginKeyPress(key, characters: characters, charactersIgnoringModifiers: charactersIgnoringModifiers, source: source)
+    }
+
+    private func beginKeyPress(_ key: KeyCode, characters: String? = nil,
+                               charactersIgnoringModifiers: String? = nil, source: KeyboardState.Source) -> Bool {
+        guard acceptsInput else { return false }
+        if key.modifier == nil { commitAccessoryModifiers() }
         let events = keyboard.keyDown(key, characters: characters, charactersIgnoringModifiers: charactersIgnoringModifiers, source: source)
+        guard !events.isEmpty else { return false }
         sendKeyPresses(events)
-        if !events.isEmpty, KeyboardState.repeats(key) { startRepeating(key, source: source) }
+        if KeyboardState.repeats(key) { startRepeating(key, source: source) }
+        return true
     }
 
     /// Repeats the key most recently pressed while it stays down, as macOS does.
@@ -2092,14 +2138,30 @@ public final class SessionModel: Identifiable {
     /// latched on screen) only V is pressed, so ⌘ is not let go of under the user's finger.
     private func pasteKeys() -> (events: [InputEvent], usesOneShots: Bool) {
         finishShortcut()
-        let held = keyboard.modifiers
-        if held.hasCommand {
+        if keyboard.modifiers.hasCommand {
+            commitAccessoryModifiers()
+            let held = keyboard.modifiers
             return ([
                 .key(KeyEvent(key: .v, charactersIgnoringModifiers: "v", modifiers: held, phase: .down)),
                 .key(KeyEvent(key: .v, charactersIgnoringModifiers: "v", modifiers: held, phase: .up)),
             ], true)
         }
         return (Shortcut(id: "paste", title: String(localized: "Paste", bundle: #bundle), category: .editing, modifiers: .leftCommand, key: .v).events, false)
+    }
+
+    /// While a modifier is touched in the scrolling row, a second input commits it before lift.
+    /// Pass nil on lift or scroll cancellation. A completed tap without a chord latches normally.
+    public func trackAccessoryModifier(_ modifier: ModifierLatch.Modifier, onChord: (() -> Void)?) {
+        pendingModifiers[modifier] = onChord
+    }
+
+    private func commitAccessoryModifiers() {
+        guard !pendingModifiers.isEmpty else { return }
+        for modifier in ModifierLatch.Modifier.allCases {
+            guard let consume = pendingModifiers.removeValue(forKey: modifier) else { continue }
+            consume()
+            tapModifier(modifier)
+        }
     }
 
     /// A tap on a modifier key: off → next key only → locked → off. A full keyboard's right-hand
@@ -2194,6 +2256,7 @@ public final class SessionModel: Identifiable {
     }
 
     private func releaseAllInput(notifyingRemote: Bool) {
+        pendingModifiers.removeAll()
         finishShortcut(notifyingRemote: notifyingRemote)
         // A drag of this device's files over the picture holds the remote button too.
         fileDrags.dragExited()

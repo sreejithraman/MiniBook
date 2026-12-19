@@ -50,6 +50,44 @@ import Testing
         #expect(next.uiState.deckSurface == nil)
     }
 
+    @Test func onlyTheAttachedAccessoryTakesOverAndPreservesTheSavedCollapseState() throws {
+        let fixture = try Fixture()
+        let model = fixture.makeModel()
+        model.setControlsCollapsed(true)
+        model.setInputPanel(.systemKeyboard)
+        #expect(!model.uiState.usesKeyboardToolbar)
+        model.setKeyboardOverlap(316)
+        #expect(!model.uiState.usesKeyboardToolbar)
+        model.setKeyboardAccessoryVisible(true)
+        #expect(model.uiState.usesKeyboardToolbar)
+        model.setKeyboardOverlap(0)
+        #expect(model.uiState.usesKeyboardToolbar)
+        model.setControlsCollapsed(false)
+        #expect(model.uiState.areControlsCollapsed)
+        model.setKeyboardAccessoryVisible(false)
+        #expect(model.uiState.canCollapseControls)
+        model.setKeyboardAccessoryVisible(true)
+        model.setInputPanel(.hidden)
+        #expect(!model.uiState.usesKeyboardToolbar)
+    }
+
+    @Test func passwordEntryProtectsTheHiddenStripFromCommands() async throws {
+        let fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        model.setInputPanel(.systemKeyboard)
+        model.setKeyboardAccessoryVisible(true)
+        model.setPasswordEntryPresented(true)
+        model.setKeyboardAccessoryVisible(false)
+        #expect(!model.uiState.canCollapseControls)
+        model.setControlsCollapsed(true)
+        model.showDesktopOnly()
+        #expect(!model.uiState.areControlsCollapsed)
+        #expect(model.uiState.isKeyboardRequested)
+        model.setPasswordEntryPresented(false)
+        #expect(model.uiState.canCollapseControls)
+    }
+
     @Test func onlyTheLaptopPaneUsesTheMacKeyboard() throws {
         let fixture = try Fixture()
         var saved = SessionPreferences()

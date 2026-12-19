@@ -235,22 +235,28 @@ final class ScreenshotTests: XCTestCase {
             app.showInputPanel("System Keyboard")
             _ = app.keyboards.firstMatch.waitForExistence(timeout: 10)
             // One modifier on for the next key, one locked: the three states side by side.
-            app.element("modifier-command").waitToExist().tap()
-            app.element("modifier-shift").tap()
-            app.element("modifier-shift").tap()
+            app.revealAccessoryKey("modifier-shift")
+            let option = app.element("modifier-option")
+            let shift = app.element("modifier-shift")
+            option.tap()
+            shift.tap()
+            shift.tap()
+            XCTAssertTrue(option.isHittable && shift.isHittable)
+            XCTAssertEqual(option.value as? String, "On for the next key")
+            XCTAssertEqual(shift.value as? String, "Locked")
         }
         capture("19-session-keyboard-accessory-function-keys", autoConnect: true) { app in
             waitForSession(app)
             app.showInputPanel("System Keyboard")
             _ = app.keyboards.firstMatch.waitForExistence(timeout: 10)
-            app.element("accessory-page-functionKeys").waitToExist().tap()
+            app.showAccessoryPage("Function Keys")
             app.element("key-F5").waitToExist()
         }
         capture("19b-session-keyboard-accessory-more-keys", autoConnect: true) { app in
             waitForSession(app)
             app.showInputPanel("System Keyboard")
             _ = app.keyboards.firstMatch.waitForExistence(timeout: 10)
-            app.element("accessory-page-moreKeys").waitToExist().tap()
+            app.showAccessoryPage("More Keys")
             app.element("key-Home").waitToExist()
         }
     }

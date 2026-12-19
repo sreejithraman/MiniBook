@@ -130,7 +130,15 @@ private struct DeckPanel: View {
             ZStack(alignment: .topLeading) {
                 if showsKeys {
                     ForEach(layout.trackpadRegions, id: \.self) { region in
-                        TrackpadSurface().placed(at: region)
+                        TrackpadSurface()
+                            .overlay {
+                                Label("Trackpad", image: .trackpad)
+                                    .font(.footnote.weight(.medium))
+                                    .foregroundStyle(.secondary)
+                                    .accessibilityHidden(true)
+                                    .allowsHitTesting(false)
+                            }
+                            .placed(at: region)
                     }
                     // Faded out, the keys stay: one that is held when the trackpad grows over it is
                     // let go by its own finger. The deck's capture view reads all touches on them.

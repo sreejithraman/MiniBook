@@ -19,8 +19,7 @@ enum KeyTone {
         let dark = colorScheme == .dark
         switch (self, isPressed) {
         case (.active, _): return .prominentFill
-        case (.character, false): return dark ? Color(white: 0.42) : .white
-        case (.character, true): return dark ? Color(white: 0.30) : Color(white: 0.72)
+        case (.character, _): return dark ? Color(white: 0.33) : .white
         case (.control, false): return dark ? Color(white: 0.28) : Color(white: 0.70)
         case (.control, true): return dark ? Color(white: 0.42) : .white
         }
@@ -28,9 +27,6 @@ enum KeyTone {
 }
 
 /// One key of an on-screen keyboard. A key cap is content, so it is an opaque surface, never glass.
-///
-/// Reports press and release separately: the remote machine sees the key held while the finger is
-/// down and does its own key repeat.
 struct KeyCap<Label: View>: View {
     typealias Tone = KeyTone
 
@@ -41,54 +37,108 @@ struct KeyCap<Label: View>: View {
     /// deck). `nil`: the key reads its own.
     var pressed: Bool?
     var onPress: () -> Void
-    var onRelease: () -> Void
+    enum Hold {
+        case remoteKey(release: () -> Void)
+        case modifier(track: ((() -> Void)?) -> Void)
+    }
+    let hold: Hold
     @ViewBuilder var label: Label
 
-    @State private var isPressed = false
+    @State private var holdTask: Task<Void, Never>?
+    @State private var held = false
+    @State private var consumedTap = false
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        label
+        Group {
+            if let pressed {
+                laptopKey(down: pressed)
+                    .accessibilityElement()
+                    .accessibilityAction { activate() }
+            } else {
+                Button {
+                    if !consumedTap { activate() }
+                    consumedTap = false
+                } label: { label }
+                .buttonStyle(KeyCapButtonStyle(tone: tone, pressing: setPressing))
+                .accessibilityAction { activate() }
+                .onDisappear { setPressing(false) }
+            }
+        }
+        .accessibilityLabel(accessibilityName)
+        .accessibilityValue(Text(verbatim: accessibilityValue))
+        .accessibilityAddTraits([.isButton, .isKeyboardKey])
+    }
+
+    private func laptopKey(down: Bool) -> some View {
+        let keyColor = colorScheme == .dark && tone == .control
+            ? Color(white: 0.23) : tone.fill(isPressed: false, in: colorScheme)
+        return label
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .foregroundStyle(tone == .active ? Color.white : Color.primary)
-            .background(tone.fill(isPressed: pressed ?? isPressed, in: colorScheme), in: .rect(cornerRadius: 6))
-            .shadow(color: .black.opacity(colorScheme == .dark ? 0 : 0.25), radius: 0, y: 1)
+            .foregroundStyle(down ? Color.black : (tone == .active ? Color.white : Color.primary))
+            .background {
+                RoundedRectangle(cornerRadius: 7)
+                    .fill(down ? Color(white: 0.95) : keyColor)
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 7).fill(LinearGradient(
+                            colors: [.white.opacity(0.06), .black.opacity(0.08)],
+                            startPoint: .top, endPoint: .bottom
+                        ))
+                    }
+                    .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(.white.opacity(0.14)) }
+                    .shadow(color: .black.opacity(down ? 0 : 0.6), radius: 0, y: 2)
+            }
+            .offset(y: down && !reduceMotion ? 2 : 0)
+            .animation(reduceMotion || down ? nil : .easeOut(duration: 0.09), value: down)
             .contentShape(.rect)
-            .onLongPressGesture(minimumDuration: .infinity, maximumDistance: 44, perform: {}, onPressingChanged: { pressing in
-                guard pressed == nil, pressing != isPressed else { return }
-                isPressed = pressing
-                if pressing { onPress() } else { onRelease() }
-            })
-            .onDisappear {
-                // A key that goes away while held (the page was switched) must still come up.
-                if isPressed {
-                    isPressed = false
-                    onRelease()
-                }
-            }
-            .accessibilityElement()
-            .accessibilityLabel(accessibilityName)
-            .accessibilityValue(accessibilityValue)
-            .accessibilityAddTraits([.isButton, .isKeyboardKey])
-            .accessibilityAction {
+    }
+
+    /// A tap fires on release. A stationary hold starts key repeat and consumes the
+    /// eventual button action, even if the finger lifts before the first repeat.
+    private func setPressing(_ pressing: Bool) {
+        if pressing { consumedTap = false }
+        if case .modifier(let track) = hold {
+            if pressing { track { consumedTap = true } }
+            else { track(nil) }
+            return
+        }
+        holdTask?.cancel()
+        holdTask = nil
+        if pressing {
+            holdTask = Task {
+                try? await Task.sleep(for: .milliseconds(240))
+                guard !Task.isCancelled else { return }
+                held = true
+                consumedTap = true
                 onPress()
-                onRelease()
             }
+        } else if held, case .remoteKey(let release) = hold {
+            held = false
+            release()
+        }
+    }
+
+    private func activate() {
+        onPress()
+        if case .remoteKey(let release) = hold { release() }
     }
 }
 
-/// A button among the keys that acts on the deck rather than typing: it looks like a key that does
-/// not type.
+/// Use the system's pressed state so a scroll cancels both highlighting and key repeat.
 struct KeyCapButtonStyle: ButtonStyle {
+    var tone: KeyTone = .control
+    var pressing: ((Bool) -> Void)?
     @Environment(\.colorScheme) private var colorScheme
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .foregroundStyle(Color.primary)
-            .background(KeyTone.control.fill(isPressed: configuration.isPressed, in: colorScheme), in: .rect(cornerRadius: 6))
+            .foregroundStyle(tone == .active ? Color.white : Color.primary)
+            .background(tone.fill(isPressed: configuration.isPressed, in: colorScheme), in: .rect(cornerRadius: 6))
             .shadow(color: .black.opacity(colorScheme == .dark ? 0 : 0.25), radius: 0, y: 1)
             .contentShape(.rect)
+            .onChange(of: configuration.isPressed) { _, down in pressing?(down) }
     }
 }
 
@@ -96,24 +146,26 @@ struct KeyCapButtonStyle: ButtonStyle {
 struct ModifierKeyCap: View {
     let session: SessionModel
     let modifier: ModifierLatch.Modifier
-    /// Which of the modifier's keys this is; a full keyboard has a right-hand one too.
-    var side: ModifierLatch.Side = .left
-    var label: String?
     var pressed: Bool?
+    var deckKey: MacKeyboardLayout.Key?
     @ScaledMetric(relativeTo: .caption2) private var lockSize: CGFloat = 7
 
     var body: some View {
+        let side = deckKey?.modifierSide ?? .left
         let state = session.uiState.modifiers.state(of: modifier, side: side)
         KeyCap(
             tone: state == .off ? .control : .active,
             accessibilityName: Self.name(of: modifier),
             accessibilityValue: state == .off ? String(localized: "Off") : state == .oneShot ? String(localized: "On for the next key") : String(localized: "Locked"),
             pressed: pressed,
-            onPress: { session.tapModifier(modifier, side: side) },
-            onRelease: {}
+            onPress: {
+                if let deckKey { session.pressDeckKey(deckKey) }
+                else { session.tapModifier(modifier, side: side) }
+            },
+            hold: .modifier { session.trackAccessoryModifier(modifier, onChord: $0) }
         ) {
             VStack(spacing: 0) {
-                Text(label ?? modifier.symbol)
+                Text(deckKey?.label ?? modifier.symbol)
                     .font(.system(.body, design: .rounded).weight(.medium))
                     .minimumScaleFactor(0.6)
                     .lineLimit(1)
@@ -154,7 +206,7 @@ struct SessionKeyCap: View {
             tone: tone,
             accessibilityName: name,
             onPress: { session.keyDown(key) },
-            onRelease: { session.keyUp(key) }
+            hold: .remoteKey { session.keyUp(key) }
         ) {
             AnyView(
                 Group {

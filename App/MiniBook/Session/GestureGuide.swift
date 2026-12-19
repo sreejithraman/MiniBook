@@ -28,7 +28,7 @@ struct GestureGuide: View {
                         instruction("plus.magnifyingglass", "Zoom", "Pinch the desktop to zoom. Choose Scale to Fit to see the whole desktop.")
                     }
                     if !session.uiState.isDeckDocked {
-                        instruction("arrow.up.and.down.and.arrow.left.and.right", "Move the Toolbar", "Drag the toolbar to any edge. Tap its six dots to hide or show the buttons.")
+                        instruction("arrow.up.and.down.and.arrow.left.and.right", "Move the Toolbar", "Drag the toolbar to any edge. Tap the double chevron to collapse or reopen it.")
                     }
                 }
                 if session.acceptsInput {
@@ -36,7 +36,7 @@ struct GestureGuide: View {
                         if session.uiState.isDeckDocked {
                             instruction("keyboard", "Mac Keyboard", "Use the switch on the right to choose the Mac keyboard or a larger trackpad.")
                         } else {
-                            instruction("keyboard", "Keyboard and Trackpad", "Choose either panel from the toolbar. Tap the selected button to hide it.")
+                            instruction("keyboard", "Keyboard and Trackpad", "Choose either panel from the toolbar. Swipe along the row above the keyboard for more keys. Tap the keyboard with a down arrow to hide it.")
                         }
                         instruction("command", "Modifier Keys", "Tap once for the next key, twice to lock, and again to release.")
                         instruction("square.and.pencil", "Compose Text", "Type or dictate on this device, then tap Send to type the finished text on the computer.")
