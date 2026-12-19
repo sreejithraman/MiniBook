@@ -241,6 +241,8 @@ public final class SessionModel: Identifiable {
     private var chosenDisplayKey: String { "session.display.\(computer.id.uuidString)" }
     @ObservationIgnored private var keyboardOverlap = 0.0
     @ObservationIgnored private var deckOverlap = ViewInsets.zero
+    /// Once per accepted laptop key, never for trackpad gestures or synthetic repeats.
+    @ObservationIgnored public var onDeckKey: ((KeyCode) -> Void)?
     /// Plays haptics for gesture milestones; set by the platform layer.
     @ObservationIgnored public var onFeedback: ((InteractionEffect.Feedback) -> Void)?
     /// Called once when the session reaches ``SessionPhase/closed``.
@@ -1661,15 +1663,26 @@ public final class SessionModel: Identifiable {
         for effect in effects {
             switch effect {
             case .trackpad(let samples): runTouches(samples, on: .deck)
-            case .keyDown(let key): keyDown(key.key)
+            case .keyDown(let key): pressDeckKey(key)
             case .keyUp(let key): keyUp(key.key)
             case .modifierTapped(let key):
-                if case .modifier(let modifier) = key.role { tapModifier(modifier, side: key.modifierSide) }
+                pressDeckKey(key)
             }
         }
         if uiState.deckTrackpadGrowth != deckTouches.growth { uiState.deckTrackpadGrowth = deckTouches.growth }
         if uiState.deckPressedKeys != deckTouches.pressedKeys { uiState.deckPressedKeys = deckTouches.pressedKeys }
         scheduleTimer()
+    }
+
+    /// Touch and accessibility activation share the same feedback boundary.
+    public func pressDeckKey(_ key: MacKeyboardLayout.Key) {
+        guard acceptsInput else { return }
+        if case .modifier(let modifier) = key.role {
+            tapModifier(modifier, side: key.modifierSide)
+        } else {
+            keyDown(key.key)
+        }
+        onDeckKey?(key.key)
     }
 
     private func runTouches(_ samples: [TouchSample], on surface: TouchSurface) {

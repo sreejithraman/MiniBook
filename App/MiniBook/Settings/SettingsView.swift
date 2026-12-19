@@ -5,11 +5,19 @@ import SwiftUI
 import UIKit
 import MiniBookKit
 
+/// Also used by the laptop toolbar, so changes apply to open sessions immediately.
+struct LaptopKeyboardSettings: DynamicProperty {
+    @AppStorage("keyboard.characterPreview") var previews = true
+    @AppStorage("keyboard.haptics") var haptics = true
+    @AppStorage("keyboard.clicks") var clicks = false
+}
+
 /// App-wide settings: input, the clipboard, and the licences of what it is built from.
 struct SettingsView: View {
     let environment: AppEnvironment
     @Environment(\.dismiss) private var dismiss
 
+    private var keyboard = LaptopKeyboardSettings()
     @State private var preferences = SessionPreferences()
 
     private var version: String {
@@ -63,6 +71,14 @@ struct SettingsView: View {
                     .accessibilityIdentifier("clipboard-mode")
                 } header: {
                     Text("Clipboard Sharing")
+                }
+                Section("Mac Keyboard") {
+                    Toggle("Character Preview", isOn: keyboard.$previews)
+                        .accessibilityIdentifier("keyboard-previews")
+                    Toggle("Key Haptics", isOn: keyboard.$haptics)
+                        .accessibilityIdentifier("keyboard-haptics")
+                    Toggle("Key Clicks", isOn: keyboard.$clicks)
+                        .accessibilityIdentifier("keyboard-clicks")
                 }
                 Section("About") {
                     LabeledContent {

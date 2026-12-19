@@ -50,6 +50,22 @@ import Testing
         #expect(next.uiState.deckSurface == nil)
     }
 
+    @Test func theKeyboardTakesOverTheToolbarOnlyWhileItOccupiesTheStage() throws {
+        let fixture = try Fixture()
+        let model = fixture.makeModel()
+        model.setControlsCollapsed(true)
+        model.setInputPanel(.systemKeyboard)
+        #expect(!model.uiState.usesKeyboardToolbar)
+        model.setKeyboardOverlap(316)
+        #expect(model.uiState.usesKeyboardToolbar)
+        model.setKeyboardOverlap(0)
+        #expect(!model.uiState.usesKeyboardToolbar)
+        #expect(model.uiState.areControlsCollapsed)
+        model.setKeyboardOverlap(316)
+        model.setInputPanel(.hidden)
+        #expect(!model.uiState.usesKeyboardToolbar)
+    }
+
     @Test func onlyTheLaptopPaneUsesTheMacKeyboard() throws {
         let fixture = try Fixture()
         var saved = SessionPreferences()

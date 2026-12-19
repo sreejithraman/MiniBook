@@ -348,6 +348,9 @@ public final class SessionUIState {
     /// Only the overlay needs space in the viewport. A docked deck has a separate pane.
     public var hasOverlayDeck: Bool { !isDeckDocked && deckSurface != nil }
 
+    /// Until the system reports a keyboard, keep the floating controls reachable.
+    public var usesKeyboardToolbar: Bool { isKeyboardRequested && bottomObstruction > 0 }
+
     /// Whether the system keyboard should be up. Never while the deck has a pane of its own.
     public var isKeyboardRequested: Bool { !isDeckDocked && inputPanel == .systemKeyboard }
 }

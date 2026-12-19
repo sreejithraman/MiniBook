@@ -14,6 +14,8 @@ struct ControlStrip: View {
     /// No floating layout when the deck has a pane of its own.
     var placement: ControlStripLayout?
 
+    @State private var collapseFeedback = false
+    private var keyboard = LaptopKeyboardSettings()
     @State private var gripFrame = CGRect.zero
     @State private var keyboardFrame = CGRect.zero
     @State private var trackpadFrame = CGRect.zero
@@ -21,7 +23,6 @@ struct ControlStrip: View {
     @State private var previousTarget: CGRect?
     @GestureState private var translation: CGSize = .zero
     @Environment(\.layoutDirection) private var layoutDirection
-    @Environment(\.openWindow) private var openWindow
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -38,13 +39,12 @@ struct ControlStrip: View {
         let vertical = placement.vertical
         let layout = vertical ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
         return layout {
-            grip(collapsed: collapsed, vertical: vertical)
-                .id(collapsed)
-                .trackTarget($gripFrame)
+            if session.acceptsInput {
+                panelButton(.systemKeyboard, frame: $keyboardFrame)
+            }
             if !collapsed {
                 inputModeButton
                 if session.acceptsInput {
-                    panelButton(.systemKeyboard, frame: $keyboardFrame)
                     panelButton(.trackpad, frame: $trackpadFrame)
                 }
                 if session.offersDevicePaste {
@@ -79,6 +79,8 @@ struct ControlStrip: View {
             if !collapsed {
                 additionalControls(placement.actions)
             }
+            grip(collapsed: collapsed, placement: placement)
+                .trackTarget($gripFrame)
         }
         .padding(vertical ? .vertical : .horizontal, collapsed ? 0 : 4)
         .frame(width: placement.frame.width, height: placement.frame.height)
@@ -95,7 +97,13 @@ struct ControlStrip: View {
         )
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("control-strip")
+        // Keep the repeat-tap guard mounted when the keyboard takes over the toolbar.
+        .opacity(ui.usesKeyboardToolbar ? 0 : 1)
+        .accessibilityHidden(ui.usesKeyboardToolbar)
+        .allowsHitTesting(!ui.usesKeyboardToolbar)
+        .sensoryFeedback(.impact(weight: .light), trigger: collapseFeedback)
         .position(placement.centre(translation: translation))
+        .animation(reduceMotion ? nil : .snappy(duration: 0.28), value: collapsed)
         .animation(reduceMotion ? nil : .snappy, value: ui.controlStripPosition)
         .animation(reduceMotion ? nil : .snappy, value: ui.inputInsets)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -125,8 +133,9 @@ struct ControlStrip: View {
     /// Keep the panel picker in place when the trackpad expands, clear of every key and gesture.
     private var laptopControls: some View {
         GeometryReader { proxy in
+            let showsPreviewToggle = session.uiState.deckSurface == .keyboard && proxy.size.width >= 600
             let actions = ControlStripActions.laptop(
-                width: proxy.size.width, available: session.controlStripActions,
+                width: proxy.size.width - (showsPreviewToggle ? 46 : 0), available: session.controlStripActions,
                 acceptsInput: session.acceptsInput, transferring: session.transfers.hasActivity,
                 allowsPaste: session.offersDevicePaste
             )
@@ -147,6 +156,13 @@ struct ControlStrip: View {
                     StripTransferIndicator(session: session)
                 }
                 additionalControls(actions)
+                if showsPreviewToggle {
+                    Toggle("Character Preview", systemImage: "character.cursor.ibeam", isOn: keyboard.$previews)
+                        .toggleStyle(.button)
+                        .labelStyle(.iconOnly)
+                        .buttonBorderShape(.circle)
+                        .accessibilityIdentifier("toggle-key-preview")
+                }
                 deckPicker
                     .padding(.leading, 6)
                     .disabled(!session.acceptsInput)
@@ -198,7 +214,7 @@ struct ControlStrip: View {
             Label(InputPanel.deckKeyboard.title, systemImage: "keyboard")
                 .accessibilityIdentifier("show-mac-keyboard")
                 .tag(InputPanel.deckKeyboard)
-            Label(InputPanel.trackpad.title, systemImage: Self.symbol(for: .trackpad))
+            Label(InputPanel.trackpad.title, image: .trackpad)
                 .accessibilityIdentifier("expand-trackpad")
                 .tag(InputPanel.trackpad)
         }
@@ -229,46 +245,40 @@ struct ControlStrip: View {
             .accessibilityHidden(true)
     }
 
-    private func grip(collapsed: Bool, vertical: Bool) -> some View {
-        let button = Button {
+    private func grip(collapsed: Bool, placement: ControlStripLayout) -> some View {
+        let title: LocalizedStringKey = collapsed ? "Show Controls" : "Hide Controls"
+        let chevrons = placement.vertical ? "chevron.up.2" : "chevron.backward.2"
+        return Button {
             previousTarget = gripFrame
             session.setControlsCollapsed(!collapsed)
+            collapseFeedback.toggle()
         } label: {
-            gripDots(vertical: vertical, diameter: 3.5)
-                .foregroundStyle(.white.opacity(collapsed ? 1 : 0.7))
-                .controlStripTarget()
+            HStack(spacing: 3) {
+                Image(systemName: chevrons)
+                    .rotationEffect(.degrees(collapsed ? 180 : 0))
+                if placement.collapseLabelWidth > 0 {
+                    Text("Collapse")
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                }
+            }
+            .font(.system(size: 14, weight: .semibold))
+            .foregroundStyle(collapsed ? Color.black : Color.white)
+            .padding(.horizontal, 4)
+            .frame(minWidth: 30, maxWidth: 38 + placement.collapseLabelWidth, maxHeight: 38)
+            .background(.white.opacity(collapsed ? 0.94 : 0.18), in: .capsule)
+            .padding(3)
+            .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(StripButtonStyle())
+        .accessibilityLabel(title)
         .accessibilityHint("Drag to move the controls to another edge.")
         .accessibilityAction(named: "Move Left") { session.moveControls(to: ControlStripPosition(edge: .left)) }
         .accessibilityAction(named: "Move Right") { session.moveControls(to: ControlStripPosition(edge: .right)) }
         .accessibilityAction(named: "Move Up") { session.moveControls(to: ControlStripPosition(edge: .top)) }
         .accessibilityAction(named: "Move Down") { session.moveControls(to: ControlStripPosition(edge: .bottom)) }
-
-        let title: LocalizedStringKey = collapsed ? "Show Controls" : "Hide Controls"
-        return button
-            .accessibilityLabel(title)
-            .accessibilityShowsLargeContentViewer {
-                Label {
-                    Text(title)
-                } icon: {
-                    gripDots(vertical: vertical, diameter: 8)
-                }
-            }
-            .accessibilityIdentifier(collapsed ? "expand-controls" : "collapse-controls")
-    }
-
-    private func gripDots(vertical: Bool, diameter: CGFloat) -> some View {
-        VStack(spacing: diameter) {
-            ForEach(0..<2, id: \.self) { _ in
-                HStack(spacing: diameter) {
-                    ForEach(0..<3, id: \.self) { _ in
-                        Circle().frame(width: diameter, height: diameter)
-                    }
-                }
-            }
-        }
-        .rotationEffect(.degrees(vertical ? 0 : 90))
+        .accessibilityShowsLargeContentViewer { Label(title, systemImage: chevrons) }
+        .accessibilityIdentifier(collapsed ? "expand-controls" : "collapse-controls")
     }
 
     private func tipEdge(_ edge: DisplayEdge) -> Edge {
@@ -322,7 +332,7 @@ struct ControlStrip: View {
             previousTarget = frame.wrappedValue
             session.setInputPanel(selected ? .hidden : panel)
         } label: {
-            glyph(Self.symbol(for: panel))
+            Self.panelGlyph(panel)
                 .background {
                     if selected {
                         Circle().fill(Color.prominentFill).padding(4)
@@ -338,19 +348,20 @@ struct ControlStrip: View {
         .contextMenu {
             ForEach(InputPanel.choices(docked: false), id: \.self) { option in
                 Toggle(isOn: Binding(get: { session.uiState.inputPanel == option }, set: { if $0 { session.setInputPanel(option) } })) {
-                    Label(option.title, systemImage: Self.symbol(for: option))
+                    Label { Text(option.title) } icon: { Self.panelGlyph(option) }
                 }
             }
         }
     }
 
     /// The glyph for a panel, here and on the deck's own button.
-    static func symbol(for panel: InputPanel) -> String {
+    @ViewBuilder
+    private static func panelGlyph(_ panel: InputPanel) -> some View {
         switch panel {
-        case .trackpad: "rectangle.and.hand.point.up.left"
-        case .deckKeyboard: "command.square"
-        case .systemKeyboard: "keyboard"
-        case .hidden: "keyboard.chevron.compact.down"
+        case .trackpad: Image(.trackpad).controlStripTarget()
+        case .deckKeyboard: ControlStripGlyph(systemImage: "command.square")
+        case .systemKeyboard: ControlStripGlyph(systemImage: "keyboard")
+        case .hidden: ControlStripGlyph(systemImage: "keyboard.chevron.compact.down")
         }
     }
 
@@ -375,20 +386,32 @@ struct ControlStrip: View {
             .accessibilityAddTraits(muted ? .isSelected : [])
             .accessibilityIdentifier("mute-sound")
         }
-        if actions.inline.contains(.displays) {
+        SessionMoreMenu(session: session, overflow: actions.overflow, inline: actions.inline)
+    }
+}
+
+/// Shared by the floating strip, the laptop deck and the bar attached to the iOS keyboard.
+struct SessionMoreMenu: View {
+    let session: SessionModel
+    let overflow: Set<ControlStripAction>
+    var keyboard = false
+    var inline: Set<ControlStripAction> = []
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        if inline.contains(.displays) {
             stripMenu("View", symbol: "display.2") { viewMenuContent(includesZoom: false) }
                 .accessibilityIdentifier("view-menu")
         }
-        if actions.inline.contains(.quality) {
+        if inline.contains(.quality) {
             stripMenu("Quality", symbol: "dial.medium") { qualityPicker.pickerStyle(.inline) }
                 .accessibilityIdentifier("quality-menu")
         }
-        // Keyboard Shortcuts and Disconnect always stay in More.
-        moreMenu(actions.overflow)
+        moreMenu
     }
 
     private func stripMenu(_ title: LocalizedStringKey, symbol: String, @ViewBuilder content: () -> some View) -> some View {
-        Menu(content: content) { glyph(symbol) }
+        Menu(content: content) { ControlStripGlyph(systemImage: symbol) }
             .tint(.primary)
             .accessibilityLabel(title)
             .accessibilityShowsLargeContentViewer { Label(title, systemImage: symbol) }
@@ -402,8 +425,34 @@ struct ControlStrip: View {
         }
     }
 
-    private func moreMenu(_ overflow: Set<ControlStripAction>) -> some View {
+    private var moreMenu: some View {
         stripMenu("More", symbol: "ellipsis") {
+            if keyboard {
+                if session.uiState.accessoryPage != .keys {
+                    Button("Modifier Keys") { session.setAccessoryPage(.keys) }
+                }
+                if session.uiState.accessoryPage != .functionKeys {
+                    Button("Function Keys") { session.setAccessoryPage(.functionKeys) }
+                }
+                if session.uiState.accessoryPage != .moreKeys {
+                    Button("More Keys") { session.setAccessoryPage(.moreKeys) }
+                }
+                Button("Trackpad", image: .trackpad) {
+                    session.setInputPanel(.trackpad)
+                }
+                .accessibilityIdentifier("show-trackpad")
+                Button("Touch Mode", systemImage: "hand.tap") { session.toggleInputMode() }
+                    .disabled(session.externalDisplayMode == .externalOnly)
+                if !session.uiState.isWindowed {
+                    if session.uiState.isFullScreen {
+                        Button("Exit Full Screen", systemImage: "arrow.down.right.and.arrow.up.left") { session.setFullScreen(false) }
+                            .accessibilityIdentifier("exit-full-screen")
+                    } else {
+                        Button("Full Screen", systemImage: "arrow.up.left.and.arrow.down.right") { session.setFullScreen(true) }
+                            .accessibilityIdentifier("enter-full-screen")
+                    }
+                }
+            }
             if session.acceptsInput {
                 Button("Compose Text…", systemImage: "square.and.pencil") { session.setPresentedTool(.composeText) }
                     .disabled(!session.canPresent(.composeText))
@@ -536,7 +585,7 @@ struct StripButtonStyle: ButtonStyle {
 
 /// A view of its own so that progress, which changes many times a second, redraws only this and not
 /// the strip and its menus.
-private struct StripTransferIndicator: View {
+struct StripTransferIndicator: View {
     let session: SessionModel
     var compact = false
 

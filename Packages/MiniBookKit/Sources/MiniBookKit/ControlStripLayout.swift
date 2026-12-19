@@ -87,27 +87,26 @@ public struct ControlStripLayout: Sendable {
     public let edge: DisplayEdge
     public let vertical: Bool
     public let actions: ControlStripActions
-    /// In the short space above a landscape keyboard, the toolbar and picture share one row.
-    public let besidePicture: Bool
+    /// Room for a label beside the collapse chevrons after fitting all actions.
+    public let collapseLabelWidth: CGFloat
     /// The system column can take the same buttons with narrower gaps.
     public let lengthWithoutSpacing: CGFloat
     public let frame: CGRect
 
     public init(bounds: CGRect, position: ControlStripPosition, collapsed: Bool, acceptsInput: Bool,
                 windowed: Bool, transferring: Bool, availableActions: Set<ControlStripAction>,
-                rowStart: CGFloat? = nil, systemColumn: CGRect? = nil, aboveKeyboard: Bool = false,
+                rowStart: CGFloat? = nil, systemColumn: CGRect? = nil,
                 allowsPaste: Bool = true) {
         // The hinge and system icons limit where the strip rests, never which edge is nearest.
         self.bounds = bounds
-        besidePicture = aboveKeyboard && position.edge == .bottom && rowStart == nil && !collapsed
-            && bounds.width >= 620 && bounds.height < 240 && bounds.height * 2 < bounds.width
-        let rowOrigin = besidePicture ? bounds.midX : rowStart ?? bounds.minX
+        let rowOrigin = rowStart ?? bounds.minX
         let start = min(max(rowOrigin, bounds.minX), bounds.maxX - 44)
         row = CGRect(x: start, y: bounds.minY, width: bounds.maxX - start, height: bounds.height)
         column = systemColumn ?? bounds
         // Input mode, More and the handle, plus the available input buttons and full screen.
         let inputButtons = acceptsInput ? (allowsPaste ? 3 : 2) : 0
-        let count = (collapsed ? 1 : 3 + inputButtons + (windowed ? 0 : 1)) + (transferring ? 1 : 0)
+        let compactCount = acceptsInput ? 2 : 1
+        let count = (collapsed ? compactCount : 3 + inputButtons + (windowed ? 0 : 1)) + (transferring ? 1 : 0)
         let padding = collapsed ? 0 : 8
         let minimum = CGFloat(count * 36 + padding)
         let side = position.edge.isVertical
@@ -124,7 +123,9 @@ public struct ControlStripLayout: Sendable {
         actions = ControlStripActions(available: availableActions, space: collapsed ? 0 : available - length,
                                       stride: 44, fullScreenButton: !windowed && !collapsed,
                                       transferring: transferring, allowsCombinedZoom: true)
-        lengthWithoutSpacing = min(available, length + CGFloat(actions.buttonCount * 44))
+        let required = length + CGFloat(actions.buttonCount * 44)
+        collapseLabelWidth = !collapsed && !vertical && available - required - actions.totalSpacing >= 60 ? 60 : 0
+        lengthWithoutSpacing = min(available, required + collapseLabelWidth)
         let extent = lengthWithoutSpacing + actions.totalSpacing
         let offset = (available - extent) * position.fraction
         if vertical {

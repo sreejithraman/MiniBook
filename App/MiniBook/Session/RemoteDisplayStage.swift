@@ -68,7 +68,6 @@ struct RemoteDisplayStage: View {
                 availableActions: session.controlStripActions,
                 rowStart: spansBook ? fold.division.map { $0.maxX + 8 } : nil,
                 systemColumn: column,
-                aboveKeyboard: ui.isKeyboardRequested && ui.bottomObstruction > 0 && ui.controlStripPosition == nil,
                 allowsPaste: session.offersDevicePaste
             )
         }
@@ -111,11 +110,11 @@ struct RemoteDisplayStage: View {
         }
         guard !isDocked else { return fit }
         fit.bottom = max(fit.bottom, bottomObstruction(safe: safe))
+        if ui.usesKeyboardToolbar { return fit }
         switch strip.edge {
         case .left: fit.left = max(fit.left, strip.frame.maxX + 6)
         case .right: fit.right = max(fit.right, size.width - strip.frame.minX + 6)
         case .top: fit.top = strip.frame.maxY + 6
-        case .bottom where strip.besidePicture: fit.right = size.width - strip.frame.minX + 6
         case .bottom: fit.bottom = size.height - strip.frame.minY + 6
         }
         return fit
@@ -219,7 +218,7 @@ struct RemoteDisplayStage: View {
                 // The drop well has the top of the picture while files are dragged there.
                 if let banner = session.banner, session.fileDrags.remoteDrag == nil {
                     let ui = session.uiState
-                    let edge = isDocked || ui.isPasswordEntryPresented ? nil : strip.edge
+                    let edge = isDocked || ui.isPasswordEntryPresented || ui.usesKeyboardToolbar ? nil : strip.edge
                     let top = edge == .top ? strip.frame.maxY - safe.top + 8 : 8
                     SessionBannerView(banner: banner) { session.dismissBanner() }
                         .padding(.horizontal, edge == .left || edge == .right ? 60 : 16)

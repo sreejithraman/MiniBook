@@ -539,6 +539,26 @@ private func cell(of layout: DeckLayout) -> (width: Double, height: Double) {
         model.disconnect()
     }
 
+    @Test func feedbackWaitsForACommittedKeyAndSkipsCancelledTouches() async throws {
+        let fixture = try Fixture()
+        let (model, layout) = try await keyboardUp(fixture)
+        defer { model.disconnect() }
+        let key = try #require(layout.keyFrames.first { $0.key.id == "a" }).frame.center
+        let shift = try #require(layout.keyFrames.first { $0.key.id == "leftShift" }).frame.center
+        var feedback: [KeyCode] = []
+        model.onDeckKey = { feedback.append($0) }
+        var time = 1.0
+        touch(model, .began, key, &time)
+        touch(model, .cancelled, key, &time)
+        touch(model, .began, shift, &time)
+        #expect(feedback.isEmpty)
+        touch(model, .ended, shift, &time)
+        touch(model, .began, key, &time)
+        #expect(feedback == [.leftShift])
+        touch(model, .ended, key, &time)
+        #expect(feedback == [.leftShift, .a])
+    }
+
     @Test func aTapOnAKeyTypesItAndMovesNothing() async throws {
         let fixture = try Fixture()
         let (model, layout) = try await keyboardUp(fixture)
@@ -560,6 +580,7 @@ private func cell(of layout: DeckLayout) -> (width: Double, height: Double) {
         let fixture = try Fixture()
         let (model, layout) = try await keyboardUp(fixture)
         let session = fixture.backend.sessions[0]
+        model.onDeckKey = { _ in Issue.record("Slide produced key feedback") }
         var point = try #require(layout.keyFrames.first { $0.key.id == "d" }).frame.center
         let before = model.uiState.pointer
         var time = 1.0

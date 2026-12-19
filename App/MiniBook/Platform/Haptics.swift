@@ -1,6 +1,8 @@
 // Copyright © 2026 Turing Software, LLC
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import AudioToolbox
+import RemoteDesktopCore
 import RemoteDesktopInteraction
 import UIKit
 
@@ -19,5 +21,37 @@ final class GestureHaptics {
         case .dragEnded: press.impactOccurred(intensity: 0.5)
         case .longPress: impact.impactOccurred()
         }
+    }
+}
+
+/// One brief local response to a confirmed laptop key. System sounds leave the
+/// session's audio route alone. They are loaded only if the user opts in.
+@MainActor
+final class LaptopKeyFeedback {
+    private let impact = UIImpactFeedbackGenerator(style: .light)
+    private var sounds: [String: SystemSoundID] = [:]
+
+    init(clicks: Bool) {
+        guard clicks else { return }
+        for name in ["Key", "Space", "Return", "Delete"] {
+            guard let url = Bundle.main.url(forResource: "Click" + name, withExtension: "wav") else { continue }
+            var id: SystemSoundID = 0
+            if AudioServicesCreateSystemSoundID(url as CFURL, &id) == noErr { sounds[name] = id }
+        }
+    }
+
+    deinit {
+        for id in sounds.values { AudioServicesDisposeSystemSoundID(id) }
+    }
+
+    func play(_ key: KeyCode, haptics: Bool) {
+        if haptics { impact.impactOccurred(intensity: 0.45) }
+        let name = switch key {
+        case .space: "Space"
+        case .returnOrEnter: "Return"
+        case .deleteBackward: "Delete"
+        default: "Key"
+        }
+        if let sound = sounds[name] { AudioServicesPlaySystemSound(sound) }
     }
 }

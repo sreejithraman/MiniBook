@@ -147,6 +147,7 @@ private struct RootView<Content: View>: View {
         Group {
             if let environment = bootstrap.environment {
                 content(environment)
+                    .defaultAppStorage(environment.defaults)
                     .environment(\.launchOptions, environment.options)
                     .preferredColorScheme(environment.options.appearance.map { $0 == .dark ? .dark : .light })
                     .transaction { transaction in

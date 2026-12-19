@@ -236,6 +236,7 @@ final class ScreenshotTests: XCTestCase {
             _ = app.keyboards.firstMatch.waitForExistence(timeout: 10)
             // One modifier on for the next key, one locked: the three states side by side.
             app.element("modifier-command").waitToExist().tap()
+            app.revealAccessoryKey("modifier-shift")
             app.element("modifier-shift").tap()
             app.element("modifier-shift").tap()
         }
@@ -243,14 +244,14 @@ final class ScreenshotTests: XCTestCase {
             waitForSession(app)
             app.showInputPanel("System Keyboard")
             _ = app.keyboards.firstMatch.waitForExistence(timeout: 10)
-            app.element("accessory-page-functionKeys").waitToExist().tap()
+            app.showAccessoryPage("Function Keys")
             app.element("key-F5").waitToExist()
         }
         capture("19b-session-keyboard-accessory-more-keys", autoConnect: true) { app in
             waitForSession(app)
             app.showInputPanel("System Keyboard")
             _ = app.keyboards.firstMatch.waitForExistence(timeout: 10)
-            app.element("accessory-page-moreKeys").waitToExist().tap()
+            app.showAccessoryPage("More Keys")
             app.element("key-Home").waitToExist()
         }
     }

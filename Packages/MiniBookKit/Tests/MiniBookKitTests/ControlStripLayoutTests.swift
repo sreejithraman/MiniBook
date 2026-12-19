@@ -100,7 +100,7 @@ import Testing
         #expect(active.frame == regular.frame)
         let collapsed = layout(.bottom, in: area, collapsed: true, transferring: true, available: available)
         #expect(collapsed.actions.inline.isEmpty)
-        #expect(collapsed.frame.width == 88)
+        #expect(collapsed.frame.width == 132)
     }
 
     @Test func laptopReservesTheConnectionAndInputSwitches() {
@@ -164,18 +164,22 @@ import Testing
         let handle = layout(.right, in: gap, collapsed: true)
         #expect(handle.edge == .right)
         #expect(handle.actions.groupSpacing == 0)
-        #expect(handle.frame.size == CGSize(width: 44, height: 44))
+        #expect(handle.frame.size == CGSize(width: 44, height: 88))
     }
 
-    @Test func aLandscapeKeyboardLeavesRoomForTheDesktopBesideTheStrip() {
-        let gap = CGRect(x: 70, y: 8, width: 734, height: 152)
-        let strip = ControlStripLayout(bounds: gap, position: .init(edge: .bottom), collapsed: false,
-                                       acceptsInput: true, windowed: false, transferring: false,
-                                       availableActions: [.zoom, .files], aboveKeyboard: true)
-        #expect(strip.besidePicture)
-        #expect(strip.frame.minX >= gap.midX)
-        #expect(gap.contains(strip.frame))
-        #expect(strip.actions.combinesZoomButtons)
-        #expect(!layout(.bottom, in: gap).besidePicture)
+    @Test(arguments: [true, false])
+    func collapseLeavesAKeyboardOnlyWhenInputIsAllowed(_ acceptsInput: Bool) {
+        let strip = ControlStripLayout(bounds: bounds, position: .init(edge: .bottom), collapsed: true,
+                                       acceptsInput: acceptsInput, windowed: false, transferring: false,
+                                       availableActions: [.zoom, .files])
+        #expect(strip.frame.width == (acceptsInput ? 88 : 44))
+        #expect(strip.collapseLabelWidth == 0)
+    }
+
+    @Test func collapseLabelOnlyUsesSpareHorizontalSpace() {
+        #expect(layout(.bottom, in: bounds).collapseLabelWidth == 60)
+        #expect(layout(.right, in: bounds).collapseLabelWidth == 0)
+        let phone = CGRect(x: 8, y: 8, width: 386, height: 800)
+        #expect(layout(.top, in: phone).collapseLabelWidth == 0)
     }
 }

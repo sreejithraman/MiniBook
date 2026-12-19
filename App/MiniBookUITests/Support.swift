@@ -74,7 +74,7 @@ extension XCUIApplication {
 
     /// Opens the control strip if it is folded into its handle.
     func showControls() {
-        if buttons["connection-menu"].exists { return }
+        if buttons["connection-menu"].exists || buttons["accessory-dismiss"].exists { return }
         if buttons["collapse-controls"].waitForExistence(timeout: 2) { return }
         buttons["expand-controls"].waitToExist().tap()
         buttons["collapse-controls"].waitToExist()
@@ -88,19 +88,40 @@ extension XCUIApplication {
 
     /// The selected button switches its panel off. Its neighbour switches directly to the other one.
     func showInputPanel(_ title: String, file: StaticString = #filePath, line: UInt = #line) {
+        let dismiss = buttons["accessory-dismiss"]
+        if dismiss.exists {
+            if title == "System Keyboard" { return }
+            dismiss.tap()
+            XCTAssertTrue(dismiss.waitForNonExistence(timeout: 5), file: file, line: line)
+            if title == "Hidden" { return }
+        }
         showControls()
         let keyboard = buttons["show-system-keyboard"].waitToExist()
         let trackpad = buttons["show-trackpad"].waitToExist()
         switch title {
-        case "System Keyboard": if !keyboard.isSelected { keyboard.tap() }
+        case "System Keyboard":
+            if !keyboard.isSelected { keyboard.tap() }
+            dismiss.waitToExist()
+            return
         case "Trackpad": if !trackpad.isSelected { trackpad.tap() }
         case "Hidden":
             if keyboard.isSelected { keyboard.tap() }
             if trackpad.isSelected { trackpad.tap() }
         default: XCTFail("Unknown panel \(title)", file: file, line: line)
         }
-        XCTAssertEqual(keyboard.isSelected, title == "System Keyboard", file: file, line: line)
+        XCTAssertFalse(keyboard.isSelected, file: file, line: line)
         XCTAssertEqual(trackpad.isSelected, title == "Trackpad", file: file, line: line)
+    }
+
+    func showAccessoryPage(_ title: String) {
+        buttons["more-menu"].waitToExist().tap()
+        buttons[title].waitToExist().tap()
+    }
+
+    func revealAccessoryKey(_ identifier: String) {
+        let key = element(identifier).waitToExist()
+        let row = element("keyboard-key-scroll").waitToExist()
+        if !row.frame.contains(key.frame) || !key.isHittable { row.swipeLeft() }
     }
 
     /// Waits for what the simulated Mac copies as it connects to reach this device's clipboard. To

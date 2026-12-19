@@ -199,30 +199,33 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
         app.element("keyboard-accessory").waitToExist()
         XCTAssertFalse(app.element("mac-keyboard").exists)
-        XCTAssertTrue(control.isHittable)
-        XCTAssertLessThanOrEqual(app.element("control-strip").frame.maxY, app.element("keyboard-accessory").frame.minY + 1)
-        control.tap()
-        XCTAssertFalse(control.isSelected)
+        XCTAssertTrue(app.element("control-strip").waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["more-menu"].isHittable)
+        app.showInputPanel("Hidden")
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 10))
-        control.tap()
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
 
         app.enterFullScreen()
         XCTAssertTrue(sessionTitle(in: app).waitForNonExistence(timeout: 5))
         app.buttons["exit-full-screen"].waitToExist()
-
         app.buttons["collapse-controls"].tap()
         let handle = app.buttons["expand-controls"].waitToExist()
-        XCTAssertTrue(control.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(control.isHittable)
         XCTAssertFalse(app.buttons["show-trackpad"].exists)
-        XCTAssertTrue(handle.isHittable)
-        handle.tap()
+        control.tap()
+        app.element("keyboard-accessory").waitToExist()
+        XCTAssertTrue(handle.waitForNonExistence(timeout: 5))
+        app.showInputPanel("Hidden")
+        handle.waitToExist()
+        control.tap()
+        app.buttons["accessory-dismiss"].waitToExist()
         app.disconnectSession()
 
         app.buttons["computer-Studio Mac"].waitToExist().tap()
         app.remoteDisplay.waitToExist()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+        app.showInputPanel("Hidden")
+        app.showControls()
         XCTAssertFalse(app.buttons["enter-full-screen"].exists, "still in full screen")
         app.buttons["exit-full-screen"].waitToExist()
         app.exitFullScreen()
@@ -323,8 +326,8 @@ final class SessionFlowTests: XCTestCase {
         app.buttons["Discard Draft"].waitToExist().tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “”, 0 key presses, 0 clicks"))
         app.buttons["show-system-keyboard"].waitToExist().tap()
-        let accessory = app.element("keyboard-accessory").waitToExist()
-        XCTAssertLessThanOrEqual(app.element("control-strip").frame.maxY, accessory.frame.minY + 1)
+        app.element("keyboard-accessory").waitToExist()
+        XCTAssertTrue(app.element("control-strip").waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.buttons["more-menu"].isHittable)
         app.tapSessionControl("compose-text")
         draft.waitToExist().typeText("a draft")
@@ -389,16 +392,43 @@ final class SessionFlowTests: XCTestCase {
         app.element("key-Escape").tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "3 key presses"))
 
-        app.element("accessory-page-functionKeys").tap()
+        app.showAccessoryPage("Function Keys")
         app.element("key-F5").waitToExist().tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "4 key presses"))
-        app.element("accessory-page-moreKeys").tap()
+        app.showAccessoryPage("More Keys")
         app.element("key-Page Down").waitToExist().tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "5 key presses"))
         app.element("accessory-page-keys").tap()
         app.element("key-Escape").waitToExist()
 
         app.element("accessory-dismiss").tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 10))
+    }
+
+    @MainActor
+    func testSwipingTheKeyboardBarKeepsControlsInPlaceAndSendsNoKeys() throws {
+        let app = XCUIApplication.minibook(autoConnect: true)
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        try XCTSkipUnless(app.windows.firstMatch.frame.width < 540, "The compact keyboard scrolls")
+        app.showInputPanel("System Keyboard")
+        app.showAccessoryPage("Function Keys")
+        let row = app.element("keyboard-key-scroll").waitToExist()
+        let more = app.buttons["more-menu"]
+        let dismiss = app.buttons["accessory-dismiss"]
+        let moreFrame = more.frame
+        let dismissFrame = dismiss.frame
+        XCTAssertLessThanOrEqual(row.frame.maxX, moreFrame.minX)
+        XCTAssertLessThanOrEqual(moreFrame.maxX, dismissFrame.minX)
+        row.swipeLeft()
+        XCTAssertTrue(app.element("key-F12").waitToExist().isHittable)
+        XCTAssertEqual(more.frame, moreFrame)
+        XCTAssertEqual(dismiss.frame, dismissFrame)
+        row.swipeRight()
+        XCTAssertTrue(app.element("key-F1").waitToExist().isHittable)
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "0 key presses"))
+        app.element("key-F1").tap()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 key presses"))
+        dismiss.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 10))
     }
 
@@ -665,7 +695,7 @@ final class SessionFlowTests: XCTestCase {
 
         // A copy can arrive while the paste key is already on screen.
         app.showInputPanel("System Keyboard")
-        app.element("accessory-paste").waitToExist()
+        app.revealAccessoryKey("accessory-paste")
         UIPasteboard.general.string = "from the phone"
         app.element("clipboard-changed").waitToExist(10)
         app.element("accessory-paste").waitToExist().tap()
@@ -751,7 +781,7 @@ final class SessionFlowTests: XCTestCase {
         app.buttons["enter-full-screen"].waitToExist()
         // ⌃⌥⌘K presses the keyboard control: the on-screen input from Settings comes, then goes.
         app.typeKey("k", modifierFlags: chord)
-        XCTAssertTrue(app.buttons["show-system-keyboard"].waitToExist().isSelected)
+        XCTAssertTrue(app.buttons["accessory-dismiss"].waitForExistence(timeout: 3) || app.buttons["show-system-keyboard"].isSelected)
         app.typeKey("k", modifierFlags: chord)
         XCTAssertFalse(app.buttons["show-system-keyboard"].waitToExist().isSelected)
         XCTAssertTrue((app.remoteDisplay.value as? String ?? "").contains("typed “b”,"), "only the b was typed at the Mac: \(app.remoteDisplay.value ?? "")")
@@ -818,7 +848,7 @@ final class SessionFlowTests: XCTestCase {
         grip.coordinate(withNormalizedOffset: centre).press(forDuration: 0.15, thenDragTo: left)
         XCTAssertLessThan(strip.frame.width, strip.frame.height)
         XCTAssertLessThan(strip.frame.midX, app.remoteDisplay.frame.midX)
-        XCTAssertLessThanOrEqual(grip.frame.maxY, app.buttons["toggle-input-mode"].frame.minY)
+        XCTAssertLessThanOrEqual(app.buttons["toggle-input-mode"].frame.maxY, grip.frame.minY)
         XCTAssertFalse(app.buttons["enter-full-screen"].frame.intersects(app.buttons["show-trackpad"].frame))
         let value = try XCTUnwrap(app.remoteDisplay.value as? String)
         let fitted = try XCTUnwrap(value.components(separatedBy: ", ").first { $0.hasPrefix("zoom ") })

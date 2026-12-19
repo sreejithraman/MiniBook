@@ -15,13 +15,28 @@ struct MacKeyboardView: View {
     let session: SessionModel
     /// The deck's layout: the keys are drawn where it reads them.
     let layout: DeckLayout
+    private var settings = LaptopKeyboardSettings()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private struct Feedback: Equatable {
+        let haptics: Bool
+        let clicks: Bool
+    }
 
     var body: some View {
         let pressed = session.uiState.deckPressedKeys
         ZStack(alignment: .topLeading) {
             ForEach(layout.keyFrames, id: \.key.id) { placed in
-                keyCap(placed.key, pressed: pressed.contains(placed.key.id))
+                let down = pressed.contains(placed.key.id)
+                keyCap(placed.key, pressed: down)
                     .frame(width: placed.frame.width, height: placed.frame.height)
+                    .overlay(alignment: .top) {
+                        if down, settings.previews, placed.key.role == .character {
+                            preview(placed)
+                        }
+                    }
+                    .animation(reduceMotion || down ? nil : .easeOut(duration: 0.09), value: down)
+                    .zIndex(down ? 1 : 0)
                     .offset(x: placed.frame.x - layout.keys.x, y: placed.frame.y - layout.keys.y)
             }
         }
@@ -32,24 +47,47 @@ struct MacKeyboardView: View {
         .disabled(!session.acceptsInput)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("mac-keyboard")
+        .onChange(of: Feedback(haptics: settings.haptics, clicks: settings.clicks), initial: true) { _, options in
+            let feedback = LaptopKeyFeedback(clicks: options.clicks)
+            session.onDeckKey = { feedback.play($0, haptics: options.haptics) }
+        }
+        .onDisappear { session.onDeckKey = nil }
+    }
+
+    private func legend(_ key: MacKeyboardLayout.Key) -> String {
+        session.uiState.modifiers.isActive(.shift) ? (key.shiftedLabel ?? key.label) : key.label
+    }
+
+    /// Keep the magnified legend inside the deck even for the outermost columns.
+    private func preview(_ placed: DeckLayout.KeyFrame) -> some View {
+        let width = min(60, max(38, placed.frame.width + 14))
+        let centre = min(layout.keys.maxX - width / 2, max(layout.keys.x + width / 2, placed.frame.midX))
+        return Text(legend(placed.key))
+            .font(.system(size: 32, weight: .medium, design: .rounded))
+            .foregroundStyle(.black)
+            .frame(width: width, height: 56)
+            .background(.white, in: .rect(cornerRadius: 13))
+            .shadow(color: .black.opacity(0.4), radius: 4, y: 2)
+            .offset(x: centre - placed.frame.midX, y: -60)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .transition(reduceMotion ? .identity : .opacity)
     }
 
     @ViewBuilder
     private func keyCap(_ key: MacKeyboardLayout.Key, pressed: Bool) -> some View {
         if case .modifier(let modifier) = key.role {
-            ModifierKeyCap(session: session, modifier: modifier, side: key.modifierSide, label: key.label, pressed: pressed)
+            ModifierKeyCap(session: session, modifier: modifier, side: key.modifierSide, label: key.label, pressed: pressed, deckKey: key)
                 .accessibilityLabel(key.accessibilityName)
         } else {
-            let shifted = session.uiState.modifiers.isActive(.shift)
-            let legend = shifted ? (key.shiftedLabel ?? key.label) : key.label
             KeyCap(
                 tone: key.role == .character ? .character : .control,
                 accessibilityName: key.accessibilityName,
                 pressed: pressed,
-                onPress: { session.keyDown(key.key) },
+                onPress: { session.pressDeckKey(key) },
                 onRelease: { session.keyUp(key.key) }
             ) {
-                Text(legend)
+                Text(legend(key))
                     .font(.system(key.role == .character ? .title3 : .footnote, design: .rounded))
                     .minimumScaleFactor(0.4)
                     .lineLimit(1)
