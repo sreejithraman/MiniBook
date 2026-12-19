@@ -19,8 +19,7 @@ enum KeyTone {
         let dark = colorScheme == .dark
         switch (self, isPressed) {
         case (.active, _): return .prominentFill
-        case (.character, false): return dark ? Color(white: 0.42) : .white
-        case (.character, true): return dark ? Color(white: 0.30) : Color(white: 0.72)
+        case (.character, _): return dark ? Color(white: 0.33) : .white
         case (.control, false): return dark ? Color(white: 0.28) : Color(white: 0.70)
         case (.control, true): return dark ? Color(white: 0.42) : .white
         }
@@ -28,9 +27,6 @@ enum KeyTone {
 }
 
 /// One key of an on-screen keyboard. A key cap is content, so it is an opaque surface, never glass.
-///
-/// Reports press and release separately: the remote machine sees the key held while the finger is
-/// down and does its own key repeat.
 struct KeyCap<Label: View>: View {
     typealias Tone = KeyTone
 
@@ -41,7 +37,8 @@ struct KeyCap<Label: View>: View {
     /// deck). `nil`: the key reads its own.
     var pressed: Bool?
     var onPress: () -> Void
-    var onRelease: () -> Void
+    /// Only a remote key has a release. A modifier waits for a completed tap.
+    var onRelease: (() -> Void)?
     @ViewBuilder var label: Label
 
     @State private var holdTask: Task<Void, Never>?
@@ -57,24 +54,22 @@ struct KeyCap<Label: View>: View {
                     .accessibilityElement()
                     .accessibilityAction { activate() }
             } else {
-                // Let the system button cancel a press when the user starts scrolling.
                 Button {
                     if !didHold { activate() }
                     didHold = false
                 } label: { label }
-                .buttonStyle(KeyCapButtonStyle(tone: tone, pressing: setPressing))
+                .buttonStyle(KeyCapButtonStyle(tone: tone, pressing: { if onRelease != nil { setPressing($0) } }))
                 .onDisappear { setPressing(false) }
             }
         }
         .accessibilityLabel(accessibilityName)
-        .accessibilityValue(accessibilityValue)
+        .accessibilityValue(Text(verbatim: accessibilityValue))
         .accessibilityAddTraits([.isButton, .isKeyboardKey])
     }
 
     private func laptopKey(down: Bool) -> some View {
-        let fill = tone.fill(isPressed: down, in: colorScheme)
-        let keyColor = colorScheme == .dark && tone != .active
-            ? Color(white: tone == .character ? 0.33 : 0.23) : fill
+        let keyColor = colorScheme == .dark && tone == .control
+            ? Color(white: 0.23) : tone.fill(isPressed: false, in: colorScheme)
         return label
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .foregroundStyle(down ? Color.black : (tone == .active ? Color.white : Color.primary))
@@ -103,20 +98,21 @@ struct KeyCap<Label: View>: View {
         if pressing {
             didHold = false
             holdTask = Task {
-                do { try await Task.sleep(for: .milliseconds(240)) } catch { return }
+                try? await Task.sleep(for: .milliseconds(240))
+                guard !Task.isCancelled else { return }
                 held = true
                 didHold = true
                 onPress()
             }
         } else if held {
             held = false
-            onRelease()
+            onRelease?()
         }
     }
 
     private func activate() {
         onPress()
-        onRelease()
+        onRelease?()
     }
 }
 
@@ -129,7 +125,7 @@ struct KeyCapButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .foregroundStyle(Color.primary)
+            .foregroundStyle(tone == .active ? Color.white : Color.primary)
             .background(tone.fill(isPressed: configuration.isPressed, in: colorScheme), in: .rect(cornerRadius: 6))
             .shadow(color: .black.opacity(colorScheme == .dark ? 0 : 0.25), radius: 0, y: 1)
             .contentShape(.rect)
@@ -141,14 +137,12 @@ struct KeyCapButtonStyle: ButtonStyle {
 struct ModifierKeyCap: View {
     let session: SessionModel
     let modifier: ModifierLatch.Modifier
-    /// Which of the modifier's keys this is; a full keyboard has a right-hand one too.
-    var side: ModifierLatch.Side = .left
-    var label: String?
     var pressed: Bool?
     var deckKey: MacKeyboardLayout.Key?
     @ScaledMetric(relativeTo: .caption2) private var lockSize: CGFloat = 7
 
     var body: some View {
+        let side = deckKey?.modifierSide ?? .left
         let state = session.uiState.modifiers.state(of: modifier, side: side)
         KeyCap(
             tone: state == .off ? .control : .active,
@@ -158,11 +152,10 @@ struct ModifierKeyCap: View {
             onPress: {
                 if let deckKey { session.pressDeckKey(deckKey) }
                 else { session.tapModifier(modifier, side: side) }
-            },
-            onRelease: {}
+            }
         ) {
             VStack(spacing: 0) {
-                Text(label ?? modifier.symbol)
+                Text(deckKey?.label ?? modifier.symbol)
                     .font(.system(.body, design: .rounded).weight(.medium))
                     .minimumScaleFactor(0.6)
                     .lineLimit(1)

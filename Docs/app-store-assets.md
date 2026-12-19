@@ -16,7 +16,7 @@ specifications. Every finished picture is an opaque PNG; the App Store refuses a
 |---|---|---|---|
 | `01-library` | 1206 × 2622 | 2752 × 2064 | 2853 × 2007 |
 | `02-session-toolbar`: full screen on its side, the control strip open | 2622 × 1206 | 2752 × 2064 | 2853 × 2007 |
-| `03-session-keyboard`: upright, the system keyboard and its bar, the strip folded | 1206 × 2622 | 2064 × 2752 | 2007 × 2853 |
+| `03-session-keyboard`: upright, the system keyboard and its accessory row | 1206 × 2622 | 2064 × 2752 | 2007 × 2853 |
 | `04-laptop-pose`: half open, the Mac keyboard below the fold | | | 2007 × 2853 |
 | `features`: the feature list around a framed session | 886 × 1920, 1206 × 2622 | 1200 × 1600, 2064 × 2752 | 886 × 1920, 2007 × 2853 |
 | `tiny-laptop`: the half-open device | | | 886 × 1920, 2007 × 2853 |
@@ -84,7 +84,9 @@ Scripts/with-test-host.sh Scripts/store-assets.sh unstage
 - `stage` hides the Mac's Dock, because the app's control strip sits exactly where the Dock is,
   and opens the document in TextEdit, so that the desktop has something on it. `unstage` closes
   TextEdit, removes the document and gives the Dock its setting back.
-- Each session set captures the strip open (`-toolbar`) and folded to its handle (`-chevron`).
+- Desktop captures show the toolbar open (`-toolbar`) and collapsed (`-chevron`).
+  The system keyboard replaces the toolbar with its accessory row. That capture keeps the
+  `session-keyboard-chevron` filename used by the store templates.
 - A touch on the Mac's desktop sends the document window behind Finder, and a pointer left on the
   bottom edge brings the Dock back. Before each picture the test therefore touches the window's
   title bar and the script opens TextEdit again over SSH.

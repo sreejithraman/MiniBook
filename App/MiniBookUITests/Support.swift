@@ -118,10 +118,16 @@ extension XCUIApplication {
         buttons[title].waitToExist().tap()
     }
 
-    func revealAccessoryKey(_ identifier: String) {
-        let key = element(identifier).waitToExist()
+    func revealAccessoryKey(_ identifier: String, scrollingBack: Bool = false,
+                            file: StaticString = #filePath, line: UInt = #line) {
+        let key = element(identifier)
         let row = element("keyboard-key-scroll").waitToExist()
-        if !row.frame.contains(key.frame) || !key.isHittable { row.swipeLeft() }
+        for attempt in 0...4 {
+            if key.exists, row.frame.insetBy(dx: -1, dy: -1).contains(key.frame), key.isHittable { return }
+            guard attempt < 4 else { break }
+            if scrollingBack { row.swipeRight() } else { row.swipeLeft() }
+        }
+        XCTFail("Could not scroll the whole \(identifier) key into view", file: file, line: line)
     }
 
     /// Waits for what the simulated Mac copies as it connects to reach this device's clipboard. To

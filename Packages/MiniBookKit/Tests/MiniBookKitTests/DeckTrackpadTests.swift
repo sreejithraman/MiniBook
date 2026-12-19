@@ -539,6 +539,22 @@ private func cell(of layout: DeckLayout) -> (width: Double, height: Double) {
         model.disconnect()
     }
 
+    @Test func legendsIncludeHardwareShiftAndCapitalizeOnlyLettersWithCapsLock() async throws {
+        let fixture = try Fixture()
+        let (model, layout) = try await keyboardUp(fixture)
+        defer { model.disconnect() }
+        let digit = try #require(layout.keyboard.key(withID: "digit1"))
+        let letter = try #require(layout.keyboard.key(withID: "a"))
+        model.keyDown(.rightShift, source: .hardware)
+        #expect(model.deckLegend(for: digit) == "!")
+        model.keyUp(.rightShift, source: .hardware)
+        model.setCapsLock(true)
+        #expect(model.deckLegend(for: digit) == "1")
+        #expect(model.deckLegend(for: letter) == "A")
+        model.setCapsLock(false)
+        #expect(model.deckLegend(for: letter) == "a")
+    }
+
     @Test func feedbackWaitsForACommittedKeyAndSkipsCancelledTouches() async throws {
         let fixture = try Fixture()
         let (model, layout) = try await keyboardUp(fixture)
@@ -557,6 +573,24 @@ private func cell(of layout: DeckLayout) -> (width: Double, height: Double) {
         #expect(feedback == [.leftShift])
         touch(model, .ended, key, &time)
         #expect(feedback == [.leftShift, .a])
+    }
+
+    @Test func overlappingFingersOnSpaceGiveFeedbackOnlyForTheAcceptedPress() async throws {
+        let fixture = try Fixture()
+        let (model, layout) = try await keyboardUp(fixture)
+        defer { model.disconnect() }
+        let space = try #require(layout.keyFrames.first { $0.key.id == "space" }).frame.center
+        let session = fixture.backend.sessions[0]
+        var feedback: [KeyCode] = []
+        model.onDeckKey = { feedback.append($0) }
+        var time = 1.0
+        touch(model, .began, space, &time, finger: 1)
+        touch(model, .began, space, &time, finger: 2)
+        touch(model, .ended, space, &time, finger: 2)
+        touch(model, .ended, space, &time, finger: 1)
+        try await waitUntil { session.receivedInput.compactMap(\.key).count >= 2 }
+        #expect(session.receivedInput.compactMap(\.key).map(\.phase) == [.down, .up])
+        #expect(feedback == [.space])
     }
 
     @Test func aTapOnAKeyTypesItAndMovesNothing() async throws {

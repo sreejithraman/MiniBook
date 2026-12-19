@@ -54,15 +54,11 @@ struct MacKeyboardView: View {
         .onDisappear { session.onDeckKey = nil }
     }
 
-    private func legend(_ key: MacKeyboardLayout.Key) -> String {
-        session.uiState.modifiers.isActive(.shift) ? (key.shiftedLabel ?? key.label) : key.label
-    }
-
     /// Keep the magnified legend inside the deck even for the outermost columns.
     private func preview(_ placed: DeckLayout.KeyFrame) -> some View {
         let width = min(60, max(38, placed.frame.width + 14))
         let centre = min(layout.keys.maxX - width / 2, max(layout.keys.x + width / 2, placed.frame.midX))
-        return Text(legend(placed.key))
+        return Text(session.deckLegend(for: placed.key))
             .font(.system(size: 32, weight: .medium, design: .rounded))
             .foregroundStyle(.black)
             .frame(width: width, height: 56)
@@ -77,7 +73,7 @@ struct MacKeyboardView: View {
     @ViewBuilder
     private func keyCap(_ key: MacKeyboardLayout.Key, pressed: Bool) -> some View {
         if case .modifier(let modifier) = key.role {
-            ModifierKeyCap(session: session, modifier: modifier, side: key.modifierSide, label: key.label, pressed: pressed, deckKey: key)
+            ModifierKeyCap(session: session, modifier: modifier, pressed: pressed, deckKey: key)
                 .accessibilityLabel(key.accessibilityName)
         } else {
             KeyCap(
@@ -87,7 +83,7 @@ struct MacKeyboardView: View {
                 onPress: { session.pressDeckKey(key) },
                 onRelease: { session.keyUp(key.key) }
             ) {
-                Text(legend(key))
+                Text(session.deckLegend(for: key))
                     .font(.system(key.role == .character ? .title3 : .footnote, design: .rounded))
                     .minimumScaleFactor(0.4)
                     .lineLimit(1)

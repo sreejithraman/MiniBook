@@ -56,6 +56,10 @@ public struct ControlStripActions: Sendable {
         groupSpacing = min(8, spare / (hasViewControls ? 2 : 1))
     }
 
+    public static func keyboard(available: Set<ControlStripAction>, transferring: Bool) -> Self {
+        Self(available: available, space: 0, stride: 44, fullScreenButton: false, transferring: transferring)
+    }
+
     public static func laptop(width: CGFloat, available: Set<ControlStripAction>, acceptsInput: Bool,
                               transferring: Bool, allowsPaste: Bool = true) -> Self {
         // Reserve the connection title, keyboard and trackpad switch, padding and fixed buttons.

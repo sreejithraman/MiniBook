@@ -10,17 +10,14 @@ import MiniBookKit
 
 /// The bar above the system keyboard: the keys a Mac needs that the system keyboard lacks.
 ///
-/// Modifiers latch (tap: next key only; tap again: locked; third tap: off). Escape, tab, forward
-/// delete and the arrows are held for as long as they are pressed, so the Mac repeats them. A second
-/// page has F1 to F12, and a third every other key the remote keyboard can send. The bar itself is
-/// Liquid Glass; the key caps on it are opaque.
+/// Modifiers latch on a completed tap. Holding a remote key starts repeat after the scroll
+/// gesture has had time to cancel the press.
 struct KeyboardAccessoryBar: View {
     let session: SessionModel
 
     private static let editingKeys: [(key: KeyCode, title: String, name: String, image: String?)] = [
         (.escape, String(localized: "esc"), String(localized: "Escape"), nil),
         (.tab, String(localized: "tab"), String(localized: "Tab"), "arrow.right.to.line"),
-        (.deleteForward, String(localized: "del"), String(localized: "Forward Delete"), "delete.forward"),
     ]
 
     private static let arrowKeys: [(key: KeyCode, name: String, image: String)] = [
@@ -85,7 +82,7 @@ struct KeyboardAccessoryBar: View {
                     StripTransferIndicator(session: session, compact: true)
                         .frame(width: 44)
                 }
-                SessionMoreMenu(session: session, overflow: session.controlStripActions, keyboard: true)
+                SessionMoreMenu(session: session)
                     .frame(width: 44)
                 Button("Hide Keyboard", systemImage: "keyboard.chevron.compact.down") {
                     session.setInputPanel(.hidden)
@@ -153,7 +150,7 @@ struct KeyboardAccessoryBar: View {
     private func keysPage(compact: Bool) -> some View {
         // On a portrait phone, fit Escape, Tab, Command and all four arrows first.
         let keyWidth: CGFloat? = compact ? nil : 40
-        ForEach(Self.editingKeys.prefix(2), id: \.name) { entry in
+        ForEach(Self.editingKeys, id: \.name) { entry in
             SessionKeyCap(session: session, key: entry.key, title: entry.title, name: entry.name, systemImage: entry.image)
                 .frame(width: keyWidth)
         }
@@ -166,10 +163,9 @@ struct KeyboardAccessoryBar: View {
         }
         if session.offersDevicePaste { pasteButton }
         if compact { otherModifiers(width: keyWidth) } else { separator }
-        ForEach(Self.editingKeys.suffix(1), id: \.name) { entry in
-            SessionKeyCap(session: session, key: entry.key, title: entry.title, name: entry.name, systemImage: entry.image)
-                .frame(width: compact ? nil : 42)
-        }
+        SessionKeyCap(session: session, key: .deleteForward, title: String(localized: "del"),
+                      name: String(localized: "Forward Delete"), systemImage: "delete.forward")
+            .frame(width: compact ? nil : 42)
         if !compact {
             pageButton(name: String(localized: "Function Keys"), target: .functionKeys) {
                 Text("F1–F12")
@@ -229,12 +225,14 @@ struct KeyboardAccessoryBar: View {
     }
 
     private func pageButton(name: String, target: AccessoryPage, @ViewBuilder label: () -> some View) -> some View {
-        KeyCap(accessibilityName: name, onPress: {}, onRelease: { session.setAccessoryPage(target) }) {
+        Button { session.setAccessoryPage(target) } label: {
             label()
                 .font(.system(.footnote, design: .rounded).weight(.medium))
                 .lineLimit(1)
                 .padding(.horizontal, 8)
         }
+        .buttonStyle(KeyCapButtonStyle())
+        .accessibilityLabel(name)
         .accessibilityIdentifier("accessory-page-\(target.rawValue)")
     }
 
@@ -257,6 +255,11 @@ final class KeyboardAccessoryView: UIView {
         host.view.backgroundColor = .clear
         host.safeAreaRegions = []
         addSubview(host.view)
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        host.rootView.session.setKeyboardAccessoryVisible(window != nil)
     }
 
     override func safeAreaInsetsDidChange() {

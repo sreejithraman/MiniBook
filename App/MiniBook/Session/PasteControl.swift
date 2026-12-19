@@ -79,25 +79,18 @@ struct SessionPasteControl: View {
             .contextMenu {
                 Section("Paste") {
                     // Whether there is text at all can be asked without iOS's question.
-                    Button("From Clipboard", systemImage: "doc.on.clipboard") { chose { session.pasteDeviceClipboard() } }
-                        .disabled(!hasText)
-                        .accessibilityIdentifier("paste-clipboard")
-                    Button("Password…", systemImage: "key") { chose { session.setPasswordEntryPresented(true) } }
-                        .accessibilityIdentifier("paste-password")
-                    Button("Login Password", systemImage: "person.badge.key") { chose { session.pasteLoginPassword() } }
-                        .disabled(!session.hasLoginPassword)
-                        .accessibilityIdentifier("paste-login-password")
+                    Button("From Clipboard", systemImage: "doc.on.clipboard") {
+                        optionsTip.invalidate(reason: .actionPerformed)
+                        session.pasteDeviceClipboard()
+                    }
+                    .disabled(!hasText)
+                    .accessibilityIdentifier("paste-clipboard")
+                    PastePasswordActions(session: session)
                 }
             }
             .overlay(alignment: tipAlignment) { tip }
             .animation(.snappy, value: hasNews)
         }
-    }
-
-    /// Something was chosen from the menu, so the tip about it has nothing left to say.
-    private func chose(_ action: () -> Void) {
-        optionsTip.invalidate(reason: .actionPerformed)
-        action()
     }
 
     private var tipAlignment: Alignment {
@@ -131,6 +124,24 @@ struct SessionPasteControl: View {
             .accessibilityLabel("New Clipboard Contents")
             .accessibilityIdentifier("clipboard-changed")
             .transition(.scale.combined(with: .opacity))
+    }
+}
+
+struct PastePasswordActions: View {
+    let session: SessionModel
+
+    var body: some View {
+        Button("Password…", systemImage: "key") {
+            PasteOptionsTip().invalidate(reason: .actionPerformed)
+            session.setPasswordEntryPresented(true)
+        }
+        .accessibilityIdentifier("paste-password")
+        Button("Login Password", systemImage: "person.badge.key") {
+            PasteOptionsTip().invalidate(reason: .actionPerformed)
+            session.pasteLoginPassword()
+        }
+        .disabled(!session.hasLoginPassword)
+        .accessibilityIdentifier("paste-login-password")
     }
 }
 

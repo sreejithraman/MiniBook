@@ -43,7 +43,7 @@ struct ControlStrip: View {
                 panelButton(.systemKeyboard, frame: $keyboardFrame)
             }
             if !collapsed {
-                inputModeButton
+                InputModeButton(session: session, inMenu: false)
                 if session.acceptsInput {
                     panelButton(.trackpad, frame: $trackpadFrame)
                 }
@@ -144,7 +144,7 @@ struct ControlStrip: View {
             HStack(spacing: 2) {
                 connectionMenu
                 Spacer(minLength: 0)
-                inputModeButton
+                InputModeButton(session: session, inMenu: false)
                 if session.offersDevicePaste { SessionPasteControl(session: session) }
                 groupDivider(spacing: gap)
                 if actions.inline.contains(.zoom) {
@@ -313,18 +313,6 @@ struct ControlStrip: View {
             .accessibilityShowsLargeContentViewer { Label(title, systemImage: systemImage) }
     }
 
-    private var inputModeButton: some View {
-        let mode = session.uiState.inputMode
-        return item("Touch Mode", systemImage: mode == .touch ? "hand.tap" : "cursorarrow.motionlines") {
-            session.toggleInputMode()
-        }
-        .accessibilityValue(mode == .touch ? "Direct Input" : "Trackpad")
-        .accessibilityHint("Switches between touching the screen directly and using it as a trackpad")
-        .accessibilityIdentifier("toggle-input-mode")
-        // The picture is on the monitor: this screen can only be a trackpad.
-        .disabled(session.externalDisplayMode == .externalOnly)
-    }
-
     /// Keep each panel under the same finger. The selected button dismisses its panel.
     private func panelButton(_ panel: InputPanel, frame: Binding<CGRect>) -> some View {
         let selected = session.uiState.inputPanel == panel
@@ -386,24 +374,52 @@ struct ControlStrip: View {
             .accessibilityAddTraits(muted ? .isSelected : [])
             .accessibilityIdentifier("mute-sound")
         }
-        SessionMoreMenu(session: session, overflow: actions.overflow, inline: actions.inline)
+        SessionMoreMenu(session: session, strip: actions)
+    }
+}
+
+private struct InputModeButton: View {
+    let session: SessionModel
+    let inMenu: Bool
+
+    var body: some View {
+        let direct = session.uiState.inputMode == .touch
+        let symbol = direct ? "hand.tap" : "cursorarrow.motionlines"
+        Group {
+            if inMenu {
+                Button("Touch Mode", systemImage: symbol) { session.toggleInputMode() }
+            } else {
+                Button { session.toggleInputMode() } label: { ControlStripGlyph(systemImage: symbol) }
+                    .buttonStyle(StripButtonStyle())
+                    .accessibilityLabel("Touch Mode")
+                    .accessibilityShowsLargeContentViewer { Label("Touch Mode", systemImage: symbol) }
+            }
+        }
+        .accessibilityValue(direct ? "Direct Input" : "Trackpad")
+        .accessibilityHint("Switches between touching the screen directly and using it as a trackpad")
+        .accessibilityIdentifier("toggle-input-mode")
+        .disabled(session.externalDisplayMode == .externalOnly)
     }
 }
 
 /// Shared by the floating strip, the laptop deck and the bar attached to the iOS keyboard.
 struct SessionMoreMenu: View {
     let session: SessionModel
-    let overflow: Set<ControlStripAction>
-    var keyboard = false
-    var inline: Set<ControlStripAction> = []
+    var strip: ControlStripActions?
+
+    private var overflow: Set<ControlStripAction> {
+        strip?.overflow ?? ControlStripActions.keyboard(available: session.controlStripActions,
+                                                        transferring: session.transfers.hasActivity).overflow
+    }
+
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        if inline.contains(.displays) {
+        if strip?.inline.contains(.displays) == true {
             stripMenu("View", symbol: "display.2") { viewMenuContent(includesZoom: false) }
                 .accessibilityIdentifier("view-menu")
         }
-        if inline.contains(.quality) {
+        if strip?.inline.contains(.quality) == true {
             stripMenu("Quality", symbol: "dial.medium") { qualityPicker.pickerStyle(.inline) }
                 .accessibilityIdentifier("quality-menu")
         }
@@ -427,7 +443,7 @@ struct SessionMoreMenu: View {
 
     private var moreMenu: some View {
         stripMenu("More", symbol: "ellipsis") {
-            if keyboard {
+            if strip == nil {
                 if session.uiState.accessoryPage != .keys {
                     Button("Modifier Keys") { session.setAccessoryPage(.keys) }
                 }
@@ -441,8 +457,12 @@ struct SessionMoreMenu: View {
                     session.setInputPanel(.trackpad)
                 }
                 .accessibilityIdentifier("show-trackpad")
-                Button("Touch Mode", systemImage: "hand.tap") { session.toggleInputMode() }
-                    .disabled(session.externalDisplayMode == .externalOnly)
+                InputModeButton(session: session, inMenu: true)
+                if session.offersDevicePaste {
+                    Menu("Paste", systemImage: "doc.on.clipboard") {
+                        PastePasswordActions(session: session)
+                    }
+                }
                 if !session.uiState.isWindowed {
                     if session.uiState.isFullScreen {
                         Button("Exit Full Screen", systemImage: "arrow.down.right.and.arrow.up.left") { session.setFullScreen(false) }

@@ -174,7 +174,7 @@ public final class SessionModel: Identifiable {
     /// Mouse, trackpad and Pencil: an absolute pointer with its own set of held buttons.
     @ObservationIgnored private var pointerInterpreter = PointerInterpreter()
     /// Every key currently held, on screen or on a hardware keyboard.
-    @ObservationIgnored private var keyboard = KeyboardState()
+    private var keyboard = KeyboardState()
     /// Repeats the held key; ends by itself once that key is up.
     @ObservationIgnored private var keyRepeat: Task<Void, Never>?
     @ObservationIgnored private var activeShortcut: (release: [InputEvent], timer: Task<Void, Never>)?
@@ -1163,9 +1163,13 @@ public final class SessionModel: Identifiable {
         uiState.isWindowed = windowed
     }
 
+    public func setKeyboardAccessoryVisible(_ visible: Bool) {
+        uiState.keyboardAccessoryVisible = visible
+    }
+
     /// Folds the control strip into its handle, or opens it again. Kept for the next session.
     public func setControlsCollapsed(_ collapsed: Bool) {
-        guard !uiState.isDeckDocked else { return }
+        guard uiState.canCollapseControls else { return }
         uiState.areControlsCollapsed = collapsed
         savePreferences()
     }
@@ -1663,10 +1667,8 @@ public final class SessionModel: Identifiable {
         for effect in effects {
             switch effect {
             case .trackpad(let samples): runTouches(samples, on: .deck)
-            case .keyDown(let key): pressDeckKey(key)
+            case .keyDown(let key), .modifierTapped(let key): pressDeckKey(key)
             case .keyUp(let key): keyUp(key.key)
-            case .modifierTapped(let key):
-                pressDeckKey(key)
             }
         }
         if uiState.deckTrackpadGrowth != deckTouches.growth { uiState.deckTrackpadGrowth = deckTouches.growth }
@@ -1680,7 +1682,7 @@ public final class SessionModel: Identifiable {
         if case .modifier(let modifier) = key.role {
             tapModifier(modifier, side: key.modifierSide)
         } else {
-            keyDown(key.key)
+            guard beginKeyPress(key.key, source: .onScreen) else { return }
         }
         onDeckKey?(key.key)
     }
@@ -1957,6 +1959,14 @@ public final class SessionModel: Identifiable {
         if notifyingRemote { send(shortcut.release) }
     }
 
+    /// Match the modifiers used for an on-screen key event, including hardware Shift and Caps Lock.
+    public func deckLegend(for key: MacKeyboardLayout.Key) -> String {
+        guard let shifted = key.shiftedLabel else { return key.label }
+        let held = keyboard.modifiers
+        let capitalized = held.contains(.capsLock) && key.label.first?.isLetter == true
+        return held.hasShift || capitalized ? shifted : key.label
+    }
+
     /// A key went down, on the on-screen keyboard or a hardware one. Auto-repeats from the system
     /// are swallowed; instead a held key repeats on a timer of its own, the way a Mac's keyboard
     /// does, because the remote machine does not repeat a key a viewer holds. Latched on-screen
@@ -1967,10 +1977,17 @@ public final class SessionModel: Identifiable {
         charactersIgnoringModifiers: String? = nil,
         source: KeyboardState.Source = .onScreen
     ) {
-        guard acceptsInput else { return }
+        _ = beginKeyPress(key, characters: characters, charactersIgnoringModifiers: charactersIgnoringModifiers, source: source)
+    }
+
+    private func beginKeyPress(_ key: KeyCode, characters: String? = nil,
+                               charactersIgnoringModifiers: String? = nil, source: KeyboardState.Source) -> Bool {
+        guard acceptsInput else { return false }
         let events = keyboard.keyDown(key, characters: characters, charactersIgnoringModifiers: charactersIgnoringModifiers, source: source)
+        guard !events.isEmpty else { return false }
         sendKeyPresses(events)
-        if !events.isEmpty, KeyboardState.repeats(key) { startRepeating(key, source: source) }
+        if KeyboardState.repeats(key) { startRepeating(key, source: source) }
+        return true
     }
 
     /// Repeats the key most recently pressed while it stays down, as macOS does.

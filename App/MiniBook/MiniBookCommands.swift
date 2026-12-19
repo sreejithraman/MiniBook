@@ -104,11 +104,11 @@ struct MiniBookCommands: Commands {
                 .keyboardShortcut(KeyEquivalent(AppShortcut.fullScreen), modifiers: AppShortcut.modifiers)
                 .disabled(session == nil || session?.uiState.isWindowed == true || session?.uiState.isDeckDocked == true)
             Toggle("Show Controls", isOn: Binding(
-                get: { session?.uiState.isDeckDocked == true || session?.uiState.areControlsCollapsed == false },
+                get: { session?.uiState.canCollapseControls == false || session?.uiState.areControlsCollapsed == false },
                 set: { session?.setControlsCollapsed(!$0) }
             ))
                 .keyboardShortcut(KeyEquivalent(AppShortcut.controls), modifiers: AppShortcut.modifiers)
-                .disabled(session == nil || session?.uiState.isDeckDocked == true)
+                .disabled(session?.uiState.canCollapseControls != true)
             Divider()
             // A checkmark on the current choice; the switching shortcut sits beside the choice it
             // would make.
