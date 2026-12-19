@@ -96,6 +96,12 @@ struct SettingsView: View {
                     .accessibilityLabel("MiniBook version")
                     .accessibilityValue(version)
                     .accessibilityIdentifier("app-version")
+                    if let policy = URL(string: "https://github.com/sreejithraman/MiniBook/blob/main/Docs/privacy-policy.md") {
+                        Link(destination: policy) {
+                            Label("Privacy Policy", systemImage: "hand.raised")
+                        }
+                        .accessibilityIdentifier("privacy-policy")
+                    }
                     NavigationLink {
                         LicencesView()
                     } label: {

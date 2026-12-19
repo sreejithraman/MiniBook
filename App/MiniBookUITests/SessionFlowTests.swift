@@ -552,6 +552,7 @@ final class SessionFlowTests: XCTestCase {
         let version = app.element("app-version").waitToExist()
         XCTAssertEqual(version.label, "MiniBook version")
         XCTAssertFalse((version.value as? String ?? "").isEmpty)
+        XCTAssertEqual(app.element("privacy-policy").waitToExist().label, "Privacy Policy")
         licences.waitToExist().tap()
         let notice = app.element("software-notices").waitToExist().label
         XCTAssertTrue(notice.contains("MiniBook"))
