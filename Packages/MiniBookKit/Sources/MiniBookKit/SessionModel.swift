@@ -1798,7 +1798,8 @@ public final class SessionModel: Identifiable {
         var pressed = hadButtons
         for effect in effects {
             switch effect {
-            case .input(.scroll(var scroll)) where !pendingModifiers.isEmpty && (scroll.phase == .began || scroll.phase == .none):
+            case .input(.scroll(var scroll)) where !pendingModifiers.isEmpty
+                && scroll.momentumPhase == .none && (scroll.phase == .began || scroll.phase == .none):
                 commitAccessoryModifiers()
                 scroll.modifiers = keyboard.modifiers
                 deliver(.scroll(scroll))

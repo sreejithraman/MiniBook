@@ -371,6 +371,31 @@ import Testing
         model.disconnect()
     }
 
+    @Test func aCoastingScrollCannotLatchAModifierUnderASwipe() async throws {
+        let fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        model.setInputMode(.trackpad)
+        func fingers(_ phase: TouchSample.Phase, _ step: Int) {
+            let samples = [1, 2].map { id in
+                TouchSample(id: id, phase: phase, location: ViewPoint(x: Double(id * 50), y: Double(60 + min(5, step) * 20)),
+                            timestamp: Double(step) * 0.016)
+            }
+            model.handleTouches(samples, on: .stage)
+        }
+        fingers(.began, 0)
+        for step in 1...5 { fingers(.moved, step) }
+        fingers(.ended, 6)
+
+        model.trackAccessoryModifier(.command) { Issue.record("Momentum committed Command") }
+        model.cancelGestures()
+        model.trackAccessoryModifier(.command, onChord: nil)
+        let input = fixture.backend.sessions[0].receivedInput
+        #expect(input.contains { if case .scroll(let scroll) = $0 { scroll.momentumPhase == .cancelled } else { false } })
+        #expect(input.compactMap(\.key).isEmpty)
+        #expect(model.uiState.modifiers.isEmpty)
+    }
+
     @Test func aHeldAccessoryModifierJoinsPencilScrollAndHardwarePaste() async throws {
         let fixture = try Fixture()
         let model = try await fixture.connectedModel()
