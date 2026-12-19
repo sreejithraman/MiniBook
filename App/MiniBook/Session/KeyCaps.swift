@@ -37,14 +37,16 @@ struct KeyCap<Label: View>: View {
     /// deck). `nil`: the key reads its own.
     var pressed: Bool?
     var onPress: () -> Void
-    /// A modifier can join a chord before the tap completes, or cancel on scroll.
-    var modifierPress: ((Bool) -> Void)?
-    var onRelease: (() -> Void)?
+    enum Hold {
+        case remoteKey(release: () -> Void)
+        case modifier(track: ((() -> Void)?) -> Void)
+    }
+    let hold: Hold
     @ViewBuilder var label: Label
 
     @State private var holdTask: Task<Void, Never>?
     @State private var held = false
-    @State private var didHold = false
+    @State private var consumedTap = false
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -56,8 +58,8 @@ struct KeyCap<Label: View>: View {
                     .accessibilityAction { activate() }
             } else {
                 Button {
-                    if !didHold { activate() }
-                    didHold = false
+                    if !consumedTap { activate() }
+                    consumedTap = false
                 } label: { label }
                 .buttonStyle(KeyCapButtonStyle(tone: tone, pressing: setPressing))
                 .accessibilityAction { activate() }
@@ -95,30 +97,31 @@ struct KeyCap<Label: View>: View {
     /// A tap fires on release. A stationary hold starts key repeat and consumes the
     /// eventual button action, even if the finger lifts before the first repeat.
     private func setPressing(_ pressing: Bool) {
-        if let modifierPress {
-            modifierPress(pressing)
+        if pressing { consumedTap = false }
+        if case .modifier(let track) = hold {
+            if pressing { track { consumedTap = true } }
+            else { track(nil) }
             return
         }
         holdTask?.cancel()
         holdTask = nil
         if pressing {
-            didHold = false
             holdTask = Task {
                 try? await Task.sleep(for: .milliseconds(240))
                 guard !Task.isCancelled else { return }
                 held = true
-                didHold = true
+                consumedTap = true
                 onPress()
             }
-        } else if held {
+        } else if held, case .remoteKey(let release) = hold {
             held = false
-            onRelease?()
+            release()
         }
     }
 
     private func activate() {
         onPress()
-        onRelease?()
+        if case .remoteKey(let release) = hold { release() }
     }
 }
 
@@ -145,7 +148,6 @@ struct ModifierKeyCap: View {
     let modifier: ModifierLatch.Modifier
     var pressed: Bool?
     var deckKey: MacKeyboardLayout.Key?
-    @State private var usedInChord = false
     @ScaledMetric(relativeTo: .caption2) private var lockSize: CGFloat = 7
 
     var body: some View {
@@ -158,17 +160,9 @@ struct ModifierKeyCap: View {
             pressed: pressed,
             onPress: {
                 if let deckKey { session.pressDeckKey(deckKey) }
-                else if !usedInChord { session.tapModifier(modifier, side: side) }
-                usedInChord = false
+                else { session.tapModifier(modifier, side: side) }
             },
-            modifierPress: { down in
-                if down {
-                    usedInChord = false
-                    session.trackAccessoryModifier(modifier) { usedInChord = true }
-                } else {
-                    session.trackAccessoryModifier(modifier, onChord: nil)
-                }
-            }
+            hold: .modifier { session.trackAccessoryModifier(modifier, onChord: $0) }
         ) {
             VStack(spacing: 0) {
                 Text(deckKey?.label ?? modifier.symbol)
@@ -212,7 +206,7 @@ struct SessionKeyCap: View {
             tone: tone,
             accessibilityName: name,
             onPress: { session.keyDown(key) },
-            onRelease: { session.keyUp(key) }
+            hold: .remoteKey { session.keyUp(key) }
         ) {
             AnyView(
                 Group {

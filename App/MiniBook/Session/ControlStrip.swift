@@ -31,10 +31,7 @@ struct ControlStrip: View {
                 if !session.uiState.usesKeyboardToolbar {
                     floatingControls(placement)
                 }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            // A second tap where a button was can land on Paste or the desktop as the strip moves.
-            .overlay {
+                // A second tap can reach Paste or the desktop even after the strip has gone.
                 if let previousTarget {
                     Color.clear.contentShape(.rect)
                         .onTapGesture {}
@@ -43,6 +40,7 @@ struct ControlStrip: View {
                         .accessibilityHidden(true)
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .task(id: previousTarget) {
                 guard previousTarget != nil else { return }
                 try? await Task.sleep(for: .milliseconds(400))

@@ -81,7 +81,7 @@ struct MacKeyboardView: View {
                 accessibilityName: key.accessibilityName,
                 pressed: pressed,
                 onPress: { session.pressDeckKey(key) },
-                onRelease: { session.keyUp(key.key) }
+                hold: .remoteKey { session.keyUp(key.key) }
             ) {
                 Text(session.deckLegend(for: key))
                     .font(.system(key.role == .character ? .title3 : .footnote, design: .rounded))
