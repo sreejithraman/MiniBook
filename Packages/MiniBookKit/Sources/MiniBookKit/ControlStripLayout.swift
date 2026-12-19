@@ -56,6 +56,7 @@ public struct ControlStripActions: Sendable {
         groupSpacing = min(8, spare / (hasViewControls ? 2 : 1))
     }
 
+    /// Send actions to More, except when transfer progress already opens Files.
     public static func keyboard(available: Set<ControlStripAction>, transferring: Bool) -> Self {
         Self(available: available, space: 0, stride: 44, fullScreenButton: false, transferring: transferring)
     }

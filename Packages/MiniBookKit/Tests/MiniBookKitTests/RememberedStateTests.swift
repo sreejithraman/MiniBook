@@ -71,6 +71,23 @@ import Testing
         #expect(!model.uiState.usesKeyboardToolbar)
     }
 
+    @Test func passwordEntryProtectsTheHiddenStripFromCommands() async throws {
+        let fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        model.setInputPanel(.systemKeyboard)
+        model.setKeyboardAccessoryVisible(true)
+        model.setPasswordEntryPresented(true)
+        model.setKeyboardAccessoryVisible(false)
+        #expect(!model.uiState.canCollapseControls)
+        model.setControlsCollapsed(true)
+        model.showDesktopOnly()
+        #expect(!model.uiState.areControlsCollapsed)
+        #expect(model.uiState.isKeyboardRequested)
+        model.setPasswordEntryPresented(false)
+        #expect(model.uiState.canCollapseControls)
+    }
+
     @Test func onlyTheLaptopPaneUsesTheMacKeyboard() throws {
         let fixture = try Fixture()
         var saved = SessionPreferences()

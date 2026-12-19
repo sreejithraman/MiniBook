@@ -37,7 +37,8 @@ struct KeyCap<Label: View>: View {
     /// deck). `nil`: the key reads its own.
     var pressed: Bool?
     var onPress: () -> Void
-    /// Only a remote key has a release. A modifier waits for a completed tap.
+    /// A modifier can join a chord before the tap completes, or cancel on scroll.
+    var modifierPress: ((Bool) -> Void)?
     var onRelease: (() -> Void)?
     @ViewBuilder var label: Label
 
@@ -58,7 +59,8 @@ struct KeyCap<Label: View>: View {
                     if !didHold { activate() }
                     didHold = false
                 } label: { label }
-                .buttonStyle(KeyCapButtonStyle(tone: tone, pressing: { if onRelease != nil { setPressing($0) } }))
+                .buttonStyle(KeyCapButtonStyle(tone: tone, pressing: setPressing))
+                .accessibilityAction { activate() }
                 .onDisappear { setPressing(false) }
             }
         }
@@ -93,6 +95,10 @@ struct KeyCap<Label: View>: View {
     /// A tap fires on release. A stationary hold starts key repeat and consumes the
     /// eventual button action, even if the finger lifts before the first repeat.
     private func setPressing(_ pressing: Bool) {
+        if let modifierPress {
+            modifierPress(pressing)
+            return
+        }
         holdTask?.cancel()
         holdTask = nil
         if pressing {
@@ -139,6 +145,7 @@ struct ModifierKeyCap: View {
     let modifier: ModifierLatch.Modifier
     var pressed: Bool?
     var deckKey: MacKeyboardLayout.Key?
+    @State private var usedInChord = false
     @ScaledMetric(relativeTo: .caption2) private var lockSize: CGFloat = 7
 
     var body: some View {
@@ -151,7 +158,16 @@ struct ModifierKeyCap: View {
             pressed: pressed,
             onPress: {
                 if let deckKey { session.pressDeckKey(deckKey) }
-                else { session.tapModifier(modifier, side: side) }
+                else if !usedInChord { session.tapModifier(modifier, side: side) }
+                usedInChord = false
+            },
+            modifierPress: { down in
+                if down {
+                    usedInChord = false
+                    session.trackAccessoryModifier(modifier) { usedInChord = true }
+                } else {
+                    session.trackAccessoryModifier(modifier, onChord: nil)
+                }
             }
         ) {
             VStack(spacing: 0) {

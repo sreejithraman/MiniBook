@@ -114,6 +114,11 @@ extension XCUIApplication {
     }
 
     func showAccessoryPage(_ title: String) {
+        let functions = buttons["accessory-page-functionKeys"]
+        if title == "Function Keys", functions.exists, functions.isHittable {
+            functions.tap()
+            return
+        }
         buttons["more-menu"].waitToExist().tap()
         buttons[title].waitToExist().tap()
     }

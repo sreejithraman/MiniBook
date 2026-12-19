@@ -98,13 +98,16 @@ struct MiniBookCommands: Commands {
         CommandMenu("Session") {
             Group {
             Button("Desktop Only") { session?.showDesktopOnly() }
-                .disabled(session == nil || session?.uiState.isDeckDocked == true)
+                .disabled(session?.uiState.canShowDesktopOnly != true)
             // The laptop controls are permanent, regardless of the choices for an unfolded device.
             Toggle("Full Screen", isOn: Binding(get: { session?.uiState.showsFullScreen == true }, set: { session?.setFullScreen($0) }))
                 .keyboardShortcut(KeyEquivalent(AppShortcut.fullScreen), modifiers: AppShortcut.modifiers)
                 .disabled(session == nil || session?.uiState.isWindowed == true || session?.uiState.isDeckDocked == true)
             Toggle("Show Controls", isOn: Binding(
-                get: { session?.uiState.canCollapseControls == false || session?.uiState.areControlsCollapsed == false },
+                get: {
+                    guard let ui = session?.uiState, !ui.isPasswordEntryPresented else { return false }
+                    return !ui.canCollapseControls || !ui.areControlsCollapsed
+                },
                 set: { session?.setControlsCollapsed(!$0) }
             ))
                 .keyboardShortcut(KeyEquivalent(AppShortcut.controls), modifiers: AppShortcut.modifiers)

@@ -87,9 +87,9 @@ final class StoreScreenshots: XCTestCase {
             print("STORE not High Performance: \(app.remoteDisplay.value as? String ?? "")")
         }
         if tidy {
+            app.showInputPanel("Hidden")
             app.showControls()
             if app.buttons["enter-full-screen"].waitForExistence(timeout: 8) { app.enterFullScreen() }
-            app.showInputPanel("Hidden")
         }
         return app
     }

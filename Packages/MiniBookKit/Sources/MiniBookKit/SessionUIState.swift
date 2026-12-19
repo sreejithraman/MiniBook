@@ -348,10 +348,16 @@ public final class SessionUIState {
     /// Only the overlay needs space in the viewport. A docked deck has a separate pane.
     public var hasOverlayDeck: Bool { !isDeckDocked && deckSurface != nil }
 
-    /// A floating keyboard or hardware shortcut bar can have a toolbar without covering the bottom.
     var keyboardAccessoryVisible = false
+
+    /// The accessory can take over without covering the bottom, including with a floating keyboard.
     public var usesKeyboardToolbar: Bool { isKeyboardRequested && keyboardAccessoryVisible }
-    public var canCollapseControls: Bool { !isDeckDocked && !usesKeyboardToolbar }
+
+    /// Desktop Only can dismiss a keyboard, but leaves a docked pane or a password in progress alone.
+    public var canShowDesktopOnly: Bool { !isDeckDocked && !isPasswordEntryPresented }
+
+    /// Changing the saved collapse state requires the floating strip or its handle.
+    public var canCollapseControls: Bool { canShowDesktopOnly && !usesKeyboardToolbar }
 
     /// Whether the system keyboard should be up. Never while the deck has a pane of its own.
     public var isKeyboardRequested: Bool { !isDeckDocked && inputPanel == .systemKeyboard }

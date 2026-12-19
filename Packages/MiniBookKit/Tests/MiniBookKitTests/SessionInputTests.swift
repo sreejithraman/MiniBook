@@ -155,6 +155,28 @@ import Testing
         model.disconnect()
     }
 
+    @Test func aHeldAccessoryModifierJoinsTheChordOnceAndAScrollCancelsIt() async throws {
+        let fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        var consumed = 0
+        model.trackAccessoryModifier(.command) { consumed += 1 }
+        model.insertText("w")
+        model.trackAccessoryModifier(.command, onChord: nil)
+        model.insertText("q")
+        #expect(consumed == 1)
+        #expect(session.receivedInput.compactMap(\.key).map(\.key) == [.leftCommand, .w, .w, .leftCommand])
+        #expect(session.receivedInput.last == .text("q"))
+        model.trackAccessoryModifier(.shift) { consumed += 1 }
+        model.trackAccessoryModifier(.shift, onChord: nil)
+        model.keyDown(.leftArrow)
+        model.keyUp(.leftArrow)
+        #expect(consumed == 1)
+        #expect(session.receivedInput.last?.key?.modifiers == [])
+        #expect(model.uiState.modifiers.isEmpty)
+    }
+
     @Test func hardwareModifiersTravelAsKeysAndAsFlags() async throws {
         let fixture = try Fixture()
         let model = try await fixture.connectedModel()

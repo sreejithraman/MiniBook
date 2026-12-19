@@ -27,7 +27,31 @@ struct ControlStrip: View {
 
     var body: some View {
         if let placement {
-            floatingControls(placement)
+            ZStack {
+                if !session.uiState.usesKeyboardToolbar {
+                    floatingControls(placement)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // A second tap where a button was can land on Paste or the desktop as the strip moves.
+            .overlay {
+                if let previousTarget {
+                    Color.clear.contentShape(.rect)
+                        .onTapGesture {}
+                        .frame(width: previousTarget.width, height: previousTarget.height)
+                        .position(x: previousTarget.midX, y: previousTarget.midY)
+                        .accessibilityHidden(true)
+                }
+            }
+            .task(id: previousTarget) {
+                guard previousTarget != nil else { return }
+                try? await Task.sleep(for: .milliseconds(400))
+                if !Task.isCancelled { previousTarget = nil }
+            }
+            .coordinateSpace(name: "session-stage")
+            // The position and drag use physical screen edges. The buttons keep the reading order.
+            .environment(\.layoutDirection, .leftToRight)
+            .environment(\.colorScheme, .dark)
         } else {
             laptopControls
         }
@@ -97,35 +121,11 @@ struct ControlStrip: View {
         )
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("control-strip")
-        // Keep the repeat-tap guard mounted when the keyboard takes over the toolbar.
-        .opacity(ui.usesKeyboardToolbar ? 0 : 1)
-        .accessibilityHidden(ui.usesKeyboardToolbar)
-        .allowsHitTesting(!ui.usesKeyboardToolbar)
         .sensoryFeedback(.impact(weight: .light), trigger: collapseFeedback)
         .position(placement.centre(translation: translation))
         .animation(reduceMotion ? nil : .snappy(duration: 0.28), value: collapsed)
         .animation(reduceMotion ? nil : .snappy, value: ui.controlStripPosition)
         .animation(reduceMotion ? nil : .snappy, value: ui.inputInsets)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        // A second tap where a button was can land on Paste or the desktop as the strip moves.
-        .overlay {
-            if let previousTarget {
-                Color.clear.contentShape(.rect)
-                    .onTapGesture {}
-                    .frame(width: previousTarget.width, height: previousTarget.height)
-                    .position(x: previousTarget.midX, y: previousTarget.midY)
-                    .accessibilityHidden(true)
-            }
-        }
-        .task(id: previousTarget) {
-            guard previousTarget != nil else { return }
-            try? await Task.sleep(for: .milliseconds(400))
-            if !Task.isCancelled { previousTarget = nil }
-        }
-        .coordinateSpace(name: "session-stage")
-        // The position and drag use physical screen edges. The buttons keep the reading order.
-        .environment(\.layoutDirection, .leftToRight)
-        .environment(\.colorScheme, .dark)
     }
 
     // MARK: Laptop
