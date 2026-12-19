@@ -1660,7 +1660,6 @@ public final class SessionModel: Identifiable {
             apply(effects)
             return
         }
-        if samples.contains(where: { $0.phase == .began }) { commitAccessoryModifiers() }
         runTouches(samples, on: surface)
     }
 
@@ -1799,8 +1798,16 @@ public final class SessionModel: Identifiable {
         var pressed = hadButtons
         for effect in effects {
             switch effect {
+            case .input(.scroll(var scroll)) where !pendingModifiers.isEmpty && (scroll.phase == .began || scroll.phase == .none):
+                commitAccessoryModifiers()
+                scroll.modifiers = keyboard.modifiers
+                deliver(.scroll(scroll))
             case .input(let event):
-                if case .pointer(let pointer) = event, !pointer.buttons.isEmpty { pressed = true }
+                // Mouse, Pencil and finger clicks share this path. Hover and cancelled touches do not press.
+                if case .pointer(let pointer) = event, !pointer.buttons.isEmpty {
+                    if !pressed { commitAccessoryModifiers() }
+                    pressed = true
+                }
                 deliver(event)
             case .viewportChanged:
                 if onMonitor == nil { pushGeometry() }
@@ -1870,7 +1877,6 @@ public final class SessionModel: Identifiable {
 
     /// The complete set of mouse buttons now held.
     public func pointerButtons(_ buttons: PointerButtons, at location: ViewPoint) {
-        if !buttons.isEmpty { commitAccessoryModifiers() }
         interact(relative: false) { pointerInterpreter.setButtons(buttons, at: location, context: &$0) }
     }
 
@@ -2131,8 +2137,9 @@ public final class SessionModel: Identifiable {
     /// latched on screen) only V is pressed, so ⌘ is not let go of under the user's finger.
     private func pasteKeys() -> (events: [InputEvent], usesOneShots: Bool) {
         finishShortcut()
-        let held = keyboard.modifiers
-        if held.hasCommand {
+        if keyboard.modifiers.hasCommand {
+            commitAccessoryModifiers()
+            let held = keyboard.modifiers
             return ([
                 .key(KeyEvent(key: .v, charactersIgnoringModifiers: "v", modifiers: held, phase: .down)),
                 .key(KeyEvent(key: .v, charactersIgnoringModifiers: "v", modifiers: held, phase: .up)),
