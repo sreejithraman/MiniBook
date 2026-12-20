@@ -144,6 +144,8 @@ struct RemoteDisplayStage: View {
             )
             ZStack {
                 ScreenHDRReader { session.windowScreenChanged(showsHDR: $0 || launchOptions.isHDRScreenOverride, screen: $1) }
+                // Behind the picture: the system takes the window's content from here.
+                PictureInPictureSource(session: session, startsAutomatically: session.startsPictureInPictureAutomatically)
                 if session.externalDisplayMode == .externalOnly {
                     ExternalOnlyTrackpad(session: session)
                 } else {
@@ -367,6 +369,16 @@ private struct StageStatus: View {
 
     var body: some View {
         switch session.phase {
+        case .reconnecting where session.isResuming, .connected where session.isResuming && !session.hasFirstFrame:
+            // Coming back after time away: the last picture stays clear until the new one arrives.
+            ProgressView()
+                .controlSize(.regular)
+                .tint(.white)
+                .padding(14)
+                .background(.black.opacity(0.5), in: .circle)
+                .allowsHitTesting(false)
+                .accessibilityLabel("Resuming")
+                .accessibilityIdentifier("session-resuming")
         case .connected where !session.hasFirstFrame:
             ProgressView()
                 .controlSize(.large)

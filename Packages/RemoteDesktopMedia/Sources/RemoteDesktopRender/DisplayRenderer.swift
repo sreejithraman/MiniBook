@@ -42,6 +42,8 @@ public final class DisplayRenderer: Sendable {
         var cursorTask: Task<Void, Never>?
         var firstFrameWaiters: [UInt64: CheckedContinuation<Void, Never>] = [:]
         var nextWaiterToken: UInt64 = 0
+        /// Given every frame as it arrives.
+        var frameTap: (@Sendable (DisplayFrame) -> Void)?
         /// Set by ``suspendDrawing()``: nothing reaches the GPU until ``resumeDrawing()``.
         var isDrawingSuspended = false
     }
@@ -250,6 +252,12 @@ public final class DisplayRenderer: Sendable {
         tasks.1?.cancel()
     }
 
+    /// Hands every frame the renderer takes in to `tap` as well, also while drawing is suspended.
+    /// Called on the thread the frame arrives on.
+    public func setFrameTap(_ tap: (@Sendable (DisplayFrame) -> Void)?) {
+        state.withLock { $0.frameTap = tap }
+    }
+
     /// Shows a frame directly, bypassing ``start(frames:cursor:)``.
     public func submit(_ frame: DisplayFrame) {
         // Standard-mode frames are sRGB, High Performance frames Display P3, and HDR ones Display
@@ -286,6 +294,7 @@ public final class DisplayRenderer: Sendable {
         }
         for waiter in waiters { waiter.resume() }
         setNeedsRender()
+        state.withLock { $0.frameTap }?(frame)
     }
 
     /// How bright the brightest part of a Mac's HDR picture is taken to be, for tone mapping onto a

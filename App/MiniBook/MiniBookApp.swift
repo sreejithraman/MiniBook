@@ -48,6 +48,7 @@ final class Bootstrap {
         try? Tips.configure([.displayFrequency(.immediate)])
         ExternalDisplayController.shared.preferredModeOverride = environment.options.externalDisplayMode
         lifecycle = SessionLifecycle(sessions: environment.sessions)
+        PictureInPictureCoordinator.shared.sessions = environment.sessions
         self.environment = environment
         if environment.options.autoConnect {
             environment.sessions.open(environment.autoConnectComputer)
@@ -76,10 +77,13 @@ private final class SessionLifecycle {
         let center = NotificationCenter.default
         let handlers: [(Notification.Name, @MainActor (SessionLifecycle) -> Void)] = [
             (UIApplication.willResignActiveNotification, { $0.sessions.applicationWillResignActive() }),
-            (UIApplication.didEnterBackgroundNotification, { $0.didEnterBackground() }),
+            (UIApplication.didEnterBackgroundNotification, { $0.sessions.applicationDidEnterBackground() }),
             (UIApplication.willEnterForegroundNotification, { $0.willEnterForeground() }),
             (UIApplication.didBecomeActiveNotification, { $0.sessions.applicationDidBecomeActive() }),
+            (UIApplication.protectedDataWillBecomeUnavailableNotification, { $0.sessions.deviceLockChanged(isLocked: true) }),
+            (UIApplication.protectedDataDidBecomeAvailableNotification, { $0.sessions.deviceLockChanged(isLocked: false) }),
         ]
+        sessions.onSessionDormant = { [weak self] in self?.beginGracePeriod() }
         for (name, handler) in handlers {
             observers.append(center.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
                 // UIApplication posts these on the main thread.
@@ -90,14 +94,16 @@ private final class SessionLifecycle {
         }
     }
 
-    /// Keeps the sessions connected (suspended) for a grace period, then ends them cleanly; they
-    /// reconnect when the app returns.
-    private func didEnterBackground() {
-        sessions.applicationDidEnterBackground()
-        guard !sessions.sessions.isEmpty, backgroundTask == .invalid else { return }
+    /// Keeps the sessions nobody can see connected (suspended) for a grace period, then ends them
+    /// cleanly; they reconnect when the app returns. One in Picture in Picture needs none until its
+    /// window closes, and then gets a period of its own.
+    private func beginGracePeriod() {
+        graceTimer?.cancel()
+        let earlier = backgroundTask
         backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "Screen sharing session") { [weak self] in
             MainActor.assumeIsolated { self?.graceEnded(waitingForGoodbyes: false) }
         }
+        if earlier != .invalid { UIApplication.shared.endBackgroundTask(earlier) }
         let remaining = UIApplication.shared.backgroundTimeRemaining - Self.goodbyeTime
         graceTimer = Task { [weak self] in
             try? await Task.sleep(for: .seconds(max(0, min(Self.gracePeriod, remaining))))

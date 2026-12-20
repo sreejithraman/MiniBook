@@ -18,6 +18,9 @@ public final class SessionStore {
     @ObservationIgnored private let makeDependencies: () -> SessionModel.Dependencies
     /// Called when a session closes, so the library can refresh thumbnails and dates.
     @ObservationIgnored public var onSessionClosed: (() -> Void)?
+    /// Called when a session is left with nobody to see it: the app went to the background, or its
+    /// Picture in Picture window closed there. It needs time to end cleanly.
+    @ObservationIgnored public var onSessionDormant: (() -> Void)?
 
     public init(dependencies: @escaping () -> SessionModel.Dependencies) {
         makeDependencies = dependencies
@@ -41,6 +44,7 @@ public final class SessionStore {
         let dependencies = makeDependencies()
         let session = SessionModel(computer: computer, dependencies: computer.isDemo ? dependencies.forPractice() : dependencies)
         session.onClose = { [weak self] closed in self?.didClose(closed) }
+        session.onDormant = { [weak self] in self?.onSessionDormant?() }
         sessions.append(session)
         presented = session
         session.start()
@@ -64,6 +68,10 @@ public final class SessionStore {
 
     public func applicationDidBecomeActive() {
         for session in sessions { session.sceneDidBecomeActive() }
+    }
+
+    public func deviceLockChanged(isLocked: Bool) {
+        for session in sessions { session.deviceLockChanged(isLocked: isLocked) }
     }
 
     /// The background grace period is over: see ``SessionModel/backgroundTimeExpired()``. Returns

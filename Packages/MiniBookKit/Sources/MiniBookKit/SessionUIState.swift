@@ -166,6 +166,8 @@ public struct SessionPreferences: Sendable, Hashable {
     public var isAudioMuted = false
     /// High Performance displays are HDR where the screen showing them can show it.
     public var isHDREnabled = true
+    /// Leaving the app puts the session in a Picture in Picture window.
+    public var startsPictureInPicture = true
     /// Content follows the fingers (the default on Apple devices) rather than the scroll bar.
     public var naturalScrolling = true
     /// Multiplier for relative pointer movement in trackpad mode, 0.5 (slow) to 2 (fast).
@@ -205,6 +207,7 @@ public struct SessionPreferences: Sendable, Hashable {
     private static let zoomModeKey = "session.zoomMode"
     private static let audioMutedKey = "session.audioMuted"
     private static let hdrKey = "session.hdr"
+    private static let pictureInPictureKey = "session.pictureInPicture"
     private static let secondaryDisplayEdgeKey = "input.secondaryDisplayEdge"
 
     public init(defaults: UserDefaults) {
@@ -235,6 +238,7 @@ public struct SessionPreferences: Sendable, Hashable {
         }
         isAudioMuted = defaults.bool(forKey: Self.audioMutedKey)
         if defaults.object(forKey: Self.hdrKey) != nil { isHDREnabled = defaults.bool(forKey: Self.hdrKey) }
+        if defaults.object(forKey: Self.pictureInPictureKey) != nil { startsPictureInPicture = defaults.bool(forKey: Self.pictureInPictureKey) }
         if let raw = defaults.string(forKey: Self.secondaryDisplayEdgeKey), let edge = DisplayEdge(rawValue: raw) { secondaryDisplayEdge = edge }
     }
 
@@ -258,6 +262,7 @@ public struct SessionPreferences: Sendable, Hashable {
         defaults.set(zoom, forKey: Self.zoomModeKey)
         defaults.set(isAudioMuted, forKey: Self.audioMutedKey)
         defaults.set(isHDREnabled, forKey: Self.hdrKey)
+        defaults.set(startsPictureInPicture, forKey: Self.pictureInPictureKey)
         defaults.set(secondaryDisplayEdge.rawValue, forKey: Self.secondaryDisplayEdgeKey)
     }
 
