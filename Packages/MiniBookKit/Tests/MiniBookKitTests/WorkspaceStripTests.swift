@@ -355,6 +355,28 @@ import Testing
         #expect(order.withLock { $0 } == ["look", "2", "4", "5", "3"] + Array(repeating: "1", count: 8) + ["3", "look"])
     }
 
+    @Test func anAnswerFromBeforeAWindowWasClosedDoesNotShowItAgain() async throws {
+        let scripted = ScriptedHyprland()
+        let asked = Mutex(0), isHeld = Mutex(false)
+        let desk = HyprlandDesk(clock: SystemClock())
+        desk.connect(Shell { command in
+            let answer = scripted.run(command)
+            asked.withLock { $0 += 1 }
+            while isHeld.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(5)) }
+            return answer
+        })
+        #expect(await desk.look())
+        isHeld.withLock { $0 = true }
+        let look = Task { await desk.look() }
+        try await waitUntil { asked.withLock { $0 } == 2 }
+        desk.sent(.close)
+        isHeld.withLock { $0 = false }
+        _ = await look.value
+        #expect(desk.state != nil && desk.state?.focusedWindow == nil)
+        #expect(await desk.look())
+        #expect(desk.state?.focusedWindow == "0xa1")
+    }
+
     @Test func everybodyWhoLooksAtOnceSharesOneLook() async throws {
         let asked = Mutex(0)
         let scripted = ScriptedHyprland()
@@ -586,6 +608,20 @@ private final class HeldFiles: FileTransfer {
         let next = try await docked(omarchy)
         #expect(next.deckPage == .workspaces)
         next.disconnect()
+    }
+
+    @Test func aComputerThatNoLongerHasAMapFoldsToTheKeyboardOnceChosen() async throws {
+        let fixture = try Fixture([Self.omarchy(), fastScenario()])
+        let before = try await docked(fixture)
+        before.setDeckPage(.workspaces)
+        before.disconnect()
+        let model = try await docked(fixture)
+        defer { model.disconnect() }
+        #expect(model.deckPage == .trackpad)
+        model.setDeckPage(.keyboard)
+        model.setDeckDocked(false)
+        model.setDeckDocked(true)
+        #expect(model.deckPage == .keyboard)
     }
 
     /// The trackpad is not in the same place on both pages.

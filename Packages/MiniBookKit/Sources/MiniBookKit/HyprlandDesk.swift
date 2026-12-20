@@ -291,8 +291,12 @@ public final class HyprlandDesk {
 
     /// A shortcut that may have changed the windows was sent.
     func sent(_ shortcut: OmarchyShortcut) {
-        // Another tap is not for whichever window is next, until that is known and shown.
-        if shortcut == .close { state?.focusedWindow = nil }
+        // Another tap is not for whichever window is next, until that is known and shown. An answer
+        // from before this one does not know it.
+        if shortcut == .close, state != nil, !isChanging {
+            state?.focusedWindow = nil
+            line?.changes += 1
+        }
         restart(after: Self.shortcutDelay)
     }
 

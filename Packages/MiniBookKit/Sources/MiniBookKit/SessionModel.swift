@@ -962,8 +962,8 @@ public final class SessionModel: Identifiable {
     /// The keyboard or the trackpad is kept for every computer, and the map, which few have, for
     /// this one.
     private func saveDeckPage() {
-        if showsWorkspaceStrip {
-            foldsToWorkspaceMap = deckPage == .workspaces
+        if foldsToWorkspaceMap != (deckPage == .workspaces) {
+            foldsToWorkspaceMap.toggle()
             savedDefaults?.set(foldsToWorkspaceMap, forKey: workspaceMapKey)
         }
         savePreferences(dockedInputPanel: deckPage == .workspaces ? nil : uiState.inputPanel)
