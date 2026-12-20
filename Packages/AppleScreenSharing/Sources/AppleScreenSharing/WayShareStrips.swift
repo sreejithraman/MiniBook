@@ -12,9 +12,13 @@ struct StripRequestPacing {
 
     init(_ timing: MediaStreamReceiver.Timing) { self.timing = timing }
 
-    func allowsRequest(at now: ContinuousClock.Instant, streamStartedAt: ContinuousClock.Instant?) -> Bool {
-        // The refresh a stream starts with is on its way.
+    /// `refreshBeganAt` is for a refresh that is still coming in with nothing lost so far.
+    func allowsRequest(
+        at now: ContinuousClock.Instant, streamStartedAt: ContinuousClock.Instant?, refreshBeganAt: ContinuousClock.Instant? = nil
+    ) -> Bool {
         if let streamStartedAt, now - streamStartedAt < timing.stripStartGap { return false }
+        // A slow path takes a while to bring a refresh. Another would only be in its way.
+        if let refreshBeganAt, now - refreshBeganAt < timing.serverGap { return false }
         if let last = requests.last, now - last < timing.stripRequestGap { return false }
         return requests.count < 2 || now - requests[0] >= timing.stripRequestWindow
     }
@@ -131,6 +135,13 @@ final class WayShareStrips {
     /// Whether every place has a strip to show, so that a frame can be put together.
     var showsWholeDisplay: Bool { hasStarted && places.allSatisfy { $0.order != nil } }
 
+    /// Whether the rest of a refresh is still to come, as far as anyone can tell: places have
+    /// nothing to show yet, but nothing went missing either.
+    var isRefreshComing: Bool {
+        !places.contains { $0.isDamaged || $0.isSuspect } && places.contains { $0.order == nil }
+            && (hasStarted || places.contains { $0.nextSequence == nil })
+    }
+
     /// Starts over, for a decoder that has lost what it held.
     func restart() {
         hasStarted = false
@@ -196,6 +207,8 @@ final class WayShareStrips {
                 let due = pending.values.map(\.firstArrival).min()! + timing.startupHold
                 if pending[earliest]!.isWhole && pending[earliest]!.place == 0 || now >= due {
                     next = earliest
+                    // A refresh comes from top to bottom, so the strips above this one are lost.
+                    for index in 0..<pending[earliest]!.place { places[index].isSuspect = true }
                     continue
                 }
                 deadline = due

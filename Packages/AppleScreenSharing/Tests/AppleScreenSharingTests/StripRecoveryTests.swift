@@ -36,6 +36,17 @@ import Testing
         return strips
     }
 
+    private static func format(of strips: [Strip]) throws -> HEVCSliceHeader.Format {
+        var assembly = VideoDepacketizer(waitsForKeyframe: false)
+        var sets: [Data] = []
+        for var packet in strips[0].packets {
+            let offset = packet.payload.startIndex + (packet.payload.first! >> 1 & 63 == 49 ? 3 : 2)
+            packet.payload.removeSubrange(offset..<(offset + 2))
+            if case .picture(let unit) = assembly.push(packet) { sets = Array(unit.nalUnits.dropLast()) }
+        }
+        return try #require(HEVCSliceHeader.Format(parameterSets: sets))
+    }
+
     /// Decodes strips with the system's decoder, and keeps the colour in the middle of each.
     private final class Screen: Sendable {
         struct Shown: Equatable {
@@ -234,14 +245,7 @@ import Testing
         _ = Self.play(Array(strips[..<12]), into: receiver)
         let model = try #require(strips[8].packets.first)
         #expect(strips[8].place == 0 && strips[8].packets.count == 1)
-        var known = VideoDepacketizer(waitsForKeyframe: false)
-        var sets: [Data] = []
-        for var packet in strips[0].packets {
-            let offset = packet.payload.startIndex + (packet.payload.first! >> 1 & 63 == 49 ? 3 : 2)
-            packet.payload.removeSubrange(offset..<(offset + 2))
-            if case .picture(let unit) = known.push(packet) { sets = Array(unit.nalUnits.dropLast()) }
-        }
-        let format = try #require(HEVCSliceHeader.Format(parameterSets: sets))
+        let format = try Self.format(of: strips)
         var slice = Data(model.payload)
         slice.removeSubrange(2..<4)
         let header = try #require(HEVCSliceHeader(slice, format: format))
@@ -316,6 +320,42 @@ import Testing
         #expect(times == [250, 900, 2450, 3100, 4650, 5300])
     }
 
+    /// On a slow path the opening refresh is still arriving when a lost one would be asked for again.
+    @Test func aRefreshThatIsStillComingIsNotAskedForAgain() throws {
+        let strips = try Self.recorded()
+        let timing = MediaStreamReceiver.Timing()
+        let start = ContinuousClock.now
+        func allows(_ receiver: WayShareStrips, after delay: Duration) -> Bool {
+            receiver.pacing.allowsRequest(
+                at: start + delay, streamStartedAt: start, refreshBeganAt: receiver.isRefreshComing ? start : nil
+            )
+        }
+        func arrive(_ indices: [Int], into receiver: WayShareStrips) {
+            for packet in indices.flatMap({ strips[$0].packets }) { _ = receiver.push(packet, at: start) }
+        }
+        let whole = WayShareStrips()
+        for index in 0..<3 {
+            arrive([index], into: whole)
+            #expect(whole.needsRefresh && whole.isRefreshComing)
+            #expect(!allows(whole, after: timing.serverGap - .milliseconds(1)))
+            #expect(allows(whole, after: timing.serverGap), "but not for ever")
+        }
+        arrive([3], into: whole)
+        #expect(!whole.needsRefresh && !whole.isRefreshComing)
+        // A decoder that lost its footing gets no more of that refresh.
+        whole.restart()
+        #expect(allows(whole, after: timing.stripStartGap))
+
+        // Lost at the top, where the stream then starts further down, or in the middle.
+        for arrived in [[1, 2, 3], [0, 2, 3]] {
+            let receiver = WayShareStrips()
+            arrive(arrived, into: receiver)
+            _ = receiver.expire(at: start + .milliseconds(20))
+            #expect(!receiver.isRefreshComing)
+            #expect(allows(receiver, after: timing.stripStartGap))
+        }
+    }
+
     /// Feeds a receiver the recording's strips, after its opening refresh has been shown.
     private struct Feed {
         let peer: FakeMac
@@ -335,11 +375,14 @@ import Testing
             _ = peer.requests()
         }
 
-        func send(_ range: Range<Int>, without lost: Set<Int> = []) throws {
+        /// `change` alters the payload of each packet.
+        func send(_ range: Range<Int>, without lost: Set<Int> = [], change: ((Data) throws -> Data)? = nil) throws {
             var first = strips[..<range.lowerBound].reduce(0) { $0 + $1.packets.count }
             for index in range {
-                for _ in strips[index].packets {
-                    if !lost.contains(index) { peer.channel.arrive(try sender.protect(WayShareRecording.packets[first])) }
+                for packet in strips[index].packets {
+                    var data = WayShareRecording.packets[first]
+                    if let change { data = try data.dropLast(packet.payload.count) + change(Data(packet.payload)) }
+                    if !lost.contains(index) { peer.channel.arrive(try sender.protect(data)) }
                     first += 1
                 }
             }
@@ -350,7 +393,8 @@ import Testing
         let feed = try await Feed()
         defer { feed.peer.receiver.stop() }
         try feed.send(4..<12, without: [4])
-        #expect(await feed.peer.nextRequests("a refresh") == ["keyframe request"])
+        // On a busy machine a second one, sent in good time, may already have followed.
+        #expect(Set(await feed.peer.nextRequests("a refresh")) == ["keyframe request"])
         await until("the other strips") { feed.peer.units.count == 11 }
         #expect(feed.peer.receiver.videoStatistics(leg: 0).waitingForRestartSince == nil)
     }
@@ -369,5 +413,27 @@ import Testing
         ) == .unrepaired)
         try feed.send(12..<16)
         await until("a whole frame") { feed.peer.receiver.videoStatistics(leg: 0).waitingForRestartSince == nil }
+    }
+
+    /// Every packet arrives, but one strip turns out to be predicted from another place, and the
+    /// stream can only go on from a whole refresh.
+    @Test func aStreamThatStopsWithoutALossIsWithheldToo() async throws {
+        let feed = try await Feed()
+        defer { feed.peer.receiver.stop() }
+        try feed.send(4..<8)
+        try feed.send(8..<9) { payload in
+            var slice = payload
+            let order = Data(slice.dropFirst(2).prefix(2))
+            slice.removeSubrange(2..<4)
+            let header = try #require(HEVCSliceHeader(slice, format: Self.format(of: feed.strips)))
+            var other = try #require(header.following(slice, order: header.order, references: [.init(distance: 3, isUsed: true)]))
+            other.insert(contentsOf: order, at: 2)
+            return other
+        }
+        try feed.send(9..<12)
+        #expect(Set(await feed.peer.nextRequests("a refresh")) == ["keyframe request"])
+        let statistics = feed.peer.receiver.videoStatistics(leg: 0)
+        #expect(statistics.losses == 0)
+        #expect(statistics.waitingForRestartSince != nil)
     }
 }

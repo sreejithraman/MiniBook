@@ -134,8 +134,12 @@ import Testing
         #expect(header.following(slice, order: 9, references: header.references) == slice)
         #expect(header.startingSequence(slice) == nil, "it is not intra")
         // Other numbers change nothing behind the header.
-        let other = try #require(header.following(slice, order: 7, references: [.init(distance: 1, isUsed: false), .init(distance: 3, isUsed: true)]))
-        #expect(other == stream.sliceAlike(order: 7, usesSAO: usesSAO))
+        let references = [HEVCSliceHeader.Reference(distance: 1, isUsed: false), .init(distance: 3, isUsed: true)]
+        let other = try #require(header.following(slice, order: 7, references: references))
+        let read = try #require(HEVCSliceHeader(other, format: format))
+        #expect(read.order == 7)
+        #expect(read.references == references)
+        #expect(read.following(other, order: 9, references: header.references) == slice)
     }
 
     @Test(arguments: [4, 8, 16] as [UInt32])
@@ -194,16 +198,5 @@ import Testing
             _ = header.startingSequence(units[3])
             _ = header.following(units[3], order: 10, references: header.references)
         }
-    }
-}
-
-private extension HEVCSliceHeaderTests.Stream {
-    /// As ``slice(order:distance:usesSAO:)`` with distance 3, also keeping the picture before it.
-    func sliceAlike(order: UInt32, usesSAO: Bool) -> Data {
-        guard let format = HEVCSliceHeader.Format(parameterSets: sets) else { return Data() }
-        let alike = slice(order: order, distance: 3, usesSAO: usesSAO)
-        return HEVCSliceHeader(alike, format: format)?.following(
-            alike, order: order, references: [.init(distance: 1, isUsed: false), .init(distance: 3, isUsed: true)]
-        ) ?? Data()
     }
 }

@@ -177,8 +177,13 @@ public final class MediaStreamReceiver: Sendable {
 
         /// Whether a restart request made now would be read, rather than discarded as too soon.
         func acceptsRestartRequest(at now: ContinuousClock.Instant) -> Bool {
-            if let strips { return strips.pacing.allowsRequest(at: now, streamStartedAt: streamStartedAt) }
-            guard let since = [streamStartedAt, lastRestartPointAt].compactMap({ $0 }).max() else { return true }
+            let since = [streamStartedAt, lastRestartPointAt].compactMap { $0 }.max()
+            if let strips {
+                return strips.pacing.allowsRequest(
+                    at: now, streamStartedAt: streamStartedAt, refreshBeganAt: strips.isRefreshComing ? since : nil
+                )
+            }
+            guard let since else { return true }
             return now - since >= timing.serverGap
         }
 
@@ -255,7 +260,8 @@ public final class MediaStreamReceiver: Sendable {
         public var serverGap: Duration = .milliseconds(1050)
         /// How long to wait for an answer before asking again.
         public var repeatInterval: Duration = .milliseconds(500)
-        /// How long after its first packet a stream of strips is asked for another refresh.
+        /// How long after its first packet a stream of strips is asked for another refresh at the
+        /// earliest, when some of the first one is known to be lost. Otherwise `serverGap` holds.
         public var stripStartGap: Duration = .milliseconds(250)
         /// WayShare's own rules, on a stream of strips. It drops a request within half a second of
         /// the last one it answered, and three requests within two seconds cut its bitrate by 30 %

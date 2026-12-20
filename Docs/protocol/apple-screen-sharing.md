@@ -579,12 +579,14 @@ What follows for a viewer:
   4.4 and 5.5 % with that strip held still and 1.2, 5.4 and 7.1 % with the whole display held
   still. A pattern of saturated flat colours is the exception: at 2 % it did worse moving (5.3 %) than
   still (1.6 %).
-- **Ask at once, but not often**: at most two requests in 2.2 s, 650 ms apart.
+- **Ask at once, but not often**: at most two requests in 2.2 s, 650 ms apart. Leave a refresh that is
+  still arriving with nothing lost the time to do so.
 - **Tell a pause from a loss.** A Mac's Wi-Fi was seen to hold everything back for 90–110 ms twice a
   second. A missing packet counts as lost 15 ms after a later one arrived, and only after 200 ms when
   nothing follows.
 - **Report less bandwidth when packets are lost.** Nothing else slows WayShare down on a path that
-  drops packets instead of queueing them.
+  drops packets instead of queueing them. Judge by several hundred packets at a time: a weak radio that
+  loses 3 % at any rate now and then loses 10 % of a few dozen.
 
 ### Profiles
 
