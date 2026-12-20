@@ -127,7 +127,7 @@ struct WorkspaceMap: View {
                         .foregroundStyle(Color.supportingText)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    if session.files.isSigningIn {
+                    if session.isOpeningWindows {
                         ProgressView().frame(width: 44, height: 44)
                     } else {
                         Button("Show Windows") { session.setShowsWindows(true) }

@@ -17,6 +17,7 @@
     "5900" : {},
     "^[%lld more window](inflect: true) on Workspace %lld" : {},
     "^[%lld window](inflect: true)" : {},
+    "A terminal is opening on “%@”. Once you see it, tap Add This iPhone to run this there:" : {},
     "About" : {},
     "About Dragging Files" : {},
     "Accepted %@" : {},
@@ -27,6 +28,7 @@
     "Add a Computer" : {},
     "Add Computer" : {},
     "Add Key" : {},
+    "Add This iPhone" : {},
     "Address" : {},
     "Add…" : {},
     "All Windows" : {},
@@ -77,6 +79,7 @@
     "Controls and Gestures" : {},
     "Copied" : {},
     "Copies the selection on %@" : {},
+    "Copy Command" : {},
     "Copy Public Key" : {},
     "Copy to %@" : {},
     "Couldn’t Delete File" : {},
@@ -247,6 +250,7 @@
     "Only the tunnel uses this server. Files, and windows on a Linux desktop, sign in to the computer itself." : {},
     "Open Settings" : {},
     "Open Tailscale" : {},
+    "Open Terminal Again" : {},
     "Opens a simulated Mac on this device." : {},
     "Opens Files" : {},
     "Opens this folder" : {},
@@ -318,6 +322,8 @@
     "Server" : {},
     "Session" : {},
     "Session Ended" : {},
+    "Set Up" : {},
+    "Set Up Windows" : {},
     "Setting Up a Mac" : {},
     "Settings" : {},
     "Settings…" : {},
@@ -382,6 +388,7 @@
     "The user name or password is incorrect." : {},
     "This demo runs entirely on your device." : {},
     "This folder is empty." : {},
+    "This iPhone will be able to sign in to your account there over SSH, for windows and files." : {},
     "This Server’s Identity Has Changed" : {},
     "This session is no longer open." : {},
     "Through an SSH Tunnel" : {},
@@ -420,7 +427,8 @@
     "Workspace %lld" : {},
     "Workspaces" : {},
     "Zoom" : {},
-    "“%@” couldn’t be read." : {}
+    "“%@” couldn’t be read." : {},
+    "“%@” doesn’t know this iPhone yet. MiniBook can make a key for it, then open a terminal there to add the key." : {}
   },
   "version" : "1.0"
 }

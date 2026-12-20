@@ -283,6 +283,8 @@ public final class ScriptedSSHConnector: SSHConnecting {
         /// Private keys that log in, with the passphrase each needs (`nil` for none). A key that
         /// signs where it is kept is listed by its public key, with `nil`.
         public var authorizedKeys: [Data: String?] = [:]
+        /// Any key logs in, and nothing else does.
+        public var acceptsOnlyKeys = false
         /// The password that logs in, if passwords are accepted.
         public var password: String?
         /// A question-and-answer login, offered when passwords are not.
@@ -390,6 +392,10 @@ public final class ScriptedSSHConnector: SSHConnecting {
 
     private func authenticate(_ login: SSHLogin, prompts: any PromptHandler) async throws(SSHConnectionError) {
         let context = login.promptContext
+        if server.acceptsOnlyKeys {
+            guard login.signer != nil || login.privateKey != nil else { throw .authenticationFailed }
+            return
+        }
         if server.authorizedKeys.isEmpty, server.password == nil, server.keyboardInteractive == nil { return }
 
         if let signer = login.signer, server.authorizedKeys[signer.publicKey] != nil, signer.sign(Data("challenge".utf8)) != nil {

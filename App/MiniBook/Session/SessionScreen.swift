@@ -67,6 +67,10 @@ struct SessionScreen: View {
             PromptSheet(pending: pending, broker: session.prompts, computerName: session.title)
                 .preferredColorScheme(userColorScheme)
         }
+        .sheet(item: Binding(get: { session.windowSetup }, set: { if $0 == nil { session.cancelWindowSetup() } })) { setup in
+            WindowSetupSheet(setup: setup, session: session)
+                .preferredColorScheme(userColorScheme)
+        }
         .sheet(isPresented: Binding(get: { session.uiState.isFilesPresented }, set: { session.setFilesPresented($0) })) {
             FilesSheet(session: session)
                 .preferredColorScheme(userColorScheme)

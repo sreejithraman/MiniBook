@@ -437,6 +437,7 @@ public enum OmarchyShortcut: Sendable {
     case fullScreen
     case float
     case close
+    case terminal
 
     /// What it does, for a shortcut that is about the window with the focus.
     var windowAction: HyprlandCommand.WindowAction? {
@@ -444,7 +445,7 @@ public enum OmarchyShortcut: Sendable {
         case .fullScreen: .fullScreen
         case .float: .float
         case .close: .close
-        case .menu, .apps: nil
+        case .menu, .apps, .terminal: nil
         }
     }
 
@@ -458,6 +459,8 @@ public enum OmarchyShortcut: Sendable {
             Shortcut(id: "omarchy.apps", title: String(localized: "Apps", bundle: #bundle), category: .system, modifiers: [.leftCommand, .leftOption], key: .space)
         case .float:
             Shortcut(id: "omarchy.float", title: String(localized: "Float Window", bundle: #bundle), category: .windows, modifiers: .leftCommand, key: .t)
+        case .terminal:
+            Shortcut(id: "omarchy.terminal", title: String(localized: "Terminal", bundle: #bundle), category: .system, modifiers: .leftCommand, key: .returnOrEnter)
         case .menu:
             Shortcut(id: "omarchy.menu", title: String(localized: "Omarchy Menu", bundle: #bundle), category: .system, modifiers: .leftCommand, key: .space)
         }

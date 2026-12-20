@@ -757,6 +757,99 @@ private final class HeldFiles: FileTransfer {
         #expect(!model.showsWindows && connector.logins.count == 1)
     }
 
+    /// Asks for windows of a desktop that turns this device down, up to the offer to set it up.
+    private func offeredSetup(_ model: SessionModel) async throws {
+        model.setShowsWindows(true)
+        try await waitUntil { model.prompts.pending != nil }
+        model.prompts.reply(.trustHostKey(remember: true))
+        try await waitUntil { !model.showsWindows }
+        try #require(model.windowSetup != nil)
+    }
+
+    private func typed(_ session: SimulatedSession) -> String {
+        session.receivedInput.map { if case .text(let text) = $0 { text } else { "" } }.joined()
+    }
+
+    @Test func aDesktopThatTurnsThisDeviceDownIsSetUpFromTheSession() async throws {
+        var (fixture, connector) = try Self.withSSH { $0.acceptsOnlyKeys = true }
+        fixture.clock = HastyClock()
+        let model = try await docked(fixture)
+        defer { model.disconnect() }
+        try await offeredSetup(model)
+        #expect(model.windowSetup?.command == nil && model.windowSetup?.problem == nil && model.banner == nil)
+        #expect(fixture.repository.record(id: fixture.computer.id)?.configuration.tunnel.keyName == nil)
+
+        model.beginWindowSetup()
+        let command = try #require(model.windowSetup?.command)
+        let store = SSHKeyStore(secrets: fixture.secrets)
+        let key = try #require(try store.all().first)
+        #expect(command.contains("\(key.type) \(try #require(key.publicKey).base64EncodedString()) "))
+        #expect(key.storage.protection == .thisDeviceOnly)
+        let session = fixture.backend.sessions[0]
+        // Nothing is typed before the user has seen the terminal.
+        #expect(keys(session) == [.leftCommand, .returnOrEnter] && typed(session).isEmpty)
+
+        model.finishWindowSetup()
+        #expect(model.windowSetup == nil && model.isOpeningWindows)
+        #expect(typed(session) == command && keys(session).last == .returnOrEnter)
+        try await waitUntil { model.desk.state != nil }
+        #expect(connector.logins.last?.privateKey == (try store.privateKey(named: key.name)))
+        // Kept for Files and for later sessions.
+        #expect(fixture.repository.record(id: fixture.computer.id)?.configuration.tunnel.keyName == key.name)
+    }
+
+    @Test func aSetupThatDidNotWorkIsOfferedAgainWithTheSameKey() async throws {
+        var (fixture, connector) = try Self.withSSH { $0.acceptsOnlyKeys = true }
+        fixture.clock = HastyClock()
+        let model = try await docked(fixture)
+        defer { model.disconnect() }
+        try await offeredSetup(model)
+        model.beginWindowSetup()
+        let command = model.windowSetup?.command
+        connector.server.failure = .authenticationFailed
+        model.finishWindowSetup()
+        try await waitUntil { model.windowSetup != nil }
+        #expect(model.windowSetup?.problem != nil && !model.showsWindows && connector.logins.count == 2)
+        model.beginWindowSetup()
+        #expect(model.windowSetup?.command == command && model.windowSetup?.problem == nil)
+
+        model.copyWindowSetupCommand()
+        #expect(model.windowSetup == nil && model.banner != nil)
+        let text = try #require(command)
+        let pasteboard = fixture.pasteboard
+        try await waitUntil { () async -> Bool in await pasteboard.items == [ClipboardItem(text: text)] }
+        #expect(typed(fixture.backend.sessions[0]) == text)
+    }
+
+    /// A key of the user's own is used as it is, and its name, which can be anything, stays out of the shell.
+    @Test func theKeyChosenForTheComputerIsTheOneAdded() async throws {
+        var (fixture, _) = try Self.withSSH { $0.failure = .authenticationFailed }
+        let store = SSHKeyStore(secrets: fixture.secrets)
+        let key = try store.generate(named: "mine'; touch pwned; '")
+        fixture.computer.tunnel.keyName = key.name
+        let model = try await docked(fixture)
+        defer { model.disconnect() }
+        model.setShowsWindows(true)
+        try await waitUntil { model.windowSetup != nil }
+        model.beginWindowSetup()
+        let command = try #require(model.windowSetup?.command)
+        #expect(command.contains(try #require(key.publicKey).base64EncodedString()) && !command.contains("pwned"))
+        #expect(try store.all().count == 1)
+        model.cancelWindowSetup()
+        #expect(model.windowSetup == nil)
+    }
+
+    /// The key chosen for a computer belongs to its tunnel, when that goes through another server.
+    @Test func noSetupIsOfferedWhereItsKeyWouldNotBeUsed() async throws {
+        var (fixture, _) = try Self.withSSH { $0.failure = .authenticationFailed }
+        fixture.computer.tunnel.host = "gateway.example"
+        let model = try await docked(fixture)
+        defer { model.disconnect() }
+        model.setShowsWindows(true)
+        try await waitUntil { model.banner != nil }
+        #expect(model.windowSetup == nil)
+    }
+
     /// Whether the app asked or the user did.
     @Test func turningDownWindowsAskedForIsNotForgottenOnReconnecting() async throws {
         let (fixture, connector) = try Self.withSSH(sessions: 2) { $0.delay = .milliseconds(50) }
@@ -779,7 +872,8 @@ private final class HeldFiles: FileTransfer {
         var now: Date { Date() }
         var uptime: Double { ProcessInfo.processInfo.systemUptime }
         func sleep(for duration: Duration) async throws {
-            try await Task.sleep(for: duration == HyprlandDesk.patience ? .milliseconds(30) : duration == HyprlandDesk.interval ? .milliseconds(10) : duration)
+            let hurried: [Duration: Duration] = await [HyprlandDesk.patience: .milliseconds(30), HyprlandDesk.interval: .milliseconds(10), SessionModel.setupDelay: .milliseconds(10)]
+            try await Task.sleep(for: hurried[duration] ?? duration)
         }
     }
 

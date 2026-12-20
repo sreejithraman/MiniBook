@@ -73,6 +73,8 @@ public final class FileAccessModel {
     /// The last sign-in ended because the user did not answer it or did not trust the server, or the
     /// server did not accept the login. Trying again would only ask again.
     @ObservationIgnored private(set) var wasTurnedDown = false
+    /// The last sign-in failed because the server did not accept the login.
+    @ObservationIgnored private(set) var wasRefused = false
     /// Called whenever ``transfer`` changes, with the new value. The session hands it to its
     /// ``TransferQueue``.
     @ObservationIgnored public var onTransferChanged: (((any FileTransfer)?) -> Void)?
@@ -223,6 +225,7 @@ public final class FileAccessModel {
         let preset = known.flatMap { $0.username == target.username && !$0.password.isEmpty ? $0.password : nil }
         failure = nil
         wasTurnedDown = false
+        wasRefused = false
         generation += 1
         let token = generation
         let prompts = CurrentSignInPrompts(prompts: prompts) { [weak self] in self?.generation == token }
@@ -247,12 +250,22 @@ public final class FileAccessModel {
             case .failure(.cancelled):
                 self.wasTurnedDown = true
             case .failure(let error):
-                self.wasTurnedDown = error == .hostKeyRejected || error == .authenticationFailed
+                self.wasRefused = error == .authenticationFailed
+                self.wasTurnedDown = error == .hostKeyRejected || self.wasRefused
                 self.failure = error.fileAccessMessage(server: target.server)
             }
             self.refresh(transferChanged: self.own != nil)
         }
         refresh(transferChanged: false)
+    }
+
+    /// Whether signing in uses the key chosen for the computer. One for a tunnel through another
+    /// server does not apply.
+    var usesChosenKey: Bool { ssh != nil && computer?.tunnelServerIsComputer == true }
+
+    /// Signs in with this key from now on.
+    func chooseKey(named name: String) {
+        computer?.tunnel.keyName = name
     }
 
     /// Stops signing in, or closes the connection ``signIn()`` opened. Does nothing to file transfer

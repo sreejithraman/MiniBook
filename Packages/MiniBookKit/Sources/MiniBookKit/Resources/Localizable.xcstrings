@@ -28,6 +28,7 @@
     "Change how the saved passwords of “%@” are protected." : {},
     "Choose Privacy & Security, then Local Network." : {},
     "Close Window" : {},
+    "Command Copied" : {},
     "Computer Is Busy" : {},
     "Computer’s Identity Can’t Be Checked" : {},
     "Computer’s Identity Not Verified" : {},
@@ -110,6 +111,7 @@
     "Require Touch ID" : {},
     "Resuming…" : {},
     "Right" : {},
+    "Run it in a terminal on “%@”, then tap Show Windows." : {},
     "Screen Sharing Isn’t Encrypted" : {},
     "Secure Enclave" : {},
     "Secure Enclave Key" : {},
@@ -132,6 +134,7 @@
     "Tailscale looks connected on this device. Check that it’s connected on the computer too." : {},
     "Tailscale looks connected on this device. Check that it’s connected on the SSH server too." : {},
     "Tailscale looks off on this device. Turn it on, and MiniBook tries again when you return." : {},
+    "Terminal" : {},
     "The away address uses the same port as the first one. Enter it without a port." : {},
     "The computer didn’t respond. Check that it’s awake, on the network, and has Screen Sharing turned on.%@" : {},
     "The computer sent something MiniBook didn’t expect." : {},
@@ -206,7 +209,8 @@
     "“%@” didn’t accept the sign-in." : {},
     "“%@” didn’t answer over SSH. Check that Remote Login is turned on." : {},
     "“%@” didn’t respond. Check that it’s awake, on the network, and has Screen Sharing turned on.%@" : {},
-    "“%@” proved its identity before, but what answered now can’t. It may not be your computer. Your password wasn’t sent." : {}
+    "“%@” proved its identity before, but what answered now can’t. It may not be your computer. Your password wasn’t sent." : {},
+    "“%@” still didn’t accept this iPhone. Check in the terminal that the command ran without an error, and as the user you sign in as." : {}
   },
   "version" : "1.0"
 }
