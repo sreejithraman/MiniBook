@@ -510,7 +510,7 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
 
     /// With something already copied, wayshare 0.4.0 can send it in clear before its keys, however
     /// long it is. It is asked for again once: a later request would bring back an old copy.
-    @Test(arguments: [14, 1_500_000])
+    @Test(.timeLimit(.minutes(1)), arguments: [14, 1_500_000])
     func textWayshareSendsBeforeItsKeysIsDroppedAndAskedForAgain(length: Int) async throws {
         let text = String(repeating: "a", count: length)
         var options = Self.wayshare
