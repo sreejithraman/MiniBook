@@ -30,6 +30,8 @@ targets:
     platform: iOS
     sources:
       - path: App/MiniBook
+        # A Dev app has another one, which would leave this to be copied as a resource.
+        excludes: [Info.plist]
       - path: NOTICE
         buildPhase: resources
     dependencies:

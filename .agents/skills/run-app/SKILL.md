@@ -28,6 +28,10 @@ Check local configuration with `Scripts/env.sh check MINIBOOK_DEVELOPMENT_PROFIL
 On a Mac, [install-on-device.sh](scripts/install-on-device.sh) builds, installs and launches using
 that configuration. For an existing CI archive use the [signing instructions](../../../Docs/testing.md#continuous-integration-and-releases).
 
+To let the owner try a branch on their own device, make a [Dev app](../../../Docs/testing.md#dev-apps)
+with `Scripts/dev-build.sh`. MiniBook's own app ID from outside TestFlight cannot be installed over a
+TestFlight copy, and deleting that copy loses the saved computers.
+
 Use the authorised device and signing profile. Keep identifiers, signing material and local paths
 private. Only the owner can unlock the device or approve trust. If the profile does not cover the
 app and device, report the mismatch without changing the developer account.

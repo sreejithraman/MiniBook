@@ -216,6 +216,27 @@ xcrun devicectl device process launch --device <device udid> --terminate-existin
 `xcrun devicectl list devices` lists the devices. Launching fails while the device is locked; the
 install still succeeds. Launch arguments follow a `--`.
 
+### Dev apps
+
+A Dev app installs beside MiniBook, so a branch can be tried on a device without touching the app from
+TestFlight or its saved computers:
+
+```
+Scripts/dev-build.sh archive [--label <what is being tried>]
+Scripts/dev-build.sh list
+Scripts/dev-build.sh release <slot>
+```
+
+There are four, MiniBook Dev to MiniBook Dev 4, each with its own icon colour, so several branches can
+be installed at once. A branch keeps its app from one build to the next, and Settings → About names
+the branch. Releasing a slot when its work is finished lets another branch use the app; the computers
+saved in it stay.
+
+The archive in `Artifacts/dev` is unsigned. Export it with a development or ad hoc profile that covers
+the device and the app ID it prints, `world.sree.minibook.dev` or `.dev2` to `.dev4`. A wildcard
+profile covers them all. An ad hoc build with MiniBook's own app ID is no substitute: iOS refuses to
+install it over a copy from TestFlight.
+
 ## Testing by hand
 
 ```
