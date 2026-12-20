@@ -63,6 +63,9 @@ enum HyprlandCommand {
     case focusWindow(HyprlandState.Window.ID)
     /// To a workspace by Hyprland's own number, leaving the focus where it is.
     case moveWindow(HyprlandState.Window.ID, toWorkspace: Int)
+    case closeWindow(HyprlandState.Window.ID)
+    case toggleFullScreen(HyprlandState.Window.ID)
+    case toggleFloating(HyprlandState.Window.ID)
 
     /// A command line for any login shell. A login over SSH is not part of the desktop's session,
     /// so it asks the user's service manager which Hyprland is the one on screen.
@@ -92,6 +95,9 @@ enum HyprlandCommand {
         case .focusWindow(let id): #"hl.dsp.focus({ window = "address:\#(id)" })"#
         case .moveWindow(let id, let number):
             #"hl.dsp.window.move({ workspace = "\#(number)", follow = false, window = "address:\#(id)" })"#
+        case .closeWindow(let id): #"hl.dsp.window.close({ window = "address:\#(id)" })"#
+        case .toggleFullScreen(let id): #"hl.dsp.window.fullscreen({ mode = "fullscreen", window = "address:\#(id)" })"#
+        case .toggleFloating(let id): #"hl.dsp.window.float({ action = "toggle", window = "address:\#(id)" })"#
         }
     }
 
@@ -289,22 +295,18 @@ public final class HyprlandDesk {
         request(.moveWindow(window, toWorkspace: state.hyprlandNumber(of: workspace)))
     }
 
-    /// A shortcut that may have changed the windows was sent.
-    func sent(_ shortcut: OmarchyShortcut) {
-        // Another tap is not for whichever window is next, until that is known and shown. An answer
-        // from before this one does not know it.
-        if shortcut == .close, state != nil, !isChanging {
-            state?.focusedWindow = nil
-            line?.changes += 1
-        }
-        restart(after: Self.shortcutDelay)
+    /// Does to the window with the focus what a shortcut would. It goes by the window's address, so
+    /// that a tap that was late, or one too many, does nothing to another window.
+    func perform(_ command: (HyprlandState.Window.ID) -> HyprlandCommand) {
+        guard let window = state?.focusedWindow else { return }
+        request(command(window))
+        // The answer comes before a window has had the time to close.
+        shortcutSent()
     }
 
-    /// Whether the desktop has yet to answer for a change shown here already.
-    var isChanging: Bool { line?.change != nil }
-
-    func waitForChanges() async {
-        while let change = line?.change { await change.value }
+    /// A shortcut that may have changed the windows was sent.
+    func shortcutSent() {
+        restart(after: Self.shortcutDelay)
     }
 
     /// Looks once, or waits for the look under way, and says whether there is a Hyprland to see.
@@ -366,8 +368,6 @@ public final class HyprlandDesk {
         case .nonsense:
             if line.isDoubtful { state = nil }
             line.isDoubtful = true
-            // A change that was refused left the focus where it was.
-            if case .look = command {} else { state?.focusedWindow = nil }
         case .none(let loss):
             state = nil
             // Nobody misses what is not on screen. Whoever looks next finds out again.
@@ -423,11 +423,13 @@ public enum OmarchyShortcut: Sendable {
     case float
     case close
 
-    /// Whether it does something to the window with the focus.
-    var actsOnWindow: Bool {
+    /// What does the same over SSH to one window, for a shortcut that is about the one with the focus.
+    var command: ((HyprlandState.Window.ID) -> HyprlandCommand)? {
         switch self {
-        case .fullScreen, .float, .close: true
-        case .menu, .apps: false
+        case .fullScreen: HyprlandCommand.toggleFullScreen
+        case .float: HyprlandCommand.toggleFloating
+        case .close: HyprlandCommand.closeWindow
+        case .menu, .apps: nil
         }
     }
 
@@ -499,6 +501,9 @@ final class ScriptedHyprland: Sendable {
                       let client = desk.clients.first(where: { $0.address == match.1 }) {
                 desk.current = client.workspace
                 desk.focused = client.address
+            } else if let match = plain.firstMatch(of: /window\.close\({ window = "address:(0x[0-9a-f]+)" }\)/) {
+                desk.clients.removeAll { $0.address == match.1 }
+                if desk.focused == String(match.1) { desk.focused = desk.clients.first { $0.workspace == desk.current }?.address }
             } else if let match = plain.firstMatch(of: /window\.move\({ workspace = "(\d+)", follow = false, window = "address:(0x[0-9a-f]+)" }\)/),
                       let index = desk.clients.firstIndex(where: { $0.address == match.2 }), let workspace = Int(match.1) {
                 desk.clients[index].workspace = workspace

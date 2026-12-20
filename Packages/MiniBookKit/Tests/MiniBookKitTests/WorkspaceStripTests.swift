@@ -87,7 +87,8 @@ import Testing
 
     /// The script is one single-quoted argument, so nothing in it may end the quotes.
     @Test func commandsAreOneArgumentForAnyShell() {
-        for command in [HyprlandCommand.look, .focusWorkspace(21, perMonitor: false), .focusWorkspace(2, perMonitor: true), .focusWindow("0xa1"), .moveWindow("0xa1", toWorkspace: 22)] {
+        for command in [HyprlandCommand.look, .focusWorkspace(21, perMonitor: false), .focusWorkspace(2, perMonitor: true), .focusWindow("0xa1"), .moveWindow("0xa1", toWorkspace: 22),
+                        .closeWindow("0xa1"), .toggleFullScreen("0xa1"), .toggleFloating("0xa1")] {
             #expect(command.commandLine.hasPrefix("exec sh -c '") && command.commandLine.hasSuffix("'"))
             #expect(command.commandLine.count { $0 == "'" } == 2)
         }
@@ -245,14 +246,15 @@ import Testing
 
         // Where it already is, or a window that has gone, is not worth asking about. Shown on another
         // monitor the number is not this workspace's.
-        let asked = commands.withLock { $0.count }
+        func moves() -> Int { commands.withLock { $0.count { $0.contains("dispatch") } } }
+        let asked = moves()
         desk.move("0xa1", to: 4, on: shown)
         desk.move("0xff", to: 2, on: shown)
         var other = shown
         other.block = nil
         desk.move("0xa1", to: 2, on: other)
-        await desk.waitForChanges()
-        #expect(commands.withLock { $0.count } == asked)
+        #expect(await desk.look())
+        #expect(moves() == asked)
     }
 
     @Test func aBrokenConnectionIsReportedOnce() async throws {
@@ -291,7 +293,7 @@ import Testing
         defer { desk.endWatching() }
         async let first = desk.look()
         try await Task.sleep(for: .milliseconds(20))
-        desk.sent(.fullScreen)
+        desk.shortcutSent()
         #expect(await first)
     }
 
@@ -349,32 +351,10 @@ import Testing
         })
         #expect(await desk.look())
         for number in [2, 4, 5, 3] + Array(repeating: 1, count: 8) + [3] { desk.focus(workspace: number) }
-        #expect(desk.isChanging && desk.state?.currentWorkspace == 3)
+        #expect(desk.state?.currentWorkspace == 3)
         #expect(await desk.look())
-        #expect(!desk.isChanging && desk.state?.focusedWindow == "0xc1")
+        #expect(desk.state?.focusedWindow == "0xc1")
         #expect(order.withLock { $0 } == ["look", "2", "4", "5", "3"] + Array(repeating: "1", count: 8) + ["3", "look"])
-    }
-
-    @Test func anAnswerFromBeforeAWindowWasClosedDoesNotShowItAgain() async throws {
-        let scripted = ScriptedHyprland()
-        let asked = Mutex(0), isHeld = Mutex(false)
-        let desk = HyprlandDesk(clock: SystemClock())
-        desk.connect(Shell { command in
-            let answer = scripted.run(command)
-            asked.withLock { $0 += 1 }
-            while isHeld.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(5)) }
-            return answer
-        })
-        #expect(await desk.look())
-        isHeld.withLock { $0 = true }
-        let look = Task { await desk.look() }
-        try await waitUntil { asked.withLock { $0 } == 2 }
-        desk.sent(.close)
-        isHeld.withLock { $0 = false }
-        _ = await look.value
-        #expect(desk.state != nil && desk.state?.focusedWindow == nil)
-        #expect(await desk.look())
-        #expect(desk.state?.focusedWindow == "0xa1")
     }
 
     @Test func everybodyWhoLooksAtOnceSharesOneLook() async throws {
@@ -503,14 +483,13 @@ private final class HeldFiles: FileTransfer {
         last.disconnect()
     }
 
-    /// A shortcut travels faster than a command, and must not close the window that had the focus.
-    @Test func closingAWindowJustTappedWaitsForItToHaveTheFocus() async throws {
-        let isFocused = Mutex(false), refuses = Mutex(false)
+    /// Shortcuts travel faster than commands and answers, and must not close another window.
+    @Test func closingAWindowClosesNoOtherHoweverOftenItIsTapped() async throws {
+        let isHeld = Mutex(true)
         let scripted = ScriptedHyprland()
         let (fixture, _) = try Self.withSSH {
             $0.shell = { command in
-                while command.contains("dispatch"), !isFocused.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(5)) }
-                if refuses.withLock({ $0 }) { throw TransportError.unreachable(detail: "refused") }
+                while command.contains("dispatch"), isHeld.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(5)) }
                 return scripted.run(command)
             }
         }
@@ -518,43 +497,24 @@ private final class HeldFiles: FileTransfer {
         defer { model.disconnect() }
         model.setShowsWindows(true)
         try await trust(model)
-        let session = fixture.backend.sessions[0]
-        model.focusWindow(try #require(model.desk.state?.windows[2]?.last))
+        let window = try #require(model.desk.state?.windows[2]?.last)
+        model.focusWindow(window)
         model.perform(OmarchyShortcut.close)
-        // Tapped again because nothing happened, it is not for the window after that.
+        // Tapped again because nothing happened.
         model.perform(OmarchyShortcut.close)
         model.perform(OmarchyShortcut.menu)
-        try await Task.sleep(for: .milliseconds(50))
-        #expect(keys(session) == [.leftCommand, .space])
-        isFocused.withLock { $0 = true }
-        try await waitUntil { keys(session) == [.leftCommand, .space, .leftCommand, .w] }
+        isHeld.withLock { $0 = false }
+        #expect(await model.desk.look())
+        let left = model.desk.state?.windows.values.flatMap { $0.map(\.id) }.sorted()
+        #expect(left == ["0xa1", "0xa2", "0xb1", "0xc1"] && model.desk.state?.focusedWindow == "0xb1")
+        // Only the menu is a key press.
+        #expect(keys(fixture.backend.sessions[0]) == [.leftCommand, .space])
 
-        try await Task.sleep(for: .milliseconds(50))
-        #expect(keys(session).count == 4)
-
-        // With the window that had the focus moved away, nothing shows which is next until it is known.
-        model.moveWindow("0xb2", toWorkspace: 3, on: try #require(model.desk.state))
-        model.perform(OmarchyShortcut.close)
-        await model.desk.waitForChanges()
-        #expect(model.desk.state?.focusedWindow == "0xb1" && model.desk.state?.workspace(of: "0xb2") == 3)
-
-        // One that is gone by then leaves the focus elsewhere, where nothing is to be closed.
-        model.focusWindow(.init(id: "0xdead", label: "", title: ""))
-        model.perform(OmarchyShortcut.close)
-        await model.desk.waitForChanges()
-        // Nor is there anything to close before it is known what has the focus.
+        // Until it is known which window has the focus there is none to close.
         model.goToWorkspace(1)
         model.perform(OmarchyShortcut.close)
-        model.goToWorkspace(3)
-        await model.desk.waitForChanges()
-        // A change that is refused leaves the focus where it was.
-        refuses.withLock { $0 = true }
-        model.focusWindow(try #require(model.desk.state?.windows[2]?.last))
-        model.perform(OmarchyShortcut.close)
-        await model.desk.waitForChanges()
-        model.perform(OmarchyShortcut.close)
-        try await Task.sleep(for: .milliseconds(50))
-        #expect(keys(session).count == 4)
+        #expect(await model.desk.look())
+        #expect(model.desk.state?.windows[1]?.count == 2)
     }
 
     @Test func theMapIsAPageOfTheLaptopDeckOnlyForOmarchyAndIsRemembered() async throws {
