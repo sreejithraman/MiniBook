@@ -1112,7 +1112,9 @@ final class SessionFlowTests: XCTestCase {
         app.buttons["strip-show-windows"].waitToExist().tap()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
         app.buttons["window-setup-begin"].waitToExist().tap()
-        app.buttons["window-setup-add"].waitToExist().tap()
+        let add = app.buttons["window-setup-add"].waitToExist()
+        wait(for: [expectation(for: NSPredicate(format: "isEnabled == true"), evaluatedWith: add)], timeout: 10)
+        add.tap()
         app.buttons["window-0xa1"].waitToExist()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "authorized_keys"))
     }

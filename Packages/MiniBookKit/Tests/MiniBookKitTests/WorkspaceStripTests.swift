@@ -766,6 +766,11 @@ private final class HeldFiles: FileTransfer {
         try #require(model.windowSetup != nil)
     }
 
+    private func finishSetup(_ model: SessionModel) async throws {
+        try await waitUntil { model.windowSetup?.isTerminalOpening == false }
+        model.finishWindowSetup()
+    }
+
     private func typed(_ session: SimulatedSession) -> String {
         session.receivedInput.map { if case .text(let text) = $0 { text } else { "" } }.joined()
     }
@@ -786,10 +791,17 @@ private final class HeldFiles: FileTransfer {
         #expect(command.contains("\(key.type) \(try #require(key.publicKey).base64EncodedString()) "))
         #expect(key.storage.protection == .thisDeviceOnly)
         let session = fixture.backend.sessions[0]
+        #expect(fixture.repository.record(id: fixture.computer.id)?.configuration.tunnel.keyName == nil)
         // Nothing is typed before the user has seen the terminal.
         #expect(keys(session) == [.leftCommand, .returnOrEnter] && typed(session).isEmpty)
 
+        // Nor by a second tap, which finds the next button in the same place.
         model.finishWindowSetup()
+        #expect(model.windowSetup != nil && typed(session).isEmpty)
+        model.setFilesPresented(true)
+        #expect(!model.uiState.isFilesPresented && !model.canPresent(.gestureGuide))
+
+        try await finishSetup(model)
         #expect(model.windowSetup == nil && model.isOpeningWindows)
         #expect(typed(session) == command && keys(session).last == .returnOrEnter)
         try await waitUntil { model.desk.state != nil }
@@ -807,7 +819,7 @@ private final class HeldFiles: FileTransfer {
         model.beginWindowSetup()
         let command = model.windowSetup?.command
         connector.server.failure = .authenticationFailed
-        model.finishWindowSetup()
+        try await finishSetup(model)
         try await waitUntil { model.windowSetup != nil }
         #expect(model.windowSetup?.problem != nil && !model.showsWindows && connector.logins.count == 2)
         model.beginWindowSetup()
@@ -835,8 +847,42 @@ private final class HeldFiles: FileTransfer {
         let command = try #require(model.windowSetup?.command)
         #expect(command.contains(try #require(key.publicKey).base64EncodedString()) && !command.contains("pwned"))
         #expect(try store.all().count == 1)
+
+        // A choice is made only once the command is used.
         model.cancelWindowSetup()
+        #expect(fixture.repository.record(id: fixture.computer.id)?.configuration.tunnel.keyName == nil)
         #expect(model.windowSetup == nil)
+    }
+
+    @Test func everyComputerGetsMiniBooksOwnKeyAndNoneThatOnlySharesItsName() throws {
+        let store = SSHKeyStore(secrets: InMemorySecretStore())
+        let brought = try store.generate(named: "MiniBook", storage: SSHKeyStorage(protection: SecretProtection(synchronizes: true)))
+        let own = try store.setupKey(chosen: nil)
+        #expect(own.name != brought.name)
+        #expect(try store.setupKey(chosen: nil) == own)
+        #expect(try store.setupKey(chosen: brought.name).name == brought.name)
+        #expect(try store.all().count == 2)
+    }
+
+    @Test func aPasswordTurnedDownForGoodIsNotKeptWhenTheKeyWorks() async throws {
+        var (fixture, connector) = try Self.withSSH { $0.password = "right" }
+        fixture.clock = HastyClock()
+        let saved = SecretKey.sshPassword(for: fixture.computer, server: fixture.computer.fileAccessTarget.server)
+        try fixture.secrets.setSecret("from before", for: saved)
+        let model = try await docked(fixture)
+        defer { model.disconnect() }
+        model.setShowsWindows(true)
+        try await waitUntil { model.prompts.pending != nil }
+        model.prompts.reply(.trustHostKey(remember: true))
+        while model.windowSetup == nil {
+            try await waitUntil { model.prompts.pending != nil || model.windowSetup != nil }
+            if model.prompts.pending != nil { model.prompts.reply(.credentials(username: "demo", password: "wrong"), remember: true) }
+        }
+        connector.server.acceptsOnlyKeys = true
+        model.beginWindowSetup()
+        try await finishSetup(model)
+        try await waitUntil { model.desk.state != nil }
+        #expect(try fixture.secrets.secret(for: saved) == "from before")
     }
 
     /// The key chosen for a computer belongs to its tunnel, when that goes through another server.
@@ -872,7 +918,8 @@ private final class HeldFiles: FileTransfer {
         var now: Date { Date() }
         var uptime: Double { ProcessInfo.processInfo.systemUptime }
         func sleep(for duration: Duration) async throws {
-            let hurried: [Duration: Duration] = await [HyprlandDesk.patience: .milliseconds(30), HyprlandDesk.interval: .milliseconds(10), SessionModel.setupDelay: .milliseconds(10)]
+            let hurried: [Duration: Duration] = await [HyprlandDesk.patience: .milliseconds(30), HyprlandDesk.interval: .milliseconds(10), SessionModel.setupDelay: .milliseconds(10),
+                                                         SessionModel.terminalDelay: .milliseconds(10)]
             try await Task.sleep(for: hurried[duration] ?? duration)
         }
     }

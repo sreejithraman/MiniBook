@@ -91,6 +91,7 @@ public final class FileAccessModel {
     @ObservationIgnored private let access: SecretAccess
     @ObservationIgnored private let accountCredentials: () -> (username: String, password: String)?
     @ObservationIgnored private let onSignedIn: () -> Void
+    @ObservationIgnored private let onRefused: (PromptContext) -> Void
 
     @ObservationIgnored private var computer: ComputerConfiguration?
     /// Where the session found the computer on this network.
@@ -116,18 +117,21 @@ public final class FileAccessModel {
     ///     session, if known. Tried first, so that signing in to the same account asks nothing.
     ///   - access: Unlocks an SSH key that requires the device owner.
     ///   - onSignedIn: Called when signing in succeeded: what was typed on the way was right.
+    ///   - onRefused: Called when the server did not accept the login: what was typed was wrong.
     public init(
         ssh: SSHServices?,
         prompts: any PromptHandler,
         access: SecretAccess = .denied,
         accountCredentials: @escaping () -> (username: String, password: String)? = { nil },
-        onSignedIn: @escaping () -> Void = {}
+        onSignedIn: @escaping () -> Void = {},
+        onRefused: @escaping (PromptContext) -> Void = { _ in }
     ) {
         self.ssh = ssh
         self.prompts = prompts
         self.access = access
         self.accountCredentials = accountCredentials
         self.onSignedIn = onSignedIn
+        self.onRefused = onRefused
     }
 
     /// File access for a session whose questions `broker` answers: the remote-desktop password the
@@ -138,7 +142,8 @@ public final class FileAccessModel {
             prompts: broker,
             access: broker.secretAccess,
             accountCredentials: { [weak broker] in broker?.knownCredentials(for: .remoteDesktop(host: "")) },
-            onSignedIn: { [weak broker] in broker?.connectionSucceeded() }
+            onSignedIn: { [weak broker] in broker?.connectionSucceeded() },
+            onRefused: { [weak broker] in broker?.loginRefused(in: $0) }
         )
     }
 
@@ -230,10 +235,11 @@ public final class FileAccessModel {
         let token = generation
         let prompts = CurrentSignInPrompts(prompts: prompts) { [weak self] in self?.generation == token }
         let access = access
+        let purpose = PromptContext.fileAccess(host: target.server.host)
         signInTask = Task { [weak self] in
             let result: Result<any SSHSessionHandle, SSHConnectionError>
             do throws(SSHConnectionError) {
-                result = .success(try await ssh.open(target, prompts: prompts, access: access, presetPassword: preset, purpose: .fileAccess(host: target.server.host)))
+                result = .success(try await ssh.open(target, prompts: prompts, access: access, presetPassword: preset, purpose: purpose))
             } catch {
                 result = .failure(error)
             }
@@ -251,6 +257,7 @@ public final class FileAccessModel {
                 self.wasTurnedDown = true
             case .failure(let error):
                 self.wasRefused = error == .authenticationFailed
+                if self.wasRefused { self.onRefused(purpose) }
                 self.wasTurnedDown = error == .hostKeyRejected || self.wasRefused
                 self.failure = error.fileAccessMessage(server: target.server)
             }

@@ -1068,7 +1068,8 @@ public final class SessionModel: Identifiable {
             let message = self.files.signInFailure ?? (self.files.shell == nil ? nil
                 : String(localized: "MiniBook signed in, but couldn’t ask Hyprland for its windows.", bundle: #bundle))
             if !self.wantsWindows { self.connectDesk() }
-            if isRequested, self.files.wasRefused, self.files.usesChosenKey, self.acceptsInput {
+            // Behind another sheet it would wait unseen.
+            if isRequested, self.files.wasRefused, self.files.usesChosenKey, self.canPresent(.composeText) {
                 self.windowSetup = WindowSetup(problem: delay == nil ? nil
                     : String(localized: "“\(self.title)” still didn’t accept this iPhone. Check in the terminal that the command ran without an error, and as the user you sign in as.", bundle: #bundle))
             } else if isRequested, let message {
@@ -1080,6 +1081,11 @@ public final class SessionModel: Identifiable {
     /// Set while the computer does not know this device's SSH key and the user can have MiniBook add it.
     public private(set) var windowSetup: WindowSetup?
 
+    /// How long a terminal takes to open, and a second tap on the button that opened it to come.
+    static let terminalDelay: Duration = .seconds(1)
+
+    @ObservationIgnored private var terminalWait: Task<Void, Never>?
+
     /// How long a command typed in a terminal takes to have its effect.
     static let setupDelay: Duration = .milliseconds(1500)
 
@@ -1088,7 +1094,7 @@ public final class SessionModel: Identifiable {
         guard windowSetup != nil, acceptsInput, let keys = dependencies.ladder.ssh?.keys else { return }
         do throws(SSHKeyError) {
             let key = try keys.setupKey(chosen: computer.tunnel.keyName)
-            chooseKey(named: key.name)
+            windowSetup?.key = key.name
             windowSetup?.command = key.command
             windowSetup?.problem = nil
             openTerminal()
@@ -1098,13 +1104,22 @@ public final class SessionModel: Identifiable {
     }
 
     public func openTerminal() {
+        // A modifier held on the deck would make another shortcut of this one.
+        releaseAllInput()
         perform(OmarchyShortcut.terminal)
+        windowSetup?.isTerminalOpening = true
+        terminalWait?.cancel()
+        let clock = dependencies.clock
+        terminalWait = Task { [weak self] in
+            try? await clock.sleep(for: Self.terminalDelay)
+            guard !Task.isCancelled else { return }
+            self?.windowSetup?.isTerminalOpening = false
+        }
     }
 
     /// Runs the command in the terminal the user sees, then signs in with the key it added.
     public func finishWindowSetup() {
-        guard acceptsInput, let command = windowSetup?.command else { return }
-        windowSetup = nil
+        guard acceptsInput, windowSetup?.isTerminalOpening == false, let command = takeWindowSetupCommand() else { return }
         // A modifier still down there would make shortcuts of the characters.
         releaseAllInput()
         send(translator.events(forInsertedText: command + "\n", modifiers: []))
@@ -1113,10 +1128,9 @@ public final class SessionModel: Identifiable {
 
     /// The user runs the command themselves, and asks for the windows again afterwards.
     public func copyWindowSetupCommand() {
-        guard let command = windowSetup?.command else { return }
+        guard let command = takeWindowSetupCommand() else { return }
         let pasteboard = dependencies.pasteboard
         Task { await pasteboard.write([ClipboardItem(text: command)], localOnly: true) }
-        windowSetup = nil
         show(SessionBanner(
             kind: .information, title: String(localized: "Command Copied", bundle: #bundle),
             message: String(localized: "Run it in a terminal on “\(title)”, then tap Show Windows.", bundle: #bundle)
@@ -1127,14 +1141,18 @@ public final class SessionModel: Identifiable {
         windowSetup = nil
     }
 
-    /// The same key then serves Files, and later sessions.
-    private func chooseKey(named name: String) {
+    /// Ends the setup with its key chosen for the computer, which serves Files and later sessions too.
+    private func takeWindowSetupCommand() -> String? {
+        guard let setup = windowSetup, let command = setup.command, let name = setup.key else { return nil }
+        windowSetup = nil
         computer.tunnel.keyName = name
         prompts.computer = computer
         files.chooseKey(named: name)
-        guard !computer.isDemo, let repository = dependencies.repository, var saved = repository.record(id: computer.id)?.configuration else { return }
-        saved.tunnel.keyName = name
-        repository.save(saved, now: dependencies.clock.now)
+        if !computer.isDemo, let repository = dependencies.repository, var saved = repository.record(id: computer.id)?.configuration {
+            saved.tunnel.keyName = name
+            repository.save(saved, now: dependencies.clock.now)
+        }
+        return command
     }
 
     private func cancelWindowSignIn() {
@@ -1756,7 +1774,7 @@ public final class SessionModel: Identifiable {
     }
 
     public func setFilesPresented(_ presented: Bool) {
-        guard !presented || uiState.presentedTool == nil else { return }
+        guard !presented || uiState.presentedTool == nil && windowSetup == nil else { return }
         uiState.isFilesPresented = presented
     }
 
@@ -1764,6 +1782,7 @@ public final class SessionModel: Identifiable {
     public func canPresent(_ tool: SessionTool) -> Bool {
         phase == .connected && (tool != .composeText || acceptsInput) && uiState.presentedTool == nil
             && !uiState.isFilesPresented && !uiState.isPasswordEntryPresented && prompts.pending == nil
+            && windowSetup == nil
     }
 
     /// Let go of any remote modifiers and gestures before the sheet gets keyboard focus.

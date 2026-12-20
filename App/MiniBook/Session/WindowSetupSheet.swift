@@ -75,6 +75,7 @@ struct WindowSetupSheet: View {
                 .accessibilityIdentifier("window-setup-begin")
         } else {
             Button { session.finishWindowSetup() } label: { Text("Add This iPhone").frame(maxWidth: .infinity) }
+                .disabled(setup.isTerminalOpening)
                 .accessibilityIdentifier("window-setup-add")
         }
     }
