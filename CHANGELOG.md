@@ -11,6 +11,9 @@ made from the section for its version, so write entries as plain text for tester
   Tap Show Windows to sign in over SSH, then tap any window to bring it forward.
 - The new Workspaces page beside the keyboard and trackpad is a map of your Omarchy desktop. Tap a
   window to go to it, or drag it onto another workspace to move it there.
+- Seeing your Omarchy windows no longer needs an SSH key set up by hand. If Show Windows is turned
+  down, tap Set Up: MiniBook makes a key for your iPhone and opens a terminal on the desktop. Tap Add
+  This iPhone when you see it, and your windows appear.
 - SSH sign-in details for a computer are now always under Edit → SSH, with or without the tunnel.
 - Reconnecting to a WayShare server no longer replaces something you've just copied with something
   older you sent there. To try it over an encrypted connection, set the clipboard to Automatically,

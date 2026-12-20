@@ -245,6 +245,7 @@ public final class AppEnvironment {
         let repository = ComputerRepository(container: try! ComputerRepository.makeContainer(inMemory: true))
         await SeedData.seed(setup, into: repository, secrets: secrets, clock: clock, thumbnails: options.thumbnailFolder)
         var sshServer = ScriptedSSHConnector.Server()
+        sshServer.acceptsOnlyKeys = setup.sshNeedsKey
         if let desk = setup.hyprland { sshServer.shell = { desk.run($0) } }
         return AppEnvironment(
             options: options,

@@ -123,11 +123,7 @@ public final class PromptBroker: PromptHandler, FallbackPromptHandler, SecretAcc
                     return .credentials(username: saved.username, password: saved.password)
                 }
             } else {
-                // Whatever was sent is wrong. Forget it so it is not offered again; a saved one
-                // stays saved until something else has worked.
-                if sentSaved.remove(key) != nil { staleSaved.insert(key) }
-                sessionCredentials[key] = nil
-                toRemember[key] = nil
+                forgetSent(key)
             }
         case .keyPassphrase(let request):
             if request.attempt == 1 {
@@ -155,6 +151,19 @@ public final class PromptBroker: PromptHandler, FallbackPromptHandler, SecretAcc
             break
         }
         return await present(prompt, fromFallbackRung: onFallbackRung)
+    }
+
+    /// What was sent is wrong. Forgets it so that it is not offered again; a saved one stays saved
+    /// until something else has worked.
+    private func forgetSent(_ key: SecretKey) {
+        if sentSaved.remove(key) != nil { staleSaved.insert(key) }
+        sessionCredentials[key] = nil
+        toRemember[key] = nil
+    }
+
+    /// The service gave up on the login for good, with no further question to say so.
+    func loginRefused(in context: PromptContext) {
+        forgetSent(secretKey(for: context))
     }
 
     private func savedPassphrase(for keyName: String) async -> String? {

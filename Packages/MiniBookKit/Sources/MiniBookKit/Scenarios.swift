@@ -69,6 +69,8 @@ public struct ScenarioSetup: Sendable {
     public var discovered = SimulatedDiscoveryProvider.sampleComputers
     /// Gives the environment a pretend SSH server, so "Sign In over SSH" is offered for files.
     public var providesSSH = false
+    /// The pretend SSH server turns down everybody without a key.
+    public var sshNeedsKey = false
     /// What the pretend SSH server's shell reaches: the windows of a Hyprland desktop.
     var hyprland: ScriptedHyprland?
 
@@ -91,7 +93,7 @@ public enum ScenarioCatalog {
         "host-key", "host-key-changed", "session-select", "keyboard-interactive", "unreachable",
         "unreachable-tailscale", "hp-unavailable",
         "fallback", "unreliable-network", "fit-to-device", "busy", "tunnel-failed", "local-network-denied", "drop",
-        "remote-closed", "files-send-only", "file-drag", "remote-drag", "omarchy", "showcase",
+        "remote-closed", "files-send-only", "file-drag", "remote-drag", "omarchy", "omarchy-new", "showcase",
     ]
 
     /// A screen-sized desktop that fills quickly and animates gently.
@@ -273,13 +275,15 @@ public enum ScenarioCatalog {
                 scenario.fileDrags?.automaticDrag = (.seconds(1), [movie, "/Users/demo/Documents/Readme.txt"])
             }
             return ScenarioSetup(scenario)
-        case "omarchy":
-            // A Linux desktop shared by WayShare: workspaces and windows on the laptop deck.
+        case "omarchy", "omarchy-new":
+            // A Linux desktop shared by WayShare: workspaces and windows on the laptop deck. "omarchy-new"
+            // does not know this device's SSH key yet.
             scenario.desktopEnvironment = .hyprland
             scenario.remoteName = "Omarchy"
             scenario.fileTransferCanBrowse = false
             var setup = ScenarioSetup(scenario)
             setup.providesSSH = true
+            setup.sshNeedsKey = name == "omarchy-new"
             setup.hyprland = ScriptedHyprland(.init(block: 0))
             return setup
         case "remote-closed":

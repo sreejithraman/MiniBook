@@ -81,7 +81,9 @@ choose **More → Disconnect**.
   keyboard bar with modifiers and function keys, and a Mac keyboard with an expandable trackpad.
 - **Omarchy.** On a Hyprland desktop shared by WayShare, the laptop layout swaps the function keys for
   the desktop's workspaces. With SSH it also lists each workspace's windows, and a tap focuses one.
-  Its Workspaces page maps them all, to drag windows between.
+  Its Workspaces page maps them all, to drag windows between. A desktop that does not know the
+  iPhone's SSH key can be set up from the session: MiniBook runs the command that adds it in a
+  terminal there, once the user has seen it.
 - **Displays.** Fits the remote display to the device, shows a second display in its own window on
   iPad, and drives an external monitor (mirrored, external only, or both displays).
 - **Discovery.** Finds Macs and SSH servers nearby with Bonjour; passwords and keys stay in the keychain.

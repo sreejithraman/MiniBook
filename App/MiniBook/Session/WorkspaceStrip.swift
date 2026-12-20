@@ -101,7 +101,7 @@ struct WorkspaceStrip: View {
     /// Where the windows would be. Turning them off again is in the More menu.
     private var showWindows: some View {
         Button { session.setShowsWindows(true) } label: {
-            if session.files.isSigningIn {
+            if session.isOpeningWindows {
                 ProgressView()
             } else {
                 Image(systemName: "macwindow.on.rectangle").font(.system(size: 16, weight: .medium))
