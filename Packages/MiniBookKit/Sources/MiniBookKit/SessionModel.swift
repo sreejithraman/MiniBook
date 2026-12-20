@@ -1726,7 +1726,7 @@ public final class SessionModel: Identifiable {
 
     public func setZoomMode(_ mode: ViewportModel.ZoomMode) {
         let viewport = uiState.viewport
-        if mode == .fit, viewport.mode != .fit, abs(viewport.scale / viewport.fitScale - 1) > 0.02 {
+        if mode == .fit, viewport.mode != .fit, isDistinctFromFit(viewport.scale) {
             zoomBeforeFit = (uiState.selectedDisplay, viewport.mode == .actualSize ? nil : viewport.scale / viewport.fitScale)
         }
         uiState.viewport.setMode(mode)
@@ -1803,17 +1803,25 @@ public final class SessionModel: Identifiable {
         guard externalDisplayMode != .externalOnly else { return }
         let viewport = uiState.viewport
         let previous = zoomBeforeFit.flatMap { $0.display == uiState.selectedDisplay ? $0 : nil }
-        if viewport.mode != .fit, abs(viewport.scale / viewport.fitScale - 1) > 0.02 {
+        let restoreActualSize = previous != nil && previous?.factor == nil && isDistinctFromFit(viewport.actualSizeScale)
+        if viewport.mode != .fit, isDistinctFromFit(viewport.scale) {
             setScaleToFit(true)
-        } else if let factor = previous?.factor {
+        } else if let factor = previous?.factor, isDistinctFromFit(viewport.fitScale * factor) {
             zoomAroundPointer(to: viewport.fitScale * factor)
-        } else if viewport.actualSizeFraction != nil || (previous != nil && viewport.actualSizeScale < viewport.fitScale * 0.98) {
+        } else if restoreActualSize || viewport.actualSizeFraction != nil {
             zoomAroundPointer(to: viewport.actualSizeScale)
             setZoomMode(.actualSize)
         } else {
             // A desktop made to this screen's size is at Actual Size already.
             zoomFromTrackpad(to: viewport.fitScale * 2)
         }
+    }
+
+    /// A resize can put a saved zoom below the new minimum, leaving it indistinguishable from Fit.
+    private func isDistinctFromFit(_ scale: Double) -> Bool {
+        let viewport = uiState.viewport
+        let reachable = min(max(scale, viewport.minimumScale), viewport.maximumScale)
+        return abs(reachable / viewport.fitScale - 1) > 0.02
     }
 
     /// The last free zoom, as a multiple of the fitted desktop's scale. `nil`: Actual Size.

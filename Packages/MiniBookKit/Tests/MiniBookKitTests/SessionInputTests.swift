@@ -179,11 +179,37 @@ import Testing
         #expect(model.uiState.viewport.scale == viewport.fitScale * 2)
     }
 
-    @Test func actualSizeCanBeSmallerThanTheFittedDesktop() async throws {
+    @Test(arguments: [0.4, 0.5, 0.505, 0.75])
+    func aSmallerWindowCannotTrapZoomAtFit(fit: Double) async throws {
         let model = try await Fixture().connectedModel()
         defer { model.disconnect() }
         let content = model.uiState.viewport.contentSize
-        model.stageLayoutChanged(size: CGSize(width: content.width, height: content.height), safeArea: .zero, deviceScale: 2)
+        func resize(_ factor: Double) {
+            let size = CGSize(width: Double(content.width) * factor, height: Double(content.height) * factor)
+            model.stageLayoutChanged(size: size, safeArea: .zero, deviceScale: 2)
+        }
+        resize(1)
+        model.pointerMagnified(by: 0.7, at: model.uiState.viewport.availableRect.center)
+        model.toggleZoom()
+        #expect(model.uiState.zoomMode == .fit)
+        resize(fit)
+        for _ in 0..<2 {
+            model.toggleZoom()
+            let viewport = model.uiState.viewport
+            #expect(abs(viewport.scale / viewport.fitScale - 1) > 0.02)
+            if fit == 0.75 { #expect(abs(viewport.scale / viewport.fitScale - 0.7) < 0.001) }
+            model.toggleZoom()
+            #expect(model.uiState.zoomMode == .fit)
+        }
+    }
+
+    @Test(arguments: [1.0, 0.475])
+    func fittingFromActualSizeRestoresItOnEitherSideOfFit(fit: Double) async throws {
+        let model = try await Fixture().connectedModel()
+        defer { model.disconnect() }
+        let content = model.uiState.viewport.contentSize
+        let size = CGSize(width: Double(content.width) * fit, height: Double(content.height) * fit)
+        model.stageLayoutChanged(size: size, safeArea: .zero, deviceScale: 2)
         model.setZoomMode(.actualSize)
         model.toggleZoom()
         #expect(model.uiState.zoomMode == .fit)
