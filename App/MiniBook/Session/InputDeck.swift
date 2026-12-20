@@ -93,7 +93,10 @@ private struct DeckPanel: View {
         GeometryReader { area in
             let trackpadOnly = surface == .trackpad
             let hasTools = trackpadOnly && area.size.height >= 120
-            VStack(spacing: 8) {
+            VStack(spacing: hasStrip ? DeckLayout.keySpacing : 8) {
+                if hasStrip {
+                    WorkspaceStrip(session: session)
+                }
                 HStack(spacing: 6) {
                     touchSurface
                     if trackpadOnly, area.size.height >= 200, area.size.width >= 280,
@@ -120,10 +123,13 @@ private struct DeckPanel: View {
         }
     }
 
+    /// The strip takes the function row's place. fn and the digits still reach F1 to F12.
+    private var hasStrip: Bool { docked && session.showsWorkspaceStrip }
+
     private var touchSurface: some View {
         GeometryReader { proxy in
             let whole = ViewRect(x: 0, y: 0, width: proxy.size.width, height: proxy.size.height)
-            let layout = DeckLayout(in: whole.size, docked: docked)
+            let layout = DeckLayout(in: whole.size, docked: docked, functionRow: !hasStrip)
             let growth = session.uiState.deckTrackpadGrowth
             let showsKeys = surface == .keyboard
             let trackpad = showsKeys ? layout.trackpadRegions : [whole]

@@ -221,44 +221,48 @@ struct ComputerEditorView: View {
 
     private var tunnel: some View {
         Section {
-            DisclosureGroup("SSH Tunnel", isExpanded: $showsTunnel) {
+            DisclosureGroup("SSH", isExpanded: $showsTunnel) {
                 Toggle("Use SSH Tunnel", isOn: $model.configuration.tunnel.isEnabled)
                     .accessibilityIdentifier("use-ssh-tunnel")
-                if model.isTunnelEnabled {
-                    FieldRow("Server") {
-                        TextField("SSH Server", text: $model.configuration.tunnel.host, prompt: Text("Same as Address"))
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .keyboardType(.URL)
-                    }
-                    FieldRow("Port") {
-                        TextField("SSH Port", text: $model.tunnelPortText, prompt: Text("22"))
-                            .keyboardType(.numberPad)
-                            .foregroundStyle(model.isTunnelPortValid ? .primary : Color.errorText)
-                            .accessibilityValue(model.isTunnelPortValid ? model.tunnelPortText : String(localized: "\(model.tunnelPortText), Invalid"))
-                    }
-                    FieldRow("User Name") {
-                        TextField("SSH User Name", text: $model.configuration.tunnel.username, prompt: Text("Same as Sign In"))
-                            .textContentType(.username)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                    }
-                    FieldRow("Password") {
-                        SecureField("SSH Password", text: $model.tunnelPassword, prompt: Text(model.isTunnelPasswordLocked ? "Saved" : "Ask Every Time"))
-                            .focused($focus, equals: .tunnelPassword)
-                    }
-                    Picker("SSH Key", selection: $model.configuration.tunnel.keyName) {
-                        Text("None").tag(String?.none)
-                        ForEach(keyNames, id: \.self) { name in
-                            Text(name).tag(Optional(name))
-                        }
-                    }
-                    Button("Manage SSH Keys") { showsSSHKeys = true }
+                FieldRow("Server") {
+                    TextField("SSH Server", text: $model.configuration.tunnel.host, prompt: Text("Same as Address"))
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.URL)
                 }
+                FieldRow("Port") {
+                    TextField("SSH Port", text: $model.tunnelPortText, prompt: Text("22"))
+                        .keyboardType(.numberPad)
+                        .foregroundStyle(model.isTunnelPortValid ? .primary : Color.errorText)
+                        .accessibilityValue(model.isTunnelPortValid ? model.tunnelPortText : String(localized: "\(model.tunnelPortText), Invalid"))
+                }
+                FieldRow("User Name") {
+                    TextField("SSH User Name", text: $model.configuration.tunnel.username, prompt: Text("Same as Sign In"))
+                        .textContentType(.username)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                }
+                FieldRow("Password") {
+                    SecureField("SSH Password", text: $model.tunnelPassword, prompt: Text(model.isTunnelPasswordLocked ? "Saved" : "Ask Every Time"))
+                        .focused($focus, equals: .tunnelPassword)
+                }
+                Picker("SSH Key", selection: $model.configuration.tunnel.keyName) {
+                    Text("None").tag(String?.none)
+                    ForEach(keyNames, id: \.self) { name in
+                        Text(name).tag(Optional(name))
+                    }
+                }
+                Button("Manage SSH Keys") { showsSSHKeys = true }
             }
         } footer: {
-            if showsTunnel, model.isTunnelEnabled {
-                Text("Screen sharing travels inside an encrypted SSH connection. High Performance mode and audio are turned off.")
+            if showsTunnel {
+                if model.isTunnelEnabled {
+                    Text("Screen sharing travels inside an encrypted SSH connection. High Performance mode and audio are turned off.")
+                } else if model.configuration.tunnelServerIsComputer {
+                    Text("Files, and windows on a Linux desktop, use this sign-in. Screen sharing connects directly.")
+                } else {
+                    Text("Only the tunnel uses this server. Files, and windows on a Linux desktop, sign in to the computer itself.")
+                }
             }
         }
     }

@@ -414,7 +414,9 @@ final class ARDSessionCore: Sendable, InputSink {
             isTunnelled: transport.isTunnelled,
             // The record layer encrypts both directions, except after a VNC-password login.
             isEncrypted: isEncrypted,
-            isServerAuthenticated: serverAuthenticated
+            isServerAuthenticated: serverAuthenticated,
+            // The one other server of Apple's protocol, WayShare, shares Hyprland desktops.
+            desktopEnvironment: isMac ? nil : .hyprland
         )
         shared.withLock { $0.controlMode = options.controlMode }
         // A Mac sends its cursor's shape when it first changes, which on a still screen may be a

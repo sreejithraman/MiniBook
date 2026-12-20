@@ -79,7 +79,7 @@ private struct CredentialForm: View {
         switch request.context {
         case .remoteDesktop: "Sign in to “\(computerName)”"
         case .sshTunnel(let host): "Sign in to the SSH server “\(host)”"
-        case .fileAccess(let host): "Sign in to files on “\(host)” over SSH"
+        case .fileAccess(let host): "Sign in to “\(host)” over SSH"
         }
     }
 

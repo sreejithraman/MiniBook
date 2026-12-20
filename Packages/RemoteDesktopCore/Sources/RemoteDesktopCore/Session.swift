@@ -51,6 +51,12 @@ public enum SessionEvent: Sendable {
     case notice(SessionNotice)
 }
 
+/// A desktop whose windows and workspaces a front end knows how to control.
+public enum DesktopEnvironment: Sendable, Hashable {
+    /// Hyprland on Linux, which WayShare shares.
+    case hyprland
+}
+
 /// Facts fixed when the session was established.
 public struct SessionInfo: Sendable, Hashable {
     /// Identifier of the back end that produced the session.
@@ -68,6 +74,8 @@ public struct SessionInfo: Sendable, Hashable {
     /// it is the computer the password belongs to. Logins that only protect the password in
     /// transit (Diffie-Hellman, VNC's challenge) prove nothing about the server.
     public var isServerAuthenticated: Bool
+    /// The remote desktop, where the back end can tell that it is not a Mac's; `nil` otherwise.
+    public var desktopEnvironment: DesktopEnvironment?
 
     public init(
         backendID: String,
@@ -76,7 +84,8 @@ public struct SessionInfo: Sendable, Hashable {
         securityDescription: String,
         isTunnelled: Bool,
         isEncrypted: Bool = false,
-        isServerAuthenticated: Bool = false
+        isServerAuthenticated: Bool = false,
+        desktopEnvironment: DesktopEnvironment? = nil
     ) {
         self.backendID = backendID
         self.mode = mode
@@ -85,6 +94,7 @@ public struct SessionInfo: Sendable, Hashable {
         self.isTunnelled = isTunnelled
         self.isEncrypted = isEncrypted
         self.isServerAuthenticated = isServerAuthenticated
+        self.desktopEnvironment = desktopEnvironment
     }
 }
 

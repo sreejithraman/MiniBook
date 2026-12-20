@@ -244,12 +244,14 @@ public final class AppEnvironment {
         let clock: any AppClock = options.isUITestMode ? FixedClock() : SystemClock()
         let repository = ComputerRepository(container: try! ComputerRepository.makeContainer(inMemory: true))
         await SeedData.seed(setup, into: repository, secrets: secrets, clock: clock, thumbnails: options.thumbnailFolder)
+        var sshServer = ScriptedSSHConnector.Server()
+        if let desk = setup.hyprland { sshServer.shell = { desk.run($0) } }
         return AppEnvironment(
             options: options,
             registry: registry,
             transports: SimulatedTransportFactory(
                 ssh: setup.providesSSH
-                    ? SSHServices(connector: ScriptedSSHConnector(), hostKeys: InMemoryKnownHostsStore(), keys: keys)
+                    ? SSHServices(connector: ScriptedSSHConnector(sshServer), hostKeys: InMemoryKnownHostsStore(), keys: keys)
                     : nil
             ),
             secrets: secrets,

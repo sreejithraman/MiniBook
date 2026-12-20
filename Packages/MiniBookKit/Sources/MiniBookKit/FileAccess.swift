@@ -73,6 +73,11 @@ public final class FileAccessModel {
     /// Called whenever ``transfer`` changes, with the new value. The session hands it to its
     /// ``TransferQueue``.
     @ObservationIgnored public var onTransferChanged: (((any FileTransfer)?) -> Void)?
+    /// An SSH connection to the computer itself that commands can be run on: the tunnel's, when it
+    /// ends there, or the one ``signIn()`` opened.
+    public private(set) var shell: (any SSHSessionHandle)?
+    /// Called whenever ``shell`` changes, with the new value.
+    @ObservationIgnored public var onShellChanged: (((any SSHSessionHandle)?) -> Void)?
 
     private static let notConnected = String(localized: "Not connected.", bundle: #bundle)
 
@@ -90,6 +95,8 @@ public final class FileAccessModel {
     @ObservationIgnored private var isSessionConnected = false
     @ObservationIgnored private var builtIn: (any FileTransfer)?
     @ObservationIgnored private var tunnelFiles: (any FileTransfer)?
+    /// The tunnel's connection, when its SSH server is the computer itself.
+    @ObservationIgnored private var tunnelShell: (any SSHSessionHandle)?
     /// The connection this model opened by signing in. Never the tunnel's.
     @ObservationIgnored private var own: (handle: any SSHSessionHandle, files: any FileTransfer, address: Endpoint)?
     @ObservationIgnored private var signInTask: Task<Void, Never>?
@@ -150,6 +157,7 @@ public final class FileAccessModel {
         isSessionConnected = true
         self.builtIn = builtIn
         tunnelFiles = tunnel?.makeFileTransfer()
+        tunnelShell = computer.tunnelServerIsComputer ? tunnel : nil
         failure = nil
         refresh(transferChanged: true)
     }
@@ -169,6 +177,7 @@ public final class FileAccessModel {
         isSessionConnected = false
         builtIn = nil
         tunnelFiles = nil
+        tunnelShell = nil
         failure = nil
         refresh(transferChanged: true)
     }
@@ -299,6 +308,9 @@ public final class FileAccessModel {
         if transferChanged {
             transfer = files
             onTransferChanged?(files)
+            // While the session is down there is no desktop to run anything for.
+            shell = isSessionConnected ? tunnelShell ?? own?.handle : nil
+            onShellChanged?(shell)
         }
     }
 }

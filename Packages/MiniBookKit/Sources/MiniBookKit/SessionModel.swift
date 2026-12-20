@@ -131,6 +131,8 @@ public final class SessionModel: Identifiable {
     /// Access to the remote machine's files: built into the session, or over SSH.
     public let files: FileAccessModel
     public let fileDrags: FileDragModel
+    /// The windows of a Hyprland desktop, while there is SSH to see them with.
+    public let desk: HyprlandDesk
     /// The remote folder being looked at, while file access is ready. Kept here so that closing and
     /// reopening the Files sheet returns to the same place.
     public private(set) var fileBrowser: RemoteFileBrowserModel?
@@ -329,6 +331,7 @@ public final class SessionModel: Identifiable {
         )
         files = FileAccessModel(ssh: dependencies.ladder.ssh, broker: prompts)
         fileDrags = FileDragModel(transfers: transfers)
+        desk = HyprlandDesk(clock: dependencies.clock)
         fileDrags.host = self
         audio.isMuted = isAudioMuted
         renderer.setFrameTap { [pictureInPictureFeed] in pictureInPictureFeed.submit($0) }
@@ -337,6 +340,11 @@ public final class SessionModel: Identifiable {
             self.transfers.setTransfer(transfer)
             self.fileBrowser = transfer.flatMap { $0.canBrowse ? RemoteFileBrowserModel(transfer: $0) : nil }
         }
+        files.onShellChanged = { [weak self] shell in
+            guard let self else { return }
+            self.desk.connect(self.info?.desktopEnvironment == .hyprland ? shell : nil)
+        }
+        desk.onConnectionLost = { [weak self] worked in self?.windowConnectionLost(worked: worked) }
         transfers.destinationDirectory = dependencies.downloadsDirectory
         prompts.isComputerSaved = computer.isDemo || dependencies.repository?.record(id: computer.id) != nil
         prompts.onPending = { [weak self] in
@@ -719,6 +727,8 @@ public final class SessionModel: Identifiable {
         let fileComputer = route?.kind == .away ? route?.configuration : nil
         let nearbyHost = route?.kind == .nearby ? route?.configuration.host : nil
         files.sessionConnected(computer: fileComputer ?? computer, nearbyHost: nearbyHost, tunnel: tunnel, builtIn: capabilities.fileTransfer.value)
+        mayReopenWindows = true
+        reopenWindows()
         clipboard.connected(capabilities.clipboard.value, isEncrypted: isSessionEncrypted)
         fileDrags.connected(capabilities.fileDrag.value)
         if computer.display == .fitToDevice, let limits = capabilities.displayConfiguration.value?.limits, limits.maximumVirtualDisplays > 0 {
@@ -922,6 +932,101 @@ public final class SessionModel: Identifiable {
         }
     }
 
+    // MARK: Workspaces
+
+    /// The laptop deck has a strip of workspaces and window actions in place of the function keys.
+    public var showsWorkspaceStrip: Bool { info?.desktopEnvironment == .hyprland && !computer.observeOnly }
+
+    /// Whether seeing the windows is the user's to turn on and off. Through a tunnel to the
+    /// computer itself they are always there.
+    public var offersWindows: Bool {
+        showsWorkspaceStrip && phase == .connected && (files.canSignIn || files.isSigningIn || files.isSignedIn)
+    }
+
+    /// Whether there is a connection to see the windows with, or one on its way.
+    public var showsWindows: Bool { files.shell != nil || files.isSigningIn }
+
+    /// Signs in over SSH to see the windows, now and in later sessions with this computer, or stops.
+    /// Files use the same connection.
+    public func setShowsWindows(_ shows: Bool) {
+        if shows {
+            signInForWindows(reportingFailure: true)
+        } else {
+            wantsWindows = false
+            files.signOut()
+        }
+    }
+
+    /// The user had the windows showing the last time they chose.
+    private var wantsWindows: Bool {
+        get { savedDefaults?.bool(forKey: wantsWindowsKey) ?? false }
+        set { savedDefaults?.set(newValue, forKey: wantsWindowsKey) }
+    }
+
+    /// Windows the user wants may be signed in for again: not tried since the session connected, or
+    /// since a connection that had worked was lost.
+    @ObservationIgnored private var mayReopenWindows = false
+
+    private var wantsWindowsKey: String { "session.windows.\(computer.id.uuidString)" }
+
+    /// Brings back windows the user left showing. It may have to ask them something, which waits for
+    /// the app to be on screen.
+    private func reopenWindows() {
+        guard mayReopenWindows, wantsWindows, offersWindows, !showsWindows, !isInBackground else { return }
+        signInForWindows(reportingFailure: false)
+    }
+
+    private func signInForWindows(reportingFailure: Bool) {
+        mayReopenWindows = false
+        files.signIn()
+        let token = attempt
+        sessionTasks.append(Task { [weak self] in
+            await self?.files.waitUntilSettled()
+            guard let self, self.attempt == token, !Task.isCancelled else { return }
+            if self.files.shell != nil, await self.desk.look() {
+                self.wantsWindows = true
+            } else if reportingFailure, self.attempt == token, self.files.shell != nil || self.files.signInFailure != nil {
+                self.show(SessionBanner(
+                    kind: .information, title: String(localized: "Windows Aren’t Available", bundle: #bundle),
+                    message: self.files.signInFailure
+                        ?? String(localized: "MiniBook signed in, but couldn’t ask Hyprland for its windows.", bundle: #bundle)
+                ))
+            }
+        })
+    }
+
+    /// A connection opened for windows and files ended, most often while the app was away. One
+    /// that had worked is opened again, and so is one kept from before a reconnect, which may have
+    /// been lost along with the session. One just opened that never worked would only fail again.
+    private func windowConnectionLost(worked: Bool) {
+        guard files.isSignedIn else { return }
+        files.signOut()
+        if worked { mayReopenWindows = true }
+        reopenWindows()
+    }
+
+    /// Shows a workspace: over SSH where there is a connection, which reaches every workspace and
+    /// answers with its windows, and otherwise with its shortcut.
+    public func goToWorkspace(_ number: Int) {
+        guard acceptsInput else { return }
+        if desk.state != nil {
+            desk.focus(workspace: number)
+        } else if let shortcut = OmarchyShortcut.workspace(number) {
+            perform(shortcut)
+        }
+    }
+
+    public func focusWindow(_ window: HyprlandState.Window) {
+        guard acceptsInput else { return }
+        desk.focus(window)
+    }
+
+    public func perform(_ shortcut: OmarchyShortcut) {
+        guard acceptsInput else { return }
+        perform(shortcut.shortcut)
+        desk.shortcutSent()
+    }
+
     // MARK: User intents — session
 
     /// Stops a connection attempt, or disconnects, and closes the session.
@@ -1038,6 +1143,8 @@ public final class SessionModel: Identifiable {
 
     public func sceneDidEnterBackground() {
         isInBackground = true
+        // Not even Picture in Picture shows the windows' names.
+        desk.setPaused(true)
         updateDormancy()
         settlePictureInPicture()
         // Whoever has the device next must pass Face ID again before protected secrets are used.
@@ -1081,6 +1188,8 @@ public final class SessionModel: Identifiable {
         clipboard.setActive(true)
         updateDormancy()
         dialHeldReconnect()
+        desk.setPaused(false)
+        reopenWindows()
         // The user may have been away to turn on Tailscale, or Wi-Fi.
         if wasInBackground, hasFailedToReachHost { reconnect() }
     }
