@@ -174,6 +174,8 @@ public struct ConnectionLadder: Sendable {
 
     public var registry: BackendRegistry
     public var transports: any TransportFactory
+    /// How to wait for a High Performance stream that this device may itself still hold.
+    var ownStream: OwnStreamWait?
 
     public init(registry: BackendRegistry, transports: any TransportFactory) {
         self.registry = registry
@@ -223,7 +225,7 @@ public struct ConnectionLadder: Sendable {
         case .protocolViolation:
             next.backendID != step.backendID
         case .unreachable, .timedOut, .authenticationFailed, .permissionDenied, .hostKeyRejected,
-             .localNetworkDenied, .tunnelFailed, .cancelled:
+             .localNetworkDenied, .tunnelFailed, .tunnelServerUnreachable, .cancelled:
             false
         case .serverNotAuthenticated, .identityUnverifiable:
             // Whatever answered could not prove it knows the password. Any other rung would hand
@@ -284,9 +286,8 @@ public struct ConnectionLadder: Sendable {
                 || (step.backendID == BackendID.vnc && isFirstContact && !otherProtocolBackends.isEmpty)
             let stepPrompts = isOwn ? prompts : FallbackRungPrompts(base: prompts)
             do throws(ConnectionFailure) {
-                let session = try await backend.connect(
-                    ConnectionRequest(options: stepOptions, transport: transport.provider, prompts: stepPrompts, progress: progress)
-                )
+                let request = ConnectionRequest(options: stepOptions, transport: transport.provider, prompts: stepPrompts, progress: progress)
+                let session = try await Self.connect(with: backend, request, ownStream: step.mode == .highPerformance ? ownStream : nil)
                 // Whatever a back end let through, a session that must be encrypted and is not
                 // ends here, before the user types into it.
                 if options.requiresEncryption, !session.info.isEncrypted, !session.info.isTunnelled {
@@ -312,6 +313,29 @@ public struct ConnectionLadder: Sendable {
         }
         await transport.ssh?.close()
         throw fallbacks.last?.failure ?? .unsupportedServer(detail: String(localized: "No back end is available.", bundle: #bundle))
+    }
+
+    private static func connect(
+        with backend: any RemoteDesktopBackend, _ request: ConnectionRequest, ownStream: OwnStreamWait?
+    ) async throws(ConnectionFailure) -> any RemoteSession {
+        var retries = 0
+        // Settled at the first refusal: the wait itself must not turn the stream into another viewer's.
+        var mayBeOwn: Bool?
+        while true {
+            do throws(ConnectionFailure) {
+                return try await backend.connect(request)
+            } catch {
+                guard let ownStream, case .busy = error else { throw error }
+                if mayBeOwn == nil { mayBeOwn = ownStream.mayBeOwn() }
+                guard mayBeOwn == true else { throw error }
+                guard retries < OwnStreamWait.maximumRetries else {
+                    throw .busy(detail: String(localized: "This computer may still be closing your last session. Reconnect in a moment to try again.", bundle: #bundle))
+                }
+                retries += 1
+                try? await ownStream.clock.sleep(for: OwnStreamWait.pause)
+                if Task.isCancelled { throw .cancelled }
+            }
+        }
     }
 
     /// The failure to show when the last rung failed. A server that refuses the computer's own

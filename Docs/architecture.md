@@ -32,9 +32,16 @@ Each layer depends only on the ones below it.
 - **Connecting is a ladder of reconnections** (`ConnectionLadder`): High Performance, then Standard,
   then plain VNC. A server whose version line is not a Mac's (`RFB 003.889`) is recognised before any
   password is asked for and goes straight to VNC.
+- **A Mac has one High Performance stream, and frees it slowly.** Reconnecting soon after a session can
+  find the stream still held by that session, so the ladder waits and asks again before it falls back
+  to Standard (`RecentStreams`). A stream another viewer holds gets no wait.
 - **A fallback never weakens security.** A computer that has proved its identity is never handed to a
   plainer rung, a saved password is given to the VNC rung only for a computer first met as a VNC
   server, and a session without encryption is labelled Not Secure.
+- **Only the saved address is trusted as typed.** A computer can also be reached at its away address,
+  or where Bonjour finds its name (`RouteConnector`). Its password stays filed under the saved
+  address, so whatever answers elsewhere must prove that it knows the password, over an encrypted
+  connection, before it is given anything. Otherwise the next address is tried.
 - **High Performance needs a direct path.** Its media is SRTP over UDP on ports 5900–5902, the same
   numbers at both ends. A device can therefore hold one High Performance session at a time, and a
   session through an SSH tunnel is Standard, without sound.

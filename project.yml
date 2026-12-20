@@ -54,6 +54,8 @@ targets:
         NSBonjourServices:
           - _rfb._tcp
           - _ssh._tcp
+        LSApplicationQueriesSchemes:
+          - tailscale
         LSApplicationCategoryType: public.app-category.productivity
         UIApplicationSupportsIndirectInputEvents: true
         UIFileSharingEnabled: true

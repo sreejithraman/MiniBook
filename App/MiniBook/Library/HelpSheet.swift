@@ -28,6 +28,8 @@ struct HelpSheet: View {
                     Section("Away from Home") {
                         Label("Connect both devices to the same private network with Tailscale or your VPN.", systemImage: "network")
                         Label("Tap + in Computers and enter the Mac’s VPN address or Tailscale name. Nearby discovery only looks on the local network.", systemImage: "plus.circle")
+                        Label("If you use Tailscale, consider the Mac’s full name, ending in .ts.net. Tailscale’s VPN On Demand can connect automatically for these names when its rule for your current network is set to Do Nothing.", systemImage: "network.badge.shield.half.filled")
+                        Label("For a Mac you also use at home, keep its name there as the address and enter the Tailscale or VPN name as its away address.", systemImage: "house")
                     }
                 }
             }

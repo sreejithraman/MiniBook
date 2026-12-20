@@ -145,7 +145,7 @@ import Testing
                 _ = try await factory.makeTransport(for: computer, prompts: ScriptedPrompts())
                 Issue.record("connected to a closed port")
             } catch {
-                guard case .tunnelFailed(let detail) = error else {
+                guard case .tunnelServerUnreachable(let detail) = error else {
                     Issue.record("expected a tunnel failure, got \(error)")
                     return
                 }

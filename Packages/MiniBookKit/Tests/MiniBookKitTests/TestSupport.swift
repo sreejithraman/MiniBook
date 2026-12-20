@@ -16,12 +16,15 @@ final class RecordingBackend: RemoteDesktopBackend {
     let id: String
     let scenarios: [SimulationScenario]
     let claimedModes: [SessionMode]
-    private let state = Mutex<(attempts: Int, sessions: [SimulatedSession])>((0, []))
+    /// What answers at one host, in place of `scenarios`.
+    let scenariosByHost: [String: SimulationScenario]
+    private let state = Mutex<(hosts: [String], sessions: [SimulatedSession])>(([], []))
 
     /// `id` lets it stand in for another back end, such as the VNC rung under a Mac's.
-    init(_ scenarios: [SimulationScenario], claimedModes: [SessionMode]? = nil, id: String = SimulatedBackend.backendID) {
+    init(_ scenarios: [SimulationScenario], claimedModes: [SessionMode]? = nil, id: String = SimulatedBackend.backendID, byHost: [String: SimulationScenario] = [:]) {
         self.id = id
         self.scenarios = scenarios
+        scenariosByHost = byHost
         self.claimedModes = claimedModes ?? scenarios[0].offeredModes
     }
 
@@ -30,14 +33,16 @@ final class RecordingBackend: RemoteDesktopBackend {
     }
 
     var sessions: [SimulatedSession] { state.withLock { $0.sessions } }
-    var attempts: Int { state.withLock { $0.attempts } }
+    var attempts: Int { hosts.count }
+    /// The host of every attempt, in order.
+    var hosts: [String] { state.withLock { $0.hosts } }
 
     func connect(_ request: ConnectionRequest) async throws(ConnectionFailure) -> any RemoteSession {
         let index = state.withLock { state in
-            defer { state.attempts += 1 }
-            return min(state.attempts, scenarios.count - 1)
+            defer { state.hosts.append(request.transport.peer.host) }
+            return min(state.hosts.count, scenarios.count - 1)
         }
-        let session = try await SimulatedBackend(scenario: scenarios[index]).connectSimulated(request)
+        let session = try await SimulatedBackend(scenario: scenariosByHost[request.transport.peer.host] ?? scenarios[index]).connectSimulated(request)
         state.withLock { $0.sessions.append(session) }
         return session
     }
@@ -76,9 +81,13 @@ struct Fixture {
     var downloadsDirectory: URL?
     var owner: OwnerAuthentication = .simulated
     var audioPlayer: AudioPlayer?
+    var network = NetworkSurroundings.quiet
+    let recentStreams = RecentStreams()
+    /// Where the computer seems to be on this network.
+    var nearby: Endpoint?
 
-    init(_ scenarios: [SimulationScenario] = [fastScenario()], claimedModes: [SessionMode]? = nil, savePassword: Bool = true) throws {
-        backend = RecordingBackend(scenarios, claimedModes: claimedModes)
+    init(_ scenarios: [SimulationScenario] = [fastScenario()], claimedModes: [SessionMode]? = nil, savePassword: Bool = true, byHost: [String: SimulationScenario] = [:]) throws {
+        backend = RecordingBackend(scenarios, claimedModes: claimedModes, byHost: byHost)
         repository = ComputerRepository(container: try ComputerRepository.makeContainer(inMemory: true))
         let suite = "MiniBookKitTests.\(UUID().uuidString)"
         defaults = UserDefaults(suiteName: suite)!
@@ -110,6 +119,9 @@ struct Fixture {
         dependencies.reconnection = reconnection
         dependencies.clipboardPollInterval = clipboardPollInterval
         dependencies.owner = owner
+        dependencies.network = network
+        dependencies.recentStreams = recentStreams
+        dependencies.nearbyEndpoint = { [nearby] _ in nearby }
         if let downloadsDirectory { dependencies.downloadsDirectory = { downloadsDirectory } }
         let model = SessionModel(computer: computer, dependencies: dependencies)
         if screenReported { model.windowScreenChanged(showsHDR: false) }
@@ -196,4 +208,11 @@ final class CountingClock: AppClock {
         count.withLock { $0 += 1 }
         try await Task.sleep(for: duration)
     }
+}
+
+/// Sleeps for no time at all.
+struct InstantClock: AppClock {
+    var now: Date { Date() }
+    var uptime: Double { ProcessInfo.processInfo.systemUptime }
+    func sleep(for duration: Duration) async throws { await Task.yield() }
 }
