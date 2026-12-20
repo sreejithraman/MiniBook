@@ -456,60 +456,66 @@ import Testing
         bridge.disconnected()
     }
 
-    /// A picture that takes a good part of a second to convert.
-    private static let largePicture = Result {
-        let side = 2400
-        var random = SystemRandomNumberGenerator()
-        var pixels = Data(capacity: side * side * 4)
-        for _ in 0..<(side * side / 2) { withUnsafeBytes(of: random.next()) { pixels.append(contentsOf: $0) } }
-        let provider = try #require(CGDataProvider(data: pixels as CFData))
-        let image = CGImage(
-            width: side, height: side, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: side * 4,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
-            provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent
+    /// A session that delivered `items` and was lost before they were converted.
+    private func cutOffWhileConverting(
+        _ items: [ClipboardItem], on pasteboard: InMemoryPasteboard, pasting pasted: [String] = []
+    ) async throws -> ClipboardBridge {
+        let conversion = HeldConversion()
+        let bridge = ClipboardBridge(
+            mode: .explicit, pasteboard: pasteboard, clock: SystemClock(), pollInterval: .milliseconds(10),
+            convert: { await conversion.convert($0, known: $1) }
         )
-        let output = NSMutableData()
-        let destination = try #require(CGImageDestinationCreateWithData(output, ClipboardConversion.tiff as CFString, 1, nil))
-        CGImageDestinationAddImage(destination, try #require(image), nil)
-        #expect(CGImageDestinationFinalize(destination))
-        return [ClipboardItem(representations: [ClipboardConversion.tiff: output as Data])]
-    }
-
-    /// A session lost while a picture it delivered is still being converted.
-    private func cutOffWhileConverting(_ picture: [ClipboardItem], on pasteboard: InMemoryPasteboard) async throws -> ClipboardBridge {
-        let bridge = ClipboardBridge(mode: .explicit, pasteboard: pasteboard, clock: SystemClock(), pollInterval: .milliseconds(10))
-        let offers = Offers(picture)
-        bridge.connected(offers, isEncrypted: true)
-        try await waitUntil { offers.loads.count.withLock { $0 } == 1 }
-        // Time to note the delivery; converting it takes many times as long.
-        try await Task.sleep(for: .milliseconds(50))
+        if !pasted.isEmpty { bridge.connected(Offers([]), isEncrypted: true) }
+        for text in pasted {
+            await pasteboard.write([ClipboardItem(text: text)], localOnly: false)
+            await bridge.sendCurrentContents()
+        }
+        let before = await pasteboard.changeCount
+        bridge.connected(Offers(items), isEncrypted: true)
+        try await waitUntil { await conversion.isHolding }
         bridge.disconnected()
+        await conversion.release()
+        try await waitUntil { bridge.handledOffers == 1 }
+        // The session may have been closed for good, so nothing of it is written any more.
+        #expect(await pasteboard.changeCount == before)
         return bridge
     }
 
-    /// It still arrives, and the same picture delivered again after the reconnect is no news.
-    @Test func aRemoteCopyCutOffWhileItIsConvertedStillArrives() async throws {
-        let picture = try Self.largePicture.get()
+    /// It was never written here, so the same contents delivered after the reconnect are news, once.
+    @Test func aRemoteCopyCutOffWhileItIsConvertedArrivesAfterTheReconnect() async throws {
         let pasteboard = InMemoryPasteboard()
-        let bridge = try await cutOffWhileConverting(picture, on: pasteboard)
-        bridge.connected(Offers(picture), isEncrypted: true)
+        let copy = [ClipboardItem(text: "copied there")]
+        let bridge = try await cutOffWhileConverting(copy, on: pasteboard)
+        bridge.connected(Offers(copy), isEncrypted: true)
         try await waitUntil { bridge.handledOffers == 2 }
-        #expect(await pasteboard.contains(ClipboardConversion.png))
-        #expect(await pasteboard.changeCount == 1)
+        #expect(await pasteboard.items.first?.text == "copied there")
 
         await pasteboard.write([ClipboardItem(text: "newer, from the phone")], localOnly: false)
-        bridge.connected(Offers(picture), isEncrypted: true)
+        bridge.connected(Offers(copy), isEncrypted: true)
         try await waitUntil { bridge.handledOffers == 3 }
         #expect(await pasteboard.items.first?.text == "newer, from the phone")
         bridge.disconnected()
     }
 
-    @Test func aRemoteCopyCutOffWhileItIsConvertedDoesNotReplaceTheNextOne() async throws {
+    @Test func aRemoteCopyCutOffWhileItIsConvertedDoesNotReplaceACopyMadeHereSince() async throws {
         let pasteboard = InMemoryPasteboard()
-        let bridge = try await cutOffWhileConverting(try Self.largePicture.get(), on: pasteboard)
-        bridge.connected(Offers([ClipboardItem(text: "copied there since")]), isEncrypted: true)
+        let copy = [ClipboardItem(text: "copied there")]
+        let bridge = try await cutOffWhileConverting(copy, on: pasteboard)
+        await pasteboard.write([ClipboardItem(text: "newer, from the phone")], localOnly: false)
+        bridge.connected(Offers(copy), isEncrypted: true)
         try await waitUntil { bridge.handledOffers == 2 }
-        #expect(await pasteboard.items.first?.text == "copied there since")
+        #expect(await pasteboard.items.first?.text == "newer, from the phone")
+        try await waitUntil { bridge.hasUnsentChange }
+        bridge.disconnected()
+    }
+
+    /// What was there before a lost send is recognised also when the connection is lost again meanwhile.
+    @Test func anEchoCutOffWhileItIsCheckedIsStillAnEcho() async throws {
+        let pasteboard = InMemoryPasteboard()
+        let bridge = try await cutOffWhileConverting([ClipboardItem(text: "older")], on: pasteboard, pasting: ["older", "lost"])
+        bridge.connected(Offers([ClipboardItem(text: "older")]), isEncrypted: true)
+        try await waitUntil { bridge.handledOffers == 2 }
+        #expect(await pasteboard.items.first?.text == "lost")
         bridge.disconnected()
     }
 
@@ -965,25 +971,39 @@ private actor HoldingPasteboard: LocalPasteboard {
     }
 }
 
+/// Keeps the first conversion waiting until told to finish it.
+private actor HeldConversion {
+    private var held: CheckedContinuation<Void, Never>?
+    private var hasHeld = false
+
+    var isHolding: Bool { held != nil }
+
+    func convert(_ items: [ClipboardItem], known: [[ClipboardItem]]) async -> [ClipboardItem] {
+        if !hasHeld {
+            hasHeld = true
+            await withCheckedContinuation { held = $0 }
+        }
+        return ClipboardBridge.converted(items, known: known)
+    }
+
+    func release() {
+        held?.resume()
+        held = nil
+    }
+}
+
 /// A remote clipboard that makes these deliveries, if any, as the session opens, and takes every send.
 private struct Offers: ClipboardSync {
-    final class Loads: Sendable { let count = Mutex(0) }
-
     let deliveries: [[ClipboardItem]]
-    /// How many deliveries have been fetched.
-    let loads = Loads()
 
     init(_ first: [ClipboardItem], then second: [ClipboardItem] = []) {
         deliveries = [first, second].filter { !$0.isEmpty }
     }
 
     func remoteOffers() -> AsyncStream<RemoteClipboardOffer> {
-        AsyncStream { [deliveries, loads] continuation in
+        AsyncStream { [deliveries] continuation in
             for (index, items) in deliveries.enumerated() {
-                continuation.yield(RemoteClipboardOffer(changeCount: UInt64(index + 1), typeIdentifiers: []) {
-                    loads.count.withLock { $0 += 1 }
-                    return items
-                })
+                continuation.yield(RemoteClipboardOffer(changeCount: UInt64(index + 1), typeIdentifiers: []) { items })
             }
         }
     }
