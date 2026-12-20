@@ -152,6 +152,8 @@ func runSession(_ arguments: Arguments) async throws {
     struct Counts {
         var frames: [DisplayID: Int] = [:]
         var last: [DisplayID: DisplayFrame] = [:]
+        /// When each picture was shown, for the pauses between them.
+        var shownAt: [DisplayID: [ContinuousClock.Instant]] = [:]
         var audioChunks = 0
         var audibleChunks = 0
         var audioPeak: Float = 0
@@ -171,6 +173,7 @@ func runSession(_ arguments: Arguments) async throws {
                 counts.withLock { state in
                     state.frames[display, default: 0] += 1
                     state.last[display] = frame
+                    if arguments.flags.contains("stats") { state.shownAt[display, default: []].append(.now) }
                 }
                 // Each change of the pictures' format: 8-bit or 10-bit, and their transfer.
                 let format = frame.surface.withUnsafeBuffer { buffer in
@@ -343,7 +346,9 @@ func runSession(_ arguments: Arguments) async throws {
         }
     }
 
+    let measuredFrom = ContinuousClock.now
     try await Task.sleep(for: .seconds(seconds))
+    let measuredUntil = ContinuousClock.now
     let result = counts.withLock { $0 }
     let layout = session.layout
     await session.disconnect()
@@ -354,6 +359,10 @@ func runSession(_ arguments: Arguments) async throws {
     for display in layout.displays {
         let frames = result.frames[display.id] ?? 0
         print("\(display.id): \(frames) frames (\(String(format: "%.1f", Double(frames) / seconds))/s), \(display.pixelSize.width) × \(display.pixelSize.height), \(display.state)")
+        if arguments.flags.contains("stats") {
+            let shown = (result.shownAt[display.id] ?? []).filter { $0 >= measuredFrom && $0 <= measuredUntil }
+            print("  \(pauses(in: shown, from: measuredFrom, until: measuredUntil))")
+        }
         if let output = arguments.option("output"), let frame = result.last[display.id] {
             let path = "\(output)-\(display.id.rawValue).png"
             try writePNG(frame: frame, to: URL(fileURLWithPath: path))
@@ -364,6 +373,19 @@ func runSession(_ arguments: Arguments) async throws {
     print("audio: \(result.audioChunks) chunks (\(String(format: "%.2f", Double(result.audioChunks) / 100)) s), \(result.audibleChunks) audible, peak \(String(format: "%.3f", result.audioPeak))")
     print("final state: \(session.state)")
     guard layout.displays.allSatisfy({ (result.frames[$0.id] ?? 0) > 0 }) else { throw Failure("a display produced no frames") }
+}
+
+/// How a moving picture held up over the measured time: an average rate hides its freezes. Says
+/// nothing about a desktop that stood still.
+private func pauses(in shown: [ContinuousClock.Instant], from start: ContinuousClock.Instant, until end: ContinuousClock.Instant) -> String {
+    let marks = [start] + shown + [end]
+    let gaps = zip(marks, marks.dropFirst()).map { ($1 - $0) / .milliseconds(1) }
+    let long = gaps.filter { $0 > 100 }
+    return String(
+        format: "measured: %.1f pictures/s, %d pauses over 100 ms, longest %.0f ms, paused %.1f %% of the time",
+        Double(shown.count) / ((end - start) / .seconds(1)), long.count, gaps.max() ?? 0,
+        100 * long.reduce(0, +) / ((end - start) / .milliseconds(1))
+    )
 }
 
 /// Plays a small input script: steps separated by `;`.

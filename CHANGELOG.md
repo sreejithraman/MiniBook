@@ -6,6 +6,9 @@ made from the section for its version, so write entries as plain text for tester
 
 ## 1.1.0
 
+- High Performance video from WayShare servers keeps moving on cellular and weak Wi-Fi. Lost data
+  used to freeze the whole picture for seconds. Now part of it may look smeared for a moment. Try it
+  with a video or scrolling text on the remote screen.
 - Give a computer an away address, such as its Tailscale name, when you add or edit it. MiniBook uses
   it when the first address doesn't answer, and finds your Mac nearby when you're home.
 - When a computer saved by its Tailscale address can't be reached, MiniBook says whether Tailscale

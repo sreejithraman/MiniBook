@@ -117,7 +117,7 @@ options:
                      your own session) (session; default ask)
   --audio FILE       write the sound the Mac sends to a WAV file (session)
   --trace            print each step of the session's set-up and each media event (session, hp)
-  --stats            print picture rate and bit rate every second (session)
+  --stats            print picture rate and bit rate every second, and the pauses at the end (session)
   --ssh              run the session through an SSH tunnel to the same machine (session)
   --files            with --ssh, also list the home directory over SFTP (session)
   --listen PORT      local port Screen Sharing.app connects to (proxy; default 55900)

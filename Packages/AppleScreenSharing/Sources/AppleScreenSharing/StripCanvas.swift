@@ -11,41 +11,35 @@ import RemoteDesktopDecode
 struct StripCanvas {
     static func source(for unit: AccessUnit) -> UInt32 {
         guard let strip = unit.strip else { return unit.ssrc }
-        var tag = UInt32(strip.order) << 16 | UInt32(strip.index)
+        var tag = UInt32(strip.index)
         if strip.endsFrame { tag |= 4 }
         if unit.isKeyframe { tag |= 8 }
         return tag
     }
 
-    enum Failure: Error { case missingStrip, invalidSizeOrFormat }
+    enum Failure: Error { case invalidSizeOrFormat }
 
     private var strips = [CVReadOnlyPixelBuffer?](repeating: nil, count: 4)
-    private var next: UInt16?
     private var buffers = SnapshotBuffers()
     private var changed = DamageRegion()
     private var pending: (picture: DecodedPicture, size: PixelSize, bands: [CVReadOnlyPixelBuffer?])?
     var retryScheduled = false
     var needsSnapshot: Bool { pending != nil }
 
-    /// Hold the latest surface for each band. A sparse update can end on any band.
-    /// A missing decoded picture invalidates the chain, including the unchanged bands.
+    /// Hold the latest surface for each band. A sparse update can end on any band. When the strip
+    /// that ends a frame was lost, the others show with the next frame.
     mutating func take(_ picture: DecodedPicture, size: PixelSize) throws(Failure) {
-        let order = UInt16(picture.source >> 16)
         let index = Int(picture.source & 3)
         if picture.source & 8 != 0 {
             strips = Array(repeating: nil, count: 4)
-            next = order
             changed = .full(size)
         }
         let height = (size.height + 63) / 64 * 16
-        guard next == order else { throw .missingStrip }
         guard picture.height == height, picture.width == size.width,
               picture.surface.withUnsafeBuffer({ CVPixelBufferGetPixelFormatType($0) == kCVPixelFormatType_32BGRA }) else { throw .invalidSizeOrFormat }
-        next = order &+ 1
         strips[index] = picture.surface
         changed.add(PixelRect(x: 0, y: index * height, width: size.width, height: height))
-        guard picture.source & 4 != 0 else { return }
-        guard strips.allSatisfy({ $0 != nil }) else { throw .missingStrip }
+        guard picture.source & 4 != 0, strips.allSatisfy({ $0 != nil }) else { return }
         for rect in changed.rectangles { buffers.noteChange(in: rect) }
         changed = DamageRegion()
         // Keep a complete frame apart from any strips arriving for the next one.

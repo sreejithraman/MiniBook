@@ -960,7 +960,7 @@ final class ARDSessionCore: Sendable, InputSink {
                 }
             }
         case .pictureLoss(let leg):
-            note("leg \(leg): packets lost; asked the Mac for a picture to restart from")
+            note("leg \(leg): packets lost\(usesStrips ? " from a strip" : "; asked the Mac for a picture to restart from")")
         case .failed(let error):
             note("media stream failed: \(error)")
             finish(.connectionLost(detail: error.explanation))

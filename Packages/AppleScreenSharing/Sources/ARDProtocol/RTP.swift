@@ -373,8 +373,8 @@ public struct RateFeedback: Sendable {
     }
 
     /// The report to send now, once there is a picture packet to echo. Must be alone in its datagram.
-    /// A burst of loss is reported once.
-    public mutating func report(ssrc: UInt32, now: ContinuousClock.Instant) -> Data? {
+    /// A burst of loss is reported once. `ceiling`, in kbit/s, is the most bandwidth to report.
+    public mutating func report(ssrc: UInt32, now: ContinuousClock.Instant, ceiling: UInt16? = nil) -> Data? {
         guard let newest else { return nil }
         var writer = WireWriter(capacity: 32)
         writer.u8(0x80)
@@ -392,7 +392,7 @@ public struct RateFeedback: Sendable {
         writer.u16(UInt16(clamping: Int(delay * 8192)))
         writer.u16(UInt16(burst) << 12 | UInt16(newest.count & 0xfff)) // bursty loss; running count
         let estimate = bandwidth.rctlKbps
-        writer.u16(estimate == 0 ? Self.reportedBandwidth : estimate)
+        writer.u16(min(estimate == 0 ? Self.reportedBandwidth : estimate, ceiling ?? .max))
         burst = 0
         return writer.data
     }

@@ -130,12 +130,16 @@ public final class MediaStreamReceiver: Sendable {
         // the first source's highest sequence number in the base SSRC's report block.
         var sequences = [SequenceTracker()]
         var strips: WayShareStrips?
+        private let timing: Timing
         var expected: Int { sequences.reduce(expectedBefore) { $0 + $1.expected } }
 
         mutating func configureStrips(_ video: MediaOffer.Video) {
-            strips = video.codec == .hevc && video.tilesPerFrame == 4 ? WayShareStrips() : nil
-            sequences = Array(repeating: SequenceTracker(), count: strips == nil ? 1 : 4)
+            strips = video.codec == .hevc && video.tilesPerFrame == WayShareStrips.count ? WayShareStrips(timing) : nil
+            sequences = Array(repeating: SequenceTracker(), count: strips == nil ? 1 : WayShareStrips.count)
         }
+
+        /// Whether the display cannot be shown at all, rather than with a part of it damaged.
+        var isWithholding: Bool { strips.map { !$0.showsWholeDisplay } ?? depacketizer.isWaitingForRestart }
 
         /// Packets expected on earlier streams of this leg; a new offer restarts the numbering.
         var expectedBefore = 0
@@ -168,17 +172,24 @@ public final class MediaStreamReceiver: Sendable {
             reorder = RTPReorderBuffer(hold: timing.reorderHold, startupHold: timing.startupHold)
             rate = RateFeedback(epoch: epoch)
             pictureSize = size
+            self.timing = timing
         }
 
         /// Whether a restart request made now would be read, rather than discarded as too soon.
-        func acceptsRestartRequest(at now: ContinuousClock.Instant, gap: Duration) -> Bool {
+        func acceptsRestartRequest(at now: ContinuousClock.Instant) -> Bool {
+            if let strips {
+                return strips.pacing.allowsRequest(
+                    at: now, streamStartedAt: streamStartedAt, isOpeningIntact: strips.isOpeningIntact
+                )
+            }
             guard let since = [streamStartedAt, lastRestartPointAt].compactMap({ $0 }).max() else { return true }
-            return now - since >= gap
+            return now - since >= timing.serverGap
         }
 
         /// Whether to make (or repeat) the request now, on loss or from the timer.
-        func owesRestartRequest(at now: ContinuousClock.Instant, timing: Timing) -> Bool {
-            guard depacketizer.isWaitingForRestart, mediaSSRC != nil, acceptsRestartRequest(at: now, gap: timing.serverGap) else { return false }
+        func owesRestartRequest(at now: ContinuousClock.Instant) -> Bool {
+            guard strips?.needsRefresh ?? depacketizer.isWaitingForRestart, mediaSSRC != nil, acceptsRestartRequest(at: now) else { return false }
+            guard strips == nil else { return true }
             guard let requested = restartRequestedAt else { return true }
             return now - requested >= timing.repeatInterval
         }
@@ -196,7 +207,7 @@ public final class MediaStreamReceiver: Sendable {
             releaseScheduledFor = nil
             depacketizer = VideoDepacketizer(codec: depacketizer.codec)
             expectedBefore = expected
-            if strips != nil { strips = WayShareStrips() }
+            if strips != nil { strips = WayShareStrips(timing) }
             sequences = Array(repeating: SequenceTracker(), count: sequences.count)
             lastOrdered = nil
             restartRequestedAt = nil
@@ -248,6 +259,16 @@ public final class MediaStreamReceiver: Sendable {
         public var serverGap: Duration = .milliseconds(1050)
         /// How long to wait for an answer before asking again.
         public var repeatInterval: Duration = .milliseconds(500)
+        /// How long after its first packet a stream of strips is asked for another refresh at the
+        /// earliest, when some of the first one is known to be lost. Otherwise `serverGap` holds.
+        public var stripStartGap: Duration = .milliseconds(250)
+        /// WayShare's own rules, on a stream of strips. It drops a request within half a second of
+        /// the last one it answered, and three requests within two seconds cut its bitrate by 30 %
+        /// for good measure. So: never sooner than this after the last one, which leaves room for
+        /// requests that arrive closer together than they were sent…
+        public var stripRequestGap: Duration = .milliseconds(650)
+        /// …and never a third within this long of the first.
+        public var stripRequestWindow: Duration = .milliseconds(2200)
         /// How long packets behind a gap wait for the missing ones before it counts as a loss.
         public var reorderHold: Duration = .milliseconds(15)
         /// How long a new stream's first packets wait, so that it starts from the lowest number.
@@ -477,9 +498,10 @@ public final class MediaStreamReceiver: Sendable {
         let packet: (any DatagramChannel, Data)? = state.withLock { state in
             guard !state.isStopped, state.video.indices.contains(leg) else { return nil }
             prepare(&state.video[leg].depacketizer)
+            state.video[leg].strips?.restart()
             state.video[leg].restartRequestedAt = nil
             if state.video[leg].waitingSince == nil { state.video[leg].waitingSince = .now }
-            guard state.video[leg].acceptsRestartRequest(at: .now, gap: timing.serverGap) else { return nil }
+            guard state.video[leg].acceptsRestartRequest(at: .now) else { return nil }
             return Self.restartRequest(&state.video[leg]).map { (state.video[leg].channel, $0) }
         }
         if let packet { packet.0.send(packet.1) }
@@ -618,10 +640,8 @@ public final class MediaStreamReceiver: Sendable {
             startsProbe: packet.payload.first.map(ReceiveBandwidthEstimator.startsProbe) ?? false
         )
         if let strips = leg.strips {
-            let results = strips.push(packet, at: arrival, decoder: &leg.depacketizer)
-            for result in results {
-                record(result, leg: &leg, index: index, arrival: arrival, events: &events, replies: &replies)
-            }
+            let results = strips.push(packet, at: arrival)
+            record(results, leg: &leg, index: index, arrival: arrival, events: &events, replies: &replies)
             return
         }
         if let control = packet.mediaControl, !control.isFamiliar, !leg.notedExtension {
@@ -691,6 +711,19 @@ public final class MediaStreamReceiver: Sendable {
     }
 
     private func record(
+        _ results: [VideoDepacketizer.Output], leg: inout Leg, index: Int, arrival: ContinuousClock.Instant,
+        events: inout [MediaStreamEvent], replies: inout [Data]
+    ) {
+        for result in results {
+            record(result, leg: &leg, index: index, arrival: arrival, events: &events, replies: &replies)
+        }
+        // A stream can also stop on strips that came whole but cannot be decoded.
+        guard leg.isWithholding, leg.waitingSince == nil else { return }
+        leg.waitingSince = arrival
+        if leg.owesRestartRequest(at: arrival), let request = Self.restartRequest(&leg) { replies.append(request) }
+    }
+
+    private func record(
         _ result: VideoDepacketizer.Output, leg: inout Leg, index: Int, arrival: ContinuousClock.Instant,
         events: inout [MediaStreamEvent], replies: inout [Data]
     ) {
@@ -703,10 +736,10 @@ public final class MediaStreamReceiver: Sendable {
             events.append(.pictureLoss(leg: index))
             // More strips can expire while the same keyframe request is outstanding.
             if leg.waitingSince == nil { leg.waitingSince = arrival }
-            if leg.owesRestartRequest(at: arrival, timing: timing), let request = Self.restartRequest(&leg) { replies.append(request) }
+            if leg.owesRestartRequest(at: arrival), let request = Self.restartRequest(&leg) { replies.append(request) }
         case .picture(let unit):
-            // A partial keyframe cannot end the wait for a usable display frame.
-            if unit.strip?.endsFrame != false {
+            // Only a whole frame ends the wait, as nothing is shown before one.
+            if unit.strip.map({ $0.endsFrame && !leg.isWithholding }) ?? true {
                 leg.statistics.pictures += 1
                 leg.restartRequestedAt = nil
                 leg.waitingSince = nil
@@ -730,6 +763,7 @@ public final class MediaStreamReceiver: Sendable {
     private static func restartRequest(_ leg: inout Leg) -> Data? {
         guard let media = leg.mediaSSRC else { return nil }
         leg.restartRequestedAt = .now
+        leg.strips?.pacing.noteRequest(at: .now)
         let message = leg.depacketizer.acceptsRefresh
             ? RTCPMessage.refreshRequest(ssrc: leg.ssrc, mediaSSRC: media, width: leg.pictureSize.width, height: leg.pictureSize.height)
             : RTCPMessage.pictureLoss(ssrc: leg.ssrc, mediaSSRC: media)
@@ -779,8 +813,8 @@ public final class MediaStreamReceiver: Sendable {
             state[id].releaseScheduledFor = nil
             let now = ContinuousClock.now
             if case .video(let index) = id, let strips = state[id].strips {
-                let result = strips.expire(at: now, decoder: &state.video[index].depacketizer)
-                record(result, leg: &state.video[index], index: index, arrival: now, events: &events, replies: &replies)
+                let results = strips.expire(at: now)
+                record(results, leg: &state.video[index], index: index, arrival: now, events: &events, replies: &replies)
             }
             for packet in state[id].reorder.release(at: now) {
                 switch id {
@@ -848,11 +882,19 @@ public final class MediaStreamReceiver: Sendable {
                    let report = try? state.video[index].outbound.protectRTCP(Self.receiverReport(&state.video[index], now: now, withDescription: false)) {
                     outgoing.append((state.video[index].channel, report))
                 }
-                if let report = state.video[index].rate.report(ssrc: state.video[index].ssrc, now: now),
+                if let strips = state.video[index].strips {
+                    let totals = state.video[index].statistics
+                    strips.lossCeiling.note(
+                        expected: totals.expectedPackets, received: totals.packets, bytes: totals.bytes,
+                        estimate: state.video[index].rate.bandwidthEstimate, at: (now - epoch) / .seconds(1)
+                    )
+                }
+                let ceiling = state.video[index].strips?.lossCeiling.kbps
+                if let report = state.video[index].rate.report(ssrc: state.video[index].ssrc, now: now, ceiling: ceiling),
                    let protected = try? state.video[index].outbound.protectRTCP(report) {
                     outgoing.append((state.video[index].channel, protected))
                 }
-                if state.video[index].owesRestartRequest(at: now, timing: timing) {
+                if state.video[index].owesRestartRequest(at: now) {
                     if let request = Self.restartRequest(&state.video[index]) {
                         outgoing.append((state.video[index].channel, request))
                     }

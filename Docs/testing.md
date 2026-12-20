@@ -303,6 +303,8 @@ step, including file drags, gestures and raw messages, is listed above `runInput
 `Tools/minibookctl/Sources/minibookctl/Session.swift`.
 
 - `--timeout` limits the whole run, not the connection attempt: keep it above `--seconds`.
+- `--stats` ends with the pictures per second and the pauses over 100 ms. Compare those across several
+  seeds, and only with something moving on the remote desktop.
 - `proxy` prints every decrypted byte. Send its output to a file, and search `DIR/NN/log.txt` with
   `grep -a`; clipboard contents make it binary.
 - A Mac ignores input for about 2 s after a login, so `session` holds scripted input until then.
