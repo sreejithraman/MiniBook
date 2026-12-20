@@ -6,6 +6,8 @@ made from the section for its version, so write entries as plain text for tester
 
 ## 1.1.0
 
+- If your connection drops just as an image you copied on the remote computer is arriving, the image
+  now reaches your device once MiniBook reconnects.
 - Connected to an Omarchy desktop through WayShare? Fold iPhone Duo like a laptop for a row of its
   workspaces above the keyboard, with full screen, close window and the Omarchy menu beside them.
   Tap Show Windows to sign in over SSH, then tap any window to bring it forward.

@@ -72,6 +72,7 @@ public final class ClipboardBridge {
     @ObservationIgnored private let pasteboard: any LocalPasteboard
     @ObservationIgnored private let clock: any AppClock
     @ObservationIgnored private let pollInterval: Duration
+    @ObservationIgnored private let convert: Conversion
     @ObservationIgnored private var sync: (any ClipboardSync)?
     @ObservationIgnored private var tasks: [Task<Void, Never>] = []
     /// The local change count that needs no attention: the one MiniBook wrote or sent last. A write
@@ -108,17 +109,28 @@ public final class ClipboardBridge {
     /// The last contents the remote computer delivered, as it delivered them; kept across
     /// reconnects, which deliver the remote clipboard again.
     @ObservationIgnored private var lastRemote: [ClipboardItem]?
+    /// The last delivery, while it is being converted: the local change count when it arrived, and
+    /// what it may echo. One the connection did not outlast stays here, so that the same contents
+    /// delivered again after the reconnect are not taken for a repeat.
+    @ObservationIgnored private var unfinishedDelivery: (changeCount: Int, known: [[ClipboardItem]])?
     /// What the local clipboard held at a change count, as MiniBook last wrote it there.
     @ObservationIgnored private var lastWritten: (items: [ClipboardItem], changeCount: Int)?
     @ObservationIgnored private var isActive = true
     /// Counts connections so that work started for an old one is dropped.
     @ObservationIgnored private var generation = 0
 
-    init(mode: ClipboardMode, pasteboard: any LocalPasteboard, clock: any AppClock, pollInterval: Duration) {
+    /// Makes what the remote computer delivered ready to write here; nothing if it echoes what is known.
+    typealias Conversion = @Sendable (_ items: [ClipboardItem], _ known: [[ClipboardItem]]) async -> [ClipboardItem]
+
+    init(
+        mode: ClipboardMode, pasteboard: any LocalPasteboard, clock: any AppClock, pollInterval: Duration,
+        convert: @escaping Conversion = ClipboardBridge.converted
+    ) {
         self.mode = mode
         self.pasteboard = pasteboard
         self.clock = clock
         self.pollInterval = pollInterval
+        self.convert = convert
         guard mode != .off else { return }
         // What is on the clipboard when the session opens is not news. Read now, well before the
         // connection is up, so a copy made just after connecting still counts as a change.
@@ -175,8 +187,15 @@ public final class ClipboardBridge {
         if active { Task { await checkLocalPasteboard() } }
     }
 
+    nonisolated static func converted(_ items: [ClipboardItem], known: [[ClipboardItem]]) -> [ClipboardItem] {
+        if known.contains(where: { ClipboardConversion.isEcho(items, of: $0) }) { return [] }
+        return ClipboardConversion.incoming(items)
+    }
+
     private func receive(_ offer: RemoteClipboardOffer, token: Int) async {
         guard let items = try? await offer.load(), !items.isEmpty, generation == token else { return }
+        let changeCount = await pasteboard.changeCount
+        guard generation == token else { return }
         // A repeat of the remote clipboard is not news: either this device still holds it, or
         // what was copied here since is newer and must stay.
         let isRepeat = items == lastRemote
@@ -184,16 +203,27 @@ public final class ClipboardBridge {
         // What was sent from here comes back after a reconnect, or from a server that announces our
         // own write. Writing it could replace something copied here since.
         let lastSent = remoteMayHold.suffix(1)
-        let known = awaitsFirstDeliveryAfterReconnect ? remoteMayHold[...] : lastSent
+        var known = awaitsFirstDeliveryAfterReconnect ? remoteMayHold : Array(lastSent)
         remoteMayHold = Array(lastSent)
         awaitsFirstDeliveryAfterReconnect = false
-        if isRepeat { return }
-        let converted = await Task.detached(priority: .userInitiated) { () -> [ClipboardItem] in
-            if known.contains(where: { ClipboardConversion.isEcho(items, of: $0) }) { return [] }
-            return ClipboardConversion.incoming(items)
+        let unfinished = unfinishedDelivery
+        unfinishedDelivery = nil
+        if isRepeat {
+            // Never written here, so still news, unless something was copied here since.
+            guard let unfinished, unfinished.changeCount == changeCount else { return }
+            known = unfinished.known
+        }
+        unfinishedDelivery = (changeCount, known)
+        let converted = await Task.detached(priority: .userInitiated) { [convert, known] in
+            await convert(items, known)
         }.value
-        guard generation == token, !converted.isEmpty else { return }
-        if let lastWritten, lastWritten.items == converted, await pasteboard.changeCount == lastWritten.changeCount { return }
+        let changeCountNow = await pasteboard.changeCount
+        guard generation == token else { return }
+        unfinishedDelivery = nil
+        // The same goes for what was copied here, or sent from here, while a repeat was converted.
+        if isRepeat, changeCountNow != changeCount || lastRemote == nil { return }
+        guard !converted.isEmpty else { return }
+        if let lastWritten, lastWritten.items == converted, changeCountNow == lastWritten.changeCount { return }
         isWriting = true
         writes += 1
         let stamp = "world.sree.minibook.write.\(UUID().uuidString)"
