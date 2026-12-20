@@ -214,6 +214,9 @@ final class ScriptedMac: Sendable {
         var wayshareCopiedText: String?
         /// A single WayShare output with High Performance enabled and resizing disabled.
         var wayshareHighPerformance = false
+        /// wayshare only: how long its one task is taken up writing a picture, a piece at a time,
+        /// before it reads a media offer.
+        var wayshareWritesPictureFor: Duration = .zero
         var ignoresPixelProbes = false
         /// Someone else is at the console: a viewer that asks gets a session-select offer.
         var consoleUser: String?
@@ -270,6 +273,8 @@ final class ScriptedMac: Sendable {
         /// Configurations from this one on (counted from 0) are laid out without
         /// `.onVirtualDisplay`, as at the Login Window after a logout.
         var physicalFromConfiguration = Int.max
+        /// Answer media offers at all.
+        var answersOffers = true
         /// Send pictures and reports once a stream of the session's own displays runs.
         var sendsMedia = true
         /// Picture legs, by index, that never send anything.
@@ -394,6 +399,11 @@ final class ScriptedMac: Sendable {
     static let prime = (BigUInt(1) << 512) - 569
 
     // MARK: Things the test makes the Mac do
+
+    /// The encoding lists the viewer has sent, oldest first.
+    var encodingLists: [[Int32]] {
+        record.withLock { $0.messages.compactMap { if case .encodings(let list) = $0 { list } else { nil } } }
+    }
 
     /// Queues a server message for the encrypted stream.
     func send(_ message: Data) {
@@ -1202,6 +1212,11 @@ final class ScriptedMac: Sendable {
                     }
                     configured(modes)
                 case .mediaOffer(let keys):
+                    let written = ContinuousClock.now + options.wayshareWritesPictureFor
+                    while ContinuousClock.now < written, await !stream.isIncomingClosed {
+                        sendBell()
+                        try await Task.sleep(for: .milliseconds(20))
+                    }
                     offered(keys)
                 case .autoPasteboard where options.wayshareCopiedText != nil:
                     sendStatus(MiscStatus.pasteboardChanged.rawValue)
@@ -1387,6 +1402,7 @@ extension ScriptedMac {
             defer { state.offers += 1 }
             return state.offers
         }
+        guard script.answersOffers else { return }
         enqueue { [self] in
             if let refusal = script.refusedOffers[index] {
                 var body = WireWriter()

@@ -541,6 +541,26 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
         await session.disconnect()
     }
 
+    /// The codec wayshare 0.4.0 settles on for an encoding list: the first of the two it has, and
+    /// uncompressed pixels when neither is listed.
+    static func wayshareCodec(_ list: [Int32]) -> Encoding {
+        list.lazy.map(Encoding.init(rawValue:)).first { $0 == .zlib || $0 == .raw } ?? .raw
+    }
+
+    @Test(arguments: [QualityPreset.full, .adaptive])
+    func wayshareIsAskedForCompressedPictures(quality: QualityPreset) async throws {
+        let transport = ScriptedMacTransport(options: Self.wayshare)
+        var request = request(transport)
+        request.options.quality = quality
+        let session = try await AppleScreenSharingBackend().connect(request)
+        let before = transport.latest.encodingLists.count
+        try await #require(session.capabilities.quality.value).setPreset(quality == .full ? .adaptive : .full)
+        await until("the list for the other quality") { transport.latest.encodingLists.count > before }
+        #expect(before > 0)
+        #expect(transport.latest.encodingLists.allSatisfy { Self.wayshareCodec($0) == .zlib })
+        await session.disconnect()
+    }
+
     @Test func anUnansweredWayShareProbeEndsAStandardSession() async throws {
         var options = Self.wayshare
         options.ignoresPixelProbes = true
@@ -1338,6 +1358,52 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
 
     static func display(_ session: any RemoteSession) throws -> RemoteDisplay {
         try #require(session.layout.displays.first)
+    }
+
+    private static let wayshareVideo: ScriptedMac.Options = {
+        var options = ScriptedMac.Options()
+        options.securityTypes = [36]
+        options.isWayshare = true
+        options.wayshareHighPerformance = true
+        options.width = 640
+        options.height = 360
+        return options
+    }()
+
+    /// wayshare sends a whole picture over TCP when its display changes size, before it reads the
+    /// offer. Uncompressed, that was 20 MB at 2880 × 1800.
+    @Test func wayshareIsAskedForCompressedPicturesBesideItsVideo() async throws {
+        let transport = ScriptedMacTransport(options: Self.wayshareVideo, supportsDatagrams: true)
+        let session = try await AppleScreenSharingBackend().connect(Self.request(transport, displays: [Self.size(922, 1356)]))
+        let lists = transport.latest.encodingLists
+        #expect(!lists.isEmpty)
+        #expect(lists.allSatisfy { ScriptedMacTests.wayshareCodec($0) == .zlib })
+        await session.disconnect()
+    }
+
+    /// On a slow path the picture before the answer takes longer than an answer may. The wait ends
+    /// when nothing comes, and also when something always does.
+    @Test(.timeLimit(.minutes(1)), arguments: [(.seconds(3), true), (.zero, false), (.seconds(30), false)] as [(Duration, Bool)])
+    func anOfferIsWaitedForWhileWayshareIsStillWriting(writesFor: Duration, answers: Bool) async throws {
+        var options = Self.wayshareVideo
+        options.wayshareWritesPictureFor = writesFor
+        options.highPerformance.answersOffers = answers
+        let transport = ScriptedMacTransport(options: options, supportsDatagrams: true)
+        var backend = AppleScreenSharingBackend()
+        backend.sessionTiming.offerTimeout = .seconds(2)
+        backend.firstPictureTimeout = .seconds(50)
+        let request = Self.request(transport, displays: [Self.size(922, 1356)])
+        if answers {
+            let session = try await backend.connect(request)
+            #expect(transport.latest.offerCount == 1)
+            await session.disconnect()
+        } else {
+            let start = ContinuousClock.now
+            await #expect(throws: ConnectionFailure.modeUnavailable(mode: .highPerformance, reason: .notSupportedByServer)) {
+                _ = try await backend.connect(request)
+            }
+            #expect(.now - start < .seconds(25), "by its own limit, not the attempt's")
+        }
     }
 
     @Test(arguments: [true, false])

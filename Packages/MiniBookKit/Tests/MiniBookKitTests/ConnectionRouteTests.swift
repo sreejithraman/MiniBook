@@ -261,6 +261,30 @@ private func unreachable() -> SimulationScenario {
         model.disconnect()
     }
 
+    /// Files follow the session to the address it found, unless that is the saved one.
+    @Test(arguments: [home, away])
+    func filesAreSignedInToWhereTheSessionIs(answering host: String) async throws {
+        var server = ScriptedSSHConnector.Server()
+        server.password = "demo"
+        let connector = ScriptedSSHConnector(server)
+        let hostKeys = InMemoryKnownHostsStore()
+        let saved = Endpoint(host: away, port: 22)
+        await hostKeys.remember(server.hostKey, for: saved)
+        var fixture = try fixture(StubNetwork(answering: [host]), host: away, awayHost: "")
+        fixture.ssh = SSHServices(connector: connector, hostKeys: hostKeys, keys: SSHKeyStore(secrets: InMemorySecretStore()))
+        fixture.nearby = Endpoint(host: home, port: 5900)
+        let model = try await fixture.connectedModel()
+        #expect(fixture.backend.hosts == [host])
+        model.files.setBuiltIn(nil)
+        model.files.signIn()
+        await model.files.waitUntilSettled()
+        #expect(model.files.isSignedIn)
+        #expect(model.prompts.pending == nil)
+        #expect(connector.logins.map(\.server) == [saved])
+        #expect(connector.logins.map(\.address) == [Endpoint(host: host, port: 22)])
+        model.disconnect()
+    }
+
     @Test func theNearbyAddressIsNotTriedBeforeTheMacHasProvedItself() async throws {
         let network = StubNetwork(answering: [home, away])
         var fixture = try fixture(network, host: away, awayHost: "", proven: false)

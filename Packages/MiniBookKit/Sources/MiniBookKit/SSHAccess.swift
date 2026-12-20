@@ -80,6 +80,8 @@ public struct LiveSSHConnector: SSHConnecting {
 /// Where to log in over SSH, and as whom.
 public struct SSHTarget: Sendable, Hashable {
     public var server: Endpoint
+    /// Where to dial instead of `server`, whose host key and password still apply.
+    public var address: Endpoint?
     /// Empty means "ask".
     public var username: String
     /// A key in the ``SSHKeyStore`` to try before a password.
@@ -146,6 +148,7 @@ public struct SSHServices: Sendable {
         }
 
         var login = SSHLogin(server: target.server, username: username, purpose: purpose)
+        login.address = target.address
         if let keyName = target.keyName {
             // A key that has been deleted, or that the owner did not unlock, is simply not offered;
             // the password remains.

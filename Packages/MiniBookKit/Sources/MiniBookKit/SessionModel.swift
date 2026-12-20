@@ -699,10 +699,11 @@ public final class SessionModel: Identifiable {
         if !isDormant, let output = capabilities.audio.value {
             audio.start(output.chunks())
         }
-        // Away, files come from the away address too. Nearby, they keep to the saved one, whose
-        // SSH host key is known.
+        // Files come from where the session is. The away address is an SSH server of its own, which
+        // the user entered; a nearby one is only where the saved server is for now.
         let fileComputer = route?.kind == .away ? route?.configuration : nil
-        files.sessionConnected(computer: fileComputer ?? computer, tunnel: tunnel, builtIn: capabilities.fileTransfer.value)
+        let nearbyHost = route?.kind == .nearby ? route?.configuration.host : nil
+        files.sessionConnected(computer: fileComputer ?? computer, nearbyHost: nearbyHost, tunnel: tunnel, builtIn: capabilities.fileTransfer.value)
         clipboard.connected(capabilities.clipboard.value, isEncrypted: isSessionEncrypted)
         fileDrags.connected(capabilities.fileDrag.value)
         if computer.display == .fitToDevice, let limits = capabilities.displayConfiguration.value?.limits, limits.maximumVirtualDisplays > 0 {

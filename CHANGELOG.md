@@ -11,9 +11,13 @@ made from the section for its version, so write entries as plain text for tester
   Automatically in Settings. Try it on cellular, and for longer than a minute.
 - Coming back after a longer time away picks up quietly, with your last picture still clear, instead
   of warning that the connection was interrupted.
+- At home, browsing a Mac's files over SSH works with Tailscale off, even if you saved the Mac by its
+  Tailscale address. Try it by connecting on your home Wi-Fi and opening Files.
 - High Performance video from WayShare servers keeps moving on cellular and weak Wi-Fi. Lost data
   used to freeze the whole picture for seconds. Now part of it may look smeared for a moment. Try it
   with a video or scrolling text on the remote screen.
+- Connecting to a WayShare server in High Performance is faster and no longer times out so easily.
+  Standard mode with WayShare uses far less data. Try both on cellular.
 - Give a computer an away address, such as its Tailscale name, when you add or edit it. MiniBook uses
   it when the first address doesn't answer, and finds your Mac nearby when you're home.
 - When a computer saved by its Tailscale address can't be reached, MiniBook says whether Tailscale
