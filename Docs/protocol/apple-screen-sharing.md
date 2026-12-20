@@ -488,6 +488,9 @@ decode HEVC 4:4:4:
 MiniBook offers HEVC with `tilesPerFrame` set to 4. A Mac still gets one picture per display.
 WayShare encodes four horizontal strips as the pictures of one HEVC sequence. Each strip is a
 quarter of the display height rounded up to 16 rows. The bottom of the last strip may need cropping.
+An encoder may refuse short strips: AMD's (Radeon 800M series) makes none under 128 rows, and WayShare
+answers that by ending the stream. Displays 360 and 448 rows high failed this way and one of 464 did
+not, so MiniBook asks for no fewer than 464.
 
 The [packetizer](https://github.com/wesleygrimes/wayshare/blob/v0.4.0/src/hp/packetizer.rs) sends
 each strip on its own SSRC (aligned base plus strip index), with independent packet numbers.

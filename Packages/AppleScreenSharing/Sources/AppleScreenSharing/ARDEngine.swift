@@ -182,7 +182,7 @@ actor ARDEngine {
         var offer = Self.makeOffer(legs: requests.count, codec: core.videoCodec, tiles: strips ? 4 : 1)
         offer.bandwidthProfile = core.timing.bandwidthProfile
         let allowsHDR = core.allowsHDR && offer.bandwidthProfile == .full
-        let desired = requests.map { Self.mode(for: $0, profile: offer.bandwidthProfile, allowsHDR: allowsHDR) }
+        let desired = requests.map { mode(for: $0, profile: offer.bandwidthProfile, allowsHDR: allowsHDR) }
         highPerformance = HighPerformance(offer: offer, requests: requests, desired: desired, allowsHDR: allowsHDR)
         core.note("asking for \(core.formatName(core.videoCodec)) pictures")
         // A Mac takes 1.5–2 s and a new stream for each configuration, so the first is already the
@@ -230,7 +230,7 @@ actor ARDEngine {
     /// multiple of 16 points on each side (a 1440 × 900 pt display came as 2880 × 1824 pixels), and
     /// a picture larger than its display would never show; such displays are asked for in whole
     /// multiples of 16 points instead.
-    private static func mode(for request: VirtualDisplayRequest, profile: MediaOffer.BandwidthProfile, allowsHDR: Bool) -> VirtualDisplayMode {
+    private func mode(for request: VirtualDisplayRequest, profile: MediaOffer.BandwidthProfile, allowsHDR: Bool) -> VirtualDisplayMode {
         var width = request.pointSize.width
         var height = request.pointSize.height
         if profile == .constrained {
@@ -239,7 +239,8 @@ actor ARDEngine {
         }
         var mode = VirtualDisplayMode.fitting(
             pointWidth: width, pointHeight: height, scale: request.scale,
-            refreshRate: Double(request.refreshRate), isHDR: request.wantsHDR && allowsHDR
+            refreshRate: Double(request.refreshRate), isHDR: request.wantsHDR && allowsHDR,
+            minimumHeightAt1x: core?.minimumDisplayHeightAt1x ?? VirtualDisplayMode.minimumPointSideAt1x
         )
         if profile == .constrained {
             // Clamping may have moved a side off the grid again.
@@ -991,7 +992,7 @@ actor ARDEngine {
             throw .tooManyDisplays(maximum: state.offer.videos.count)
         }
         state.requests = requests
-        state.desired = requests.map { Self.mode(for: $0, profile: state.offer.bandwidthProfile, allowsHDR: state.allowsHDR) }
+        state.desired = requests.map { mode(for: $0, profile: state.offer.bandwidthProfile, allowsHDR: state.allowsHDR) }
         highPerformance = state
         if state.desired == state.applied, !state.changeOutstanding, !state.offerOutstanding { return }
         // Earlier requests are superseded: only the newest size is worth applying.
@@ -1072,7 +1073,7 @@ actor ARDEngine {
         core?.note("this device cannot decode the Mac's HDR pictures; going on in SDR")
         core?.setHDRUnavailable(.notSupportedByDevice)
         state.allowsHDR = false
-        state.desired = state.requests.map { Self.mode(for: $0, profile: state.offer.bandwidthProfile, allowsHDR: false) }
+        state.desired = state.requests.map { mode(for: $0, profile: state.offer.bandwidthProfile, allowsHDR: false) }
         highPerformance = state
         guard state.desired != state.applied else { return }
         if state.hasStreamed, !state.changeOutstanding, !state.offerOutstanding {
@@ -1091,7 +1092,7 @@ actor ARDEngine {
         state.offer.bandwidthProfile = .constrained
         // HDR's ten bits are given up with the rate; a Mac does not lower them itself.
         state.allowsHDR = false
-        state.desired = state.requests.map { Self.mode(for: $0, profile: .constrained, allowsHDR: false) }
+        state.desired = state.requests.map { mode(for: $0, profile: .constrained, allowsHDR: false) }
         highPerformance = state
         if state.hasStreamed, !state.changeOutstanding, !state.offerOutstanding {
             sendDisplayChange()

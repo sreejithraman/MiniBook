@@ -1406,6 +1406,21 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
         }
     }
 
+    /// wayshare's encoder may refuse strips of fewer than 128 rows, and with them the session.
+    @Test(arguments: [MediaOffer.BandwidthProfile.full, .constrained])
+    func wayshareIsNotAskedForADisplayItsEncoderRefuses(profile: MediaOffer.BandwidthProfile) async throws {
+        let transport = ScriptedMacTransport(options: Self.wayshareVideo, supportsDatagrams: true)
+        var backend = AppleScreenSharingBackend()
+        backend.sessionTiming.bandwidthProfile = profile
+        let session = try await backend.connect(Self.request(transport, displays: [Self.size(922, 1356)]))
+        let configuration = try #require(session.capabilities.displayConfiguration.value)
+        #expect(configuration.limits.minimumPointSize == PixelSize(width: 200, height: 464))
+        try await configuration.setVirtualDisplays([Self.size(640, 360)])
+        let mode = try #require(transport.latest.configurations.last?.first)
+        #expect([mode.pixelWidth, mode.pixelHeight] == [640, 464])
+        await session.disconnect()
+    }
+
     @Test(arguments: [true, false])
     func wayshareStartsVideoAtItsActualSize(fitToDevice: Bool) async throws {
         var options = ScriptedMac.Options()

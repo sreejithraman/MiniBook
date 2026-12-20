@@ -917,6 +917,7 @@ final class ARDSessionCore: Sendable, InputSink {
 
     /// WayShare requires four HEVC strips. A Mac sends whole pictures.
     var usesStrips: Bool { !isMac && videoCodec == .hevc }
+    var minimumDisplayHeightAt1x: UInt32 { usesStrips ? VirtualDisplayMode.minimumPointHeightInStrips : VirtualDisplayMode.minimumPointSideAt1x }
     let videoCodec: MediaVideoCodec
 
     func formatName(_ codec: MediaVideoCodec, hdr: Bool = false) -> String {
