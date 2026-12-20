@@ -331,7 +331,12 @@ public final class SSHConnection: Sendable {
                 })
                 return nil
             } catch {
-                throw cancelled.isSet ? .cancelled : .authenticationFailed
+                if cancelled.isSet { throw .cancelled }
+                // The server may have stopped waiting while somebody fetched a code.
+                guard case SSHError.authenticationFailed = error else {
+                    throw .failed(String(localized: "SSH password login failed: \(explanation(of: error))", bundle: #bundle))
+                }
+                throw .authenticationFailed
             }
         }
         throw .authenticationFailed

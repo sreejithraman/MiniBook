@@ -62,10 +62,10 @@ public struct ControlStripActions: Sendable {
     }
 
     public static func laptop(width: CGFloat, available: Set<ControlStripAction>, acceptsInput: Bool,
-                              transferring: Bool, allowsPaste: Bool = true) -> Self {
-        // Reserve the connection title, keyboard and trackpad switch, padding and fixed buttons.
+                              transferring: Bool, allowsPaste: Bool = true, pages: Int = 2) -> Self {
+        // Reserve the connection title, a switch between two pages, padding and fixed buttons.
         // Each button takes 44 points plus the row's two-point spacing.
-        let fixed = 310 + (acceptsInput && allowsPaste ? 3 : 2) * 46 + (transferring ? 90 : 0)
+        let fixed = 310 + (acceptsInput && allowsPaste ? 3 : 2) * 46 + (transferring ? 90 : 0) + (pages - 2) * 48
         return Self(available: available, space: width - CGFloat(fixed), stride: 46,
                     fullScreenButton: false, transferring: transferring)
     }

@@ -333,6 +333,8 @@ public final class SessionModel: Identifiable {
         fileDrags = FileDragModel(transfers: transfers)
         desk = HyprlandDesk(clock: dependencies.clock)
         fileDrags.host = self
+        foldsToWorkspaceMap = savedDefaults?.bool(forKey: workspaceMapKey) ?? false
+        uiState.isWorkspaceMapChosen = foldsToWorkspaceMap
         audio.isMuted = isAudioMuted
         renderer.setFrameTap { [pictureInPictureFeed] in pictureInPictureFeed.submit($0) }
         files.onTransferChanged = { [weak self] transfer in
@@ -939,6 +941,39 @@ public final class SessionModel: Identifiable {
     /// The laptop deck has a strip of workspaces and window actions in place of the function keys.
     public var showsWorkspaceStrip: Bool { info?.desktopEnvironment == .hyprland && !computer.observeOnly }
 
+    /// What the laptop deck shows. The map is the trackpad's page with the workspaces above it.
+    public var deckPage: DeckPage {
+        guard uiState.inputPanel.docked == .trackpad else { return .keyboard }
+        return showsWorkspaceStrip && uiState.isWorkspaceMapChosen ? .workspaces : .trackpad
+    }
+
+    public var deckPages: [DeckPage] { showsWorkspaceStrip ? [.keyboard, .trackpad, .workspaces] : [.keyboard, .trackpad] }
+
+    public func setDeckPage(_ page: DeckPage) {
+        guard deckPages.contains(page), page != deckPage else { return }
+        // The trackpad moves down to make room for the map, and back.
+        cancelGestures()
+        // Leaving for the keyboard, the trackpad's page stays as it was for the shortcut back.
+        if page != .keyboard { uiState.isWorkspaceMapChosen = page == .workspaces }
+        uiState.inputPanel = page == .keyboard ? .deckKeyboard : .trackpad
+        saveDeckPage()
+    }
+
+    /// The keyboard or the trackpad is kept for every computer, and the map, which few have, for
+    /// this one.
+    private func saveDeckPage() {
+        if foldsToWorkspaceMap != (deckPage == .workspaces) {
+            foldsToWorkspaceMap.toggle()
+            savedDefaults?.set(foldsToWorkspaceMap, forKey: workspaceMapKey)
+        }
+        savePreferences(dockedInputPanel: deckPage == .workspaces ? nil : uiState.inputPanel)
+    }
+
+    /// The map was the last page chosen for this computer.
+    @ObservationIgnored private var foldsToWorkspaceMap = false
+
+    private var workspaceMapKey: String { "session.workspaceMap.\(computer.id.uuidString)" }
+
     /// Whether seeing the windows is the user's to turn on and off, with a strip to show them.
     /// Through a tunnel to the computer itself they are always there.
     public var offersWindows: Bool {
@@ -1072,23 +1107,21 @@ public final class SessionModel: Identifiable {
         desk.focus(window)
     }
 
-    /// Presses an Omarchy shortcut. One for a window is meant for the one shown with the focus, where
-    /// windows are shown. It waits while the desktop has yet to move the focus there, and is dropped
-    /// if that fails or if none is shown to have it.
-    public func perform(_ shortcut: OmarchyShortcut) {
-        guard shortcut.actsOnWindow, let state = desk.state else { return press(shortcut) }
-        guard let window = state.focusedWindow else { return }
-        guard desk.isChanging else { return press(shortcut) }
-        Task {
-            await desk.waitForChanges()
-            guard desk.state?.focusedWindow == window else { return }
-            press(shortcut)
-        }
+    /// Moves a window to another workspace of the desktop as it was shown, without following it.
+    public func moveWindow(_ window: HyprlandState.Window.ID, toWorkspace number: Int, on shown: HyprlandState) {
+        guard acceptsInput else { return }
+        desk.move(window, to: number, on: shown)
     }
 
-    private func press(_ shortcut: OmarchyShortcut) {
-        perform(shortcut.shortcut)
-        desk.shortcutSent()
+    /// Presses an Omarchy shortcut. One for a window is asked for over SSH where windows are shown.
+    public func perform(_ shortcut: OmarchyShortcut) {
+        guard acceptsInput else { return }
+        if desk.state != nil, let action = shortcut.windowAction {
+            desk.perform(action)
+        } else {
+            perform(shortcut.shortcut)
+            desk.shortcutSent()
+        }
     }
 
     // MARK: User intents — session
@@ -1551,7 +1584,7 @@ public final class SessionModel: Identifiable {
         uiState.inputPanel = panel
         if panel != .hidden, !uiState.isDeckDocked { lastShownPanel = panel }
         if uiState.deckSurface == nil { setDeckOverlap(0) }
-        savePreferences(dockedInputPanel: uiState.isDeckDocked ? panel : nil)
+        if uiState.isDeckDocked { saveDeckPage() } else { savePreferences() }
     }
 
     /// The keyboard control was pressed: it shows the last panel shown (or the one chosen in
@@ -1584,7 +1617,7 @@ public final class SessionModel: Identifiable {
             inputPanelBeforeDocking = uiState.inputPanel
             // Read at each fold: the choice may have been made in another window since this one opened.
             let chosen = (savedDefaults.map(SessionPreferences.init(defaults:)) ?? inputPreferences).dockedInputPanel
-            uiState.inputPanel = chosen ?? uiState.inputPanel.docked
+            uiState.inputPanel = foldsToWorkspaceMap ? .trackpad : chosen ?? uiState.inputPanel.docked
             reopenWindows()
         } else {
             if let before = inputPanelBeforeDocking {

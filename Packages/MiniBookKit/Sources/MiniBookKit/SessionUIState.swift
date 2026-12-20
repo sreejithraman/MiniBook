@@ -67,6 +67,14 @@ public enum DeckSurface: Sendable, Hashable {
     case keyboard
 }
 
+/// What the lower pane holds folded like a laptop.
+public enum DeckPage: Sendable, Hashable {
+    case keyboard
+    case trackpad
+    /// An Omarchy desktop's workspaces and the windows on them, with a trackpad below.
+    case workspaces
+}
+
 /// Local tasks that temporarily take the keyboard away from the remote desktop.
 public enum SessionTool: Sendable, Identifiable {
     case composeText
@@ -349,6 +357,9 @@ public final class SessionUIState {
         if isPasswordEntryPresented { return nil }
         return inputPanel == .trackpad ? .trackpad : nil
     }
+
+    /// The trackpad page of the laptop layout has the workspace map on it, where there is one.
+    public internal(set) var isWorkspaceMapChosen = false
 
     /// Only the overlay needs space in the viewport. A docked deck has a separate pane.
     public var hasOverlayDeck: Bool { !isDeckDocked && deckSurface != nil }

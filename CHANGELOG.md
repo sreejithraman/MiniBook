@@ -9,6 +9,8 @@ made from the section for its version, so write entries as plain text for tester
 - Connected to an Omarchy desktop through WayShare? Fold iPhone Duo like a laptop for a row of its
   workspaces above the keyboard, with full screen, close window and the Omarchy menu beside them.
   Tap Show Windows to sign in over SSH, then tap any window to bring it forward.
+- The new Workspaces page beside the keyboard and trackpad is a map of your Omarchy desktop. Tap a
+  window to go to it, or drag it onto another workspace to move it there.
 - SSH sign-in details for a computer are now always under Edit → SSH, with or without the tunnel.
 - Reconnecting to a WayShare server no longer replaces something you've just copied with something
   older you sent there. To try it over an encrypted connection, set the clipboard to Automatically,
