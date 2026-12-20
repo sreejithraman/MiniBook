@@ -63,13 +63,22 @@ enum HyprlandCommand {
     case focusWindow(HyprlandState.Window.ID)
     /// To a workspace by Hyprland's own number, leaving the focus where it is.
     case moveWindow(HyprlandState.Window.ID, toWorkspace: Int)
-    case act(WindowAction, HyprlandState.Window.ID, isTapped: Bool)
+    /// To the window with the focus, if the one last shown to have it is still there.
+    case act(WindowAction, shown: HyprlandState.Window.ID)
 
     /// What can be done to the window with the focus.
     enum WindowAction: CaseIterable {
         case close
         case fullScreen
         case float
+
+        var lua: String {
+            switch self {
+            case .close: "hl.dsp.window.close()"
+            case .fullScreen: #"hl.dsp.window.fullscreen({ mode = "fullscreen" })"#
+            case .float: #"hl.dsp.window.float({ action = "toggle" })"#
+            }
+        }
     }
 
     /// A command line for any login shell. A login over SSH is not part of the desktop's session,
@@ -100,19 +109,10 @@ enum HyprlandCommand {
         case .focusWindow(let id): #"hl.dsp.focus({ window = "address:\#(id)" })"#
         case .moveWindow(let id, let number):
             #"hl.dsp.window.move({ workspace = "\#(number)", follow = false, window = "address:\#(id)" })"#
-        case .act(let action, let id, let isTapped):
-            // The pointer takes the focus along, so it may have moved on from the window last shown to
-            // have it. If that window has gone, this was one tap too many and is not for the next.
-            isTapped ? Self.lua(action, window: #""address:\#(id)""#)
-                : #"hl.get_window("address:\#(id)") and \#(Self.lua(action, window: "nil")) or hl.dsp.no_op()"#
-        }
-    }
-
-    private static func lua(_ action: WindowAction, window: String) -> String {
-        switch action {
-        case .close: "hl.dsp.window.close({ window = \(window) })"
-        case .fullScreen: #"hl.dsp.window.fullscreen({ mode = "fullscreen", window = \#(window) })"#
-        case .float: #"hl.dsp.window.float({ action = "toggle", window = \#(window) })"#
+        case .act(let action, shown: let id):
+            // The pointer takes the focus along, so another window may have it by now. If the one shown
+            // has gone, though, this was a tap too many and is not for the next.
+            #"hl.get_window("address:\#(id)") and \#(action.lua) or hl.dsp.no_op()"#
         }
     }
 
@@ -310,11 +310,11 @@ public final class HyprlandDesk {
         request(.moveWindow(window, toWorkspace: state.hyprlandNumber(of: workspace)))
     }
 
-    /// Acts on the window with the focus, as a shortcut would, or on the one just tapped if the
-    /// desktop has yet to answer for that.
+    /// Acts on the window with the focus, as a shortcut would. After a tap on a window that is the
+    /// one, as changes are made in order.
     func perform(_ action: HyprlandCommand.WindowAction) {
         guard let window = state?.focusedWindow else { return }
-        request(.act(action, window, isTapped: line?.change != nil))
+        request(.act(action, shown: window))
         // The answer comes before a window has had the time to close.
         shortcutSent()
     }
@@ -516,11 +516,11 @@ final class ScriptedHyprland: Sendable {
                       let client = desk.clients.first(where: { $0.address == match.1 }) {
                 desk.current = client.workspace
                 desk.focused = client.address
-            } else if let match = plain.firstMatch(of: /(?:get_window\("address:(0x[0-9a-f]+)"\) and )?hl\.dsp\.window\.close\({ window = (?:nil|"address:(0x[0-9a-f]+)") }\)/) {
-                let shown = match.1, exists = desk.clients.contains { $0.address == shown ?? "" }
-                let target = match.2.map(String.init) ?? (exists ? desk.focused : nil)
-                desk.clients.removeAll { $0.address == target }
-                if desk.focused == target { desk.focused = desk.clients.first { $0.workspace == desk.current }?.address }
+            } else if let match = plain.firstMatch(of: /get_window\("address:(0x[0-9a-f]+)"\) and hl\.dsp\.window\.close\(\)/) {
+                if desk.clients.contains(where: { $0.address == match.1 }) {
+                    desk.clients.removeAll { $0.address == desk.focused }
+                    desk.focused = desk.clients.first { $0.workspace == desk.current }?.address
+                }
             } else if let match = plain.firstMatch(of: /window\.move\({ workspace = "(\d+)", follow = false, window = "address:(0x[0-9a-f]+)" }\)/),
                       let index = desk.clients.firstIndex(where: { $0.address == match.2 }), let workspace = Int(match.1) {
                 desk.clients[index].workspace = workspace

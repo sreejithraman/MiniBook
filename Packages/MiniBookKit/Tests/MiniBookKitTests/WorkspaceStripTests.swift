@@ -88,9 +88,7 @@ import Testing
 
     /// The script is one single-quoted argument, so nothing in it may end the quotes.
     @Test func commandsAreOneArgumentForAnyShell() {
-        let actions = HyprlandCommand.WindowAction.allCases.flatMap { action in
-            [true, false].map { HyprlandCommand.act(action, "0xa1", isTapped: $0) }
-        }
+        let actions = HyprlandCommand.WindowAction.allCases.map { HyprlandCommand.act($0, shown: "0xa1") }
         for command in actions + [HyprlandCommand.look, .focusWorkspace(21, perMonitor: false), .focusWorkspace(2, perMonitor: true), .focusWindow("0xa1"), .moveWindow("0xa1", toWorkspace: 22)] {
             #expect(command.commandLine.hasPrefix("exec sh -c '") && command.commandLine.hasSuffix("'"))
             #expect(command.commandLine.count { $0 == "'" } == 2)
@@ -513,8 +511,10 @@ private final class HeldFiles: FileTransfer {
         // Only the menu is a key press.
         #expect(keys(fixture.backend.sessions[0]) == [.leftCommand, .space])
 
-        // The pointer has moved on to another window since the last look, and then that one is meant.
+        // The pointer has moved on to another window since the last look, and then that one is meant,
+        // whatever else is under way.
         _ = scripted.run(HyprlandCommand.focusWindow("0xc1").commandLine)
+        model.moveWindow("0xa2", toWorkspace: 4, on: try #require(model.desk.state))
         model.perform(OmarchyShortcut.close)
         #expect(await model.desk.look())
         #expect(model.desk.state?.windows[3] == nil && model.desk.state?.windows[2]?.map(\.id) == ["0xb1"])
@@ -522,17 +522,17 @@ private final class HeldFiles: FileTransfer {
         // The window shown has closed by itself, and the next one is not meant.
         model.goToWorkspace(2)
         #expect(await model.desk.look())
-        _ = scripted.run(HyprlandCommand.act(.close, "0xb1", isTapped: true).commandLine)
-        _ = scripted.run(HyprlandCommand.focusWindow("0xa2").commandLine)
+        _ = scripted.run(HyprlandCommand.act(.close, shown: "0xb1").commandLine)
+        _ = scripted.run(HyprlandCommand.focusWindow("0xa1").commandLine)
         model.perform(OmarchyShortcut.close)
         #expect(await model.desk.look())
-        #expect(model.desk.state?.windows.mapValues(\.count) == [1: 2])
+        #expect(model.desk.state?.windows.mapValues { $0.map(\.id) } == [1: ["0xa1"], 4: ["0xa2"]])
 
         // Until it is known which window has the focus there is none to close.
         model.goToWorkspace(1)
         model.perform(OmarchyShortcut.close)
         #expect(await model.desk.look())
-        #expect(model.desk.state?.windows[1]?.count == 2)
+        #expect(model.desk.state?.windows[1]?.count == 1)
     }
 
     @Test func theMapIsAPageOfTheLaptopDeckOnlyForOmarchyAndIsRemembered() async throws {
