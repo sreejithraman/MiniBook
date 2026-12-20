@@ -175,6 +175,22 @@ private let fullName = "studio-mac.tail1234.ts.net"
         #expect(try secrets.secret(for: awaySSH) == "ssh")
     }
 
+    /// The addresses trade places, and what is filed under each stays true.
+    @Test(arguments: [true, false])
+    func anAddressThatMovesToTheOtherFieldKeepsItsSSHPassword(awayBecomesMain: Bool) async throws {
+        var computer = ComputerConfiguration(host: awayBecomesMain ? "studio-mac.local" : fullName)
+        computer.awayHost = awayBecomesMain ? fullName : ""
+        let key = SecretKey.sshPassword(for: computer, server: Endpoint(host: fullName, port: 22))
+        try secrets.setSecret("ssh", for: key)
+        let editor = editor(computer)
+        editor.address = awayBecomesMain ? fullName : "studio-mac.local"
+        editor.awayAddress = awayBecomesMain ? "" : fullName
+        editor.configuration.passwordProtection.requiresUserPresence = true
+        _ = try #require(await editor.save())
+        #expect(secrets.hasSecret(for: key))
+        #expect(secrets.protection(for: key)?.requiresUserPresence == true)
+    }
+
     @Test func anAwayAddressIsCheckedAndForgottenWithItsPassword() async throws {
         var computer = ComputerConfiguration(host: "studio-mac.local")
         computer.awayHost = fullName

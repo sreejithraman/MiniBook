@@ -290,20 +290,25 @@ public final class ComputerEditorModel: Identifiable {
         if owner.check() == .unavailable { result.passwordProtection.requiresUserPresence = false }
         let passwordKey = SecretKey.remoteDesktopPassword(for: result)
         let tunnelPasswordKey = SecretKey.sshPassword(for: result, server: result.tunnelServer)
+        let formerTunnelPasswordKey = SecretKey.sshPassword(for: original, server: original.tunnelServer)
         let protectionChanged = result.passwordProtection != original.passwordProtection
         let access = owner.makeAccess()
         problem = nil
         // A locked password that stays where it is must be read to be stored the new way.
         let mustUnlock = (passwordKey == .remoteDesktopPassword(for: original) && isPasswordLocked && password.isEmpty)
-            || (tunnelPasswordKey == .sshPassword(for: original, server: original.tunnelServer) && isTunnelPasswordLocked && tunnelPassword.isEmpty)
+            || (tunnelPasswordKey == formerTunnelPasswordKey && isTunnelPasswordLocked && tunnelPassword.isEmpty)
         if protectionChanged, mustUnlock, await !unlockPasswords(with: access) {
             problem = Self.protectionNotChanged
             return nil
         }
+        // The form's SSH password goes where the tunnel goes. The others are kept as they are.
+        let isFormsSSHPassword = { (key: SecretKey) in
+            key == tunnelPasswordKey && (key == formerTunnelPasswordKey || self.tunnelPassword != self.originalTunnelPassword)
+        }
         var otherSSHPasswords: [SecretKey: String] = [:]
         if protectionChanged {
             let reason = String(localized: "Change how the saved passwords of “\(original.displayName)” are protected.", bundle: #bundle)
-            for key in Self.otherSSHKeys(of: result) where secrets.hasSecret(for: key) {
+            for key in Self.sshKeys(of: result) where !isFormsSSHPassword(key) && secrets.hasSecret(for: key) {
                 guard let saved = (try? await secrets.unlockedSecret(for: key, access: access, reason: reason)) ?? nil else {
                     problem = Self.protectionNotChanged
                     return nil
@@ -318,12 +323,13 @@ public final class ComputerEditorModel: Identifiable {
         )
         store(
             tunnelPassword, original: originalTunnelPassword,
-            for: tunnelPasswordKey, was: .sshPassword(for: original, server: original.tunnelServer),
+            for: tunnelPasswordKey, was: formerTunnelPasswordKey,
             protection: result.passwordProtection, keepsLocked: isTunnelPasswordLocked, rewrite: protectionChanged
         )
         if SecretKey.provenIdentity(for: result) != .provenIdentity(for: original) {
             // Another address may be another machine: it has proved nothing yet, and what it
             // encrypts is its own affair.
+            try? secrets.removeSecret(for: .remoteDesktopPassword(for: original))
             try? secrets.removeSecret(for: .provenIdentity(for: original))
             try? secrets.removeSecret(for: .encryptedBefore(for: original))
         } else if protectionChanged {
@@ -355,10 +361,7 @@ public final class ComputerEditorModel: Identifiable {
         _ secret: String, original: String, for key: SecretKey, was oldKey: SecretKey,
         protection: SecretProtection, keepsLocked: Bool, rewrite: Bool
     ) {
-        if key != oldKey {
-            try? secrets.removeSecret(for: oldKey)
-            guard secret != original else { return }
-        }
+        if key != oldKey, secret == original { return }
         if secret.isEmpty {
             if !keepsLocked { try? secrets.removeSecret(for: key) }
         } else if secret != original || rewrite {

@@ -132,6 +132,8 @@ struct RouteConnector: Sendable {
         }
         switch failure {
         case _ where failure.isFailureToReachHost: return true
+        // Something took the connection and said nothing, which is not how the computer answers.
+        case .timedOut(phase: .negotiating): return true
         case .unsupportedServer, .otherProtocol, .protocolViolation, .serverNotAuthenticated, .identityUnverifiable, .notEncrypted:
             // Another machine has this address here. The next one has to prove that it is the
             // computer, unless the user waived that: then nothing more is tried.

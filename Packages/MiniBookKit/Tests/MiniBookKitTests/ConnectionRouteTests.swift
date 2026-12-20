@@ -200,6 +200,16 @@ private func unreachable() -> SimulationScenario {
         model.disconnect()
     }
 
+    /// A captive portal or another machine may take any connection.
+    @Test func aSavedAddressThatTakesTheConnectionAndSaysNothingGivesWay() async throws {
+        var silent = proving()
+        silent.failure = (.negotiating, .timedOut(phase: .negotiating))
+        let fixture = try fixture(StubNetwork(answering: [home, away]), byHost: [home: silent])
+        let model = try await fixture.connectedModel()
+        #expect(hosts(fixture) == [home, away])
+        model.disconnect()
+    }
+
     @Test func aRefusedPasswordAsksTheUserRatherThanTryingElsewhere() async throws {
         let network = StubNetwork(answering: [home, away])
         let fixture = try fixture(network)
@@ -348,6 +358,34 @@ private func unreachable() -> SimulationScenario {
         _ = try await failure(of: model)
         network.change.yield()
         try await waitUntil { model.phase == .connected }
+        model.disconnect()
+    }
+
+    /// Tailscale turned on while the attempt was already waiting for an answer.
+    @Test func aChangeOfNetworkDuringTheAttemptTriesAgainOnceItFails() async throws {
+        let (gate, open) = AsyncStream<Void>.makeStream()
+        let (changes, change) = AsyncStream<Void>.makeStream()
+        let watches = Mutex(0)
+        var fixture = try fixture(StubNetwork())
+        fixture.clock = InstantClock()
+        fixture.network = NetworkSurroundings(
+            changes: {
+                // Like the system's, each watch tells only of changes after it began.
+                watches.withLock { $0 += 1; return $0 } == 1 ? changes : AsyncStream { $0.finish() }
+            },
+            reach: { endpoint in
+                if watches.withLock({ $0 }) > 1 { return }
+                for await _ in gate { break }
+                throw TransportError.unreachable(detail: "refused")
+            }
+        )
+        let model = fixture.makeModel()
+        model.start()
+        try await waitUntil { watches.withLock { $0 } == 1 }
+        change.yield()
+        open.finish()
+        try await waitUntil { model.phase == .connected }
+        #expect(watches.withLock { $0 } == 2)
         model.disconnect()
     }
 

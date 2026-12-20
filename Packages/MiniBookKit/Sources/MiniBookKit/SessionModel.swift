@@ -204,6 +204,9 @@ public final class SessionModel: Identifiable {
     @ObservationIgnored private(set) var route: ConnectionRoute?
     /// Waits, on the failure screen, for a change of network to try again after.
     @ObservationIgnored private var networkWatch: Task<Void, Never>?
+    /// Changes of network since the current attempt began: one that came too late for the attempt
+    /// is still news once it has failed.
+    @ObservationIgnored private var networkChanges: AsyncStream<Void>?
     /// Attempts begun by changes of network since the user last did something about the failure.
     @ObservationIgnored private var networkRetries = 0
     /// The app is in the background: nothing is drawn, and nothing dials.
@@ -389,6 +392,7 @@ public final class SessionModel: Identifiable {
         connectionProgress = -1
         networkWatch?.cancel()
         networkWatch = nil
+        networkChanges = dependencies.network.changes()
         updateTailscaleStatus()
         phase = reconnectAttempt.map { .reconnecting(attempt: max(1, $0)) } ?? .connecting(nil)
         var configuration = computer
@@ -550,8 +554,10 @@ public final class SessionModel: Identifiable {
     private func showFailure(_ failure: ConnectionFailure) {
         updateTailscaleStatus()
         phase = .failed(failure)
-        guard failure.isFailureToReachHost, networkRetries < Self.maximumNetworkRetries else { return }
-        let (changes, clock) = (dependencies.network.changes(), dependencies.clock)
+        let changes = networkChanges
+        networkChanges = nil
+        guard failure.isFailureToReachHost, networkRetries < Self.maximumNetworkRetries, let changes else { return }
+        let clock = dependencies.clock
         networkWatch = Task { [weak self] in
             for await _ in changes {
                 // A network comes up in several steps; try once they are over.
@@ -592,6 +598,7 @@ public final class SessionModel: Identifiable {
         heldButtons = []
         prompts.connectionSucceeded()
         networkRetries = 0
+        networkChanges = nil
         demotion = nil
         heldReconnect = nil
         noteDetectedProtocol(outcome)
@@ -934,6 +941,7 @@ public final class SessionModel: Identifiable {
         phase = .closed
         bannerTask?.cancel()
         networkWatch?.cancel()
+        networkChanges = nil
         files.sessionEnded()
         savePreferences()
         onClose?(self)
