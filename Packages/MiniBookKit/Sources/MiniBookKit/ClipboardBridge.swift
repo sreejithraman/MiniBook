@@ -193,7 +193,7 @@ public final class ClipboardBridge {
     }
 
     private func receive(_ offer: RemoteClipboardOffer, token: Int) async {
-        guard let items = try? await offer.load(), !items.isEmpty else { return }
+        guard let items = try? await offer.load(), !items.isEmpty, generation == token else { return }
         let changeCount = await pasteboard.changeCount
         guard generation == token else { return }
         // A repeat of the remote clipboard is not news: either this device still holds it, or
@@ -217,10 +217,13 @@ public final class ClipboardBridge {
         let converted = await Task.detached(priority: .userInitiated) { [convert, known] in
             await convert(items, known)
         }.value
+        let changeCountNow = await pasteboard.changeCount
         guard generation == token else { return }
         unfinishedDelivery = nil
+        // The same goes for what was copied here, or sent from here, while a repeat was converted.
+        if isRepeat, changeCountNow != changeCount || lastRemote == nil { return }
         guard !converted.isEmpty else { return }
-        if let lastWritten, lastWritten.items == converted, await pasteboard.changeCount == lastWritten.changeCount { return }
+        if let lastWritten, lastWritten.items == converted, changeCountNow == lastWritten.changeCount { return }
         isWriting = true
         writes += 1
         let stamp = "world.sree.minibook.write.\(UUID().uuidString)"

@@ -458,9 +458,9 @@ import Testing
 
     /// A session that delivered `items` and was lost before they were converted.
     private func cutOffWhileConverting(
-        _ items: [ClipboardItem], on pasteboard: InMemoryPasteboard, pasting pasted: [String] = []
+        _ items: [ClipboardItem], on pasteboard: InMemoryPasteboard, pasting pasted: [String] = [],
+        conversion: HeldConversion = HeldConversion()
     ) async throws -> ClipboardBridge {
-        let conversion = HeldConversion()
         let bridge = ClipboardBridge(
             mode: .explicit, pasteboard: pasteboard, clock: SystemClock(), pollInterval: .milliseconds(10),
             convert: { await conversion.convert($0, known: $1) }
@@ -506,6 +506,42 @@ import Testing
         try await waitUntil { bridge.handledOffers == 2 }
         #expect(await pasteboard.items.first?.text == "newer, from the phone")
         try await waitUntil { bridge.hasUnsentChange }
+        bridge.disconnected()
+    }
+
+    /// Nor one made or pasted while the copy is converted again.
+    @Test(arguments: [false, true])
+    func aRemoteCopyTakenUpAgainDoesNotReplaceWhatIsNewerHere(pasted: Bool) async throws {
+        let pasteboard = InMemoryPasteboard()
+        let newer = [ClipboardItem(text: "newer, from the phone")]
+        if pasted { await pasteboard.write(newer, localOnly: false) }
+        let conversion = HeldConversion()
+        let copy = [ClipboardItem(text: "copied there")]
+        let bridge = try await cutOffWhileConverting(copy, on: pasteboard, conversion: conversion)
+        await conversion.holdTheNext()
+        bridge.connected(Offers(copy), isEncrypted: true)
+        try await waitUntil { await conversion.isHolding }
+        if pasted { await bridge.sendCurrentContents() } else { await pasteboard.write(newer, localOnly: false) }
+        await conversion.release()
+        try await waitUntil { bridge.handledOffers == 2 }
+        #expect(await pasteboard.items.first?.text == "newer, from the phone")
+        bridge.disconnected()
+    }
+
+    @Test func aConversionThatOutlastsItsConnectionDoesNotReplaceTheNextCopyMadeThere() async throws {
+        let pasteboard = InMemoryPasteboard()
+        let conversion = HeldConversion()
+        let bridge = ClipboardBridge(
+            mode: .explicit, pasteboard: pasteboard, clock: SystemClock(), pollInterval: .milliseconds(10),
+            convert: { await conversion.convert($0, known: $1) }
+        )
+        bridge.connected(Offers([ClipboardItem(text: "copied there")]), isEncrypted: true)
+        try await waitUntil { await conversion.isHolding }
+        bridge.connected(Offers([ClipboardItem(text: "copied there since")]), isEncrypted: true)
+        try await waitUntil { bridge.handledOffers == 1 }
+        await conversion.release()
+        try await waitUntil { bridge.handledOffers == 2 }
+        #expect(await pasteboard.items.first?.text == "copied there since")
         bridge.disconnected()
     }
 
@@ -971,20 +1007,22 @@ private actor HoldingPasteboard: LocalPasteboard {
     }
 }
 
-/// Keeps the first conversion waiting until told to finish it.
+/// Keeps the first conversion, and others when told to, waiting until told to finish it.
 private actor HeldConversion {
     private var held: CheckedContinuation<Void, Never>?
-    private var hasHeld = false
+    private var holdsTheNext = true
 
     var isHolding: Bool { held != nil }
 
     func convert(_ items: [ClipboardItem], known: [[ClipboardItem]]) async -> [ClipboardItem] {
-        if !hasHeld {
-            hasHeld = true
+        if holdsTheNext {
+            holdsTheNext = false
             await withCheckedContinuation { held = $0 }
         }
         return ClipboardBridge.converted(items, known: known)
     }
+
+    func holdTheNext() { holdsTheNext = true }
 
     func release() {
         held?.resume()
