@@ -146,8 +146,9 @@ final class SessionFlowTests: XCTestCase {
     func testAnUnreachableTailscaleAddressOffersToOpenTailscale() {
         let app = XCUIApplication.minibook(scenario: "unreachable-tailscale", autoConnect: true)
         app.element("connection-failure").waitToExist()
-        // On iOS 27 the recovery buttons inherit the failure view's identifier.
-        XCTAssertTrue(app.buttons["Open Tailscale"].waitToExist().isEnabled)
+        let openTailscale = app.buttons["open-tailscale"].waitToExist()
+        XCTAssertTrue(openTailscale.isEnabled)
+        XCTAssertTrue(openTailscale.isHittable)
         XCTAssertTrue(app.buttons["Try Again"].exists)
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Tailscale looks off")).firstMatch.exists)
     }

@@ -75,6 +75,7 @@ struct FailureView: View {
             message
         }
         .sheet(item: $helpTopic) { HelpSheet(topic: $0) }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("connection-failure")
     }
 
