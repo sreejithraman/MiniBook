@@ -88,6 +88,8 @@ public struct SimulationScenario: Sendable {
     public var disconnect: (after: Duration, reason: DisconnectReason)?
     /// Frames per second of the animated frame counter.
     public var frameRate = 30
+    /// Whether any picture arrives at all.
+    public var sendsFrames = true
     /// How long a virtual display change takes to apply.
     public var reconfigurationDelay: Duration = .milliseconds(250)
     /// How long the session takes to act on a suspend, as a real one that pauses its media does.

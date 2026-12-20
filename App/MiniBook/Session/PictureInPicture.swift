@@ -123,6 +123,16 @@ final class PictureInPictureCoordinator: NSObject {
         if activating { try? session.setActive(true) }
     }
 
+    /// The window has gone, or did not open.
+    private func windowEnded(_ controller: AVPictureInPictureController) {
+        isRequested = false
+        session?.pictureInPictureChanged(isActive: false)
+        // Closing the window pauses it first. The system has to hear that this is over, or it does
+        // not start the next one by itself.
+        controller.invalidatePlaybackState()
+        if session == nil || session?.phase == .closed { release() }
+    }
+
     /// Lets go of a closed session's layer.
     private func release() {
         possible = nil
@@ -145,19 +155,12 @@ extension PictureInPictureCoordinator: @preconcurrency AVPictureInPictureControl
 
     func pictureInPictureController(_ controller: AVPictureInPictureController, failedToStartPictureInPictureWithError error: any Error) {
         guard controller === self.controller else { return }
-        isRequested = false
-        controller.invalidatePlaybackState()
-        session?.pictureInPictureChanged(isActive: false)
+        windowEnded(controller)
     }
 
     func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {
         guard controller === self.controller else { return }
-        isRequested = false
-        session?.pictureInPictureChanged(isActive: false)
-        // Closing the window pauses it first. The system has to hear that this is over, or it does
-        // not start the next one by itself.
-        controller.invalidatePlaybackState()
-        if session == nil || session?.phase == .closed { release() }
+        windowEnded(controller)
     }
 
     func pictureInPictureController(

@@ -805,12 +805,10 @@ public final class SessionModel: Identifiable {
             renderer.setLocalPointer(uiState.pointer)
             let token = attempt
             sessionTasks.append(Task { [weak self, renderer] in
-                await renderer.firstFrame()
-                guard let self, self.attempt == token, !Task.isCancelled else { return }
-                self.hasFirstFrame = true
                 // After a reconnect the renderer still has the last connection's picture.
                 await renderer.frame(after: shown)
-                guard self.attempt == token, !Task.isCancelled else { return }
+                guard let self, self.attempt == token, !Task.isCancelled else { return }
+                self.hasFirstFrame = true
                 self.endResuming()
             })
         }
@@ -1150,7 +1148,7 @@ public final class SessionModel: Identifiable {
 
     /// Whether leaving the app should put the session in a Picture in Picture window.
     public var startsPictureInPictureAutomatically: Bool {
-        phase == .connected && !computer.isDemo && SessionPreferences(defaults: dependencies.defaults).startsPictureInPicture
+        hasLivePicture && !computer.isDemo && SessionPreferences(defaults: dependencies.defaults).startsPictureInPicture
     }
 
     public func setPictureInPictureAvailable(_ available: Bool) {
@@ -1159,8 +1157,10 @@ public final class SessionModel: Identifiable {
 
     /// Whether ``togglePictureInPicture()`` is offered: there has to be a live picture to show.
     public var canTogglePictureInPicture: Bool {
-        isPictureInPictureActive || isPictureInPictureAvailable && phase == .connected
+        isPictureInPictureActive || isPictureInPictureAvailable && hasLivePicture
     }
+
+    private var hasLivePicture: Bool { phase == .connected && hasFirstFrame }
 
     /// Starts Picture in Picture, or ends it.
     public func togglePictureInPicture() {
@@ -1193,7 +1193,7 @@ public final class SessionModel: Identifiable {
     /// happened before may leave it showing a session that cannot go on.
     private func settlePictureInPicture() {
         endStalePictureInPicture()
-        if isPictureInPictureActive, mayNeedOwnerInForeground { holdReconnect() }
+        if isPictureInPictureActive, mayNeedOwnerInForeground || isInBackground && prompts.pending != nil { holdReconnect() }
     }
 
     /// The device is locked, or unlocked again. Picture in Picture does not show on a locked device.

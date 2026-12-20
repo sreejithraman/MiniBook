@@ -299,6 +299,25 @@ import Testing
         try await waitUntil { model.phase == .connected }
     }
 
+    @Test func aQuestionLeftUnansweredInTheAppIsNotLeftBehindPictureInPicture() async throws {
+        var asks = fastScenario()
+        asks.consoleUser = "jamie"
+        let fixture = try Fixture([fastScenario(), asks, fastScenario()])
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        var requests: [Bool] = []
+        model.onPictureInPictureRequest = { requests.append($0) }
+        model.pictureInPictureChanged(isActive: true)
+        fixture.backend.sessions[0].simulateDisconnect(.connectionLost(detail: ""))
+        try await waitUntil { model.prompts.pending != nil }
+        #expect(requests.isEmpty)
+        toBackground(model)
+        #expect(requests == [false])
+        model.pictureInPictureChanged(isActive: false)
+        toForeground(model)
+        try await waitUntil { model.phase == .connected }
+    }
+
     @Test func aReconnectUnderWayThatMayNeedTheOwnerIsHeldWhenTheAppLeaves() async throws {
         var stuck = fastScenario()
         stuck.phaseDelay = .seconds(600)
@@ -338,6 +357,7 @@ import Testing
         defer { model.disconnect() }
         #expect(!model.canTogglePictureInPicture)
         model.setPictureInPictureAvailable(true)
+        try await waitUntil { model.hasFirstFrame }
         #expect(model.canTogglePictureInPicture && model.startsPictureInPictureAutomatically)
         var preferences = SessionPreferences(defaults: fixture.defaults)
         preferences.startsPictureInPicture = false
@@ -362,6 +382,25 @@ import Testing
         toForeground(model)
         try await waitUntil { !model.isResuming }
         #expect(model.phase == .reconnecting(attempt: 1))
+    }
+
+    /// The last connection's picture is still up, and must not pass for a live one.
+    @Test func aConnectionThatBringsNoPictureDoesNotPassForALiveOne() async throws {
+        var blank = fastScenario()
+        blank.sendsFrames = false
+        var fixture = try Fixture([fastScenario(), blank])
+        fixture.clock = InstantClock()
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        model.setPictureInPictureAvailable(true)
+        try await waitUntil { model.canTogglePictureInPicture }
+        toBackground(model)
+        await model.backgroundTimeExpired()
+        toForeground(model)
+        try await waitUntil { model.phase == .connected && !model.isResuming }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(!model.hasFirstFrame)
+        #expect(!model.canTogglePictureInPicture && !model.startsPictureInPictureAutomatically)
     }
 
     @Test func comingBackAfterALongTimeResumesWithoutSayingThatTheConnectionWasLost() async throws {
