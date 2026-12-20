@@ -281,14 +281,18 @@ public final class HyprlandDesk {
         request(.focusWindow(window.id))
     }
 
-    func move(_ window: HyprlandState.Window.ID, to workspace: Int) {
-        guard let state, let source = state.workspace(of: window), source != workspace else { return }
+    /// Moves a window to a workspace by the number it had where the user saw it. The same number is
+    /// another workspace once another monitor has the focus.
+    func move(_ window: HyprlandState.Window.ID, to workspace: Int, on shown: HyprlandState) {
+        guard let state, state.block == shown.block, let source = state.workspace(of: window), source != workspace else { return }
         self.state?.move(window, to: workspace)
         request(.moveWindow(window, toWorkspace: state.hyprlandNumber(of: workspace)))
     }
 
     /// A shortcut that may have changed the windows was sent.
-    func shortcutSent() {
+    func sent(_ shortcut: OmarchyShortcut) {
+        // Another tap is not for whichever window is next, until that is known and shown.
+        if shortcut == .close { state?.focusedWindow = nil }
         restart(after: Self.shortcutDelay)
     }
 

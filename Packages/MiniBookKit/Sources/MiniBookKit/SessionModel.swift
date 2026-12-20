@@ -1107,10 +1107,10 @@ public final class SessionModel: Identifiable {
         desk.focus(window)
     }
 
-    /// Moves a window to another workspace without following it.
-    public func moveWindow(_ window: HyprlandState.Window.ID, toWorkspace number: Int) {
+    /// Moves a window to another workspace of the desktop as it was shown, without following it.
+    public func moveWindow(_ window: HyprlandState.Window.ID, toWorkspace number: Int, on shown: HyprlandState) {
         guard acceptsInput else { return }
-        desk.move(window, to: number)
+        desk.move(window, to: number, on: shown)
     }
 
     /// Presses an Omarchy shortcut. One for a window is meant for the one shown with the focus, where
@@ -1129,7 +1129,7 @@ public final class SessionModel: Identifiable {
 
     private func press(_ shortcut: OmarchyShortcut) {
         perform(shortcut.shortcut)
-        desk.shortcutSent()
+        desk.sent(shortcut)
     }
 
     // MARK: User intents — session

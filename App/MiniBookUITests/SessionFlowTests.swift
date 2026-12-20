@@ -1096,7 +1096,8 @@ final class SessionFlowTests: XCTestCase {
         app.buttons["show-workspaces"].waitToExist().tap()
         app.buttons["map-show-windows"].waitToExist().tap()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
-        let window = app.buttons["window-0xa2"].waitToExist()
+        // Alone on its workspace, so that it has a tile on the smallest phone too.
+        let window = app.buttons["window-0xc1"].waitToExist()
         let card = app.buttons["workspace-4"].waitToExist()
         let before = window.frame
         window.press(forDuration: 0.1, thenDragTo: card)

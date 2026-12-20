@@ -69,7 +69,7 @@ struct WorkspaceMap: View {
                         draggedWindow: drag?.window.id,
                         goToWorkspace: { act { session.goToWorkspace(card.workspace) } },
                         focus: { window in act { session.focusWindow(window) } },
-                        move: { window, workspace in act { session.moveWindow(window.id, toWorkspace: workspace) } },
+                        move: { window, workspace in act { session.moveWindow(window.id, toWorkspace: workspace, on: state) } },
                         dragging: { window in dragging(window, from: card.workspace, on: state, in: layout) }
                     )
                     .frame(width: card.frame.width, height: card.frame.height)
@@ -102,7 +102,7 @@ struct WorkspaceMap: View {
             }
             .onEnded { value in
                 guard let workspace = target(at: value.location) else { return }
-                act { session.moveWindow(window.id, toWorkspace: workspace) }
+                act { session.moveWindow(window.id, toWorkspace: workspace, on: state) }
             }
     }
 
@@ -201,8 +201,9 @@ private struct WorkspaceCard<Dragging: Gesture>: View {
     private var isCurrent: Bool { workspace == state.currentWorkspace }
 
     var body: some View {
-        let windows = state.windows[workspace] ?? []
-        let tiles = WorkspaceMapLayout.tiles(for: windows.count, in: size, isCurrent: isCurrent)
+        let all = state.windows[workspace] ?? []
+        let tiles = WorkspaceMapLayout.tiles(for: all.count, in: size, isCurrent: isCurrent)
+        let windows = all.keeping(state.focusedWindow, inFirst: tiles.frames.count)
         ZStack(alignment: .topLeading) {
             // The whole card goes to its workspace, wherever there is no window.
             Button(action: goToWorkspace) {
@@ -267,18 +268,26 @@ private struct WorkspaceCard<Dragging: Gesture>: View {
         Menu {
             ForEach(windows) { window in
                 // There is no tile to drag.
+                let isFocused = window.id == state.focusedWindow
                 Menu {
                     Button("Go to Window") { focus(window) }
                     Section { moves(of: window) }
                 } label: {
-                    Text(verbatim: window.title)
+                    if isFocused {
+                        Label { Text(verbatim: window.title) } icon: { Image(systemName: "checkmark") }
+                    } else {
+                        Text(verbatim: window.title)
+                    }
                 }
+                .accessibilityAddTraits(isFocused ? .isSelected : [])
                 .accessibilityIdentifier("listed-window-\(window.id)")
             }
         } label: {
             Text(verbatim: "+\(windows.count)")
                 .font(.footnote.weight(.medium).monospacedDigit())
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // Only where there is no room for a single tile.
+                .background(windows.contains { $0.id == state.focusedWindow } ? Color.prominentFill : .clear, in: .rect(cornerRadius: 7))
                 .contentShape(.rect)
         }
         // Going to the window stays first when the menu opens upwards.
@@ -287,6 +296,16 @@ private struct WorkspaceCard<Dragging: Gesture>: View {
         .buttonStyle(StripButtonStyle())
         .accessibilityLabel(Text("^[\(windows.count) more window](inflect: true) on Workspace \(workspace)"))
         .accessibilityIdentifier("more-windows-\(workspace)")
+    }
+}
+
+private extension [HyprlandState.Window] {
+    /// The window with the focus is always among those with a tile.
+    func keeping(_ focused: HyprlandState.Window.ID?, inFirst count: Int) -> Self {
+        guard count > 0, let index = firstIndex(where: { $0.id == focused }), index >= count else { return self }
+        var windows = self
+        windows.insert(windows.remove(at: index), at: count - 1)
+        return windows
     }
 }
 

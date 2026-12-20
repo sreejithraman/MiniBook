@@ -235,17 +235,23 @@ import Testing
             return scripted.run(command)
         })
         #expect(await desk.look())
-        desk.move("0xa1", to: 4)
+        let shown = try #require(desk.state)
+        desk.move("0xa1", to: 4, on: shown)
         #expect(desk.state?.windows.mapValues { $0.map(\.id) } == [1: ["0xa2"], 4: ["0xa1"]])
         #expect(desk.state?.currentWorkspace == 1 && desk.state?.focusedWindow == nil)
         try await waitUntil { desk.state?.focusedWindow == "0xa2" }
         #expect(desk.state?.workspace(of: "0xa1") == 4 && desk.state?.currentWorkspace == 1)
         #expect(commands.withLock { $0.last }?.contains(#"workspace = \"24\", follow = false"#) == true)
 
-        // Where it already is, or a window that has gone, is not worth asking about.
+        // Where it already is, or a window that has gone, is not worth asking about. Shown on another
+        // monitor the number is not this workspace's.
         let asked = commands.withLock { $0.count }
-        desk.move("0xa1", to: 4)
-        desk.move("0xff", to: 2)
+        desk.move("0xa1", to: 4, on: shown)
+        desk.move("0xff", to: 2, on: shown)
+        var other = shown
+        other.block = nil
+        desk.move("0xa1", to: 2, on: other)
+        await desk.waitForChanges()
         #expect(commands.withLock { $0.count } == asked)
     }
 
@@ -285,7 +291,7 @@ import Testing
         defer { desk.endWatching() }
         async let first = desk.look()
         try await Task.sleep(for: .milliseconds(20))
-        desk.shortcutSent()
+        desk.sent(.fullScreen)
         #expect(await first)
     }
 
@@ -493,14 +499,19 @@ private final class HeldFiles: FileTransfer {
         let session = fixture.backend.sessions[0]
         model.focusWindow(try #require(model.desk.state?.windows[2]?.last))
         model.perform(OmarchyShortcut.close)
+        // Tapped again because nothing happened, it is not for the window after that.
+        model.perform(OmarchyShortcut.close)
         model.perform(OmarchyShortcut.menu)
         try await Task.sleep(for: .milliseconds(50))
         #expect(keys(session) == [.leftCommand, .space])
         isFocused.withLock { $0 = true }
         try await waitUntil { keys(session) == [.leftCommand, .space, .leftCommand, .w] }
 
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(keys(session).count == 4)
+
         // With the window that had the focus moved away, nothing shows which is next until it is known.
-        model.moveWindow("0xb2", toWorkspace: 3)
+        model.moveWindow("0xb2", toWorkspace: 3, on: try #require(model.desk.state))
         model.perform(OmarchyShortcut.close)
         await model.desk.waitForChanges()
         #expect(model.desk.state?.focusedWindow == "0xb1" && model.desk.state?.workspace(of: "0xb2") == 3)
