@@ -674,7 +674,7 @@ func runInputScript(_ script: String, on session: any RemoteSession, wantsHDR wa
         default:
             throw Failure("unknown script verb in “\(step)”")
         }
-        log("script: \(step)")
+        log(verb == "text" ? "script: typed \(argument.count) characters" : "script: \(step)")
         try await Task.sleep(for: .milliseconds(120))
     }
 }
