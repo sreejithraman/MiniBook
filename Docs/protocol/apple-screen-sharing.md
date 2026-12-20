@@ -999,6 +999,13 @@ record layer, once the layout has arrived. WayShare answers each such request wi
 connections failed without this, and 10 of 10, alternating High Performance and Standard, connected
 and received the text with it.
 
+It has two picture codecs, zlib and raw, and uses whichever comes first in `SetEncodings`, or raw when
+neither is there. Raw comes first in a Mac's metadata encodings, so list zlib ahead of it. This matters
+in High Performance too: when its display takes the viewer's size before video starts, WayShare writes one
+whole picture to the TCP connection, and reads nothing more until that is done. At 2880 × 1800 that is
+20.7 MB raw. The media offer waits behind it: 1.2–8 s over home Wi-Fi, and more than 10 s now and then.
+Once video runs it sends no such pictures, also when the display changes size *(from its source)*.
+
 A still desktop can leave the control channel idle. In Standard mode MiniBook requests a single
 pixel after a quiet interval. A non-incremental request gets an immediate reply even without
 damage. In High Performance mode the video sender continues reporting over UDP.

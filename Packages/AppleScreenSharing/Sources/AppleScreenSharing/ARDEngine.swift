@@ -17,6 +17,7 @@ actor ARDEngine {
         /// The Mac has named its ports since the last answer, so it will take another offer.
         var portsAnnounced = false
         var offerOutstanding = false
+        var offeredAt: ContinuousClock.Instant?
         /// A display configuration is out and the Mac has not yet named ports for it.
         var changeOutstanding = false
         /// A layout has arrived since the latest display configuration was sent.
@@ -82,7 +83,7 @@ actor ARDEngine {
         switch mode {
         case .standard:
             await connection.setPixelFormat(.bgrx)
-            connection.send(ClientMessage.setEncodings(quality == .adaptive ? Encoding.standardAdaptive : Encoding.standardFull))
+            sendEncodings(quality == .adaptive ? Encoding.standardAdaptive : Encoding.standardFull)
             // Which displays the session shows, said even when it is all of them, as Screen
             // Sharing.app does.
             if case .physical(.single(let id)) = core.options.displays {
@@ -105,7 +106,7 @@ actor ARDEngine {
                 // the display request arrives. The physical-display path lists it below.
                 // Leave the media encoding until after the request so ports follow the layout.
                 if !core.isMac {
-                    connection.send(ClientMessage.setEncodings([.appleDisplayLayout]))
+                    sendEncodings([.appleDisplayLayout])
                 }
                 beginHighPerformance(requests: Array(wanted.prefix(limit)))
                 return
@@ -117,13 +118,17 @@ actor ARDEngine {
             awaitingPhysicalLayout = true
             core.note("asking for the Mac's own displays, to make the virtual ones like them")
             await connection.setPixelFormat(.bgrx)
-            connection.send(ClientMessage.setEncodings(Encoding.standardFull))
+            sendEncodings(Encoding.standardFull)
             let grace = core.timing.physicalLayoutGrace
             Task { [weak self] in
                 try? await Task.sleep(for: grace)
                 await self?.physicalLayoutArrived(nil)
             }
         }
+    }
+
+    private func sendEncodings(_ list: [Encoding]) {
+        connection.send(ClientMessage.setEncodings(core?.isMac == false ? Encoding.forWayShare(list) : list))
     }
 
     /// While High Performance waits for the Mac's own layout before making its displays.
@@ -183,7 +188,7 @@ actor ARDEngine {
         // A Mac takes 1.5–2 s and a new stream for each configuration, so the first is already the
         // session's own size and HDR.
         connection.send(ClientMessage.setDisplayConfiguration(desired, dynamic: true))
-        connection.send(ClientMessage.setEncodings(Encoding.highPerformance))
+        sendEncodings(Encoding.highPerformance)
         core.note("asked for virtual displays: " + Self.describe(desired))
         highPerformance?.applied = desired
         highPerformance?.changeOutstanding = true
@@ -461,7 +466,7 @@ actor ARDEngine {
         } catch {
             core?.note("Adaptive quality's picture could not be decoded (\(error)); going on at Full quality")
             quality = .full
-            connection.send(ClientMessage.setEncodings(Encoding.standardFull))
+            sendEncodings(Encoding.standardFull)
             connection.send(ClientMessage.framebufferUpdateRequest(
                 incremental: false, x: 0, y: 0,
                 width: UInt16(clamping: framebuffer.size.width), height: UInt16(clamping: framebuffer.size.height)
@@ -703,7 +708,7 @@ actor ARDEngine {
             highPerformance = state
             core.shared.withLock { $0.lastAnswerAt = .now }
             // Apple's viewer sends its encoding list again after every answer.
-            connection.send(ClientMessage.setEncodings(Encoding.highPerformance))
+            sendEncodings(Encoding.highPerformance)
             highPerformance?.hasStreamed = true
             if state.desired != state.applied {
                 sendDisplayChange()
@@ -809,6 +814,7 @@ actor ARDEngine {
         }
         #endif
         connection.send(offer.message())
+        highPerformance?.offeredAt = .now
         core.restartMediaWatch()
         core.note("offered media for " + offer.videos.map { "\($0.width) × \($0.height)\($0.offersHDR ? " HDR" : "")" }.joined(separator: " and "))
         startTimer(for: .offer)
@@ -943,7 +949,15 @@ actor ARDEngine {
             }
         case .offer:
             guard state.offerOutstanding else { return }
-            core.note("the Mac did not answer the media offer in \(core.timing.offerTimeout)")
+            // WayShare reads its first offer only once it has written the picture it is sending. At
+            // the start of a session `firstPictureTimeout` may end the attempt sooner than this.
+            let now = ContinuousClock.now
+            if !core.isMac, now - core.connection.lastReceivedAt < core.timing.offerTimeout / 5,
+               let sent = state.offeredAt, now - sent < core.timing.offerTimeout * 2 {
+                startTimer(for: .offer, limit: core.timing.offerTimeout / 10)
+                return
+            }
+            core.note("the Mac did not answer the media offer in time")
             state.offerOutstanding = false
             state.unansweredOffers += 1
             highPerformance = state
@@ -1011,9 +1025,9 @@ actor ARDEngine {
         quality = preset
         switch preset {
         case .adaptive:
-            connection.send(ClientMessage.setEncodings(Encoding.standardAdaptive))
+            sendEncodings(Encoding.standardAdaptive)
         case .full:
-            connection.send(ClientMessage.setEncodings(Encoding.standardFull))
+            sendEncodings(Encoding.standardFull)
         }
         // Either way the whole picture is wanted afresh: exact pixels in place of approximate
         // ones, or tiles the Mac and this side both start from.
