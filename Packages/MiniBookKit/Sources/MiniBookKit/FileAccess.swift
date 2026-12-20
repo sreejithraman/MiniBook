@@ -83,6 +83,8 @@ public final class FileAccessModel {
     @ObservationIgnored private let onSignedIn: () -> Void
 
     @ObservationIgnored private var computer: ComputerConfiguration?
+    /// Where the session found the computer on this network.
+    @ObservationIgnored private var nearbyHost: String?
     /// The session is connected. A connection of this model's own can outlive it (see
     /// ``sessionInterrupted()``).
     @ObservationIgnored private var isSessionConnected = false
@@ -133,12 +135,16 @@ public final class FileAccessModel {
     /// The session is connected. `tunnel` is the SSH connection it runs through, if any
     /// (``ConnectionLadder/Outcome/ssh``); `builtIn` is the back end's own file transfer, if it has one.
     /// Either makes files ready at once.
-    public func sessionConnected(computer: ComputerConfiguration, tunnel: (any SSHSessionHandle)?, builtIn: (any FileTransfer)?) {
+    ///
+    /// `nearbyHost` is where the session found the computer on this network, if not at its own
+    /// address. Signing in dials it there, as the computer it was saved as.
+    public func sessionConnected(computer: ComputerConfiguration, nearbyHost: String? = nil, tunnel: (any SSHSessionHandle)?, builtIn: (any FileTransfer)?) {
         abandonSignIn()
         // A connection opened by signing in belongs to the computer, not to one session of it: a
         // reconnect keeps it, with whatever it is transferring.
         if self.computer?.id != computer.id { closeOwn() }
         self.computer = computer
+        self.nearbyHost = nearbyHost
         isSessionConnected = true
         self.builtIn = builtIn
         tunnelFiles = tunnel?.makeFileTransfer()
@@ -195,6 +201,7 @@ public final class FileAccessModel {
     public func signIn() {
         guard canSignIn, let ssh, let computer else { return }
         var target = computer.fileAccessTarget
+        target.address = nearbyHost.map { Endpoint(host: $0, port: target.server.port) }
         let known = accountCredentials()
         if target.username.trimmingCharacters(in: .whitespaces).isEmpty, let known, !known.username.isEmpty {
             target.username = known.username

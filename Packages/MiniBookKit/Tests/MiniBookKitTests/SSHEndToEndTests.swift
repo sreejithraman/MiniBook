@@ -107,6 +107,29 @@ import Testing
         await again.ssh?.close()
     }
 
+    /// The saved name leads nowhere, like a Tailscale name with Tailscale off.
+    @Test @MainActor func filesOfAComputerFoundNearbyAreReadThere() async throws {
+        let server = try server
+        var rig = Rig(server: server, remoteDesktopPort: 5900)
+        defer { rig.cleanUp() }
+        let info = try rig.keys.generate(named: "Nearby")
+        try server.authorize(try #require(info.authorizedKeysLine))
+        rig.computer.host = "studio-mac.invalid"
+        rig.computer.tunnel.isEnabled = false
+        rig.computer.tunnel.keyName = "Nearby"
+        let prompts = ScriptedPrompts([.trustHostKey(remember: true)])
+        let model = FileAccessModel(ssh: rig.factory.ssh, prompts: prompts)
+
+        model.sessionConnected(computer: rig.computer, nearbyHost: "127.0.0.1", tunnel: nil, builtIn: nil)
+        model.signIn()
+        await model.waitUntilSettled()
+        let files = try #require(model.transfer, "\(model.state)")
+        #expect(try await files.list(directory: server.directory.path).contains { $0.name == "sshd_config" })
+        #expect(prompts.hostKeyChallenges.map(\.host) == ["studio-mac.invalid"])
+        #expect(await rig.hostKeys.all().map(\.host) == ["studio-mac.invalid"])
+        model.sessionEnded()
+    }
+
     @Test func anImportedKeyAsksForItsPassphraseByName() async throws {
         var rig = Rig(server: try server, remoteDesktopPort: 5900)
         defer { rig.cleanUp() }

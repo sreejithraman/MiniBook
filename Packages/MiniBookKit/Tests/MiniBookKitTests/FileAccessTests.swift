@@ -231,6 +231,45 @@ private final class Unhurried: SSHConnecting {
         #expect(nameless.connector.logins.map(\.username) == ["sam"])
     }
 
+    /// At home with Tailscale off, a Mac saved by its Tailscale name is only there nearby.
+    @Test func aComputerFoundNearbyIsDialledThereAsTheOneItWasSavedAs() async throws {
+        let rig = Rig()
+        rig.known = ("alex", "right")
+        rig.computer.host = "studio-mac.tail1234.ts.net"
+        let saved = Endpoint(host: "studio-mac.tail1234.ts.net", port: 22)
+        await rig.hostKeys.remember(ScriptedSSHConnector.Server().hostKey, for: saved)
+        let prompts = ScriptedPrompts()
+        let model = rig.model(prompts)
+        model.sessionConnected(computer: rig.computer, nearbyHost: "studio-mac.local", tunnel: nil, builtIn: nil)
+        model.signIn()
+        await model.waitUntilSettled()
+        #expect(model.isSignedIn)
+        #expect(prompts.hostKeyChallenges.isEmpty && prompts.credentialRequests.isEmpty, "its key and password are known")
+        #expect(rig.connector.logins.map(\.server) == [saved])
+        #expect(rig.connector.logins.map(\.address) == [Endpoint(host: "studio-mac.local", port: 22)])
+
+        // The next session may be somewhere else.
+        model.signOut()
+        model.sessionConnected(computer: rig.computer, tunnel: nil, builtIn: nil)
+        model.signIn()
+        await model.waitUntilSettled()
+        #expect(rig.connector.logins.last?.address == nil)
+    }
+
+    @Test func anotherMachineNearbyIsGivenNoPassword() async throws {
+        let rig = Rig()
+        rig.known = ("alex", "right")
+        let known = KnownHostKey(algorithm: "ssh-ed25519", keyData: Data(repeating: 7, count: 51), fingerprint: "SHA256:previous")
+        await rig.hostKeys.remember(known, for: Endpoint(host: "studio-mac.local", port: 22))
+        let prompts = ScriptedPrompts([.cancel])
+        let model = rig.model(prompts)
+        model.sessionConnected(computer: rig.computer, nearbyHost: "elsewhere.local", tunnel: nil, builtIn: nil)
+        model.signIn()
+        await model.waitUntilSettled()
+        #expect(prompts.hostKeyChallenges.map(\.status) == [.changed(previousFingerprint: "SHA256:previous")])
+        #expect(rig.connector.handles.isEmpty && !model.isSignedIn)
+    }
+
     @Test func aFailedSignInSaysWhyAndCanBeTriedAgain() async throws {
         var server = ScriptedSSHConnector.Server()
         server.failure = .unreachable(.unreachable(detail: "connection refused"))

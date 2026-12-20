@@ -84,6 +84,31 @@ private final class ScriptedPrompts: PromptHandler {
         #expect(SSHConnectionError.hostKeyRejected.connectionFailure(server: endpoint) == .hostKeyRejected(host: "127.0.0.1"))
     }
 
+    /// The server's own name leads nowhere, so whatever dials it instead of the address fails.
+    @Test func aServerAtAnotherAddressIsCheckedAndRememberedUnderItsOwnName() async throws {
+        let store = InMemoryHostKeyStore()
+        let saved = Endpoint(host: "server.invalid", port: 22)
+        var login = try login()
+        login.address = login.server
+        login.server = saved
+        let prompts = ScriptedPrompts([.trustHostKey(remember: true)])
+        let first = try await SSHConnection.establish(login, prompts: prompts, hostKeys: store)
+        guard case .hostKey(let challenge) = try #require(prompts.seen.first) else {
+            Issue.record("expected a host-key prompt")
+            return
+        }
+        #expect(challenge.host == "server.invalid" && challenge.port == 22)
+        #expect(first.server == saved)
+        #expect(await store.knownKey(for: saved) == first.hostKey)
+        let dedicated = try #require(try await first.openDedicated())
+        #expect(dedicated.server == saved)
+        await first.close()
+
+        let silent = ScriptedPrompts([])
+        try await SSHConnection.establish(login, prompts: silent, hostKeys: store).close()
+        #expect(silent.seen.isEmpty)
+    }
+
     @Test func aServerThatNeverSpeaksSSHTimesOut() async throws {
         // A tarpit, a proxy, or the user typing 5900 as the SSH port: TCP connects, then nothing.
         let silent = try await SilentServer()

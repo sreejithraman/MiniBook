@@ -41,7 +41,8 @@ Each layer depends only on the ones below it.
 - **Only the saved address is trusted as typed.** A computer can also be reached at its away address,
   or where Bonjour finds its name (`RouteConnector`). Its password stays filed under the saved
   address, so whatever answers elsewhere must prove that it knows the password, over an encrypted
-  connection, before it is given anything. Otherwise the next address is tried.
+  connection, before it is given anything. Otherwise the next address is tried. Signing in to SSH for
+  files dials the nearby address too, and expects the host key known for the saved one.
 - **High Performance needs a direct path.** Its media is SRTP over UDP on ports 5900–5902, the same
   numbers at both ends. A device can therefore hold one High Performance session at a time, and a
   session through an SSH tunnel is Standard, without sound.
