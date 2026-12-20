@@ -165,17 +165,20 @@ import Testing
     }
 
     @Test func aSessionThatReconnectsInTheBackgroundIsSuspendedAndDrawsNothing() async throws {
-        var slow = fastScenario()
-        slow.phaseDelay = .milliseconds(80)
-        slow.playsTone = true
-        slow.suspendDelay = .milliseconds(100)
-        var fixture = try Fixture([dropping(), slow])
+        var audible = fastScenario()
+        audible.playsTone = true
+        audible.suspendDelay = .milliseconds(100)
+        // Connects only once the app is in the background, however long getting there takes.
+        var fixture = try Fixture([fastScenario(), audible], holdingAttempt: 2)
         let player = AudioPlayer(output: .offline(sampleRate: 48_000, channelCount: 2))
         fixture.audioPlayer = player
         let model = try await fixture.connectedModel()
+        fixture.backend.sessions[0].simulateDisconnect(.connectionLost(detail: ""))
         try await waitUntil { fixture.backend.attempts == 2 }
         toBackground(model)
+        fixture.backend.answerHeldAttempt()
         try await waitUntil { model.phase == .connected }
+        #expect(!player.hasStream)
         try await waitUntil { fixture.backend.sessions[1].state == .suspended }
         #expect(model.renderer.isDrawingSuspended)
         #expect(player.scheduledChunkCount == 0)

@@ -19,10 +19,14 @@ final class RecordingBackend: RemoteDesktopBackend {
     /// What answers at one host, in place of `scenarios`.
     let scenariosByHost: [String: SimulationScenario]
     private let state = Mutex<(hosts: [String], sessions: [SimulatedSession])>(([], []))
+    /// The attempt, counted from 1, that gets no answer until ``answerHeldAttempt()``.
+    private let heldAttempt: Int?
+    private let hold = AsyncStream.makeStream(of: Void.self)
 
     /// `id` lets it stand in for another back end, such as the VNC rung under a Mac's.
-    init(_ scenarios: [SimulationScenario], claimedModes: [SessionMode]? = nil, id: String = SimulatedBackend.backendID, byHost: [String: SimulationScenario] = [:]) {
+    init(_ scenarios: [SimulationScenario], claimedModes: [SessionMode]? = nil, id: String = SimulatedBackend.backendID, byHost: [String: SimulationScenario] = [:], holdingAttempt heldAttempt: Int? = nil) {
         self.id = id
+        self.heldAttempt = heldAttempt
         self.scenarios = scenarios
         scenariosByHost = byHost
         self.claimedModes = claimedModes ?? scenarios[0].offeredModes
@@ -37,11 +41,16 @@ final class RecordingBackend: RemoteDesktopBackend {
     /// The host of every attempt, in order.
     var hosts: [String] { state.withLock { $0.hosts } }
 
+    func answerHeldAttempt() { hold.continuation.finish() }
+
     func connect(_ request: ConnectionRequest) async throws(ConnectionFailure) -> any RemoteSession {
-        let index = state.withLock { state in
-            defer { state.hosts.append(request.transport.peer.host) }
-            return min(state.hosts.count, scenarios.count - 1)
+        let attempt = state.withLock { state in
+            state.hosts.append(request.transport.peer.host)
+            return state.hosts.count
         }
+        // Ends when answered, or when the attempt is cancelled.
+        if attempt == heldAttempt { for await _ in hold.stream {} }
+        let index = min(attempt, scenarios.count) - 1
         let session = try await SimulatedBackend(scenario: scenariosByHost[request.transport.peer.host] ?? scenarios[index]).connectSimulated(request)
         state.withLock { $0.sessions.append(session) }
         return session
@@ -88,8 +97,8 @@ struct Fixture {
     /// What signing in for files connects with.
     var ssh: SSHServices?
 
-    init(_ scenarios: [SimulationScenario] = [fastScenario()], claimedModes: [SessionMode]? = nil, savePassword: Bool = true, byHost: [String: SimulationScenario] = [:]) throws {
-        backend = RecordingBackend(scenarios, claimedModes: claimedModes, byHost: byHost)
+    init(_ scenarios: [SimulationScenario] = [fastScenario()], claimedModes: [SessionMode]? = nil, savePassword: Bool = true, byHost: [String: SimulationScenario] = [:], holdingAttempt: Int? = nil) throws {
+        backend = RecordingBackend(scenarios, claimedModes: claimedModes, byHost: byHost, holdingAttempt: holdingAttempt)
         repository = ComputerRepository(container: try ComputerRepository.makeContainer(inMemory: true))
         let suite = "MiniBookKitTests.\(UUID().uuidString)"
         defaults = UserDefaults(suiteName: suite)!
