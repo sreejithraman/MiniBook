@@ -345,8 +345,9 @@ private final class Unhurried: SSHConnecting {
         // The connection comes up although, by then, nobody wants it.
         let unhurried = Unhurried(inner: rig.connector)
         let services = SSHServices(connector: unhurried, hostKeys: rig.hostKeys, keys: SSHKeyStore(secrets: InMemorySecretStore()))
-        let prompts = ScriptedPrompts([.trustHostKey(remember: false), .trustHostKey(remember: false)])
-        let model = FileAccessModel(ssh: services, prompts: prompts, accountCredentials: { rig.known }, onSignedIn: { rig.signedIn += 1 })
+        // Trusted before, as nothing more is asked on behalf of a sign-in nobody wants.
+        await rig.hostKeys.remember(TunnelFixture.accepting(password: "right").hostKey, for: Endpoint(host: "studio-mac.local", port: 22))
+        let model = FileAccessModel(ssh: services, prompts: ScriptedPrompts(), accountCredentials: { rig.known }, onSignedIn: { rig.signedIn += 1 })
         model.onTransferChanged = { rig.transfers.append($0 != nil) }
         model.sessionConnected(computer: rig.computer, tunnel: nil, builtIn: nil)
         model.signIn()
@@ -363,6 +364,21 @@ private final class Unhurried: SSHConnecting {
         #expect(model.transfer == nil && rig.signedIn == 0)
         #expect(model.state == .unavailable("Not connected."))
         #expect(rig.transfers == [false, false])
+    }
+
+    @Test func aSignInGivenUpAsksNothingMore() async throws {
+        let rig = Rig()
+        let unhurried = Unhurried(inner: rig.connector)
+        let services = SSHServices(connector: unhurried, hostKeys: rig.hostKeys, keys: SSHKeyStore(secrets: InMemorySecretStore()))
+        let prompts = ScriptedPrompts([.trustHostKey(remember: true)])
+        let model = FileAccessModel(ssh: services, prompts: prompts)
+        model.sessionConnected(computer: rig.computer, tunnel: nil, builtIn: nil)
+        model.signIn()
+        try await waitUntil { unhurried.entered.withLock { $0 } == 1 }
+        model.signOut()
+        try await waitUntil { rig.connector.logins.count == 1 }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(prompts.seen.isEmpty && rig.connector.handles.isEmpty)
     }
 
     @Test func disconnectingClosesTheConnectionSigningInOpened() async throws {

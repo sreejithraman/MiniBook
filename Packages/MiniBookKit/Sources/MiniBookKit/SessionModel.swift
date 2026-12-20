@@ -727,6 +727,7 @@ public final class SessionModel: Identifiable {
         let fileComputer = route?.kind == .away ? route?.configuration : nil
         let nearbyHost = route?.kind == .nearby ? route?.configuration.host : nil
         files.sessionConnected(computer: fileComputer ?? computer, nearbyHost: nearbyHost, tunnel: tunnel, builtIn: capabilities.fileTransfer.value)
+        if files.isSignedIn { desk.suspectConnection() }
         mayReopenWindows = true
         windowSignIn = nil
         reopenWindows()
@@ -938,10 +939,10 @@ public final class SessionModel: Identifiable {
     /// The laptop deck has a strip of workspaces and window actions in place of the function keys.
     public var showsWorkspaceStrip: Bool { info?.desktopEnvironment == .hyprland && !computer.observeOnly }
 
-    /// Whether seeing the windows is the user's to turn on and off. Through a tunnel to the
-    /// computer itself they are always there.
+    /// Whether seeing the windows is the user's to turn on and off, with a strip to show them.
+    /// Through a tunnel to the computer itself they are always there.
     public var offersWindows: Bool {
-        showsWorkspaceStrip && phase == .connected && (files.canSignIn || files.isSigningIn || files.isSignedIn)
+        showsWorkspaceStrip && uiState.isDeckDocked && phase == .connected && (files.canSignIn || files.isSigningIn || files.isSignedIn)
     }
 
     /// Whether there is a connection to see the windows with, or one on its way. The tunnel's is
@@ -1010,6 +1011,9 @@ public final class SessionModel: Identifiable {
             self.windowSignIn = nil
             if works {
                 self.savedDefaults?.set(true, forKey: self.wantsWindowsKey)
+            } else if !isRequested, self.files.wasTurnedDown {
+                // Not again until they are asked for, or the next session.
+                self.wantsWindows = false
             } else if isRequested {
                 let message = self.files.signInFailure ?? (self.files.shell == nil ? nil
                     : String(localized: "MiniBook signed in, but couldn’t ask Hyprland for its windows.", bundle: #bundle))
@@ -1026,7 +1030,7 @@ public final class SessionModel: Identifiable {
         if windowSignIn?.isOwn == true, files.isSigningIn { files.signOut() }
     }
 
-    /// Brings back windows the user left showing. It may have to ask them something, which waits for
+    /// Brings back windows the user left showing, when there is a strip to show them. It may have to ask them something, which waits for
     /// the app to be on screen.
     private func reopenWindows() {
         guard !isInBackground else { return }
@@ -1241,6 +1245,7 @@ public final class SessionModel: Identifiable {
         clipboard.setActive(true)
         updateDormancy()
         dialHeldReconnect()
+        desk.suspectConnection()
         desk.setPaused(false)
         reopenWindows()
         // The user may have been away to turn on Tailscale, or Wi-Fi.
@@ -1572,6 +1577,7 @@ public final class SessionModel: Identifiable {
             // Read at each fold: the choice may have been made in another window since this one opened.
             let chosen = (savedDefaults.map(SessionPreferences.init(defaults:)) ?? inputPreferences).dockedInputPanel
             uiState.inputPanel = chosen ?? uiState.inputPanel.docked
+            reopenWindows()
         } else {
             if let before = inputPanelBeforeDocking {
                 inputPanelBeforeDocking = nil

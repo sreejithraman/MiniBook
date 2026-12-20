@@ -237,8 +237,29 @@ import Testing
         })
         #expect(await desk.look())
         isBroken.withLock { $0 = true }
+        // Nobody is told about windows that are not on screen.
         #expect(await desk.look() == false)
-        #expect(lost == [true] && desk.state == nil)
+        #expect(lost.isEmpty && desk.state == nil)
+        desk.beginWatching()
+        defer { desk.endWatching() }
+        try await waitUntil { lost == [true] }
+    }
+
+    /// A shortcut asks for a fresh look, but not at the cost of the first, which says whether this
+    /// is a desktop at all.
+    @Test func aShortcutDuringTheFirstLookDoesNotSpoilIt() async throws {
+        let scripted = ScriptedHyprland()
+        let desk = HyprlandDesk(clock: SystemClock())
+        desk.connect(Shell { command in
+            try await Task.sleep(for: HyprlandDesk.shortcutDelay + .milliseconds(200))
+            return scripted.run(command)
+        })
+        desk.beginWatching()
+        defer { desk.endWatching() }
+        async let first = desk.look()
+        try await Task.sleep(for: .milliseconds(20))
+        desk.shortcutSent()
+        #expect(await first)
     }
 
     /// A monitor coming or going can spoil one answer, and a refused command is not a lost connection.
@@ -273,10 +294,12 @@ import Testing
             await withUnsafeContinuation { (_: UnsafeContinuation<Void, Never>) in }
             return Data()
         })
+        desk.suspectConnection()
         desk.beginWatching()
-        try await waitUntil { losses > 2 }
+        try await waitUntil { losses > 20 }
         desk.endWatching()
-        #expect(asked.withLock { $0 } > 2)
+        // Each keeps a channel on the connection, so there is an end to it.
+        #expect(asked.withLock { $0 } == HyprlandDesk.mostUnfinished)
     }
 
     @Test func everybodyWhoLooksAtOnceSharesOneLook() async throws {
@@ -296,6 +319,23 @@ import Testing
         #expect(asked.withLock { $0 } == 1)
         desk.endWatching()
     }
+}
+
+/// File transfer whose uploads wait to be let go.
+private final class HeldFiles: FileTransfer {
+    private let held = Mutex<[AsyncThrowingStream<TransferProgress, any Error>.Continuation]>([])
+    var isBusy: Bool { held.withLock { !$0.isEmpty } }
+    let canBrowse = true
+
+    func defaultUploadDirectory() async throws -> String { "/home/sam" }
+    func list(directory: String) async throws -> [RemoteFileEntry] { [] }
+    func upload(from localFile: URL, toDirectory remoteDirectory: String) -> AsyncThrowingStream<TransferProgress, any Error> {
+        AsyncThrowingStream { continuation in held.withLock { $0.append(continuation) } }
+    }
+    func download(_ remotePath: String, to localFile: URL) -> AsyncThrowingStream<TransferProgress, any Error> {
+        AsyncThrowingStream { $0.finish() }
+    }
+    func finish() { held.withLock { $0 }.forEach { $0.finish() } }
 }
 
 @MainActor
@@ -319,6 +359,13 @@ import Testing
         return (fixture, connector)
     }
 
+    /// A connected session folded like a laptop, as the strip needs.
+    private func docked(_ fixture: Fixture) async throws -> SessionModel {
+        let model = try await fixture.connectedModel()
+        model.setDeckDocked(true)
+        return model
+    }
+
     private func trust(_ model: SessionModel) async throws {
         try await waitUntil { model.prompts.pending != nil }
         model.prompts.reply(.trustHostKey(remember: true))
@@ -333,19 +380,19 @@ import Testing
         let mac = try await Fixture().connectedModel()
         #expect(!mac.showsWorkspaceStrip && !mac.offersWindows)
         mac.disconnect()
-        let linux = try await Fixture([Self.omarchy()]).connectedModel()
+        let linux = try await docked(Fixture([Self.omarchy()]))
         #expect(linux.showsWorkspaceStrip)
         linux.disconnect()
         var fixture = try Fixture([Self.omarchy()])
         fixture.computer.observeOnly = true
-        let watched = try await fixture.connectedModel()
+        let watched = try await docked(fixture)
         #expect(!watched.showsWorkspaceStrip)
         watched.disconnect()
     }
 
     @Test func withoutSSHTheStripPressesShortcuts() async throws {
         let fixture = try Fixture([Self.omarchy()])
-        let model = try await fixture.connectedModel()
+        let model = try await docked(fixture)
         defer { model.disconnect() }
         model.goToWorkspace(2)
         model.goToWorkspace(10)
@@ -357,7 +404,7 @@ import Testing
 
     @Test func withSSHTheStripAsksHyprland() async throws {
         let (fixture, _) = try Self.withSSH()
-        let model = try await fixture.connectedModel()
+        let model = try await docked(fixture)
         defer { model.disconnect() }
         #expect(model.offersWindows && !model.showsWindows)
         model.setShowsWindows(true)
@@ -371,19 +418,19 @@ import Testing
         #expect(keys(fixture.backend.sessions[0]).isEmpty)
 
         // The next session with this computer shows them without being asked.
-        let next = try await fixture.connectedModel()
+        let next = try await docked(fixture)
         try await waitUntil { next.desk.state != nil }
         next.setShowsWindows(false)
         #expect(next.desk.state == nil && !next.showsWindows)
         next.disconnect()
-        let last = try await fixture.connectedModel()
+        let last = try await docked(fixture)
         #expect(!last.showsWindows)
         last.disconnect()
     }
 
     @Test func windowsLostWithTheSessionComeBackWithIt() async throws {
         let (fixture, connector) = try Self.withSSH(sessions: 2)
-        let model = try await fixture.connectedModel()
+        let model = try await docked(fixture)
         defer { model.disconnect() }
         // As the strip does while it is on screen.
         model.desk.beginWatching()
@@ -402,7 +449,7 @@ import Testing
     @Test func windowsWaitForTheAppToBeOnScreen() async throws {
         let (fixture, connector) = try Self.withSSH(sessions: 2)
         fixture.defaults.set(true, forKey: "session.windows.\(fixture.computer.id.uuidString)")
-        let model = try await fixture.connectedModel()
+        let model = try await docked(fixture)
         defer { model.disconnect() }
         try await trust(model)
         model.files.signOut()
@@ -420,7 +467,7 @@ import Testing
     /// The server can take its time to show a key nobody has trusted yet.
     @Test func aSignInUnderWayWhenTheAppLeavesWaitsForItsReturn() async throws {
         let (fixture, connector) = try Self.withSSH { $0.delay = .milliseconds(200) }
-        let model = try await fixture.connectedModel()
+        let model = try await docked(fixture)
         defer { model.disconnect() }
         model.setShowsWindows(true)
         try await waitUntil { connector.logins.count == 1 }
@@ -445,7 +492,7 @@ import Testing
                 return scripted.run(command)
             }
         }
-        let model = try await fixture.connectedModel()
+        let model = try await docked(fixture)
         defer { model.disconnect() }
         // Signed in by Files. The windows are not shown until somebody asks for them.
         model.files.signIn()
@@ -464,9 +511,79 @@ import Testing
         #expect(connector.logins.count == 1 && connector.handles[0].isClosed == false)
     }
 
+    /// Nothing is signed in for, and nobody asked anything, while there is no strip to show it in.
+    @Test func savedWindowsWaitForTheFoldAndOneRefusalIsEnough() async throws {
+        let (fixture, connector) = try Self.withSSH(sessions: 2)
+        fixture.defaults.set(true, forKey: "session.windows.\(fixture.computer.id.uuidString)")
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        #expect(!model.showsWindows && !model.offersWindows)
+        model.setDeckDocked(true)
+        try await waitUntil { model.prompts.pending != nil }
+        model.prompts.reply(.cancel)
+        try await waitUntil { !model.showsWindows }
+        fixture.backend.sessions[0].simulateDisconnect(.connectionLost(detail: ""))
+        try await waitUntil { fixture.backend.attempts == 2 && model.phase == .connected }
+        #expect(!model.showsWindows && connector.logins.count == 1)
+    }
+
+    /// Gives up on a command at once, and is otherwise a real clock.
+    private struct HastyClock: AppClock {
+        var now: Date { Date() }
+        var uptime: Double { ProcessInfo.processInfo.systemUptime }
+        func sleep(for duration: Duration) async throws {
+            try await Task.sleep(for: duration == HyprlandDesk.patience ? .milliseconds(30) : duration == HyprlandDesk.interval ? .milliseconds(10) : duration)
+        }
+    }
+
+    /// A desktop that hangs says nothing about the connection, unless that may have ended unnoticed.
+    /// Even then a file on its way goes first.
+    @Test func aConnectionThatOnlyWentQuietIsReplacedAfterTheAppWasAwayAndNotUnderATransfer() async throws {
+        let hangs = Mutex(false)
+        let scripted = ScriptedHyprland()
+        let files = HeldFiles()
+        var (fixture, connector) = try Self.withSSH {
+            $0.files = files
+            $0.shell = { command in
+                if hangs.withLock({ $0 }) { try await Task.sleep(for: .seconds(60)) }
+                return scripted.run(command)
+            }
+        }
+        fixture.clock = HastyClock()
+        let model = try await docked(fixture)
+        defer { model.disconnect() }
+        model.desk.beginWatching()
+        defer { model.desk.endWatching() }
+        model.setShowsWindows(true)
+        try await trust(model)
+
+        hangs.withLock { $0 = true }
+        try await waitUntil { model.desk.state == nil }
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(model.files.isSignedIn && connector.logins.count == 1)
+
+        let file = FileManager.default.temporaryDirectory.appending(path: "strip-\(UUID().uuidString).txt")
+        try Data("x".utf8).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        _ = model.transfers.upload(file)
+        try await waitUntil { files.isBusy }
+        model.sceneDidResignActive()
+        model.sceneDidEnterBackground()
+        model.sceneWillEnterForeground()
+        model.sceneDidBecomeActive()
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(model.files.isSignedIn && connector.handles[0].isClosed == false)
+
+        files.finish()
+        try await waitUntil(timeout: .seconds(10)) { connector.handles[0].isClosed }
+        hangs.withLock { $0 = false }
+        try await waitUntil { model.desk.state != nil }
+        #expect(connector.logins.count == 2)
+    }
+
     @Test func aChangeOfTheBackEndsFileTransferLeavesTheWindowsAlone() async throws {
         let (fixture, _) = try Self.withSSH()
-        let model = try await fixture.connectedModel()
+        let model = try await docked(fixture)
         defer { model.disconnect() }
         model.setShowsWindows(true)
         try await trust(model)
@@ -476,7 +593,7 @@ import Testing
 
     @Test func aFailedSignInSaysWhy() async throws {
         let (fixture, _) = try Self.withSSH { $0.failure = .unreachable(.timedOut) }
-        let model = try await fixture.connectedModel()
+        let model = try await docked(fixture)
         defer { model.disconnect() }
         model.setShowsWindows(true)
         try await waitUntil { model.banner != nil }

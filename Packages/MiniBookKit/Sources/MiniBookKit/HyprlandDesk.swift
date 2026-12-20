@@ -161,7 +161,7 @@ public final class HyprlandDesk {
     /// Why the connection may be of no more use.
     enum Loss: Sendable {
         case closed
-        /// It did not answer within ``patience``, as when it ended while the app was away.
+        /// It may have ended unnoticed, and has not answered since.
         case silent
     }
 
@@ -169,12 +169,14 @@ public final class HyprlandDesk {
     /// the answers stop making sense.
     public private(set) var state: HyprlandState?
 
-    /// Called each time asking shows that the connection may be gone, with whether a desktop ever
-    /// answered on it. Asking goes on until there is another connection, or none.
+    /// Called each time asking for what is on screen shows that the connection may be gone, with
+    /// whether a desktop ever answered on it. Asking goes on until there is another, or none.
     @ObservationIgnored var onConnectionLost: ((Loss, Bool) -> Void)?
 
     @ObservationIgnored private let clock: any AppClock
     @ObservationIgnored private var shell: (any SSHSessionHandle)?
+    /// Which connection this is.
+    @ObservationIgnored private var generation = 0
     /// How many views show the windows. Folding the device replaces one deck with another, and the
     /// one going away may be the last to say so.
     @ObservationIgnored private var watchers = 0
@@ -184,6 +186,11 @@ public final class HyprlandDesk {
     @ObservationIgnored private var looking: Task<Void, Never>?
     /// Bumped with every request, so that a look begun before a change cannot undo it on screen.
     @ObservationIgnored private var latest = 0
+    /// Commands sent on this connection and not finished, whether or not anybody still waits.
+    @ObservationIgnored private var unfinished = 0
+    /// The connection may have ended without a word since the last answer. Otherwise one that does
+    /// not answer is only slow, or the command is, and it is left to carry whatever else it carries.
+    @ObservationIgnored private var isSuspect = false
     /// A desktop has answered on this connection.
     @ObservationIgnored private var hasAnswered = false
     /// The last answer made no sense. One can be bad luck, such as a monitor just coming or going.
@@ -192,6 +199,8 @@ public final class HyprlandDesk {
     static let interval: Duration = .seconds(2)
     /// This long without an answer, a request is given up.
     static let patience: Duration = .seconds(8)
+    /// A connection that leaves this many commands unfinished is not given more.
+    static let mostUnfinished = 8
     /// How long a shortcut takes to reach the desktop and have its effect.
     static let shortcutDelay: Duration = .milliseconds(300)
 
@@ -202,10 +211,19 @@ public final class HyprlandDesk {
     func connect(_ shell: (any SSHSessionHandle)?) {
         abandonLook()
         self.shell = shell
+        generation += 1
+        unfinished = 0
         state = nil
         hasAnswered = false
         isDoubtful = false
+        isSuspect = false
         restart()
+    }
+
+    /// The app was away, or the session had to reconnect: whatever ended that may have ended the
+    /// connection too.
+    func suspectConnection() {
+        isSuspect = true
     }
 
     /// A view that shows the windows appeared. Balance with ``endWatching()``.
@@ -240,6 +258,8 @@ public final class HyprlandDesk {
 
     /// A shortcut that may have changed the windows was sent.
     func shortcutSent() {
+        // The first look is yet to come, and somebody may be waiting for it.
+        guard state != nil else { return }
         restart(after: Self.shortcutDelay)
     }
 
@@ -248,9 +268,10 @@ public final class HyprlandDesk {
         let look = looking ?? Task { await ask(.look) }
         looking = look
         await look.value
-        if looking == look { looking = nil }
         return state != nil
     }
+
+    private var isWatched: Bool { watchers > 0 && !isPaused }
 
     private func abandonLook() {
         latest += 1
@@ -261,7 +282,7 @@ public final class HyprlandDesk {
     private func restart(after delay: Duration? = nil) {
         watch?.cancel()
         watch = nil
-        guard shell != nil, watchers > 0, !isPaused else { return }
+        guard shell != nil, isWatched else { return }
         let clock = clock
         watch = Task { [weak self] in
             if let delay {
@@ -283,6 +304,9 @@ public final class HyprlandDesk {
     }
 
     private func ask(_ command: HyprlandCommand) async {
+        // At once, as one that has finished has nothing to share. An abandoned one is cancelled,
+        // and there may be another by now.
+        defer { if case .look = command, !Task.isCancelled { looking = nil } }
         guard let shell else { return }
         latest += 1
         let token = latest
@@ -293,13 +317,15 @@ public final class HyprlandDesk {
         case .desktop(let found):
             hasAnswered = true
             isDoubtful = false
+            isSuspect = false
             if state != found { state = found }
         case .nonsense:
             if isDoubtful { state = nil }
             isDoubtful = true
         case .none(let loss):
             state = nil
-            onConnectionLost?(loss, hasAnswered)
+            // Nobody misses what is not on screen. Whoever looks next finds out again.
+            if isWatched, loss == .closed || isSuspect { onConnectionLost?(loss, hasAnswered) }
         }
     }
 
@@ -312,6 +338,9 @@ public final class HyprlandDesk {
 
     /// Never waits longer than ``patience``, even for a command that ignores being cancelled.
     private func reply(to command: HyprlandCommand, from shell: any SSHSessionHandle) async -> Reply {
+        guard unfinished < Self.mostUnfinished else { return .none(.silent) }
+        unfinished += 1
+        let generation = generation
         let (replies, reply) = AsyncStream<Reply>.makeStream()
         let clock = clock
         let asking = Task {
@@ -323,6 +352,7 @@ public final class HyprlandDesk {
             } catch {
                 reply.yield(.nonsense)
             }
+            if self.generation == generation { unfinished -= 1 }
         }
         let waiting = Task {
             try await clock.sleep(for: Self.patience)

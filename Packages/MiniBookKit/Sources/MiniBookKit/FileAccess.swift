@@ -70,6 +70,8 @@ public final class FileAccessModel {
     public private(set) var isSigningIn = false
     /// Why the last sign-in failed, while a transfer that cannot browse is ready.
     public private(set) var signInFailure: String?
+    /// The last sign-in ended because the user did not answer it, or did not trust the server.
+    @ObservationIgnored private(set) var wasTurnedDown = false
     /// Called whenever ``transfer`` changes, with the new value. The session hands it to its
     /// ``TransferQueue``.
     @ObservationIgnored public var onTransferChanged: (((any FileTransfer)?) -> Void)?
@@ -219,9 +221,10 @@ public final class FileAccessModel {
         // The remote-desktop password is the SSH password only if it is the same account.
         let preset = known.flatMap { $0.username == target.username && !$0.password.isEmpty ? $0.password : nil }
         failure = nil
+        wasTurnedDown = false
         generation += 1
         let token = generation
-        let prompts = prompts
+        let prompts = CurrentSignInPrompts(prompts: prompts) { [weak self] in self?.generation == token }
         let access = access
         signInTask = Task { [weak self] in
             let result: Result<any SSHSessionHandle, SSHConnectionError>
@@ -241,8 +244,9 @@ public final class FileAccessModel {
                 self.own = (handle, handle.makeFileTransfer(), address)
                 self.onSignedIn()
             case .failure(.cancelled):
-                break
+                self.wasTurnedDown = true
             case .failure(let error):
+                self.wasTurnedDown = error == .hostKeyRejected
                 self.failure = error.fileAccessMessage(server: target.server)
             }
             self.refresh(transferChanged: self.own != nil)
@@ -315,6 +319,18 @@ public final class FileAccessModel {
             shell = isSessionConnected ? tunnelShell ?? own?.handle : nil
             onShellChanged?(shell)
         }
+    }
+}
+
+/// Passes on the questions of a sign-in that still matters. One given up can have a question on
+/// its way: the server's are put from a callback that being cancelled does not reach.
+private struct CurrentSignInPrompts: PromptHandler {
+    let prompts: any PromptHandler
+    let isCurrent: @MainActor @Sendable () -> Bool
+
+    func resolve(_ prompt: SessionPrompt) async -> PromptResponse {
+        guard await isCurrent() else { return .cancel }
+        return await prompts.resolve(prompt)
     }
 }
 
