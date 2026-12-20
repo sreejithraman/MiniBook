@@ -151,25 +151,25 @@ struct WorkspaceMap: View {
 
     private var actions: some View {
         HStack(spacing: Self.spacing) {
-            action(.menu, title: "Menu", systemImage: "line.3.horizontal")
-            action(.apps, title: "Apps", systemImage: "square.grid.2x2")
-            action(.fullScreen, title: "Full Screen", systemImage: "arrow.up.left.and.arrow.down.right")
-            action(.float, title: "Float", systemImage: "macwindow.on.rectangle")
-            action(.close, title: "Close", systemImage: "xmark")
+            action(.menu, title: "Menu", icon: Image(.omarchy))
+            action(.apps, title: "Apps", icon: Image(systemName: "square.grid.2x2"))
+            action(.fullScreen, title: "Full Screen", icon: Image(systemName: "arrow.up.left.and.arrow.down.right"))
+            action(.float, title: "Float", icon: Image(systemName: "macwindow.on.rectangle"))
+            action(.close, title: "Close", icon: Image(systemName: "xmark"))
         }
         .buttonStyle(KeyCapButtonStyle())
         .frame(height: Self.actionsHeight)
     }
 
-    private func action(_ action: OmarchyShortcut, title: LocalizedStringKey, systemImage: String) -> some View {
+    private func action(_ action: OmarchyShortcut, title: LocalizedStringKey, icon: Image) -> some View {
         Button { act { session.perform(action) } } label: {
             HStack(spacing: 6) {
-                Image(systemName: systemImage).font(.system(size: 15, weight: .medium))
+                icon.font(.system(size: 15, weight: .medium))
                 Text(title).font(.footnote.weight(.medium)).lineLimit(1).minimumScaleFactor(0.7)
             }
         }
         .accessibilityLabel(action.shortcut.title)
-        .accessibilityShowsLargeContentViewer { Label(action.shortcut.title, systemImage: systemImage) }
+        .accessibilityShowsLargeContentViewer { Label { Text(action.shortcut.title) } icon: { icon } }
         .accessibilityIdentifier("map-\(action)")
     }
 

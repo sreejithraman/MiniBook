@@ -565,6 +565,30 @@ private func cell(of layout: DeckLayout) -> (width: Double, height: Double) {
         #expect(model.deckLegend(for: letter) == "a")
     }
 
+    @Test func omarchyMenuKeySendsOneChordAndLeavesLeftSuperAvailable() async throws {
+        var scenario = fastScenario()
+        scenario.desktopEnvironment = .hyprland
+        let fixture = try Fixture([scenario])
+        let (model, layout) = try await keyboardUp(fixture)
+        defer { model.disconnect() }
+        let menu = try #require(layout.keyFrames.first { $0.key.key == .rightCommand }).frame.center
+        let left = try #require(layout.keyboard.key(withID: "leftCommand"))
+        let session = fixture.backend.sessions[0]
+        var time = 1.0
+        touch(model, .began, menu, &time)
+        touch(model, .cancelled, menu, &time)
+        #expect(session.receivedInput.compactMap(\.key).isEmpty)
+        touch(model, .began, menu, &time)
+        touch(model, .ended, menu, &time)
+        try await waitUntil { session.receivedInput.compactMap(\.key).last?.phase == .up }
+        let chord = session.receivedInput.compactMap(\.key)
+        #expect(chord.map(\.key) == [.leftCommand, .space, .space, .leftCommand])
+        #expect(chord.map(\.phase) == [.down, .down, .up, .up])
+        #expect(model.uiState.modifiers.activeModifiers.isEmpty)
+        model.pressDeckKey(left)
+        #expect(model.uiState.modifiers.activeModifiers == .leftCommand)
+    }
+
     @Test func feedbackWaitsForACommittedKeyAndSkipsCancelledTouches() async throws {
         let fixture = try Fixture()
         let (model, layout) = try await keyboardUp(fixture)

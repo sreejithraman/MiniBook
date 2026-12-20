@@ -29,9 +29,9 @@ struct WorkspaceStrip: View {
             .accessibilityIdentifier("strip-escape")
             workspaces
             if session.desk.state == nil, session.offersWindows { showWindows }
-            action(.fullScreen, systemImage: "arrow.up.left.and.arrow.down.right")
-            action(.close, systemImage: "xmark")
-            action(.menu, systemImage: "line.3.horizontal")
+            action(.fullScreen, icon: Image(systemName: "arrow.up.left.and.arrow.down.right"))
+            action(.close, icon: Image(systemName: "xmark"))
+            action(.menu, icon: Image(.omarchy))
         }
         .buttonStyle(KeyCapButtonStyle())
         .frame(height: Self.height)
@@ -115,13 +115,13 @@ struct WorkspaceStrip: View {
         .accessibilityIdentifier("strip-show-windows")
     }
 
-    private func action(_ action: OmarchyShortcut, systemImage: String) -> some View {
+    private func action(_ action: OmarchyShortcut, icon: Image) -> some View {
         Button { act { session.perform(action) } } label: {
-            Image(systemName: systemImage).font(.system(size: 16, weight: .medium))
+            icon.font(.system(size: 16, weight: .medium))
         }
         .frame(width: Self.button)
         .accessibilityLabel(action.shortcut.title)
-        .accessibilityShowsLargeContentViewer { Label(action.shortcut.title, systemImage: systemImage) }
+        .accessibilityShowsLargeContentViewer { Label { Text(action.shortcut.title) } icon: { icon } }
         .accessibilityIdentifier("strip-\(action)")
     }
 
