@@ -91,7 +91,7 @@ extension ConnectionFailure {
         case .permissionDenied: String(localized: "Not Allowed", bundle: #bundle)
         case .hostKeyRejected: String(localized: "Host Key Not Trusted", bundle: #bundle)
         case .localNetworkDenied: String(localized: "Local Network Access Is Off", bundle: #bundle)
-        case .tunnelFailed: String(localized: "SSH Tunnel Failed", bundle: #bundle)
+        case .tunnelFailed, .tunnelServerUnreachable: String(localized: "SSH Tunnel Failed", bundle: #bundle)
         case .unsupportedServer, .otherProtocol: String(localized: "Unsupported Computer", bundle: #bundle)
         case .modeUnavailable(let mode, _): String(localized: "\(mode.title) Isn’t Available", bundle: #bundle)
         case .busy: String(localized: "Computer Is Busy", bundle: #bundle)
@@ -119,9 +119,9 @@ extension ConnectionFailure {
             String(localized: "The connection was stopped because the identity of “\(host)” wasn’t trusted.", bundle: #bundle)
         case .localNetworkDenied:
             Self.localNetworkMessage
-        case .tunnelFailed(let detail) where detail.isEmpty:
+        case .tunnelFailed(let detail) where detail.isEmpty, .tunnelServerUnreachable(let detail) where detail.isEmpty:
             String(localized: "The SSH tunnel couldn’t be set up.", bundle: #bundle)
-        case .tunnelFailed(let detail):
+        case .tunnelFailed(let detail), .tunnelServerUnreachable(let detail):
             String(localized: "The SSH tunnel couldn’t be set up. \(detail)", bundle: #bundle)
         case .unsupportedServer(let detail), .otherProtocol(let detail):
             detail
@@ -140,13 +140,52 @@ extension ConnectionFailure {
         }
     }
 
+    /// ``message`` for an attempt to reach `computer`. Nothing answering at what may be a Tailscale
+    /// address often means that Tailscale is off on one side, so that is worth checking too;
+    /// `tailscale` says which side when this device can tell.
+    public func message(connectingTo computer: ComputerConfiguration, tailscale: TailscaleStatus = .unknown) -> String {
+        guard mayInvolveTailscale(connectingTo: computer) else { return message }
+        let hint = switch tailscale {
+        case .unknown:
+            String(localized: "If you connect through Tailscale, check that it’s connected on both devices.", bundle: #bundle)
+        case .off:
+            String(localized: "Tailscale looks off on this device. Turn it on, and MiniBook tries again when you return.", bundle: #bundle)
+        case .connected where computer.tunnel.isEnabled:
+            String(localized: "Tailscale looks connected on this device. Check that it’s connected on the SSH server too.", bundle: #bundle)
+        case .connected:
+            String(localized: "Tailscale looks connected on this device. Check that it’s connected on the computer too.", bundle: #bundle)
+        }
+        return "\(message)\n\n\(hint)"
+    }
+
+    /// Whether Tailscale being off could explain the failure: nothing answered at an address that
+    /// may be Tailscale's.
+    public func mayInvolveTailscale(connectingTo computer: ComputerConfiguration) -> Bool {
+        guard isFailureToReachHost else { return false }
+        // Through a tunnel this device only reaches the SSH server, which reaches the computer.
+        guard computer.tunnel.isEnabled else {
+            return TailscaleAddress.matches(computer.host) || TailscaleAddress.matches(computer.awayHost)
+        }
+        guard case .tunnelServerUnreachable = self else { return false }
+        return TailscaleAddress.matches(computer.tunnelServer.host)
+    }
+
+    /// Nothing answered, as far as this device could reach: another network, or the permission to
+    /// use this one, may change that.
+    var isFailureToReachHost: Bool {
+        switch self {
+        case .unreachable, .timedOut(phase: .reachingHost), .localNetworkDenied, .tunnelServerUnreachable: true
+        default: false
+        }
+    }
+
     public var symbolName: String {
         switch self {
         case .unreachable, .timedOut: "wifi.exclamationmark"
         case .authenticationFailed, .permissionDenied: "person.badge.key"
         case .hostKeyRejected: "exclamationmark.shield"
         case .localNetworkDenied: "network.slash"
-        case .tunnelFailed: "lock.trianglebadge.exclamationmark"
+        case .tunnelFailed, .tunnelServerUnreachable: "lock.trianglebadge.exclamationmark"
         case .unsupportedServer, .otherProtocol, .protocolViolation: "questionmark.app.dashed"
         case .serverNotAuthenticated, .identityUnverifiable: "exclamationmark.shield"
         case .notEncrypted: "lock.trianglebadge.exclamationmark"

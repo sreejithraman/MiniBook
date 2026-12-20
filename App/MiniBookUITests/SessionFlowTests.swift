@@ -140,6 +140,15 @@ final class SessionFlowTests: XCTestCase {
     }
 
     @MainActor
+    func testAnUnreachableTailscaleAddressOffersToOpenTailscale() {
+        let app = XCUIApplication.minibook(scenario: "unreachable-tailscale", autoConnect: true)
+        app.element("connection-failure").waitToExist()
+        XCTAssertTrue(app.buttons["open-tailscale"].exists)
+        XCTAssertTrue(app.buttons["Try Again"].exists)
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Tailscale looks off")).firstMatch.exists)
+    }
+
+    @MainActor
     func testCancelWhileConnectingReturnsToTheLibrary() {
         let app = XCUIApplication.minibook(scenario: "slow", autoConnect: true)
         app.element("connecting").waitToExist()

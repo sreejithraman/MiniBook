@@ -337,7 +337,7 @@ public final class PromptBroker: PromptHandler, FallbackPromptHandler, SecretAcc
         switch context {
         case .remoteDesktop: .remoteDesktopPassword(for: computer)
         case .sshTunnel: .sshPassword(for: computer, server: computer.tunnelServer)
-        case .fileAccess: .sshPassword(for: computer, server: computer.fileAccessTarget.server)
+        case .fileAccess(let host): .sshPassword(for: computer, server: computer.fileAccessServer(at: host))
         }
     }
 }

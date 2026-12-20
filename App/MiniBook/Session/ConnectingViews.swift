@@ -68,6 +68,7 @@ struct FailureView: View {
     let failure: ConnectionFailure
     @State private var helpTopic: HelpTopic?
     @Environment(\.openURL) private var openURL
+    @Environment(\.launchOptions) private var launchOptions
 
     var body: some View {
         ScrollIfNeeded {
@@ -81,12 +82,21 @@ struct FailureView: View {
         ContentUnavailableView {
             Label(failure.title, systemImage: failure.symbolName)
         } description: {
-            Text(failure.message)
+            Text(failure.message(connectingTo: session.computer, tailscale: session.tailscaleStatus))
         } actions: {
             let actions = failure.recoveryActions
+            let tailscale = tailscaleApp
+            // Nothing else helps while Tailscale is off, so turning it on comes first then.
+            let leadsWithTailscale = tailscale != nil && session.tailscaleStatus == .off
             ActionButtons {
+                if let tailscale, leadsWithTailscale {
+                    openTailscale(tailscale).buttonStyle(.borderedProminent).tint(.prominentFill)
+                }
                 ForEach(Array(actions.enumerated()), id: \.offset) { index, action in
-                    if index == 0 {
+                    if index == 1, let tailscale, !leadsWithTailscale {
+                        openTailscale(tailscale).buttonStyle(.bordered)
+                    }
+                    if index == 0, !leadsWithTailscale {
                         button(for: action).buttonStyle(.borderedProminent).tint(.prominentFill)
                     } else if case .showHelp = action {
                         button(for: action)
@@ -96,6 +106,21 @@ struct FailureView: View {
                 }
             }
         }
+    }
+
+    /// Opens the Tailscale app, where it is installed and may be what is off.
+    private var tailscaleApp: URL? {
+        guard failure.mayInvolveTailscale(connectingTo: session.computer), session.tailscaleStatus != .connected,
+              let url = URL(string: "tailscale://"),
+              // No simulator has the app; UI tests see the button all the same.
+              launchOptions.isUITestMode || UIApplication.shared.canOpenURL(url)
+        else { return nil }
+        return url
+    }
+
+    private func openTailscale(_ url: URL) -> some View {
+        Button("Open Tailscale") { openURL(url) }
+            .accessibilityIdentifier("open-tailscale")
     }
 
     private func button(for action: RecoveryAction) -> some View {

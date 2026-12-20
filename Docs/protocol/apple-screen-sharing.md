@@ -647,6 +647,9 @@ HDR.
 - **A logout** (`launchctl bootout gui/501`) stopped the stream at once, with no status message and
   no layout. The heartbeat went on, and when the viewer asked for its displays again 8 s later the
   Mac closed the connection. A new connection reached the Login Window, where High Performance worked.
+- **The stream outlives its connection.** A macOS 27.2.1 Mac went on refusing High Performance (kind
+  1, sub-code 1) to a new connection until it had finished with the old one, 1.1 to 1.3 s after it
+  read the old connection's end. The refusal does not say that the viewer is the same.
 - **Curtain mode is not for High Performance** (see [Curtain mode](#curtain-mode)).
 
 ## Input

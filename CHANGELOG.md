@@ -9,6 +9,16 @@ made from the section for its version, so write entries as plain text for tester
 - High Performance video from WayShare servers keeps moving on cellular and weak Wi-Fi. Lost data
   used to freeze the whole picture for seconds. Now part of it may look smeared for a moment. Try it
   with a video or scrolling text on the remote screen.
+- Give a computer an away address, such as its Tailscale name, when you add or edit it. MiniBook uses
+  it when the first address doesn't answer, and finds your Mac nearby when you're home.
+- When a computer saved by its Tailscale address can't be reached, MiniBook says whether Tailscale
+  looks off on this device, can open Tailscale, and tries again when you come back. Try it by
+  turning Tailscale off and connecting.
+- MiniBook tries again by itself when your network comes back after a computer couldn't be reached.
+- Enter a Mac's short Tailscale name or address and MiniBook offers its full name, which works in
+  more places.
+- Reconnecting straight after a High Performance session waits for your Mac to let go of it, instead
+  of dropping to Standard and blaming another viewer. Try disconnecting and reconnecting at once.
 - MiniBook now connects to an encrypted WayShare server that already has text copied. To try it, copy
   text on the Linux computer, connect, then paste on your device.
 - The MiniBook privacy policy is linked from Settings → About.

@@ -50,6 +50,8 @@ struct ComputerEditorView: View {
                     }
                 }
             }
+            .task(id: model.address) { await model.lookUpTailscaleName(of: model.address) }
+            .task(id: model.awayAddress) { await model.lookUpTailscaleName(of: model.awayAddress) }
             .navigationTitle(model.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -111,18 +113,54 @@ struct ComputerEditorView: View {
                     .onSubmit { model.commitAddress() }
                     .accessibilityIdentifier("address")
             }
+            if let name = model.suggestedFullName {
+                tailscaleSuggestion("Use Full Tailscale Name", name: name) { model.useFullName() }
+            } else if let name = model.suggestedAwayName {
+                tailscaleSuggestion("Use Tailscale Away from Home", name: name) { model.useAwayName() }
+            }
+            if !model.isTunnelEnabled {
+                FieldRow("Away Address") {
+                    TextField("Away Address", text: $model.awayAddress, prompt: Text("Optional"))
+                        .textContentType(.URL)
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .foregroundStyle(model.isAwayAddressValid ? .primary : Color.errorText)
+                        .accessibilityValue(model.isAwayAddressValid ? model.awayAddress : String(localized: "\(model.awayAddress), Invalid"))
+                        .accessibilityIdentifier("away-address")
+                }
+                if let name = model.suggestedFullAwayName {
+                    tailscaleSuggestion("Use Full Tailscale Name", name: name) { model.useAwayName() }
+                }
+            }
             FieldRow("Name") {
                 TextField("Name", text: $model.configuration.name, prompt: Text(model.namePlaceholder))
                     .accessibilityIdentifier("name")
             }
         } footer: {
-            if let problem = model.addressProblem {
+            if let problem = model.addressProblem ?? model.awayAddressProblem {
                 Label(problem, systemImage: "exclamationmark.circle")
                     .foregroundStyle(Color.errorText)
-            } else if model.isNew {
+            } else if model.isNew, model.isTunnelEnabled {
                 Text("Enter a host name or IP address. On a Mac, find it in System Settings → General → Sharing.")
+            } else if model.isNew {
+                Text("Enter a host name or IP address. On a Mac, find it in System Settings → General → Sharing. The away address, such as a Tailscale or VPN name, is used when the first doesn’t answer.")
+            } else if !model.isTunnelEnabled {
+                Text("The away address, such as a Tailscale or VPN name, is used when the first doesn’t answer.")
             }
         }
+    }
+
+    private func tailscaleSuggestion(_ title: LocalizedStringKey, name: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                Text(verbatim: name)
+                    .font(.footnote)
+                    .foregroundStyle(Color.supportingText)
+            }
+        }
+        .accessibilityIdentifier("tailscale-suggestion")
     }
 
     private var signIn: some View {

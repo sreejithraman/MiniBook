@@ -37,6 +37,8 @@ public enum ConnectionFailure: Error, Sendable, Hashable {
     case hostKeyRejected(host: String)
     case localNetworkDenied
     case tunnelFailed(detail: String)
+    /// The SSH server the tunnel goes through did not resolve or did not answer.
+    case tunnelServerUnreachable(detail: String)
     /// The server speaks something this back end cannot use.
     case unsupportedServer(detail: String)
     /// The server speaks another protocol altogether (to the Screen Sharing back end: a VNC server
@@ -77,7 +79,7 @@ public enum ConnectionFailure: Error, Sendable, Hashable {
             [.retry, .editConnection]
         case .localNetworkDenied:
             [.openSystemSettings, .showHelp(topic: .localNetworkPermission)]
-        case .tunnelFailed:
+        case .tunnelFailed, .tunnelServerUnreachable:
             [.retry, .editConnection, .connectWithoutTunnel, .showHelp(topic: .enableRemoteLogin)]
         case .unsupportedServer, .otherProtocol:
             [.editConnection]
