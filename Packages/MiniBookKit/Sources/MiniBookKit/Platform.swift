@@ -146,8 +146,17 @@ extension ComputerConfiguration {
     /// The SSH servers this computer's SSH passwords are for: the tunnel's, and the computer's own
     /// for file access (the same server when the tunnel ends at the computer).
     var sshServers: [Endpoint] {
-        let servers = [tunnelServer, fileAccessTarget.server]
-        return servers[0] == servers[1] ? [servers[0]] : servers
+        var servers = [tunnelServer, fileAccessTarget.server]
+        if !awayHost.isEmpty { servers.append(fileAccessServer(at: awayHost)) }
+        return servers.enumerated().filter { servers.firstIndex(of: $1) == $0 }.map(\.element)
+    }
+
+    /// The computer's own SSH server at `host`: its away address, whose password is filed apart
+    /// like any other address's, or else the saved one.
+    func fileAccessServer(at host: String) -> Endpoint {
+        var server = fileAccessTarget.server
+        if !awayHost.isEmpty, host.caseInsensitiveCompare(awayHost) == .orderedSame { server.host = awayHost }
+        return server
     }
 }
 
@@ -241,7 +250,7 @@ extension SecretStore {
         move(SecretKey(computerID: computer.id, kind: .remoteDesktopPassword), to: [.remoteDesktopPassword(for: computer)])
         move(
             SecretKey(computerID: computer.id, kind: .tunnelPassword),
-            to: computer.sshServers.map { .sshPassword(for: computer, server: $0) }
+            to: [computer.tunnelServer, computer.fileAccessTarget.server].map { .sshPassword(for: computer, server: $0) }
         )
     }
 }

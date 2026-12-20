@@ -265,8 +265,8 @@ struct TunnelFixture {
             server.failure = error
             return await TunnelFixture(server).failure(ScriptedPrompts())
         }
-        #expect(await failure(.unreachable(.timedOut)) == .tunnelFailed(detail: "The SSH server at studio-mac.local:22 didn’t answer."))
-        #expect(await failure(.unreachable(.unreachable(detail: "connection refused"))) == .tunnelFailed(detail: "The SSH server at studio-mac.local:22 couldn’t be reached (connection refused)."))
+        #expect(await failure(.unreachable(.timedOut)) == .tunnelServerUnreachable(detail: "The SSH server at studio-mac.local:22 didn’t answer."))
+        #expect(await failure(.unreachable(.unreachable(detail: "connection refused"))) == .tunnelServerUnreachable(detail: "The SSH server at studio-mac.local:22 couldn’t be reached (connection refused)."))
         #expect(await failure(.unreachable(.localNetworkDenied)) == .localNetworkDenied)
         #expect(await failure(.failed("The SSH handshake failed.")) == .tunnelFailed(detail: "The SSH handshake failed."))
         #expect(await failure(.cancelled) == .cancelled)

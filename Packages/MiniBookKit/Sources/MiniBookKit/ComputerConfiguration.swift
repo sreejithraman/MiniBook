@@ -62,6 +62,7 @@ public struct ComputerConfiguration: Sendable, Hashable, Codable, Identifiable {
     private var retina: Bool?
     private var secondDisplay: Bool?
     private var passwordStorage: SecretProtection?
+    private var awayAddress: String?
 
     /// How the computer's saved passwords are kept (the remote-desktop one and its SSH ones), and
     /// the marks kept beside them. Never in iCloud Keychain, since the computer is not either.
@@ -73,6 +74,15 @@ public struct ComputerConfiguration: Sendable, Hashable, Codable, Identifiable {
             // The default is stored as none, so that choosing it again is no change.
             passwordStorage = protection == .standard ? nil : protection
         }
+    }
+
+    /// Another address of the same computer, tried when ``host`` does not answer: its Tailscale or
+    /// VPN name, say, for a computer saved under the one it has at home. Empty means none. It uses
+    /// ``port`` and the account and password of ``host``, so it must always prove the computer's
+    /// identity (``ConnectionRoute``). Not used through an SSH tunnel.
+    public var awayHost: String {
+        get { awayAddress ?? "" }
+        set { awayAddress = newValue.isEmpty ? nil : newValue }
     }
 
     /// Fit This Device: ask for a Retina (2x) display wherever the Mac makes one for the pane's

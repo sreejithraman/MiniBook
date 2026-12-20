@@ -15,6 +15,8 @@ public final class ComputerEditorModel: Identifiable {
     public var address: String
     /// Port as text so the field can be empty ("default").
     public var portText: String
+    /// Another address of the same computer, as typed; empty for none.
+    public var awayAddress: String
     public var tunnelPortText: String
     public var password: String
     public var tunnelPassword: String
@@ -36,7 +38,12 @@ public final class ComputerEditorModel: Identifiable {
     private let clock: any AppClock
     /// Confirms the owner before a protected password is read.
     public let owner: OwnerAuthentication
+    private let network: NetworkSurroundings
     private let onSave: () -> Void
+    /// What Tailscale calls the computer in the address field, once it has been looked up.
+    private var tailscaleName: (address: String, name: String)?
+    /// The address ``useFullName()`` replaced, and the name it was replaced with.
+    private var renamed: (from: String, to: String)?
 
     init(
         configuration: ComputerConfiguration,
@@ -45,6 +52,7 @@ public final class ComputerEditorModel: Identifiable {
         secrets: any SecretStore,
         clock: any AppClock,
         owner: OwnerAuthentication = .simulated,
+        network: NetworkSurroundings = .quiet,
         onSave: @escaping () -> Void
     ) {
         self.isNew = isNew
@@ -59,8 +67,10 @@ public final class ComputerEditorModel: Identifiable {
         self.secrets = secrets
         self.clock = clock
         self.owner = owner
+        self.network = network
         self.onSave = onSave
         address = configuration.host
+        awayAddress = configuration.awayHost
         portText = configuration.port.map(String.init) ?? ""
         tunnelPortText = configuration.tunnel.port == 22 ? "" : String(configuration.tunnel.port)
         secrets.migrateLegacySecrets(of: configuration)
@@ -108,7 +118,12 @@ public final class ComputerEditorModel: Identifiable {
     public var isPortValid: Bool { portText.isEmpty || (UInt16(portText) ?? 0) > 0 }
     public var isTunnelPortValid: Bool { tunnelPortText.isEmpty || (UInt16(tunnelPortText) ?? 0) > 0 }
 
-    public var canSave: Bool { isAddressValid && isPortValid && isTunnelPortValid && !isSaving }
+    public var isAwayAddressValid: Bool {
+        // Not shown, nor used, with a tunnel.
+        isTunnelEnabled || awayAddress.trimmingCharacters(in: .whitespaces).isEmpty || ParsedAddress(awayAddress) != nil
+    }
+
+    public var canSave: Bool { isAddressValid && isAwayAddressValid && isPortValid && isTunnelPortValid && !isSaving }
 
     /// Whether a password is saved or typed, the remote-desktop one or the SSH tunnel's, which the
     /// Password Security options apply to.
@@ -125,6 +140,27 @@ public final class ComputerEditorModel: Identifiable {
         address.trimmingCharacters(in: .whitespaces).isEmpty || isAddressValid
             ? nil
             : String(localized: "Enter a host name or IP address.", bundle: #bundle)
+    }
+
+    /// The full Tailscale name to offer in place of the address: its short name only works while
+    /// Tailscale is connected, and connecting on demand needs the full one.
+    public var suggestedFullName: String? {
+        tailscaleSuggestion.flatMap { isLocalName($0.host) ? nil : $0.name }
+    }
+
+    /// The Tailscale name to offer as the away address of a computer saved under its name at home.
+    public var suggestedAwayName: String? {
+        guard !isTunnelEnabled, awayAddress.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+        return tailscaleSuggestion.flatMap { isLocalName($0.host) ? $0.name : nil }
+    }
+
+    private var tailscaleSuggestion: (host: String, name: String)? {
+        guard let tailscaleName, let host = ParsedAddress(address)?.host, host == tailscaleName.address else { return nil }
+        return (host, tailscaleName.name)
+    }
+
+    private func isLocalName(_ host: String) -> Bool {
+        TailscaleAddress.withoutTrailingDot(host).lowercased().hasSuffix(".local")
     }
 
     public var isTunnelEnabled: Bool { configuration.tunnel.isEnabled }
@@ -169,6 +205,37 @@ public final class ComputerEditorModel: Identifiable {
         if let username = parsed.username, configuration.username.isEmpty { configuration.username = username }
     }
 
+    /// Asks Tailscale for the full name of the computer in the address field, for
+    /// ``suggestedFullName`` and ``suggestedAwayName``. Call again whenever the address changes,
+    /// cancelling the call before. Nothing is asked while Tailscale is not connected: another
+    /// resolver cannot know, and need not hear of it.
+    public func lookUpTailscaleName() async {
+        // Not for every letter typed.
+        do { try await clock.sleep(for: .milliseconds(500)) } catch { return }
+        guard let host = ParsedAddress(address)?.host, host != tailscaleName?.address, canHaveTailscaleName(host),
+              network.hasTailscaleAddress(), let name = await network.fullTailscaleName(host), !Task.isCancelled
+        else { return }
+        tailscaleName = (host, name)
+    }
+
+    /// A Tailscale address, a name without a domain, or a name on this network.
+    private func canHaveTailscaleName(_ host: String) -> Bool {
+        guard host.caseInsensitiveCompare("localhost") != .orderedSame, host.caseInsensitiveCompare("demo") != .orderedSame else { return false }
+        return TailscaleAddress.isInRange(host) || isLocalName(host) || !host.contains { $0 == "." || $0 == ":" }
+    }
+
+    public func useFullName() {
+        guard let name = suggestedFullName, let host = ParsedAddress(address)?.host else { return }
+        commitAddress()
+        renamed = (host, name)
+        address = name
+    }
+
+    public func useAwayName() {
+        guard let name = suggestedAwayName else { return }
+        awayAddress = name
+    }
+
     /// The configuration as it would be saved.
     public func resolved() -> ComputerConfiguration {
         var result = configuration
@@ -180,6 +247,7 @@ public final class ComputerEditorModel: Identifiable {
             result.host = address.trimmingCharacters(in: .whitespaces)
             result.port = UInt16(portText)
         }
+        result.awayHost = ParsedAddress(awayAddress)?.host ?? ""
         result.name = result.name.trimmingCharacters(in: .whitespaces)
         result.username = result.username.trimmingCharacters(in: .whitespaces)
         result.tunnel.port = UInt16(tunnelPortText) ?? 22
@@ -210,10 +278,11 @@ public final class ComputerEditorModel: Identifiable {
             return nil
         }
         problem = nil
+        let keepsIdentity = await carriesIdentity(to: result)
         repository.save(result, now: clock.now)
         store(
             password, original: originalPassword, for: passwordKey, was: .remoteDesktopPassword(for: original),
-            protection: result.passwordProtection, keepsLocked: isPasswordLocked, rewrite: protectionChanged
+            protection: result.passwordProtection, keepsLocked: isPasswordLocked, rewrite: protectionChanged, moves: keepsIdentity
         )
         store(
             tunnelPassword, original: originalTunnelPassword,
@@ -223,8 +292,16 @@ public final class ComputerEditorModel: Identifiable {
         if SecretKey.provenIdentity(for: result) != .provenIdentity(for: original) {
             // Another address may be another machine: it has proved nothing yet, and what it
             // encrypts is its own affair.
-            try? secrets.removeSecret(for: .provenIdentity(for: original))
-            try? secrets.removeSecret(for: .encryptedBefore(for: original))
+            // Under another name for the same address, it has to prove that it is the same one.
+            for (mark, newMark) in [
+                (SecretKey.provenIdentity(for: original), SecretKey.provenIdentity(for: result)),
+                (.encryptedBefore(for: original), .encryptedBefore(for: result)),
+            ] {
+                if keepsIdentity, let value = (try? secrets.secret(for: mark)) ?? nil {
+                    try? secrets.setSecret(value, for: newMark, protection: result.passwordProtection.withoutUserPresence)
+                }
+                try? secrets.removeSecret(for: mark)
+            }
         } else if protectionChanged {
             // The marks go where the password goes, so that a device it reaches knows them too.
             for mark in [SecretKey.provenIdentity(for: result), .encryptedBefore(for: result)] {
@@ -233,25 +310,46 @@ public final class ComputerEditorModel: Identifiable {
                 }
             }
         }
+        if !original.awayHost.isEmpty, result.awayHost.caseInsensitiveCompare(original.awayHost) != .orderedSame {
+            // What was signed in to over SSH there is not what the new address leads to.
+            let former = SecretKey.sshPassword(for: original, server: original.fileAccessServer(at: original.awayHost))
+            if !result.sshServers.contains(where: { SecretKey.sshPassword(for: result, server: $0) == former }) {
+                try? secrets.removeSecret(for: former)
+            }
+        }
         onSave()
         return result
+    }
+
+    /// Whether `result` only names the computer differently: its Tailscale address or short name
+    /// became the full name Tailscale gave for it, all else about the route being the same. Only for a computer
+    /// that proved its identity. It must do so again under the new name before the password is
+    /// used, so a wrong name gives nothing away.
+    private func carriesIdentity(to result: ComputerConfiguration) async -> Bool {
+        guard let renamed, result.host == renamed.to, original.host == renamed.from,
+              result.port == original.port, !result.tunnel.isEnabled, !original.tunnel.isEnabled,
+              result.backendID == BackendID.appleScreenSharing, secrets.hasSecret(for: .provenIdentity(for: original))
+        else { return false }
+        // A password only the owner can read has to be read to be filed anew.
+        return isPasswordLocked && password.isEmpty ? await unlockPasswords() : true
     }
 
     /// Saves a password for the address it now goes to. A password is filed by address, and one
     /// shown in the form for the old address is not sent to a new one unless the user typed it
     /// again: an edited address may be another machine. An empty field removes the password,
     /// unless it was never unlocked (`keepsLocked`). `rewrite` stores it again as `protection` says.
+    /// `moves`: the new address is the same computer's, so the password goes with it.
     private func store(
         _ secret: String, original: String, for key: SecretKey, was oldKey: SecretKey,
-        protection: SecretProtection, keepsLocked: Bool, rewrite: Bool
+        protection: SecretProtection, keepsLocked: Bool, rewrite: Bool, moves: Bool = false
     ) {
         if key != oldKey {
             try? secrets.removeSecret(for: oldKey)
-            guard secret != original else { return }
+            guard secret != original || moves else { return }
         }
         if secret.isEmpty {
             if !keepsLocked { try? secrets.removeSecret(for: key) }
-        } else if secret != original || rewrite {
+        } else if secret != original || rewrite || moves {
             try? secrets.setSecret(secret, for: key, protection: protection)
         }
     }

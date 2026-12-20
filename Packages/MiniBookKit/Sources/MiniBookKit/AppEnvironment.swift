@@ -114,7 +114,8 @@ public final class AppEnvironment {
         pasteboard: any LocalPasteboard,
         clock: any AppClock,
         defaults: UserDefaults,
-        repository: ComputerRepository
+        repository: ComputerRepository,
+        network: NetworkSurroundings = .quiet
     ) {
         self.options = options
         self.registry = registry
@@ -128,15 +129,19 @@ public final class AppEnvironment {
         self.clock = clock
         self.defaults = defaults
         self.repository = repository
-        let library = LibraryModel(repository: repository, secrets: secrets, discovery: discovery, clock: clock, owner: owner)
+        let library = LibraryModel(repository: repository, secrets: secrets, discovery: discovery, clock: clock, owner: owner, network: network)
         self.library = library
         let ladder = ConnectionLadder(registry: registry, transports: transports)
         let isUITestMode = options.isUITestMode
-        sessions = SessionStore {
+        let recentStreams = RecentStreams()
+        sessions = SessionStore { [weak library] in
             var dependencies = SessionModel.Dependencies(
                 ladder: ladder, secrets: secrets, pasteboard: pasteboard, clock: clock, repository: repository, defaults: defaults
             )
             dependencies.owner = owner
+            dependencies.network = network
+            dependencies.recentStreams = recentStreams
+            dependencies.nearbyEndpoint = { [weak library] in library?.nearbyEndpoint(of: $0) }
             if isUITestMode {
                 dependencies.mutesAudio = true
                 dependencies.bannerDuration = nil
@@ -194,7 +199,8 @@ public final class AppEnvironment {
             pasteboard: pasteboard,
             clock: SystemClock(),
             defaults: .standard,
-            repository: ComputerRepository(container: container)
+            repository: ComputerRepository(container: container),
+            network: .live
         )
     }
 
@@ -227,6 +233,7 @@ public final class AppEnvironment {
         let suite = "world.sree.minibook.simulated"
         let defaults = UserDefaults(suiteName: suite) ?? .standard
         defaults.removePersistentDomain(forName: suite)
+        if setup.tailscale != .unknown { defaults.set(true, forKey: NetworkSurroundings.seenKey) }
         if let mode = options.clipboardMode {
             var preferences = SessionPreferences(defaults: defaults)
             preferences.clipboardMode = mode
@@ -251,7 +258,8 @@ public final class AppEnvironment {
             pasteboard: pasteboard ?? InMemoryPasteboard(),
             clock: clock,
             defaults: defaults,
-            repository: repository
+            repository: repository,
+            network: .simulated(tailscale: setup.tailscale)
         )
     }
 

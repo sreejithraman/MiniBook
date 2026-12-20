@@ -63,6 +63,8 @@ public struct ScenarioSetup: Sendable {
     /// Changes applied to the first seeded computer (the one tests connect to).
     public var primaryComputer: @Sendable (inout ComputerConfiguration) -> Void = { _ in }
     public var discoveryDenied = false
+    /// Tailscale on the simulated device.
+    public var tailscale = TailscaleStatus.unknown
     /// What looking for computers on the network finds.
     public var discovered = SimulatedDiscoveryProvider.sampleComputers
     /// Gives the environment a pretend SSH server, so "Sign In over SSH" is offered for files.
@@ -84,7 +86,8 @@ public enum ScenarioCatalog {
 
     public static let names = [
         "hp", "controls", "standard", "ssh", "vnc", "two-displays", "tone", "empty", "slow", "credentials", "bad-password",
-        "host-key", "host-key-changed", "session-select", "keyboard-interactive", "unreachable", "hp-unavailable",
+        "host-key", "host-key-changed", "session-select", "keyboard-interactive", "unreachable",
+        "unreachable-tailscale", "timed-out-tailscale", "tunnel-tailscale", "hp-unavailable",
         "fallback", "unreliable-network", "fit-to-device", "busy", "tunnel-failed", "local-network-denied", "drop",
         "remote-closed", "files-send-only", "file-drag", "remote-drag", "showcase",
     ]
@@ -199,6 +202,23 @@ public enum ScenarioCatalog {
         case "unreachable":
             scenario.failure = (.reachingHost, .unreachable(host: "studio-mac.local", detail: ""))
             return ScenarioSetup(scenario)
+        case "unreachable-tailscale", "timed-out-tailscale":
+            let host = "studio-mac.tail1234.ts.net"
+            scenario.failure = (.reachingHost, name == "timed-out-tailscale" ? .timedOut(phase: .reachingHost) : .unreachable(host: host, detail: ""))
+            var setup = ScenarioSetup(scenario)
+            setup.primaryComputer = { $0.host = host }
+            setup.tailscale = name == "timed-out-tailscale" ? .connected : .off
+            return setup
+        case "tunnel-tailscale":
+            let host = "gateway.tail1234.ts.net"
+            scenario.failure = (.openingTunnel, .tunnelServerUnreachable(detail: "The SSH server at \(host):22 didn’t answer."))
+            var setup = ScenarioSetup(scenario)
+            setup.primaryComputer = {
+                $0.tunnel.isEnabled = true
+                $0.tunnel.host = host
+            }
+            setup.tailscale = .connected
+            return setup
         case "hp-unavailable":
             scenario.offeredModes = [.standard]
             var setup = ScenarioSetup(scenario)

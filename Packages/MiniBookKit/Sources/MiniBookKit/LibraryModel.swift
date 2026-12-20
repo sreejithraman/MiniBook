@@ -39,19 +39,21 @@ public final class LibraryModel {
     private let discovery: any DiscoveryProvider
     private let clock: any AppClock
     private let owner: OwnerAuthentication
+    private let network: NetworkSurroundings
     private var discoveryTask: Task<Void, Never>?
     /// Identifiers of computers with an open session; supplied by the session store.
     public var activeComputerIDs: Set<UUID> = []
 
     public init(
         repository: ComputerRepository, secrets: any SecretStore, discovery: any DiscoveryProvider, clock: any AppClock,
-        owner: OwnerAuthentication = .simulated
+        owner: OwnerAuthentication = .simulated, network: NetworkSurroundings = .quiet
     ) {
         self.repository = repository
         self.secrets = secrets
         self.discovery = discovery
         self.clock = clock
         self.owner = owner
+        self.network = network
         reload()
     }
 
@@ -128,7 +130,7 @@ public final class LibraryModel {
     }
 
     private func makeEditor(_ configuration: ComputerConfiguration, isNew: Bool) -> ComputerEditorModel {
-        ComputerEditorModel(configuration: configuration, isNew: isNew, repository: repository, secrets: secrets, clock: clock, owner: owner) { [weak self] in
+        ComputerEditorModel(configuration: configuration, isNew: isNew, repository: repository, secrets: secrets, clock: clock, owner: owner, network: network) { [weak self] in
             self?.reload()
         }
     }
@@ -139,6 +141,15 @@ public final class LibraryModel {
     public var discovered: [DiscoveredComputer] {
         let saved = Set(records.flatMap(\.matchKeys))
         return found.filter { saved.isDisjoint(with: $0.matchKeys) }
+    }
+
+    /// Where a saved computer seems to be on this network, when exactly one machine there goes by
+    /// its name. It may still be another machine: whoever connects has to check.
+    func nearbyEndpoint(of computer: ComputerConfiguration) -> Endpoint? {
+        guard let keys = repository.record(id: computer.id)?.matchKeys else { return nil }
+        let matches = found.filter { !keys.isDisjoint(with: $0.matchKeys) }
+        guard matches.count == 1, let match = matches.first else { return nil }
+        return Endpoint(host: match.host, port: match.port)
     }
 
     /// Starts looking for machines, if not looking already. The first call makes the system ask for
@@ -243,6 +254,8 @@ extension ComputerRecord {
         let endpoint = configuration.endpoint
         // A VNC server's desktop name ("jamie's X desktop (studio:1)") is not what it advertises.
         let ownName = configuration.isKnownVNCServer ? nil : remoteName
-        return DiscoveryMatchKey.keys(host: endpoint.host, port: endpoint.port, ownName: ownName, names: [configuration.name])
+        let keys = DiscoveryMatchKey.keys(host: endpoint.host, port: endpoint.port, ownName: ownName, names: [configuration.name])
+        guard !configuration.awayHost.isEmpty else { return keys }
+        return keys.union(DiscoveryMatchKey.keys(host: configuration.awayHost, port: endpoint.port, ownName: ownName, names: []))
     }
 }

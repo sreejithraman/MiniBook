@@ -223,7 +223,7 @@ public struct ConnectionLadder: Sendable {
         case .protocolViolation:
             next.backendID != step.backendID
         case .unreachable, .timedOut, .authenticationFailed, .permissionDenied, .hostKeyRejected,
-             .localNetworkDenied, .tunnelFailed, .cancelled:
+             .localNetworkDenied, .tunnelFailed, .tunnelServerUnreachable, .cancelled:
             false
         case .serverNotAuthenticated, .identityUnverifiable:
             // Whatever answered could not prove it knows the password. Any other rung would hand
@@ -249,6 +249,18 @@ public struct ConnectionLadder: Sendable {
         to computer: ComputerConfiguration,
         options: SessionOptions,
         isFirstContact: Bool = false,
+        prompts: any PromptHandler,
+        progress: @escaping @Sendable (ConnectionPhase) -> Void
+    ) async throws(ConnectionFailure) -> Outcome {
+        try await connect(to: computer, options: options, isFirstContact: isFirstContact, ownStream: nil, prompts: prompts, progress: progress)
+    }
+
+    /// `ownStream`: how to wait for a High Performance stream that this device may itself still hold.
+    func connect(
+        to computer: ComputerConfiguration,
+        options: SessionOptions,
+        isFirstContact: Bool,
+        ownStream: OwnStreamWait?,
         prompts: any PromptHandler,
         progress: @escaping @Sendable (ConnectionPhase) -> Void
     ) async throws(ConnectionFailure) -> Outcome {
@@ -284,9 +296,8 @@ public struct ConnectionLadder: Sendable {
                 || (step.backendID == BackendID.vnc && isFirstContact && !otherProtocolBackends.isEmpty)
             let stepPrompts = isOwn ? prompts : FallbackRungPrompts(base: prompts)
             do throws(ConnectionFailure) {
-                let session = try await backend.connect(
-                    ConnectionRequest(options: stepOptions, transport: transport.provider, prompts: stepPrompts, progress: progress)
-                )
+                let request = ConnectionRequest(options: stepOptions, transport: transport.provider, prompts: stepPrompts, progress: progress)
+                let session = try await Self.connect(with: backend, request, ownStream: step.mode == .highPerformance ? ownStream : nil)
                 // Whatever a back end let through, a session that must be encrypted and is not
                 // ends here, before the user types into it.
                 if options.requiresEncryption, !session.info.isEncrypted, !session.info.isTunnelled {
@@ -312,6 +323,25 @@ public struct ConnectionLadder: Sendable {
         }
         await transport.ssh?.close()
         throw fallbacks.last?.failure ?? .unsupportedServer(detail: String(localized: "No back end is available.", bundle: #bundle))
+    }
+
+    private static func connect(
+        with backend: any RemoteDesktopBackend, _ request: ConnectionRequest, ownStream: OwnStreamWait?
+    ) async throws(ConnectionFailure) -> any RemoteSession {
+        var retries = 0
+        while true {
+            do throws(ConnectionFailure) {
+                return try await backend.connect(request)
+            } catch {
+                guard let ownStream, case .busy = error, ownStream.mayBeOwn() else { throw error }
+                guard retries < OwnStreamWait.maximumRetries else {
+                    throw .busy(detail: String(localized: "This computer may still be closing your last session. Reconnect in a moment to try again.", bundle: #bundle))
+                }
+                retries += 1
+                try? await ownStream.clock.sleep(for: OwnStreamWait.pause)
+                if Task.isCancelled { throw .cancelled }
+            }
+        }
     }
 
     /// The failure to show when the last rung failed. A server that refuses the computer's own

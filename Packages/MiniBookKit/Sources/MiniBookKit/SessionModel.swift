@@ -49,6 +49,12 @@ public final class SessionModel: Identifiable {
         public var clipboardPollInterval: Duration = .seconds(1)
         /// Asks the device owner before protected secrets are used.
         public var owner: OwnerAuthentication = .simulated
+        /// What the session asks of the network besides its connection.
+        public var network: NetworkSurroundings = .quiet
+        /// Shared by the sessions, since a closed one is followed by a new one.
+        public var recentStreams = RecentStreams()
+        /// Where the computer seems to be on this network, by the name it advertises.
+        public var nearbyEndpoint: @MainActor (ComputerConfiguration) -> Endpoint? = { _ in nil }
 
         public init(
             ladder: ConnectionLadder,
@@ -98,6 +104,8 @@ public final class SessionModel: Identifiable {
     public private(set) var hasFirstFrame = false
     /// Set when the user picks "Edit Computer" from a failure; the library opens the editor.
     public private(set) var wantsEditor = false
+    /// Tailscale on this device, as of the last connection attempt or return to the app.
+    public private(set) var tailscaleStatus = TailscaleStatus.unknown
 
     public let uiState: SessionUIState
     public let prompts: PromptBroker
@@ -192,6 +200,15 @@ public final class SessionModel: Identifiable {
     /// The user agreed, for this session, to connect although the computer cannot prove its
     /// identity as it did before (``RecoveryAction/connectWithoutVerifying``).
     @ObservationIgnored private var allowsUnverifiedIdentity = false
+    /// The address this session was reached at; `nil` before the first connection.
+    @ObservationIgnored private(set) var route: ConnectionRoute?
+    /// Something nearby answered to the computer's name and was not accepted as the computer, so
+    /// it is not tried again in this session.
+    @ObservationIgnored private var nearbyWasRefused = false
+    /// Waits, on the failure screen, for a change of network to try again after.
+    @ObservationIgnored private var networkWatch: Task<Void, Never>?
+    /// Attempts begun by changes of network since the user last did something about the failure.
+    @ObservationIgnored private var networkRetries = 0
     /// The app is in the background: nothing is drawn, and nothing dials.
     @ObservationIgnored public private(set) var isInBackground = false
     /// The app is active (not behind Control Center, the app switcher or the lock screen).
@@ -373,10 +390,18 @@ public final class SessionModel: Identifiable {
         let token = attempt
         wantsEditor = false
         connectionProgress = -1
+        networkWatch?.cancel()
+        networkWatch = nil
+        updateTailscaleStatus()
         phase = reconnectAttempt.map { .reconnecting(attempt: max(1, $0)) } ?? .connecting(nil)
         var configuration = computer
         if let mode = modeOverride ?? demotion { configuration.mode = mode }
-        let (ladder, broker, clock) = (dependencies.ladder, prompts, dependencies.clock)
+        let (broker, clock) = (prompts, dependencies.clock)
+        let (streams, computerID) = (dependencies.recentStreams, computer.id)
+        let connector = RouteConnector(
+            ladder: dependencies.ladder, network: dependencies.network, clock: clock, allowsUnverifiedIdentity: allowsUnverifiedIdentity,
+            ownStream: OwnStreamWait(mayBeOwn: { streams.mayLinger(with: computerID, at: clock.uptime) }, clock: clock)
+        )
         // Back ends report progress from any thread. A stream keeps the steps in the order they
         // were reported, which separate hops to the main actor would not guarantee.
         let (steps, progress) = AsyncStream<ConnectionPhase>.makeStream(bufferingPolicy: .bufferingNewest(16))
@@ -404,18 +429,24 @@ public final class SessionModel: Identifiable {
             }
             guard let options = self?.sessionOptions(for: configuration) else { return }
             let isFirstContact = self?.isFirstContact ?? false
-            do throws(ConnectionFailure) {
-                let outcome = try await ladder.connect(to: configuration, options: options, isFirstContact: isFirstContact, prompts: broker) { progress.yield($0) }
+            // Looked up again for every attempt: the device may have left home since the last one.
+            let routes = configuration.routes(nearby: self?.nearbyEndpoint)
+            let result = await connector.connect(over: routes, options: options, isFirstContact: isFirstContact, prompts: broker) { progress.yield($0) }
+            if result.nearbyWasRefused { self?.nearbyWasRefused = true }
+            switch result.connection {
+            case .success(let connection):
                 guard let self, self.attempt == token, !Task.isCancelled else {
-                    await outcome.close()
+                    if connection.outcome.session.info.mode == .highPerformance { streams.ended(with: computerID, at: clock.uptime) }
+                    await connection.outcome.close()
                     return
                 }
                 self.connectTask = nil
-                self.attach(outcome)
-            } catch {
+                self.route = connection.route
+                self.attach(connection.outcome)
+            case .failure(let failure):
                 guard let self, self.attempt == token else { return }
                 self.connectTask = nil
-                self.connectionFailed(error, reconnectAttempt: reconnectAttempt)
+                self.connectionFailed(failure, reconnectAttempt: reconnectAttempt)
             }
         }
     }
@@ -454,6 +485,16 @@ public final class SessionModel: Identifiable {
         ((try? dependencies.secrets.secret(for: .encryptedBefore(for: computer))) ?? nil) != nil
     }
 
+    /// Where this computer seems to be on this network. Used for one saved under its Tailscale
+    /// address, or under two, which works at home with Tailscale off. Only a Mac that proved its
+    /// identity before can be told from another machine using its name.
+    private var nearbyEndpoint: Endpoint? {
+        guard !computer.tunnel.isEnabled, !nearbyWasRefused, requiresProvenIdentity,
+              !computer.awayHost.isEmpty || TailscaleAddress.matches(computer.host)
+        else { return nil }
+        return dependencies.nearbyEndpoint(computer)
+    }
+
     /// Never connected to before: nothing has shown this computer to be a Mac yet.
     private var isFirstContact: Bool {
         dependencies.repository?.record(id: computer.id)?.lastConnected == nil
@@ -461,13 +502,13 @@ public final class SessionModel: Identifiable {
 
     /// Remembers what the computer turned out to speak, so that the editor shows only what applies
     /// and a VNC server's own password is used for it. It becomes a VNC server only when that was
-    /// found on first contact (it said it is not a Mac); a computer known as a Mac that stops
+    /// found on first contact at its saved address (it said it is not a Mac); a computer known as a Mac that stops
     /// answering as one stays a Mac, and its fallback keeps asking for credentials.
     private func noteDetectedProtocol(_ outcome: ConnectionLadder.Outcome) {
         guard computer.speaksDetectedProtocol, outcome.step.backendID != computer.backendID else { return }
         let foundOtherProtocol = outcome.fallbacks.contains { if case .otherProtocol = $0.failure { true } else { false } }
         switch outcome.step.backendID {
-        case BackendID.vnc where foundOtherProtocol && isFirstContact,
+        case BackendID.vnc where foundOtherProtocol && isFirstContact && route?.kind != .away,
              BackendID.appleScreenSharing:
             computer.backendID = outcome.step.backendID
             if dependencies.repository?.record(id: computer.id) != nil {
@@ -506,8 +547,39 @@ public final class SessionModel: Identifiable {
         if let reconnectAttempt, failure.isWorthRetrying {
             scheduleReconnect(after: reconnectAttempt, lastFailure: failure)
         } else {
-            phase = .failed(failure)
+            showFailure(failure)
         }
+    }
+
+    private func showFailure(_ failure: ConnectionFailure) {
+        updateTailscaleStatus()
+        phase = .failed(failure)
+        guard failure.isFailureToReachHost, networkRetries < Self.maximumNetworkRetries else { return }
+        let (changes, clock) = (dependencies.network.changes(), dependencies.clock)
+        networkWatch = Task { [weak self] in
+            for await _ in changes {
+                // A network comes up in several steps; try once they are over.
+                try? await clock.sleep(for: .seconds(1))
+                guard let self, !Task.isCancelled else { return }
+                // In the background the return to the app does it.
+                guard !self.isInBackground, self.hasFailedToReachHost else { continue }
+                self.networkRetries += 1
+                self.beginConnecting(reconnectAttempt: nil)
+                return
+            }
+        }
+    }
+
+    /// A network that keeps changing must not keep the failure, and its buttons, off the screen.
+    static let maximumNetworkRetries = 3
+
+    /// The session shows that nothing answered, which may be different now.
+    private var hasFailedToReachHost: Bool {
+        if case .failed(let failure) = phase, connectTask == nil { failure.isFailureToReachHost } else { false }
+    }
+
+    private func updateTailscaleStatus() {
+        tailscaleStatus = computer.isDemo ? .unknown : dependencies.network.tailscaleStatus(remembering: dependencies.defaults)
     }
 
     private func attach(_ outcome: ConnectionLadder.Outcome) {
@@ -523,6 +595,7 @@ public final class SessionModel: Identifiable {
         isRemoteScreenLocked = false
         heldButtons = []
         prompts.connectionSucceeded()
+        networkRetries = 0
         demotion = nil
         heldReconnect = nil
         noteDetectedProtocol(outcome)
@@ -598,7 +671,10 @@ public final class SessionModel: Identifiable {
         if !isInBackground, let output = capabilities.audio.value {
             audio.start(output.chunks())
         }
-        files.sessionConnected(computer: computer, tunnel: tunnel, builtIn: capabilities.fileTransfer.value)
+        // Away, files come from the away address too. Nearby, they keep to the saved one, whose
+        // SSH host key is known.
+        let fileComputer = route?.kind == .away ? route?.configuration : nil
+        files.sessionConnected(computer: fileComputer ?? computer, tunnel: tunnel, builtIn: capabilities.fileTransfer.value)
         clipboard.connected(capabilities.clipboard.value, isEncrypted: isSessionEncrypted)
         fileDrags.connected(capabilities.fileDrag.value)
         if computer.display == .fitToDevice, let limits = capabilities.displayConfiguration.value?.limits, limits.maximumVirtualDisplays > 0 {
@@ -721,6 +797,9 @@ public final class SessionModel: Identifiable {
     }
 
     private func tearDownSession() {
+        if session?.info.mode == .highPerformance {
+            dependencies.recentStreams.ended(with: computer.id, at: dependencies.clock.uptime)
+        }
         for task in sessionTasks { task.cancel() }
         sessionTasks.removeAll()
         sizerTask?.cancel()
@@ -756,7 +835,11 @@ public final class SessionModel: Identifiable {
         let policy = dependencies.reconnection
         guard attemptsUsed < policy.attempts else {
             // The real failure, with its own ways forward, rather than a generic "connection lost".
-            phase = lastFailure.map { .failed($0) } ?? .ended(reason ?? .connectionLost(detail: ""))
+            if let lastFailure {
+                showFailure(lastFailure)
+            } else {
+                phase = .ended(reason ?? .connectionLost(detail: ""))
+            }
             return
         }
         let next = attemptsUsed + 1
@@ -816,6 +899,7 @@ public final class SessionModel: Identifiable {
     public func reconnect() {
         guard session == nil, connectTask == nil else { return }
         heldReconnect = nil
+        networkRetries = 0
         beginConnecting(reconnectAttempt: nil)
     }
 
@@ -853,6 +937,7 @@ public final class SessionModel: Identifiable {
         guard phase != .closed else { return }
         phase = .closed
         bannerTask?.cancel()
+        networkWatch?.cancel()
         files.sessionEnded()
         savePreferences()
         onClose?(self)
@@ -886,6 +971,12 @@ public final class SessionModel: Identifiable {
         if paneChangedWhileInactive {
             paneChangedWhileInactive = false
             paneChanged()
+        }
+        if hasFailedToReachHost {
+            // Tailscale can be turned on from Control Center, without leaving the app.
+            let before = tailscaleStatus
+            updateTailscaleStatus()
+            if tailscaleStatus == .connected, before != .connected { reconnect() }
         }
     }
 
@@ -928,6 +1019,9 @@ public final class SessionModel: Identifiable {
             heldReconnect = nil
             foregroundRedialUntil = nil
             beginConnecting(reconnectAttempt: attemptsUsed)
+        } else if hasFailedToReachHost {
+            // The user may have been away to turn on Tailscale, or Wi-Fi.
+            reconnect()
         }
     }
 
