@@ -202,9 +202,6 @@ public final class SessionModel: Identifiable {
     @ObservationIgnored private var allowsUnverifiedIdentity = false
     /// The address this session was reached at; `nil` before the first connection.
     @ObservationIgnored private(set) var route: ConnectionRoute?
-    /// Something nearby answered to the computer's name and was not accepted as the computer, so
-    /// it is not tried again in this session.
-    @ObservationIgnored private var nearbyWasRefused = false
     /// Waits, on the failure screen, for a change of network to try again after.
     @ObservationIgnored private var networkWatch: Task<Void, Never>?
     /// Attempts begun by changes of network since the user last did something about the failure.
@@ -398,9 +395,10 @@ public final class SessionModel: Identifiable {
         if let mode = modeOverride ?? demotion { configuration.mode = mode }
         let (broker, clock) = (prompts, dependencies.clock)
         let (streams, computerID) = (dependencies.recentStreams, computer.id)
+        var ladder = dependencies.ladder
+        ladder.ownStream = OwnStreamWait(mayBeOwn: { streams.mayLinger(with: computerID, at: clock.uptime) }, clock: clock)
         let connector = RouteConnector(
-            ladder: dependencies.ladder, network: dependencies.network, clock: clock, allowsUnverifiedIdentity: allowsUnverifiedIdentity,
-            ownStream: OwnStreamWait(mayBeOwn: { streams.mayLinger(with: computerID, at: clock.uptime) }, clock: clock)
+            ladder: ladder, network: dependencies.network, clock: clock, allowsUnverifiedIdentity: allowsUnverifiedIdentity
         )
         // Back ends report progress from any thread. A stream keeps the steps in the order they
         // were reported, which separate hops to the main actor would not guarantee.
@@ -431,10 +429,8 @@ public final class SessionModel: Identifiable {
             let isFirstContact = self?.isFirstContact ?? false
             // Looked up again for every attempt: the device may have left home since the last one.
             let routes = configuration.routes(nearby: self?.nearbyEndpoint)
-            let result = await connector.connect(over: routes, options: options, isFirstContact: isFirstContact, prompts: broker) { progress.yield($0) }
-            if result.nearbyWasRefused { self?.nearbyWasRefused = true }
-            switch result.connection {
-            case .success(let connection):
+            do throws(ConnectionFailure) {
+                let connection = try await connector.connect(over: routes, options: options, isFirstContact: isFirstContact, prompts: broker) { progress.yield($0) }
                 guard let self, self.attempt == token, !Task.isCancelled else {
                     if connection.outcome.session.info.mode == .highPerformance { streams.ended(with: computerID, at: clock.uptime) }
                     await connection.outcome.close()
@@ -443,10 +439,10 @@ public final class SessionModel: Identifiable {
                 self.connectTask = nil
                 self.route = connection.route
                 self.attach(connection.outcome)
-            case .failure(let failure):
+            } catch {
                 guard let self, self.attempt == token else { return }
                 self.connectTask = nil
-                self.connectionFailed(failure, reconnectAttempt: reconnectAttempt)
+                self.connectionFailed(error, reconnectAttempt: reconnectAttempt)
             }
         }
     }
@@ -489,7 +485,7 @@ public final class SessionModel: Identifiable {
     /// address, or under two, which works at home with Tailscale off. Only a Mac that proved its
     /// identity before can be told from another machine using its name.
     private var nearbyEndpoint: Endpoint? {
-        guard !computer.tunnel.isEnabled, !nearbyWasRefused, requiresProvenIdentity,
+        guard requiresProvenIdentity,
               !computer.awayHost.isEmpty || TailscaleAddress.matches(computer.host)
         else { return nil }
         return dependencies.nearbyEndpoint(computer)
@@ -562,7 +558,7 @@ public final class SessionModel: Identifiable {
                 try? await clock.sleep(for: .seconds(1))
                 guard let self, !Task.isCancelled else { return }
                 // In the background the return to the app does it.
-                guard !self.isInBackground, self.hasFailedToReachHost else { continue }
+                guard !self.isInBackground else { continue }
                 self.networkRetries += 1
                 self.beginConnecting(reconnectAttempt: nil)
                 return
@@ -2516,7 +2512,7 @@ extension ConnectionFailure {
     /// or ask the user the same question again.
     var isWorthRetrying: Bool {
         switch self {
-        case .unreachable, .timedOut, .busy: true
+        case .unreachable, .timedOut, .tunnelServerUnreachable, .busy: true
         default: false
         }
     }

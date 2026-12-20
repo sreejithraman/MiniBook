@@ -50,7 +50,8 @@ struct ComputerEditorView: View {
                     }
                 }
             }
-            .task(id: model.address) { await model.lookUpTailscaleName() }
+            .task(id: model.address) { await model.lookUpTailscaleName(of: model.address) }
+            .task(id: model.awayAddress) { await model.lookUpTailscaleName(of: model.awayAddress) }
             .navigationTitle(model.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -128,13 +129,16 @@ struct ComputerEditorView: View {
                         .accessibilityValue(model.isAwayAddressValid ? model.awayAddress : String(localized: "\(model.awayAddress), Invalid"))
                         .accessibilityIdentifier("away-address")
                 }
+                if let name = model.suggestedFullAwayName {
+                    tailscaleSuggestion("Use Full Tailscale Name", name: name) { model.useAwayName() }
+                }
             }
             FieldRow("Name") {
                 TextField("Name", text: $model.configuration.name, prompt: Text(model.namePlaceholder))
                     .accessibilityIdentifier("name")
             }
         } footer: {
-            if let problem = model.addressProblem {
+            if let problem = model.addressProblem ?? model.awayAddressProblem {
                 Label(problem, systemImage: "exclamationmark.circle")
                     .foregroundStyle(Color.errorText)
             } else if model.isNew, model.isTunnelEnabled {

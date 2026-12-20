@@ -134,14 +134,14 @@ public final class AppEnvironment {
         let ladder = ConnectionLadder(registry: registry, transports: transports)
         let isUITestMode = options.isUITestMode
         let recentStreams = RecentStreams()
-        sessions = SessionStore { [weak library] in
+        sessions = SessionStore {
             var dependencies = SessionModel.Dependencies(
                 ladder: ladder, secrets: secrets, pasteboard: pasteboard, clock: clock, repository: repository, defaults: defaults
             )
             dependencies.owner = owner
             dependencies.network = network
             dependencies.recentStreams = recentStreams
-            dependencies.nearbyEndpoint = { [weak library] in library?.nearbyEndpoint(of: $0) }
+            dependencies.nearbyEndpoint = library.nearbyEndpoint(of:)
             if isUITestMode {
                 dependencies.mutesAudio = true
                 dependencies.bannerDuration = nil

@@ -174,6 +174,8 @@ public struct ConnectionLadder: Sendable {
 
     public var registry: BackendRegistry
     public var transports: any TransportFactory
+    /// How to wait for a High Performance stream that this device may itself still hold.
+    var ownStream: OwnStreamWait?
 
     public init(registry: BackendRegistry, transports: any TransportFactory) {
         self.registry = registry
@@ -252,18 +254,6 @@ public struct ConnectionLadder: Sendable {
         prompts: any PromptHandler,
         progress: @escaping @Sendable (ConnectionPhase) -> Void
     ) async throws(ConnectionFailure) -> Outcome {
-        try await connect(to: computer, options: options, isFirstContact: isFirstContact, ownStream: nil, prompts: prompts, progress: progress)
-    }
-
-    /// `ownStream`: how to wait for a High Performance stream that this device may itself still hold.
-    func connect(
-        to computer: ComputerConfiguration,
-        options: SessionOptions,
-        isFirstContact: Bool,
-        ownStream: OwnStreamWait?,
-        prompts: any PromptHandler,
-        progress: @escaping @Sendable (ConnectionPhase) -> Void
-    ) async throws(ConnectionFailure) -> Outcome {
         let ownBackendID = registry.resolve(id: computer.backendID)?.descriptor.id
         var steps = steps(for: computer)
         if options.requiresServerAuthentication || options.requiresEncryption {
@@ -329,11 +319,15 @@ public struct ConnectionLadder: Sendable {
         with backend: any RemoteDesktopBackend, _ request: ConnectionRequest, ownStream: OwnStreamWait?
     ) async throws(ConnectionFailure) -> any RemoteSession {
         var retries = 0
+        // Settled at the first refusal: the wait itself must not turn the stream into another viewer's.
+        var mayBeOwn: Bool?
         while true {
             do throws(ConnectionFailure) {
                 return try await backend.connect(request)
             } catch {
-                guard let ownStream, case .busy = error, ownStream.mayBeOwn() else { throw error }
+                guard let ownStream, case .busy = error else { throw error }
+                if mayBeOwn == nil { mayBeOwn = ownStream.mayBeOwn() }
+                guard mayBeOwn == true else { throw error }
                 guard retries < OwnStreamWait.maximumRetries else {
                     throw .busy(detail: String(localized: "This computer may still be closing your last session. Reconnect in a moment to try again.", bundle: #bundle))
                 }

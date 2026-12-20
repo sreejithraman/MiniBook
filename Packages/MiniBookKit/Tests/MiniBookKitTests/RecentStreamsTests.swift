@@ -58,6 +58,17 @@ struct RecentStreamsTests {
         model.disconnect()
     }
 
+    /// The wait is for what was so at the first refusal, however long the Mac takes.
+    @Test func theWaitIsNotCutShortByItsOwnLength() async throws {
+        let clock = PausingClock(pauseTakes: RecentStreams.window)
+        let fixture = try fixture([busy(), busy(), fastScenario()], clock: clock)
+        try await useOnce(fixture)
+        let model = try await fixture.connectedModel()
+        #expect(model.info?.mode == .highPerformance)
+        #expect(clock.pauses == 2)
+        model.disconnect()
+    }
+
     @Test func anotherViewersStreamGetsNoWait() async throws {
         let clock = PausingClock()
         var fixture = try Fixture([busy(), fastScenario(.standard)])
@@ -106,8 +117,13 @@ struct RecentStreamsTests {
 private final class PausingClock: AppClock {
     private let state = Mutex<(pauses: Int, offset: Double)>((0, 0))
     private let isStuck: Bool
+    /// How far ``uptime`` moves during each wait.
+    private let pauseTakes: Double
 
-    init(isStuck: Bool = false) { self.isStuck = isStuck }
+    init(isStuck: Bool = false, pauseTakes: Double = 0) {
+        self.isStuck = isStuck
+        self.pauseTakes = pauseTakes
+    }
 
     var pauses: Int { state.withLock { $0.pauses } }
     var now: Date { Date() }
@@ -117,7 +133,7 @@ private final class PausingClock: AppClock {
 
     func sleep(for duration: Duration) async throws {
         guard duration == OwnStreamWait.pause else { return try await Task.sleep(for: duration) }
-        state.withLock { $0.pauses += 1 }
+        state.withLock { $0 = ($0.pauses + 1, $0.offset + pauseTakes) }
         if isStuck { try await Task.sleep(for: .seconds(60)) }
     }
 }

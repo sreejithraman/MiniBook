@@ -39,24 +39,27 @@ extension ComputerConfiguration {
     /// The addresses to try, best first. `nearby` is where the computer seems to be on this network.
     func routes(nearby: Endpoint?) -> [ConnectionRoute] {
         let saved = ConnectionRoute(kind: .saved, configuration: self)
-        guard !tunnel.isEnabled, !isDemo else { return [saved] }
-        var routes: [ConnectionRoute] = []
-        func add(_ kind: ConnectionRoute.Kind, _ endpoint: Endpoint) {
+        guard !tunnel.isEnabled else { return [saved] }
+        var routes = [saved]
+        func add(_ kind: ConnectionRoute.Kind, _ endpoint: Endpoint, at index: Int) {
             guard !endpoint.host.isEmpty, !routes.contains(where: { Self.route(to: $0.configuration.endpoint) == Self.route(to: endpoint) }) else { return }
-            var configuration = self
-            configuration.name = displayName
-            configuration.host = endpoint.host
-            configuration.port = endpoint.port
-            routes.append(ConnectionRoute(kind: kind, configuration: configuration))
+            routes.insert(ConnectionRoute(kind: kind, configuration: reached(at: endpoint)), at: index)
         }
-        routes.append(saved)
-        add(.away, Endpoint(host: awayHost, port: endpoint.port))
+        add(.away, Endpoint(host: awayHost, port: endpoint.port), at: 1)
         // Added last, so that an address the user entered is never taken for the nearby one.
-        if let nearby {
-            add(.nearby, nearby)
-            if routes.last?.kind == .nearby { routes.insert(routes.removeLast(), at: 0) }
-        }
+        if let nearby { add(.nearby, nearby, at: 0) }
         return routes
+    }
+
+    /// The same computer, at another address.
+    private func reached(at endpoint: Endpoint) -> ComputerConfiguration {
+        var computer = self
+        computer.name = displayName
+        // An SSH server that is the computer is at that address too.
+        if tunnelServerIsComputer { computer.tunnel.host = "" }
+        computer.host = endpoint.host
+        computer.port = endpoint.port
+        return computer
     }
 }
 
@@ -71,17 +74,10 @@ struct RouteConnector: Sendable {
     var clock: any AppClock
     /// The user agreed to connect although the computer cannot prove its identity.
     var allowsUnverifiedIdentity = false
-    var ownStream: OwnStreamWait?
 
     struct Connection: Sendable {
         var outcome: ConnectionLadder.Outcome
         var route: ConnectionRoute
-    }
-
-    struct Result: Sendable {
-        var connection: Swift.Result<Connection, ConnectionFailure>
-        /// Something nearby answered to the computer's name but was not accepted as the computer.
-        var nearbyWasRefused = false
     }
 
     /// With a single route this is the ladder's own attempt. With several, the first to accept a
@@ -89,10 +85,9 @@ struct RouteConnector: Sendable {
     func connect(
         over routes: [ConnectionRoute], options: SessionOptions, isFirstContact: Bool,
         prompts: any PromptHandler & SecretAccessHolder, progress: @escaping @Sendable (ConnectionPhase) -> Void
-    ) async -> Result {
+    ) async throws(ConnectionFailure) -> Connection {
         var remaining = routes
         var failures: [(route: ConnectionRoute, failure: ConnectionFailure)] = []
-        var nearbyWasRefused = false
         attempts: while let first = remaining.first {
             var route = first
             if remaining.count > 1 {
@@ -110,30 +105,32 @@ struct RouteConnector: Sendable {
                 let outcome = try await ladder.connect(
                     to: route.configuration, options: route.options(options, allowsUnverifiedIdentity: allowsUnverifiedIdentity),
                     // Only the saved address can introduce a computer as something other than a Mac.
-                    isFirstContact: isFirstContact && route.kind == .saved, ownStream: ownStream,
+                    isFirstContact: isFirstContact && route.kind == .saved,
                     prompts: nearbyPrompts ?? prompts, progress: progress
                 )
-                return Result(connection: .success(Connection(outcome: outcome, route: route)), nearbyWasRefused: nearbyWasRefused)
+                return Connection(outcome: outcome, route: route)
             } catch {
-                failure = error
+                // The user was not asked for another password, which is not the same as cancelling.
+                failure = error == .cancelled && nearbyPrompts?.declinedRetry == true ? .authenticationFailed(detail: nil) : error
             }
-            let wasDeclined = nearbyPrompts?.declinedRetry ?? false
-            if Task.isCancelled || (failure == .cancelled && !wasDeclined) {
-                return Result(connection: .failure(.cancelled), nearbyWasRefused: nearbyWasRefused)
-            }
-            if route.kind == .nearby, !failure.isFailureToReachHost { nearbyWasRefused = true }
+            if Task.isCancelled || failure == .cancelled { throw .cancelled }
+            guard givesWay(route, after: failure) else { throw Self.failureToShow([(route, failure)]) }
             failures.append((route, failure))
-            guard givesWay(route, after: failure) else { break }
             remaining.removeAll { $0 == route }
         }
-        return Result(connection: .failure(Task.isCancelled ? .cancelled : Self.failureToShow(failures)), nearbyWasRefused: nearbyWasRefused)
+        throw Task.isCancelled ? .cancelled : Self.failureToShow(failures)
     }
 
     /// Whether another address may still lead to the computer.
     private func givesWay(_ route: ConnectionRoute, after failure: ConnectionFailure) -> Bool {
-        if route.kind == .nearby { return true }
+        if route.kind == .nearby {
+            // A Mac says these only after it proved its identity: this is the computer.
+            switch failure {
+            case .busy, .modeUnavailable: return false
+            default: return true
+            }
+        }
         switch failure {
-        case .localNetworkDenied: return true
         case _ where failure.isFailureToReachHost: return true
         case .unsupportedServer, .otherProtocol, .protocolViolation, .serverNotAuthenticated, .identityUnverifiable, .notEncrypted:
             // Another machine has this address here. The next one has to prove that it is the
@@ -144,12 +141,18 @@ struct RouteConnector: Sendable {
     }
 
     /// What to tell the user when no address worked: what answered says more than what did not,
-    /// and the address they saved more than the others.
+    /// and the address they saved more than the others. A machine nearby may not be the computer,
+    /// so it has its say only when nothing answered at the addresses they entered.
     private static func failureToShow(_ failures: [(route: ConnectionRoute, failure: ConnectionFailure)]) -> ConnectionFailure {
         let entered = failures.filter { $0.route.kind != .nearby }.sorted { $0.route.kind == .saved && $1.route.kind != .saved }
-        guard let shown = entered.first(where: { !$0.failure.isFailureToReachHost && $0.failure != .localNetworkDenied }) ?? entered.first else {
-            return failures.last?.failure ?? .cancelled
+        let nearby = failures.first { failure in
+            guard failure.route.kind == .nearby else { return false }
+            switch failure.failure {
+            case .authenticationFailed, .permissionDenied, .timedOut(phase: .waitingForRemoteUser), .busy, .modeUnavailable: return true
+            default: return false
+            }
         }
+        guard let shown = entered.first(where: { !$0.failure.isFailureToReachHost }) ?? nearby ?? entered.first else { return .cancelled }
         if shown.route.kind == .away, case .identityUnverifiable = shown.failure {
             let computer = shown.route.configuration
             return .identityUnverifiable(detail: String(localized: "What answered at “\(computer.host)” can’t prove that it’s “\(computer.displayName)”. Your password wasn’t sent.", bundle: #bundle))
@@ -196,7 +199,7 @@ struct RouteConnector: Sendable {
             }
             var race = Race()
             startNext(&group)
-            while race.failures.count < routes.count, let event = await group.next() {
+            while !Task.isCancelled, race.failures.count < routes.count, let event = await group.next() {
                 switch event {
                 case .reached(let index):
                     group.cancelAll()

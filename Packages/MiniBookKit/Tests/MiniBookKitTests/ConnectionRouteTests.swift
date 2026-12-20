@@ -71,6 +71,21 @@ private func unreachable() -> SimulationScenario {
         #expect(routes.map(\.configuration.endpoint.port) == [5901, 5901, 5901])
     }
 
+    /// Named in the tunnel's settings or not, an SSH server that is the computer moves with it.
+    @Test(arguments: ["", home])
+    func theComputersOwnSSHServerIsAtItsAwayAddressToo(tunnelHost: String) throws {
+        var computer = ComputerConfiguration(host: home, username: "demo")
+        computer.awayHost = away
+        computer.tunnel.host = tunnelHost
+        computer.tunnel.port = 2222
+        computer.tunnel.username = "admin"
+        let route = try #require(computer.routes(nearby: nil).last)
+        #expect(route.kind == .away)
+        #expect(route.configuration.fileAccessTarget == SSHTarget(server: Endpoint(host: away, port: 2222), username: "admin"))
+        #expect(computer.fileAccessServer(at: away) == route.configuration.fileAccessTarget.server, "filed where it is used")
+        #expect(computer.sshServers.contains(route.configuration.fileAccessTarget.server))
+    }
+
     /// The SSH server finds the computer, so this device's addresses for it mean nothing.
     @Test func aTunnelUsesTheSavedAddressOnly() {
         var computer = ComputerConfiguration(host: home)
@@ -245,7 +260,58 @@ private func unreachable() -> SimulationScenario {
         model.disconnect()
     }
 
+    /// It proved that it is the Mac before it said so: another address leads to the same answer,
+    /// or to none, which would hide it.
+    @Test(arguments: [ConnectionFailure.busy(detail: "taken"), .modeUnavailable(mode: .highPerformance, reason: .notSupportedByServer)])
+    func whatTheMacSaysNearbyIsWhatTheUserSees(answer: ConnectionFailure) async throws {
+        var refusing = proving()
+        refusing.failure = (.startingMedia, answer)
+        let network = StubNetwork(answering: [home, away])
+        var fixture = try fixture(network, host: away, awayHost: "", byHost: [home: refusing])
+        fixture.computer.mode = .highPerformance
+        fixture.nearby = Endpoint(host: home, port: 5900)
+        let model = fixture.makeModel()
+        model.start()
+        #expect(try await failure(of: model) == answer)
+        #expect(hosts(fixture) == [home])
+    }
+
+    /// With Tailscale off, the only Mac that answers is the one at home, whose password changed.
+    @Test func aPasswordRefusedNearbyIsSaidWhenNothingElseAnswers() async throws {
+        var changed = proving()
+        changed.account = .init(username: "demo", password: "changed")
+        let network = StubNetwork(answering: [home], refusing: [away])
+        var fixture = try fixture(network, host: away, awayHost: "", byHost: [home: changed, away: unreachable()])
+        fixture.nearby = Endpoint(host: home, port: 5900)
+        let model = fixture.makeModel()
+        model.start()
+        #expect(try await failure(of: model) == .authenticationFailed(detail: nil))
+        model.perform(.editCredentials)
+        try await waitUntil { model.prompts.pending != nil }
+        #expect(hosts(fixture) == [home, away, home], "the new password is asked for where the Mac is")
+        model.disconnect()
+    }
+
     // MARK: Trying again
+
+    /// The permission is turned on in Settings, and an address out of its reach may answer too.
+    @Test func returningToTheAppTriesAgainAfterLocalNetworkAccessWasOff() async throws {
+        var denied = fastScenario()
+        denied.failure = (.reachingHost, .localNetworkDenied)
+        let fixture = try Fixture([denied, fastScenario()])
+        let model = fixture.makeModel()
+        model.start()
+        #expect(try await failure(of: model) == .localNetworkDenied)
+        model.sceneDidEnterBackground()
+        model.sceneWillEnterForeground()
+        try await waitUntil { model.phase == .connected }
+        model.disconnect()
+    }
+
+    @Test func anSSHServerOutOfReachIsWorthAnotherReconnect() {
+        #expect(ConnectionFailure.tunnelServerUnreachable(detail: "").isWorthRetrying)
+        #expect(!ConnectionFailure.tunnelFailed(detail: "").isWorthRetrying)
+    }
 
     @Test func returningToTheAppTriesAgainAfterNothingAnswered() async throws {
         var fixture = try Fixture([unreachable(), fastScenario()])
@@ -319,11 +385,4 @@ private func unreachable() -> SimulationScenario {
         try await waitUntil { model.phase == .connected }
         model.disconnect()
     }
-}
-
-/// Sleeps for no time at all.
-private struct InstantClock: AppClock {
-    var now: Date { Date() }
-    var uptime: Double { ProcessInfo.processInfo.systemUptime }
-    func sleep(for duration: Duration) async throws { await Task.yield() }
 }

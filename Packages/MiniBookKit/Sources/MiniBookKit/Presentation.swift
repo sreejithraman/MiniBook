@@ -170,10 +170,11 @@ extension ConnectionFailure {
         return TailscaleAddress.matches(computer.tunnelServer.host)
     }
 
-    /// Nothing answered, as far as this device could reach: another network may change that.
+    /// Nothing answered, as far as this device could reach: another network, or the permission to
+    /// use this one, may change that.
     var isFailureToReachHost: Bool {
         switch self {
-        case .unreachable, .timedOut(phase: .reachingHost), .tunnelServerUnreachable: true
+        case .unreachable, .timedOut(phase: .reachingHost), .localNetworkDenied, .tunnelServerUnreachable: true
         default: false
         }
     }

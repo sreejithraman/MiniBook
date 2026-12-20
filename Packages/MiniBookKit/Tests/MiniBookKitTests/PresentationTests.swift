@@ -37,7 +37,7 @@ import Testing
         let computer = ComputerConfiguration(host: "studio.tail1234.ts.net")
         let failures: [ConnectionFailure] = [
             .timedOut(phase: .openingTunnel), .timedOut(phase: .negotiating), .timedOut(phase: .waitingForRemoteUser),
-            .authenticationFailed(detail: nil), .localNetworkDenied, .tunnelFailed(detail: ""), .cancelled,
+            .authenticationFailed(detail: nil), .tunnelFailed(detail: ""), .cancelled,
         ]
         for failure in failures {
             #expect(failure.message(connectingTo: computer) == failure.message, "\(failure)")
@@ -51,6 +51,14 @@ import Testing
         #expect(failure.message(connectingTo: computer, tailscale: .connected).hasSuffix("Check that it’s connected on the computer too."))
         let other = ComputerConfiguration(host: "studio.local")
         #expect(failure.message(connectingTo: other, tailscale: .off) == failure.message, "Tailscale has nothing to do with it")
+    }
+
+    /// Tailscale leads to the away address without the permission.
+    @Test func withoutLocalNetworkAccessTheAwayAddressIsStillAWay() {
+        var computer = ComputerConfiguration(host: "studio-mac.local")
+        #expect(!ConnectionFailure.localNetworkDenied.mayInvolveTailscale(connectingTo: computer))
+        computer.awayHost = "studio-mac.tail1234.ts.net"
+        #expect(ConnectionFailure.localNetworkDenied.mayInvolveTailscale(connectingTo: computer))
     }
 
     @Test func anAwayAddressOnTailscaleCountsToo() {

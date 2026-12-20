@@ -70,7 +70,7 @@ public struct NetworkSurroundings: Sendable {
     )
 
     /// What can be said about Tailscale on this device. "Off" is only said on a device that was
-    /// seen connected before, which `defaults` remembers; an app cannot ask whether it is installed.
+    /// seen connected before, which `defaults` remembers: installed is not the same as used here.
     func tailscaleStatus(remembering defaults: UserDefaults) -> TailscaleStatus {
         if hasTailscaleAddress() {
             defaults.set(true, forKey: Self.seenKey)

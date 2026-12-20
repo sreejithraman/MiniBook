@@ -87,7 +87,7 @@ public enum ScenarioCatalog {
     public static let names = [
         "hp", "controls", "standard", "ssh", "vnc", "two-displays", "tone", "empty", "slow", "credentials", "bad-password",
         "host-key", "host-key-changed", "session-select", "keyboard-interactive", "unreachable",
-        "unreachable-tailscale", "timed-out-tailscale", "tunnel-tailscale", "hp-unavailable",
+        "unreachable-tailscale", "hp-unavailable",
         "fallback", "unreliable-network", "fit-to-device", "busy", "tunnel-failed", "local-network-denied", "drop",
         "remote-closed", "files-send-only", "file-drag", "remote-drag", "showcase",
     ]
@@ -202,22 +202,12 @@ public enum ScenarioCatalog {
         case "unreachable":
             scenario.failure = (.reachingHost, .unreachable(host: "studio-mac.local", detail: ""))
             return ScenarioSetup(scenario)
-        case "unreachable-tailscale", "timed-out-tailscale":
+        case "unreachable-tailscale":
             let host = "studio-mac.tail1234.ts.net"
-            scenario.failure = (.reachingHost, name == "timed-out-tailscale" ? .timedOut(phase: .reachingHost) : .unreachable(host: host, detail: ""))
+            scenario.failure = (.reachingHost, .unreachable(host: host, detail: ""))
             var setup = ScenarioSetup(scenario)
             setup.primaryComputer = { $0.host = host }
-            setup.tailscale = name == "timed-out-tailscale" ? .connected : .off
-            return setup
-        case "tunnel-tailscale":
-            let host = "gateway.tail1234.ts.net"
-            scenario.failure = (.openingTunnel, .tunnelServerUnreachable(detail: "The SSH server at \(host):22 didn’t answer."))
-            var setup = ScenarioSetup(scenario)
-            setup.primaryComputer = {
-                $0.tunnel.isEnabled = true
-                $0.tunnel.host = host
-            }
-            setup.tailscale = .connected
+            setup.tailscale = .off
             return setup
         case "hp-unavailable":
             scenario.offeredModes = [.standard]

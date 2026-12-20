@@ -146,17 +146,13 @@ extension ComputerConfiguration {
     /// The SSH servers this computer's SSH passwords are for: the tunnel's, and the computer's own
     /// for file access (the same server when the tunnel ends at the computer).
     var sshServers: [Endpoint] {
-        var servers = [tunnelServer, fileAccessTarget.server]
-        if !awayHost.isEmpty { servers.append(fileAccessServer(at: awayHost)) }
-        return servers.enumerated().filter { servers.firstIndex(of: $1) == $0 }.map(\.element)
+        [tunnelServer, fileAccessTarget.server] + (awayHost.isEmpty ? [] : [fileAccessServer(at: awayHost)])
     }
 
-    /// The computer's own SSH server at `host`: its away address, whose password is filed apart
-    /// like any other address's, or else the saved one.
+    /// The computer's own SSH server at `host`, its saved address or the away one. Each has its
+    /// password filed apart, like any other address.
     func fileAccessServer(at host: String) -> Endpoint {
-        var server = fileAccessTarget.server
-        if !awayHost.isEmpty, host.caseInsensitiveCompare(awayHost) == .orderedSame { server.host = awayHost }
-        return server
+        Endpoint(host: host, port: fileAccessTarget.server.port)
     }
 }
 

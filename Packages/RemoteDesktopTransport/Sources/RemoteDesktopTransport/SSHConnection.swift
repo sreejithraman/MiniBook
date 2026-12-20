@@ -87,7 +87,7 @@ public enum SSHConnectionError: Error, Sendable, Equatable {
     public func connectionFailure(server: Endpoint) -> ConnectionFailure {
         switch self {
         case .unreachable(.localNetworkDenied): .localNetworkDenied
-        case .unreachable(let error): .tunnelFailed(detail: String(localized: "Could not reach \(server): \(error.explanation)", bundle: #bundle))
+        case .unreachable(let error): .tunnelServerUnreachable(detail: String(localized: "Could not reach \(server): \(error.explanation)", bundle: #bundle))
         case .hostKeyRejected: .hostKeyRejected(host: server.host)
         case .authenticationFailed: .authenticationFailed(detail: String(localized: "The SSH server did not accept the login.", bundle: #bundle))
         case .cancelled: .cancelled

@@ -209,3 +209,10 @@ final class CountingClock: AppClock {
         try await Task.sleep(for: duration)
     }
 }
+
+/// Sleeps for no time at all.
+struct InstantClock: AppClock {
+    var now: Date { Date() }
+    var uptime: Double { ProcessInfo.processInfo.systemUptime }
+    func sleep(for duration: Duration) async throws { await Task.yield() }
+}

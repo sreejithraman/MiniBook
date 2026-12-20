@@ -207,8 +207,8 @@ public final class LibraryModel {
 /// so besides the address, names count, compared without case, accents, spaces or punctuation.
 /// A Mac that gave its own name when last connected (the one it also advertises) is known by that
 /// alone; otherwise by what it was saved as and the first label of its host name. The port must
-/// match too: two VNC services on one machine are two computers. Never used for the address to
-/// connect to or to look up secrets.
+/// match too: two VNC services on one machine are two computers. Never used to look up secrets,
+/// and an address found by name alone has to prove that it is the computer (``ConnectionRoute``).
 enum DiscoveryMatchKey: Hashable {
     case address(host: String, port: UInt16)
     case machine(name: String, port: UInt16)
