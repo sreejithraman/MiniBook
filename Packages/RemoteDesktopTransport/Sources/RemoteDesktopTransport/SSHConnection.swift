@@ -180,10 +180,10 @@ public final class SSHConnection: Sendable {
         }
     }
 
-    private static func handshake(with server: Endpoint, timeouts: Timeouts) async throws(SSHConnectionError) -> SSHSession {
+    private static func handshake(with address: Endpoint, timeouts: Timeouts) async throws(SSHConnectionError) -> SSHSession {
         let stream: TCPByteStream
         do {
-            stream = try await TCPByteStream.connect(to: server, timeout: timeouts.connect)
+            stream = try await TCPByteStream.connect(to: address, timeout: timeouts.connect)
         } catch let error as TransportError {
             throw .unreachable(error)
         } catch is CancellationError {
@@ -198,7 +198,7 @@ public final class SSHConnection: Sendable {
         } catch is CancellationError {
             throw .cancelled
         } catch {
-            throw .failed(String(localized: "The SSH handshake with \(server) failed: \(explanation(of: error))", bundle: #bundle))
+            throw .failed(String(localized: "The SSH handshake with \(address) failed: \(explanation(of: error))", bundle: #bundle))
         }
     }
 

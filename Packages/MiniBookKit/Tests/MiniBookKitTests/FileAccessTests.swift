@@ -253,7 +253,34 @@ private final class Unhurried: SSHConnecting {
         model.sessionConnected(computer: rig.computer, tunnel: nil, builtIn: nil)
         model.signIn()
         await model.waitUntilSettled()
-        #expect(rig.connector.logins.last?.address == nil)
+        #expect(rig.connector.logins.last?.address == saved)
+    }
+
+    /// Leaving home, or coming back to it: what signing in opened went with the network.
+    @Test(arguments: [("studio-mac.local", nil), (nil, "studio-mac.local")] as [(String?, String?)])
+    func aReconnectAtAnotherAddressOffersToSignInThere(from first: String?, to second: String?) async throws {
+        let rig = Rig()
+        rig.known = ("alex", "right")
+        rig.computer.host = "studio-mac.tail1234.ts.net"
+        let model = rig.model(ScriptedPrompts([.trustHostKey(remember: true)]))
+        model.sessionConnected(computer: rig.computer, nearbyHost: first, tunnel: nil, builtIn: StubFiles(canBrowse: false))
+        model.signIn()
+        await model.waitUntilSettled()
+        #expect(model.isSignedIn)
+
+        model.sessionInterrupted()
+        #expect(model.isSignedIn, "a transfer may still be running")
+        model.sessionConnected(computer: rig.computer, nearbyHost: first, tunnel: nil, builtIn: StubFiles(canBrowse: false))
+        #expect(model.isSignedIn && model.canBrowse, "still at the same address")
+
+        model.sessionInterrupted()
+        model.sessionConnected(computer: rig.computer, nearbyHost: second, tunnel: nil, builtIn: StubFiles(canBrowse: false))
+        #expect(!model.isSignedIn && model.canSignIn && model.transfer is StubFiles)
+        try await waitUntil { rig.connector.handles.map(\.isClosed) == [true] }
+        model.signIn()
+        await model.waitUntilSettled()
+        #expect(model.isSignedIn && model.canBrowse)
+        #expect(rig.connector.logins.last?.address?.host == second ?? rig.computer.host)
     }
 
     @Test func anotherMachineNearbyIsGivenNoPassword() async throws {

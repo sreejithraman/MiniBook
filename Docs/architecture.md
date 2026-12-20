@@ -42,7 +42,9 @@ Each layer depends only on the ones below it.
   or where Bonjour finds its name (`RouteConnector`). Its password stays filed under the saved
   address, so whatever answers elsewhere must prove that it knows the password, over an encrypted
   connection, before it is given anything. Otherwise the next address is tried. Signing in to SSH for
-  files dials the nearby address too, and expects the host key known for the saved one.
+  files dials the nearby address too, and expects the host key known for the saved one. If none is
+  known yet, the user is asked to trust the key presented there, and it is remembered for the saved
+  address.
 - **High Performance needs a direct path.** Its media is SRTP over UDP on ports 5900–5902, the same
   numbers at both ends. A device can therefore hold one High Performance session at a time, and a
   session through an SSH tunnel is Standard, without sound.

@@ -281,7 +281,7 @@ private func unreachable() -> SimulationScenario {
         #expect(model.files.isSignedIn)
         #expect(model.prompts.pending == nil)
         #expect(connector.logins.map(\.server) == [saved])
-        #expect(connector.logins.map(\.address) == [host == home ? Endpoint(host: home, port: 22) : nil])
+        #expect(connector.logins.map(\.address) == [Endpoint(host: host, port: 22)])
         model.disconnect()
     }
 
