@@ -15,8 +15,9 @@ public import RemoteDesktopInteraction
 public struct DeckLayout: Sendable, Hashable {
     /// The rows of keys that fit: without the function row on a short deck.
     public var keyboard: MacKeyboardLayout
+    /// The keys, or the map that has their place.
     public var keys: ViewRect
-    /// Each key and where it is: the keyboard drawn and the touches read with the same geometry.
+    /// None on the map. Each key and where it is: the keyboard drawn and the touches read with the same geometry.
     public var keyFrames: [KeyFrame]
     /// The width of a key one unit wide, with the gap after it, in points.
     public var keyUnit: Double
@@ -46,9 +47,16 @@ public struct DeckLayout: Sendable, Hashable {
     static let columnKeyRatio = 1.1
 
     /// Keep space for the display and its controls even in a short landscape window.
-    public static func panelHeight(availableHeight: Double) -> Double {
-        min(420, max(0, availableHeight) * 0.50)
+    /// The map of workspaces may take a little more, so that a closed iPhone Duo has it too.
+    public static func panelHeight(availableHeight: Double, showsMap: Bool = false) -> Double {
+        let available = max(0, availableHeight)
+        let height = min(420, available * 0.50)
+        let map = WorkspaceMapLayout.minimumDeckHeight + Self.verticalMargin
+        return showsMap && map <= available * 0.60 ? max(height, map) : height
     }
+
+    /// Above and below the deck's surface, together.
+    static let verticalMargin = 14.0
 
     /// Keep 310 points for each pane so that the toolbar and the pad's six most common keys fit.
     /// Held like a book, use the entire pane beyond the fold, even in a nearly square window.
@@ -101,6 +109,18 @@ public struct DeckLayout: Sendable, Hashable {
         }
 
         (keyFrames, keyUnit) = Self.frames(of: keyboard, in: keys)
+    }
+
+    /// The map of workspaces in place of the keys, `mapHeight` tall, with the trackpad below it.
+    public init(in size: ViewSize, mapHeight: Double) {
+        let whole = ViewRect(size: ViewSize(width: max(0, size.width), height: max(0, size.height)))
+        let top = min(max(0, mapHeight), whole.height)
+        let pad = min(top + WorkspaceMapLayout.rowSpacing, whole.height)
+        keyboard = .ansiCompact
+        keys = ViewRect(x: 0, y: 0, width: whole.width, height: top)
+        keyFrames = []
+        keyUnit = 0
+        trackpadRegions = [ViewRect(x: 0, y: pad, width: whole.width, height: whole.height - pad)]
     }
 
     /// Rows as tall as the height allows up to ``maximumRowHeight``, keys as wide as the width

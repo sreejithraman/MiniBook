@@ -61,9 +61,9 @@ struct KeyboardAccessoryBar: View {
     var body: some View {
         GeometryReader { proxy in
             let transferring = session.transfers.hasActivity
-            let fixedButtons = transferring ? 3 : 2
+            let fixedButtons = transferring ? 4 : 3
             let scrollingWidth = max(0, proxy.size.width - CGFloat(fixedButtons * 44) - 12)
-            // More and Hide stay put even while the user scrolls through function or keypad keys.
+            // More, the trackpad and Hide stay put even while the user scrolls through function or keypad keys.
             HStack(spacing: 0) {
                 scrollingKeys(width: scrollingWidth)
                     .frame(width: scrollingWidth, height: 38)
@@ -84,6 +84,10 @@ struct KeyboardAccessoryBar: View {
                 }
                 SessionMoreMenu(session: session)
                     .frame(width: 44)
+                // Over the keys and More while it is open.
+                PanelButton(session: session)
+                    .frame(width: 44)
+                    .zIndex(1)
                 Button("Hide Keyboard", systemImage: "keyboard.chevron.compact.down") {
                     session.setInputPanel(.hidden)
                 }
@@ -113,8 +117,9 @@ struct KeyboardAccessoryBar: View {
     /// button at the rounded edge. Wider keyboards keep their natural key widths.
     @ViewBuilder
     private func scrollingKeys(width: CGFloat) -> some View {
-        if width < 536 {
-            let count = max(1, min(7, Int((width + 4) / 38)))
+        if width < 492 {
+            // Escape, Tab, Command and the arrows on one page, at about the width of a letter.
+            let count = max(1, min(7, Int((width + 4) / 34)))
             ScrollView(.horizontal) {
                 Group(subviews: keyContent(compact: true)) { keys in
                     HStack(spacing: 0) {

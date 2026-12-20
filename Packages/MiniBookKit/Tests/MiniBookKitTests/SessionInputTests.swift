@@ -123,6 +123,46 @@ import Testing
         model.disconnect()
     }
 
+    @Test func theZoomSliderHoldsOnToFitAndActualSize() async throws {
+        let model = try await Fixture().connectedModel()
+        defer { model.disconnect() }
+        model.stageLayoutChanged(size: CGSize(width: 390, height: 700), safeArea: .zero, deviceScale: 1)
+        let actual = try #require(model.uiState.viewport.actualSizeFraction)
+        #expect(model.zoomFraction == 0)
+        #expect(!model.slideZoom(to: 0.02), "it was fitted already")
+        #expect(model.uiState.zoomMode == .fit)
+        let stopped = model.slideZoom(to: actual + 0.02)
+        #expect(stopped && model.uiState.zoomMode == .actualSize)
+        let stillThere = model.slideZoom(to: actual - 0.02)
+        #expect(!stillThere && model.uiState.zoomMode == .actualSize)
+        model.slideZoom(to: 1)
+        #expect(model.uiState.zoomMode == .free)
+        #expect(abs(model.uiState.viewport.scale - model.uiState.viewport.maximumScale) < 0.0001)
+        let fitted = model.slideZoom(to: 0)
+        #expect(fitted && model.uiState.zoomMode == .fit)
+        model.slideZoom(to: .nan)
+        #expect(model.uiState.zoomMode == .fit)
+    }
+
+    @Test func tappingZoomGoesToTheWholeDesktopAndBackToTheLastZoom() async throws {
+        let model = try await Fixture().connectedModel()
+        defer { model.disconnect() }
+        model.stageLayoutChanged(size: CGSize(width: 390, height: 700), safeArea: .zero, deviceScale: 1)
+        model.toggleZoom()
+        #expect(model.uiState.zoomMode == .actualSize)
+        model.slideZoom(to: 0.8)
+        model.toggleZoom()
+        #expect(model.uiState.zoomMode == .fit)
+        model.toggleZoom()
+        #expect(abs(model.zoomFraction - 0.8) < 0.001)
+        // A desktop at Actual Size when fitted still has somewhere to go.
+        let content = model.uiState.viewport.contentSize
+        model.stageLayoutChanged(size: CGSize(width: content.width, height: content.height), safeArea: .zero, deviceScale: 1)
+        model.setScaleToFit(true)
+        model.toggleZoom()
+        #expect(model.uiState.viewport.scale > model.uiState.viewport.fitScale * 1.5)
+    }
+
     @Test func aHardwareKeyIsOneDownAndOneUpHoweverLongItIsHeld() async throws {
         let fixture = try Fixture()
         let model = try await fixture.connectedModel()

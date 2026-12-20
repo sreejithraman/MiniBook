@@ -22,7 +22,7 @@ struct GestureGuide: View {
                     if session.externalDisplayMode == .externalOnly {
                         instruction("display", "External Display", "Choose Mirror This Device to see the desktop on this screen too.")
                     } else if session.acceptsInput {
-                        instruction("plus.magnifyingglass", "Zoom", "Pinch the desktop or slide the zoom control beside the trackpad. Tap the percentage to fit the desktop.")
+                        instruction("plus.magnifyingglass", "Zoom", "Pinch the desktop, or press and slide the magnifying glass to zoom at the pointer. Tap it to see the whole desktop.")
                         instruction("hand.tap", "Touch Mode", "Tap the hand to use the desktop as a trackpad. Tap the pointer to switch back to direct touch.")
                     } else {
                         instruction("plus.magnifyingglass", "Zoom", "Pinch the desktop to zoom. Choose Scale to Fit to see the whole desktop.")
@@ -36,7 +36,10 @@ struct GestureGuide: View {
                         if session.uiState.isDeckDocked {
                             instruction("keyboard", "Mac Keyboard", "Use the switch on the right to choose the Mac keyboard or a larger trackpad.")
                         } else {
-                            instruction("keyboard", "Keyboard and Trackpad", "Choose either panel from the toolbar. Swipe along the row above the keyboard for more keys. Tap the keyboard with a down arrow to hide it.")
+                            instruction("keyboard", "Keyboard and Trackpad", "Tap a panel in the toolbar, or press and slide across them. Swipe along the row above the keyboard for more keys. Tap the keyboard with a down arrow to hide the panel.")
+                        }
+                        if session.showsWorkspaceStrip {
+                            instruction("rectangle.split.3x1", "Workspaces", "Tap a window to go to it, or drag it to another workspace. Slide up from the trackpad to use the whole panel as one.")
                         }
                         instruction("command", "Modifier Keys", "Tap once for the next key, twice to lock, and again to release.")
                         instruction("square.and.pencil", "Compose Text", "Type or dictate on this device, then tap Send to type the finished text on the computer.")

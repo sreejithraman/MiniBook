@@ -27,7 +27,7 @@ struct InputCapture: UIViewRepresentable {
     var reportsDiagnostics = false
     /// The deck only: where its keys and trackpad are, in the view's coordinates.
     var deckLayout: DeckLayout?
-    /// The deck only: it shows the Mac keyboard, not the trackpad alone.
+    /// The deck only: it shows the Mac keyboard or the map of workspaces, not the trackpad alone.
     var deckShowsKeys = false
     /// The deck only: the parts of the view that are trackpad while no finger is down, in the view's
     /// coordinates. Each is an element of its own for VoiceOver and UI tests.
@@ -140,11 +140,31 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
     // under the finger.
 
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        guard super.point(inside: point, with: event) else { return false }
+        guard super.point(inside: point, with: event), !isClosingMenu(with: event) else { return false }
         guard surface == .deck else { return true }
         guard let session, let deckLayout else { return false }
         session.setDeckLayout(deckLayout, showsKeys: deckShowsKeys)
         return session.deckTrackpadClaims(ViewPoint(point))
+    }
+
+    /// Whether the event is on its way past an open menu. A touch beside a menu closes it, and UIKit
+    /// also hands that touch to whatever is under it (iOS 27), where it would click or press a key.
+    /// The menu has to be looked for here, as it has gone by the time the touch begins.
+    private func isClosingMenu(with event: UIEvent?) -> Bool {
+        guard let window, let type = event?.type, [.touches, .hover, .scroll, .transform].contains(type) else { return false }
+        var ancestor: UIView = self
+        while let next = ancestor.superview, next !== window { ancestor = next }
+        guard let index = window.subviews.firstIndex(of: ancestor) else { return false }
+        let inFront = window.subviews[(index + 1)...].filter { !$0.isHidden }
+        guard !inFront.isEmpty else { return false }
+        // Sheets and popovers say for themselves what reaches the session behind them.
+        var presentations: [UIView] = []
+        var presented = window.rootViewController?.presentedViewController
+        while let controller = presented {
+            if let container = controller.presentationController?.containerView { presentations.append(container) }
+            presented = controller.presentedViewController
+        }
+        return inFront.contains { !presentations.contains($0) }
     }
 
     // The deck's view covers the keys too, so it is not an element itself: each part of it that is

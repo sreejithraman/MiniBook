@@ -1,6 +1,7 @@
 // Copyright © 2026 Turing Software, LLC
 // SPDX-License-Identifier: Apache-2.0
 
+import Foundation
 public import RemoteDesktopCore
 
 /// Where one remote display sits inside the local view, and how the two coordinate spaces map.
@@ -136,6 +137,24 @@ public struct ViewportModel: Sendable, Hashable, Codable {
     /// The furthest the user can zoom in: four device pixels per remote pixel, and never less than
     /// fill or four times fit.
     public var maximumScale: Double { max(fillScale, fitScale * 4, actualSizeScale * 4) }
+
+    /// The scale as a place on a zoom slider, from 0 (fit, or smaller) to 1 (the furthest in).
+    /// Equal distances are equal factors.
+    public var zoomFraction: Double { zoomFraction(of: scale) }
+
+    /// Where Actual Size is on that slider, or `nil` where it is not told apart from fit.
+    public var actualSizeFraction: Double? {
+        let fraction = zoomFraction(of: actualSizeScale)
+        return fraction > 0.05 ? fraction : nil
+    }
+
+    public func scale(atZoomFraction fraction: Double) -> Double {
+        fitScale * pow(maximumScale / fitScale, min(max(fraction, 0), 1))
+    }
+
+    private func zoomFraction(of scale: Double) -> Double {
+        min(max(log(scale / fitScale) / log(maximumScale / fitScale), 0), 1)
+    }
 
     /// Device pixels per remote pixel at the current scale (1 means pixel-exact).
     public var magnification: Double { scale / actualSizeScale }

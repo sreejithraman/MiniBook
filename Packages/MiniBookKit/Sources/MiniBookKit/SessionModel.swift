@@ -337,7 +337,7 @@ public final class SessionModel: Identifiable {
         desk = HyprlandDesk(clock: dependencies.clock)
         fileDrags.host = self
         foldsToWorkspaceMap = savedDefaults?.bool(forKey: workspaceMapKey) ?? false
-        uiState.isWorkspaceMapChosen = foldsToWorkspaceMap
+        uiState.isWorkspaceMapChosen = savedDefaults?.object(forKey: usesWorkspaceMapKey) as? Bool ?? foldsToWorkspaceMap
         audio.isMuted = isAudioMuted
         renderer.setFrameTap { [pictureInPictureFeed] in pictureInPictureFeed.submit($0) }
         files.onTransferChanged = { [weak self] transfer in
@@ -1001,11 +1001,19 @@ public final class SessionModel: Identifiable {
         callsCommandSuper && key.key == .rightCommand
     }
 
-    /// What the laptop deck shows. The map is the trackpad's page with the workspaces above it.
-    public var deckPage: DeckPage {
-        guard uiState.inputPanel.docked == .trackpad else { return .keyboard }
-        return showsWorkspaceStrip && uiState.isWorkspaceMapChosen ? .workspaces : .trackpad
+    /// What the lower pane shows folded like a laptop, and the panel otherwise (`nil` while it is
+    /// hidden). The map is the trackpad's page with the workspaces above it.
+    public var deckPage: DeckPage? {
+        if uiState.isDeckDocked { return uiState.inputPanel.docked == .trackpad ? trackpadPage : .keyboard }
+        return switch uiState.inputPanel {
+        case .trackpad: trackpadPage
+        case .systemKeyboard, .deckKeyboard: .keyboard
+        case .hidden: nil
+        }
     }
+
+    /// The trackpad or the map: whichever was used last with this computer.
+    public var trackpadPage: DeckPage { showsWorkspaceStrip && uiState.isWorkspaceMapChosen ? .workspaces : .trackpad }
 
     public var deckPages: [DeckPage] { showsWorkspaceStrip ? [.keyboard, .trackpad, .workspaces] : [.keyboard, .trackpad] }
 
@@ -1013,10 +1021,18 @@ public final class SessionModel: Identifiable {
         guard deckPages.contains(page), page != deckPage else { return }
         // The trackpad moves down to make room for the map, and back.
         cancelGestures()
-        // Leaving for the keyboard, the trackpad's page stays as it was for the shortcut back.
-        if page != .keyboard { uiState.isWorkspaceMapChosen = page == .workspaces }
-        uiState.inputPanel = page == .keyboard ? .deckKeyboard : .trackpad
-        saveDeckPage()
+        // Leaving for the keyboard, the trackpad's page stays as it was for the way back.
+        if page != .keyboard, uiState.isWorkspaceMapChosen != (page == .workspaces) {
+            uiState.isWorkspaceMapChosen.toggle()
+            savedDefaults?.set(uiState.isWorkspaceMapChosen, forKey: usesWorkspaceMapKey)
+        }
+        if uiState.isDeckDocked {
+            uiState.inputPanel = page == .keyboard ? .deckKeyboard : .trackpad
+            saveDeckPage()
+        } else {
+            let panel: InputPanel = page == .keyboard ? .systemKeyboard : .trackpad
+            if panel != uiState.inputPanel { setInputPanel(panel) } else { reopenWindows() }
+        }
     }
 
     /// The keyboard or the trackpad is kept for every computer, and the map, which few have, for
@@ -1029,15 +1045,18 @@ public final class SessionModel: Identifiable {
         savePreferences(dockedInputPanel: deckPage == .workspaces ? nil : uiState.inputPanel)
     }
 
-    /// The map was the last page chosen for this computer.
+    /// The map was the last page chosen for this computer folded like a laptop.
     @ObservationIgnored private var foldsToWorkspaceMap = false
 
     private var workspaceMapKey: String { "session.workspaceMap.\(computer.id.uuidString)" }
 
-    /// Whether seeing the windows is the user's to turn on and off, with a strip to show them.
-    /// Through a tunnel to the computer itself they are always there.
+    /// The map was used after the trackpad alone, folded or not.
+    private var usesWorkspaceMapKey: String { "session.usesWorkspaceMap.\(computer.id.uuidString)" }
+
+    /// Whether seeing the windows is the user's to turn on and off, with a strip or a map to show
+    /// them. Through a tunnel to the computer itself they are always there.
     public var offersWindows: Bool {
-        showsWorkspaceStrip && uiState.isDeckDocked && phase == .connected && (files.canSignIn || files.isSigningIn || files.isSignedIn)
+        showsWorkspaceStrip && (uiState.isDeckDocked || deckPage == .workspaces) && phase == .connected && (files.canSignIn || files.isSigningIn || files.isSignedIn)
     }
 
     /// Whether there is a connection to see the windows with, or one on its way. The tunnel's is
@@ -1732,6 +1751,52 @@ public final class SessionModel: Identifiable {
         if viewport.mode == .fit { savePreferences() }
     }
 
+    /// Where the zoom control is, from 0 (the whole desktop) to 1 (the pinch limit). Equal steps
+    /// are equal factors, so each doubling takes the same travel even on a very large desktop.
+    public var zoomFraction: Double { uiState.viewport.zoomFraction }
+
+    /// Slides the zoom control. Fit and Actual Size hold on to a finger that comes close.
+    /// Returns whether it came to rest on one of them with this step.
+    @discardableResult
+    public func slideZoom(to fraction: Double) -> Bool {
+        guard fraction.isFinite, externalDisplayMode != .externalOnly else { return false }
+        let before = uiState.zoomMode
+        let viewport = uiState.viewport
+        let detent = 0.025
+        if fraction <= detent {
+            zoomFromTrackpad(to: viewport.fitScale)
+        } else if let actual = viewport.actualSizeFraction, abs(fraction - actual) <= detent {
+            guard before != .actualSize else { return false }
+            // Zoom around the pointer, and only then name it.
+            zoomFromTrackpad(to: viewport.actualSizeScale)
+            setZoomMode(.actualSize)
+        } else {
+            zoomFromTrackpad(to: viewport.scale(atZoomFraction: fraction))
+        }
+        return uiState.zoomMode != before && uiState.zoomMode != .free
+    }
+
+    /// The zoom control was tapped: from the whole desktop to the last zoom, and back.
+    public func toggleZoom() {
+        guard externalDisplayMode != .externalOnly else { return }
+        let viewport = uiState.viewport
+        if viewport.mode != .fit, viewport.scale > viewport.fitScale * 1.02 {
+            zoomBeforeFit = viewport.mode == .actualSize ? nil : viewport.scale / viewport.fitScale
+            setScaleToFit(true)
+        } else if let zoomBeforeFit {
+            zoomFromTrackpad(to: min(viewport.fitScale * zoomBeforeFit, viewport.maximumScale))
+        } else if viewport.actualSizeFraction != nil {
+            zoomFromTrackpad(to: viewport.actualSizeScale)
+            setZoomMode(.actualSize)
+        } else {
+            // A desktop made to this screen's size is at Actual Size already.
+            zoomFromTrackpad(to: viewport.fitScale * 2)
+        }
+    }
+
+    /// The last free zoom, as a multiple of the fitted desktop's scale. `nil`: Actual Size.
+    @ObservationIgnored private var zoomBeforeFit: Double?
+
     public func setInputMode(_ mode: InputMode) {
         // With the picture on the monitor, a finger on the device cannot point at anything.
         guard mode != uiState.inputMode, externalDisplayMode != .externalOnly else { return }
@@ -1757,6 +1822,7 @@ public final class SessionModel: Identifiable {
         if panel != .hidden, !uiState.isDeckDocked { lastShownPanel = panel }
         if uiState.deckSurface == nil { setDeckOverlap(0) }
         if uiState.isDeckDocked { saveDeckPage() } else { savePreferences() }
+        reopenWindows()
     }
 
     /// The keyboard control was pressed: it shows the last panel shown (or the one chosen in
@@ -2359,8 +2425,8 @@ public final class SessionModel: Identifiable {
         run(on: surface) { interpreter, context in interpreter.handle(samples, context: &context) }
     }
 
-    /// What the deck under the finger shows: where its keys are and which parts of its surface beside
-    /// them are trackpad, or, without keys, the trackpad alone.
+    /// What the deck under the finger shows: where its keys or its map of workspaces are and which
+    /// parts of its surface beside them are trackpad, or, without either, the trackpad alone.
     ///
     /// The deck says so with every touch it asks about or hands over, not when it is laid out.
     /// Folding the device replaces one deck with another, the one going away may be the last to be
@@ -2371,7 +2437,8 @@ public final class SessionModel: Identifiable {
         deckTouches.keyFrames = layout.keyFrames
         deckTouches.keyUnit = layout.keyUnit
         deckTouches.showsKeys = showsKeys
-        deckTouches.acceptsKeys = acceptsInput
+        // Touches on the map are its own.
+        deckTouches.acceptsKeys = acceptsInput && !layout.keyFrames.isEmpty
     }
 
     /// Whether a finger landing at `point` of the deck's surface is the trackpad's: anywhere while

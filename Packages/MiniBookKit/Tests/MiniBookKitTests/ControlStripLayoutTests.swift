@@ -10,9 +10,10 @@ import Testing
     private let bounds = CGRect(x: 18, y: 80, width: 560, height: 320)
 
     private func layout(_ edge: DisplayEdge, in area: CGRect, collapsed: Bool = false,
-                        transferring: Bool = false, available: Set<ControlStripAction> = [.zoom, .files]) -> ControlStripLayout {
+                        transferring: Bool = false, available: Set<ControlStripAction> = [.zoom, .files],
+                        pages: Int = 2) -> ControlStripLayout {
         ControlStripLayout(bounds: area, position: ControlStripPosition(edge: edge), collapsed: collapsed,
-                           acceptsInput: true, windowed: false, transferring: transferring, availableActions: available)
+                           acceptsInput: true, windowed: false, transferring: transferring, availableActions: available, pages: pages)
     }
 
     @Test(arguments: DisplayEdge.allCases)
@@ -23,15 +24,15 @@ import Testing
         #expect(other.drop(at: point, translation: .zero) == ControlStripPosition(edge: edge))
         #expect(bounds.contains(strip.frame))
         #expect(strip.vertical == (edge == .left || edge == .right))
-        #expect(strip.actions.inline.contains(.zoom) == !strip.vertical)
+        #expect(strip.actions.inline.contains(.zoom))
     }
 
     @Test func promotesEachAvailableCommandOnceAtItsExactFit() {
         let all = Set(ControlStripAction.allCases)
         let steps: [(CGFloat, ControlStripAction)] = [
-            (360, .zoom), (448, .files), (492, .mute), (536, .displays), (580, .quality),
+            (404, .files), (448, .mute), (492, .displays), (536, .quality),
         ]
-        var expected: Set<ControlStripAction> = []
+        var expected: Set<ControlStripAction> = [.zoom]
         for (width, action) in steps {
             let smaller = CGRect(x: 0, y: 0, width: width - 1, height: 600)
             #expect(layout(.top, in: smaller, available: all).actions.inline == expected)
@@ -49,48 +50,47 @@ import Testing
 
     @Test(arguments: DisplayEdge.allCases)
     func groupGapsShrinkBeforeButtonsMoveIntoMore(_ edge: DisplayEdge) {
-        for (length, gap) in [(448, 0), (458, 5), (464, 8), (500, 8)] {
+        for (length, gap) in [(404, 0), (414, 5), (420, 8), (456, 8)] {
             let area = CGRect(x: 0, y: 0, width: length, height: length)
             let strip = layout(edge, in: area)
             #expect(strip.actions.inline == [.zoom, .files])
             #expect(strip.actions.groupSpacing == CGFloat(gap))
-            #expect(strip.lengthWithoutSpacing == 448)
-            #expect((strip.vertical ? strip.frame.height : strip.frame.width) == CGFloat(448 + 2 * gap))
+            #expect(strip.lengthWithoutSpacing == 404)
+            #expect((strip.vertical ? strip.frame.height : strip.frame.width) == CGFloat(404 + 2 * gap))
         }
     }
 
-    @Test(arguments: [359, 360, 386, 403, 404, 448])
-    func thePhoneCanKeepBothInputButtonsByCombiningZoom(_ length: Int) {
+    /// The buttons narrow to 36 points for it, also with the map of workspaces in the switch.
+    @Test(arguments: [(295, 2), (296, 2), (331, 3), (332, 3), (359, 3), (386, 3)])
+    func zoomStaysOnAPhonesToolbar(_ length: Int, pages: Int) {
         let area = CGRect(x: 0, y: 0, width: length, height: length)
-        let strip = layout(.bottom, in: area)
-        #expect(strip.actions.combinesZoomButtons == (360..<404).contains(length))
-        #expect(strip.actions.inline.contains(.zoom) == (length >= 360))
-        #expect(strip.actions.overflow.contains(.zoom) == (length < 360))
+        let strip = layout(.bottom, in: area, pages: pages)
+        #expect(strip.actions.inline.contains(.zoom) == (length >= 224 + 36 * pages))
+        #expect(strip.actions.overflow.contains(.zoom) == (length < 224 + 36 * pages))
         #expect(area.contains(strip.frame))
     }
 
-    @Test func aPracticeSessionCanUseTheSpaceOfThePasteControlForZoom() {
-        let area = CGRect(x: 8, y: 10, width: 359, height: 524)
+    @Test func aPracticeSessionGetsFilesInTheSpaceOfThePasteControl() {
+        let area = CGRect(x: 8, y: 10, width: 360, height: 524)
         let strip = ControlStripLayout(bounds: area, position: .init(edge: .bottom), collapsed: false,
                                        acceptsInput: true, windowed: false, transferring: false,
                                        availableActions: [.zoom, .files], allowsPaste: false)
-        #expect(strip.actions.inline == [.zoom])
-        #expect(strip.actions.combinesZoomButtons)
+        #expect(strip.actions.inline == [.zoom, .files])
         #expect(area.contains(strip.frame))
-        #expect(layout(.bottom, in: area).actions.overflow.contains(.zoom))
+        #expect(layout(.bottom, in: area).actions.overflow == [.files])
     }
 
     @Test func noEmptyViewGroupInACompactWindow() {
         let strip = ControlStripLayout(bounds: CGRect(x: 0, y: 0, width: 300, height: 600),
                                        position: ControlStripPosition(edge: .bottom), collapsed: false,
                                        acceptsInput: true, windowed: true, transferring: false,
-                                       availableActions: [.zoom, .files])
+                                       availableActions: [.files])
         #expect(!strip.actions.hasViewControls)
         #expect(strip.frame.width == strip.lengthWithoutSpacing + 8)
     }
 
     @Test func unavailableCommandsTakeNoSpaceAndProgressReplacesFiles() {
-        let area = CGRect(x: 0, y: 0, width: 492, height: 500)
+        let area = CGRect(x: 0, y: 0, width: 448, height: 500)
         let available: Set<ControlStripAction> = [.zoom, .files, .quality]
         let regular = layout(.bottom, in: area, available: available)
         #expect(regular.actions.inline == available)
@@ -106,20 +106,19 @@ import Testing
     @Test func laptopReservesTheConnectionAndInputSwitches() {
         let available: Set<ControlStripAction> = [.zoom, .files, .displays]
         let compact = ControlStripActions.laptop(width: 539, available: available, acceptsInput: true, transferring: false)
-        #expect(compact.inline.isEmpty)
-        #expect(!compact.hasViewControls)
-        let snug = ControlStripActions.laptop(width: 640, available: available, acceptsInput: true, transferring: false)
+        #expect(compact.inline == [.zoom])
+        let snug = ControlStripActions.laptop(width: 594, available: available, acceptsInput: true, transferring: false)
         #expect(snug.inline == available)
         #expect(snug.groupSpacing == 4)
-        let wide = ControlStripActions.laptop(width: 660, available: available, acceptsInput: true, transferring: false)
+        let wide = ControlStripActions.laptop(width: 614, available: available, acceptsInput: true, transferring: false)
         #expect(wide.inline == available)
         #expect(wide.groupSpacing == 8)
         // A third page in the switch takes 48 points more.
-        for (width, expected) in [(587.0, compact), (688, snug), (708, wide)] {
+        for (width, expected) in [(587.0, compact), (642, snug), (662, wide)] {
             let paged = ControlStripActions.laptop(width: width, available: available, acceptsInput: true, transferring: false, pages: 3)
             #expect(paged.inline == expected.inline && paged.groupSpacing == expected.groupSpacing)
         }
-        let active = ControlStripActions.laptop(width: 660, available: available, acceptsInput: true, transferring: true)
+        let active = ControlStripActions.laptop(width: 614, available: available, acceptsInput: true, transferring: true)
         #expect(active.inline == [.zoom])
         #expect(active.overflow == [.displays])
     }

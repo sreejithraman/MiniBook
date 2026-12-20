@@ -74,7 +74,8 @@ extension XCUIApplication {
 
     /// Opens the control strip if it is folded into its handle.
     func showControls() {
-        if buttons["connection-menu"].exists || buttons["accessory-dismiss"].exists { return }
+        // With a panel up its Hide button is where the handle is otherwise.
+        if buttons["connection-menu"].exists || buttons["accessory-dismiss"].exists || buttons["hide-panel"].exists { return }
         if buttons["collapse-controls"].waitForExistence(timeout: 2) { return }
         buttons["expand-controls"].waitToExist().tap()
         buttons["collapse-controls"].waitToExist()

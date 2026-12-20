@@ -67,7 +67,7 @@ public enum DeckSurface: Sendable, Hashable {
     case keyboard
 }
 
-/// What the lower pane holds folded like a laptop.
+/// What the keyboard, trackpad and workspaces switch chooses between, in the order it shows them.
 public enum DeckPage: Sendable, Hashable {
     case keyboard
     case trackpad
@@ -358,7 +358,8 @@ public final class SessionUIState {
         return inputPanel == .trackpad ? .trackpad : nil
     }
 
-    /// The trackpad page of the laptop layout has the workspace map on it, where there is one.
+    /// The trackpad has the workspace map above it, where there is one: whichever of the two was
+    /// used last, folded like a laptop or not.
     public internal(set) var isWorkspaceMapChosen = false
 
     /// Only the overlay needs space in the viewport. A docked deck has a separate pane.

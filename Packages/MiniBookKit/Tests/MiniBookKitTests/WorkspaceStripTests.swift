@@ -676,6 +676,46 @@ private final class HeldFiles: FileTransfer {
         next.disconnect()
     }
 
+    /// Unfolded, the keyboard, the trackpad and the map are panels, and the map offers the windows.
+    @Test func theMapIsAPanelUnfoldedAndTheWayBackFromTheKeyboard() async throws {
+        let (fixture, _) = try Self.withSSH(sessions: 2)
+        let model = try await fixture.connectedModel()
+        #expect(model.deckPage == nil && model.trackpadPage == .trackpad && !model.offersWindows)
+        model.setDeckPage(.workspaces)
+        #expect(model.deckPage == .workspaces && model.uiState.hasOverlayDeck && model.offersWindows)
+        model.setDeckPage(.keyboard)
+        #expect(model.uiState.isKeyboardRequested && !model.offersWindows)
+        #expect(model.deckPage == .keyboard && model.trackpadPage == .workspaces)
+        model.setInputPanel(.hidden)
+        #expect(model.deckPage == nil)
+        model.setDeckPage(model.trackpadPage)
+        #expect(model.deckPage == .workspaces)
+        model.disconnect()
+
+        // The next session has the panel as it was left.
+        let next = try await fixture.connectedModel()
+        defer { next.disconnect() }
+        #expect(next.deckPage == .workspaces)
+        next.setDeckPage(.trackpad)
+        #expect(next.deckPage == .trackpad && next.uiState.inputPanel == .trackpad && !next.offersWindows)
+    }
+
+    /// The choice of the map unfolded is kept for this computer, and does not bring it up in a fold
+    /// that was last used with the keyboard.
+    @Test func theFoldKeepsItsOwnChoiceOfTheKeyboard() async throws {
+        let (fixture, _) = try Self.withSSH()
+        let model = try await docked(fixture)
+        defer { model.disconnect() }
+        model.setDeckPage(.trackpad)
+        model.setDeckPage(.keyboard)
+        model.setDeckDocked(false)
+        model.setDeckPage(.workspaces)
+        model.setDeckDocked(true)
+        #expect(model.deckPage == .keyboard)
+        model.setDeckDocked(false)
+        #expect(model.deckPage == .workspaces)
+    }
+
     @Test func aComputerThatNoLongerHasAMapFoldsToTheKeyboardOnceChosen() async throws {
         let fixture = try Fixture([Self.omarchy(), fastScenario()])
         let before = try await docked(fixture)
@@ -827,6 +867,18 @@ private final class HeldFiles: FileTransfer {
         model.setShowsWindows(false)
         #expect(!model.showsWindows && model.files.isSignedIn)
         #expect(connector.logins.count == 1 && connector.handles[0].isClosed == false)
+    }
+
+    @Test func savedWindowsComeWithTheMapUnfolded() async throws {
+        let (fixture, _) = try Self.withSSH()
+        fixture.defaults.set(true, forKey: "session.windows.\(fixture.computer.id.uuidString)")
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        model.setDeckPage(.trackpad)
+        #expect(!model.showsWindows)
+        model.setDeckPage(.workspaces)
+        try await trust(model)
+        #expect(model.showsWindows)
     }
 
     /// Nothing is signed in for, and nobody asked anything, while there is no strip to show it in.
@@ -1097,6 +1149,52 @@ private final class HeldFiles: FileTransfer {
         #expect(layout.workspace(at: ViewPoint(x: layout.cards[0].frame.maxX + 4, y: 50)) == nil)
         #expect(layout.workspace(at: ViewPoint(x: 50, y: 300)) == nil)
         #expect(WorkspaceMapLayout(workspaces: [1], current: nil, in: ViewSize(width: 0, height: 0)).cards.isEmpty)
+    }
+
+    /// A phone's width has room for names only in two rows.
+    @Test func aNarrowDeckHasTwoRowsOfCards() {
+        let five = WorkspaceMapLayout(workspaces: [1, 2, 3, 4, 5], current: 2, in: ViewSize(width: 386, height: 200))
+        #expect(five.cards.filter { $0.frame.minY == 0 }.map(\.workspace) == [1, 2, 3])
+        #expect(five.cards.allSatisfy { $0.frame.width >= 74 && $0.frame.maxX <= 386.01 })
+        // The current one is wider only by what the others can spare.
+        let ten = WorkspaceMapLayout(workspaces: Array(1...10), current: 2, in: ViewSize(width: 386, height: 200))
+        #expect(ten.cards.map { $0.frame.width.rounded() } == [64, 98, 64, 64, 64, 71, 71, 71, 71, 71])
+        #expect(ten.cards.map(\.workspace) == Array(1...10))
+        // Empty ones make way, but can still be dropped on.
+        let some = WorkspaceMapLayout(workspaces: Array(1...10), current: 1, empty: [4, 5, 6, 7, 8, 9, 10], in: ViewSize(width: 386, height: 200))
+        #expect(some.cards.map { $0.frame.width.rounded() } == [130, 68, 68, 44, 44, 71, 71, 71, 71, 71])
+        #expect(some.cards.allSatisfy { $0.frame.maxX <= 386.01 })
+    }
+
+    @Test func aNarrowMapGivesTheCurrentWorkspaceWhatTheOthersCanSpare() {
+        // A closed iPhone Duo.
+        let layout = WorkspaceMapLayout(workspaces: Array(1...10), current: 1, empty: [4, 5, 6, 7, 8, 9, 10], in: ViewSize(width: 366, height: 150))
+        let widths = layout.cards.prefix(5).map(\.frame.width)
+        #expect(abs(widths[1] - 64) < 0.01)
+        #expect(abs(widths[2] - 64) < 0.01)
+        #expect(abs(widths[0] - 118) < 0.01)
+        #expect(abs((layout.cards[4].frame.x + widths[4]) - 366) < 0.01)
+    }
+
+    @Test func aCardWithRoomForOneWindowShowsItAndCountsTheRestInItsHeader() {
+        let card = ViewSize(width: 71, height: 94)
+        let tiles = WorkspaceMapLayout.tiles(for: 3, in: card, isCurrent: false)
+        #expect(tiles.frames.count == 1 && tiles.more == ViewRect(x: 36, y: 0, width: 35, height: 30))
+        #expect(WorkspaceMapLayout.tiles(for: 1, in: card, isCurrent: false).more == nil)
+        // With no room there, the count has the window's place.
+        let crowded = WorkspaceMapLayout.tiles(for: 3, in: card, isCurrent: true, headerReserve: 44)
+        #expect(crowded.frames.isEmpty && crowded.more?.y == 30)
+    }
+
+    @Test func theMapNeedsRoomForItsButtonsAndATrackpad() {
+        #expect(WorkspaceMapLayout.cardsHeight(inDeckOf: 301) == nil)
+        #expect(WorkspaceMapLayout.cardsHeight(inDeckOf: 302) == 150)
+        #expect(WorkspaceMapLayout.cardsHeight(inDeckOf: 900) == 214)
+        // A closed iPhone Duo's panel grows to have it. A much shorter window's does not.
+        #expect(DeckLayout.panelHeight(availableHeight: 580) == 290)
+        #expect(DeckLayout.panelHeight(availableHeight: 580, showsMap: true) == 316)
+        #expect(DeckLayout.panelHeight(availableHeight: 500, showsMap: true) == 250)
+        #expect(DeckLayout.panelHeight(availableHeight: 900, showsMap: true) == 420)
     }
 
     @Test func windowsThatDoNotFitAreBehindTheLastPlace() {

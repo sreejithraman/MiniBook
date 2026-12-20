@@ -18,12 +18,16 @@ struct ControlStrip: View {
     private var keyboard = LaptopKeyboardSettings()
     @State private var gripFrame = CGRect.zero
     @State private var keyboardFrame = CGRect.zero
-    @State private var trackpadFrame = CGRect.zero
+    @State private var switchFrame = CGRect.zero
     @State private var fullScreenFrame = CGRect.zero
     @State private var previousTarget: CGRect?
+    /// Open while a finger is on the zoom control.
+    @State private var zoomSlider: ZoomSlider?
     @GestureState private var translation: CGSize = .zero
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private static let space = NamedCoordinateSpace.named("toolbar")
 
     var body: some View {
         if let placement {
@@ -61,23 +65,17 @@ struct ControlStrip: View {
         let vertical = placement.vertical
         let layout = vertical ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
         return layout {
-            if session.acceptsInput {
-                panelButton(.systemKeyboard, frame: $keyboardFrame)
-            }
-            if !collapsed {
+            if collapsed {
+                if session.acceptsInput { keyboardButton }
+            } else {
                 InputModeButton(session: session, inMenu: false)
-                if session.acceptsInput {
-                    panelButton(.trackpad, frame: $trackpadFrame)
-                }
                 if session.offersDevicePaste {
                     SessionPasteControl(session: session, tipArrowEdge: tipEdge(placement.edge))
                 }
                 groupDivider(spacing: placement.actions.groupSpacing, vertical: vertical)
-                if placement.actions.combinesZoomButtons {
-                    if ui.zoomMode == .fit { actualSizeButton } else { fitButton }
-                } else if placement.actions.inline.contains(.zoom) {
-                    actualSizeButton
-                    fitButton
+                if placement.actions.inline.contains(.zoom) {
+                    ZoomControl(session: session, space: Self.space, length: vertical ? placement.frame.height : placement.frame.width,
+                                vertical: vertical, slider: $zoomSlider, tipArrowEdge: tipEdge(placement.edge))
                 }
                 if !ui.isWindowed {
                     Group {
@@ -100,14 +98,28 @@ struct ControlStrip: View {
             }
             if !collapsed {
                 additionalControls(placement.actions)
+                if session.acceptsInput {
+                    PanelSwitch(session: session, vertical: vertical) { previousTarget = switchFrame }
+                        .trackTarget($switchFrame)
+                }
             }
-            grip(collapsed: collapsed, placement: placement)
-                .trackTarget($gripFrame)
+            if !collapsed, session.acceptsInput, session.deckPage != nil {
+                hideButton(placement)
+            } else {
+                grip(collapsed: collapsed, placement: placement)
+                    .trackTarget($gripFrame)
+            }
         }
         .padding(vertical ? .vertical : .horizontal, collapsed ? 0 : 4)
         .frame(width: placement.frame.width, height: placement.frame.height)
         // Even a white window on the remote desktop needs to leave the white glyphs legible.
         .glassEffect(.regular.tint(.black.opacity(0.4)), in: .capsule)
+        .overlay {
+            if let zoomSlider {
+                ZoomTrack(session: session, slider: zoomSlider, vertical: vertical, valueEdge: inward(from: placement.edge))
+            }
+        }
+        .coordinateSpace(Self.space)
         .contentShape(.rect)
         .environment(\.layoutDirection, layoutDirection)
         .highPriorityGesture(
@@ -115,7 +127,8 @@ struct ControlStrip: View {
                 .updating($translation) { drag, translation, _ in translation = drag.translation }
                 .onEnded { drag in
                     session.moveControls(to: placement.drop(at: drag.location, translation: drag.translation))
-                }
+                },
+            including: zoomSlider == nil ? .all : .subviews
         )
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("control-strip")
@@ -146,8 +159,7 @@ struct ControlStrip: View {
                 if session.offersDevicePaste { SessionPasteControl(session: session) }
                 groupDivider(spacing: gap)
                 if actions.inline.contains(.zoom) {
-                    actualSizeButton
-                    fitButton
+                    ZoomControl(session: session, space: Self.space, length: proxy.size.width, slider: $zoomSlider)
                     groupDivider(spacing: gap)
                 }
                 if session.transfers.hasActivity {
@@ -167,6 +179,13 @@ struct ControlStrip: View {
             }
             .padding(.horizontal, 10)
             .frame(height: 48)
+            .overlay {
+                // Beyond this row are the fold and the keys, so the value is on the row itself.
+                if let zoomSlider {
+                    ZoomTrack(session: session, slider: zoomSlider).padding(.vertical, 2)
+                }
+            }
+            .coordinateSpace(Self.space)
         }
         .frame(height: 48)
         .accessibilityElement(children: .contain)
@@ -206,7 +225,7 @@ struct ControlStrip: View {
 
     private var deckPicker: some View {
         Picker("Keyboard and Trackpad", selection: Binding(
-            get: { session.deckPage },
+            get: { session.deckPage ?? .keyboard },
             set: { session.setDeckPage($0) }
         )) {
             ForEach(session.deckPages, id: \.self) { page in
@@ -295,15 +314,14 @@ struct ControlStrip: View {
         }
     }
 
-    private var actualSizeButton: some View {
-        item("Actual Size", systemImage: "1.magnifyingglass") { session.setZoomMode(.actualSize) }
-            .accessibilityIdentifier("actual-size")
-    }
-
-    private var fitButton: some View {
-        item("Scale to Fit", systemImage: "arrow.up.left.and.down.right.magnifyingglass") { session.setScaleToFit(true) }
-            .disabled(session.uiState.zoomMode == .fit)
-            .accessibilityIdentifier("scale-to-fit")
+    /// Towards the picture from a toolbar at `edge`, in the physical directions it is laid out in.
+    private func inward(from edge: DisplayEdge) -> Edge {
+        switch edge {
+        case .left: .trailing
+        case .right: .leading
+        case .top: .bottom
+        case .bottom: .top
+        }
     }
 
     private func glyph(_ systemImage: String) -> some View {
@@ -318,44 +336,50 @@ struct ControlStrip: View {
             .accessibilityShowsLargeContentViewer { Label(title, systemImage: systemImage) }
     }
 
-    /// Keep each panel under the same finger. The selected button dismisses its panel.
-    private func panelButton(_ panel: InputPanel, frame: Binding<CGRect>) -> some View {
-        let selected = session.uiState.inputPanel == panel
+    /// Collapsed, the keyboard stays in reach. It is where a tap on the handle leaves the finger.
+    private var keyboardButton: some View {
+        let isShown = session.deckPage == .keyboard
         return Button {
-            previousTarget = frame.wrappedValue
-            session.setInputPanel(selected ? .hidden : panel)
+            previousTarget = keyboardFrame
+            session.setInputPanel(isShown ? .hidden : .systemKeyboard)
         } label: {
-            Self.panelGlyph(panel)
+            DeckPage.keyboard.glyph
                 .background {
-                    if selected {
-                        Circle().fill(Color.prominentFill).padding(4)
-                    }
+                    if isShown { Circle().fill(Color.prominentFill).padding(4) }
                 }
         }
         .buttonStyle(StripButtonStyle())
-        .accessibilityLabel(panel.title)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityHint(selected ? "Hides this panel" : "Shows this panel")
-        .accessibilityIdentifier(panel == .trackpad ? "show-trackpad" : "show-system-keyboard")
-        .trackTarget(frame)
-        .contextMenu {
-            ForEach(InputPanel.choices(docked: false), id: \.self) { option in
-                Toggle(isOn: Binding(get: { session.uiState.inputPanel == option }, set: { if $0 { session.setInputPanel(option) } })) {
-                    Label { Text(option.title) } icon: { Self.panelGlyph(option) }
-                }
-            }
-        }
+        .accessibilityLabel(DeckPage.keyboard.title)
+        .accessibilityAddTraits(isShown ? .isSelected : [])
+        .accessibilityHint(isShown ? "Hides this panel" : "Shows this panel")
+        .accessibilityIdentifier(DeckPage.keyboard.controlIdentifier)
+        .trackTarget($keyboardFrame)
     }
 
-    /// The glyph for a panel, here and on the deck's own button.
-    @ViewBuilder
-    private static func panelGlyph(_ panel: InputPanel) -> some View {
-        switch panel {
-        case .trackpad: Image(.trackpad).controlStripTarget()
-        case .deckKeyboard: ControlStripGlyph(systemImage: "command.square")
-        case .systemKeyboard: ControlStripGlyph(systemImage: "keyboard")
-        case .hidden: ControlStripGlyph(systemImage: "keyboard.chevron.compact.down")
+    /// In the handle's place while a panel is up, as at the end of the row above the keyboard. The
+    /// toolbar can still be moved by any part of it, and collapsed from More.
+    private func hideButton(_ placement: ControlStripLayout) -> some View {
+        Button {
+            previousTarget = gripFrame
+            session.setInputPanel(.hidden)
+        } label: {
+            HStack(spacing: 3) {
+                ControlStripGlyph(systemImage: "keyboard.chevron.compact.down")
+                if placement.collapseLabelWidth > 0 {
+                    Text("Hide")
+                        .font(.system(size: 14, weight: .semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .frame(width: placement.collapseLabelWidth - 3, alignment: .leading)
+                }
+            }
+            .contentShape(.rect)
         }
+        .buttonStyle(StripButtonStyle())
+        .accessibilityLabel("Hide Panel")
+        .accessibilityShowsLargeContentViewer { Label("Hide Panel", systemImage: "keyboard.chevron.compact.down") }
+        .accessibilityIdentifier("hide-panel")
+        .trackTarget($gripFrame)
     }
 
     private func setFullScreen(_ fullScreen: Bool) {
@@ -458,10 +482,6 @@ struct SessionMoreMenu: View {
                 if session.uiState.accessoryPage != .moreKeys {
                     Button("More Keys") { session.setAccessoryPage(.moreKeys) }
                 }
-                Button("Trackpad", image: .trackpad) {
-                    session.setInputPanel(.trackpad)
-                }
-                .accessibilityIdentifier("show-trackpad")
                 InputModeButton(session: session, inMenu: true)
                 if session.offersDevicePaste {
                     Menu("Paste", systemImage: "doc.on.clipboard") {
@@ -493,6 +513,10 @@ struct SessionMoreMenu: View {
                     }
                 }
                 .accessibilityIdentifier("show-windows")
+            }
+            if strip != nil, session.uiState.canCollapseControls, session.deckPage != nil {
+                Button("Hide Controls", systemImage: "chevron.right.2") { session.setControlsCollapsed(true) }
+                    .accessibilityIdentifier("collapse-from-menu")
             }
             if !session.uiState.isDeckDocked {
                 Button("Desktop Only", systemImage: "display") { session.showDesktopOnly() }
@@ -651,7 +675,7 @@ struct ControlStripGlyph: View {
     }
 }
 
-private extension View {
+extension View {
     /// Preserve the hit area of controls that move the strip when tapped.
     func trackTarget(_ target: Binding<CGRect>) -> some View {
         onGeometryChange(for: CGRect.self) { $0.frame(in: .named("session-stage")) } action: { target.wrappedValue = $0 }

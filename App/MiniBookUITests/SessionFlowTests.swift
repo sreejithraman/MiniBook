@@ -198,10 +198,7 @@ final class SessionFlowTests: XCTestCase {
         let control = app.buttons["show-system-keyboard"].waitToExist()
         XCTAssertFalse(control.isSelected)
         XCTAssertFalse(app.buttons["show-trackpad"].isSelected)
-        control.press(forDuration: 1)
-        app.buttons["System Keyboard"].firstMatch.waitToExist()
-        XCTAssertFalse(app.buttons["Mac Keyboard"].exists)
-        app.buttons["Trackpad"].firstMatch.tap()
+        control.press(forDuration: 0.4, thenDragTo: app.buttons["show-trackpad"])
         app.element("deck-trackpad").waitToExist()
         XCTAssertTrue(app.buttons["show-trackpad"].isSelected)
         control.tap()
@@ -261,6 +258,8 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "On this device"))
         XCTAssertFalse(app.secureTextFields["prompt-password"].exists)
         XCTAssertFalse(app.buttons["toolbar-paste"].exists)
+        app.buttons["gesture-guide"].waitToExist().tap()
+        app.buttons["close-guide"].waitToExist().tap()
         app.buttons["quick-compose"].waitToExist()
         app.element("deck-trackpad").waitToExist().tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 clicks"))
@@ -291,35 +290,69 @@ final class SessionFlowTests: XCTestCase {
     }
 
     @MainActor
-    func testTheTrackpadOpensInOneTapAndCanZoomWithoutClicking() throws {
+    func testTheZoomControlSlidesAndATapGoesThereAndBackWithoutClicking() throws {
         let app = XCUIApplication.minibook(autoConnect: true)
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
         app.buttons["show-trackpad"].waitToExist().tap()
-        let zoom = app.element("trackpad-zoom").waitToExist()
-        let value = try XCTUnwrap(app.remoteDisplay.value as? String)
-        let fitted = try XCTUnwrap(value.components(separatedBy: ", ").first { $0.hasPrefix("zoom ") })
-        let low = zoom.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
-        let high = zoom.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
-        low.press(forDuration: 0.1, thenDragTo: high)
+        app.element("deck-trackpad").waitToExist()
+        let zoom = app.element("zoom")
+        guard zoom.waitForExistence(timeout: 5) else {
+            try checkZoomInViewMenu(app)
+            return
+        }
+        let fitted = try zoomValue(app)
+        let strip = app.element("control-strip").frame
+        let further = strip.width > strip.height ? CGVector(dx: 80, dy: 0) : CGVector(dx: 0, dy: -80)
+        let centre = zoom.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        centre.press(forDuration: 0.4, thenDragTo: centre.withOffset(further))
         XCTAssertTrue(waitForRemoteDisplayValue(app) { !$0.contains(fitted) })
-        zoom.doubleTap()
+        let chosen = try zoomValue(app)
+        XCTAssertEqual(app.element("control-strip").frame, strip, "the toolbar must not move with the finger")
+        zoom.tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: fitted))
-        let plus = zoom.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.06))
-        let fit = zoom.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.94))
-        plus.tap()
-        XCTAssertTrue(waitForRemoteDisplayValue(app) { !$0.contains(fitted) })
-        let afterOneTap = try XCTUnwrap(app.remoteDisplay.value as? String)
-        let firstStep = try XCTUnwrap(afterOneTap.components(separatedBy: ", ").first { $0.hasPrefix("zoom ") })
-        fit.tap()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: fitted))
-        plus.doubleTap()
-        XCTAssertTrue(waitForRemoteDisplayValue(app) { !$0.contains(fitted) && !$0.contains(firstStep) },
-                      "Two taps on + should zoom past \(firstStep). Got \(app.remoteDisplay.value ?? "")")
-        fit.tap()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: fitted))
+        zoom.tap()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: chosen))
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "0 clicks, 0 secondary clicks"))
-        app.buttons["show-trackpad"].tap()
-        XCTAssertTrue(zoom.waitForNonExistence(timeout: 5))
+        // With one display and no monitor, the View menu has nothing to hold and is left out.
+        app.buttons["more-menu"].tap()
+        app.buttons["Disconnect"].waitToExist()
+        XCTAssertFalse(app.buttons["view-menu"].exists)
+    }
+
+    @MainActor
+    private func zoomValue(_ app: XCUIApplication) throws -> String {
+        let value = try XCTUnwrap(app.remoteDisplay.value as? String)
+        return try XCTUnwrap(value.components(separatedBy: ", ").first { $0.hasPrefix("zoom ") })
+    }
+
+    @MainActor
+    func testTheKeyboardRowGoesBackToThePanelUsedLast() {
+        let app = XCUIApplication.minibook(scenario: "omarchy", autoConnect: true)
+        let keyboard = app.buttons["show-system-keyboard"].waitToExist(30)
+        // The finger takes the panel it lifts from.
+        keyboard.press(forDuration: 0.4, thenDragTo: app.buttons["show-workspaces"])
+        let map = app.element("workspace-map").waitToExist()
+        app.buttons["hide-panel"].waitToExist().tap()
+        XCTAssertTrue(map.waitForNonExistence(timeout: 5))
+        keyboard.tap()
+        app.buttons["accessory-dismiss"].waitToExist()
+        app.buttons["show-workspaces"].waitToExist().tap()
+        map.waitToExist()
+        XCTAssertTrue(app.buttons["accessory-dismiss"].waitForNonExistence(timeout: 5))
+    }
+
+    @MainActor
+    func testTheTrackpadUnderTheMapGrowsOverItWhileAFingerCrossesIt() {
+        let app = XCUIApplication.minibook(scenario: "omarchy", autoConnect: true)
+        app.buttons["show-workspaces"].waitToExist(30).tap()
+        let workspace = app.buttons["workspace-2"].waitToExist()
+        let start = app.element("deck-trackpad").waitToExist().coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: workspace.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "0 key presses, 0 clicks"), "\(app.remoteDisplay.value ?? "")")
+        // With the finger up the map is a map again.
+        XCTAssertTrue(workspace.waitToExist().isHittable)
+        workspace.tap()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "2 key presses"), "\(app.remoteDisplay.value ?? "")")
     }
 
     @MainActor
@@ -366,7 +399,9 @@ final class SessionFlowTests: XCTestCase {
     func testTheGuideAndLandscapePadLeaveTheDesktopUsable() throws {
         let app = XCUIApplication.minibook(autoConnect: true)
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
-        app.buttons["gesture-guide"].waitToExist().tap()
+        XCTAssertFalse(app.buttons["gesture-guide"].exists, "only the demo has a button for the guide")
+        app.buttons["more-menu"].waitToExist().tap()
+        app.buttons["Controls and Gestures"].firstMatch.waitToExist().tap()
         app.buttons["close-guide"].waitToExist().tap()
         app.buttons["show-trackpad"].waitToExist().tap()
         app.element("deck-trackpad").waitToExist()
@@ -447,44 +482,10 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 10))
     }
 
-    /// On the compact strip Actual Size and Scale to Fit share one space.
-    @MainActor
-    func testZoomButtonsScaleToFitAndActualSize() throws {
-        let app = XCUIApplication.minibook(autoConnect: true)
-        app.remoteDisplay.waitToExist()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
-        app.showControls()
-        if !app.buttons["actual-size"].exists {
-            try checkZoomInViewMenu(app)
-            return
-        }
-        let fitted = app.remoteDisplay.value as? String ?? ""
-        let fit = app.buttons["scale-to-fit"]
-        let separateButtons = fit.exists
-        if separateButtons { XCTAssertFalse(fit.isEnabled, "already fitted") }
-        app.buttons["actual-size"].tap()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "zoom 100 %"))
-        XCTAssertTrue(fit.waitToExist().isEnabled)
-        fit.tap()
-        let zoom = fitted.components(separatedBy: ", ").first { $0.hasPrefix("zoom ") } ?? "zoom"
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: zoom), "back to the fitted zoom")
-        if separateButtons {
-            XCTAssertFalse(fit.isEnabled)
-        } else {
-            XCTAssertTrue(fit.waitForNonExistence(timeout: 5))
-            app.buttons["actual-size"].waitToExist()
-        }
-        // With one display and no monitor, the View menu has nothing to hold and is left out.
-        app.buttons["more-menu"].tap()
-        app.buttons["Disconnect"].waitToExist()
-        XCTAssertFalse(app.buttons["view-menu"].exists)
-    }
-
     @MainActor
     func testZoomCommandsInTheCompactLaptopRow() throws {
         let app = openSessionForControls(docked: true)
-        try XCTSkipUnless(app.windows.firstMatch.frame.width < 540, "The laptop row fits both zoom buttons")
-        XCTAssertFalse(app.buttons["actual-size"].exists)
+        try XCTSkipIf(app.element("zoom").exists, "The laptop row fits the zoom control")
         try checkZoomInViewMenu(app)
     }
 
@@ -840,7 +841,7 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertFalse(app.buttons["enter-full-screen"].exists)
         XCTAssertFalse(sessionTitle(in: app).exists)
         XCTAssertFalse(app.buttons["exit-full-screen"].exists)
-        app.buttons["scale-to-fit"].waitToExist()
+        app.element("zoom").waitToExist()
         XCTAssertFalse(app.buttons["Full Screen"].exists)
         let top = app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08))
         let grip = app.buttons["collapse-controls"].waitToExist()
@@ -921,6 +922,26 @@ final class SessionFlowTests: XCTestCase {
         grip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).doubleTap()
         app.buttons["expand-controls"].waitToExist()
         XCTAssertTrue((app.remoteDisplay.value as? String ?? "").contains("0 clicks"))
+    }
+
+    @MainActor
+    func testATapThatClosesAMenuDoesNotClickTheDesktopOrTheTrackpad() {
+        let app = XCUIApplication.minibook(autoConnect: true)
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        app.buttons["show-trackpad"].waitToExist().tap()
+        let pad = app.element("deck-trackpad").waitToExist()
+        let picture = app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.2))
+        let trackpad = pad.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.95))
+        for outside in [picture, trackpad] {
+            app.buttons["more-menu"].waitToExist().tap()
+            let item = app.buttons["Compose Text…"].firstMatch.waitToExist()
+            outside.tap()
+            XCTAssertTrue(item.waitForNonExistence(timeout: 5))
+            XCTAssertTrue((app.remoteDisplay.value as? String ?? "").contains("0 clicks, 0 secondary clicks"))
+        }
+        // The next one counts.
+        trackpad.tap()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 clicks"))
     }
 
     @MainActor
