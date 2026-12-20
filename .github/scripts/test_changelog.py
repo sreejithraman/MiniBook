@@ -85,16 +85,36 @@ class ChangelogTests(unittest.TestCase):
             self.assertIn("Please try it.", notes)
             self.assertRegex(notes, r"Full list: https://\S+$")
 
+    def test_the_newest_entry_is_never_dropped(self):
+        self.changelog("- " + "x" * 3800, "- Older entry.")
+        self.assertIn("New in this build:\n• xxx", self.notes("1.2.0", self.base))
+        self.changelog("- " + "x" * 4000)
+        self.assertNotEqual(self.run_script("notes").returncode, 0)
+
+    def test_an_entry_merged_after_a_version_change_still_reaches_testers(self):
+        file = self.root / "CHANGELOG.md"
+        file.write_text(file.read_text() + "- Late entry.\n")
+        notes = self.notes("1.2.0", self.base)
+        self.assertTrue(notes.startswith("New in this build:\n• Late entry.\n\n"), notes)
+        self.assertNotIn("Last version.", notes)
+
+    def test_notes_default_to_the_project_version(self):
+        self.assertEqual(self.notes(), self.notes("1.2.0"))
+
     def test_a_version_without_a_section_fails(self):
         self.changelog("- Entry.", version="1.3.0")
-        self.assertNotEqual(self.run_script("notes", "1.2.0").returncode, 0)
+        self.assertNotEqual(self.run_script("notes").returncode, 0)
         self.assertFalse(self.check("Changelog: none"))
 
     def test_app_changes_need_an_entry(self):
-        for path in ["App/MiniBook/View.swift", "Packages/Kit/Sources/Kit/Session.swift"]:
+        for path in ["App/MiniBook/View.swift", "Packages/Kit/Sources/Kit/Session.swift",
+                     "App/MiniBook/Café.swift", "Package.swift"]:
             with self.subTest(path):
                 self.write(path, "new")
                 self.assertFalse(self.check("Mentions Changelog: none in passing"))
+                self.assertFalse(self.check("Changelog:\nnone"))
+                self.changelog("- ", "- Older entry.")
+                self.assertFalse(self.check())
                 self.assertTrue(self.check("Summary\r\n\r\nChangelog: none\r\n"))
                 self.changelog("- New entry.", "- Older entry.")
                 self.assertTrue(self.check())

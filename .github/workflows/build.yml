@@ -74,6 +74,10 @@ jobs:
       - name: Check changelog rules
         run: .github/scripts/test_changelog.py
 
+      # Before any Mac job, and on main too: after the upload is too late to find notes missing.
+      - name: Preview What to Test for this version
+        run: Scripts/changelog.py notes
+
       - name: Check pull request selection
         run: .github/scripts/test-ci.sh
 
@@ -355,6 +359,11 @@ jobs:
     name: Verify Apple processing and What to Test
     needs: [archive, upload]
     if: needs.upload.outputs.uploaded == 'true' && vars.MINIBOOK_BETA_DELIVERY_ENABLED == 'true'
+    # One at a time, so that each build knows whether the one before it reached testers.
+    concurrency:
+      group: testflight-notes
+      cancel-in-progress: false
+      queue: max
     runs-on: ubuntu-24.04
     environment: apple-release
     timeout-minutes: 40

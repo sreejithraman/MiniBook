@@ -20,7 +20,8 @@ made from the section for its version, so write entries as plain text for tester
 - If High Performance needs an encrypted connection, MiniBook now says so instead of blaming your
   account's permissions.
 - VNC sessions could get stuck when the other computer closed the connection. They now end.
-- A Mac you saved by its Tailscale or VPN address no longer appears again under On This Network.
+- Once you've connected to a Mac you saved by its Tailscale or VPN address, it no longer appears
+  again under On This Network.
 - The app has a new name, MiniBook, and a new icon.
 - The keyboard and trackpad switch in the laptop layout is easier to read and tap.
 - Sound from your Mac stops when you leave the app and resumes when you return. This also fixes a

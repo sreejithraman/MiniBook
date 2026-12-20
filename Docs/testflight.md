@@ -40,11 +40,8 @@ will notice, in plain text, and what to try if that isn't obvious. The `checks` 
 one. For a change nobody will notice, put `Changelog: none` on its own line in the pull request
 description. After editing the description, re-run the failed job.
 
-Preview the notes with the commit of the last beta:
-
-```sh
-Scripts/changelog.py notes 1.1.0 <commit>
-```
+`Scripts/changelog.py notes` previews the current version's notes. Add the version and the
+[last beta's commit](#resolve-a-blocked-build) to see what the next build will list as new.
 
 A new marketing version needs its own `## <version>` section at the top of the changelog.
 
@@ -86,9 +83,18 @@ A new marketing version needs its own `## <version>` section at the top of the c
 - **Failed tests or signing.** Fix the reported cause, then dispatch a fresh build. Re-running the
   upload job would reuse a build number that Apple may already have received. This includes a
   signing runner without the archive's Xcode, which happens while GitHub updates its images.
-- **Processing timeout or missing notes.** Re-run only the failed notes job. From the same commit
-  with [asc](https://github.com/rorkai/App-Store-Connect-CLI) 7.18.0 authenticated, the equivalent
-  command is `Scripts/testflight-notes.sh <version> <build> <commit of the last beta>`. It never uploads another binary. If
+- **Processing timeout or missing notes.** Re-run only the failed notes job. If that isn't possible,
+  run `Scripts/testflight-notes.sh <version> <build> <commit of the last beta>` from the same commit
+  with [asc](https://github.com/rorkai/App-Store-Connect-CLI) 7.18.0 authenticated. It never uploads
+  another binary. The last beta is the one delivered before this build, whose run number is the
+  build number minus three. This prints its commit:
+
+  ```sh
+  GITHUB_REPOSITORY=sreejithraman/MiniBook .github/scripts/last-beta.sh <run number>
+  ```
+
+  If it prints nothing, leave the commit out. Notes sent by hand aren't recorded on GitHub, so the
+  next build lists the same entries as new again. If
   asc reports `failed to create TestFlight app localization for locale "en-US"`, save the English
   (US) test information as in [step 2](#configure-a-release-environment), then re-run only the
   failed notes job.

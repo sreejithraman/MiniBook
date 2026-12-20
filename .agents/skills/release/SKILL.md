@@ -32,7 +32,7 @@ release tags separate from a beta upload. Never include credentials in the repos
   notes on their own. Never resubmit a build already accepted by Apple.
 - For a manual upload outside CI, use the tested run's `MiniBook.xcarchive` artifact and compare
   its SHA-256, version and build with the run summary. Use `Scripts/sign-archive.sh check upload`
-  and then `Scripts/sign-archive.sh upload <archive>`. Run `Scripts/testflight-notes.sh <version>
-  <build> <commit of the last beta>` from the matching commit.
+  and then `Scripts/sign-archive.sh upload <archive>`. Then
+  [send its notes](../../../Docs/testflight.md#resolve-a-blocked-build) from the matching commit.
 - Verify the exact iOS build in the internal group and check for missing compliance or another
   distribution hold. Report the commit, version, build, run link and verified availability.

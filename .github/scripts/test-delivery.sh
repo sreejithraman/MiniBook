@@ -108,7 +108,9 @@ case "$*" in
             {id:6, run_number:6, event:"push", head_sha:"superseded"},
             {id:5, run_number:5, event:"workflow_dispatch", head_sha:"delivered"},
             {id:4, run_number:4, event:"push", head_sha:"older"}]}' ;;
-    *runs/6/jobs*) jq -n '{jobs:[{name:"Verify Apple processing and What to Test", conclusion:"skipped"}]}' ;;
+    *runs/6/jobs*)
+        [[ "${GH_CASE:-}" != outage ]] || { echo "HTTP 502" >&2; exit 1; }
+        jq -n '{jobs:[{name:"Verify Apple processing and What to Test", conclusion:"skipped"}]}' ;;
     *runs/[459]/jobs*) jq -n '{jobs:[{name:"Verify Apple processing and What to Test", conclusion:"success"}]}' ;;
     *) exit 1 ;;
 esac
@@ -117,6 +119,9 @@ chmod +x "$work/gh"
 export GITHUB_REPOSITORY=example/app
 [[ "$(.github/scripts/last-beta.sh 8)" == delivered ]]
 [[ -z "$(.github/scripts/last-beta.sh 4)" ]]
+# An outage must not pass for a skipped job and pick an older beta.
+export GH_CASE=outage
+reject .github/scripts/last-beta.sh 8
 grep -qF 'name: Verify Apple processing and What to Test' .github/workflows/build.yml
 
 # No upload from a branch, a developer's Mac, or an unconfigured environment.
