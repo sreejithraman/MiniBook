@@ -453,6 +453,21 @@ struct CursorCompositionTests {
         #expect(tall.height == 30)
     }
 
+    @Test func aPictureIsBlackOnlyWhenNothingIsOnIt() async throws {
+        let renderer = DisplayRenderer()
+        #expect(await !renderer.showsOnlyBlack())
+        // Video coding may leave black a shade off.
+        renderer.submit(try makeFrame(width: 640, height: 360) { x, _ in RGB(UInt8(x % 4), 0, UInt8(x % 3)) })
+        #expect(await renderer.showsOnlyBlack())
+        // One dim line of small text.
+        renderer.submit(try makeFrame(width: 640, height: 360) { x, y in (301...306).contains(x) && (203...210).contains(y) ? .grey : .black })
+        #expect(await !renderer.showsOnlyBlack())
+        for colour in [RGB.red, .green, .blue] {
+            renderer.submit(try makeFrame(width: 8, height: 8) { _, _ in colour })
+            #expect(await !renderer.showsOnlyBlack())
+        }
+    }
+
     @Test func snapshotLeavesThePointerOut() throws {
         let renderer = DisplayRenderer()
         renderer.setGeometry(geometry())

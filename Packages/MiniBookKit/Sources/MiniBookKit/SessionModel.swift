@@ -93,6 +93,9 @@ public final class SessionModel: Identifiable {
     /// The spoken equivalent of the local practice desktop's checklist.
     public private(set) var demoProgress: String?
     public private(set) var isRemoteScreenLocked = false
+    /// The remote screen has been black for a while, most likely asleep. ``wakeRemoteScreen()`` wakes it.
+    public private(set) var isRemoteScreenAsleep = false
+    @ObservationIgnored private var sleepingScreen = SleepingScreen()
     public private(set) var isAudioMuted: Bool
     /// High Dynamic Range: High Performance displays are HDR where the screen showing them can
     /// show it. On unless the user turned it off; kept across sessions.
@@ -645,6 +648,7 @@ public final class SessionModel: Identifiable {
         setFeatures(SessionFeatures(session.capabilities))
         hasFirstFrame = false
         isRemoteScreenLocked = false
+        sleepingScreen.userArrived(at: dependencies.clock.uptime)
         heldButtons = []
         prompts.connectionSucceeded()
         networkRetries = 0
@@ -696,6 +700,7 @@ public final class SessionModel: Identifiable {
             }
         })
         startCapabilityConsumers(for: session)
+        watchForSleepingScreen()
         if case .disconnected(let reason) = session.state { sessionEnded(reason) }
     }
 
@@ -881,6 +886,7 @@ public final class SessionModel: Identifiable {
         externalRenderer.stop()
         externalShownDisplay = nil
         session = nil
+        isRemoteScreenAsleep = false
         demoProgress = nil
         uiState.isPasswordEntryPresented = false
         uiState.presentedTool = nil
@@ -935,6 +941,44 @@ public final class SessionModel: Identifiable {
                 self.beginConnecting(reconnectAttempt: next)
             }
         }
+    }
+
+    // MARK: Sleeping screen
+
+    /// Wakes a Hyprland desktop's screen, if that is what a black picture means; see ``SleepingScreen``.
+    private func watchForSleepingScreen() {
+        guard info?.desktopEnvironment == .hyprland, acceptsInput else { return }
+        let token = attempt
+        let clock = dependencies.clock
+        sessionTasks.append(Task { [weak self, renderer] in
+            var looked: (frame: UInt64, isBlack: Bool)?
+            while !Task.isCancelled {
+                let frame = renderer.frameCount
+                if looked?.frame != frame { looked = (frame, await renderer.showsOnlyBlack()) }
+                guard let self, self.attempt == token, !Task.isCancelled else { return }
+                // The picture may also be the last connection's.
+                if !self.isInBackground { self.noteScreen(isDark: !self.hasFirstFrame || looked?.isBlack == true) }
+                try? await clock.sleep(for: .milliseconds(250))
+            }
+        })
+    }
+
+    private func noteScreen(isDark: Bool) {
+        if sleepingScreen.note(isDark: isDark, at: dependencies.clock.uptime) { tapShift() }
+        let isAsleep = hasFirstFrame && sleepingScreen.isReported
+        if isRemoteScreenAsleep != isAsleep { isRemoteScreenAsleep = isAsleep }
+    }
+
+    public func wakeRemoteScreen() {
+        sleepingScreen.userAnswered()
+        isRemoteScreenAsleep = false
+        tapShift()
+    }
+
+    /// The key that does the least: it types nothing, also into a lock screen's password.
+    private func tapShift() {
+        guard acceptsInput else { return }
+        send(translator.stroke(.leftShift))
     }
 
     // MARK: Workspaces
@@ -1395,6 +1439,7 @@ public final class SessionModel: Identifiable {
         let wasInBackground = isInBackground
         isInBackground = false
         isDeviceLocked = false
+        if wasInBackground { sleepingScreen.userArrived(at: dependencies.clock.uptime) }
         clipboard.setActive(true)
         updateDormancy()
         dialHeldReconnect()

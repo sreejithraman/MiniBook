@@ -21,6 +21,10 @@ made from the section for its version, so write entries as plain text for tester
 - Windows lost off every screen of your Omarchy desktop, such as old “not responding” messages, no
   longer fill its workspaces. The map counts them on the workspace you're on instead. Tap “off
   screen” there to bring one back or close it.
+- WayShare desktops now connect in High Performance over cellular too, instead of dropping to Standard
+  Mode. MiniBook asks for less data there, so fast movement may look softer than on Wi-Fi.
+- Connecting to a locked Omarchy desktop no longer shows just a black picture: MiniBook wakes its
+  screen. If the screen goes dark again while you're connected, tap “Screen asleep. Tap to wake.”
 - SSH sign-in details for a computer are now always under Edit → SSH, with or without the tunnel.
 - Reconnecting to a WayShare server no longer replaces something you've just copied with something
   older you sent there. To try it over an encrypted connection, set the clipboard to Automatically,

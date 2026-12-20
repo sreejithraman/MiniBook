@@ -119,6 +119,34 @@ enum Imaging {
         )
     }
 
+    /// Whether every pixel is black, or as good as: video coding may leave a black screen a shade
+    /// off. Looks at every other pixel of every fourth row, which no line of text fits between, and
+    /// at a few of them first, since most pictures are not black. Formats it cannot read are not.
+    static func isBlack(_ surface: CVReadOnlyPixelBuffer) -> Bool {
+        surface.withUnsafeBuffer { buffer in
+            // The bits of a pixel that are 0 while each of its colours is below 8 of 255.
+            let bright: UInt32
+            switch CVPixelBufferGetPixelFormatType(buffer) {
+            case kCVPixelFormatType_32BGRA: bright = 0x00f8_f8f8
+            case kCVPixelFormatType_ARGB2101010LEPacked: bright = 0x3e0 << 20 | 0x3e0 << 10 | 0x3e0
+            default: return false
+            }
+            guard CVPixelBufferLockBaseAddress(buffer, .readOnly) == kCVReturnSuccess else { return false }
+            defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+            let (width, height) = (CVPixelBufferGetWidth(buffer), CVPixelBufferGetHeight(buffer))
+            let bytesPerRow = CVPixelBufferGetBytesPerRow(buffer)
+            guard width > 0, height > 0, let base = CVPixelBufferGetBaseAddress(buffer) else { return false }
+            func isBlack(everyRow rows: Int, everyColumn columns: Int) -> Bool {
+                for y in stride(from: 0, to: height, by: rows) {
+                    let row = base.advanced(by: y * bytesPerRow).assumingMemoryBound(to: UInt32.self)
+                    for x in stride(from: 0, to: width, by: columns) where UInt32(littleEndian: row[x]) & bright != 0 { return false }
+                }
+                return true
+            }
+            return isBlack(everyRow: max(1, height / 24), everyColumn: max(1, width / 24)) && isBlack(everyRow: 4, everyColumn: 2)
+        }
+    }
+
     /// Reads a surface back into an image the caller owns, optionally scaled down so that neither
     /// side exceeds `maximumPixelDimension`. The image is opaque (a surface's alpha byte is
     /// undefined). A BGRA surface keeps its own colour space; a 10-bit one becomes the SDR picture

@@ -85,6 +85,9 @@ struct SessionTiming: Sendable {
     var pasteboardFetchLimit: Duration = .seconds(10)
     /// The media configuration the first offer asks for; later ones step down from it as the path demands.
     var bandwidthProfile: MediaOffer.BandwidthProfile = .full
+    /// The most bandwidth WayShare is told of, in kbit/s; it has no profile but the full one, and
+    /// starts at 20 Mbit/s.
+    var wayshareBandwidthLimit: UInt16?
     /// The length of each window the loss rule looks at.
     var lossWindow: Duration = .seconds(5)
     /// The fewest packets a window must expect for its loss to count.

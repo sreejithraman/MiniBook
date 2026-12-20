@@ -532,6 +532,7 @@ actor SimulatedEngine {
     private var generation: UInt64 = 0
     private var frameCounter: UInt64 = 0
     private var typedText = ""
+    private var lastInput: ContinuousClock.Instant?
     private var scrollTotal = (x: 0.0, y: 0.0)
     private var buttonsDown: PointerButtons = []
     private var clicks: [DisplayID: [PixelPoint]] = [:]
@@ -651,6 +652,7 @@ actor SimulatedEngine {
             if progress != previous?.progress { core.events.send(.notice(.message(progress))) }
         }
         if advanceCounter { frameCounter += 1 }
+        let isAsleep = core.scenario.displaysSleepAfter.map { limit in lastInput.map { .now - $0 >= limit } ?? true } ?? false
         let (clipboardText, files, viewerDrag, isFileLifted) = core.shared.withLock {
             ($0.remoteClipboard.first?.text, $0.filesEcho, $0.viewerDrag, $0.ownDrag != nil)
         }
@@ -672,6 +674,7 @@ actor SimulatedEngine {
             }
             content.clicks = clicks[screens[index].display.id] ?? []
             content.frameCounter = frameCounter
+            content.isAsleep = isAsleep
             let damage = screens[index].canvas.update(to: content)
             screens[index].content = content
             guard core.scenario.sendsFrames, !damage.isEmpty, let surface = screens[index].canvas.snapshot() else { continue }
@@ -688,6 +691,7 @@ actor SimulatedEngine {
     }
 
     private func absorb(_ event: InputEvent) {
+        if event != .releaseAll { lastInput = .now }
         switch event {
         case .key(let key):
             echo.modifiers = Self.describe(key.modifiers)

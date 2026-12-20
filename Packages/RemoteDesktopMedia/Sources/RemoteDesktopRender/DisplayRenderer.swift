@@ -387,6 +387,13 @@ public final class DisplayRenderer: Sendable {
         }
     }
 
+    /// Whether the last frame is black all over, as a sleeping screen's is. Read on the CPU, and off
+    /// the caller's actor: a black frame is looked at from end to end.
+    @concurrent public func showsOnlyBlack() async -> Bool {
+        guard let frame = state.withLock({ $0.inputs.frame }) else { return false }
+        return Imaging.isBlack(frame.surface)
+    }
+
     /// The last frame as an image, without the pointer, optionally scaled down so that neither side
     /// exceeds `maximumPixelDimension`. Read back on the CPU; does not need a GPU.
     public func snapshot(maximumPixelDimension: Int? = nil) -> CGImage? {

@@ -59,6 +59,8 @@ struct SimulatedDesktopContent: Sendable, Equatable {
     var isFolderHighlighted = false
     /// The file is being dragged away: what stays behind is faint.
     var isFileLifted = false
+    /// The display is off, and its picture black.
+    var isAsleep = false
 
     struct DesktopItems: Sendable, Equatable {
         var folder: String
@@ -182,6 +184,13 @@ final class SimulatedCanvas {
 
     private func draw(_ content: SimulatedDesktopContent) -> DamageRegion {
         defer { drawn = content }
+        if content.isAsleep {
+            if drawn?.isAsleep == true { return DamageRegion() }
+            context.setFillColor(CGColor(gray: 0, alpha: 1))
+            context.fill(bounds)
+            return .full(pixelSize)
+        }
+        if drawn?.isAsleep == true { drawn = nil }
         if let practice = content.practice {
             // The pointer travels on its own cursor stream. Idle frames and motion need no new bitmap.
             if drawn?.practice == practice, drawn?.typedText == content.typedText { return DamageRegion() }

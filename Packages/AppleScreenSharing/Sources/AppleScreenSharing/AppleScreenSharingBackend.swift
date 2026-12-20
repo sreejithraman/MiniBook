@@ -234,11 +234,17 @@ public struct AppleScreenSharingBackend: RemoteDesktopBackend {
                     isMetered = await Self.pathIsMetered()
                 }
             }
+            let isMac = ARDConnection.isMac(offering: established.offeredSecurityTypes)
             if isMetered {
-                diagnostics?("on a cellular or metered network: starting in the constrained media profile")
+                diagnostics?("on a cellular or metered network: holding the media to a lower rate")
                 timing.bandwidthProfile = .constrained
             }
-            let isMac = ARDConnection.isMac(offering: established.offeredSecurityTypes)
+            if !isMac, timing.bandwidthProfile == .constrained {
+                // WayShare 0.4 knows Screen Sharing's own profile alone ("unsupported negotiator mode
+                // 5") and ends the session at any other. It does follow the bandwidth it is told of.
+                timing.bandwidthProfile = .full
+                timing.wayshareBandwidthLimit = Self.meteredWayShareBandwidth
+            }
             // WayShare uses 4:2:0 HEVC. It does not need the Mac's 4:4:4 hardware decoder.
             let wantsMacCodec = mode == .highPerformance && (isMac || videoCodec != .automatic)
             let session = ARDSession(
@@ -325,6 +331,10 @@ public struct AppleScreenSharingBackend: RemoteDesktopBackend {
         }
         throw .authenticationFailed(detail: previousFailure)
     }
+
+    /// What WayShare is told a metered path carries, in kbit/s. More than the 6 Mbit/s a Mac keeps
+    /// to: its strips are coded apart from each other, which takes more.
+    static let meteredWayShareBandwidth: UInt16 = 10_000
 
     /// Whether the device's current network path is cellular or marked expensive.
     static func pathIsMetered() async -> Bool {

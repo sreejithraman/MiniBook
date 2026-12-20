@@ -398,6 +398,17 @@ private struct StageStatus: View {
             .allowsHitTesting(false)
             .accessibilityElement()
             .accessibilityLabel("Resizing the display")
+        case .connected where session.isRemoteScreenAsleep:
+            Button { session.wakeRemoteScreen() } label: {
+                Label("Screen asleep. Tap to wake.", systemImage: "moon.zzz.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+            }
+            .buttonStyle(.glass)
+            .environment(\.colorScheme, .dark)
+            .padding()
+            .accessibilityIdentifier("wake-screen")
         case .reconnecting:
             dimmed {
                 ProgressView().controlSize(.large)
