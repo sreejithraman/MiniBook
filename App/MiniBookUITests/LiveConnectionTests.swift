@@ -114,7 +114,7 @@ final class LiveConnectionTests: XCTestCase {
     func testSSHTunnelWithFiles() throws {
         let host = try host()
         let app = launchAndAdd(host) { app in
-            app.staticTexts["SSH Tunnel"].tap()
+            app.staticTexts["SSH"].tap()
             let toggle = app.switches["use-ssh-tunnel"].waitToExist()
             if (toggle.value as? String) != "1" { toggle.switches.firstMatch.exists ? toggle.switches.firstMatch.tap() : toggle.tap() }
         }

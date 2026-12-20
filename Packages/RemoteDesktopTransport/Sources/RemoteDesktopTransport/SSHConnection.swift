@@ -363,9 +363,16 @@ public final class SSHConnection: Sendable {
         }
     }
 
-    public func run(_ command: String) async throws -> (output: Data, errors: Data, status: Int32) {
-        let result = try await session.run(command)
-        return (result.standardOutput, result.standardError, result.exitStatus)
+    /// Runs a command in the account's login shell. Throws ``TransportError/closed`` only when the
+    /// connection itself is gone, and another error when just this command could not be run or
+    /// printed more than `limit` bytes.
+    public func run(_ command: String, limit: Int = .max) async throws -> (output: Data, errors: Data, status: Int32) {
+        do {
+            let result = try await session.run(command, limit: limit)
+            return (result.standardOutput, result.standardError, result.exitStatus)
+        } catch SSHError.transportClosed, SSHError.transportFailed, SSHError.disconnected {
+            throw TransportError.closed
+        }
     }
 
     func openSFTP() async throws -> SFTPClient {

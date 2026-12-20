@@ -50,8 +50,9 @@ extension SimulatedSessionCore {
             ? .unavailable(.requiresMode(.standard))
             : .available(SimulatedQuality())
         capabilities.control = .available(SimulatedControl(core: self))
-        // Diagnostic actions only echo their name. The practice desktop announces its checklist.
-        if !scenario.showsPracticeDesktop {
+        // Diagnostic actions only echo their name. The practice desktop announces its checklist, and
+        // they are a Mac's.
+        if !scenario.showsPracticeDesktop, scenario.desktopEnvironment == nil {
             capabilities.remoteActions = .available(SimulatedActions(core: self))
         }
         capabilities.curtain = isHighPerformance

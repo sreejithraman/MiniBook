@@ -69,6 +69,16 @@ private func cell(of layout: DeckLayout) -> (width: Double, height: Double) {
         }
     }
 
+    /// The workspace strip stands in for the function row, which leaves the keys full height.
+    @Test func underTheWorkspaceStripTheKeysHaveNoFunctionRow() throws {
+        let size = ViewSize(width: 653, height: 345)
+        let layout = DeckLayout(in: size, docked: true, functionRow: false)
+        let pad = try #require(layout.trackpadRegions.first)
+        #expect(layout.keyboard == .ansiCompact)
+        #expect(cell(of: layout).height >= 40)
+        #expect(pad.height >= 88 && pad.width == size.width)
+    }
+
     @Test(arguments: [Surface.iPhoneUpright, ViewSize(width: 402, height: 764),
                       ViewSize(width: 600, height: 350), ViewSize(width: 800, height: 200),
                       ViewSize(width: 834, height: 1120)])

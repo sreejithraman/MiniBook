@@ -725,20 +725,28 @@ public final class SSHSession: @unchecked Sendable {
         }
     }
 
-    /// Runs a command on the server and collects what it prints.
-    public func run(_ command: String) async throws -> CommandResult {
+    /// Runs a command on the server and collects what it prints. Throws if that is more than
+    /// `limit` bytes. Cancelled before the server has been asked, the command does not run.
+    public func run(_ command: String, limit: Int = .max) async throws -> CommandResult {
+        // libssh2 reports a channel it could not use over a lost connection as refused.
+        @Sendable func refusal(_ session: SSHSession) -> SSHError {
+            session.transportEnded ?? .channelRefused(session.lastErrorMessage())
+        }
         let pointer = try await perform(abandonable: false) { session -> Step<LibraryPointer> in
             guard let pointer = session.session else { return .failed(.disconnected) }
             if let channel = minibook_ssh2_channel_open_session(pointer) { return .done(LibraryPointer(raw: channel)) }
             let code = session.lastError()
-            return code == LIBSSH2_ERROR_EAGAIN ? .again : .failed(.channelRefused(session.lastErrorMessage()))
+            return code == LIBSSH2_ERROR_EAGAIN ? .again : .failed(refusal(session))
         }
         let channel = SSHChannel(session: self, channel: pointer)
         do {
+            try Task.checkCancellation()
             try await perform(abandonable: false) { session -> Step<Void> in
+                // Closing the session meanwhile freed its channels.
+                guard session.session != nil else { return .failed(.disconnected) }
                 let status = minibook_ssh2_channel_exec(pointer.raw, command)
                 if status == LIBSSH2_ERROR_EAGAIN { return .again }
-                return status == 0 ? .done(()) : .failed(.channelRefused(session.lastErrorMessage()))
+                return status == 0 ? .done(()) : .failed(refusal(session))
             }
             var output = Data()
             var errors = Data()
@@ -764,6 +772,9 @@ public final class SSHSession: @unchecked Sendable {
                     } else {
                         errorsOpen = false
                     }
+                }
+                if output.count + errors.count > limit {
+                    throw SSHError.library(code: LIBSSH2_ERROR_OUT_OF_BOUNDARY, message: "The command printed too much.")
                 }
                 if outputOpen, errorsOpen, !progressed { try await channel.waitForArrival(after: seen) }
             }

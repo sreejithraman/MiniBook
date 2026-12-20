@@ -1079,6 +1079,18 @@ final class SessionFlowTests: XCTestCase {
     }
 
     @MainActor
+    func testAnOmarchyDesktopShowsItsWorkspacesAndWindowsAboveTheKeyboard() {
+        let app = XCUIApplication.minibook(scenario: "omarchy", autoConnect: true, extra: ["-MiniBookFoldOverride", "docked"])
+        app.buttons["workspace-2"].waitToExist()
+        app.buttons["strip-show-windows"].waitToExist().tap()
+        app.buttons["Trust"].firstMatch.waitToExist().tap()
+        app.buttons["window-0xa1"].waitToExist()
+        XCTAssertFalse(app.buttons["strip-show-windows"].exists)
+        app.buttons["workspace-2"].waitToExist().tap()
+        XCTAssertTrue(app.buttons["window-0xa1"].waitForNonExistence(timeout: 10))
+    }
+
+    @MainActor
     func testDesktopOnlyClearsTheInputDeckAndRestoresControlsOnDemand() {
         let app = openSessionForControls()
         app.buttons["show-system-keyboard"].waitToExist().tap()

@@ -476,6 +476,17 @@ struct SessionMoreMenu: View {
                     .disabled(!session.canPresent(.composeText))
                     .accessibilityIdentifier("compose-text")
             }
+            if session.offersWindows {
+                Toggle(isOn: Binding(get: { session.showsWindows }, set: { session.setShowsWindows($0) })) {
+                    Label {
+                        Text("Show Windows")
+                        Text("Uses SSH")
+                    } icon: {
+                        Image(systemName: "macwindow.on.rectangle")
+                    }
+                }
+                .accessibilityIdentifier("show-windows")
+            }
             if !session.uiState.isDeckDocked {
                 Button("Desktop Only", systemImage: "display") { session.showDesktopOnly() }
                     .accessibilityIdentifier("desktop-only")

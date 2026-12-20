@@ -1,0 +1,715 @@
+// Copyright © 2026 Turing Software, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+import Foundation
+import RemoteDesktopCore
+import RemoteDesktopInteraction
+import RemoteDesktopSimulated
+import RemoteDesktopTransport
+import Synchronization
+import Testing
+@testable import MiniBookKit
+
+@Suite struct HyprlandStateTests {
+    private func state(clients: String, current: Int = 1, focused: String = #"{"address":"0xa"}"#) -> HyprlandState? {
+        HyprlandCommand.state(from: Data("""
+        {"clients":[\(clients)],"monitors":[{"focused":false,"activeWorkspace":{"id":9}},
+        {"focused":true,"activeWorkspace":{"id":\(current)}}],"window":\(focused)}
+        """.utf8))
+    }
+
+    private func client(_ address: String, _ app: String, _ title: String, workspace: Int = 1, x: Int = 0, mapped: Bool = true) -> String {
+        #"{"address":"\#(address)","class":"\#(app)","title":"\#(title)","mapped":\#(mapped),"at":[\#(x),0],"workspace":{"id":\#(workspace),"name":"x"},"pid":1}"#
+    }
+
+    @Test func windowsAreReadInScreenOrderUnderTheirApps() throws {
+        let state = try #require(state(clients: [
+            client("0xb", "org.gnome.Nautilus", "Home", x: 500), client("0xa", "foot", "~/app", x: 10), client("0xc", "chromium", "News", workspace: 21),
+        ].joined(separator: ",")))
+        #expect(state.currentWorkspace == 1)
+        #expect(state.focusedWindow == "0xa")
+        #expect(state.windows[1]?.map(\.label) == ["Foot", "Nautilus"])
+        #expect(state.windows[21]?.map(\.label) == ["Chromium"])
+        #expect(state.shownWorkspaces == [1, 2, 3, 4, 5, 21])
+    }
+
+    @Test func windowsOfOneAppAndWebAppsGoByTheirTitles() throws {
+        let state = try #require(state(clients: [
+            client("0xa", "foot", "~/app"), client("0xb", "foot", "~/notes", x: 1), client("0xc", "chrome-chatgpt.com__-Default", "ChatGPT", x: 2),
+        ].joined(separator: ",")))
+        #expect(state.windows[1]?.map(\.label) == ["~/app", "~/notes", "ChatGPT"])
+    }
+
+    /// Omarchy gives each monitor ten workspaces and numbers them 1 to 10 in its bar.
+    @Test func workspacesAreNumberedAsTheMonitorsOwnBarDoes() throws {
+        let json = """
+        {"clients":[\(client("0xa", "foot", "a", workspace: 21)),\(client("0xb", "zed", "b", workspace: 30)),\(client("0xc", "signal", "c", workspace: 2))],
+        "monitors":[{"name":"HDMI-A-1","focused":false,"activeWorkspace":{"id":2}},{"name":"HEADLESS-1","focused":true,"activeWorkspace":{"id":21}}],
+        "window":{"address":"0xa"},"blocks":"0:HDMI-A-1,1:,2:HEADLESS-1,"}
+        """
+        let state = try #require(HyprlandCommand.state(from: Data(json.utf8)))
+        #expect(state.isNumberedPerMonitor && state.currentWorkspace == 1)
+        #expect(state.windows.mapValues { $0.map(\.label) } == [1: ["Foot"], 10: ["Zed"]])
+        #expect(state.shownWorkspaces == [1, 2, 3, 4, 5, 10])
+
+        // A monitor the file does not know, or no such file, leaves Hyprland's numbers.
+        let plain = try #require(HyprlandCommand.state(from: Data(json.replacing("2:HEADLESS-1", with: "").utf8)))
+        #expect(!plain.isNumberedPerMonitor && plain.currentWorkspace == 21)
+        #expect(plain.windows.keys.sorted() == [2, 21, 30])
+    }
+
+    /// Scratchpads have negative numbers, and an address goes back into a command line.
+    @Test func scratchpadsUnmappedWindowsAndOddAddressesAreLeftOut() throws {
+        let state = try #require(state(clients: [
+            client("0xa", "foot", "a", workspace: -98), client("0xb", "foot", "b", mapped: false), client("0xa; reboot", "foot", "c"), client("", "foot", "d"),
+        ].joined(separator: ","), current: -98, focused: "{}"))
+        #expect(state.windows.isEmpty)
+        #expect(state.currentWorkspace == nil && state.focusedWindow == nil)
+        #expect(state.shownWorkspaces == [1, 2, 3, 4, 5])
+    }
+
+    /// The answer is another machine's to write, so no number in it may be too big to count with.
+    @Test(arguments: [("9223372036854775807", 21), ("-1", 21), ("1", Int.min), ("1", Int.max)])
+    func numbersNoDesktopHasAreLeftOut(block: String, workspace: Int) throws {
+        let json = """
+        {"clients":[\(client("0xa", "foot", "a", workspace: workspace))],
+        "monitors":[{"name":"HEADLESS-1","focused":true,"activeWorkspace":{"id":\(workspace)}}],"window":{},"blocks":"\(block):HEADLESS-1,"}
+        """
+        let state = try #require(HyprlandCommand.state(from: Data(json.utf8)))
+        #expect(state.windows.keys.allSatisfy { $0 == 21 } && state.shownWorkspaces.starts(with: [1, 2, 3, 4, 5]))
+    }
+
+    @Test(arguments: ["", "{\"clients\":HYPRLAND_INSTANCE_SIGNATURE not set!", "command not found"])
+    func anythingElseIsNotADesktop(output: String) {
+        #expect(HyprlandCommand.state(from: Data(output.utf8)) == nil)
+    }
+
+    /// The script is one single-quoted argument, so nothing in it may end the quotes.
+    @Test func commandsAreOneArgumentForAnyShell() {
+        for command in [HyprlandCommand.look, .focusWorkspace(21, perMonitor: false), .focusWorkspace(2, perMonitor: true), .focusWindow("0xa1")] {
+            #expect(command.commandLine.hasPrefix("exec sh -c '") && command.commandLine.hasSuffix("'"))
+            #expect(command.commandLine.count { $0 == "'" } == 2)
+        }
+        #expect(HyprlandCommand.focusWorkspace(21, perMonitor: false).commandLine.contains(#"hyprctl dispatch "hl.dsp.focus({ workspace = \"21\" })""#))
+    }
+
+    #if os(macOS)
+    /// The whole command line, run by the shells an account may have, against tools that answer as
+    /// Omarchy's do and note what they were asked.
+    @Test(arguments: ["/bin/sh", "/bin/zsh"]) func theCommandLineWorksInARealShell(shell: String) throws {
+        let home = FileManager.default.temporaryDirectory.appending(path: "omarchy-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: home) }
+        let tools = home.appending(path: "bin"), omarchy = home.appending(path: ".local/state/omarchy")
+        for folder in [tools, omarchy] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+        func install(_ name: String, _ script: String) throws {
+            let file = tools.appending(path: name)
+            try Data("#!/bin/sh\n\(script)\n".utf8).write(to: file)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
+        }
+        try install("systemctl", "echo OTHER=1; echo HYPRLAND_INSTANCE_SIGNATURE=abc_1")
+        try install("hyprctl", """
+        [ "$HYPRLAND_INSTANCE_SIGNATURE" = abc_1 ] || exit 1
+        case "$1" in
+        dispatch) printf "%s" "$2" > "$HOME/dispatched"; echo ok ;;
+        *) cat "$HOME/$1.json" ;;
+        esac
+        """)
+        for (name, answer) in [
+            ("clients", #"[\#(client("0xa", "foot", #"it is a \"test\""#, workspace: 21))]"#),
+            ("monitors", #"[{"name":"DP-1","focused":true,"activeWorkspace":{"id":21}}]"#),
+            ("activewindow", #"{"address":"0xa"}"#),
+        ] { try Data(answer.utf8).write(to: home.appending(path: "\(name).json")) }
+        try Data("0\tHDMI-A-1\tOne monitor\n2\tDP-1\tAnother monitor\n".utf8).write(to: omarchy.appending(path: "monitor-workspaces"))
+
+        let process = Process(), pipe = Pipe()
+        process.executableURL = URL(filePath: shell)
+        process.arguments = ["-c", HyprlandCommand.focusWindow("0xa").commandLine]
+        process.environment = ["HOME": home.path, "PATH": "\(tools.path):/usr/bin:/bin"]
+        process.standardOutput = pipe
+        try process.run()
+        let output = try pipe.fileHandleForReading.readToEnd() ?? Data()
+        process.waitUntilExit()
+        let state = try #require(HyprlandCommand.state(from: output))
+        #expect(state.currentWorkspace == 1 && state.windows[1]?.map(\.title) == [#"it is a "test""#])
+        #expect(try String(contentsOf: home.appending(path: "dispatched"), encoding: .utf8) == #"hl.dsp.focus({ window = "address:0xa" })"#)
+    }
+    #endif
+}
+
+@MainActor
+@Suite(.timeLimit(.minutes(1))) struct HyprlandDeskTests {
+    private struct Shell: SSHSessionHandle {
+        var server = Endpoint(host: "omarchy", port: 22)
+        var answer: @Sendable (String) async throws -> Data
+        func makeTunnel(to peer: Endpoint, hostFromServer: String) -> any TransportProvider { SimulatedTransport(peer: peer, isTunnelled: true) }
+        func makeFileTransfer() -> any FileTransfer { fatalError("not used") }
+        func run(_ command: String) async throws -> Data { try await answer(command) }
+        func close() async {}
+    }
+
+    @Test func itLooksOnlyWhileWatched() async throws {
+        let asked = Mutex(0)
+        let scripted = ScriptedHyprland()
+        let desk = HyprlandDesk(clock: SystemClock())
+        desk.connect(Shell { command in
+            asked.withLock { $0 += 1 }
+            return scripted.run(command)
+        })
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(asked.withLock { $0 } == 0 && desk.state == nil)
+        desk.beginWatching()
+        desk.beginWatching()
+        desk.endWatching()
+        try await waitUntil { desk.state != nil }
+        #expect(desk.state?.currentWorkspace == 1)
+        #expect(desk.state?.windows[1]?.map(\.label) == ["Foot", "Zed"])
+        desk.endWatching()
+    }
+
+    @Test func aWorkspaceIsShownAtOnceAndAnOlderAnswerDoesNotUndoIt() async throws {
+        let scripted = ScriptedHyprland()
+        let desk = HyprlandDesk(clock: SystemClock())
+        desk.connect(Shell { command in
+            // The look takes long enough to answer after the change that follows it.
+            let answer = scripted.run(command)
+            if !command.contains("dispatch") { try await Task.sleep(for: .milliseconds(80)) }
+            return answer
+        })
+        #expect(await desk.look())
+        let look = Task { await desk.look() }
+        try await Task.sleep(for: .milliseconds(10))
+        desk.focus(workspace: 2)
+        #expect(desk.state?.currentWorkspace == 2)
+        _ = await look.value
+        #expect(desk.state?.currentWorkspace == 2)
+        try await waitUntil { desk.state?.focusedWindow == "0xb1" }
+    }
+
+    /// An older answer can be back already, and only waiting for its turn, when a button is tapped.
+    @Test func anAnswerThatArrivedBeforeTheTapDoesNotUndoItEither() async throws {
+        let scripted = ScriptedHyprland()
+        let (gate, opener) = AsyncStream<Void>.makeStream()
+        let isGated = Mutex(false)
+        let desk = HyprlandDesk(clock: SystemClock())
+        desk.connect(Shell { command in
+            let answer = scripted.run(command)
+            if !command.contains("dispatch"), isGated.withLock({ $0 }) { for await _ in gate { break } }
+            return answer
+        })
+        #expect(await desk.look())
+        isGated.withLock { $0 = true }
+        let look = Task { await desk.look() }
+        try await Task.sleep(for: .milliseconds(50))
+        opener.finish()
+        // Keeps the main actor busy while the answer queues for it.
+        usleep(100_000)
+        desk.focus(workspace: 2)
+        _ = await look.value
+        #expect(desk.state?.currentWorkspace == 2)
+        try await waitUntil { desk.state?.focusedWindow == "0xb1" }
+    }
+
+    @Test func aWorkspaceOfTheMonitorsOwnIsReachedByItsNumber() async throws {
+        let clients = [ScriptedHyprland.Client(address: "0xa1", app: "foot", title: "", workspace: 21),
+                       ScriptedHyprland.Client(address: "0xb1", app: "zed", title: "", workspace: 22)]
+        let scripted = ScriptedHyprland(.init(block: 2, current: 21, clients: clients))
+        let desk = HyprlandDesk(clock: SystemClock())
+        desk.connect(Shell { scripted.run($0) })
+        #expect(await desk.look())
+        #expect(desk.state?.currentWorkspace == 1)
+        desk.focus(workspace: 2)
+        try await waitUntil { desk.state?.focusedWindow == "0xb1" }
+        #expect(desk.state?.currentWorkspace == 2)
+    }
+
+    @Test func aBrokenConnectionIsReportedOnce() async throws {
+        let isBroken = Mutex(false)
+        let scripted = ScriptedHyprland()
+        let desk = HyprlandDesk(clock: SystemClock())
+        var lost: [Bool] = []
+        desk.onConnectionLost = { [unowned desk] loss, worked in
+            if loss == .closed { lost.append(worked) }
+            desk.connect(nil)
+        }
+        desk.connect(Shell { command in
+            if isBroken.withLock({ $0 }) { throw TransportError.closed }
+            return scripted.run(command)
+        })
+        #expect(await desk.look())
+        isBroken.withLock { $0 = true }
+        // Nobody is told about windows that are not on screen.
+        #expect(await desk.look() == false)
+        #expect(lost.isEmpty && desk.state == nil)
+        desk.beginWatching()
+        defer { desk.endWatching() }
+        try await waitUntil { lost == [true] }
+    }
+
+    /// A shortcut asks for a fresh look, but not at the cost of the first, which says whether this
+    /// is a desktop at all.
+    @Test func aShortcutDuringTheFirstLookDoesNotSpoilIt() async throws {
+        let scripted = ScriptedHyprland()
+        let desk = HyprlandDesk(clock: SystemClock())
+        desk.connect(Shell { command in
+            try await Task.sleep(for: HyprlandDesk.shortcutDelay + .milliseconds(200))
+            return scripted.run(command)
+        })
+        desk.beginWatching()
+        defer { desk.endWatching() }
+        async let first = desk.look()
+        try await Task.sleep(for: .milliseconds(20))
+        desk.shortcutSent()
+        #expect(await first)
+    }
+
+    /// A monitor coming or going can spoil one answer, and a refused command is not a lost connection.
+    @Test func oneBadAnswerChangesNothingAndTheNextGoodOneIsShown() async throws {
+        let isBad = Mutex(false), refuses = Mutex(false)
+        let scripted = ScriptedHyprland()
+        let desk = HyprlandDesk(clock: SystemClock())
+        desk.onConnectionLost = { _, _ in Issue.record("The connection is fine.") }
+        desk.connect(Shell { command in
+            if refuses.withLock({ $0 }) { throw TransportError.unreachable(detail: "refused") }
+            return isBad.withLock { $0 } ? Data("{\"clients\":".utf8) : scripted.run(command)
+        })
+        #expect(await desk.look())
+        isBad.withLock { $0 = true }
+        #expect(await desk.look())
+        refuses.withLock { $0 = true }
+        #expect(await desk.look() == false)
+        refuses.withLock { $0 = false }
+        isBad.withLock { $0 = false }
+        #expect(await desk.look())
+    }
+
+    /// The tunnel's connection can be fine while one command hangs on it for good.
+    @Test func aCommandThatNeverAnswersIsGivenUpAndAskedAgain() async throws {
+        let asked = Mutex(0)
+        let desk = HyprlandDesk(clock: InstantClock())
+        var losses = 0
+        desk.onConnectionLost = { loss, _ in if loss == .silent { losses += 1 } }
+        desk.connect(Shell { _ in
+            asked.withLock { $0 += 1 }
+            // Deaf to being cancelled, as a blocked channel is.
+            await withUnsafeContinuation { (_: UnsafeContinuation<Void, Never>) in }
+            return Data()
+        })
+        desk.suspectConnection()
+        desk.beginWatching()
+        try await waitUntil { losses > 20 }
+        desk.endWatching()
+        // It keeps a channel on the connection, so nothing more is sent until it ends.
+        #expect(asked.withLock { $0 } == 1)
+    }
+
+    /// Commands sent together may run in any order, and a look among them must not undo what they do.
+    @Test func changesAreMadeInOrderHoweverFastTheyAreAskedFor() async throws {
+        let order = Mutex<[String]>([])
+        let scripted = ScriptedHyprland()
+        let desk = HyprlandDesk(clock: SystemClock())
+        desk.connect(Shell { command in
+            let digit = command.firstMatch(of: /workspace = ..(\d)/).map { String($0.1) }
+            // The first is the slowest.
+            if digit == "2" { try await Task.sleep(for: .milliseconds(80)) }
+            order.withLock { $0.append(digit ?? "look") }
+            return scripted.run(command)
+        })
+        #expect(await desk.look())
+        for number in [2, 4, 5, 3] + Array(repeating: 1, count: 8) + [3] { desk.focus(workspace: number) }
+        #expect(desk.isChanging && desk.state?.currentWorkspace == 3)
+        #expect(await desk.look())
+        #expect(!desk.isChanging && desk.state?.focusedWindow == "0xc1")
+        #expect(order.withLock { $0 } == ["look", "2", "4", "5", "3"] + Array(repeating: "1", count: 8) + ["3", "look"])
+    }
+
+    @Test func everybodyWhoLooksAtOnceSharesOneLook() async throws {
+        let asked = Mutex(0)
+        let scripted = ScriptedHyprland()
+        let desk = HyprlandDesk(clock: SystemClock())
+        desk.connect(Shell { command in
+            asked.withLock { $0 += 1 }
+            try await Task.sleep(for: .milliseconds(50))
+            return scripted.run(command)
+        })
+        async let first = desk.look()
+        desk.beginWatching()
+        async let second = desk.look()
+        #expect(await first)
+        #expect(await second)
+        #expect(asked.withLock { $0 } == 1)
+        desk.endWatching()
+    }
+}
+
+/// File transfer whose uploads wait to be let go.
+private final class HeldFiles: FileTransfer {
+    private let held = Mutex<[AsyncThrowingStream<TransferProgress, any Error>.Continuation]>([])
+    var isBusy: Bool { held.withLock { !$0.isEmpty } }
+    let canBrowse = true
+
+    func defaultUploadDirectory() async throws -> String { "/home/sam" }
+    func list(directory: String) async throws -> [RemoteFileEntry] { [] }
+    func upload(from localFile: URL, toDirectory remoteDirectory: String) -> AsyncThrowingStream<TransferProgress, any Error> {
+        AsyncThrowingStream { continuation in held.withLock { $0.append(continuation) } }
+    }
+    func download(_ remotePath: String, to localFile: URL) -> AsyncThrowingStream<TransferProgress, any Error> {
+        AsyncThrowingStream { $0.finish() }
+    }
+    func finish() { held.withLock { $0 }.forEach { $0.finish() } }
+}
+
+@MainActor
+@Suite(.timeLimit(.minutes(1))) struct WorkspaceStripSessionTests {
+    private static func omarchy() -> SimulationScenario {
+        var scenario = fastScenario()
+        scenario.desktopEnvironment = .hyprland
+        scenario.fileTransferCanBrowse = false
+        return scenario
+    }
+
+    /// `sessions` connections to one Omarchy desktop, whose SSH server lists its windows.
+    private static func withSSH(sessions: Int = 1, _ adjust: (inout ScriptedSSHConnector.Server) -> Void = { _ in }) throws -> (Fixture, ScriptedSSHConnector) {
+        var server = ScriptedSSHConnector.Server()
+        let scripted = ScriptedHyprland()
+        server.shell = { scripted.run($0) }
+        adjust(&server)
+        let connector = ScriptedSSHConnector(server)
+        var fixture = try Fixture(Array(repeating: omarchy(), count: sessions))
+        fixture.ssh = SSHServices(connector: connector, hostKeys: InMemoryKnownHostsStore(), keys: SSHKeyStore(secrets: fixture.secrets))
+        return (fixture, connector)
+    }
+
+    /// A connected session folded like a laptop, as the strip needs.
+    private func docked(_ fixture: Fixture) async throws -> SessionModel {
+        let model = try await fixture.connectedModel()
+        model.setDeckDocked(true)
+        return model
+    }
+
+    private func trust(_ model: SessionModel) async throws {
+        try await waitUntil { model.prompts.pending != nil }
+        model.prompts.reply(.trustHostKey(remember: true))
+        try await waitUntil { model.desk.state != nil }
+    }
+
+    private func keys(_ session: SimulatedSession) -> [KeyCode?] {
+        session.receivedInput.compactMap(\.key).filter { $0.phase == .down }.map(\.key)
+    }
+
+    @Test func onlyAHyprlandDesktopGetsTheStrip() async throws {
+        let mac = try await Fixture().connectedModel()
+        #expect(!mac.showsWorkspaceStrip && !mac.offersWindows)
+        mac.disconnect()
+        let linux = try await docked(Fixture([Self.omarchy()]))
+        #expect(linux.showsWorkspaceStrip)
+        linux.disconnect()
+        var fixture = try Fixture([Self.omarchy()])
+        fixture.computer.observeOnly = true
+        let watched = try await docked(fixture)
+        #expect(!watched.showsWorkspaceStrip)
+        watched.disconnect()
+    }
+
+    @Test func withoutSSHTheStripPressesShortcuts() async throws {
+        let fixture = try Fixture([Self.omarchy()])
+        let model = try await docked(fixture)
+        defer { model.disconnect() }
+        model.goToWorkspace(2)
+        model.goToWorkspace(10)
+        model.perform(OmarchyShortcut.menu)
+        // No shortcut reaches this one, so nothing is pressed.
+        model.goToWorkspace(21)
+        #expect(keys(fixture.backend.sessions[0]) == [.leftCommand, .digit2, .leftCommand, .digit0, .leftCommand, .space])
+    }
+
+    @Test func withSSHTheStripAsksHyprland() async throws {
+        let (fixture, _) = try Self.withSSH()
+        let model = try await docked(fixture)
+        defer { model.disconnect() }
+        #expect(model.offersWindows && !model.showsWindows)
+        model.setShowsWindows(true)
+        try await trust(model)
+        #expect(model.showsWindows)
+        model.goToWorkspace(3)
+        try await waitUntil { model.desk.state?.focusedWindow == "0xc1" }
+        let window = try #require(model.desk.state?.windows[2]?.last)
+        model.focusWindow(window)
+        try await waitUntil { model.desk.state?.currentWorkspace == 2 }
+        #expect(keys(fixture.backend.sessions[0]).isEmpty)
+
+        // The next session with this computer shows them without being asked.
+        let next = try await docked(fixture)
+        try await waitUntil { next.desk.state != nil }
+        next.setShowsWindows(false)
+        #expect(next.desk.state == nil && !next.showsWindows)
+        next.disconnect()
+        let last = try await docked(fixture)
+        #expect(!last.showsWindows)
+        last.disconnect()
+    }
+
+    /// A shortcut travels faster than a command, and must not close the window that had the focus.
+    @Test func closingAWindowJustTappedWaitsForItToHaveTheFocus() async throws {
+        let isFocused = Mutex(false), refuses = Mutex(false)
+        let scripted = ScriptedHyprland()
+        let (fixture, _) = try Self.withSSH {
+            $0.shell = { command in
+                while command.contains("dispatch"), !isFocused.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(5)) }
+                if refuses.withLock({ $0 }) { throw TransportError.unreachable(detail: "refused") }
+                return scripted.run(command)
+            }
+        }
+        let model = try await docked(fixture)
+        defer { model.disconnect() }
+        model.setShowsWindows(true)
+        try await trust(model)
+        let session = fixture.backend.sessions[0]
+        model.focusWindow(try #require(model.desk.state?.windows[2]?.last))
+        model.perform(OmarchyShortcut.close)
+        model.perform(OmarchyShortcut.menu)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(keys(session) == [.leftCommand, .space])
+        isFocused.withLock { $0 = true }
+        try await waitUntil { keys(session) == [.leftCommand, .space, .leftCommand, .w] }
+
+        // One that is gone by then leaves the focus elsewhere, where nothing is to be closed.
+        model.focusWindow(.init(id: "0xdead", label: "", title: ""))
+        model.perform(OmarchyShortcut.close)
+        await model.desk.waitForChanges()
+        // Nor is there anything to close before it is known what has the focus.
+        model.goToWorkspace(1)
+        model.perform(OmarchyShortcut.close)
+        model.goToWorkspace(3)
+        await model.desk.waitForChanges()
+        // A change that is refused leaves the focus where it was.
+        refuses.withLock { $0 = true }
+        model.focusWindow(try #require(model.desk.state?.windows[2]?.last))
+        model.perform(OmarchyShortcut.close)
+        await model.desk.waitForChanges()
+        model.perform(OmarchyShortcut.close)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(keys(session).count == 4)
+    }
+
+    @Test func windowsLostWithTheSessionComeBackWithIt() async throws {
+        let (fixture, connector) = try Self.withSSH(sessions: 2)
+        let model = try await docked(fixture)
+        defer { model.disconnect() }
+        // As the strip does while it is on screen.
+        model.desk.beginWatching()
+        defer { model.desk.endWatching() }
+        model.setShowsWindows(true)
+        try await trust(model)
+        // The connection dies between two looks, so it is the reconnected session that finds out.
+        await connector.handles[0].close()
+        fixture.backend.sessions[0].simulateDisconnect(.connectionLost(detail: ""))
+        try await waitUntil { fixture.backend.attempts == 2 && model.phase == .connected }
+        try await waitUntil { connector.logins.count == 2 && model.desk.state != nil }
+        #expect(model.showsWindows && model.banner == nil)
+    }
+
+    /// Picture in Picture reconnects in the background, where signing in could not ask for anything.
+    @Test func windowsWaitForTheAppToBeOnScreen() async throws {
+        let (fixture, connector) = try Self.withSSH(sessions: 2)
+        fixture.defaults.set(true, forKey: "session.windows.\(fixture.computer.id.uuidString)")
+        let model = try await docked(fixture)
+        defer { model.disconnect() }
+        try await trust(model)
+        model.files.signOut()
+        model.pictureInPictureChanged(isActive: true)
+        model.sceneDidResignActive()
+        model.sceneDidEnterBackground()
+        fixture.backend.sessions[0].simulateDisconnect(.connectionLost(detail: ""))
+        try await waitUntil { fixture.backend.attempts == 2 && model.phase == .connected }
+        #expect(connector.logins.count == 1 && !model.showsWindows)
+        model.sceneWillEnterForeground()
+        model.sceneDidBecomeActive()
+        try await waitUntil { connector.logins.count == 2 && model.desk.state != nil }
+    }
+
+    /// The server can take its time to show a key nobody has trusted yet.
+    @Test func aSignInUnderWayWhenTheAppLeavesWaitsForItsReturn() async throws {
+        let (fixture, connector) = try Self.withSSH { $0.delay = .milliseconds(200) }
+        let model = try await docked(fixture)
+        defer { model.disconnect() }
+        model.setShowsWindows(true)
+        try await waitUntil { connector.logins.count == 1 }
+        model.pictureInPictureChanged(isActive: true)
+        model.sceneDidResignActive()
+        model.sceneDidEnterBackground()
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(model.prompts.pending == nil && !model.showsWindows)
+        // Opened flat, there is nowhere to show them yet.
+        model.setDeckDocked(false)
+        model.sceneWillEnterForeground()
+        model.sceneDidBecomeActive()
+        #expect(!model.showsWindows)
+        model.setDeckDocked(true)
+        try await trust(model)
+        #expect(connector.logins.count == 2)
+    }
+
+    /// The one attempt made when the connection was lost can come before the server is back.
+    @Test func windowsComeBackWithTheAppAfterAServerThatWasDown() async throws {
+        let (fixture, connector) = try Self.withSSH()
+        let model = try await docked(fixture)
+        defer { model.disconnect() }
+        model.desk.beginWatching()
+        defer { model.desk.endWatching() }
+        model.setShowsWindows(true)
+        try await trust(model)
+        connector.server.failure = .unreachable(.timedOut)
+        await connector.handles[0].close()
+        try await waitUntil { connector.logins.count == 2 && !model.showsWindows }
+        connector.server.failure = nil
+        model.pictureInPictureChanged(isActive: true)
+        model.sceneDidResignActive()
+        model.sceneDidEnterBackground()
+        model.sceneWillEnterForeground()
+        model.sceneDidBecomeActive()
+        try await waitUntil { connector.logins.count == 3 && model.desk.state != nil }
+
+        // One that turns the login down would only do so again, and could ask for a passphrase each time.
+        connector.server.failure = .authenticationFailed
+        await connector.handles[1].close()
+        try await waitUntil { connector.logins.count == 4 && !model.showsWindows }
+        model.setDeckDocked(false)
+        model.setDeckDocked(true)
+        #expect(!model.showsWindows && connector.logins.count == 4)
+    }
+
+    /// The connection is the one Files uses, so closing it would cut off whatever it is moving.
+    @Test func hidingTheWindowsOrARefusedCommandLeavesFilesConnected() async throws {
+        let refuses = Mutex(false)
+        let scripted = ScriptedHyprland()
+        let (fixture, connector) = try Self.withSSH {
+            $0.shell = { command in
+                if refuses.withLock({ $0 }) { throw TransportError.unreachable(detail: "refused") }
+                return scripted.run(command)
+            }
+        }
+        let model = try await docked(fixture)
+        defer { model.disconnect() }
+        // Signed in by Files. The windows are not shown until somebody asks for them.
+        model.files.signIn()
+        try await waitUntil { model.prompts.pending != nil }
+        model.prompts.reply(.trustHostKey(remember: true))
+        try await waitUntil { model.files.isSignedIn }
+        #expect(!model.showsWindows && model.offersWindows)
+        model.setShowsWindows(true)
+        try await waitUntil { model.desk.state != nil }
+        refuses.withLock { $0 = true }
+        _ = await model.desk.look()
+        _ = await model.desk.look()
+        #expect(model.desk.state == nil && model.showsWindows)
+        model.setShowsWindows(false)
+        #expect(!model.showsWindows && model.files.isSignedIn)
+        #expect(connector.logins.count == 1 && connector.handles[0].isClosed == false)
+    }
+
+    /// Nothing is signed in for, and nobody asked anything, while there is no strip to show it in.
+    @Test func savedWindowsWaitForTheFoldAndOneRefusalIsEnough() async throws {
+        let (fixture, connector) = try Self.withSSH(sessions: 2)
+        fixture.defaults.set(true, forKey: "session.windows.\(fixture.computer.id.uuidString)")
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        #expect(!model.showsWindows && !model.offersWindows)
+        model.setDeckDocked(true)
+        try await waitUntil { model.prompts.pending != nil }
+        model.prompts.reply(.cancel)
+        try await waitUntil { !model.showsWindows }
+        fixture.backend.sessions[0].simulateDisconnect(.connectionLost(detail: ""))
+        try await waitUntil { fixture.backend.attempts == 2 && model.phase == .connected }
+        #expect(!model.showsWindows && connector.logins.count == 1)
+    }
+
+    /// Whether the app asked or the user did.
+    @Test func turningDownWindowsAskedForIsNotForgottenOnReconnecting() async throws {
+        let (fixture, connector) = try Self.withSSH(sessions: 2) { $0.delay = .milliseconds(50) }
+        fixture.defaults.set(true, forKey: "session.windows.\(fixture.computer.id.uuidString)")
+        let model = try await docked(fixture)
+        defer { model.disconnect() }
+        model.setShowsWindows(true)
+        try await waitUntil { model.prompts.pending != nil }
+        model.prompts.reply(.cancel)
+        try await waitUntil { !model.showsWindows }
+        let logins = connector.logins.count
+        fixture.backend.sessions[0].simulateDisconnect(.connectionLost(detail: ""))
+        try await waitUntil { fixture.backend.attempts == 2 && model.phase == .connected }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(!model.showsWindows && connector.logins.count == logins)
+    }
+
+    /// Gives up on a command at once, and is otherwise a real clock.
+    private struct HastyClock: AppClock {
+        var now: Date { Date() }
+        var uptime: Double { ProcessInfo.processInfo.systemUptime }
+        func sleep(for duration: Duration) async throws {
+            try await Task.sleep(for: duration == HyprlandDesk.patience ? .milliseconds(30) : duration == HyprlandDesk.interval ? .milliseconds(10) : duration)
+        }
+    }
+
+    /// A desktop that hangs says nothing about the connection, unless that may have ended unnoticed.
+    /// Even then a file on its way goes first.
+    @Test func aConnectionThatOnlyWentQuietIsReplacedAfterTheAppWasAwayAndNotUnderATransfer() async throws {
+        let hangs = Mutex(false)
+        let scripted = ScriptedHyprland()
+        let files = HeldFiles()
+        var (fixture, connector) = try Self.withSSH {
+            $0.files = files
+            $0.shell = { command in
+                if hangs.withLock({ $0 }) { try await Task.sleep(for: .seconds(60)) }
+                return scripted.run(command)
+            }
+        }
+        fixture.clock = HastyClock()
+        let model = try await docked(fixture)
+        defer { model.disconnect() }
+        model.desk.beginWatching()
+        defer { model.desk.endWatching() }
+        model.setShowsWindows(true)
+        try await trust(model)
+
+        hangs.withLock { $0 = true }
+        try await waitUntil { model.desk.state == nil }
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(model.files.isSignedIn && connector.logins.count == 1)
+
+        let file = FileManager.default.temporaryDirectory.appending(path: "strip-\(UUID().uuidString).txt")
+        try Data("x".utf8).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        _ = model.transfers.upload(file)
+        try await waitUntil { files.isBusy }
+        model.sceneDidResignActive()
+        model.sceneDidEnterBackground()
+        model.sceneWillEnterForeground()
+        model.sceneDidBecomeActive()
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(model.files.isSignedIn && connector.handles[0].isClosed == false)
+
+        files.finish()
+        try await waitUntil(timeout: .seconds(10)) { connector.handles[0].isClosed }
+        hangs.withLock { $0 = false }
+        try await waitUntil { model.desk.state != nil }
+        #expect(connector.logins.count == 2)
+    }
+
+    @Test func aChangeOfTheBackEndsFileTransferLeavesTheWindowsAlone() async throws {
+        let (fixture, _) = try Self.withSSH()
+        let model = try await docked(fixture)
+        defer { model.disconnect() }
+        model.setShowsWindows(true)
+        try await trust(model)
+        model.files.setBuiltIn(nil)
+        #expect(model.desk.state != nil)
+    }
+
+    @Test func aFailedSignInSaysWhy() async throws {
+        let (fixture, _) = try Self.withSSH { $0.failure = .unreachable(.timedOut) }
+        let model = try await docked(fixture)
+        defer { model.disconnect() }
+        model.setShowsWindows(true)
+        try await waitUntil { model.banner != nil }
+        #expect(!model.showsWindows && model.offersWindows)
+    }
+}

@@ -70,9 +70,17 @@ public final class FileAccessModel {
     public private(set) var isSigningIn = false
     /// Why the last sign-in failed, while a transfer that cannot browse is ready.
     public private(set) var signInFailure: String?
+    /// The last sign-in ended because the user did not answer it or did not trust the server, or the
+    /// server did not accept the login. Trying again would only ask again.
+    @ObservationIgnored private(set) var wasTurnedDown = false
     /// Called whenever ``transfer`` changes, with the new value. The session hands it to its
     /// ``TransferQueue``.
     @ObservationIgnored public var onTransferChanged: (((any FileTransfer)?) -> Void)?
+    /// An SSH connection to the computer itself that commands can be run on: the tunnel's, when it
+    /// ends there, or the one ``signIn()`` opened.
+    public private(set) var shell: (any SSHSessionHandle)?
+    /// Called whenever ``shell`` changes, with the new value.
+    @ObservationIgnored public var onShellChanged: (((any SSHSessionHandle)?) -> Void)?
 
     private static let notConnected = String(localized: "Not connected.", bundle: #bundle)
 
@@ -90,6 +98,8 @@ public final class FileAccessModel {
     @ObservationIgnored private var isSessionConnected = false
     @ObservationIgnored private var builtIn: (any FileTransfer)?
     @ObservationIgnored private var tunnelFiles: (any FileTransfer)?
+    /// The tunnel's connection, when its SSH server is the computer itself.
+    @ObservationIgnored private var tunnelShell: (any SSHSessionHandle)?
     /// The connection this model opened by signing in. Never the tunnel's.
     @ObservationIgnored private var own: (handle: any SSHSessionHandle, files: any FileTransfer, address: Endpoint)?
     @ObservationIgnored private var signInTask: Task<Void, Never>?
@@ -150,6 +160,7 @@ public final class FileAccessModel {
         isSessionConnected = true
         self.builtIn = builtIn
         tunnelFiles = tunnel?.makeFileTransfer()
+        tunnelShell = computer.tunnelServerIsComputer ? tunnel : nil
         failure = nil
         refresh(transferChanged: true)
     }
@@ -158,7 +169,8 @@ public final class FileAccessModel {
     public func setBuiltIn(_ transfer: (any FileTransfer)?) {
         guard isSessionConnected else { return }
         builtIn = transfer
-        refresh(transferChanged: true)
+        // The shell is not the back end's, and whatever it is being used for goes on.
+        refresh(transferChanged: true, shellChanged: false)
     }
 
     /// The session dropped and may come back: reconnecting, or ended with Retry on offer. File
@@ -169,6 +181,7 @@ public final class FileAccessModel {
         isSessionConnected = false
         builtIn = nil
         tunnelFiles = nil
+        tunnelShell = nil
         failure = nil
         refresh(transferChanged: true)
     }
@@ -209,9 +222,10 @@ public final class FileAccessModel {
         // The remote-desktop password is the SSH password only if it is the same account.
         let preset = known.flatMap { $0.username == target.username && !$0.password.isEmpty ? $0.password : nil }
         failure = nil
+        wasTurnedDown = false
         generation += 1
         let token = generation
-        let prompts = prompts
+        let prompts = CurrentSignInPrompts(prompts: prompts) { [weak self] in self?.generation == token }
         let access = access
         signInTask = Task { [weak self] in
             let result: Result<any SSHSessionHandle, SSHConnectionError>
@@ -231,8 +245,9 @@ public final class FileAccessModel {
                 self.own = (handle, handle.makeFileTransfer(), address)
                 self.onSignedIn()
             case .failure(.cancelled):
-                break
+                self.wasTurnedDown = true
             case .failure(let error):
+                self.wasTurnedDown = error == .hostKeyRejected || error == .authenticationFailed
                 self.failure = error.fileAccessMessage(server: target.server)
             }
             self.refresh(transferChanged: self.own != nil)
@@ -251,7 +266,7 @@ public final class FileAccessModel {
         refresh(transferChanged: hadOwn)
     }
 
-    /// Suspends until a sign-in in flight has finished. For tests.
+    /// Suspends until a sign-in in flight has finished.
     public func waitUntilSettled() async {
         while let signInTask {
             await signInTask.value
@@ -278,7 +293,7 @@ public final class FileAccessModel {
     }
 
     /// Derives ``state`` and ``transfer`` from what there is.
-    private func refresh(transferChanged: Bool) {
+    private func refresh(transferChanged: Bool, shellChanged: Bool = true) {
         let candidates = [builtIn, tunnelFiles, own?.files].compactMap { $0 }
         let files = candidates.first { $0.canBrowse } ?? candidates.first
         isSigningIn = signInTask != nil
@@ -300,6 +315,23 @@ public final class FileAccessModel {
             transfer = files
             onTransferChanged?(files)
         }
+        if transferChanged, shellChanged {
+            // While the session is down there is no desktop to run anything for.
+            shell = isSessionConnected ? tunnelShell ?? own?.handle : nil
+            onShellChanged?(shell)
+        }
+    }
+}
+
+/// Passes on the questions of a sign-in that still matters. One given up can have a question on
+/// its way: the server's are put from a callback that being cancelled does not reach.
+private struct CurrentSignInPrompts: PromptHandler {
+    let prompts: any PromptHandler
+    let isCurrent: @MainActor @Sendable () -> Bool
+
+    func resolve(_ prompt: SessionPrompt) async -> PromptResponse {
+        guard await isCurrent() else { return .cancel }
+        return await prompts.resolve(prompt)
     }
 }
 

@@ -253,7 +253,7 @@ booted, ready to use.
 
 | Argument | Effect |
 |---|---|
-| `-MiniBookScenario <name>` | Uses the simulated back end in the named scenario (`hp`, `standard`, `vnc`, `ssh`, `bad-password`, `host-key-changed`, `session-select`, `unreliable-network`, `showcase`, …). For input tests, `controls` uses the same desktop in points as `hp` at 1× and two frames per second. See `ScenarioCatalog` in `Packages/MiniBookKit`. |
+| `-MiniBookScenario <name>` | Uses the simulated back end in the named scenario (`hp`, `standard`, `vnc`, `ssh`, `bad-password`, `host-key-changed`, `session-select`, `unreliable-network`, `omarchy`, `showcase`, …). For input tests, `controls` uses the same desktop in points as `hp` at 1× and two frames per second. See `ScenarioCatalog` in `Packages/MiniBookKit`. |
 | `-MiniBookUITestMode` | A seeded library, a fixed clock and no animations. |
 | `-MiniBookAutoConnect` | Opens the scenario's computer at launch. |
 | `-MiniBookFoldOverride docked\|book` | Lays a session out as on a partly open iPhone Duo. |

@@ -122,6 +122,12 @@ import Testing
         #expect(large.standardOutput.count == 3_000_000)
         #expect(large.standardOutput.allSatisfy { $0 == UInt8(ascii: "x") })
         #expect(large.exitStatus == 0)
+
+        // More than the caller has room for, on both streams together, ends only that command.
+        let both = "head -c 600 /dev/zero; head -c 600 /dev/zero >&2"
+        #expect(try await session.run(both, limit: 1200).standardOutput.count == 600)
+        await #expect(throws: SSHError.self) { _ = try await session.run(both, limit: 1199) }
+        #expect(try await session.run("echo fine").exitStatus == 0)
         await session.disconnect()
     }
 
@@ -244,7 +250,7 @@ import Testing
         // Either an error or end-of-stream is acceptable; waiting forever is not.
         _ = try? await reader.value
         #expect(ContinuousClock.now - start < .seconds(3))
-        await #expect(throws: (any Error).self) { _ = try await session.run("echo unreachable") }
+        await #expect(throws: SSHError.transportClosed) { _ = try await session.run("echo unreachable") }
         await session.disconnect()
     }
 }

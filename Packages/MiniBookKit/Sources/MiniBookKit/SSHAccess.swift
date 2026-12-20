@@ -11,7 +11,7 @@ import Synchronization
 // MARK: - Seam
 
 /// An authenticated SSH connection, as much of it as MiniBookKit uses: the tunnel a session runs through,
-/// the files it moves, and the means to end it. Whoever is handed one closes it.
+/// the files it moves, the commands it runs, and the means to end it. Whoever is handed one closes it.
 public protocol SSHSessionHandle: Sendable {
     var server: Endpoint { get }
     /// The path to `peer` through this connection. `hostFromServer` is the peer as the SSH server
@@ -19,6 +19,9 @@ public protocol SSHSessionHandle: Sendable {
     func makeTunnel(to peer: Endpoint, hostFromServer: String) -> any TransportProvider
     /// File transfer with the SSH server (SFTP).
     func makeFileTransfer() -> any FileTransfer
+    /// Runs a command in the account's login shell and returns what it printed, whether or not it
+    /// succeeded. Throws ``TransportError/closed`` only when the connection is gone.
+    func run(_ command: String) async throws -> Data
     /// Ends the connection and everything riding on it. Idempotent.
     func close() async
 }
@@ -52,6 +55,10 @@ public struct LiveSSHSessionHandle: SSHSessionHandle {
 
     public func makeFileTransfer() -> any FileTransfer {
         SFTPFileTransfer(connection: connection)
+    }
+
+    public func run(_ command: String) async throws -> Data {
+        try await connection.run(command, limit: 1 << 20).output
     }
 
     public func close() async {
@@ -282,6 +289,8 @@ public final class ScriptedSSHConnector: SSHConnecting {
         public var keyboardInteractive: (request: KeyboardInteractiveRequest, answers: [String])?
         /// What the handed-out connections offer as file transfer.
         public var files: (any FileTransfer)?
+        /// Answers the commands run on the handed-out connections. Without it there is no shell.
+        public var shell: (@Sendable (String) async throws -> Data)?
         public var delay: Duration = .zero
 
         public init() {}
@@ -292,12 +301,14 @@ public final class ScriptedSSHConnector: SSHConnecting {
         public let server: Endpoint
         public let login: SSHLogin
         private let files: (any FileTransfer)?
+        private let shell: (@Sendable (String) async throws -> Data)?
         private let closed = Mutex(false)
 
-        init(login: SSHLogin, files: (any FileTransfer)?) {
-            server = login.server
+        init(login: SSHLogin, server: Server) {
+            self.server = login.server
             self.login = login
-            self.files = files
+            files = server.files
+            shell = server.shell
         }
 
         public var isClosed: Bool { closed.withLock { $0 } }
@@ -308,6 +319,11 @@ public final class ScriptedSSHConnector: SSHConnecting {
 
         public func makeFileTransfer() -> any FileTransfer {
             files ?? NoFiles()
+        }
+
+        public func run(_ command: String) async throws -> Data {
+            if isClosed { throw TransportError.closed }
+            return try await shell?(command) ?? Data()
         }
 
         public func close() async {
@@ -328,11 +344,16 @@ public final class ScriptedSSHConnector: SSHConnecting {
         }
     }
 
-    public let server: Server
+    /// What answers the next login.
+    public var server: Server {
+        get { current.withLock { $0 } }
+        set { current.withLock { $0 = newValue } }
+    }
+    private let current: Mutex<Server>
     private let state = Mutex<(logins: [SSHLogin], handles: [Handle])>(([], []))
 
     public init(_ server: Server = Server()) {
-        self.server = server
+        current = Mutex(server)
     }
 
     /// Every login attempted, in order.
@@ -344,6 +365,7 @@ public final class ScriptedSSHConnector: SSHConnecting {
         _ login: SSHLogin, prompts: any PromptHandler, hostKeys: any HostKeyStore
     ) async throws(SSHConnectionError) -> any SSHSessionHandle {
         state.withLock { $0.logins.append(login) }
+        let server = server
         if server.delay > .zero {
             do { try await Task.sleep(for: server.delay) } catch { throw .cancelled }
         }
@@ -361,7 +383,7 @@ public final class ScriptedSSHConnector: SSHConnecting {
         }
 
         try await authenticate(login, prompts: prompts)
-        let handle = Handle(login: login, files: server.files)
+        let handle = Handle(login: login, server: server)
         state.withLock { $0.handles.append(handle) }
         return handle
     }
