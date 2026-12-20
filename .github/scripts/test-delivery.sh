@@ -43,7 +43,7 @@ case "$1 $2 $3" in
         ;;
     "builds test-notes create")
         [[ "$4 $5 $6 $7 $8" == "--build-id build-id --locale en-US --whats-new" ]]
-        [[ "$9" == "$(cat "$EXPECTED_NOTES")" ]]
+        [[ "$9" == "$(cat "$EXPECTED_NOTES")" ]] || { echo "unexpected notes" >&2; exit 1; }
         printf '%s' "$9" > "$FAKE_STORE"
         ;;
     "builds test-notes list")
@@ -85,6 +85,7 @@ Scripts/testflight-notes.sh 1.1.0 42
 Scripts/testflight-notes.sh 1.1.0 42
 Scripts/changelog.py notes 1.1.0 HEAD > "$EXPECTED_NOTES"
 Scripts/testflight-notes.sh 1.1.0 42 HEAD
+Scripts/changelog.py notes 1.1.0 > "$EXPECTED_NOTES"
 export CASE=mismatch
 reject Scripts/testflight-notes.sh 1.1.0 42
 grep -q 'notes differ' "$work/log"

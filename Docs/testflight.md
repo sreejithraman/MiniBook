@@ -33,7 +33,7 @@ and verifies automatic access for MiniBook Internal. Group membership is a separ
 Each build's notes are made from the [changelog](../CHANGELOG.md) section for its version, so they
 need no separate edit. They list what is new since the last beta testers received, then the standing
 request in [TestFlight.txt](../App/TestFlight.txt), then the rest of that version. The oldest entries
-give way to a link if the notes pass Apple's 4,000 characters.
+give way to a link if the notes pass Apple's 4,000 characters. Keep each entry under 1,000.
 
 A pull request that changes the app adds an entry at the top of the version's section: what people
 will notice, in plain text, and what to try if that isn't obvious. The `checks` job fails without

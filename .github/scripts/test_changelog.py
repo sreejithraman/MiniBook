@@ -86,9 +86,20 @@ class ChangelogTests(unittest.TestCase):
             self.assertRegex(notes, r"Full list: https://\S+$")
 
     def test_the_newest_entry_is_never_dropped(self):
-        self.changelog("- " + "x" * 3800, "- Older entry.")
-        self.assertIn("New in this build:\n• xxx", self.notes("1.2.0", self.base))
-        self.changelog("- " + "x" * 4000)
+        self.write("App/TestFlight.txt", "a" * 2000)
+        self.changelog(*(f"- {n}" + "x" * 999 for n in range(5)))
+        for args in [("1.2.0",), ("1.2.0", self.base)]:
+            notes = self.notes(*args)
+            self.assertLessEqual(len(notes), 4000)
+            self.assertIn(":\n• 0xxx", notes)
+
+    def test_text_too_long_to_fit_fails_in_every_comparison(self):
+        self.changelog("- " + "x" * 1001)
+        self.assertNotEqual(self.run_script("notes").returncode, 0)
+        self.assertNotEqual(self.run_script("notes", "1.2.0", self.base).returncode, 0)
+        self.assertFalse(self.check())
+        self.changelog("- Older entry.")
+        self.write("App/TestFlight.txt", "a" * 2001)
         self.assertNotEqual(self.run_script("notes").returncode, 0)
 
     def test_an_entry_merged_after_a_version_change_still_reaches_testers(self):

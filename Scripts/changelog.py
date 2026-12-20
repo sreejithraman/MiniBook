@@ -18,6 +18,8 @@ import sys
 from pathlib import Path
 
 LIMIT = 4000  # Apple's, in characters.
+# Small enough that the newest entry, the standing request and the link always fit.
+ENTRY_LIMIT, ASK_LIMIT = 1000, 2000
 FULL_LIST = "Full list: https://github.com/sreejithraman/MiniBook/blob/main/CHANGELOG.md"
 # What ends up in the app, including its Info.plist (project.yml) and native libraries
 # (Package.swift). Test targets and their support modules don't.
@@ -51,6 +53,10 @@ def read_changelog(version):
     found = sections(Path("CHANGELOG.md").read_text(encoding="utf-8"))
     if version not in found:
         sys.exit(f"error: CHANGELOG.md has no '## {version}' section.")
+    for entries in found.values():
+        for entry in entries:
+            if len(entry) > ENTRY_LIMIT:
+                sys.exit(f"error: Shorten this changelog entry to {ENTRY_LIMIT} characters: {entry[:60]}…")
     return found
 
 
@@ -66,8 +72,8 @@ def notes(version, last_beta=None):
     changelog = read_changelog(version)
     entries = changelog[version]
     ask = Path("App/TestFlight.txt").read_text(encoding="utf-8").strip()
-    if not ask:
-        sys.exit("error: App/TestFlight.txt is empty.")
+    if not 0 < len(ask) <= ASK_LIMIT:
+        sys.exit(f"error: App/TestFlight.txt needs 1 to {ASK_LIMIT} characters.")
     old = entries_at(last_beta) if last_beta else None
     if old is None:
         new, rest, heading = entries, [], f"New in {version}:"
@@ -88,11 +94,9 @@ def notes(version, last_beta=None):
         return "\n\n".join(parts)
 
     result = text(cut=False)
-    while len(result) > LIMIT and (rest or len(new) > 1):
+    while len(result) > LIMIT:
         (rest or new).pop()  # The oldest.
         result = text(cut=True)
-    if len(result) > LIMIT:
-        sys.exit("error: The newest changelog entry and App/TestFlight.txt are too long for TestFlight.")
     return result
 
 
