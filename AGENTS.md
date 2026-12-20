@@ -13,6 +13,9 @@ read-only requests and preserve other people's changes.
   project with `Scripts/bootstrap.sh`. Use the host's device tooling and simulated sessions.
 - On a Mac, start with `Scripts/test.sh --filter <suite-or-test>`. Expand to the
   [checks affected by the change](CONTRIBUTING.md#choosing-checks). Report what passed and any gaps.
+- If people using the app will notice a change, add it to [CHANGELOG.md](CHANGELOG.md), which becomes
+  the TestFlight notes. Otherwise put `Changelog: none` on its own line in the pull request
+  description. [CI checks this](Docs/testflight.md#what-to-test).
 - Consult the [architecture](Docs/architecture.md), [coding guide](Docs/coding-guide.md),
   [test guide](Docs/testing.md) and [skills](.agents/skills) as needed. A change to
   `RemoteDesktopCore` can affect `Packages/`, `App/` and `Tools/`.

@@ -8,7 +8,8 @@ cd "$(dirname "$0")/../.."
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 export PATH="$work:$PATH"
-export FAKE_STORE="$work/store"
+export FAKE_STORE="$work/store" EXPECTED_NOTES="$work/notes"
+Scripts/changelog.py notes 1.1.0 > "$EXPECTED_NOTES"
 
 # Some Xcode images include device-specific runtimes alongside general releases.
 selection="$(jq -erf .github/scripts/iphone.jq <<'RUNTIMES'
@@ -42,7 +43,7 @@ case "$1 $2 $3" in
         ;;
     "builds test-notes create")
         [[ "$4 $5 $6 $7 $8" == "--build-id build-id --locale en-US --whats-new" ]]
-        [[ "$9" == "$(cat App/TestFlight.txt)" ]]
+        [[ "$9" == "$(cat "$EXPECTED_NOTES")" ]] || { echo "unexpected notes" >&2; exit 1; }
         printf '%s' "$9" > "$FAKE_STORE"
         ;;
     "builds test-notes list")
@@ -82,6 +83,9 @@ done
 export CASE=ok
 Scripts/testflight-notes.sh 1.1.0 42
 Scripts/testflight-notes.sh 1.1.0 42
+Scripts/changelog.py notes 1.1.0 HEAD > "$EXPECTED_NOTES"
+Scripts/testflight-notes.sh 1.1.0 42 HEAD
+Scripts/changelog.py notes 1.1.0 > "$EXPECTED_NOTES"
 export CASE=mismatch
 reject Scripts/testflight-notes.sh 1.1.0 42
 grep -q 'notes differ' "$work/log"
@@ -91,6 +95,35 @@ grep -q 'MISSING_EXPORT_COMPLIANCE' "$work/log"
 export CASE=manual
 reject Scripts/testflight-notes.sh 1.1.0 42
 grep -q 'automatic access' "$work/log"
+
+# The last beta is the newest earlier run of main whose notes reached testers.
+cat > "$work/gh" <<'FAKE'
+#!/bin/bash
+set -euo pipefail
+case "$*" in
+    *workflows/build.yml/runs*)
+        jq -n '{workflow_runs:[
+            {id:9, run_number:9, event:"push", head_sha:"later"},
+            {id:8, run_number:8, event:"push", head_sha:"this"},
+            {id:7, run_number:7, event:"pull_request", head_sha:"fork"},
+            {id:6, run_number:6, event:"push", head_sha:"superseded"},
+            {id:5, run_number:5, event:"workflow_dispatch", head_sha:"delivered"},
+            {id:4, run_number:4, event:"push", head_sha:"older"}]}' ;;
+    *runs/6/jobs*)
+        [[ "${GH_CASE:-}" != outage ]] || { echo "HTTP 502" >&2; exit 1; }
+        jq -n '{jobs:[{name:"Verify Apple processing and What to Test", conclusion:"skipped"}]}' ;;
+    *runs/[459]/jobs*) jq -n '{jobs:[{name:"Verify Apple processing and What to Test", conclusion:"success"}]}' ;;
+    *) exit 1 ;;
+esac
+FAKE
+chmod +x "$work/gh"
+export GITHUB_REPOSITORY=example/app
+[[ "$(.github/scripts/last-beta.sh 8)" == delivered ]]
+[[ -z "$(.github/scripts/last-beta.sh 4)" ]]
+# An outage must not pass for a skipped job and pick an older beta.
+export GH_CASE=outage
+reject .github/scripts/last-beta.sh 8
+grep -qF 'name: Verify Apple processing and What to Test' .github/workflows/build.yml
 
 # No upload from a branch, a developer's Mac, or an unconfigured environment.
 mkdir "$work/MiniBook.xcarchive"

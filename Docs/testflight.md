@@ -18,8 +18,7 @@ gh workflow run build.yml --ref main -f testflight=true
 
 The workflow reads the marketing version from `project.yml`. It assigns the run number plus three
 as the build number, continuing above the last upstream build. Gaps are expected. The build number
-in `project.yml` is for local development. Edit [What to Test](../App/TestFlight.txt) alongside
-the changes testers should try.
+in `project.yml` is for local development.
 
 Signing runs one build at a time. After testing, a superseded commit skips signing. The upload job
 selects the Xcode the archive was built with, checks it and the archive's SHA-256, then signs that
@@ -28,6 +27,23 @@ checks the bundle ID, team, version, build number and entitlements before upload
 The notes job waits for that exact iOS build to finish processing and reads back its en-US notes.
 It checks [Apple's internal testing state](https://developer.apple.com/documentation/appstoreconnectapi/internalbetastate)
 and verifies automatic access for MiniBook Internal. Group membership is a separate step.
+
+## What to Test
+
+Each build's notes are made from the [changelog](../CHANGELOG.md) section for its version, so they
+need no separate edit. They list what is new since the last beta testers received, then the standing
+request in [TestFlight.txt](../App/TestFlight.txt), then the rest of that version. The oldest entries
+give way to a link if the notes pass Apple's 4,000 characters. Keep each entry under 1,000.
+
+A pull request that changes the app adds an entry at the top of the version's section: what people
+will notice, in plain text, and what to try if that isn't obvious. The `checks` job fails without
+one. For a change nobody will notice, put `Changelog: none` on its own line in the pull request
+description. After editing the description, re-run the failed job.
+
+`Scripts/changelog.py notes` previews the current version's notes. Add the version and the
+[last beta's commit](#resolve-a-blocked-build) to see what the next build will list as new.
+
+A new marketing version needs its own `## <version>` section at the top of the changelog.
 
 ## Configure a release environment
 
@@ -67,9 +83,18 @@ and verifies automatic access for MiniBook Internal. Group membership is a separ
 - **Failed tests or signing.** Fix the reported cause, then dispatch a fresh build. Re-running the
   upload job would reuse a build number that Apple may already have received. This includes a
   signing runner without the archive's Xcode, which happens while GitHub updates its images.
-- **Processing timeout or missing notes.** Re-run only the failed notes job. From the same commit
-  with [asc](https://github.com/rorkai/App-Store-Connect-CLI) 7.18.0 authenticated, the equivalent
-  command is `Scripts/testflight-notes.sh <version> <build>`. It never uploads another binary. If
+- **Processing timeout or missing notes.** Re-run only the failed notes job. If that isn't possible,
+  run `Scripts/testflight-notes.sh <version> <build> <commit of the last beta>` from the same commit
+  with [asc](https://github.com/rorkai/App-Store-Connect-CLI) 7.18.0 authenticated. It never uploads
+  another binary. The last beta is the one delivered before this build, whose run number is the
+  build number minus three. This prints its commit:
+
+  ```sh
+  GITHUB_REPOSITORY=sreejithraman/MiniBook .github/scripts/last-beta.sh <run number>
+  ```
+
+  If it prints nothing, leave the commit out. Notes sent by hand aren't recorded on GitHub, so the
+  next build lists the same entries as new again. If
   asc reports `failed to create TestFlight app localization for locale "en-US"`, save the English
   (US) test information as in [step 2](#configure-a-release-environment), then re-run only the
   failed notes job.
