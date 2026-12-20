@@ -469,6 +469,9 @@ public struct SSHKeyInfo: Sendable, Hashable, Codable, Identifiable {
     public var comment: String
     public var created: Date
     public var storage: SSHKeyStorage
+    /// Made by ``WindowSetup``, which uses it for other computers too. Never a key the user brought
+    /// or made, which others may hold as well.
+    var isForSetup: Bool?
 
     public var id: String { name }
 
@@ -594,6 +597,12 @@ public final class SSHKeyStore: Sendable {
     public func generate(
         named name: String? = nil, algorithm: SSHKeyAlgorithm = .ed25519, storage: SSHKeyStorage = SSHKeyStorage(), now: Date = Date()
     ) throws(SSHKeyError) -> SSHKeyInfo {
+        try generate(named: name, algorithm: algorithm, storage: storage, isForSetup: nil, now: now)
+    }
+
+    func generate(
+        named name: String?, algorithm: SSHKeyAlgorithm = .ed25519, storage: SSHKeyStorage, isForSetup: Bool?, now: Date = Date()
+    ) throws(SSHKeyError) -> SSHKeyInfo {
         let algorithm = storage.isInSecureEnclave ? .secureEnclave : algorithm
         return try add(named: name, defaultName: Self.defaultName(for: algorithm, storage: storage), now: now) { name throws(SSHKeyError) in
             if storage.isInSecureEnclave {
@@ -612,7 +621,9 @@ public final class SSHKeyStore: Sendable {
                 return (made.handle.base64EncodedString(), info)
             }
             let file = try SSHPrivateKeyFile.generate(algorithm, comment: name)
-            return (file.text, Self.info(of: file, name: name, storage: storage, now: now))
+            var info = Self.info(of: file, name: name, storage: storage, now: now)
+            info.isForSetup = isForSetup
+            return (file.text, info)
         }
     }
 

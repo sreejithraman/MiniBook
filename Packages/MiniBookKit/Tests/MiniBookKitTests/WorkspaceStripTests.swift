@@ -856,7 +856,7 @@ private final class HeldFiles: FileTransfer {
 
     @Test func everyComputerGetsMiniBooksOwnKeyAndNoneThatOnlySharesItsName() throws {
         let store = SSHKeyStore(secrets: InMemorySecretStore())
-        let brought = try store.generate(named: "MiniBook", storage: SSHKeyStorage(protection: SecretProtection(synchronizes: true)))
+        let brought = try store.generate(named: "MiniBook", storage: SSHKeyStorage(protection: .thisDeviceOnly))
         let own = try store.setupKey(chosen: nil)
         #expect(own.name != brought.name)
         #expect(try store.setupKey(chosen: nil) == own)

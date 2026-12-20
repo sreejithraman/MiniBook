@@ -35,14 +35,13 @@ extension SSHKeyStore {
     /// The key to set a computer up with: the one chosen for it if its public half is known, or else
     /// MiniBook's own, which is made the first time and never leaves this device.
     func setupKey(chosen: String?) throws(SSHKeyError) -> (name: String, command: String) {
-        let storage = SSHKeyStorage(protection: .thisDeviceOnly)
-        // A key the user brought can have the same name, and others may hold it too. Its comment is
-        // seldom its name, and one made here never differs.
-        let own = try all().filter { $0.name.hasPrefix(WindowSetup.keyName) && $0.comment == $0.name && $0.storage == storage }
-        for info in [chosen.flatMap { key(named: $0) }].compactMap(\.self) + own {
+        let own = try all().first { $0.isForSetup == true }
+        for info in [chosen.flatMap { key(named: $0) }, own].compactMap(\.self) {
             if let command = WindowSetup.command(adding: info) { return (info.name, command) }
         }
-        let made = try generate(named: availableName(basedOn: WindowSetup.keyName), storage: storage)
+        let made = try generate(
+            named: availableName(basedOn: WindowSetup.keyName), storage: SSHKeyStorage(protection: .thisDeviceOnly), isForSetup: true
+        )
         guard let command = WindowSetup.command(adding: made) else { throw .storage(code: -1) }
         return (made.name, command)
     }
