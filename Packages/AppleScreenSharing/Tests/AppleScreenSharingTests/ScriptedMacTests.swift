@@ -969,6 +969,8 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
         func updates() -> [ScriptedMac.Received] {
             mac.record.withLock { $0.messages.filter { if case .autoUpdate = $0 { true } else if case .updateRequest = $0 { true } else { false } } }
         }
+        // Connecting waits for the picture the request brings, not for the Mac to read the arming after it.
+        await until("updates to be armed") { updates().count >= 2 }
         #expect(updates().prefix(2) == [.updateRequest(incremental: false, x: 0, y: 0, width: 64, height: 48), .autoUpdate(interval: 0, width: 64, height: 48)])
         await session.suspend()
         await until("updates to be switched off") { updates().last == .autoUpdate(interval: .max, width: 64, height: 48) }
