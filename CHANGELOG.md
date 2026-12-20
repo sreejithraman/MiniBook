@@ -15,7 +15,20 @@ made from the section for its version, so write entries as plain text for tester
   workspaces above the keyboard, with full screen, close window and the Omarchy menu beside them.
   Tap Show Windows to sign in over SSH, then tap any window to bring it forward.
 - The new Workspaces page beside the keyboard and trackpad is a map of your Omarchy desktop. Tap a
-  window to go to it, or drag it onto another workspace to move it there.
+  window to go to it, or drag it onto another workspace to move it there. It works on any iPhone or
+  iPad, not only with iPhone Duo folded like a laptop.
+- The keyboard, trackpad and Workspaces buttons now sit together at the end of the toolbar, in the
+  same order everywhere, with Hide after them while one is open. Tap one, or press and slide along
+  them and lift on the one you want. The toolbar stays put while you slide.
+- The row above the iOS keyboard has a button beside Hide that goes back to the trackpad or
+  Workspaces, whichever you used last. Press and slide on it to choose.
+- One magnifier replaces the two zoom buttons and the trackpad's zoom rail. Press it, then slide
+  along the toolbar to zoom around the pointer. Tap it to switch between the whole desktop and the
+  zoom you last chose.
+- Tapping beside an open menu to close it no longer also clicks on the remote computer.
+- The “?” button is now only in the demo. Otherwise, find the guide in More → Controls and Gestures.
+- Need more room on the trackpad under Workspaces? Keep sliding up over the map: the whole panel is a
+  trackpad until you lift your finger.
 - Seeing your Omarchy windows no longer needs an SSH key set up by hand. If Show Windows is turned
   down, unlock the desktop and tap Set Up: MiniBook makes a key for your iPhone and opens a terminal
   there. Tap Add This iPhone when you see it, and your windows appear.

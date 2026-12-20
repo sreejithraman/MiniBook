@@ -5,30 +5,20 @@ import MiniBookKit
 import RemoteDesktopInteraction
 import SwiftUI
 
-/// An Omarchy desktop's workspaces as cards with their windows on them, above the trackpad of the
-/// laptop deck. A tap goes to a workspace or a window, and a window dragged to another card moves
+/// An Omarchy desktop's workspaces as cards with their windows on them, above the deck's trackpad.
+/// A tap goes to a workspace or a window, and a window dragged to another card moves
 /// there. Until the windows can be seen the cards are only their numbers.
 struct WorkspaceMap: View {
     let session: SessionModel
-    /// What the map may use of the deck, and the trackpad leaves.
-    let availableHeight: CGFloat
+    /// The same whatever the map shows, so that the buttons and the trackpad below stay put.
+    let cardsHeight: CGFloat
     private var settings = LaptopKeyboardSettings()
     @State private var presses = 0
     @GestureState private var drag: WindowDrag?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// Two rows of cards, each with room for one window above another.
-    private static let mostHeight: CGFloat = 214
-    private static let actionsHeight: CGFloat = 44
-    private static let spacing: CGFloat = 6
-    private static let minimumTrackpad: CGFloat = 96
+    private static let spacing = CGFloat(WorkspaceMapLayout.rowSpacing)
     private static let space = "workspace-map"
-
-    /// Whether a deck of this height has room for the map and a trackpad. The strip is shown where
-    /// it does not.
-    static func fits(in height: CGFloat) -> Bool {
-        height >= WorkspaceMapLayout.minimumHeight + actionsHeight + minimumTrackpad + 2 * spacing
-    }
 
     var body: some View {
         VStack(spacing: Self.spacing) {
@@ -41,8 +31,7 @@ struct WorkspaceMap: View {
                     numbers
                 }
             }
-            // The same whatever it shows, so that the buttons and the trackpad below stay put.
-            .frame(height: min(Self.mostHeight, availableHeight - Self.actionsHeight - Self.minimumTrackpad - 2 * Self.spacing))
+            .frame(height: cardsHeight)
             actions
         }
         // The cards cannot grow with the text.
@@ -60,7 +49,8 @@ struct WorkspaceMap: View {
     private func map(_ state: HyprlandState) -> some View {
         GeometryReader { proxy in
             let layout = WorkspaceMapLayout(
-                workspaces: state.allWorkspaces, current: state.currentWorkspace, in: ViewSize(width: proxy.size.width, height: proxy.size.height)
+                workspaces: state.allWorkspaces, current: state.currentWorkspace,
+                empty: Set(state.allWorkspaces.filter { state.windows[$0]?.isEmpty != false }), in: ViewSize(width: proxy.size.width, height: proxy.size.height)
             )
             ZStack(alignment: .topLeading) {
                 ForEach(layout.cards) { card in
@@ -153,20 +143,26 @@ struct WorkspaceMap: View {
         HStack(spacing: Self.spacing) {
             action(.menu, title: "Menu", icon: Image(.omarchy))
             action(.apps, title: "Apps", icon: Image(systemName: "square.grid.2x2"))
-            action(.fullScreen, title: "Full Screen", icon: Image(systemName: "arrow.up.left.and.arrow.down.right"))
+            action(.fullScreen, title: "Full", icon: Image(systemName: "arrow.up.left.and.arrow.down.right"))
             action(.float, title: "Float", icon: Image(systemName: "macwindow.on.rectangle"))
             action(.close, title: "Close", icon: Image(systemName: "xmark"))
         }
         .buttonStyle(KeyCapButtonStyle())
-        .frame(height: Self.actionsHeight)
+        .frame(height: WorkspaceMapLayout.actionsHeight)
     }
 
     private func action(_ action: OmarchyShortcut, title: LocalizedStringKey, icon: Image) -> some View {
         Button { act { session.perform(action) } } label: {
-            HStack(spacing: 6) {
-                icon.font(.system(size: 15, weight: .medium))
-                Text(title).font(.footnote.weight(.medium)).lineLimit(1).minimumScaleFactor(0.7)
+            // Beside the picture there is only room for the icon.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) {
+                    icon
+                    Text(title).font(.footnote.weight(.medium)).lineLimit(1).fixedSize()
+                }
+                icon
             }
+            .font(.system(size: 15, weight: .medium))
+            .padding(.horizontal, 4)
         }
         .accessibilityLabel(action.shortcut.title)
         .accessibilityShowsLargeContentViewer { Label { Text(action.shortcut.title) } icon: { icon } }
@@ -204,11 +200,12 @@ private struct WorkspaceCard<Dragging: Gesture>: View {
 
     private var isCurrent: Bool { workspace == state.currentWorkspace }
 
-    private static var numberWidth: CGFloat { 36 }
+    private var showsOffScreen: Bool { isCurrent && !state.offScreen.isEmpty }
 
     var body: some View {
         let all = state.windows[workspace] ?? []
-        let tiles = WorkspaceMapLayout.tiles(for: all.count, in: size, isCurrent: isCurrent)
+        let tiles = WorkspaceMapLayout.tiles(for: all.count, in: size, isCurrent: isCurrent, headerReserve: showsOffScreen ? 44 : 0)
+        let numberWidth = WorkspaceMapLayout.numberWidth + (tiles.more.map { $0.y == 0 ? $0.width : 0 } ?? 0)
         let windows = all.keeping(state.focusedWindow, inFirst: tiles.frames.count)
         ZStack(alignment: .topLeading) {
             // The whole card goes to its workspace, wherever there is no window.
@@ -225,10 +222,10 @@ private struct WorkspaceCard<Dragging: Gesture>: View {
             .accessibilityValue(Text("^[\(windows.count) window](inflect: true)"))
             .accessibilityAddTraits(isCurrent ? .isSelected : [])
             .accessibilityIdentifier("workspace-\(workspace)")
-            if isCurrent, !state.offScreen.isEmpty {
+            if showsOffScreen {
                 offScreen(state.offScreen)
-                    .frame(width: max(0, size.width - Self.numberWidth), height: WorkspaceMapLayout.headerHeight, alignment: .trailing)
-                    .offset(x: Self.numberWidth)
+                    .frame(width: max(0, size.width - numberWidth), height: WorkspaceMapLayout.headerHeight, alignment: .trailing)
+                    .offset(x: numberWidth)
             }
             ForEach(Array(zip(windows, tiles.frames)), id: \.0.id) { window, frame in
                 tile(window)
@@ -301,7 +298,9 @@ private struct WorkspaceCard<Dragging: Gesture>: View {
             }
             .font(.footnote.weight(.medium).monospacedDigit())
             .lineLimit(1)
-            .padding(.horizontal, 10)
+            .labelIconToTitleSpacing(2)
+            .padding(.leading, 2)
+            .padding(.trailing, 7)
             .frame(maxHeight: .infinity)
             .contentShape(.rect)
         }

@@ -68,7 +68,7 @@ struct RemoteDisplayStage: View {
                 availableActions: session.controlStripActions,
                 rowStart: spansBook ? fold.division.map { $0.maxX + 8 } : nil,
                 systemColumn: column,
-                allowsPaste: session.offersDevicePaste
+                allowsPaste: session.offersDevicePaste, pages: session.deckPages.count
             )
         }
 

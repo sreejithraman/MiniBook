@@ -153,11 +153,12 @@ struct SessionScreen: View {
                         .accessibilityHint("Returns to Computers")
                         .accessibilityIdentifier("finish-demo")
                 }
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                Button("Controls and Gestures", systemImage: "questionmark") { session.setPresentedTool(.gestureGuide) }
-                    .disabled(!session.canPresent(.gestureGuide))
-                    .accessibilityIdentifier("gesture-guide")
+                // For those still learning the controls: other sessions have the guide only in More.
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Controls and Gestures", systemImage: "questionmark") { session.setPresentedTool(.gestureGuide) }
+                        .disabled(!session.canPresent(.gestureGuide))
+                        .accessibilityIdentifier("gesture-guide")
+                }
             }
         } else if !showsRemoteDisplay {
             ToolbarItem(placement: .topBarLeading) {

@@ -33,14 +33,15 @@ choose **More → Disconnect**.
 ## Using the session controls
 
 - **Switch between typing and pointing.** Tap the keyboard or trackpad on the toolbar. With the
-  iOS keyboard open, swipe along the row above it for more keys. Tap **More** for session controls
-  or the keyboard with a down arrow to dismiss it. Tap the selected trackpad to close it.
+  iOS keyboard open, swipe along the row above it for more keys. Tap **More** for session controls,
+  the trackpad to go back to it, or the keyboard with a down arrow to hide the panel. You can also
+  press and slide along these buttons, and lift on the one you want.
   In landscape the trackpad can sit beside the desktop.
   Hold iPhone Duo like a book to put the desktop on one side and the trackpad on the other.
 - **Use the trackpad.** Tap to click, tap with two fingers to right-click, or slide two fingers
-  to scroll. Slide the zoom control to magnify the area around the pointer. Tap the percentage
-  to fit the whole desktop. Tap ⌘C and ⌘V below the pad to copy and paste on the remote computer.
-  To paste from your iPhone or iPad, tap the clipboard on the toolbar.
+  to scroll. Press the magnifier on the toolbar and slide to zoom around the pointer. Tap it to
+  switch between the whole desktop and your last zoom. Tap ⌘C and ⌘V below the pad to copy and
+  paste on the remote computer. To paste from your iPhone or iPad, tap the clipboard on the toolbar.
 - **Review text before sending.** Tap the pencil below the trackpad or choose **More → Compose Text**.
   Type or dictate, then tap **Send** to type the draft at the remote cursor. MiniBook asks before
   sending line breaks, which can run commands or send messages. It adds no Return at the end.
@@ -48,7 +49,7 @@ choose **More → Disconnect**.
 - **Move the toolbar.** Drag it to any edge of the display. It turns to follow the edge and remembers
   its position. Tap the double chevron to collapse or reopen the toolbar. The keyboard
   stays one tap away when the toolbar is collapsed.
-  When there’s room, zoom controls, Files, Mute Sound, View and Quality move out of More and onto
+  When there’s room, zoom, Files, Mute Sound, View and Quality move out of More and onto
   the toolbar. During a transfer, tap the progress ring to open Files. Disconnect is in More and in
   the computer name menu.
 - **Fold like a laptop.** Type on the Mac keyboard and use the trackpad below the space bar.
@@ -81,9 +82,9 @@ choose **More → Disconnect**.
   keyboard bar with modifiers and function keys, and a Mac keyboard with an expandable trackpad.
 - **Omarchy.** On a Hyprland desktop shared by WayShare, the laptop layout swaps the function keys for
   the desktop's workspaces. With SSH it also lists each workspace's windows, and a tap focuses one.
-  Its Workspaces page maps them all, to drag windows between, and finds those no screen shows. A
-  desktop that does not know the iPhone's SSH key can be set up from the session: MiniBook runs the
-  command that adds it in a terminal there, once the user has seen it.
+  On every device the Workspaces page maps them all, to drag windows between, and finds those no
+  screen shows. A desktop that does not know the iPhone's SSH key can be set up from the session:
+  MiniBook runs the command that adds it in a terminal there, once the user has seen it.
 - **Displays.** Fits the remote display to the device, shows a second display in its own window on
   iPad, and drives an external monitor (mirrored, external only, or both displays).
 - **Discovery.** Finds Macs and SSH servers nearby with Bonjour; passwords and keys stay in the keychain.

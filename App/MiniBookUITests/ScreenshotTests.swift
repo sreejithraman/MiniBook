@@ -609,11 +609,12 @@ final class ScreenshotTests: XCTestCase {
     }
 
     @MainActor
-    func testKeyboardControlMenu() {
-        capture("52-session-keyboard-control-menu", autoConnect: true) { app in
-            waitForSession(app)
-            app.buttons["show-system-keyboard"].waitToExist().press(forDuration: 1.0)
-            app.buttons["System Keyboard"].waitToExist()
+    func testWorkspaceMap() {
+        capture("52-session-workspace-map", scenario: "omarchy", autoConnect: true) { app in
+            app.buttons["show-workspaces"].waitToExist(30).tap()
+            app.buttons["map-show-windows"].waitToExist().tap()
+            app.buttons["Trust"].firstMatch.waitToExist().tap()
+            app.buttons["window-0xc1"].waitToExist()
         }
     }
 

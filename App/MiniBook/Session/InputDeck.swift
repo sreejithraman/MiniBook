@@ -7,7 +7,8 @@ import RemoteDesktopInteraction
 import SwiftUI
 import MiniBookKit
 
-/// The lower pane of a session: a trackpad, with or without the Mac keyboard on it.
+/// The lower pane of a session: a trackpad, with or without the Mac keyboard or a map of an Omarchy
+/// desktop's workspaces on it.
 ///
 /// Folded like a laptop, the deck always fills the pane below the fold. Otherwise it is a panel over
 /// the bottom of the remote display, or beside it in a wide window.
@@ -29,7 +30,9 @@ struct InputDeck: View {
             let division = fold.pose == .book ? fold.division : nil
             let bookFold = division.map { Double($0.minX)..<Double($0.maxX) }
             let width = DeckLayout.sidePanelWidth(in: size, bookFold: bookFold).map { CGFloat($0) }
-            let height = width == nil ? CGFloat(DeckLayout.panelHeight(availableHeight: size.height)) : nil
+            let height = width == nil ? CGFloat(DeckLayout.panelHeight(
+                availableHeight: size.height, showsMap: session.deckPage == .workspaces
+            )) : nil
             let alignment: Alignment = width == nil ? .bottom : .trailing
             let overlap = EdgeInsets(top: 0, leading: 0, bottom: height.map { $0 + proxy.safeAreaInsets.bottom } ?? 0,
                                      trailing: width.map { $0 + (division?.width ?? 0) + proxy.safeAreaInsets.trailing } ?? 0)
@@ -79,10 +82,10 @@ struct InputDeck: View {
     }
 }
 
-/// What the deck draws: the trackpad alone, or the Mac keyboard with a trackpad in whatever room
-/// the keys leave beside them. A finger that goes from there into the keys has the whole deck as a
-/// trackpad until it lifts: the keys give way to it as the finger nears them, as the system
-/// keyboard's do when its space bar is held.
+/// What the deck draws: the trackpad alone, or the Mac keyboard or the map of workspaces with a
+/// trackpad in whatever room they leave. A finger that goes from there into the keys or the map has
+/// the whole deck as a trackpad until it lifts: they give way to it as the finger nears them, as the
+/// system keyboard's keys do when its space bar is held.
 private struct DeckPanel: View {
     let session: SessionModel
     let surface: DeckSurface
@@ -92,21 +95,16 @@ private struct DeckPanel: View {
     var body: some View {
         GeometryReader { area in
             let trackpadOnly = surface == .trackpad
-            let hasMap = docked && session.deckPage == .workspaces && WorkspaceMap.fits(in: area.size.height)
-            let hasTools = trackpadOnly && !hasMap && area.size.height >= 120
+            let wantsMap = trackpadOnly && session.trackpadPage == .workspaces
+            let cardsHeight = wantsMap ? WorkspaceMapLayout.cardsHeight(inDeckOf: area.size.height) : nil
+            // Where the map does not fit, the strip has its place.
+            let hasStrip = session.showsWorkspaceStrip && (docked || wantsMap) && cardsHeight == nil
+            let hasTools = trackpadOnly && cardsHeight == nil && area.size.height >= 120
             VStack(spacing: hasStrip ? DeckLayout.keySpacing : 8) {
-                if hasMap {
-                    WorkspaceMap(session: session, availableHeight: area.size.height)
-                } else if hasStrip {
+                if hasStrip {
                     WorkspaceStrip(session: session)
                 }
-                HStack(spacing: 6) {
-                    touchSurface
-                    if trackpadOnly, !hasMap, area.size.height >= 200, area.size.width >= 280,
-                       session.externalDisplayMode != .externalOnly {
-                        TrackpadZoom(session: session)
-                    }
-                }
+                touchSurface(cardsHeight: cardsHeight, hasStrip: hasStrip)
                 if hasTools {
                     TrackpadTools(session: session, hasStrip: hasStrip)
                 }
@@ -126,18 +124,19 @@ private struct DeckPanel: View {
         }
     }
 
-    /// The strip takes the function row's place. fn and the digits still reach F1 to F12.
-    private var hasStrip: Bool { docked && session.showsWorkspaceStrip }
-
-    private var touchSurface: some View {
+    private func touchSurface(cardsHeight: Double?, hasStrip: Bool) -> some View {
         GeometryReader { proxy in
             let whole = ViewRect(x: 0, y: 0, width: proxy.size.width, height: proxy.size.height)
-            let layout = DeckLayout(in: whole.size, docked: docked, functionRow: !hasStrip)
+            // The strip takes the function row's place. fn and the digits still reach F1 to F12.
+            let layout = cardsHeight.map { cards in
+                DeckLayout(in: whole.size, mapHeight: cards + WorkspaceMapLayout.rowSpacing + WorkspaceMapLayout.actionsHeight)
+            } ?? DeckLayout(in: whole.size, docked: docked, functionRow: !hasStrip)
             let growth = session.uiState.deckTrackpadGrowth
             let showsKeys = surface == .keyboard
-            let trackpad = showsKeys ? layout.trackpadRegions : [whole]
+            let sharesSurface = showsKeys || cardsHeight != nil
+            let trackpad = sharesSurface ? layout.trackpadRegions : [whole]
             ZStack(alignment: .topLeading) {
-                if showsKeys {
+                if sharesSurface {
                     ForEach(layout.trackpadRegions, id: \.self) { region in
                         TrackpadSurface()
                             .overlay {
@@ -149,13 +148,20 @@ private struct DeckPanel: View {
                             }
                             .placed(at: region)
                     }
-                    // Faded out, the keys stay: one that is held when the trackpad grows over it is
-                    // let go by its own finger. The deck's capture view reads all touches on them.
-                    MacKeyboardView(session: session, layout: layout)
-                        .placed(at: layout.keys)
-                        .opacity(1 - growth)
-                        .accessibilityHidden(growth >= 1)
-                        .transition(.opacity)
+                    Group {
+                        if let cardsHeight {
+                            WorkspaceMap(session: session, cardsHeight: cardsHeight)
+                        } else {
+                            // Faded out, the keys stay: one that is held when the trackpad grows
+                            // over it is let go by its own finger. The deck's capture view reads all
+                            // touches on them.
+                            MacKeyboardView(session: session, layout: layout)
+                        }
+                    }
+                    .placed(at: layout.keys)
+                    .opacity(1 - growth)
+                    .accessibilityHidden(growth >= 1)
+                    .transition(.opacity)
                     if growth > 0 {
                         TrackpadSurface().opacity(growth)
                     }
@@ -174,7 +180,7 @@ private struct DeckPanel: View {
                     accessibilityLabel: String(localized: "Trackpad"),
                     accessibilityHint: String(localized: "Tap to click. Tap with two fingers to right-click. Slide two fingers to scroll."),
                     deckLayout: layout,
-                    deckShowsKeys: showsKeys,
+                    deckShowsKeys: sharesSurface,
                     trackpadFrames: trackpad.map(CGRect.init)
                 )
             }

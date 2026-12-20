@@ -25,27 +25,26 @@ extension SessionModel {
 public struct ControlStripActions: Sendable {
     public let inline: Set<ControlStripAction>
     public let overflow: Set<ControlStripAction>
-    /// A phone can fit one switch between Actual Size and Scale to Fit where two buttons would not fit.
-    public let combinesZoomButtons: Bool
     public let hasViewControls: Bool
     public let groupSpacing: CGFloat
     var totalSpacing: CGFloat { groupSpacing * (hasViewControls ? 2 : 1) }
+    /// Without zoom, which the caller has made room for.
     let buttonCount: Int
 
-    init(available: Set<ControlStripAction>, space: CGFloat, stride: CGFloat, fullScreenButton: Bool,
-         transferring: Bool, allowsCombinedZoom: Bool = false) {
+    /// `showsZoom`: the strip has its zoom control, which gives up its place to nothing but width.
+    init(available: Set<ControlStripAction>, showsZoom: Bool = false, space: CGFloat, stride: CGFloat,
+         fullScreenButton: Bool, transferring: Bool) {
         var remaining = available
         // The progress indicator opens Files for the duration of a transfer.
         if transferring { remaining.remove(.files) }
         var buttons: Set<ControlStripAction> = []
         var count = 0
-        combinesZoomButtons = allowsCombinedZoom && remaining.contains(.zoom) && space >= stride && space < 2 * stride
-        for action in ControlStripAction.allCases where remaining.contains(action) {
-            let cost = action == .zoom && !combinesZoomButtons ? 2 : 1
-            guard CGFloat(count + cost) * stride <= space else { break }
+        if showsZoom, remaining.remove(.zoom) != nil { buttons.insert(.zoom) }
+        for action in ControlStripAction.allCases where action != .zoom && remaining.contains(action) {
+            guard CGFloat(count + 1) * stride <= space else { break }
             buttons.insert(action)
             remaining.remove(action)
-            count += cost
+            count += 1
         }
         inline = buttons
         overflow = remaining
@@ -66,7 +65,9 @@ public struct ControlStripActions: Sendable {
         // Reserve the connection title, a switch between two pages, padding and fixed buttons.
         // Each button takes 44 points plus the row's two-point spacing.
         let fixed = 310 + (acceptsInput && allowsPaste ? 3 : 2) * 46 + (transferring ? 90 : 0) + (pages - 2) * 48
-        return Self(available: available, space: width - CGFloat(fixed), stride: 46,
+        let space = width - CGFloat(fixed)
+        let showsZoom = available.contains(.zoom) && space >= 46
+        return Self(available: available, showsZoom: showsZoom, space: space - (showsZoom ? 46 : 0), stride: 46,
                     fullScreenButton: false, transferring: transferring)
     }
 }
@@ -101,7 +102,7 @@ public struct ControlStripLayout: Sendable {
     public init(bounds: CGRect, position: ControlStripPosition, collapsed: Bool, acceptsInput: Bool,
                 windowed: Bool, transferring: Bool, availableActions: Set<ControlStripAction>,
                 rowStart: CGFloat? = nil, systemColumn: CGRect? = nil,
-                allowsPaste: Bool = true) {
+                allowsPaste: Bool = true, pages: Int = 2) {
         // The hinge and system icons limit where the strip rests, never which edge is nearest.
         self.bounds = bounds
         let rowOrigin = rowStart ?? bounds.minX
@@ -109,7 +110,7 @@ public struct ControlStripLayout: Sendable {
         row = CGRect(x: start, y: bounds.minY, width: bounds.maxX - start, height: bounds.height)
         column = systemColumn ?? bounds
         // Input mode, More and the handle, plus the available input buttons and full screen.
-        let inputButtons = acceptsInput ? (allowsPaste ? 3 : 2) : 0
+        let inputButtons = acceptsInput ? pages + (allowsPaste ? 1 : 0) : 0
         let compactCount = acceptsInput ? 2 : 1
         let count = (collapsed ? compactCount : 3 + inputButtons + (windowed ? 0 : 1)) + (transferring ? 1 : 0)
         let padding = collapsed ? 0 : 8
@@ -124,10 +125,12 @@ public struct ControlStripLayout: Sendable {
         }
         vertical = edge.isVertical
         let available = vertical ? column.height : row.width
-        let length = CGFloat(count * 44 + padding)
-        actions = ControlStripActions(available: availableActions, space: collapsed ? 0 : available - length,
-                                      stride: 44, fullScreenButton: !windowed && !collapsed,
-                                      transferring: transferring, allowsCombinedZoom: true)
+        // The buttons narrow for zoom, which is in use all the time on a phone, but for nothing else.
+        let showsZoom = !collapsed && availableActions.contains(.zoom) && available >= minimum + 36
+        let length = CGFloat((count + (showsZoom ? 1 : 0)) * 44 + padding)
+        actions = ControlStripActions(available: availableActions, showsZoom: showsZoom,
+                                      space: collapsed ? 0 : available - length, stride: 44,
+                                      fullScreenButton: !windowed && !collapsed, transferring: transferring)
         let required = length + CGFloat(actions.buttonCount * 44)
         collapseLabelWidth = !collapsed && !vertical && available - required - actions.totalSpacing >= 60 ? 60 : 0
         lengthWithoutSpacing = min(available, required + collapseLabelWidth)

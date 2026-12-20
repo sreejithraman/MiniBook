@@ -39,7 +39,7 @@ struct DeckTouchRecognizer: Sendable, Hashable {
     /// trackpad; so it is until the deck has said otherwise.
     var showsKeys = false
     /// The keys can be used. While they cannot, touches on them are left to the keys, which are
-    /// drawn disabled.
+    /// drawn disabled. So are those on a map of workspaces in the keys' place, which reads its own.
     var acceptsKeys = true
     /// How far the trackpad has grown over the keys, from 0 (not at all) to 1 (it has them).
     private(set) var growth = 0.0

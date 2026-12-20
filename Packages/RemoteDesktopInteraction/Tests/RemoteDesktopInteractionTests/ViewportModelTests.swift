@@ -76,6 +76,17 @@ private func isFinite(_ model: ViewportModel) -> Bool {
         #expect(model.mode == .free)
     }
 
+    @Test func theZoomRangeRunsFromFitToThePinchLimit() {
+        var model = viewport(200, 150)
+        #expect(model.scale(atZoomFraction: -1) == model.fitScale)
+        #expect(model.scale(atZoomFraction: 2) == model.maximumScale)
+        for fraction in [0.1, 0.5, 0.99] {
+            model.setScale(model.scale(atZoomFraction: fraction), around: model.availableRect.center)
+            #expect(abs(model.zoomFraction - fraction) < 0.0001)
+        }
+        #expect(viewport(400, 300).actualSizeFraction == nil)
+    }
+
     @Test func actualSizeMapsOneRemotePixelToOneDevicePixel() {
         var model = viewport(400, 300, deviceScale: 3)
         model.setMode(.actualSize)

@@ -79,6 +79,17 @@ struct MiniBookCommands: Commands {
     private var library: LibraryActions? { targets.library }
     private var session: SessionModel? { targets.session }
 
+    /// The switching shortcut, for the page it would show (`nil`: none).
+    private func inputShortcut(for page: DeckPage?) -> KeyboardShortcut? {
+        guard let session else { return nil }
+        let next: DeckPage? = switch session.inputPanelAfterToggle {
+        case .trackpad: session.trackpadPage
+        case .systemKeyboard, .deckKeyboard: .keyboard
+        case .hidden: nil
+        }
+        return next == page ? KeyboardShortcut(KeyEquivalent(AppShortcut.inputPanel), modifiers: AppShortcut.modifiers) : nil
+    }
+
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
             Button("New Computer…") { library?.newComputer() }
@@ -123,10 +134,16 @@ struct MiniBookCommands: Commands {
             }
             .disabled(session?.externalDisplayMode == .externalOnly)
             Menu("On-Screen Input") {
-                ForEach(InputPanel.choices(docked: session?.uiState.isDeckDocked == true), id: \.self) { panel in
-                    if panel == .hidden { Divider() }
-                    Toggle(panel.title, isOn: Binding(get: { session?.uiState.inputPanel == panel }, set: { if $0 { session?.setInputPanel(panel) } }))
-                        .keyboardShortcut(session?.inputPanelAfterToggle == panel ? KeyboardShortcut(KeyEquivalent(AppShortcut.inputPanel), modifiers: AppShortcut.modifiers) : nil)
+                let isDocked = session?.uiState.isDeckDocked == true
+                ForEach(session?.deckPages ?? [.keyboard, .trackpad], id: \.self) { page in
+                    Toggle(isDocked && page == .keyboard ? InputPanel.deckKeyboard.title : page.title,
+                           isOn: Binding(get: { session?.deckPage == page }, set: { if $0 { session?.setDeckPage(page) } }))
+                        .keyboardShortcut(inputShortcut(for: page))
+                }
+                if !isDocked {
+                    Divider()
+                    Toggle(InputPanel.hidden.title, isOn: Binding(get: { session?.uiState.inputPanel == .hidden }, set: { if $0 { session?.setInputPanel(.hidden) } }))
+                        .keyboardShortcut(inputShortcut(for: nil))
                 }
             }
             .disabled(session?.acceptsInput != true)
