@@ -337,7 +337,13 @@ public final class SessionModel: Identifiable {
         desk = HyprlandDesk(clock: dependencies.clock)
         fileDrags.host = self
         foldsToWorkspaceMap = savedDefaults?.bool(forKey: workspaceMapKey) ?? false
-        uiState.isWorkspaceMapChosen = savedDefaults?.object(forKey: usesWorkspaceMapKey) as? Bool ?? foldsToWorkspaceMap
+        if let chosen = savedDefaults?.object(forKey: usesWorkspaceMapKey) as? Bool {
+            uiState.isWorkspaceMapChosen = chosen
+        } else if foldsToWorkspaceMap {
+            // Keep the old map choice when a later fold switches to the keyboard.
+            uiState.isWorkspaceMapChosen = true
+            savedDefaults?.set(true, forKey: usesWorkspaceMapKey)
+        }
         audio.isMuted = isAudioMuted
         renderer.setFrameTap { [pictureInPictureFeed] in pictureInPictureFeed.submit($0) }
         files.onTransferChanged = { [weak self] transfer in
@@ -1719,6 +1725,10 @@ public final class SessionModel: Identifiable {
     }
 
     public func setZoomMode(_ mode: ViewportModel.ZoomMode) {
+        let viewport = uiState.viewport
+        if mode == .fit, viewport.mode != .fit {
+            zoomBeforeFit = (uiState.selectedDisplay, viewport.mode == .actualSize ? nil : viewport.scale / viewport.fitScale)
+        }
         uiState.viewport.setMode(mode)
         pushGeometry()
         savePreferences()
@@ -1735,10 +1745,16 @@ public final class SessionModel: Identifiable {
     /// pointer's coordinates belong to that display, so zoom around the middle here.
     public func zoomFromTrackpad(to scale: Double) {
         guard scale.isFinite, externalDisplayMode != .externalOnly else { return }
+        if scale <= uiState.viewport.fitScale {
+            setScaleToFit(true)
+        } else {
+            zoomAroundPointer(to: scale)
+        }
+    }
+
+    private func zoomAroundPointer(to scale: Double) {
         var viewport = uiState.viewport
-        if scale <= viewport.fitScale {
-            viewport.setMode(.fit)
-        } else if monitorPointerDisplay == nil {
+        if monitorPointerDisplay == nil {
             viewport.reveal(uiState.pointer)
             viewport.setScale(scale, around: viewport.viewPoint(for: uiState.pointer))
             viewport.reveal(uiState.pointer)
@@ -1748,7 +1764,6 @@ public final class SessionModel: Identifiable {
         guard viewport != uiState.viewport else { return }
         uiState.viewport = viewport
         pushGeometry()
-        if viewport.mode == .fit { savePreferences() }
     }
 
     /// Where the zoom control is, from 0 (the whole desktop) to 1 (the pinch limit). Equal steps
@@ -1764,29 +1779,36 @@ public final class SessionModel: Identifiable {
         let viewport = uiState.viewport
         let detent = 0.025
         if fraction <= detent {
-            zoomFromTrackpad(to: viewport.fitScale)
+            guard before != .fit else { return false }
+            uiState.viewport.setMode(.fit)
+            pushGeometry()
         } else if let actual = viewport.actualSizeFraction, abs(fraction - actual) <= detent {
             guard before != .actualSize else { return false }
             // Zoom around the pointer, and only then name it.
-            zoomFromTrackpad(to: viewport.actualSizeScale)
-            setZoomMode(.actualSize)
+            zoomAroundPointer(to: viewport.actualSizeScale)
+            uiState.viewport.setMode(.actualSize)
         } else {
-            zoomFromTrackpad(to: viewport.scale(atZoomFraction: fraction))
+            zoomAroundPointer(to: viewport.scale(atZoomFraction: fraction))
         }
         return uiState.zoomMode != before && uiState.zoomMode != .free
+    }
+
+    /// Only the detent where the finger lifted is a preference.
+    public func finishSlidingZoom() {
+        if uiState.zoomMode != .free { savePreferences() }
     }
 
     /// The zoom control was tapped: from the whole desktop to the last zoom, and back.
     public func toggleZoom() {
         guard externalDisplayMode != .externalOnly else { return }
         let viewport = uiState.viewport
-        if viewport.mode != .fit, viewport.scale > viewport.fitScale * 1.02 {
-            zoomBeforeFit = viewport.mode == .actualSize ? nil : viewport.scale / viewport.fitScale
+        let previous = zoomBeforeFit.flatMap { $0.display == uiState.selectedDisplay ? $0 : nil }
+        if viewport.mode != .fit, abs(viewport.scale / viewport.fitScale - 1) > 0.02 {
             setScaleToFit(true)
-        } else if let zoomBeforeFit {
-            zoomFromTrackpad(to: min(viewport.fitScale * zoomBeforeFit, viewport.maximumScale))
-        } else if viewport.actualSizeFraction != nil {
-            zoomFromTrackpad(to: viewport.actualSizeScale)
+        } else if let factor = previous?.factor, abs(factor - 1) > 0.02 {
+            zoomAroundPointer(to: viewport.fitScale * factor)
+        } else if viewport.actualSizeFraction != nil || (previous != nil && viewport.actualSizeScale < viewport.fitScale * 0.98) {
+            zoomAroundPointer(to: viewport.actualSizeScale)
             setZoomMode(.actualSize)
         } else {
             // A desktop made to this screen's size is at Actual Size already.
@@ -1795,7 +1817,7 @@ public final class SessionModel: Identifiable {
     }
 
     /// The last free zoom, as a multiple of the fitted desktop's scale. `nil`: Actual Size.
-    @ObservationIgnored private var zoomBeforeFit: Double?
+    @ObservationIgnored private var zoomBeforeFit: (display: DisplayID?, factor: Double?)?
 
     public func setInputMode(_ mode: InputMode) {
         // With the picture on the monitor, a finger on the device cannot point at anything.

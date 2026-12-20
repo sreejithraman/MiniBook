@@ -19,8 +19,8 @@ public struct ZoomSlider: Sendable, Hashable {
         start = min(max(position, min(fitEnd, limitEnd)), max(fitEnd, limitEnd))
         startFraction = min(max(fraction, 0), 1)
         // With nothing further out or in, the track ends at the finger.
-        self.fitEnd = startFraction < 0.02 ? start : fitEnd
-        self.limitEnd = startFraction > 0.98 ? start : limitEnd
+        self.fitEnd = startFraction == 0 ? start : fitEnd
+        self.limitEnd = startFraction == 1 ? start : limitEnd
     }
 
     /// Where `fraction` of the range is on the track.

@@ -649,6 +649,21 @@ private final class HeldFiles: FileTransfer {
 
     }
 
+    @Test func choosingTheKeyboardKeepsTheMapFromAnEarlierVersion() async throws {
+        let (fixture, _) = try Self.withSSH(sessions: 2)
+        fixture.defaults.set(true, forKey: "session.workspaceMap.\(fixture.computer.id.uuidString)")
+        let model = try await docked(fixture)
+        #expect(model.deckPage == .workspaces)
+        model.setDeckPage(.keyboard)
+        model.disconnect()
+
+        let next = try await docked(fixture)
+        defer { next.disconnect() }
+        #expect(next.deckPage == .keyboard)
+        next.toggleInputPanel()
+        #expect(next.deckPage == .workspaces)
+    }
+
     /// Computers share the choice of keyboard or trackpad, and a Mac knows nothing of the map.
     @Test func choosingTheMapChangesNothingForOtherComputers() async throws {
         let (omarchy, _) = try Self.withSSH(sessions: 2)
@@ -1134,6 +1149,17 @@ private final class HeldFiles: FileTransfer {
 
 @Suite struct WorkspaceMapLayoutTests {
     private let size = ViewSize(width: 653, height: 196)
+
+    @Test(arguments: [11, 13, 17])
+    func emptyCardsDoNotCrowdOutWindowsInASidePanel(count: Int) {
+        let size = ViewSize(width: 294, height: 150)
+        let layout = WorkspaceMapLayout(workspaces: Array(1...count), current: 6, empty: [1, 2, 3, 4, 5], in: size)
+        #expect(layout.cards[5].frame.width >= layout.cards[0].frame.width)
+        for card in layout.cards {
+            #expect(card.frame.width > 0 && card.frame.maxX <= size.width + 0.01)
+            #expect(layout.workspace(at: card.frame.center) == card.workspace)
+        }
+    }
 
     /// A window can be dragged to any card, so all of them are in view, apart and inside the map.
     @Test(arguments: [1...1, 1...5, 1...6, 1...7, 1...10, 1...13]) func everyCardIsInView(workspaces: ClosedRange<Int>) {

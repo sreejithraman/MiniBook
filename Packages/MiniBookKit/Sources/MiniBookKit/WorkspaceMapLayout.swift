@@ -77,12 +77,13 @@ public struct WorkspaceMapLayout: Sendable, Hashable {
         let height = (size.height - Self.spacing * Double(rowCount - 1)) / Double(rowCount)
         for row in 0..<rowCount {
             let numbers = workspaces.dropFirst(row * perRow).prefix(perRow)
-            let width = size.width - Self.spacing * Double(numbers.count - 1)
+            let gap = min(Self.spacing, size.width / (2 * Double(numbers.count)))
+            let width = size.width - gap * Double(numbers.count - 1)
             var x = 0.0
             for (number, width) in zip(numbers, Self.widths(of: numbers, current: current, empty: isNarrow ? empty : [], isNarrow: isNarrow, in: width)) {
                 let frame = ViewRect(x: x, y: Double(row) * (height + Self.spacing), width: width, height: height)
                 cards.append(Card(workspace: number, frame: frame))
-                x += width + Self.spacing
+                x += width + gap
             }
         }
     }
@@ -90,7 +91,8 @@ public struct WorkspaceMapLayout: Sendable, Hashable {
     private static func widths(of numbers: ArraySlice<Int>, current: Int?, empty: Set<Int>, isNarrow: Bool, in width: Double) -> [Double] {
         let full = numbers.filter { $0 == current || !empty.contains($0) }
         // Alone with their like, empty cards share the row.
-        guard !full.isEmpty else { return numbers.map { _ in width / Double(numbers.count) } }
+        let equal = width / Double(numbers.count)
+        guard !full.isEmpty, equal > emptyWidth else { return numbers.map { _ in equal } }
         let rest = width - emptyWidth * Double(numbers.count - full.count)
         let others = Double(full.filter { $0 != current }.count)
         // Where it is narrow, only what the others can spare.

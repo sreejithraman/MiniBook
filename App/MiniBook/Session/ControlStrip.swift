@@ -20,6 +20,7 @@ struct ControlStrip: View {
     @State private var keyboardFrame = CGRect.zero
     @State private var switchFrame = CGRect.zero
     @State private var isPanelSwitchPressed = false
+    @State private var isZoomPressed = false
     @State private var fullScreenFrame = CGRect.zero
     @State private var previousTarget: CGRect?
     /// Open while a finger is on the zoom control.
@@ -76,7 +77,8 @@ struct ControlStrip: View {
                 groupDivider(spacing: placement.actions.groupSpacing, vertical: vertical)
                 if placement.actions.inline.contains(.zoom) {
                     ZoomControl(session: session, space: Self.space, length: vertical ? placement.frame.height : placement.frame.width,
-                                vertical: vertical, slider: $zoomSlider, tipArrowEdge: tipEdge(placement.edge))
+                                vertical: vertical, slider: $zoomSlider, isPressed: $isZoomPressed,
+                                tipArrowEdge: tipEdge(placement.edge))
                 }
                 if !ui.isWindowed {
                     Group {
@@ -104,12 +106,19 @@ struct ControlStrip: View {
                         .trackTarget($switchFrame)
                 }
             }
-            if !collapsed, session.acceptsInput, session.deckPage != nil {
-                hideButton(placement)
-            } else {
-                grip(collapsed: collapsed, placement: placement)
-                    .trackTarget($gripFrame)
+            Group {
+                if !collapsed, session.acceptsInput, session.deckPage != nil {
+                    hideButton(placement)
+                } else {
+                    grip(collapsed: collapsed, placement: placement)
+                }
             }
+            .accessibilityHint("Drag to move the controls to another edge.")
+            .accessibilityAction(named: "Move Left") { session.moveControls(to: ControlStripPosition(edge: .left)) }
+            .accessibilityAction(named: "Move Right") { session.moveControls(to: ControlStripPosition(edge: .right)) }
+            .accessibilityAction(named: "Move Up") { session.moveControls(to: ControlStripPosition(edge: .top)) }
+            .accessibilityAction(named: "Move Down") { session.moveControls(to: ControlStripPosition(edge: .bottom)) }
+            .trackTarget($gripFrame)
         }
         .padding(vertical ? .vertical : .horizontal, collapsed ? 0 : 4)
         .frame(width: placement.frame.width, height: placement.frame.height)
@@ -130,7 +139,7 @@ struct ControlStrip: View {
                     session.moveControls(to: placement.drop(at: drag.location, translation: drag.translation))
                 },
             // A slide must not move the switch or the zoom track under the finger.
-            including: zoomSlider == nil && !isPanelSwitchPressed ? .all : .subviews
+            including: !isZoomPressed && !isPanelSwitchPressed ? .all : .subviews
         )
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("control-strip")
@@ -161,7 +170,8 @@ struct ControlStrip: View {
                 if session.offersDevicePaste { SessionPasteControl(session: session) }
                 groupDivider(spacing: gap)
                 if actions.inline.contains(.zoom) {
-                    ZoomControl(session: session, space: Self.space, length: proxy.size.width, slider: $zoomSlider)
+                    ZoomControl(session: session, space: Self.space, length: proxy.size.width, slider: $zoomSlider,
+                                isPressed: $isZoomPressed)
                     groupDivider(spacing: gap)
                 }
                 if session.transfers.hasActivity {
@@ -298,11 +308,6 @@ struct ControlStrip: View {
         }
         .buttonStyle(StripButtonStyle())
         .accessibilityLabel(title)
-        .accessibilityHint("Drag to move the controls to another edge.")
-        .accessibilityAction(named: "Move Left") { session.moveControls(to: ControlStripPosition(edge: .left)) }
-        .accessibilityAction(named: "Move Right") { session.moveControls(to: ControlStripPosition(edge: .right)) }
-        .accessibilityAction(named: "Move Up") { session.moveControls(to: ControlStripPosition(edge: .top)) }
-        .accessibilityAction(named: "Move Down") { session.moveControls(to: ControlStripPosition(edge: .bottom)) }
         .accessibilityShowsLargeContentViewer { Label(title, systemImage: chevrons) }
         .accessibilityIdentifier(collapsed ? "expand-controls" : "collapse-controls")
     }
@@ -381,7 +386,6 @@ struct ControlStrip: View {
         .accessibilityLabel("Hide Panel")
         .accessibilityShowsLargeContentViewer { Label("Hide Panel", systemImage: "keyboard.chevron.compact.down") }
         .accessibilityIdentifier("hide-panel")
-        .trackTarget($gripFrame)
     }
 
     private func setFullScreen(_ fullScreen: Bool) {
@@ -679,7 +683,7 @@ struct ControlStripGlyph: View {
 
 extension View {
     /// Preserve the hit area of controls that move the strip when tapped.
-    func trackTarget(_ target: Binding<CGRect>) -> some View {
+    fileprivate func trackTarget(_ target: Binding<CGRect>) -> some View {
         onGeometryChange(for: CGRect.self) { $0.frame(in: .named("session-stage")) } action: { target.wrappedValue = $0 }
     }
 

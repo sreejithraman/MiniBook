@@ -19,6 +19,13 @@ import Testing
         }
     }
 
+    @Test(arguments: [(24.0, 362.0), (362.0, 24.0)])
+    func theLastStepToTheLimitIsStillReachable(fitEnd: Double, limitEnd: Double) {
+        let slider = ZoomSlider(pressedAt: 110, fraction: 0.99, fitEnd: fitEnd, limitEnd: limitEnd)
+        #expect(slider.fraction(at: 110) == 0.99)
+        #expect(slider.fraction(at: limitEnd) == 1)
+    }
+
     @Test func withNothingFurtherOutTheTrackStartsAtTheFinger() {
         let fitted = ZoomSlider(pressedAt: 110, fraction: 0, fitEnd: 24, limitEnd: 362)
         #expect(fitted.position(of: 0) == 110 && fitted.fraction(at: 30) == 0)

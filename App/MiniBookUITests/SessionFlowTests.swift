@@ -307,7 +307,8 @@ final class SessionFlowTests: XCTestCase {
         let strip = app.element("control-strip").frame
         let further = strip.width > strip.height ? CGVector(dx: 80, dy: 0) : CGVector(dx: 0, dy: -80)
         let centre = zoom.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        centre.press(forDuration: 0.4, thenDragTo: centre.withOffset(further))
+        // Begin sliding before the hold timer opens the track.
+        centre.press(forDuration: 0.05, thenDragTo: centre.withOffset(further))
         XCTAssertTrue(waitForRemoteDisplayValue(app) { !$0.contains(fitted) })
         let chosen = try zoomValue(app)
         XCTAssertEqual(app.element("control-strip").frame, strip, "the toolbar must not move with the finger")

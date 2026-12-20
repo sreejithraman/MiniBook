@@ -15,10 +15,10 @@ struct ZoomControl: View {
     let length: CGFloat
     var vertical = false
     @Binding var slider: ZoomSlider?
+    @Binding var isPressed: Bool
     /// The side of the tip its arrow is on, as for Paste.
     var tipArrowEdge: Edge?
 
-    @State private var isPressed = false
     @State private var detents = 0
 
     private static let margin: CGFloat = 24
@@ -42,7 +42,10 @@ struct ZoomControl: View {
                         .alignmentGuide(HorizontalAlignment.trailing) { _ in -4 }
                 }
             }
-            .onDisappear { slider = nil }
+            .onDisappear {
+                isPressed = false
+                slider = nil
+            }
     }
 
     private var isEnabled: Bool { session.externalDisplayMode != .externalOnly }
@@ -64,13 +67,18 @@ struct ZoomControl: View {
             ZoomTip.hasTapped = true
         case .opened:
             let (near, far) = (Self.margin, length - Self.margin)
+            // In the laptop row, leave room for the value before the track.
+            let leading = tipArrowEdge == nil ? max(near, min(128, position - 32)) : near
             slider = ZoomSlider(pressedAt: position, fraction: session.zoomFraction,
-                                fitEnd: vertical ? far : near, limitEnd: vertical ? near : far)
+                                fitEnd: vertical ? far : leading, limitEnd: vertical ? near : far)
             ZoomTip().invalidate(reason: .actionPerformed)
         case .moved:
             guard let slider else { return }
             if session.slideZoom(to: slider.fraction(at: position)) { detents += 1 }
-        case .lifted, .cancelled:
+        case .lifted:
+            session.finishSlidingZoom()
+            slider = nil
+        case .cancelled:
             slider = nil
         }
     }
@@ -146,6 +154,9 @@ struct ZoomTrack: View {
             if valueEdge == nil {
                 Text(session.zoomTitle)
                     .font(.subheadline.weight(.semibold).monospacedDigit())
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .frame(width: max(0, slider.position(of: 0) - 36), alignment: .leading)
                     .padding(.leading, 16)
             }
         }
@@ -173,14 +184,16 @@ struct ZoomTrack: View {
         let position = switch edge {
         case .top: CGPoint(x: along, y: -distance)
         case .bottom: CGPoint(x: along, y: size.height + distance)
-        case .leading: CGPoint(x: -distance - 20, y: thumb)
-        case .trailing: CGPoint(x: size.width + distance + 20, y: thumb)
+        case .leading: CGPoint(x: -80, y: along)
+        case .trailing: CGPoint(x: size.width + 80, y: along)
         }
         return Text(session.zoomTitle)
             .font(.subheadline.weight(.bold).monospacedDigit())
             .foregroundStyle(.black)
             .lineLimit(1)
-            .fixedSize()
+            .minimumScaleFactor(0.7)
+            .frame(width: vertical ? 112 : nil)
+            .fixedSize(horizontal: !vertical, vertical: true)
             .padding(.horizontal, 12)
             .padding(.vertical, 7)
             .background(.white, in: .capsule)
