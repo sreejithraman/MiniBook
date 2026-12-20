@@ -152,7 +152,7 @@ extension ComputerConfiguration {
     /// The computer's own SSH server at `host`, its saved address or the away one. Each has its
     /// password filed apart, like any other address.
     func fileAccessServer(at host: String) -> Endpoint {
-        Endpoint(host: host, port: fileAccessTarget.server.port)
+        reached(at: Endpoint(host: host, port: endpoint.port)).fileAccessTarget.server
     }
 }
 

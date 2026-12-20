@@ -72,7 +72,7 @@ private func unreachable() -> SimulationScenario {
     }
 
     /// Named in the tunnel's settings or not, an SSH server that is the computer moves with it.
-    @Test(arguments: ["", home])
+    @Test(arguments: ["", home, away])
     func theComputersOwnSSHServerIsAtItsAwayAddressToo(tunnelHost: String) throws {
         var computer = ComputerConfiguration(host: home, username: "demo")
         computer.awayHost = away
@@ -102,6 +102,22 @@ private func unreachable() -> SimulationScenario {
             #expect(options.requiresServerAuthentication == (route.kind != .saved))
             #expect(options.requiresEncryption == (route.kind != .saved))
         }
+    }
+
+    @Test func cancellingStartsNoFurtherAddress() async throws {
+        let network = StubNetwork()
+        var computer = ComputerConfiguration(host: home)
+        computer.awayHost = away
+        let connector = RouteConnector(
+            ladder: ConnectionLadder(registry: BackendRegistry(), transports: SimulatedTransportFactory()),
+            network: network.surroundings, clock: StuckClock()
+        )
+        let routes = computer.routes(nearby: nil)
+        let race = Task { await connector.firstReachable(of: routes) }
+        while network.asked.isEmpty { try await Task.sleep(for: .milliseconds(1)) }
+        race.cancel()
+        #expect(await race.value.reached == nil)
+        #expect(network.asked == [home])
     }
 
     @Test func aComputerSavedBeforeAwayAddressesStillDecodes() throws {
@@ -423,4 +439,11 @@ private func unreachable() -> SimulationScenario {
         try await waitUntil { model.phase == .connected }
         model.disconnect()
     }
+}
+
+/// Sleeps until cancelled.
+private struct StuckClock: AppClock {
+    var now: Date { Date() }
+    var uptime: Double { ProcessInfo.processInfo.systemUptime }
+    func sleep(for duration: Duration) async throws { try await Task.sleep(for: .seconds(600)) }
 }

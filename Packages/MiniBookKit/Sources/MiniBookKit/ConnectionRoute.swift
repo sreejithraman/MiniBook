@@ -52,7 +52,7 @@ extension ComputerConfiguration {
     }
 
     /// The same computer, at another address.
-    private func reached(at endpoint: Endpoint) -> ComputerConfiguration {
+    func reached(at endpoint: Endpoint) -> ComputerConfiguration {
         var computer = self
         computer.name = displayName
         // An SSH server that is the computer is at that address too.
@@ -182,7 +182,7 @@ struct RouteConnector: Sendable {
         await withTaskGroup(of: Event.self) { group in
             var started = 0
             func startNext(_ group: inout TaskGroup<Event>) {
-                guard started < routes.count else { return }
+                guard !Task.isCancelled, started < routes.count else { return }
                 let (index, endpoint) = (started, routes[started].configuration.endpoint)
                 started += 1
                 group.addTask { [network] in
@@ -201,7 +201,7 @@ struct RouteConnector: Sendable {
             }
             var race = Race()
             startNext(&group)
-            while !Task.isCancelled, race.failures.count < routes.count, let event = await group.next() {
+            while race.failures.count < routes.count, let event = await group.next() {
                 switch event {
                 case .reached(let index):
                     group.cancelAll()
