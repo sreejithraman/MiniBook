@@ -281,6 +281,8 @@ private struct WorkspaceCard<Dragging: Gesture>: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(.rect)
         }
+        // Going to the window stays first when the menu opens upwards.
+        .menuOrder(.fixed)
         .tint(.primary)
         .buttonStyle(StripButtonStyle())
         .accessibilityLabel(Text("^[\(windows.count) more window](inflect: true) on Workspace \(workspace)"))
