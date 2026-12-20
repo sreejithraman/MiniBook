@@ -1116,6 +1116,10 @@ final class SessionFlowTests: XCTestCase {
         offScreen.tap()
         app.buttons["close-all-messages"].waitToExist().tap()
         wait(for: [expectation(for: NSPredicate(format: "label BEGINSWITH '1 '"), evaluatedWith: offScreen)], timeout: 10)
+        // To an empty workspace, so that it has a tile on the smallest phone too.
+        let card = app.buttons["workspace-4"].waitToExist()
+        card.tap()
+        wait(for: [expectation(for: NSPredicate { _, _ in offScreen.exists && card.frame.contains(offScreen.frame) }, evaluatedWith: nil)], timeout: 10)
         offScreen.tap()
         app.buttons["Calculator"].waitToExist().tap()
         app.buttons["Bring Here"].waitToExist().tap()

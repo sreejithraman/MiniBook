@@ -71,7 +71,7 @@ struct WorkspaceMap: View {
                         focus: { window in act { session.focusWindow(window) } },
                         move: { window, workspace in act { session.moveWindow(window.id, toWorkspace: workspace, on: state) } },
                         bring: { window in act { session.bringWindow(window.id) } },
-                        closeOffScreen: { windows in act { session.closeOffScreenWindows(windows.map(\.id)) } },
+                        closeOffScreen: { windows in act { session.closeOffScreenWindows(windows) } },
                         dragging: { window in dragging(window, from: card.workspace, on: state, in: layout) }
                     )
                     .frame(width: card.frame.width, height: card.frame.height)

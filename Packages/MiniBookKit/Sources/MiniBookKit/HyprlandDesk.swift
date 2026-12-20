@@ -16,8 +16,8 @@ public struct HyprlandState: Sendable, Hashable {
         public var label: String
         /// What it calls itself, or the app where it says nothing.
         public var title: String
-        /// A box Hyprland itself put up, such as for an app that is not responding. Closing one
-        /// loses nothing.
+        /// A box Hyprland itself put up, such as for an app that is not responding. There is no work
+        /// in it to lose, and closing it answers nothing.
         public var isMessage = false
     }
 
@@ -74,10 +74,9 @@ enum HyprlandCommand {
     case focusWindow(HyprlandState.Window.ID)
     /// To a workspace by Hyprland's own number, leaving the focus where it is.
     case moveWindow(HyprlandState.Window.ID, toWorkspace: Int)
-    /// To the middle of the screen a workspace is on, by Hyprland's own number, with the focus. `nil`
-    /// is the workspace the window is on already.
-    case bringWindow(HyprlandState.Window.ID, toWorkspace: Int?)
-    case closeWindows([HyprlandState.Window.ID])
+    /// To the middle of the screen a workspace is on, by Hyprland's own number, with the focus.
+    case bringWindow(HyprlandState.Window.ID, toWorkspace: Int)
+    case closeWindows([HyprlandState.Window])
     /// To the window with the focus, if the one last shown to have it is still there.
     case act(WindowAction, shown: HyprlandState.Window.ID)
 
@@ -125,15 +124,28 @@ enum HyprlandCommand {
         case .focusWindow(let id): [Self.focus(id)]
         case .moveWindow(let id, let number): [Self.move(id, to: number)]
         case .bringWindow(let id, let number):
-            (number.map { [Self.move(id, to: $0)] } ?? []) + [#"hl.dsp.window.center({ window = "address:\#(id)" })"#, Self.focus(id)]
-        case .closeWindows(let ids):
-            ids.map { #"hl.get_window("address:\#($0)") and hl.dsp.window.close({ window = "address:\#($0)" }) or hl.dsp.no_op()"# }
+            [
+                Self.move(id, to: number),
+                // A pinned window keeps a monitor that was unplugged, unless it changes workspace.
+                // Hyprland 0.56 crashes when asked to centre a window on a monitor that is gone.
+                #"(hl.get_window("address:\#(id)") or {}).monitor and hl.dsp.window.center({ window = "address:\#(id)" }) or hl.dsp.no_op()"#,
+                Self.focus(id),
+            ]
+        case .closeWindows(let windows):
+            windows.map { window in
+                // Another window may have a message's address by now, and work in it.
+                let isThere = window.isMessage
+                    ? #"(hl.get_window("address:\#(window.id)") or {}).class == "\#(Self.messageClass)""# : #"hl.get_window("address:\#(window.id)")"#
+                return #"\#(isThere) and hl.dsp.window.close({ window = "address:\#(window.id)" }) or hl.dsp.no_op()"#
+            }
         case .act(let action, shown: let id):
             // The pointer takes the focus along, so another window may have it by now. If the one shown
             // has gone, though, this was a tap too many and is not for the next.
             [#"hl.get_window("address:\#(id)") and \#(action.lua) or hl.dsp.no_op()"#]
         }
     }
+
+    private static let messageClass = "hyprland-dialog"
 
     private static func focus(_ id: HyprlandState.Window.ID) -> String { #"hl.dsp.focus({ window = "address:\#(id)" })"# }
 
@@ -153,7 +165,7 @@ enum HyprlandCommand {
             var `class`: String?
             var title: String?
 
-            var isMessage: Bool { self.class == "hyprland-dialog" }
+            var isMessage: Bool { self.class == HyprlandCommand.messageClass }
         }
         struct Monitor: Decodable {
             var name: String?
@@ -187,14 +199,18 @@ enum HyprlandCommand {
         /// the ten after ten times its block.
         var blocks: String?
 
-        /// Whether a window floats where no monitor is, as Hyprland's own dialogs can after monitors
+        /// The windows that float where no monitor is, as Hyprland's own dialogs can after monitors
         /// come and go. One that is tiled comes into view when it gets the focus, however far a
         /// scrolling layout has put it.
-        func isOffScreen(_ client: Client) -> Bool {
-            guard client.floating == true, let at = client.at, let size = client.size, at.count == 2, size.count == 2 else { return false }
-            let window = CGRect(x: Double(at[0]), y: Double(at[1]), width: Double(size[0]), height: Double(size[1]))
+        func offScreen(_ clients: [Client]) -> [Client] {
             let frames = monitors.compactMap(\.frame)
-            return frames.count == monitors.count && !frames.contains { $0.intersects(window) }
+            // Between one monitor and the next there may be none.
+            guard !frames.isEmpty, frames.count == monitors.count else { return [] }
+            return clients.filter { client in
+                guard client.floating == true, let at = client.at, let size = client.size, at.count == 2, size.count == 2 else { return false }
+                let window = CGRect(x: Double(at[0]), y: Double(at[1]), width: Double(size[0]), height: Double(size[1]))
+                return !frames.contains { $0.intersects(window) }
+            }
         }
 
         func block(of monitor: Monitor?) -> Int? {
@@ -234,12 +250,14 @@ enum HyprlandCommand {
                 return HyprlandState.Window(id: client.address, label: label, title: fullTitle, isMessage: client.isMessage)
             }
         }
-        // Lost on another monitor's workspace is as lost as on this one's.
-        let offScreen = clients.filter(answer.isOffScreen)
+        let currentWorkspace = (monitor?.activeWorkspace.id).flatMap(number)
+        // Lost on another monitor's workspace is as lost as on this one's. They are brought to the
+        // current one, so without it they stay on their own.
+        let offScreen = currentWorkspace == nil ? [] : answer.offScreen(clients)
         let lost = Set(offScreen.map(\.address))
         let shown = clients.filter { number($0.workspace.id) != nil && !lost.contains($0.address) }
         return HyprlandState(
-            currentWorkspace: (monitor?.activeWorkspace.id).flatMap(number),
+            currentWorkspace: currentWorkspace,
             // Nobody means one they cannot see by the buttons for the window with the focus.
             focusedWindow: answer.window.address.flatMap { isAddress($0) && !lost.contains($0) ? $0 : nil },
             windows: Dictionary(grouping: shown, by: { number($0.workspace.id) ?? 0 }).mapValues(named),
@@ -375,15 +393,15 @@ public final class HyprlandDesk {
 
     /// Brings a window that is off screen to the workspace on screen.
     func bring(_ window: HyprlandState.Window.ID) {
-        guard let state, state.offScreen.contains(where: { $0.id == window }) else { return }
+        guard let state, let workspace = state.currentWorkspace, state.offScreen.contains(where: { $0.id == window }) else { return }
         self.state?.bring(window)
-        request(.bringWindow(window, toWorkspace: state.currentWorkspace.map(state.hyprlandNumber)))
+        request(.bringWindow(window, toWorkspace: state.hyprlandNumber(of: workspace)))
     }
 
     /// Closes windows that are off screen. One that has been brought back since is left alone.
-    func closeOffScreen(_ windows: [HyprlandState.Window.ID]) {
+    func closeOffScreen(_ windows: [HyprlandState.Window]) {
         guard let state else { return }
-        let lost = windows.filter { id in state.offScreen.contains { $0.id == id } }
+        let lost = windows.filter { window in state.offScreen.contains { $0.id == window.id && $0.isMessage == window.isMessage } }
         guard !lost.isEmpty else { return }
         request(.closeWindows(lost))
         // The answer comes before they have had the time to close.

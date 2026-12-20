@@ -111,10 +111,34 @@ import Testing
         #expect(HyprlandCommand.state(from: Data(output.utf8)) == nil)
     }
 
+    private func window(_ id: String, isMessage: Bool = false) -> HyprlandState.Window {
+        HyprlandState.Window(id: id, label: "", title: "", isMessage: isMessage)
+    }
+
+    /// The desktop may have changed since it was looked at. Another window can have a message's
+    /// address, and Hyprland crashes when it centres a window whose monitor is gone.
+    @Test func windowsAreLookedAtAgainBeforeTheyAreClosedOrCentred() {
+        let close = HyprlandCommand.closeWindows([window("0xa1", isMessage: true), window("0xa2")]).commandLine.replacing("\\\"", with: "\"")
+        #expect(close.contains(#"(hl.get_window("address:0xa1") or {}).class == "hyprland-dialog" and hl.dsp.window.close({ window = "address:0xa1" })"#))
+        #expect(close.contains(#"hl.get_window("address:0xa2") and hl.dsp.window.close({ window = "address:0xa2" })"#))
+        let bring = HyprlandCommand.bringWindow("0xa1", toWorkspace: 21).commandLine.replacing("\\\"", with: "\"")
+        #expect(bring.contains(#"(hl.get_window("address:0xa1") or {}).monitor and hl.dsp.window.center({ window = "address:0xa1" })"#))
+    }
+
+    /// They are counted where they can be brought to, so without that they stay on their workspace.
+    @Test(arguments: ["", #"{"focused":true,"activeWorkspace":{"id":-1337},"x":0,"y":0,"width":1920,"height":1080,"scale":1.0}"#])
+    func noWindowIsOffScreenWithoutACurrentWorkspace(monitors: String) throws {
+        let state = try #require(HyprlandCommand.state(from: Data("""
+        {"clients":[{"address":"0xa","class":"foot","title":"","mapped":true,"at":[-9000,0],"size":[550,151],"floating":true,"workspace":{"id":1}}],
+        "monitors":[\(monitors)],"window":{}}
+        """.utf8)))
+        #expect(state.offScreen.isEmpty && state.windows[1]?.count == 1)
+    }
+
     /// The script is one single-quoted argument, so nothing in it may end the quotes.
     @Test func commandsAreOneArgumentForAnyShell() {
         let actions = HyprlandCommand.WindowAction.allCases.map { HyprlandCommand.act($0, shown: "0xa1") }
-        for command in actions + [HyprlandCommand.look, .bringWindow("0xa1", toWorkspace: 21), .closeWindows(["0xa1", "0xa2"]), .focusWorkspace(21, perMonitor: false), .focusWorkspace(2, perMonitor: true), .focusWindow("0xa1"), .moveWindow("0xa1", toWorkspace: 22)] {
+        for command in actions + [HyprlandCommand.look, .bringWindow("0xa1", toWorkspace: 21), .closeWindows([window("0xa1", isMessage: true), window("0xa2")]), .focusWorkspace(21, perMonitor: false), .focusWorkspace(2, perMonitor: true), .focusWindow("0xa1"), .moveWindow("0xa1", toWorkspace: 22)] {
             #expect(command.commandLine.hasPrefix("exec sh -c '") && command.commandLine.hasSuffix("'"))
             #expect(command.commandLine.count { $0 == "'" } == 2)
         }
@@ -304,10 +328,11 @@ import Testing
         #expect(desk.state?.offScreen.map(\.isMessage) == [true, true, false])
         #expect(desk.state?.windows.mapValues { $0.map(\.id) } == [1: ["0xa1"]])
 
+        let lost = try #require(desk.state?.offScreen)
         desk.bring("0xd3")
         #expect(desk.state?.focusedWindow == "0xd3" && desk.state?.workspace(of: "0xd3") == 1 && desk.state?.offScreen.count == 2)
         // Brought back, it is no longer one of those to be closed.
-        desk.closeOffScreen(["0xd1", "0xd2", "0xd3"])
+        desk.closeOffScreen(lost)
         try await waitUntil { desk.state?.offScreen.isEmpty == true }
         #expect(desk.state?.windows.mapValues { Set($0.map(\.id)) } == [1: ["0xa1", "0xd3"]] && desk.state?.focusedWindow == "0xd3")
         #expect(commands.withLock { $0.contains { $0.contains(#"workspace = \"21\", follow = false"#) } })
@@ -316,7 +341,7 @@ import Testing
         func changes() -> Int { commands.withLock { $0.count { $0.contains("dispatch") } } }
         let made = changes()
         desk.bring("0xa1")
-        desk.closeOffScreen(["0xa1", "0xd1"])
+        desk.closeOffScreen(lost)
         #expect(await desk.look())
         #expect(changes() == made)
     }

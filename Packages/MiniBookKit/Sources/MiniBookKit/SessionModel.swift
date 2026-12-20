@@ -1217,7 +1217,7 @@ public final class SessionModel: Identifiable {
         desk.bring(window)
     }
 
-    public func closeOffScreenWindows(_ windows: [HyprlandState.Window.ID]) {
+    public func closeOffScreenWindows(_ windows: [HyprlandState.Window]) {
         guard acceptsInput else { return }
         desk.closeOffScreen(windows)
     }
