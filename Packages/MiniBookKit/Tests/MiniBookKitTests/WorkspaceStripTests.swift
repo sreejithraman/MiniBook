@@ -48,13 +48,14 @@ import Testing
         "window":{"address":"0xa"},"blocks":"0:HDMI-A-1,1:,2:HEADLESS-1,"}
         """
         let state = try #require(HyprlandCommand.state(from: Data(json.utf8)))
-        #expect(state.isNumberedPerMonitor && state.currentWorkspace == 1)
+        #expect(state.block == 2 && state.currentWorkspace == 1)
+        #expect(state.hyprlandNumber(of: 10) == 30)
         #expect(state.windows.mapValues { $0.map(\.label) } == [1: ["Foot"], 10: ["Zed"]])
         #expect(state.shownWorkspaces == [1, 2, 3, 4, 5, 10])
 
         // A monitor the file does not know, or no such file, leaves Hyprland's numbers.
         let plain = try #require(HyprlandCommand.state(from: Data(json.replacing("2:HEADLESS-1", with: "").utf8)))
-        #expect(!plain.isNumberedPerMonitor && plain.currentWorkspace == 21)
+        #expect(plain.block == nil && plain.hyprlandNumber(of: 21) == 21 && plain.currentWorkspace == 21)
         #expect(plain.windows.keys.sorted() == [2, 21, 30])
     }
 
@@ -86,7 +87,7 @@ import Testing
 
     /// The script is one single-quoted argument, so nothing in it may end the quotes.
     @Test func commandsAreOneArgumentForAnyShell() {
-        for command in [HyprlandCommand.look, .focusWorkspace(21, perMonitor: false), .focusWorkspace(2, perMonitor: true), .focusWindow("0xa1")] {
+        for command in [HyprlandCommand.look, .focusWorkspace(21, perMonitor: false), .focusWorkspace(2, perMonitor: true), .focusWindow("0xa1"), .moveWindow("0xa1", toWorkspace: 22)] {
             #expect(command.commandLine.hasPrefix("exec sh -c '") && command.commandLine.hasSuffix("'"))
             #expect(command.commandLine.count { $0 == "'" } == 2)
         }
@@ -220,6 +221,32 @@ import Testing
         desk.focus(workspace: 2)
         try await waitUntil { desk.state?.focusedWindow == "0xb1" }
         #expect(desk.state?.currentWorkspace == 2)
+    }
+
+    /// The window goes to the monitor's own workspace of that number, and the focus stays.
+    @Test func aMovedWindowIsShownThereAtOnceAndGoesThere() async throws {
+        let clients = [ScriptedHyprland.Client(address: "0xa1", app: "foot", title: "", workspace: 21),
+                       ScriptedHyprland.Client(address: "0xa2", app: "zed", title: "", workspace: 21)]
+        let scripted = ScriptedHyprland(.init(block: 2, current: 21, clients: clients))
+        let commands = Mutex<[String]>([])
+        let desk = HyprlandDesk(clock: SystemClock())
+        desk.connect(Shell { command in
+            commands.withLock { $0.append(command) }
+            return scripted.run(command)
+        })
+        #expect(await desk.look())
+        desk.move("0xa1", to: 4)
+        #expect(desk.state?.windows.mapValues { $0.map(\.id) } == [1: ["0xa2"], 4: ["0xa1"]])
+        #expect(desk.state?.currentWorkspace == 1 && desk.state?.focusedWindow == nil)
+        try await waitUntil { desk.state?.focusedWindow == "0xa2" }
+        #expect(desk.state?.workspace(of: "0xa1") == 4 && desk.state?.currentWorkspace == 1)
+        #expect(commands.withLock { $0.last }?.contains(#"workspace = \"24\", follow = false"#) == true)
+
+        // Where it already is, or a window that has gone, is not worth asking about.
+        let asked = commands.withLock { $0.count }
+        desk.move("0xa1", to: 4)
+        desk.move("0xff", to: 2)
+        #expect(commands.withLock { $0.count } == asked)
     }
 
     @Test func aBrokenConnectionIsReportedOnce() async throws {
@@ -491,6 +518,35 @@ private final class HeldFiles: FileTransfer {
         #expect(keys(session).count == 4)
     }
 
+    @Test func theMapIsAPageOfTheLaptopDeckOnlyForOmarchyAndIsRemembered() async throws {
+        let (fixture, _) = try Self.withSSH(sessions: 2)
+        let model = try await fixture.connectedModel()
+        model.setDeckDocked(true)
+        #expect(model.deckPages == [.keyboard, .trackpad, .workspaces] && model.deckPage == .keyboard)
+        model.setDeckPage(.workspaces)
+        #expect(model.deckPage == .workspaces && model.uiState.deckSurface == .trackpad)
+        // The keyboard shortcut goes to the keys and back to the same page.
+        model.toggleInputPanel()
+        #expect(model.deckPage == .keyboard)
+        model.toggleInputPanel()
+        #expect(model.deckPage == .workspaces)
+        model.disconnect()
+
+        let next = try await fixture.connectedModel()
+        next.setDeckDocked(true)
+        #expect(next.deckPage == .workspaces)
+        next.setDeckPage(.trackpad)
+        #expect(next.deckPage == .trackpad)
+        next.disconnect()
+
+        // A Mac has no such page, whatever was chosen for another computer.
+        let mac = try await Fixture().connectedModel()
+        mac.setDeckDocked(true)
+        mac.setDeckPage(.workspaces)
+        #expect(mac.deckPages == [.keyboard, .trackpad] && mac.deckPage == .keyboard)
+        mac.disconnect()
+    }
+
     @Test func windowsLostWithTheSessionComeBackWithIt() async throws {
         let (fixture, connector) = try Self.withSSH(sessions: 2)
         let model = try await docked(fixture)
@@ -711,5 +767,42 @@ private final class HeldFiles: FileTransfer {
         model.setShowsWindows(true)
         try await waitUntil { model.banner != nil }
         #expect(!model.showsWindows && model.offersWindows)
+    }
+}
+
+@Suite struct WorkspaceMapLayoutTests {
+    private let size = ViewSize(width: 653, height: 196)
+
+    /// A window can be dragged to any card, so all of them are in view, apart and inside the map.
+    @Test(arguments: [1...1, 1...5, 1...6, 1...7, 1...10, 1...13]) func everyCardIsInView(workspaces: ClosedRange<Int>) {
+        let layout = WorkspaceMapLayout(workspaces: Array(workspaces), current: workspaces.upperBound, in: size)
+        #expect(layout.cards.map(\.workspace) == Array(workspaces))
+        for card in layout.cards {
+            #expect(card.frame.minX >= 0 && card.frame.maxX <= size.width + 0.01 && card.frame.minY >= 0 && card.frame.maxY <= size.height + 0.01)
+            #expect(layout.workspace(at: card.frame.center) == card.workspace)
+        }
+        #expect(Set(layout.cards.map(\.frame.minY)).count == (workspaces.count > 6 ? 2 : 1))
+    }
+
+    @Test func theCurrentWorkspaceIsTheWidestAndGapsAreNobodys() {
+        let layout = WorkspaceMapLayout(workspaces: [1, 2, 3, 4, 5], current: 2, in: size)
+        #expect(layout.cards.max { $0.frame.width < $1.frame.width }?.workspace == 2)
+        #expect(layout.workspace(at: ViewPoint(x: layout.cards[0].frame.maxX + 4, y: 50)) == nil)
+        #expect(layout.workspace(at: ViewPoint(x: 50, y: 300)) == nil)
+        #expect(WorkspaceMapLayout(workspaces: [1], current: nil, in: ViewSize(width: 0, height: 0)).cards.isEmpty)
+    }
+
+    @Test func windowsThatDoNotFitAreBehindTheLastPlace() {
+        let card = ViewSize(width: 105, height: 196)
+        let few = WorkspaceMapLayout.tiles(for: 3, in: card, isCurrent: false)
+        #expect(few.frames.count == 3 && few.more == nil && Set(few.frames.map(\.x)).count == 1)
+        let many = WorkspaceMapLayout.tiles(for: 9, in: card, isCurrent: false)
+        #expect(many.frames.count == 3 && many.more != nil)
+        let current = WorkspaceMapLayout.tiles(for: 2, in: ViewSize(width: 200, height: 196), isCurrent: true)
+        #expect(Set(current.frames.map(\.y)).count == 1)
+        #expect(WorkspaceMapLayout.tiles(for: 0, in: card, isCurrent: true).frames.isEmpty)
+        for frame in few.frames + many.frames + [many.more].compactMap({ $0 }) + current.frames {
+            #expect(frame.width >= 32 && frame.height >= 32 && frame.maxY <= 196)
+        }
     }
 }

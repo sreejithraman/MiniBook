@@ -1091,6 +1091,21 @@ final class SessionFlowTests: XCTestCase {
     }
 
     @MainActor
+    func testAWindowIsDraggedToAnotherWorkspaceOnTheMap() {
+        let app = XCUIApplication.minibook(scenario: "omarchy", autoConnect: true, extra: ["-MiniBookFoldOverride", "docked"])
+        app.buttons["show-workspaces"].waitToExist().tap()
+        app.buttons["map-show-windows"].waitToExist().tap()
+        app.buttons["Trust"].firstMatch.waitToExist().tap()
+        let window = app.buttons["window-0xa2"].waitToExist()
+        let card = app.buttons["workspace-4"].waitToExist()
+        let before = window.frame
+        window.press(forDuration: 0.1, thenDragTo: card)
+        let moved = expectation(for: NSPredicate { _, _ in window.exists && card.frame.contains(window.frame) }, evaluatedWith: nil)
+        wait(for: [moved], timeout: 10)
+        XCTAssertGreaterThan(window.frame.minX, before.maxX)
+    }
+
+    @MainActor
     func testDesktopOnlyClearsTheInputDeckAndRestoresControlsOnDemand() {
         let app = openSessionForControls()
         app.buttons["show-system-keyboard"].waitToExist().tap()

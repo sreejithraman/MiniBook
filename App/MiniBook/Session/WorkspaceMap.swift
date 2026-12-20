@@ -1,0 +1,291 @@
+// Copyright © 2026 Turing Software, LLC
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import MiniBookKit
+import RemoteDesktopInteraction
+import SwiftUI
+
+/// An Omarchy desktop's workspaces as cards with their windows on them, above the trackpad of the
+/// laptop deck. A tap goes to a workspace or a window, and a window dragged to another card moves
+/// there. Until the windows can be seen the cards are only their numbers.
+struct WorkspaceMap: View {
+    let session: SessionModel
+    /// What the map may use of the deck, and the trackpad leaves.
+    let availableHeight: CGFloat
+    private var settings = LaptopKeyboardSettings()
+    @State private var presses = 0
+    @GestureState private var drag: WindowDrag?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private static let actionsHeight: CGFloat = 44
+    private static let spacing: CGFloat = 6
+    private static let minimumTrackpad: CGFloat = 96
+    private static let space = "workspace-map"
+
+    /// Whether a deck of this height has room for the map and a trackpad. The strip is shown where
+    /// it does not.
+    static func fits(in height: CGFloat) -> Bool {
+        height >= WorkspaceMapLayout.minimumHeight + actionsHeight + minimumTrackpad + 2 * spacing
+    }
+
+    var body: some View {
+        VStack(spacing: Self.spacing) {
+            if let state = session.desk.state {
+                map(state)
+            } else {
+                numbers
+            }
+            actions
+        }
+        // The cards cannot grow with the text.
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
+        .sensoryFeedback(.impact(weight: .light), trigger: presses) { _, _ in settings.haptics }
+        .sensoryFeedback(.selection, trigger: drag?.target) { _, target in settings.haptics && target != nil }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("workspace-map")
+        .onAppear { session.desk.beginWatching() }
+        .onDisappear { session.desk.endWatching() }
+    }
+
+    // MARK: Cards
+
+    private func map(_ state: HyprlandState) -> some View {
+        let workspaces = state.shownWorkspaces
+        let most: CGFloat = workspaces.count > 6 ? 240 : 196
+        let height = min(most, availableHeight - Self.actionsHeight - Self.minimumTrackpad - 2 * Self.spacing)
+        return GeometryReader { proxy in
+            let layout = WorkspaceMapLayout(
+                workspaces: workspaces, current: state.currentWorkspace, in: ViewSize(width: proxy.size.width, height: proxy.size.height)
+            )
+            ZStack(alignment: .topLeading) {
+                ForEach(layout.cards) { card in
+                    WorkspaceCard(
+                        workspace: card.workspace, state: state, size: card.frame.size, isTarget: drag?.target == card.workspace,
+                        draggedWindow: drag?.window.id,
+                        goToWorkspace: { act { session.goToWorkspace(card.workspace) } },
+                        focus: { window in act { session.focusWindow(window) } },
+                        move: { window, workspace in act { session.moveWindow(window.id, toWorkspace: workspace) } },
+                        dragging: { window in dragging(window, from: card.workspace, in: layout) }
+                    )
+                    .frame(width: card.frame.width, height: card.frame.height)
+                    .offset(x: card.frame.x, y: card.frame.y)
+                }
+                if let drag {
+                    WindowTile(window: drag.window, isFocused: drag.window.id == state.focusedWindow)
+                        .frame(width: 112, height: 40)
+                        .shadow(color: .black.opacity(0.5), radius: 10, y: 4)
+                        .position(drag.location)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+            .coordinateSpace(.named(Self.space))
+            .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: state)
+        }
+        .frame(height: height)
+        // In the order of the desktop's own bar.
+        .environment(\.layoutDirection, .leftToRight)
+    }
+
+    private func dragging(_ window: HyprlandState.Window, from source: Int, in layout: WorkspaceMapLayout) -> some Gesture {
+        func target(at point: CGPoint) -> Int? {
+            let workspace = layout.workspace(at: ViewPoint(x: point.x, y: point.y))
+            return workspace == source ? nil : workspace
+        }
+        return DragGesture(minimumDistance: 8, coordinateSpace: .named(Self.space))
+            .updating($drag) { value, drag, _ in
+                drag = WindowDrag(window: window, location: value.location, target: target(at: value.location))
+            }
+            .onEnded { value in
+                guard let workspace = target(at: value.location) else { return }
+                act { session.moveWindow(window.id, toWorkspace: workspace) }
+            }
+    }
+
+    // MARK: Without SSH
+
+    private var numbers: some View {
+        VStack(spacing: Self.spacing) {
+            HStack(spacing: Self.spacing) {
+                ForEach(1...5, id: \.self) { number in
+                    Button { act { session.goToWorkspace(number) } } label: {
+                        Text(verbatim: "\(number)").font(.system(.title3, design: .rounded).weight(.semibold))
+                    }
+                    .accessibilityLabel("Workspace \(number)")
+                    .accessibilityIdentifier("workspace-\(number)")
+                }
+            }
+            .buttonStyle(KeyCapButtonStyle())
+            .frame(height: 64)
+            if session.offersWindows {
+                HStack(spacing: 12) {
+                    Text("See each workspace’s windows here, and drag them between workspaces. Uses SSH.")
+                        .font(.footnote)
+                        .foregroundStyle(Color.supportingText)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if session.files.isSigningIn {
+                        ProgressView().frame(width: 44, height: 44)
+                    } else {
+                        Button("Show Windows") { session.setShowsWindows(true) }
+                            .font(.footnote.weight(.semibold))
+                            .buttonStyle(.borderedProminent)
+                            .tint(Color.prominentFill)
+                            .disabled(session.showsWindows)
+                            .accessibilityIdentifier("map-show-windows")
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(Color(uiColor: .tertiarySystemBackground), in: .rect(cornerRadius: 12))
+            }
+        }
+    }
+
+    // MARK: Actions
+
+    private var actions: some View {
+        HStack(spacing: Self.spacing) {
+            action(.menu, title: "Menu", systemImage: "line.3.horizontal")
+            action(.apps, title: "Apps", systemImage: "square.grid.2x2")
+            action(.fullScreen, title: "Full Screen", systemImage: "arrow.up.left.and.arrow.down.right")
+            action(.float, title: "Float", systemImage: "macwindow.on.rectangle")
+            action(.close, title: "Close", systemImage: "xmark")
+        }
+        .buttonStyle(KeyCapButtonStyle())
+        .frame(height: Self.actionsHeight)
+    }
+
+    private func action(_ action: OmarchyShortcut, title: LocalizedStringKey, systemImage: String) -> some View {
+        Button { act { session.perform(action) } } label: {
+            HStack(spacing: 6) {
+                Image(systemName: systemImage).font(.system(size: 15, weight: .medium))
+                Text(title).font(.footnote.weight(.medium)).lineLimit(1).minimumScaleFactor(0.7)
+            }
+        }
+        .accessibilityLabel(action.shortcut.title)
+        .accessibilityShowsLargeContentViewer { Label(action.shortcut.title, systemImage: systemImage) }
+        .accessibilityIdentifier("map-\(action)")
+    }
+
+    private func act(_ body: () -> Void) {
+        body()
+        presses += 1
+    }
+}
+
+/// A window on its way to another workspace.
+private struct WindowDrag: Equatable {
+    var window: HyprlandState.Window
+    var location: CGPoint
+    /// The workspace it would go to if let go of now.
+    var target: Int?
+}
+
+private struct WorkspaceCard<Dragging: Gesture>: View {
+    let workspace: Int
+    let state: HyprlandState
+    let size: ViewSize
+    let isTarget: Bool
+    let draggedWindow: HyprlandState.Window.ID?
+    let goToWorkspace: () -> Void
+    let focus: (HyprlandState.Window) -> Void
+    let move: (HyprlandState.Window, Int) -> Void
+    let dragging: (HyprlandState.Window) -> Dragging
+
+    private var isCurrent: Bool { workspace == state.currentWorkspace }
+
+    var body: some View {
+        let windows = state.windows[workspace] ?? []
+        let tiles = WorkspaceMapLayout.tiles(for: windows.count, in: size, isCurrent: isCurrent)
+        ZStack(alignment: .topLeading) {
+            // The whole card goes to its workspace, wherever there is no window.
+            Button(action: goToWorkspace) {
+                Text(verbatim: "\(workspace)")
+                    .font(.system(.callout, design: .rounded).weight(.semibold))
+                    .padding(.horizontal, 10)
+                    .frame(height: WorkspaceMapLayout.headerHeight)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(StripButtonStyle())
+            .accessibilityLabel("Workspace \(workspace)")
+            .accessibilityValue(Text("^[\(windows.count) window](inflect: true)"))
+            .accessibilityAddTraits(isCurrent ? .isSelected : [])
+            .accessibilityIdentifier("workspace-\(workspace)")
+            ForEach(Array(zip(windows, tiles.frames)), id: \.0.id) { window, frame in
+                tile(window)
+                    .frame(width: frame.width, height: frame.height)
+                    .offset(x: frame.x, y: frame.y)
+            }
+            if let more = tiles.more {
+                overflow(Array(windows.dropFirst(tiles.frames.count)))
+                    .frame(width: more.width, height: more.height)
+                    .offset(x: more.x, y: more.y)
+            }
+        }
+        .background(fill, in: .rect(cornerRadius: 12))
+        .overlay {
+            RoundedRectangle(cornerRadius: 12)
+                .strokeBorder(isTarget || isCurrent ? Color.accentColor : .clear, lineWidth: 2)
+                .allowsHitTesting(false)
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    private var fill: Color {
+        isTarget ? Color.prominentFill.opacity(0.55) : Color(uiColor: .tertiarySystemBackground)
+    }
+
+    private func tile(_ window: HyprlandState.Window) -> some View {
+        let isFocused = window.id == state.focusedWindow
+        return Button { focus(window) } label: { WindowTile(window: window, isFocused: isFocused) }
+            .buttonStyle(StripButtonStyle())
+            .opacity(window.id == draggedWindow ? 0.35 : 1)
+            .highPriorityGesture(dragging(window))
+            .accessibilityHint("Drag to move it to another workspace")
+            .accessibilityAddTraits(isFocused ? .isSelected : [])
+            .accessibilityShowsLargeContentViewer { Text(verbatim: window.title) }
+            .accessibilityActions {
+                ForEach(state.shownWorkspaces.filter { $0 != workspace }, id: \.self) { other in
+                    Button("Move to Workspace \(other)") { move(window, other) }
+                }
+            }
+            .accessibilityIdentifier("window-\(window.id)")
+    }
+
+    private func overflow(_ windows: [HyprlandState.Window]) -> some View {
+        Menu {
+            ForEach(windows) { window in
+                Button { focus(window) } label: { Text(verbatim: window.title) }
+                    .accessibilityIdentifier("listed-window-\(window.id)")
+            }
+        } label: {
+            Text(verbatim: "+\(windows.count)")
+                .font(.footnote.weight(.medium).monospacedDigit())
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(.rect)
+        }
+        .tint(.primary)
+        .buttonStyle(StripButtonStyle())
+        .accessibilityLabel("All Windows")
+        .accessibilityIdentifier("more-windows-\(workspace)")
+    }
+}
+
+private struct WindowTile: View {
+    let window: HyprlandState.Window
+    let isFocused: Bool
+
+    var body: some View {
+        Text(verbatim: window.label)
+            .font(.footnote.weight(.medium))
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .padding(.horizontal, 6)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .foregroundStyle(isFocused ? Color.white : .primary)
+            .background(isFocused ? Color.prominentFill : Color(uiColor: .systemGray3), in: .rect(cornerRadius: 7))
+            .contentShape(.rect)
+    }
+}

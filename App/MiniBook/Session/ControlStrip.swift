@@ -135,7 +135,7 @@ struct ControlStrip: View {
             let actions = ControlStripActions.laptop(
                 width: proxy.size.width - (showsPreviewToggle ? 46 : 0), available: session.controlStripActions,
                 acceptsInput: session.acceptsInput, transferring: session.transfers.hasActivity,
-                allowsPaste: session.offersDevicePaste
+                allowsPaste: session.offersDevicePaste, pages: session.deckPages.count
             )
             // The row already adds two points on each side of a divider.
             let gap = max(0, actions.groupSpacing - 4)
@@ -206,26 +206,33 @@ struct ControlStrip: View {
 
     private var deckPicker: some View {
         Picker("Keyboard and Trackpad", selection: Binding(
-            get: { session.uiState.inputPanel.docked },
-            set: { session.setInputPanel($0) }
+            get: { session.deckPage },
+            set: { session.setDeckPage($0) }
         )) {
-            Label(InputPanel.deckKeyboard.title, systemImage: "keyboard")
-                .accessibilityIdentifier("show-mac-keyboard")
-                .tag(InputPanel.deckKeyboard)
-            Label(InputPanel.trackpad.title, image: .trackpad)
-                .accessibilityIdentifier("expand-trackpad")
-                .tag(InputPanel.trackpad)
+            ForEach(session.deckPages, id: \.self) { page in
+                switch page {
+                case .keyboard:
+                    Label(InputPanel.deckKeyboard.title, systemImage: "keyboard")
+                        .accessibilityIdentifier("show-mac-keyboard")
+                case .trackpad:
+                    Label(InputPanel.trackpad.title, image: .trackpad)
+                        .accessibilityIdentifier("expand-trackpad")
+                case .workspaces:
+                    Label("Workspaces", systemImage: "rectangle.split.3x1")
+                        .accessibilityIdentifier("show-workspaces")
+                }
+            }
         }
         .labelStyle(.iconOnly)
         .pickerStyle(.segmented)
         .fixedSize()
-        .frame(minWidth: 96, minHeight: 44)
+        .frame(minWidth: 48 * CGFloat(session.deckPages.count), minHeight: 44)
         // The picker handles its own gestures. Only taps in the extra space reach the background.
         .background {
             HStack(spacing: 0) {
-                ForEach([InputPanel.deckKeyboard, .trackpad], id: \.self) { panel in
+                ForEach(session.deckPages, id: \.self) { page in
                     Color.clear.contentShape(.rect)
-                        .onTapGesture { session.setInputPanel(panel) }
+                        .onTapGesture { session.setDeckPage(page) }
                 }
             }
             .accessibilityHidden(true)

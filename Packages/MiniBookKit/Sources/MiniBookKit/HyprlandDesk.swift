@@ -23,9 +23,27 @@ public struct HyprlandState: Sendable, Hashable {
     public var focusedWindow: Window.ID?
     /// The windows on each numbered workspace that has any, in reading order.
     public var windows: [Int: [Window]]
-    /// Whether the numbers are those of the screen with the focus, as Omarchy gives every monitor
-    /// its own 1 to 10. Otherwise they are Hyprland's, which all the monitors share.
-    var isNumberedPerMonitor: Bool
+    /// Where Omarchy gives every monitor workspaces 1 to 10 of its own, which ten of Hyprland's the
+    /// screen with the focus has. `nil` if the numbers are Hyprland's, which all monitors share.
+    var block: Int?
+
+    /// Hyprland's own number for a workspace.
+    func hyprlandNumber(of workspace: Int) -> Int { (block ?? 0) * 10 + workspace }
+
+    /// The workspace a window is on.
+    public func workspace(of window: Window.ID) -> Int? {
+        windows.first { $0.value.contains { $0.id == window } }?.key
+    }
+
+    mutating func move(_ id: Window.ID, to workspace: Int) {
+        guard let source = self.workspace(of: id), source != workspace,
+              let index = windows[source]?.firstIndex(where: { $0.id == id }), let window = windows[source]?.remove(at: index)
+        else { return }
+        if windows[source]?.isEmpty == true { windows[source] = nil }
+        windows[workspace, default: []].append(window)
+        // The focus does not follow, and another window gets it only on the workspace it left.
+        if focusedWindow == id { focusedWindow = nil }
+    }
 
     /// The workspaces worth a button: the first five, which Omarchy's bar always shows too, every
     /// other one with windows, and the current one.
@@ -40,6 +58,8 @@ enum HyprlandCommand {
     case look
     case focusWorkspace(Int, perMonitor: Bool)
     case focusWindow(HyprlandState.Window.ID)
+    /// To a workspace by Hyprland's own number, leaving the focus where it is.
+    case moveWindow(HyprlandState.Window.ID, toWorkspace: Int)
 
     /// A command line for any login shell. A login over SSH is not part of the desktop's session,
     /// so it asks the user's service manager which Hyprland is the one on screen.
@@ -67,6 +87,8 @@ enum HyprlandCommand {
         case .focusWorkspace(let number, perMonitor: true): "o.workspaces.focus(\(number))"
         case .focusWorkspace(let number, perMonitor: false): #"hl.dsp.focus({ workspace = "\#(number)" })"#
         case .focusWindow(let id): #"hl.dsp.focus({ window = "address:\#(id)" })"#
+        case .moveWindow(let id, let number):
+            #"hl.dsp.window.move({ workspace = "\#(number)", follow = false, window = "address:\#(id)" })"#
         }
     }
 
@@ -134,7 +156,7 @@ enum HyprlandCommand {
         return HyprlandState(
             currentWorkspace: (monitor?.activeWorkspace.id).flatMap(number),
             focusedWindow: answer.window.address, windows: windows,
-            isNumberedPerMonitor: block != nil
+            block: block
         )
     }
 
@@ -248,12 +270,18 @@ public final class HyprlandDesk {
         // Shown at once: over a slow connection the answer is too late to feel like a button.
         state?.currentWorkspace = number
         state?.focusedWindow = nil
-        request(.focusWorkspace(number, perMonitor: state?.isNumberedPerMonitor == true))
+        request(.focusWorkspace(number, perMonitor: state?.block != nil))
     }
 
     func focus(_ window: HyprlandState.Window) {
         state?.focusedWindow = window.id
         request(.focusWindow(window.id))
+    }
+
+    func move(_ window: HyprlandState.Window.ID, to workspace: Int) {
+        guard let state, let source = state.workspace(of: window), source != workspace else { return }
+        self.state?.move(window, to: workspace)
+        request(.moveWindow(window, toWorkspace: state.hyprlandNumber(of: workspace)))
     }
 
     /// A shortcut that may have changed the windows was sent.
@@ -378,15 +406,17 @@ public final class HyprlandDesk {
 /// The Omarchy shortcuts behind the workspace strip. They travel as key presses, so they work
 /// without SSH.
 public enum OmarchyShortcut: Sendable {
-    case fullScreen
-    case close
     case menu
+    case apps
+    case fullScreen
+    case float
+    case close
 
     /// Whether it does something to the window with the focus.
     var actsOnWindow: Bool {
         switch self {
-        case .fullScreen, .close: true
-        case .menu: false
+        case .fullScreen, .float, .close: true
+        case .menu, .apps: false
         }
     }
 
@@ -396,6 +426,10 @@ public enum OmarchyShortcut: Sendable {
             Shortcut(id: "omarchy.fullScreen", title: String(localized: "Full Screen", bundle: #bundle), category: .windows, modifiers: .leftCommand, key: .f)
         case .close:
             Shortcut(id: "omarchy.close", title: String(localized: "Close Window", bundle: #bundle), category: .windows, modifiers: .leftCommand, key: .w)
+        case .apps:
+            Shortcut(id: "omarchy.apps", title: String(localized: "Apps", bundle: #bundle), category: .system, modifiers: [.leftCommand, .leftOption], key: .space)
+        case .float:
+            Shortcut(id: "omarchy.float", title: String(localized: "Float Window", bundle: #bundle), category: .windows, modifiers: .leftCommand, key: .t)
         case .menu:
             Shortcut(id: "omarchy.menu", title: String(localized: "Omarchy Menu", bundle: #bundle), category: .system, modifiers: .leftCommand, key: .space)
         }
@@ -454,6 +488,12 @@ final class ScriptedHyprland: Sendable {
                       let client = desk.clients.first(where: { $0.address == match.1 }) {
                 desk.current = client.workspace
                 desk.focused = client.address
+            } else if let match = plain.firstMatch(of: /window\.move\({ workspace = "(\d+)", follow = false, window = "address:(0x[0-9a-f]+)" }\)/),
+                      let index = desk.clients.firstIndex(where: { $0.address == match.2 }), let workspace = Int(match.1) {
+                desk.clients[index].workspace = workspace
+                if desk.focused == desk.clients[index].address {
+                    desk.focused = desk.clients.first { $0.workspace == desk.current }?.address
+                }
             }
             let answer: [String: Any] = [
                 "clients": desk.clients.enumerated().map { index, client in

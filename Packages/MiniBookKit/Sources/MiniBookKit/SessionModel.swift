@@ -333,6 +333,7 @@ public final class SessionModel: Identifiable {
         fileDrags = FileDragModel(transfers: transfers)
         desk = HyprlandDesk(clock: dependencies.clock)
         fileDrags.host = self
+        uiState.isWorkspaceMapChosen = savedDefaults?.bool(forKey: workspaceMapKey) ?? false
         audio.isMuted = isAudioMuted
         renderer.setFrameTap { [pictureInPictureFeed] in pictureInPictureFeed.submit($0) }
         files.onTransferChanged = { [weak self] transfer in
@@ -939,6 +940,27 @@ public final class SessionModel: Identifiable {
     /// The laptop deck has a strip of workspaces and window actions in place of the function keys.
     public var showsWorkspaceStrip: Bool { info?.desktopEnvironment == .hyprland && !computer.observeOnly }
 
+    /// What the laptop deck shows. The map is the trackpad's page with the workspaces above it.
+    public var deckPage: DeckPage {
+        guard uiState.inputPanel.docked == .trackpad else { return .keyboard }
+        return showsWorkspaceStrip && uiState.isWorkspaceMapChosen ? .workspaces : .trackpad
+    }
+
+    public var deckPages: [DeckPage] { showsWorkspaceStrip ? [.keyboard, .trackpad, .workspaces] : [.keyboard, .trackpad] }
+
+    /// Kept for later sessions with this computer.
+    public func setDeckPage(_ page: DeckPage) {
+        guard deckPages.contains(page) else { return }
+        // Leaving for the keyboard, the trackpad's page stays as it was for the shortcut back.
+        if page != .keyboard, uiState.isWorkspaceMapChosen != (page == .workspaces) {
+            uiState.isWorkspaceMapChosen = page == .workspaces
+            savedDefaults?.set(uiState.isWorkspaceMapChosen, forKey: workspaceMapKey)
+        }
+        setInputPanel(page == .keyboard ? .deckKeyboard : .trackpad)
+    }
+
+    private var workspaceMapKey: String { "session.workspaceMap.\(computer.id.uuidString)" }
+
     /// Whether seeing the windows is the user's to turn on and off, with a strip to show them.
     /// Through a tunnel to the computer itself they are always there.
     public var offersWindows: Bool {
@@ -1070,6 +1092,12 @@ public final class SessionModel: Identifiable {
     public func focusWindow(_ window: HyprlandState.Window) {
         guard acceptsInput else { return }
         desk.focus(window)
+    }
+
+    /// Moves a window to another workspace without following it.
+    public func moveWindow(_ window: HyprlandState.Window.ID, toWorkspace number: Int) {
+        guard acceptsInput else { return }
+        desk.move(window, to: number)
     }
 
     /// Presses an Omarchy shortcut. One for a window is meant for the one shown with the focus, where

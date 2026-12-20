@@ -114,6 +114,11 @@ import Testing
         let wide = ControlStripActions.laptop(width: 660, available: available, acceptsInput: true, transferring: false)
         #expect(wide.inline == available)
         #expect(wide.groupSpacing == 8)
+        // A third page in the switch takes 48 points more.
+        for (width, expected) in [(587.0, compact), (688, snug), (708, wide)] {
+            let paged = ControlStripActions.laptop(width: width, available: available, acceptsInput: true, transferring: false, pages: 3)
+            #expect(paged.inline == expected.inline && paged.groupSpacing == expected.groupSpacing)
+        }
         let active = ControlStripActions.laptop(width: 660, available: available, acceptsInput: true, transferring: true)
         #expect(active.inline == [.zoom])
         #expect(active.overflow == [.displays])

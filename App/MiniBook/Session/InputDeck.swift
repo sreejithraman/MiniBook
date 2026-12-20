@@ -92,14 +92,17 @@ private struct DeckPanel: View {
     var body: some View {
         GeometryReader { area in
             let trackpadOnly = surface == .trackpad
-            let hasTools = trackpadOnly && area.size.height >= 120
+            let hasMap = docked && session.deckPage == .workspaces && WorkspaceMap.fits(in: area.size.height)
+            let hasTools = trackpadOnly && !hasMap && area.size.height >= 120
             VStack(spacing: hasStrip ? DeckLayout.keySpacing : 8) {
-                if hasStrip {
+                if hasMap {
+                    WorkspaceMap(session: session, availableHeight: area.size.height)
+                } else if hasStrip {
                     WorkspaceStrip(session: session)
                 }
                 HStack(spacing: 6) {
                     touchSurface
-                    if trackpadOnly, area.size.height >= 200, area.size.width >= 280,
+                    if trackpadOnly, !hasMap, area.size.height >= 200, area.size.width >= 280,
                        session.externalDisplayMode != .externalOnly {
                         TrackpadZoom(session: session)
                     }
