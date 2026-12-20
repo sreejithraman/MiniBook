@@ -178,7 +178,7 @@ struct MiniBookCommands: Commands {
                 Toggle("High Dynamic Range", isOn: Binding(get: { session.isHDREnabled && session.isHDRAvailable }, set: { session.setHDREnabled($0) }))
                     .disabled(!session.isHDRAvailable)
             }
-            if let session, session.isPictureInPictureAvailable {
+            if let session, session.canTogglePictureInPicture {
                 Button(session.isPictureInPictureActive ? "Stop Picture in Picture" : "Picture in Picture") { session.togglePictureInPicture() }
             }
             Button("Files…") { session?.setFilesPresented(true) }

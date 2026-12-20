@@ -488,7 +488,7 @@ struct SessionMoreMenu: View {
                 qualityPicker.pickerStyle(.menu)
                     .accessibilityIdentifier("quality-menu")
             }
-            if session.isPictureInPictureAvailable {
+            if session.canTogglePictureInPicture {
                 let isActive = session.isPictureInPictureActive
                 Button(isActive ? "Stop Picture in Picture" : "Picture in Picture", systemImage: isActive ? "pip.exit" : "pip.enter") {
                     session.togglePictureInPicture()

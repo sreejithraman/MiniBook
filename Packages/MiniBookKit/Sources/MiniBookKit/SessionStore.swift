@@ -18,9 +18,11 @@ public final class SessionStore {
     @ObservationIgnored private let makeDependencies: () -> SessionModel.Dependencies
     /// Called when a session closes, so the library can refresh thumbnails and dates.
     @ObservationIgnored public var onSessionClosed: (() -> Void)?
-    /// Called when a session is left with nobody to see it: the app went to the background, or its
-    /// Picture in Picture window closed there. It needs time to end cleanly.
-    @ObservationIgnored public var onSessionDormant: (() -> Void)?
+    /// Called when a session is left with nobody to see it (the app went to the background, or its
+    /// Picture in Picture window closed there), or can be seen again. See ``hasDormantSession``.
+    @ObservationIgnored public var onDormancyChanged: ((_ session: SessionModel) -> Void)?
+    /// Whether a session needs time to end cleanly.
+    public var hasDormantSession: Bool { sessions.contains(where: \.isDormant) }
 
     public init(dependencies: @escaping () -> SessionModel.Dependencies) {
         makeDependencies = dependencies
@@ -44,7 +46,9 @@ public final class SessionStore {
         let dependencies = makeDependencies()
         let session = SessionModel(computer: computer, dependencies: computer.isDemo ? dependencies.forPractice() : dependencies)
         session.onClose = { [weak self] closed in self?.didClose(closed) }
-        session.onDormant = { [weak self] in self?.onSessionDormant?() }
+        session.onDormancyChanged = { [weak self, weak session] in
+            if let self, let session { self.onDormancyChanged?(session) }
+        }
         sessions.append(session)
         presented = session
         session.start()

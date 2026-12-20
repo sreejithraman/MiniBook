@@ -369,7 +369,7 @@ private struct StageStatus: View {
 
     var body: some View {
         switch session.phase {
-        case .reconnecting where session.isResuming, .connected where session.isResuming && !session.hasFirstFrame:
+        case .reconnecting where session.isResuming, .connected where session.isResuming:
             // Coming back after time away: the last picture stays clear until the new one arrives.
             ProgressView()
                 .controlSize(.regular)

@@ -56,6 +56,32 @@ import Testing
         try await enqueued(feed, reaches: 4)
     }
 
+    /// Three buffers is what a back end has. The renderer's last picture may not keep one of them.
+    @Test func aSuspendedRendererLetsGoOfThePictureItDrew() throws {
+        let renderer = DisplayRenderer()
+        renderer.setGeometry(RenderGeometry(viewSize: CGSize(width: 64, height: 40), deviceScale: 1, contentFrame: CGRect(x: 0, y: 0, width: 64, height: 40)))
+        weak var drawn: CVPixelBuffer?
+        try autoreleasepool {
+            let frame = try makeFrame(width: 64, height: 40) { _, _ in .red }
+            frame.surface.withUnsafeBuffer { drawn = $0 }
+            renderer.submit(frame)
+            _ = renderer.renderOffscreen(pixelWidth: 64, pixelHeight: 40)
+            renderer.suspendDrawing()
+        }
+        autoreleasepool { renderer.submit(try! makeFrame(width: 64, height: 40) { _, _ in .green }) }
+        #expect(drawn == nil)
+    }
+
+    @Test func waitingForAFrameAfterTheLastOneIsNotAnsweredByTheLastOne() async throws {
+        let renderer = DisplayRenderer()
+        renderer.submit(try makeFrame(width: 64, height: 40) { _, _ in .red })
+        let shown = renderer.frameCount
+        let waiting = Task { await renderer.frame(after: shown); return renderer.frameCount }
+        try await Task.sleep(for: .milliseconds(20))
+        renderer.submit(try makeFrame(width: 64, height: 40) { _, _ in .green })
+        #expect(await waiting.value == shown + 1)
+    }
+
     @Test func theRendererHandsFramesOnWhileItsDrawingIsSuspended() async throws {
         let renderer = DisplayRenderer()
         let feed = PictureInPictureFeed()

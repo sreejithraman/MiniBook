@@ -40,7 +40,8 @@ public final class DisplayRenderer: Sendable {
         var texturePath: TexturePath?
         var frameTask: Task<Void, Never>?
         var cursorTask: Task<Void, Never>?
-        var firstFrameWaiters: [UInt64: CheckedContinuation<Void, Never>] = [:]
+        /// Waiting for any frame; see ``frame(after:)``.
+        var frameWaiters: [UInt64: CheckedContinuation<Void, Never>] = [:]
         var nextWaiterToken: UInt64 = 0
         /// Given every frame as it arrives.
         var frameTap: (@Sendable (DisplayFrame) -> Void)?
@@ -187,9 +188,12 @@ public final class DisplayRenderer: Sendable {
     /// the work that would draw (a frame already in the mailbox, a cursor update) does not stop by
     /// itself. Call this synchronously when the app is about to leave the foreground; it returns
     /// once a draw already under way has been handed over.
+    ///
+    /// The picture's buffer is let go as well: a back end has few of them, and needs them to go on
+    /// in Picture in Picture.
     public func suspendDrawing() {
         state.withLock { $0.isDrawingSuspended = true }
-        queue.sync {}
+        queue.sync { coreBox?.core.releaseFrame() }
     }
 
     /// Lets drawing continue after ``suspendDrawing()``, and draws the latest state: what changed
@@ -277,8 +281,8 @@ public final class DisplayRenderer: Sendable {
                 state.showsHDR = isHDR
                 changedHDR = isHDR
             }
-            defer { state.firstFrameWaiters.removeAll() }
-            return (Array(state.firstFrameWaiters.values), changedSpace, changedHDR)
+            defer { state.frameWaiters.removeAll() }
+            return (Array(state.frameWaiters.values), changedSpace, changedHDR)
         }
         if newSpace != nil || newHDR != nil {
             let box = layerBox
@@ -352,8 +356,18 @@ public final class DisplayRenderer: Sendable {
     /// Returns once at least one frame has arrived — immediately if one already has — or when the
     /// calling task is cancelled.
     public func firstFrame() async {
+        await frame(after: 0)
+    }
+
+    /// How many frames have arrived, from all the sources there have been.
+    public var frameCount: UInt64 {
+        state.withLock { $0.inputs.frameSerial }
+    }
+
+    /// Returns once more than `count` frames have arrived, like ``firstFrame()``.
+    public func frame(after count: UInt64) async {
         let token: UInt64? = state.withLock { state in
-            guard state.inputs.frame == nil else { return nil }
+            guard state.inputs.frameSerial <= count else { return nil }
             state.nextWaiterToken += 1
             return state.nextWaiterToken
         }
@@ -361,14 +375,14 @@ public final class DisplayRenderer: Sendable {
         await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 let resumeNow = state.withLock { state in
-                    if state.inputs.frame != nil || Task.isCancelled { return true }
-                    state.firstFrameWaiters[token] = continuation
+                    if state.inputs.frameSerial > count || Task.isCancelled { return true }
+                    state.frameWaiters[token] = continuation
                     return false
                 }
                 if resumeNow { continuation.resume() }
             }
         } onCancel: {
-            let waiter = state.withLock { $0.firstFrameWaiters.removeValue(forKey: token) }
+            let waiter = state.withLock { $0.frameWaiters.removeValue(forKey: token) }
             waiter?.resume()
         }
     }

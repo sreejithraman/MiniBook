@@ -282,8 +282,8 @@ public final class SessionModel: Identifiable {
     @ObservationIgnored public var onFeedback: ((InteractionEffect.Feedback) -> Void)?
     /// Starts (`true`) or ends (`false`) Picture in Picture; set by the platform layer.
     @ObservationIgnored public var onPictureInPictureRequest: ((Bool) -> Void)?
-    /// Called when the session becomes ``isDormant``: what keeps the app running ends soon.
-    @ObservationIgnored var onDormant: (() -> Void)?
+    /// Called when ``isDormant`` changes: what keeps the app running ends soon, or does not.
+    @ObservationIgnored var onDormancyChanged: (() -> Void)?
     /// Called once when the session reaches ``SessionPhase/closed``.
     @ObservationIgnored var onClose: ((SessionModel) -> Void)?
 
@@ -571,7 +571,7 @@ public final class SessionModel: Identifiable {
     private func connectionFailed(_ failure: ConnectionFailure, reconnectAttempt: Int?) {
         if failure == .cancelled {
             // Only a user's cancel gets here; a superseded attempt is filtered by its token.
-            reconnectAttempt == nil ? close() : (phase = .ended(.connectionLost(detail: "")))
+            reconnectAttempt == nil ? close() : end(.connectionLost(detail: ""))
             return
         }
         if let reconnectAttempt, failure.isWorthRetrying {
@@ -596,7 +596,7 @@ public final class SessionModel: Identifiable {
                 try? await clock.sleep(for: .seconds(1))
                 guard let self, !Task.isCancelled else { return }
                 // In the background the return to the app does it.
-                guard !self.isDormant else { continue }
+                guard !self.isInBackground else { continue }
                 self.networkRetries += 1
                 self.beginConnecting(reconnectAttempt: nil)
                 return
@@ -792,6 +792,7 @@ public final class SessionModel: Identifiable {
             if previous?.id != display.id {
                 uiState.pointer = PixelPoint(x: Double(display.pixelSize.width) / 2, y: Double(display.pixelSize.height) / 2)
             }
+            let shown = renderer.frameCount
             renderer.start(frames: session.frames(for: display.id), cursor: session.cursor())
             renderer.setLocalPointer(uiState.pointer)
             let token = attempt
@@ -799,6 +800,9 @@ public final class SessionModel: Identifiable {
                 await renderer.firstFrame()
                 guard let self, self.attempt == token, !Task.isCancelled else { return }
                 self.hasFirstFrame = true
+                // After a reconnect the renderer still has the last connection's picture.
+                await renderer.frame(after: shown)
+                guard self.attempt == token, !Task.isCancelled else { return }
                 self.endResuming()
             })
         }
@@ -829,9 +833,14 @@ public final class SessionModel: Identifiable {
         case _ where reason.isRecoverable && dependencies.reconnection.attempts > 0:
             scheduleReconnect(after: 0, lastFailure: nil, reason: reason)
         default:
-            phase = .ended(reason)
-            endStalePictureInPicture()
+            end(reason)
         }
+    }
+
+    private func end(_ reason: DisconnectReason) {
+        endResuming()
+        phase = .ended(reason)
+        endStalePictureInPicture()
     }
 
     private func tearDownSession() {
@@ -878,8 +887,7 @@ public final class SessionModel: Identifiable {
             if let lastFailure {
                 showFailure(lastFailure)
             } else {
-                phase = .ended(reason ?? .connectionLost(detail: ""))
-                endStalePictureInPicture()
+                end(reason ?? .connectionLost(detail: ""))
             }
             return
         }
@@ -1050,6 +1058,7 @@ public final class SessionModel: Identifiable {
         guard dormant != isDormant else { return }
         isDormant = dormant
         guard dormant else {
+            onDormancyChanged?()
             wake()
             return
         }
@@ -1057,7 +1066,7 @@ public final class SessionModel: Identifiable {
         // engine now, even if the connection keeps delivering chunks in the meantime.
         audio.stop()
         if let session { setSuspended(true, session) }
-        onDormant?()
+        onDormancyChanged?()
     }
 
     private func setSuspended(_ suspended: Bool, _ session: any RemoteSession) {
@@ -1152,6 +1161,11 @@ public final class SessionModel: Identifiable {
 
     public func setPictureInPictureAvailable(_ available: Bool) {
         if available != isPictureInPictureAvailable { isPictureInPictureAvailable = available }
+    }
+
+    /// Whether ``togglePictureInPicture()`` is offered: there has to be a live picture to show.
+    public var canTogglePictureInPicture: Bool {
+        isPictureInPictureActive || isPictureInPictureAvailable && phase == .connected
     }
 
     /// Starts Picture in Picture, or ends it.

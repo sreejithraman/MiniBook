@@ -68,6 +68,8 @@ private final class SessionLifecycle {
     private var observers: [any NSObjectProtocol] = []
     private var backgroundTask = UIBackgroundTaskIdentifier.invalid
     private var graceTimer: Task<Void, Never>?
+    /// Counts grace periods begun and called off, so that what is left of an old one does nothing.
+    private var gracePeriods = 0
     /// iOS allows about 30 s of background work; sessions end earlier so their goodbyes reach the Mac.
     private static let gracePeriod = 25.0
     private static let goodbyeTime = 5.0
@@ -83,7 +85,7 @@ private final class SessionLifecycle {
             (UIApplication.protectedDataWillBecomeUnavailableNotification, { $0.sessions.deviceLockChanged(isLocked: true) }),
             (UIApplication.protectedDataDidBecomeAvailableNotification, { $0.sessions.deviceLockChanged(isLocked: false) }),
         ]
-        sessions.onSessionDormant = { [weak self] in self?.beginGracePeriod() }
+        sessions.onDormancyChanged = { [weak self] in self?.dormancyChanged(of: $0) }
         for (name, handler) in handlers {
             observers.append(center.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
                 // UIApplication posts these on the main thread.
@@ -97,43 +99,66 @@ private final class SessionLifecycle {
     /// Keeps the sessions nobody can see connected (suspended) for a grace period, then ends them
     /// cleanly; they reconnect when the app returns. One in Picture in Picture needs none until its
     /// window closes, and then gets a period of its own.
+    private func dormancyChanged(of session: SessionModel) {
+        if session.isDormant {
+            beginGracePeriod()
+        } else if !sessions.hasDormantSession {
+            endGracePeriod()
+        }
+    }
+
     private func beginGracePeriod() {
-        graceTimer?.cancel()
         let earlier = backgroundTask
+        graceTimer?.cancel()
+        gracePeriods += 1
+        let period = gracePeriods
         backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "Screen sharing session") { [weak self] in
-            MainActor.assumeIsolated { self?.graceEnded(waitingForGoodbyes: false) }
+            MainActor.assumeIsolated { self?.graceEnded(period, waitingForGoodbyes: false) }
         }
         if earlier != .invalid { UIApplication.shared.endBackgroundTask(earlier) }
+        guard backgroundTask != .invalid else {
+            // No time to be had: the app may be suspended at any moment.
+            graceEnded(period, waitingForGoodbyes: false)
+            return
+        }
         let remaining = UIApplication.shared.backgroundTimeRemaining - Self.goodbyeTime
         graceTimer = Task { [weak self] in
             try? await Task.sleep(for: .seconds(max(0, min(Self.gracePeriod, remaining))))
             guard !Task.isCancelled else { return }
-            self?.graceEnded(waitingForGoodbyes: true)
+            self?.graceEnded(period, waitingForGoodbyes: true)
         }
     }
 
-    private func willEnterForeground() {
+    private func endGracePeriod() {
         graceTimer?.cancel()
         graceTimer = nil
+        gracePeriods += 1
         endBackgroundTask()
+    }
+
+    private func willEnterForeground() {
+        endGracePeriod()
         sessions.applicationWillEnterForeground()
     }
 
-    /// Ends the sessions. From the system's expiration handler there is no time left to wait for
-    /// them: the background task ends at once.
-    private func graceEnded(waitingForGoodbyes: Bool) {
+    /// Ends the sessions, unless another period has begun or this one was called off since. From the
+    /// system's expiration handler there is no time left to wait for them: the background task ends
+    /// at once.
+    private func graceEnded(_ period: Int, waitingForGoodbyes: Bool) {
+        guard period == gracePeriods else { return }
         graceTimer?.cancel()
         graceTimer = nil
-        guard backgroundTask != .invalid else { return }
-        let ending = Task { await sessions.backgroundTimeExpired() }
+        let ending = Task { [weak self, sessions] in
+            guard self?.gracePeriods == period else { return }
+            await sessions.backgroundTimeExpired()
+        }
         guard waitingForGoodbyes else {
             endBackgroundTask()
             return
         }
-        let task = backgroundTask
         Task { [weak self] in
             await ending.value
-            guard let self, self.backgroundTask == task else { return }
+            guard let self, self.gracePeriods == period else { return }
             self.endBackgroundTask()
         }
     }

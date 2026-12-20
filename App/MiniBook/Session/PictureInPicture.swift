@@ -24,7 +24,6 @@ final class PictureInPictureCoordinator: NSObject {
     private weak var session: SessionModel?
     private var controller: AVPictureInPictureController?
     private var possible: NSKeyValueObservation?
-    private var hasAudioSession = false
     /// Leaving the app opens the window.
     private var startsAutomatically = false
     /// The person asked for the window, rather than leaving the app having opened it.
@@ -38,8 +37,8 @@ final class PictureInPictureCoordinator: NSObject {
     func update(_ session: SessionModel, startsAutomatically: Bool) {
         guard Self.isSupported else { return }
         if session !== self.session { adopt(session) }
-        if startsAutomatically { prepareAudioSession() }
         guard startsAutomatically != self.startsAutomatically else { return }
+        if startsAutomatically { Task { await Self.prepareAudioSession(activating: true) } }
         self.startsAutomatically = startsAutomatically
         controller?.canStartPictureInPictureAutomaticallyFromInline = startsAutomatically
         controller?.invalidatePlaybackState()
@@ -48,14 +47,20 @@ final class PictureInPictureCoordinator: NSObject {
     private func adopt(_ session: SessionModel) {
         if let earlier = self.session {
             controller?.stopPictureInPicture()
-            earlier.pictureInPictureChanged(isActive: false)
-            earlier.setPictureInPictureAvailable(false)
             earlier.onPictureInPictureRequest = nil
+            // Not within the view update that brings the new one.
+            Task {
+                earlier.pictureInPictureChanged(isActive: false)
+                earlier.setPictureInPictureAvailable(false)
+            }
         }
         self.session = session
         startsAutomatically = false
         isRequested = false
+        isOpen = false
         observeReturn()
+        // Enough for the system to say whether Picture in Picture is possible.
+        Task { await Self.prepareAudioSession(activating: false) }
         let controller = AVPictureInPictureController(
             contentSource: .init(sampleBufferDisplayLayer: session.pictureInPictureFeed.layer, playbackDelegate: self)
         )
@@ -72,21 +77,26 @@ final class PictureInPictureCoordinator: NSObject {
             }
         }
         session.onPictureInPictureRequest = { [weak self] start in
-            guard let self, let controller = self.controller else { return }
-            if start {
-                self.prepareAudioSession()
-                self.isRequested = true
-                controller.invalidatePlaybackState()
-                controller.startPictureInPicture()
-            } else {
-                self.close()
-            }
+            guard let self else { return }
+            start ? self.open() : self.close()
+        }
+    }
+
+    private func open() {
+        let controller = controller
+        Task {
+            await Self.prepareAudioSession(activating: true)
+            guard let controller, controller === self.controller, controller.isPictureInPicturePossible else { return }
+            isRequested = true
+            controller.invalidatePlaybackState()
+            controller.startPictureInPicture()
         }
     }
 
     private func close() {
         if !isOpen { closesOnceOpen = true }
         controller?.stopPictureInPicture()
+        if session?.phase == .closed, session?.isPictureInPictureActive == false { release() }
     }
 
     /// Coming back to the app by its icon leaves the window up, over the session it shows. One that
@@ -96,27 +106,29 @@ final class PictureInPictureCoordinator: NSObject {
         returnObserver = NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: nil) { [weak self] _ in
             // UIApplication posts this on the main thread.
             MainActor.assumeIsolated {
-                guard let self, !self.isRequested, self.session?.isPictureInPictureActive == true else { return }
-                self.close()
+                guard let self else { return }
+                // An interruption, such as a call, may have taken the audio session away.
+                if self.startsAutomatically { Task { await Self.prepareAudioSession(activating: true) } }
+                if !self.isRequested, self.session?.isPictureInPictureActive == true { self.close() }
             }
         }
     }
 
     /// The system offers Picture in Picture only to an app whose audio is for playback. The same
-    /// settings as the remote sound's, so other apps' sound goes on (see `AudioPlayer`).
-    private func prepareAudioSession() {
-        guard !hasAudioSession else { return }
-        hasAudioSession = true
-        // Activating can take a while, and may be done on any thread.
-        Task.detached(priority: .userInitiated) {
-            let session = AVAudioSession.sharedInstance()
-            do {
-                try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
-                try session.setActive(true)
-            } catch {
-                await MainActor.run { PictureInPictureCoordinator.shared.hasAudioSession = false }
-            }
-        }
+    /// settings as the remote sound's, so other apps' sound goes on (see `AudioPlayer`). Activating
+    /// can take a while, and may be done on any thread.
+    @concurrent
+    private nonisolated static func prepareAudioSession(activating: Bool) async {
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+        if activating { try? session.setActive(true) }
+    }
+
+    /// Lets go of a closed session's layer.
+    private func release() {
+        possible = nil
+        controller = nil
+        session = nil
     }
 }
 
@@ -149,6 +161,7 @@ extension PictureInPictureCoordinator: @preconcurrency AVPictureInPictureControl
         // Closing the window pauses it first. The system has to hear that this is over, or it does
         // not start the next one by itself.
         controller.invalidatePlaybackState()
+        if session == nil || session?.phase == .closed { release() }
     }
 
     func pictureInPictureController(
@@ -223,6 +236,7 @@ struct PictureInPictureSource: UIViewRepresentable {
 
         func attach(_ layer: CALayer) {
             guard displayLayer !== layer || layer.superlayer !== self.layer else { return }
+            if displayLayer !== layer, displayLayer?.superlayer === self.layer { displayLayer?.removeFromSuperlayer() }
             displayLayer = layer
             self.layer.addSublayer(layer)
             setNeedsLayout()
