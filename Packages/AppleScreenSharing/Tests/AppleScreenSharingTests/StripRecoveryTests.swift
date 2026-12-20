@@ -36,15 +36,20 @@ import Testing
         return strips
     }
 
-    private static func format(of strips: [Strip]) throws -> HEVCSliceHeader.Format {
+    /// The strip as sent: parameter sets, if any, and the slice.
+    private static func nalUnits(of strip: Strip) throws -> [Data] {
         var assembly = VideoDepacketizer(waitsForKeyframe: false)
-        var sets: [Data] = []
-        for var packet in strips[0].packets {
+        var unit: AccessUnit?
+        for var packet in strip.packets {
             let offset = packet.payload.startIndex + (packet.payload.first! >> 1 & 63 == 49 ? 3 : 2)
             packet.payload.removeSubrange(offset..<(offset + 2))
-            if case .picture(let unit) = assembly.push(packet) { sets = Array(unit.nalUnits.dropLast()) }
+            if case .picture(let whole) = assembly.push(packet) { unit = whole }
         }
-        return try #require(HEVCSliceHeader.Format(parameterSets: sets))
+        return try #require(unit).nalUnits
+    }
+
+    private static func format(of strips: [Strip]) throws -> HEVCSliceHeader.Format {
+        try #require(HEVCSliceHeader.Format(parameterSets: nalUnits(of: strips[0]).dropLast()))
     }
 
     /// Decodes strips with the system's decoder, and keeps the colour in the middle of each.
@@ -118,14 +123,7 @@ import Testing
         var format: HEVCSliceHeader.Format?
         var kinds = Set<Bool>()
         for strip in strips {
-            var assembly = VideoDepacketizer(waitsForKeyframe: false)
-            var unit: AccessUnit?
-            for var packet in strip.packets {
-                let offset = packet.payload.startIndex + (packet.payload.first! >> 1 & 63 == 49 ? 3 : 2)
-                packet.payload.removeSubrange(offset..<(offset + 2))
-                if case .picture(let whole) = assembly.push(packet) { unit = whole }
-            }
-            let units = try #require(unit).nalUnits
+            let units = try Self.nalUnits(of: strip)
             if units.count > 1 { format = HEVCSliceHeader.Format(parameterSets: Array(units.dropLast())) }
             let slice = try #require(units.last)
             let known = try #require(format)
@@ -313,7 +311,7 @@ import Testing
         var times: [Int] = []
         for milliseconds in 0..<6000 {
             let now = start + .milliseconds(milliseconds)
-            guard pacing.allowsRequest(at: now, streamStartedAt: start) else { continue }
+            guard pacing.allowsRequest(at: now, streamStartedAt: start, isOpeningIntact: false) else { continue }
             pacing.noteRequest(at: now)
             times.append(milliseconds)
         }
@@ -327,7 +325,7 @@ import Testing
         let start = ContinuousClock.now
         func allows(_ receiver: WayShareStrips, after delay: Duration) -> Bool {
             receiver.pacing.allowsRequest(
-                at: start + delay, streamStartedAt: start, refreshBeganAt: receiver.isRefreshComing ? start : nil
+                at: start + delay, streamStartedAt: start, isOpeningIntact: receiver.isOpeningIntact
             )
         }
         func arrive(_ indices: [Int], into receiver: WayShareStrips) {
@@ -336,23 +334,31 @@ import Testing
         let whole = WayShareStrips()
         for index in 0..<3 {
             arrive([index], into: whole)
-            #expect(whole.needsRefresh && whole.isRefreshComing)
+            #expect(whole.needsRefresh)
             #expect(!allows(whole, after: timing.serverGap - .milliseconds(1)))
             #expect(allows(whole, after: timing.serverGap), "but not for ever")
         }
         arrive([3], into: whole)
-        #expect(!whole.needsRefresh && !whole.isRefreshComing)
-        // A decoder that lost its footing gets no more of that refresh.
-        whole.restart()
-        #expect(allows(whole, after: timing.stripStartGap))
+        #expect(!whole.needsRefresh)
+
+        // A decoder that lost its footing cannot use the rest of it.
+        for arrived in 1...4 {
+            let receiver = WayShareStrips()
+            arrive(Array(0..<arrived), into: receiver)
+            receiver.restart()
+            arrive(Array(arrived..<4), into: receiver)
+            #expect(receiver.needsRefresh && allows(receiver, after: timing.stripStartGap))
+        }
 
         // Lost at the top, where the stream then starts further down, or in the middle.
         for arrived in [[1, 2, 3], [0, 2, 3]] {
             let receiver = WayShareStrips()
             arrive(arrived, into: receiver)
             _ = receiver.expire(at: start + .milliseconds(20))
-            #expect(!receiver.isRefreshComing)
             #expect(allows(receiver, after: timing.stripStartGap))
+            // The pictures after it change nothing about that.
+            arrive(Array(4..<12), into: receiver)
+            #expect(receiver.needsRefresh && allows(receiver, after: timing.stripStartGap))
         }
     }
 

@@ -8,11 +8,11 @@ import Foundation
 /// WayShare follows the bandwidth the viewer reports and backs off when a queue builds up, but a
 /// path that drops packets rather than queue them looks fine to it: the estimate measures the
 /// speed of short bursts, and the target climbs past what the path carries. This lowers the
-/// bandwidth reported when a stretch loses too much, and lets it rise again otherwise.
+/// bandwidth reported when a stretch loses too much, and lets it rise again when one does not.
 ///
-/// The loss of a weak radio does not depend on the rate, and slowing down does nothing for it. So a
-/// stretch must hold enough packets to tell its loss from chance, and one sent slower than the floor
-/// says nothing about the rate: the ceiling would never get back up from a still desktop.
+/// The loss of a weak radio does not depend on the rate, and slowing down does nothing for it. So
+/// the ceiling falls only on a stretch with enough packets to tell its loss from chance, sent faster
+/// than the floor. Any other that loses too much leaves it where it is.
 public struct LossCeiling: Sendable {
     /// Seconds a stretch lasts at least. It goes on until this many packets were expected, but no
     /// longer than `longestStretch`; with fewer packets it cannot lower the ceiling.
@@ -41,7 +41,7 @@ public struct LossCeiling: Sendable {
     /// Takes the stream's running totals at `time`, in seconds. `estimate` is what the path is
     /// thought to carry, in kbit/s, or 0.
     public mutating func note(expected: Int, received: Int, bytes: Int, estimate: UInt16, at time: Double) {
-        guard let start, received >= start.received, expected >= start.expected, bytes >= start.bytes, time >= start.time else {
+        guard let start else {
             start = (time, expected, received, bytes)
             return
         }
@@ -49,13 +49,14 @@ public struct LossCeiling: Sendable {
         let seconds = time - start.time
         guard seconds >= Self.stretch, sent >= Self.minimumPackets || seconds >= Self.longestStretch else { return }
         self.start = (time, expected, received, bytes)
-        let share = sent > 0 ? min(1, Double(received - start.received) / Double(sent)) : 1
-        let arrived = Double(bytes - start.bytes) * 8 / 1000 / seconds
-        if sent >= Self.minimumPackets, 1 - share >= Self.tooMuch, arrived >= Self.floor * share {
-            let current = estimate > 0 ? min(ceiling, Double(estimate)) : ceiling
-            ceiling = max(Self.floor, min(current, max(arrived * Self.arrivedShare, current * Self.steepestFall)))
-        } else {
+        let got = received - start.received
+        if Double(sent - got) <= Self.tooMuch * Double(sent) {
             ceiling = min(Self.top, ceiling * pow(Self.rise, seconds / Self.stretch))
+            return
         }
+        let arrived = Double(bytes - start.bytes) * 8 / 1000 / seconds
+        guard sent >= Self.minimumPackets, arrived * Double(sent) >= Self.floor * Double(got) else { return }
+        let current = estimate > 0 ? min(ceiling, Double(estimate)) : ceiling
+        ceiling = max(Self.floor, min(current, max(arrived * Self.arrivedShare, current * Self.steepestFall)))
     }
 }

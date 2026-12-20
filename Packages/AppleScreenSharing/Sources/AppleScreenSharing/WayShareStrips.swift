@@ -12,13 +12,12 @@ struct StripRequestPacing {
 
     init(_ timing: MediaStreamReceiver.Timing) { self.timing = timing }
 
-    /// `refreshBeganAt` is for a refresh that is still coming in with nothing lost so far.
     func allowsRequest(
-        at now: ContinuousClock.Instant, streamStartedAt: ContinuousClock.Instant?, refreshBeganAt: ContinuousClock.Instant? = nil
+        at now: ContinuousClock.Instant, streamStartedAt: ContinuousClock.Instant?, isOpeningIntact: Bool
     ) -> Bool {
-        if let streamStartedAt, now - streamStartedAt < timing.stripStartGap { return false }
-        // A slow path takes a while to bring a refresh. Another would only be in its way.
-        if let refreshBeganAt, now - refreshBeganAt < timing.serverGap { return false }
+        // A slow path takes a while to bring the refresh a stream starts with. Another would only be
+        // in its way.
+        if let streamStartedAt, now - streamStartedAt < (isOpeningIntact ? timing.serverGap : timing.stripStartGap) { return false }
         if let last = requests.last, now - last < timing.stripRequestGap { return false }
         return requests.count < 2 || now - requests[0] >= timing.stripRequestWindow
     }
@@ -114,12 +113,10 @@ final class WayShareStrips {
     private var places = [Place](repeating: Place(), count: WayShareStrips.count)
 
     private var parameterSets: [Data] = []
+    /// `nil` if places cannot be decoded apart from each other, as far as has been seen.
     private var format: HEVCSliceHeader.Format?
-    /// Places can be decoded apart from each other, as far as has been seen.
-    private var isIndependent = true
-    /// The decoder has a picture to go on from.
-    private var hasStarted = false
-    private var lastOrder: UInt32 = 0
+    /// Nothing went wrong yet since the stream began.
+    private(set) var isOpeningIntact = true
     private(set) var deadline: ContinuousClock.Instant?
 
     init(_ timing: MediaStreamReceiver.Timing = .init()) {
@@ -133,18 +130,14 @@ final class WayShareStrips {
     }
 
     /// Whether every place has a strip to show, so that a frame can be put together.
-    var showsWholeDisplay: Bool { hasStarted && places.allSatisfy { $0.order != nil } }
+    var showsWholeDisplay: Bool { places.allSatisfy { $0.order != nil } }
 
-    /// Whether the rest of a refresh is still to come, as far as anyone can tell: places have
-    /// nothing to show yet, but nothing went missing either.
-    var isRefreshComing: Bool {
-        !places.contains { $0.isDamaged || $0.isSuspect } && places.contains { $0.order == nil }
-            && (hasStarted || places.contains { $0.nextSequence == nil })
-    }
+    /// The decoder has a picture to go on from.
+    private var hasStarted: Bool { places.contains { $0.order != nil } }
 
     /// Starts over, for a decoder that has lost what it held.
     func restart() {
-        hasStarted = false
+        isOpeningIntact = false
         for index in places.indices { places[index].order = nil }
     }
 
@@ -207,8 +200,8 @@ final class WayShareStrips {
                 let due = pending.values.map(\.firstArrival).min()! + timing.startupHold
                 if pending[earliest]!.isWhole && pending[earliest]!.place == 0 || now >= due {
                     next = earliest
-                    // A refresh comes from top to bottom, so the strips above this one are lost.
-                    for index in 0..<pending[earliest]!.place { places[index].isSuspect = true }
+                    // A refresh comes from top to bottom.
+                    if pending[earliest]!.place > 0 { isOpeningIntact = false }
                     continue
                 }
                 deadline = due
@@ -262,16 +255,18 @@ final class WayShareStrips {
 
     /// A strip of `place` cannot be used, so the next one there does not follow the last.
     private func noteDamage(to place: Int) -> Output {
+        isOpeningIntact = false
         places[place].isDamaged = true
         places[place].nextSequence = nil
-        if !isIndependent { restart() }
+        if format == nil { restart() }
         return .loss
     }
 
     /// Nothing of a strip arrived. The packet numbers of the strips to come will tell whose it was.
     private func noteMissingStrip() -> Output {
+        isOpeningIntact = false
         for index in places.indices { places[index].isSuspect = true }
-        if !isIndependent { restart() }
+        if format == nil { restart() }
         return .loss
     }
 
@@ -295,9 +290,7 @@ final class WayShareStrips {
     private func deliver(_ strip: Pending, order: UInt16, at now: ContinuousClock.Instant) -> [Output] {
         frameOpenSince = nil
         let place = strip.place
-        // Every packet is here, so the highest number is the last one's.
-        let anchor = strip.packets.first!.key
-        let packets = strip.packets.values.sorted { Int16(bitPattern: $0.sequence &- anchor) < Int16(bitPattern: $1.sequence &- anchor) }
+        let packets = strip.packets.values.sorted { $0.sequence &- strip.lowest < $1.sequence &- strip.lowest }
         let follows = places[place].nextSequence == packets[0].sequence
         if follows {
             places[place].isSuspect = false
@@ -324,11 +317,10 @@ final class WayShareStrips {
         if !sets.isEmpty, sets != parameterSets {
             parameterSets = sets
             format = HEVCSliceHeader.Format(parameterSets: sets)
-            isIndependent = format != nil
-            restart()
+            if hasStarted { restart() }
         }
         let slices = unit.nalUnits.filter { !Self.isParameterSet($0) }
-        guard isIndependent, let format else { return prepareUnchanged(unit, place: place) }
+        guard let format else { return prepareUnchanged(unit, place: place) }
         guard slices.count == 1, let header = HEVCSliceHeader(slices[0], format: format) else {
             return fallBack(unit, place: place)
         }
@@ -339,8 +331,9 @@ final class WayShareStrips {
         guard header.isIntra || places[place].order != nil else { return nil }
 
         var unit = unit
-        let starts = !hasStarted
-        let order = starts ? 0 : lastOrder + 1
+        let last = places.compactMap(\.order).max()
+        let starts = last == nil
+        let order = last.map { $0 + 1 } ?? 0
         let slice: Data?
         if starts {
             slice = header.startingSequence(slices[0])
@@ -365,8 +358,6 @@ final class WayShareStrips {
         unit.nalUnits = (starts ? parameterSets : []) + [slice]
         unit.isKeyframe = starts
         unit.isRefresh = header.isIntra && !starts
-        hasStarted = true
-        lastOrder = order
         places[place].order = order
         if header.isIntra {
             places[place].isDamaged = false
@@ -377,7 +368,7 @@ final class WayShareStrips {
 
     /// The stream turned out to predict across places: it can only be decoded as sent.
     private func fallBack(_ unit: AccessUnit, place: Int) -> AccessUnit? {
-        isIndependent = false
+        format = nil
         restart()
         return prepareUnchanged(unit, place: place)
     }
@@ -388,7 +379,6 @@ final class WayShareStrips {
         if unit.isKeyframe {
             // What was lost before it no longer matters, at any place.
             places = places.indices.map { Place(nextSequence: $0 == place ? places[$0].nextSequence : nil) }
-            hasStarted = true
         }
         places[place].order = 0
         return unit

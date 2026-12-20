@@ -177,13 +177,12 @@ public final class MediaStreamReceiver: Sendable {
 
         /// Whether a restart request made now would be read, rather than discarded as too soon.
         func acceptsRestartRequest(at now: ContinuousClock.Instant) -> Bool {
-            let since = [streamStartedAt, lastRestartPointAt].compactMap { $0 }.max()
             if let strips {
                 return strips.pacing.allowsRequest(
-                    at: now, streamStartedAt: streamStartedAt, refreshBeganAt: strips.isRefreshComing ? since : nil
+                    at: now, streamStartedAt: streamStartedAt, isOpeningIntact: strips.isOpeningIntact
                 )
             }
-            guard let since else { return true }
+            guard let since = [streamStartedAt, lastRestartPointAt].compactMap({ $0 }).max() else { return true }
             return now - since >= timing.serverGap
         }
 

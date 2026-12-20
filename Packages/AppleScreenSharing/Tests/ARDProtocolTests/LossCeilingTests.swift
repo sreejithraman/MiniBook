@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import ARDProtocol
+import ARDTestSupport
 import Testing
 
 @Suite struct LossCeilingTests {
@@ -23,24 +24,13 @@ import Testing
         }
     }
 
-    private struct Dice: RandomNumberGenerator {
-        var state: UInt64
-
-        mutating func next() -> UInt64 {
-            state &+= 0x9e37_79b9_7f4a_7c15
-            var mixed = (state ^ state >> 30) &* 0xbf58_476d_1ce4_e5b9
-            mixed = (mixed ^ mixed >> 27) &* 0x94d0_49bb_1331_11eb
-            return mixed ^ mixed >> 31
-        }
-    }
-
     /// Packets lost one by one, by chance. On a quiet screen a stretch holds few, and now and then
     /// loses many of them.
     @Test(arguments: [0.02, 0.03, 0.04], [1_000, 2_000, 4_000, 15_000])
     func chanceDoesNotHoldAStreamBack(loss: Double, kbps: Int) {
         var lowest = Int(UInt16.max)
         for seed in 0..<20 {
-            var dice = Dice(state: UInt64(seed))
+            var dice = SeededGenerator(seed: UInt64(seed))
             var ceiling = LossCeiling()
             var (expected, received) = (0, 0)
             for tick in 1...1200 {
@@ -81,21 +71,11 @@ import Testing
         var path = Path()
         path.run(seconds: 30, kbps: 3_200, loss: 0.2, estimate: 60_001)
         #expect(path.ceiling.kbps == 3_000)
-        // Slower than that, the rate is not to blame, and the ceiling makes its way back up.
-        path.run(seconds: 30, kbps: 2_000, loss: 0.2, estimate: 60_001)
+        // WayShare keeps to 90 % of it, which is no reason to let it go faster.
+        path.run(seconds: 30, kbps: 2_700, loss: 0.2, estimate: 60_001)
+        #expect(path.ceiling.kbps == 3_000)
+        path.run(seconds: 30, kbps: 2_700, loss: 0.03, estimate: 60_001)
         #expect(path.ceiling.kbps == nil)
-    }
-
-    /// The totals start over with a new stream.
-    @Test func totalsThatGoBackwardsStartANewStretch() {
-        var path = Path()
-        path.run(seconds: 2.1, kbps: 25_000, loss: 0.2, estimate: 60_001)
-        let before = path.ceiling.kbps
-        let (expected, received, time) = (Int(path.expected), Int(path.received), path.time)
-        for (bytes, later) in [(0, time + 1), (received * 1200, time - 1), (0, time + 1)] {
-            path.ceiling.note(expected: expected + 1000, received: received + 500, bytes: bytes, estimate: 60_001, at: later)
-            #expect(path.ceiling.kbps == before)
-        }
     }
 
     @Test func itRisesAgainOnceThePathIsClean() throws {
