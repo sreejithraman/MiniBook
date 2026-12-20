@@ -11,14 +11,15 @@ import Testing
 @Suite struct StripTests {
     @Test func wraparoundAndReorderingPreserveTheOriginalSlices() throws {
         let strips = WayShareStrips()
+        let now = ContinuousClock.now
         var units: [AccessUnit] = []
         for index in [3, 2, 0, 1, 4] {
             for data in WayShareVideo.packets(index).reversed() {
                 var packet = try RTPPacket.parse(data)
                 // Strip 1's three packets cross the RTP sequence boundary.
                 packet.sequence &-= 1101
-                for result in strips.push(packet, at: .now) {
-                    if case .strip(let unit) = result { units.append(unit) } else { Issue.record("unexpected loss") }
+                for result in strips.push(packet, at: now) {
+                    if case .picture(let unit) = result { units.append(unit) } else { Issue.record("unexpected loss") }
                 }
             }
         }
@@ -82,6 +83,29 @@ import Testing
         #expect(peer.units.suffix(4).compactMap { $0.strip?.index } == [0, 1, 2, 3])
         #expect(peer.receiver.videoStatistics(leg: 0).pictures == 1)
         #expect(peer.receiver.videoStatistics(leg: 0).waitingForRestartSince == nil)
+    }
+
+    /// What went missing before a whole refresh is of no account after it.
+    @Test func aWholeRefreshLeavesNothingToMend() throws {
+        let strips = WayShareStrips()
+        var now = ContinuousClock.now
+        var losses = 0
+        func play(_ numbers: Range<Int>, start: UInt16, cycle: UInt16) throws {
+            for number in numbers {
+                for data in WayShareVideo.packets(number, start: start, cycle: cycle) {
+                    losses += strips.push(try RTPPacket.parse(data), at: now).count { $0 == .loss }
+                }
+            }
+        }
+        try play(0..<4, start: 10, cycle: 0)
+        #expect(!strips.needsRefresh)
+        // The update after it, to place 1, is lost.
+        try play(0..<4, start: 11, cycle: 1)
+        now += .milliseconds(20)
+        losses += strips.expire(at: now).count { $0 == .loss }
+        #expect(losses == 1)
+        #expect(strips.showsWholeDisplay)
+        #expect(!strips.needsRefresh)
     }
 
     @Test func aGapInsideAFragmentNeverReachesTheDecoder() throws {

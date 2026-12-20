@@ -45,13 +45,11 @@ struct StripRequestPacing {
 final class WayShareStrips {
     static let count = 4
 
-    enum Output: Equatable {
-        case strip(AccessUnit)
-        /// Packets were given up as lost. ``needsRefresh`` says whether anything came to harm.
-        case loss
-    }
+    /// A strip that came whole, or a loss. ``needsRefresh`` says whether anything came to harm.
+    typealias Output = VideoDepacketizer.Output
 
-    private struct Pending {
+    /// A class, so that adding a packet does not copy those before it.
+    private final class Pending {
         let count: Int
         let timestamp: UInt32
         let place: Int
@@ -90,13 +88,17 @@ final class WayShareStrips {
         var isSuspect = false
     }
 
-    private let hold: Duration
-    private let startupHold: Duration
+    private let timing: MediaStreamReceiver.Timing
+    var pacing: StripRequestPacing
+    /// A Mac lowers its rate on loss by itself; WayShare has to be told to.
+    var lossCeiling = LossCeiling()
     /// How long the rest of a strip or frame is waited for when nothing at all follows. A
     /// Wi-Fi radio that looks at other channels holds everything back for 100 ms at a time.
     static let silenceHold: Duration = .milliseconds(200)
 
     private static let maximumLateness: Int16 = 1024
+    /// How far a place may fall behind before a refresh is wanted: about a minute and a half.
+    var oldestReference = HEVCSliceHeader.longestStep / 2
 
     private var pending: [UInt16: Pending] = [:]
     private var bytes = 0
@@ -116,9 +118,9 @@ final class WayShareStrips {
     private var lastOrder: UInt32 = 0
     private(set) var deadline: ContinuousClock.Instant?
 
-    init(hold: Duration = .milliseconds(15), startupHold: Duration = .milliseconds(8)) {
-        self.hold = hold
-        self.startupHold = startupHold
+    init(_ timing: MediaStreamReceiver.Timing = .init()) {
+        self.timing = timing
+        pacing = StripRequestPacing(timing)
     }
 
     /// Whether only a refresh will set the display right.
@@ -164,7 +166,7 @@ final class WayShareStrips {
         packet.payload.removeSubrange(offset..<(offset + 2))
         packet.wantsAcknowledgement = false
 
-        var strip = pending[order] ?? Pending(packet, count: count, place: place, at: now)
+        let strip = pending[order] ?? Pending(packet, count: count, place: place, at: now)
         guard strip.packets[packet.sequence] == nil else { return nil }
         guard strip.count == count, strip.timestamp == packet.timestamp, strip.place == place, !strip.isWhole,
               pending.count <= 256, packetCount < 16384, bytes + packet.payload.count <= 16 << 20 else { return false }
@@ -191,7 +193,7 @@ final class WayShareStrips {
             guard let order = next else {
                 // The stream starts at the top of the display, or if that does not come soon, at the
                 // earliest strip that did.
-                let due = pending.values.map(\.firstArrival).min()! + startupHold
+                let due = pending.values.map(\.firstArrival).min()! + timing.startupHold
                 if pending[earliest]!.isWhole && pending[earliest]!.place == 0 || now >= due {
                     next = earliest
                     continue
@@ -229,7 +231,7 @@ final class WayShareStrips {
     private func giveUpTime(for order: UInt16) -> ContinuousClock.Instant {
         let strip = pending[order]
         let later = pending.filter { $0.key != order }.map(\.value.firstArrival).min()
-        let overtaken = [strip?.gapSince, later].compactMap { $0 }.min().map { $0 + hold }
+        let overtaken = [strip?.gapSince, later].compactMap { $0 }.min().map { $0 + timing.reorderHold }
         let silent = strip.map { $0.lastArrival + Self.silenceHold }
         return [overtaken, silent].compactMap { $0 }.min()!
     }
@@ -240,10 +242,15 @@ final class WayShareStrips {
             next = earliest
             return noteMissingStrip()
         }
-        places[strip.place].isDamaged = true
-        places[strip.place].nextSequence = nil
         remove(order)
         next = order &+ 1
+        return noteDamage(to: strip.place)
+    }
+
+    /// A strip of `place` cannot be used, so the next one there does not follow the last.
+    private func noteDamage(to place: Int) -> Output {
+        places[place].isDamaged = true
+        places[place].nextSequence = nil
         if !isIndependent { restart() }
         return .loss
     }
@@ -290,15 +297,11 @@ final class WayShareStrips {
         var result = VideoDepacketizer.Output.none
         for packet in packets { result = assembly.push(packet) }
         guard case .picture(var unit) = result, let last = unit.nalUnits.indices.last,
-              let ends = Self.removeTrailer(from: &unit.nalUnits[last]) else {
-            places[place].isDamaged = true
-            if !isIndependent { restart() }
-            return [.loss]
-        }
+              let ends = Self.removeTrailer(from: &unit.nalUnits[last]) else { return [noteDamage(to: place)] }
         unit.strip = .init(index: place, order: order, endsFrame: ends)
         if !ends { frameOpenSince = now }
         guard let prepared = prepare(unit, place: place, followsLast: follows) else { return [] }
-        return [.strip(prepared)]
+        return [.picture(prepared)]
     }
 
     /// Makes a whole strip one the decoder can take. `nil` while there is nothing it could go on
@@ -316,9 +319,7 @@ final class WayShareStrips {
         guard slices.count == 1, let header = HEVCSliceHeader(slices[0], format: format) else {
             return fallBack(unit, place: place)
         }
-        if !header.isIntra, followsLast, let before = places[place].senderOrder,
-           let used = header.references.first(where: \.isUsed),
-           (header.order &- used.distance) & 0xffff != before & 0xffff {
+        if !header.isIntra, followsLast, let before = places[place].senderOrder, !header.isPredicted(from: before) {
             return fallBack(unit, place: place)
         }
         places[place].senderOrder = header.order
@@ -336,7 +337,12 @@ final class WayShareStrips {
                 guard let held = places[index].order, index != place || !header.isIntra else { return nil }
                 return HEVCSliceHeader.Reference(distance: order - held, isUsed: index == place)
             }.sorted { $0.distance < $1.distance }
-            guard references.allSatisfy({ $0.distance <= 1 << 15 }) else {
+            // A part that stands still falls behind until no header can name it. A refresh in good
+            // time renews it.
+            for index in places.indices where index != place {
+                if let held = places[index].order, order - held > oldestReference { places[index].isSuspect = true }
+            }
+            guard references.allSatisfy({ $0.distance <= HEVCSliceHeader.longestStep }) else {
                 restart()
                 return nil
             }
@@ -367,7 +373,8 @@ final class WayShareStrips {
     private func prepareUnchanged(_ unit: AccessUnit, place: Int) -> AccessUnit? {
         guard unit.isKeyframe || hasStarted else { return nil }
         if unit.isKeyframe {
-            places = places.map { Place(nextSequence: $0.nextSequence) }
+            // What was lost before it no longer matters, at any place.
+            places = places.indices.map { Place(nextSequence: $0 == place ? places[$0].nextSequence : nil) }
             hasStarted = true
         }
         places[place].order = 0

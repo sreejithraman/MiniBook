@@ -37,7 +37,7 @@ public struct LossCeiling: Sendable {
     /// Takes the stream's running totals at `time`, in seconds. `estimate` is what the path is
     /// thought to carry, in kbit/s, or 0.
     public mutating func note(expected: Int, received: Int, bytes: Int, estimate: UInt16, at time: Double) {
-        guard let start, received >= start.received, expected >= start.expected else {
+        guard let start, received >= start.received, expected >= start.expected, bytes >= start.bytes, time >= start.time else {
             start = (time, expected, received, bytes)
             return
         }

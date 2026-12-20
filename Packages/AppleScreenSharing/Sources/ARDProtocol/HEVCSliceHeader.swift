@@ -115,6 +115,9 @@ public struct HEVCSliceHeader: Sendable, Equatable {
         }
     }
 
+    /// The furthest one reference may lie behind the one before it.
+    public static let longestStep: UInt32 = 1 << 15
+
     public let isIntra: Bool
     /// The picture's number, of which the header carries the low bits; 0 starts a sequence.
     public let order: UInt32
@@ -162,7 +165,8 @@ public struct HEVCSliceHeader: Sendable, Equatable {
         guard !bits.overran else { return nil }
 
         let start = bits.position
-        if format.hasSAO { bits.skip(format.isMonochrome ? 1 : 2) }
+        var usesSAO = false
+        if format.hasSAO { usesSAO = bits.read(format.isMonochrome ? 1 : 2) != 0 }
         if !isIntra {
             let count = bits.flag() ? bits.unsigned() &+ 1 : format.defaultReferences
             // One picture to predict from, so that another can take its place.
@@ -177,7 +181,7 @@ public struct HEVCSliceHeader: Sendable, Equatable {
             disablesDeblocking = bits.flag()
             if !disablesDeblocking { _ = (bits.signed(), bits.signed()) }
         }
-        if format.filtersAcrossSlices, format.hasSAO || !disablesDeblocking { bits.skip(1) }
+        if format.filtersAcrossSlices, usesSAO || !disablesDeblocking { bits.skip(1) }
         guard !bits.overran else { return nil }
         rest = bits.bits(from: start)
         // The header ends with a one and then zeros up to the next byte; anything else means it was
@@ -191,16 +195,26 @@ public struct HEVCSliceHeader: Sendable, Equatable {
         nuhLayerAndTemporalID = unit[unit.startIndex + 1]
     }
 
+    /// Whether this picture is predicted from the one numbered `order`, as far as the bits a header
+    /// carries tell.
+    public func isPredicted(from order: UInt32) -> Bool {
+        let mask: UInt32 = 1 << UInt32(format.orderBits) - 1
+        return references.contains { $0.isUsed && (self.order &- $0.distance) & mask == order & mask }
+    }
+
     /// `unit`, which this header was read from, as the first picture of a sequence.
     public func startingSequence(_ unit: Data) -> Data? {
-        guard isIntra else { return nil }
+        guard isIntra, unit.count > dataStart else { return nil }
         return write(unit, type: HEVCNAL.idrWithRADL) { _ in }
     }
 
     /// `unit`, which this header was read from, numbered `order` and with these references, the
-    /// nearest first. An intra picture uses none of them; any other uses exactly one.
+    /// nearest first. An intra picture uses none of them; any other uses exactly one. `nil` for
+    /// references no header can hold.
     public func following(_ unit: Data, order: UInt32, references: [Reference]) -> Data? {
-        guard references.count(where: \.isUsed) == (isIntra ? 0 : 1) else { return nil }
+        guard unit.count > dataStart, references.count <= 16, references.count(where: \.isUsed) == (isIntra ? 0 : 1),
+              zip([0] + references.map(\.distance), references).allSatisfy({ $0 < $1.distance && $1.distance - $0 <= Self.longestStep })
+        else { return nil }
         return write(unit, type: 1) { bits in
             bits.write(order & (1 << UInt32(format.orderBits) - 1), count: format.orderBits)
             bits.write(0, count: 1)

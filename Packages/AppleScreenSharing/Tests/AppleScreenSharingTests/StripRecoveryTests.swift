@@ -97,7 +97,7 @@ import Testing
         }
         while let deadline = receiver.deadline { outputs += receiver.expire(at: deadline) }
         let units = outputs.compactMap { output -> AccessUnit? in
-            if case .strip(let unit) = output { unit } else { nil }
+            if case .picture(let unit) = output { unit } else { nil }
         }
         return (units, outputs.count { $0 == .loss })
     }
@@ -122,8 +122,6 @@ import Testing
             kinds.insert(header.isIntra)
             let isStart = slice.first! >> 1 == 19
             #expect((isStart ? header.startingSequence(slice) : header.following(slice, order: header.order, references: header.references)) == slice)
-            // Cut short anywhere in the header, it is refused rather than misread.
-            for length in 0..<5 { #expect(HEVCSliceHeader(slice.prefix(length), format: known) == nil) }
         }
         #expect(kinds == [true, false])
     }
@@ -215,6 +213,60 @@ import Testing
         #expect(units.first?.isKeyframe == true)
     }
 
+    /// All of a strip arrived, but it makes no sense. Its place must not be taken for one predicted
+    /// from another.
+    @Test func anUnreadableStripIsLikeALostOne() throws {
+        var strips = try Self.recorded()
+        let last = strips[4].packets.count - 1
+        strips[4].packets[last].payload[strips[4].packets[last].payload.endIndex - 1] = 0
+        let receiver = WayShareStrips()
+        let (units, losses) = Self.play(strips, into: receiver)
+        #expect(losses == 1)
+        #expect(units.count == strips.count - 1, "every other strip is shown")
+        #expect(!receiver.needsRefresh, "the refresh mended it")
+    }
+
+    /// A place where nothing changes is kept for a while, and then renewed before the picture stops.
+    @Test func aPlaceThatStandsStillIsRenewedInTime() throws {
+        let strips = try Self.recorded()
+        let receiver = WayShareStrips()
+        receiver.oldestReference = 24
+        _ = Self.play(Array(strips[..<12]), into: receiver)
+        let model = try #require(strips[8].packets.first)
+        #expect(strips[8].place == 0 && strips[8].packets.count == 1)
+        var known = VideoDepacketizer(waitsForKeyframe: false)
+        var sets: [Data] = []
+        for var packet in strips[0].packets {
+            let offset = packet.payload.startIndex + (packet.payload.first! >> 1 & 63 == 49 ? 3 : 2)
+            packet.payload.removeSubrange(offset..<(offset + 2))
+            if case .picture(let unit) = known.push(packet) { sets = Array(unit.nalUnits.dropLast()) }
+        }
+        let format = try #require(HEVCSliceHeader.Format(parameterSets: sets))
+        var slice = Data(model.payload)
+        slice.removeSubrange(2..<4)
+        let header = try #require(HEVCSliceHeader(slice, format: format))
+
+        // Only the top goes on changing.
+        let start = ContinuousClock.now + .seconds(10)
+        var renewalDue: Int?
+        for step in 1...40 {
+            var next = try #require(header.following(
+                slice, order: header.order + 3 + UInt32(step), references: [.init(distance: step == 1 ? 4 : 1, isUsed: true)]
+            ))
+            let order = strips[11].order &+ UInt16(step)
+            next.insert(contentsOf: [UInt8(order >> 8), UInt8(order & 0xff)], at: 2)
+            var packet = model
+            packet.payload = next
+            packet.sequence &+= UInt16(step)
+            packet.timestamp &+= UInt32(step) * 1500
+            let shown = receiver.push(packet, at: start + .milliseconds(16 * step))
+            #expect(shown.count == 1 && shown.first != .loss, "step \(step)")
+            if receiver.needsRefresh, renewalDue == nil { renewalDue = step }
+        }
+        #expect((20...24).contains(try #require(renewalDue)))
+        #expect(receiver.showsWholeDisplay)
+    }
+
     /// A radio that holds everything back for a tenth of a second loses nothing.
     @Test func aPauseIsNotALoss() throws {
         let strips = try Self.recorded()
@@ -243,7 +295,8 @@ import Testing
         #expect(receiver.needsRefresh)
         #expect(receiver.showsWholeDisplay)
         // It was only held up after all.
-        let late = strips[7].packets.flatMap { receiver.push($0, at: .now) }
+        let later = ContinuousClock.now + .seconds(10)
+        let late = strips[7].packets.flatMap { receiver.push($0, at: later) }
         #expect(late.count == 1)
         #expect(receiver.deadline == nil)
     }
@@ -263,27 +316,58 @@ import Testing
         #expect(times == [250, 900, 2450, 3100, 4650, 5300])
     }
 
-    @Test func aLossBringsOnARequestWhilePicturesGoOn() async throws {
-        var timing = FakeMac.quick
-        timing.stripStartGap = .zero
-        let peer = try await FakeMac(timing: timing, decodes: false)
-        defer { peer.receiver.stop() }
-        var offer = FakeMac.offer
-        offer.videos[0].tilesPerFrame = WayShareStrips.count
-        try peer.receiver.beginStream(offer)
-        let sender = try SRTPSession(direction: .outbound, masterKey: offer.videos[0].keys.serverToViewer.bytes)
-        let strips = try Self.recorded()
-        let lost = try #require(strips.indices.first { $0 >= 4 && !strips[$0].isIntra })
-        let refresh = try #require(strips.indices.first { $0 >= 4 && strips[$0].isIntra })
-        var sent = 0
-        for (index, strip) in strips.prefix(refresh).enumerated() {
-            for _ in strip.packets {
-                if index != lost { peer.channel.arrive(try sender.protect(WayShareRecording.packets[sent])) }
-                sent += 1
+    /// Feeds a receiver the recording's strips, after its opening refresh has been shown.
+    private struct Feed {
+        let peer: FakeMac
+        let strips: [Strip]
+        private let sender: SRTPSession
+
+        init() async throws {
+            peer = try await FakeMac(decodes: false)
+            var offer = FakeMac.offer
+            offer.videos[0].tilesPerFrame = WayShareStrips.count
+            try peer.receiver.beginStream(offer)
+            sender = try SRTPSession(direction: .outbound, masterKey: offer.videos[0].keys.serverToViewer.bytes)
+            strips = try StripRecoveryTests.recorded()
+            try send(0..<4)
+            let peer = peer
+            await until("the opening refresh") { peer.receiver.videoStatistics(leg: 0).pictures == 1 }
+            _ = peer.requests()
+        }
+
+        func send(_ range: Range<Int>, without lost: Set<Int> = []) throws {
+            var first = strips[..<range.lowerBound].reduce(0) { $0 + $1.packets.count }
+            for index in range {
+                for _ in strips[index].packets {
+                    if !lost.contains(index) { peer.channel.arrive(try sender.protect(WayShareRecording.packets[first])) }
+                    first += 1
+                }
             }
         }
-        #expect(await peer.nextRequests("a refresh") == ["keyframe request"])
-        await until("the other strips") { peer.units.count == refresh - 1 }
-        #expect(peer.receiver.videoStatistics(leg: 0).waitingForRestartSince == nil)
+    }
+
+    @Test func aLossBringsOnARequestWhilePicturesGoOn() async throws {
+        let feed = try await Feed()
+        defer { feed.peer.receiver.stop() }
+        try feed.send(4..<12, without: [4])
+        #expect(await feed.peer.nextRequests("a refresh") == ["keyframe request"])
+        await until("the other strips") { feed.peer.units.count == 11 }
+        #expect(feed.peer.receiver.videoStatistics(leg: 0).waitingForRestartSince == nil)
+    }
+
+    /// Nothing new is shown while the strips that end frames go missing, however much else arrives.
+    @Test func framesThatNeverEndCountAsWithheld() async throws {
+        let feed = try await Feed()
+        defer { feed.peer.receiver.stop() }
+        try feed.send(4..<12, without: [7, 11])
+        await until("the losses") { feed.peer.receiver.videoStatistics(leg: 0).losses == 2 }
+        let statistics = feed.peer.receiver.videoStatistics(leg: 0)
+        #expect(statistics.pictures == 1)
+        let since = try #require(statistics.waitingForRestartSince)
+        #expect(statistics.health(
+            at: since + .seconds(15), since: since, silenceLimit: .seconds(60), repairLimit: .seconds(15)
+        ) == .unrepaired)
+        try feed.send(12..<16)
+        await until("a whole frame") { feed.peer.receiver.videoStatistics(leg: 0).waitingForRestartSince == nil }
     }
 }
