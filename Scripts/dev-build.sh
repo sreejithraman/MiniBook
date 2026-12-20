@@ -11,9 +11,9 @@
 #   Scripts/dev-build.sh release <1-4>                             frees a slot
 #
 # The label says what is being tried; it is the branch's name unless given, and Settings > About
-# shows it. A label keeps its slot, so the next build of the same work updates the same app. A new
-# label takes a free slot, and an app installed from that slot before is updated too, keeping its
-# saved computers. Slots are remembered per Mac.
+# shows it. A label keeps its slot, so the next build with it updates the same app, whatever the
+# branch. A new label takes a free slot, and an app installed from that slot before is updated too,
+# keeping its saved computers. Slots are remembered per Mac.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -28,7 +28,7 @@ list() {
     local slot label
     for (( slot = 1; slot <= last; slot++ )); do
         label="$(holder "$slot")"
-        echo "$slot  $(name_of "$slot")  ${label:-free}"
+        echo "$slot  $(name_of "$slot")  ${label:-(free)}"
     done
 }
 
@@ -44,8 +44,12 @@ colours_of() {
     esac
 }
 
-# Writing with noclobber takes a slot in one step, even against another worktree's build.
-take() { (set -o noclobber; printf '%s\n' "$label" >"$state/$1") 2>/dev/null; }
+# A link takes a slot and names its holder in one step, even against another worktree's build. That
+# build may be for the same label, and then the slot serves both.
+take() {
+    printf '%s\n' "$label" >"$state/.$$"
+    ln "$state/.$$" "$state/$1" 2>/dev/null || [[ "$(holder "$1")" == "$label" ]]
+}
 
 claim() {  # sets $slot
     local n
@@ -96,6 +100,11 @@ done
 # It goes into YAML and a property list.
 [[ "$label" =~ ^[A-Za-z0-9][A-Za-z0-9\ ._/#-]*$ ]] || fail "a label is letters, digits, spaces and . _ / # -"
 command -v xcodegen >/dev/null || fail "xcodegen is needed: brew install xcodegen"
+# Builds in one checkout would overwrite each other's project.
+lock="Artifacts/dev.lock"
+mkdir -p Artifacts
+mkdir "$lock" 2>/dev/null || fail "a Dev build is running in this checkout. If none is, remove $lock."
+trap 'rm -rf "$lock" "$state/.$$"' EXIT
 claim
 
 # MARK: - Project

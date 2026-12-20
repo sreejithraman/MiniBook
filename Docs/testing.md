@@ -227,10 +227,10 @@ Scripts/dev-build.sh list
 Scripts/dev-build.sh release <slot>
 ```
 
-There are four, MiniBook Dev to MiniBook Dev 4, each with its own icon colour, so several branches can
-be installed at once. A branch keeps its app from one build to the next, and Settings → About names
-the branch. Releasing a slot when its work is finished lets another branch use the app; the computers
-saved in it stay.
+There are four, MiniBook Dev to MiniBook Dev 4, each with its own icon colour, so several branches
+can be installed at once. The label, which is the branch's name unless given, decides which app a
+build becomes: the same label updates the same app, and Settings → About shows it. Releasing a slot
+when its work is finished lets another label use the app; the computers saved in it stay.
 
 The archive in `Artifacts/dev` is unsigned. Export it with a development or ad hoc profile that covers
 the device and the app ID it prints, `world.sree.minibook.dev` or `.dev2` to `.dev4`. A wildcard

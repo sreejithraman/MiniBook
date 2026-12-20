@@ -41,4 +41,22 @@ build feat/d >/dev/null
 refused Scripts/dev-build.sh project --label feat/e
 Scripts/dev-build.sh release 2 >/dev/null
 expect "$(build feat/e)" "==> MiniBook Dev 2 (world.sree.minibook.dev2): feat/e"
+# A label that says "free" does not look like a free slot.
+Scripts/dev-build.sh release 3 >/dev/null
+expect "$(Scripts/dev-build.sh list | sed -n 3p)" "3  MiniBook Dev 3  (free)"
+build free >/dev/null
+expect "$(Scripts/dev-build.sh list | sed -n 3p)" "3  MiniBook Dev 3  free"
+# One build at a time in a checkout, and the next can start when it ends.
+mkdir Artifacts/dev.lock
+refused Scripts/dev-build.sh project --label free
+rmdir Artifacts/dev.lock
+# Two checkouts building the same work at once get the same app.
+cp -R "$work/copy" "$work/other"
+for (( round = 0; round < 10; round++ )); do
+    rm -rf "$MINIBOOK_DEV_STATE"
+    (cd "$work/other" && build same >"$work/said") &
+    expect "$(build same)" "==> MiniBook Dev (world.sree.minibook.dev): same"
+    wait $!
+    expect "$(cat "$work/said")" "==> MiniBook Dev (world.sree.minibook.dev): same"
+done
 echo "Dev builds keep to their slots."
