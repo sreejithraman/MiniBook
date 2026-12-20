@@ -467,7 +467,7 @@ public actor ARDConnection {
             do {
                 try await fill()
             } catch .closedByPeer {
-                if wire.isEmpty, plain.isEmpty, !parser.isInsideUpdate { return nil }
+                if wire.isEmpty, plain.isEmpty, !parser.isInsideUpdate, !parser.isInsideCutText { return nil }
                 throw .closedByPeer
             }
         }

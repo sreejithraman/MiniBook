@@ -948,10 +948,10 @@ A new request during High Performance stops the old stream and reoffers media po
 
 With text already copied, WayShare v0.4.0 can send it as a ServerCutText **in clear before its rekey**,
 even with `--stream-encryption`: its session loop sends the text until it has handled the viewer's
-AutoPasteboard (`0x15`) *(from its source)*. A viewer that takes this for a violation cannot connect.
-MiniBook drops the text and sends AutoPasteboard again inside the record layer, once the layout has
-arrived. WayShare answers each such request with status 2 (pasteboard changed) if anything is copied,
-so the text then travels encrypted. Seen on a Hyprland desktop with text copied beforehand: 6 of 6
+AutoPasteboard (`0x15`), in one message of up to 100 MB *(from its source)*. A viewer that takes this
+for a violation cannot connect. MiniBook drops the text and sends AutoPasteboard again inside the
+record layer, once the layout has arrived. WayShare answers each such request with status 2
+(pasteboard changed) if anything is copied, so the text then travels encrypted. Seen on a Hyprland desktop with text copied beforehand: 6 of 6
 connections failed without this, and 10 of 10, alternating High Performance and Standard, connected
 and received the text with it.
 

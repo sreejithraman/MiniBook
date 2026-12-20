@@ -508,18 +508,36 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
         await session.disconnect()
     }
 
-    /// With something already copied, wayshare 0.4.0 can send it in clear before its keys.
-    @Test func textWayshareSendsBeforeItsKeysIsDroppedAndAskedForAgain() async throws {
+    /// With something already copied, wayshare 0.4.0 can send it in clear before its keys, however
+    /// long it is. It is asked for again once: a later request would bring back an old copy.
+    @Test(arguments: [14, 1_500_000])
+    func textWayshareSendsBeforeItsKeysIsDroppedAndAskedForAgain(length: Int) async throws {
+        let text = String(repeating: "a", count: length)
         var options = Self.wayshare
-        options.wayshareCopiedText = "copied earlier"
+        options.wayshareCopiedText = text
         let transport = ScriptedMacTransport(options: options)
-        let session = try await AppleScreenSharingBackend().connect(request(transport))
+        let session = try await Self.sendsInputAtOnce.connect(request(transport))
         let server = transport.latest
         #expect(session.info.isEncrypted)
         #expect(server.record.withLock { $0.prelude.contains(.autoPasteboard) })
-        await until("the pasteboard request inside the records") {
-            server.record.withLock { $0.messages.contains(.autoPasteboard) }
+        var offers = try #require(session.capabilities.clipboard.value).remoteOffers().makeAsyncIterator()
+        let offer = try #require(await offers.next())
+        let isWhole = try await offer.load().first?.text == text
+        #expect(isWhole)
+
+        func count(where matches: (ScriptedMac.Received) -> Bool) -> Int {
+            server.record.withLock { $0.messages.filter(matches).count }
         }
+        func wholePictures() -> Int {
+            count { if case .updateRequest(incremental: false, _, _, let width, _) = $0 { width > 1 } else { false } }
+        }
+        let before = wholePictures()
+        server.media.withLock { $0.screens = [VirtualDisplayMode(pixelWidth: 64, pixelHeight: 48, pointWidth: 64, pointHeight: 48)] }
+        server.sendLayout(flags: .onConsole)
+        await until("the new layout") { wholePictures() > before }
+        session.input.send(.key(KeyEvent(key: .leftOption, phase: .down)))
+        await until("the key") { count { if case .key = $0 { true } else { false } } > 0 }
+        #expect(count { $0 == .autoPasteboard } == 1)
         await session.disconnect()
     }
 

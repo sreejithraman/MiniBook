@@ -209,7 +209,8 @@ final class ScriptedMac: Sendable {
         /// wayshare only: offer the record layer, as `--stream-encryption` does. It sends the keys
         /// once the viewer asks, and drops a viewer whose switch to records comes before them.
         var wayshareEncrypts = true
-        /// wayshare only: text already copied on it, which it sends in clear ahead of the keys.
+        /// wayshare only: text already copied on it, which it sends in clear ahead of the keys and
+        /// announces again at each pasteboard request in the records.
         var wayshareCopiedText: String?
         /// A single WayShare output with High Performance enabled and resizing disabled.
         var wayshareHighPerformance = false
@@ -1202,6 +1203,11 @@ final class ScriptedMac: Sendable {
                     configured(modes)
                 case .mediaOffer(let keys):
                     offered(keys)
+                case .autoPasteboard where options.wayshareCopiedText != nil:
+                    sendStatus(MiscStatus.pasteboardChanged.rawValue)
+                case .pasteboardFetch(let token):
+                    guard let text = options.wayshareCopiedText else { break }
+                    send(try PasteboardArchive.message([ClipboardItem(text: text)], token: token))
                 case .updateRequest(incremental: false, _, _, 1, 1) where options.ignoresPixelProbes:
                     break
                 case .updateRequest(incremental: false, _, _, _, _):
