@@ -13,6 +13,8 @@ made from the section for its version, so write entries as plain text for tester
   with a video or scrolling text on the remote screen.
 - Connecting to a WayShare server in High Performance is faster and no longer times out so easily.
   Standard mode with WayShare uses far less data. Try both on cellular.
+- Making MiniBook's window very short no longer ends a High Performance session with a WayShare
+  server. Try it on iPad by dragging the window down to a thin strip.
 - Give a computer an away address, such as its Tailscale name, when you add or edit it. MiniBook uses
   it when the first address doesn't answer, and finds your Mac nearby when you're home.
 - When a computer saved by its Tailscale address can't be reached, MiniBook says whether Tailscale
