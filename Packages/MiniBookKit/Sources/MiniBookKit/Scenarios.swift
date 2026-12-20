@@ -284,7 +284,13 @@ public enum ScenarioCatalog {
             var setup = ScenarioSetup(scenario)
             setup.providesSSH = true
             setup.sshNeedsKey = name == "omarchy-new"
-            setup.hyprland = ScriptedHyprland(.init(block: 0))
+            var desk = ScriptedHyprland.Desk(block: 0)
+            desk.clients += [
+                .init(address: "0xd1", app: "hyprland-dialog", title: "", workspace: 3, isOffScreen: true),
+                .init(address: "0xd2", app: "hyprland-dialog", title: "", workspace: 3, isOffScreen: true),
+                .init(address: "0xd3", app: "org.gnome.Calculator", title: "Calculator", workspace: 2, isOffScreen: true),
+            ]
+            setup.hyprland = ScriptedHyprland(desk)
             return setup
         case "remote-closed":
             scenario.disconnect = (.seconds(3), .remoteClosed(detail: nil))

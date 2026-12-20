@@ -1107,6 +1107,23 @@ final class SessionFlowTests: XCTestCase {
     }
 
     @MainActor
+    func testWindowsOffEveryScreenAreBroughtBackOrClosedFromTheMap() {
+        let app = XCUIApplication.minibook(scenario: "omarchy", autoConnect: true, extra: ["-MiniBookFoldOverride", "docked"])
+        app.buttons["show-workspaces"].waitToExist().tap()
+        app.buttons["map-show-windows"].waitToExist().tap()
+        app.buttons["Trust"].firstMatch.waitToExist().tap()
+        let offScreen = app.buttons["off-screen-windows"].waitToExist()
+        offScreen.tap()
+        app.buttons["close-all-messages"].waitToExist().tap()
+        wait(for: [expectation(for: NSPredicate(format: "label BEGINSWITH '1 '"), evaluatedWith: offScreen)], timeout: 10)
+        offScreen.tap()
+        app.buttons["Calculator"].waitToExist().tap()
+        app.buttons["Bring Here"].waitToExist().tap()
+        XCTAssertTrue(offScreen.waitForNonExistence(timeout: 10))
+        app.buttons["window-0xd3"].waitToExist()
+    }
+
+    @MainActor
     func testAnOmarchyDesktopIsSetUpToShowItsWindows() {
         let app = XCUIApplication.minibook(scenario: "omarchy-new", autoConnect: true, extra: ["-MiniBookFoldOverride", "docked"])
         app.buttons["strip-show-windows"].waitToExist().tap()

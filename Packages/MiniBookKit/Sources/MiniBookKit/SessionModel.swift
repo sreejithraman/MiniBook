@@ -1071,7 +1071,7 @@ public final class SessionModel: Identifiable {
             // Behind another sheet it would wait unseen.
             if isRequested, self.files.wasRefused, self.files.usesChosenKey, self.canPresent(.composeText) {
                 self.windowSetup = WindowSetup(problem: delay == nil ? nil
-                    : String(localized: "“\(self.title)” still didn’t accept this iPhone. Check in the terminal that the command ran without an error, and as the user you sign in as.", bundle: #bundle))
+                    : String(localized: "“\(self.title)” still didn’t accept this iPhone. If its screen was locked, unlock it and try again. Otherwise check in the terminal that the command ran without an error, and as the user you sign in as.", bundle: #bundle))
             } else if isRequested, let message {
                 self.show(SessionBanner(kind: .information, title: String(localized: "Windows Aren’t Available", bundle: #bundle), message: message))
             }
@@ -1209,6 +1209,17 @@ public final class SessionModel: Identifiable {
     public func moveWindow(_ window: HyprlandState.Window.ID, toWorkspace number: Int, on shown: HyprlandState) {
         guard acceptsInput else { return }
         desk.move(window, to: number, on: shown)
+    }
+
+    /// Brings a window no monitor shows to the workspace on screen.
+    public func bringWindow(_ window: HyprlandState.Window.ID) {
+        guard acceptsInput else { return }
+        desk.bring(window)
+    }
+
+    public func closeOffScreenWindows(_ windows: [HyprlandState.Window.ID]) {
+        guard acceptsInput else { return }
+        desk.closeOffScreen(windows)
     }
 
     /// Presses an Omarchy shortcut. One for a window is asked for over SSH where windows are shown.

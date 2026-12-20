@@ -8,6 +8,7 @@
     "%@, Invalid" : {},
     "%@, let go to copy" : {},
     "%lld Items" : {},
+    "%lld off screen" : {},
     "%lld transfers failed" : {},
     "%lld transfers finished" : {},
     "%lld transfers, %@ done" : {},
@@ -17,7 +18,7 @@
     "5900" : {},
     "^[%lld more window](inflect: true) on Workspace %lld" : {},
     "^[%lld window](inflect: true)" : {},
-    "A terminal is opening on “%@”. Once you see it, tap Add This iPhone to run this there:" : {},
+    "A terminal is opening on “%@”. Once you see it, tap Add This iPhone. MiniBook types this there for you:" : {},
     "About" : {},
     "About Dragging Files" : {},
     "Accepted %@" : {},
@@ -37,6 +38,7 @@
     "Audio and Clipboard" : {},
     "Away Address" : {},
     "Away from Home" : {},
+    "Bring Here" : {},
     "Browse the Mac’s Files" : {},
     "Cancel" : {},
     "Cancel Connection" : {},
@@ -57,6 +59,7 @@
     "Clear" : {},
     "Clipboard Sharing" : {},
     "Close" : {},
+    "Close All Messages" : {},
     "Collapse" : {},
     "Command" : {},
     "Compose Text" : {},
@@ -236,6 +239,7 @@
     "New SSH Key" : {},
     "No Display to Show" : {},
     "No Known Hosts" : {},
+    "No screen shows these windows" : {},
     "No Sound" : {},
     "No SSH Keys" : {},
     "None" : {},
@@ -379,6 +383,7 @@
     "Tap the hand to use the desktop as a trackpad. Tap the pointer to switch back to direct touch." : {},
     "Tap to click" : {},
     "Tap to click. Tap with two fingers to right-click. Slide two fingers to scroll." : {},
+    "Terminal didn’t open?" : {},
     "Text to Send" : {},
     "That passphrase didn’t unlock the key." : {},
     "The away address, such as a Tailscale or VPN name, is used when the first doesn’t answer." : {},
@@ -428,7 +433,7 @@
     "Workspaces" : {},
     "Zoom" : {},
     "“%@” couldn’t be read." : {},
-    "“%@” doesn’t know this iPhone yet. MiniBook can make a key for it, then open a terminal there to add the key." : {}
+    "“%@” doesn’t know this iPhone yet. MiniBook can make a key for it, then open a terminal there to add the key. If its screen is locked, unlock it first." : {}
   },
   "version" : "1.0"
 }

@@ -70,6 +70,31 @@ import Testing
         #expect(state.shownWorkspaces == [1, 2, 3, 4, 5])
     }
 
+    /// Hyprland's "not responding" dialogs were found tens of thousands of points to the left of the
+    /// only monitor, where they filled the map with windows that could not be seen.
+    @Test(arguments: [
+        (at: "-43179,1354", floating: true, isShown: false), (at: "-43179,1354", floating: false, isShown: true),
+        (at: "-500,10", floating: true, isShown: true), (at: "-550,10", floating: true, isShown: false),
+        // The first monitor is 1000 points wide at its scale, and the second 600 as it is turned.
+        (at: "1599,10", floating: true, isShown: true), (at: "1600,10", floating: true, isShown: false),
+        (at: "1100,990", floating: true, isShown: true), (at: "10,990", floating: true, isShown: false),
+        (at: "\(Int.max),\(Int.min)", floating: true, isShown: false), (at: "", floating: true, isShown: true),
+    ])
+    func floatingWindowsNoMonitorShowsAreApartFromTheWorkspaces(at: String, floating: Bool, isShown: Bool) throws {
+        func state(_ first: String) throws -> HyprlandState {
+            try #require(HyprlandCommand.state(from: Data("""
+            {"clients":[{"address":"0xa","class":"hyprland-dialog","title":"","mapped":true,"at":[\(at)],"size":[550,151],"floating":\(floating),"workspace":{"id":1}}],
+            "monitors":[{"focused":true,"activeWorkspace":{"id":1}\(first)},
+            {"focused":false,"activeWorkspace":{"id":2},"x":1000,"y":0,"width":1000,"height":600,"scale":1.0,"transform":1}],"window":{"address":"0xa"}}
+            """.utf8)))
+        }
+        let known = try state(#","x":0,"y":0,"width":2000,"height":1200,"scale":2.0,"transform":0"#)
+        #expect((known.windows[1] != nil) == isShown && (known.focusedWindow != nil) == isShown && known.offScreen.isEmpty == isShown)
+        #expect((known.windows[1] ?? known.offScreen).map(\.title) == ["Hyprland Message"])
+        // A monitor that does not say where it is may be showing it.
+        #expect(try state("").windows[1]?.count == 1)
+    }
+
     /// The answer is another machine's to write, so no number in it may be too big to count with.
     @Test(arguments: [("9223372036854775807", 21), ("-1", 21), ("1", Int.min), ("1", Int.max)])
     func numbersNoDesktopHasAreLeftOut(block: String, workspace: Int) throws {
@@ -89,7 +114,7 @@ import Testing
     /// The script is one single-quoted argument, so nothing in it may end the quotes.
     @Test func commandsAreOneArgumentForAnyShell() {
         let actions = HyprlandCommand.WindowAction.allCases.map { HyprlandCommand.act($0, shown: "0xa1") }
-        for command in actions + [HyprlandCommand.look, .focusWorkspace(21, perMonitor: false), .focusWorkspace(2, perMonitor: true), .focusWindow("0xa1"), .moveWindow("0xa1", toWorkspace: 22)] {
+        for command in actions + [HyprlandCommand.look, .bringWindow("0xa1", toWorkspace: 21), .closeWindows(["0xa1", "0xa2"]), .focusWorkspace(21, perMonitor: false), .focusWorkspace(2, perMonitor: true), .focusWindow("0xa1"), .moveWindow("0xa1", toWorkspace: 22)] {
             #expect(command.commandLine.hasPrefix("exec sh -c '") && command.commandLine.hasSuffix("'"))
             #expect(command.commandLine.count { $0 == "'" } == 2)
         }
@@ -256,6 +281,44 @@ import Testing
         desk.move("0xa1", to: 2, on: other)
         #expect(await desk.look())
         #expect(moves() == asked)
+    }
+
+    /// Whichever monitor's workspace they are lost on.
+    @Test func windowsOffScreenAreBroughtToTheWorkspaceOnScreenOrClosed() async throws {
+        typealias Client = ScriptedHyprland.Client
+        let scripted = ScriptedHyprland(.init(block: 2, current: 21, clients: [
+            Client(address: "0xa1", app: "foot", title: "", workspace: 21),
+            Client(address: "0xd1", app: "hyprland-dialog", title: "", workspace: 3, isOffScreen: true),
+            Client(address: "0xd2", app: "hyprland-dialog", title: "", workspace: 22, isOffScreen: true),
+            Client(address: "0xd3", app: "zed", title: "Notes", workspace: 3, isOffScreen: true),
+        ]))
+        let commands = Mutex<[String]>([])
+        let desk = HyprlandDesk(clock: SystemClock())
+        desk.connect(Shell { command in
+            commands.withLock { $0.append(command) }
+            return scripted.run(command)
+        })
+        desk.beginWatching()
+        defer { desk.endWatching() }
+        try await waitUntil { desk.state != nil }
+        #expect(desk.state?.offScreen.map(\.isMessage) == [true, true, false])
+        #expect(desk.state?.windows.mapValues { $0.map(\.id) } == [1: ["0xa1"]])
+
+        desk.bring("0xd3")
+        #expect(desk.state?.focusedWindow == "0xd3" && desk.state?.workspace(of: "0xd3") == 1 && desk.state?.offScreen.count == 2)
+        // Brought back, it is no longer one of those to be closed.
+        desk.closeOffScreen(["0xd1", "0xd2", "0xd3"])
+        try await waitUntil { desk.state?.offScreen.isEmpty == true }
+        #expect(desk.state?.windows.mapValues { Set($0.map(\.id)) } == [1: ["0xa1", "0xd3"]] && desk.state?.focusedWindow == "0xd3")
+        #expect(commands.withLock { $0.contains { $0.contains(#"workspace = \"21\", follow = false"#) } })
+
+        // Neither is a window that is on screen, or gone.
+        func changes() -> Int { commands.withLock { $0.count { $0.contains("dispatch") } } }
+        let made = changes()
+        desk.bring("0xa1")
+        desk.closeOffScreen(["0xa1", "0xd1"])
+        #expect(await desk.look())
+        #expect(changes() == made)
     }
 
     @Test func aBrokenConnectionIsReportedOnce() async throws {
