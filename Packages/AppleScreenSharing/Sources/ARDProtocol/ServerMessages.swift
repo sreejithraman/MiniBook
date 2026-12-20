@@ -147,7 +147,9 @@ public enum ServerEvent: Sendable, Equatable {
     case rectangle(Rectangle)
     case updateEnded
     case bell
-    case cutText(String)
+    /// Text copied on the server, of which only the length is kept: MiniBook takes what is copied
+    /// from the pasteboard messages.
+    case cutText(length: Int)
     case status(MiscStatus)
     case pasteboard(PasteboardData)
     /// A drag on the Mac left its picture (or a drag ended).
@@ -168,18 +170,24 @@ public struct ServerMessageParser: Sendable {
     public var pixelFormat: PixelFormat = .bgrx
 
     private var rectanglesRemaining: Int?
+    /// How much of a cut text is still to come. It is thrown away as it arrives.
+    private var cutTextRemaining = 0
 
     /// Largest pixel payload accepted for one rectangle: an uncompressed 5K frame with headroom.
     static let maximumPixelPayload = 96 << 20
     static let maximumCursorPayload = 1 << 20
     public static let maximumPasteboardPayload = 100 << 20
-    static let maximumCutText = 1 << 20
+    /// WayShare sends whatever text is copied, up to the limit of Apple's pasteboard.
+    static let maximumCutText = maximumPasteboardPayload
     static let maximumSystemInfo = 16 << 20
 
     public init() {}
 
     /// True between the header of a framebuffer update and its last rectangle.
     public var isInsideUpdate: Bool { rectanglesRemaining != nil }
+
+    /// True while the rest of a cut text is still to come.
+    public var isInsideCutText: Bool { cutTextRemaining > 0 }
 
     /// The next event, or `nil` when more bytes are needed.
     public mutating func next(from buffer: inout InboundBuffer) throws(WireError) -> ServerEvent? {
@@ -196,9 +204,12 @@ public struct ServerMessageParser: Sendable {
             return .rectangle(rectangle)
         }
 
-        guard let event = try buffer.parse(Self.parseMessage) else { return nil }
-        if case .updateBegan(let count) = event {
-            rectanglesRemaining = count
+        cutTextRemaining -= buffer.discard(upTo: cutTextRemaining)
+        guard cutTextRemaining == 0, let event = try buffer.parse(Self.parseMessage) else { return nil }
+        switch event {
+        case .updateBegan(let count): rectanglesRemaining = count
+        case .cutText(let length): cutTextRemaining = length
+        default: break
         }
         return event
     }
@@ -216,7 +227,7 @@ public struct ServerMessageParser: Sendable {
             try reader.skip(3)
             let length = Int(try reader.u32())
             guard length <= maximumCutText else { throw .malformed("cut text of \(length) bytes") }
-            return .cutText(String(decoding: try reader.take(length), as: UTF8.self))
+            return .cutText(length: length)
         case ServerMessageType.status:
             try reader.skip(1)
             var body = try reader.sub(Int(try reader.u16()))
