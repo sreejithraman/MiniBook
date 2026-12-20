@@ -1,8 +1,3 @@
-Connect to a Mac you trust with Screen Sharing enabled.
+Connect to a Mac you trust with Screen Sharing enabled. Rotate your iPhone or iPad as you try things, and fold it if you have an iPhone Duo.
 
-• On iPhone in portrait, open the system keyboard. Swipe the keys above it, then try Function Keys under More. Check that the keys stay inside the bar, More and Hide stay put, and scrolling sends no keys to your Mac.
-• Enter full screen, collapse the controls and open the keyboard. Dismiss it and expand the controls again. Rotate your iPhone or iPad and try the trackpad.
-• On iPhone Duo, fold the phone like a laptop. Try Shift with numbers and punctuation. Check the character previews and how each press feels. Try the optional clicks in Settings → Mac Keyboard.
-• Expand the trackpad, then bring the keys back. Open the phone flat and choose Desktop Only. Bring the controls back and resume typing.
-
-If controls overlap or a key repeats after you lift your finger, tell us your device, orientation and what you pressed. Please hide private details in screenshots.
+If something looks wrong, tell us your device, its orientation and what you pressed. Please hide private details in screenshots.

@@ -1,0 +1,32 @@
+# Changelog
+
+What people using MiniBook will notice, newest first. Each TestFlight build's What to Test notes are
+made from the section for its version, so write entries as plain text for testers.
+[How the notes are made](Docs/testflight.md#what-to-test).
+
+## 1.1.0
+
+- The MiniBook privacy policy is linked from Settings → About.
+- With the iOS keyboard open on iPhone, the session controls move into the row above it. Swipe
+  that row for more keys. More and Hide stay put, and swiping no longer types on your Mac.
+- Hold a key to repeat it. Hold Shift, Command or another modifier while you press a key or click.
+- The laptop keyboard on iPhone Duo previews each character above your finger, changes its labels
+  with Shift and taps lightly as you type. Key clicks are optional in Settings → Mac Keyboard.
+- When the toolbar is collapsed, the keyboard is still one tap away. Tap the double chevron to
+  bring the controls back.
+- Turning your device away and back while the display resizes no longer resizes your Mac twice.
+- The dot for a new clipboard copy no longer returns after you paste that copy.
+- High Performance mode supports video from WayShare servers.
+- If High Performance needs an encrypted connection, MiniBook now says so instead of blaming your
+  account's permissions.
+- VNC sessions could get stuck when the other computer closed the connection. They now end.
+- A Mac you saved by its Tailscale or VPN address no longer appears again under On This Network.
+- The app has a new name, MiniBook, and a new icon.
+- The keyboard and trackpad switch in the laptop layout is easier to read and tap.
+- Sound from your Mac stops when you leave the app and resumes when you return. This also fixes a
+  crash when stalled audio restarted.
+- Tap Try Demo in Computers to practise clicking, scrolling and typing without a Mac.
+- Choose More → Compose Text to write or dictate text and check it before sending.
+- Drag the toolbar to any edge of the display. MiniBook remembers where you put it.
+- Fold iPhone Duo like a laptop for a keyboard and trackpad below the Mac display. Open it flat and
+  choose Desktop Only to fill the screen with your Mac.

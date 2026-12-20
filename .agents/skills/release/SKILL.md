@@ -14,9 +14,9 @@ release tags separate from a beta upload. Never include credentials in the repos
 1. Check that the intended commit is on the remote `main` and that GitHub has the right repository.
    Inspect recent Build runs for this commit. A push with delivery enabled already requests a beta.
    Follow that run before dispatching another.
-2. Change `MARKETING_VERSION` in `project.yml` only for a requested version change. Review
-   `App/TestFlight.txt` for the actual features to test. Regenerate the Xcode project after a
-   project change.
+2. Change `MARKETING_VERSION` in `project.yml` only for a requested version change, and start a
+   `## <version>` section in `CHANGELOG.md` with it. Regenerate the Xcode project after a project
+   change. Preview the [What to Test notes](../../../Docs/testflight.md#what-to-test).
 3. CI chooses the build number. The helper `scripts/set-version.sh` changes local defaults only.
    Do not bump them for each beta or assume the local build number is the uploaded one.
 
@@ -33,6 +33,6 @@ release tags separate from a beta upload. Never include credentials in the repos
 - For a manual upload outside CI, use the tested run's `MiniBook.xcarchive` artifact and compare
   its SHA-256, version and build with the run summary. Use `Scripts/sign-archive.sh check upload`
   and then `Scripts/sign-archive.sh upload <archive>`. Run `Scripts/testflight-notes.sh <version>
-  <build>` from the matching commit.
+  <build> <commit of the last beta>` from the matching commit.
 - Verify the exact iOS build in the internal group and check for missing compliance or another
   distribution hold. Report the commit, version, build, run link and verified availability.

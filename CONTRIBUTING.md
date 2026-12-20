@@ -27,6 +27,9 @@ Review the diff for unintended files, private data and compatibility breaks. Kee
 links, copyright and licence notices. Use synthetic fixtures where possible. For real captures,
 inspect compressed payloads, redact private identifiers and secrets, and test the sanitised fixture.
 
+Add what people will notice to the [changelog](CHANGELOG.md), or put `Changelog: none` in the pull
+request description. [What to Test](Docs/testflight.md#what-to-test) has the details.
+
 Explain what changed, why, and how you checked it. Flag migration steps and remaining risks.
 The same expectations apply to human and AI-assisted contributions. The
 [project review skill](.agents/skills/project-review/SKILL.md) is available for a deeper review.
