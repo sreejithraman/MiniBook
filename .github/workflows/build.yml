@@ -84,6 +84,9 @@ jobs:
       - name: Check TestFlight scripts without credentials
         run: .github/scripts/test-delivery.sh
 
+      - name: Check which app a Dev build becomes
+        run: .github/scripts/test-dev-build.sh
+
       - name: Check that the project's former name is gone
         run: |
           if git ls-files | grep -i 'stage[h]and' || git grep -n -I -i 'stage[h]and'; then

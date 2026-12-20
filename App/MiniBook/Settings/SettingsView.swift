@@ -106,6 +106,10 @@ struct SettingsView: View {
                     .accessibilityLabel("MiniBook version")
                     .accessibilityValue(version)
                     .accessibilityIdentifier("app-version")
+                    if let label = Bundle.main.object(forInfoDictionaryKey: "MiniBookDevLabel") as? String {
+                        LabeledContent { Text(verbatim: label) } label: { Text(verbatim: "Dev Build") }
+                            .accessibilityIdentifier("dev-build")
+                    }
                     if let policy = URL(string: "https://github.com/sreejithraman/MiniBook/blob/main/Docs/privacy-policy.md") {
                         Link(destination: policy) {
                             Label("Privacy Policy", systemImage: "hand.raised")
