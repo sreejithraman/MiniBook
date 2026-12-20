@@ -945,6 +945,11 @@ public final class SessionModel: Identifiable {
     /// The desktop's own name for Command is Super, and most of its shortcuts start with it.
     public var callsCommandSuper: Bool { info?.desktopEnvironment == .hyprland }
 
+    /// The Omarchy laptop layout has a dedicated menu key to the right of Space.
+    public func isOmarchyMenuKey(_ key: MacKeyboardLayout.Key) -> Bool {
+        callsCommandSuper && key.key == .rightCommand
+    }
+
     /// What the laptop deck shows. The map is the trackpad's page with the workspaces above it.
     public var deckPage: DeckPage {
         guard uiState.inputPanel.docked == .trackpad else { return .keyboard }
@@ -2283,7 +2288,9 @@ public final class SessionModel: Identifiable {
     /// Touch and accessibility activation share the same feedback boundary.
     public func pressDeckKey(_ key: MacKeyboardLayout.Key) {
         guard acceptsInput else { return }
-        if case .modifier(let modifier) = key.role {
+        if isOmarchyMenuKey(key) {
+            perform(OmarchyShortcut.menu)
+        } else if case .modifier(let modifier) = key.role {
             tapModifier(modifier, side: key.modifierSide)
         } else {
             guard beginKeyPress(key.key, source: .onScreen) else { return }

@@ -38,6 +38,7 @@ struct KeyCap<Label: View>: View {
     var pressed: Bool?
     var onPress: () -> Void
     enum Hold {
+        case tapOnly
         case remoteKey(release: () -> Void)
         case modifier(track: ((() -> Void)?) -> Void)
     }
@@ -97,6 +98,7 @@ struct KeyCap<Label: View>: View {
     /// A tap fires on release. A stationary hold starts key repeat and consumes the
     /// eventual button action, even if the finger lifts before the first repeat.
     private func setPressing(_ pressing: Bool) {
+        if case .tapOnly = hold { return }
         if pressing { consumedTap = false }
         if case .modifier(let track) = hold {
             if pressing { track { consumedTap = true } }
@@ -185,7 +187,7 @@ struct ModifierKeyCap: View {
     }
 
     private var name: String {
-        if isSuper { return side == .left ? String(localized: "Left Super") : String(localized: "Right Super") }
+        if isSuper { return String(localized: "Left Super") }
         if let deckKey { return deckKey.accessibilityName }
         return switch modifier {
         case .control: String(localized: "Control")

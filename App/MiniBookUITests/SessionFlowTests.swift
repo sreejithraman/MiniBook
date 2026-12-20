@@ -1000,6 +1000,7 @@ final class SessionFlowTests: XCTestCase {
     @MainActor
     func testLaptopKeyboardModifiers() {
         let app = openSessionForControls(docked: true)
+        XCTAssertEqual(app.element("modifier-command-right").waitToExist().label, "Right Command")
         let command = app.element("mac-keyboard").descendants(matching: .any).matching(identifier: "modifier-command").firstMatch
         command.waitToExist()
         // Whatever trackpad the keys leave room for lies beside them, never over one.
@@ -1083,6 +1084,13 @@ final class SessionFlowTests: XCTestCase {
         let app = XCUIApplication.minibook(scenario: "omarchy", autoConnect: true, extra: ["-MiniBookFoldOverride", "docked"])
         app.buttons["workspace-2"].waitToExist()
         XCTAssertEqual(app.element("modifier-command").waitToExist().label, "Left Super")
+        let menu = app.element("mac-key-omarchy-menu").waitToExist()
+        XCTAssertEqual(menu.label, "Omarchy Menu")
+        XCTAssertEqual(app.buttons["strip-menu"].waitToExist().label, menu.label)
+        XCTAssertFalse(app.element("modifier-command-right").exists)
+        menu.tap()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “”, 2 key presses"))
+        XCTAssertEqual(app.element("modifier-command").value as? String, "Off")
         app.buttons["strip-show-windows"].waitToExist().tap()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
         app.buttons["window-0xa1"].waitToExist()

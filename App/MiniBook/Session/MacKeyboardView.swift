@@ -72,7 +72,17 @@ struct MacKeyboardView: View {
 
     @ViewBuilder
     private func keyCap(_ key: MacKeyboardLayout.Key, pressed: Bool) -> some View {
-        if case .modifier(let modifier) = key.role {
+        if session.isOmarchyMenuKey(key) {
+            KeyCap(
+                accessibilityName: OmarchyShortcut.menu.shortcut.title,
+                pressed: pressed,
+                onPress: { session.pressDeckKey(key) },
+                hold: .tapOnly
+            ) {
+                Image(.omarchy)
+            }
+            .accessibilityIdentifier("mac-key-omarchy-menu")
+        } else if case .modifier(let modifier) = key.role {
             ModifierKeyCap(session: session, modifier: modifier, pressed: pressed, deckKey: key)
         } else {
             KeyCap(
