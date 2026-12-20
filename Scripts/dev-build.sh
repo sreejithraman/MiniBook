@@ -5,10 +5,10 @@
 # Makes a MiniBook Dev app, which installs beside MiniBook and beside other Dev apps. Each has its own
 # app ID, data, name and icon colour, so several branches can be tried on one device at once.
 #
-#   Scripts/dev-build.sh archive [--label <text>] [--slot <1-4>]   archives it for a device, unsigned
-#   Scripts/dev-build.sh project [--label <text>] [--slot <1-4>]   only makes MiniBookDev.xcodeproj
-#   Scripts/dev-build.sh list                                      which slot holds what
-#   Scripts/dev-build.sh release <1-4>                             frees a slot
+#   Scripts/dev-build.sh archive [--label <text>]   archives it for a device, unsigned
+#   Scripts/dev-build.sh project [--label <text>]   only makes MiniBookDev.xcodeproj
+#   Scripts/dev-build.sh list                       which slot holds what
+#   Scripts/dev-build.sh release <1-4>              frees a slot
 #
 # The label says what is being tried; it is the branch's name unless given, and Settings > About
 # shows it. A label keeps its slot, so the next build with it updates the same app, whatever the
@@ -47,6 +47,7 @@ colours_of() {
 # A link takes a slot and names its holder in one step, even against another worktree's build. That
 # build may be for the same label, and then the slot serves both.
 take() {
+    rm -f "$state/.$$"  # A killed build may have left one that is still a slot's file.
     printf '%s\n' "$label" >"$state/.$$"
     ln "$state/.$$" "$state/$1" 2>/dev/null || [[ "$(holder "$1")" == "$label" ]]
 }
@@ -55,15 +56,8 @@ claim() {  # sets $slot
     local n
     mkdir -p "$state"
     for (( n = 1; n <= last; n++ )); do
-        [[ "$(holder "$n")" == "$label" ]] || continue
-        [[ -z "$slot" || "$slot" == "$n" ]] || fail "\"$label\" has slot $n. Release it first to move to slot $slot."
-        slot="$n"
-        return
+        if [[ "$(holder "$n")" == "$label" ]]; then slot="$n"; return; fi
     done
-    if [[ -n "$slot" ]]; then
-        take "$slot" || fail "slot $slot holds \"$(holder "$slot")\". Release it first, or leave --slot out."
-        return
-    fi
     for (( n = 1; n <= last; n++ )); do
         if take "$n"; then slot="$n"; return; fi
     done
@@ -85,17 +79,11 @@ case "$command" in
     *) usage ;;
 esac
 
-slot=""
 label=""
-while [[ $# -gt 0 ]]; do
-    [[ $# -ge 2 ]] || usage
-    case "$1" in
-        --slot) is_slot "$2"; slot="$2" ;;
-        --label) label="$2" ;;
-        *) usage ;;
-    esac
-    shift 2
-done
+if [[ $# -gt 0 ]]; then
+    [[ $# -eq 2 && "$1" == --label ]] || usage
+    label="$2"
+fi
 [[ -n "$label" ]] || label="$(git symbolic-ref --quiet --short HEAD)" || fail "no branch is checked out: pass --label."
 # It goes into YAML and a property list.
 [[ "$label" =~ ^[A-Za-z0-9][A-Za-z0-9\ ._/#-]*$ ]] || fail "a label is letters, digits, spaces and . _ / # -"

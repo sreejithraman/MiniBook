@@ -19,7 +19,7 @@ cd "$work/copy"
 
 build() {
     local said
-    said="$(Scripts/dev-build.sh project --label "$@")"
+    said="$(Scripts/dev-build.sh project --label "$1")"
     echo "${said%%$'\n'*}"
 }
 expect() { [[ "$1" == "$2" ]] || { echo "Expected \"$2\", got \"$1\"" >&2; exit 1; }; }
@@ -32,13 +32,11 @@ expect "$(jq -c '[."fill-specializations"[] | [.appearance, .value."linear-gradi
     '[[null,"srgb:0.72000,0.36000,0.05000,1.00000"],["dark","srgb:0.72000,0.36000,0.05000,1.00000"]]'
 # The same work updates the same app.
 expect "$(build feat/a)" "==> MiniBook Dev (world.sree.minibook.dev): feat/a"
-refused Scripts/dev-build.sh project --label feat/c --slot 2
-refused Scripts/dev-build.sh project --label feat/a --slot 3
 refused Scripts/dev-build.sh project --label 'a"b'
-refused Scripts/dev-build.sh project --label feat/c --slot 5
-expect "$(build feat/c --slot 4)" "==> MiniBook Dev 4 (world.sree.minibook.dev4): feat/c"
-build feat/d >/dev/null
+expect "$(build feat/c)" "==> MiniBook Dev 3 (world.sree.minibook.dev3): feat/c"
+expect "$(build feat/d)" "==> MiniBook Dev 4 (world.sree.minibook.dev4): feat/d"
 refused Scripts/dev-build.sh project --label feat/e
+refused Scripts/dev-build.sh release 5
 Scripts/dev-build.sh release 2 >/dev/null
 expect "$(build feat/e)" "==> MiniBook Dev 2 (world.sree.minibook.dev2): feat/e"
 # A label that says "free" does not look like a free slot.
@@ -46,6 +44,11 @@ Scripts/dev-build.sh release 3 >/dev/null
 expect "$(Scripts/dev-build.sh list | sed -n 3p)" "3  MiniBook Dev 3  (free)"
 build free >/dev/null
 expect "$(Scripts/dev-build.sh list | sed -n 3p)" "3  MiniBook Dev 3  free"
+# A killed build's file, found by a later build with the same process ID, is not written through.
+Scripts/dev-build.sh release 4 >/dev/null
+# shellcheck disable=SC2016
+bash -c 'ln "$MINIBOOK_DEV_STATE/slots/1" "$MINIBOOK_DEV_STATE/slots/.$$"; exec Scripts/dev-build.sh project --label reused' >/dev/null
+expect "$(Scripts/dev-build.sh list | sed -n 1p)" "1  MiniBook Dev  feat/a"
 # One build at a time in a checkout, and the next can start when it ends.
 mkdir Artifacts/dev.lock
 refused Scripts/dev-build.sh project --label free
