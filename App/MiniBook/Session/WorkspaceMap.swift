@@ -17,7 +17,8 @@ struct WorkspaceMap: View {
     @GestureState private var drag: WindowDrag?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private static let mostHeight: CGFloat = 240
+    /// Two rows of cards, each with room for one window above another.
+    private static let mostHeight: CGFloat = 214
     private static let actionsHeight: CGFloat = 44
     private static let spacing: CGFloat = 6
     private static let minimumTrackpad: CGFloat = 96

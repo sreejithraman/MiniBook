@@ -280,7 +280,7 @@ public enum ScenarioCatalog {
             scenario.fileTransferCanBrowse = false
             var setup = ScenarioSetup(scenario)
             setup.providesSSH = true
-            setup.hyprland = ScriptedHyprland()
+            setup.hyprland = ScriptedHyprland(.init(block: 0))
             return setup
         case "remote-closed":
             scenario.disconnect = (.seconds(3), .remoteClosed(detail: nil))
