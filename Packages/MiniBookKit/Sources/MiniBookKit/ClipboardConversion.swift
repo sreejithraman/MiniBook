@@ -75,18 +75,7 @@ public enum ClipboardConversion {
     /// nothing usable are dropped. Converting an image is CPU-bound: call this off the main actor.
     public static func incoming(_ items: [ClipboardItem]) -> [ClipboardItem] {
         items.compactMap { item in
-            var representations: [String: Data] = [:]
-            // Standard names first, so that a legacy duplicate never replaces the real thing.
-            let standardFirst = item.representations.filter { canonical($0.key) == $0.key }
-                + item.representations.filter { canonical($0.key) != $0.key }
-            for (name, data) in standardFirst {
-                guard let type = canonical(name), representations[type] == nil else { continue }
-                representations[type] = data
-            }
-            if let utf16 = representations.removeValue(forKey: utf16Text), representations[utf8Text] == nil,
-               let text = decodeUTF16(utf16) {
-                representations[utf8Text] = Data(text.utf8)
-            }
+            var representations = standardForms(of: item)
             let types = Set(representations.keys)
             if types.isDisjoint(with: commonImages), let source = representations[tiff] ?? representations[bmp],
                let converted = pngData(from: source) {
@@ -98,15 +87,32 @@ public enum ClipboardConversion {
         }
     }
 
-    /// Whether `converted`, from ``incoming(_:)``, is no more than what was `sent` from here. A server
-    /// may keep only some of it: WayShare drops links, and every item after the first.
-    static func isEcho(_ converted: [ClipboardItem], of sent: [ClipboardItem]) -> Bool {
-        guard !converted.isEmpty, converted.count <= sent.count else { return false }
-        return zip(converted, sent).allSatisfy { item, sent in
-            // Converted as the delivery was, so that a PNG made from a TIFF is on both sides.
-            let kept = sent.representations.filter { item.representations[$0.key] != nil }
-            return incoming([ClipboardItem(representations: kept)]) == [item]
+    /// Whether `items`, as the remote computer delivered them, hold nothing beyond what was `sent`
+    /// from here. A server may keep only some of it: WayShare drops links, and every item after the
+    /// first. A Mac adds legacy names and UTF-16 of its own.
+    static func isEcho(_ items: [ClipboardItem], of sent: [ClipboardItem]) -> Bool {
+        let delivered = items.map(standardForms).filter { !$0.isEmpty }
+        guard !delivered.isEmpty, delivered.count <= sent.count else { return false }
+        return zip(delivered, sent.map(standardForms)).allSatisfy { delivered, sent in
+            delivered.allSatisfy { sent[$0.key] == $0.value }
         }
+    }
+
+    /// The forms of an item that are carried over, under their standard names, with text as UTF-8.
+    private static func standardForms(of item: ClipboardItem) -> [String: Data] {
+        var representations: [String: Data] = [:]
+        // Standard names first, so that a legacy duplicate never replaces the real thing.
+        let standardFirst = item.representations.filter { canonical($0.key) == $0.key }
+            + item.representations.filter { canonical($0.key) != $0.key }
+        for (name, data) in standardFirst {
+            guard let type = canonical(name), representations[type] == nil else { continue }
+            representations[type] = data
+        }
+        if let utf16 = representations.removeValue(forKey: utf16Text), representations[utf8Text] == nil,
+           let text = decodeUTF16(utf16) {
+            representations[utf8Text] = Data(text.utf8)
+        }
+        return representations
     }
 
     /// One item of this device's pasteboard, as the platform hands it over (type identifier to

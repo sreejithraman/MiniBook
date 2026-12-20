@@ -413,6 +413,46 @@ import Testing
         #expect(try await localTextAfterReconnecting(sent: [Self.sentLink], delivering: offered) == offered.first?.text)
     }
 
+    /// A send into a connection that is already lost looks like any other. The remote clipboard then
+    /// still holds what was sent, or copied there, before it.
+    @Test(arguments: [false, true])
+    func whatWasThereBeforeALostSendDoesNotReplaceTheCopyThatWasLost(copiedThere: Bool) async throws {
+        let older = [ClipboardItem(text: "older")]
+        let pasteboard = InMemoryPasteboard()
+        let bridge = ClipboardBridge(mode: .explicit, pasteboard: pasteboard, clock: SystemClock(), pollInterval: .milliseconds(10))
+        bridge.connected(Offers(copiedThere ? older : []), isEncrypted: true)
+        if copiedThere {
+            try await waitUntil { bridge.handledOffers == 1 }
+        } else {
+            await pasteboard.write(older, localOnly: false)
+            await bridge.sendCurrentContents()
+        }
+        for lost in ["lost", "lost too"] {
+            await pasteboard.write([ClipboardItem(text: lost)], localOnly: false)
+            await bridge.sendCurrentContents()
+        }
+        let handled = bridge.handledOffers
+        bridge.connected(Offers(older), isEncrypted: true)
+        try await waitUntil { bridge.handledOffers == handled + 1 }
+        #expect(await pasteboard.items.first?.text == "lost too")
+        bridge.disconnected()
+    }
+
+    /// Only the first delivery after a reconnect can be from before a lost send.
+    @Test func anEarlierCopyMadeThereAgainAfterAReconnectArrives() async throws {
+        let pasteboard = InMemoryPasteboard()
+        let bridge = ClipboardBridge(mode: .explicit, pasteboard: pasteboard, clock: SystemClock(), pollInterval: .milliseconds(10))
+        bridge.connected(Offers([]), isEncrypted: true)
+        for text in ["first", "second"] {
+            await pasteboard.write([ClipboardItem(text: text)], localOnly: false)
+            await bridge.sendCurrentContents()
+        }
+        bridge.connected(Offers([ClipboardItem(text: "copied there")], then: [ClipboardItem(text: "first")]), isEncrypted: true)
+        try await waitUntil { bridge.handledOffers == 2 }
+        #expect(await pasteboard.items.first?.text == "first")
+        bridge.disconnected()
+    }
+
     @Test func aRepeatedDeliveryOfWhatIsAlreadyHereIsNotWrittenAgain() async throws {
         let fixture = try fixture(mode: .explicit, remoteText: "from the Mac")
         let model = try await connected(fixture)
@@ -679,6 +719,28 @@ import Testing
         #expect(broken == [ClipboardItem(text: "x")])
     }
 
+    /// A PNG made here from a TIFF is not something the remote computer added.
+    @Test func aReturnedTIFFIsAnEchoWhateverImagesWentWithIt() throws {
+        let tiff = try image("public.tiff"), png = try image("public.png")
+        let returned = [ClipboardItem(representations: [ClipboardConversion.tiff: tiff])]
+        for others in [[:], [ClipboardConversion.heic: Data([1])], [ClipboardConversion.png: png + Data([0])]] {
+            let sent = ClipboardItem(representations: others.merging([ClipboardConversion.tiff: tiff]) { $1 })
+            #expect(ClipboardConversion.isEcho(returned, of: [sent]))
+        }
+        #expect(!ClipboardConversion.isEcho(returned, of: [ClipboardItem(representations: [ClipboardConversion.tiff: png])]))
+    }
+
+    @Test func aChangedFormOrItemIsNoEcho() {
+        func page(_ html: String) -> ClipboardItem {
+            ClipboardItem(representations: [ClipboardConversion.utf8Text: Data("x".utf8), ClipboardConversion.html: Data(html.utf8)])
+        }
+        let sent = [page("<b>x</b>"), ClipboardItem(text: "second")]
+        #expect(ClipboardConversion.isEcho(sent, of: sent))
+        #expect(!ClipboardConversion.isEcho([page("<i>x</i>")], of: sent))
+        #expect(!ClipboardConversion.isEcho([page("<b>x</b>"), ClipboardItem(text: "changed")], of: sent))
+        #expect(!ClipboardConversion.isEcho([ClipboardItem(representations: ["dyn.x": Data([1])])], of: sent))
+    }
+
     @Test func whatIsCopiedHereTravelsWithItsRichForms() throws {
         let link = try #require(URL(string: "https://example.com/a"))
         let page = try #require(ClipboardConversion.outgoing([
@@ -842,16 +904,19 @@ private actor HoldingPasteboard: LocalPasteboard {
     }
 }
 
-/// A remote clipboard that delivers `items` as the session opens, if there are any.
+/// A remote clipboard that makes these deliveries, if any, as the session opens, and takes every send.
 private struct Offers: ClipboardSync {
-    let items: [ClipboardItem]
+    let deliveries: [[ClipboardItem]]
 
-    init(_ items: [ClipboardItem]) { self.items = items }
+    init(_ first: [ClipboardItem], then second: [ClipboardItem] = []) {
+        deliveries = [first, second].filter { !$0.isEmpty }
+    }
 
     func remoteOffers() -> AsyncStream<RemoteClipboardOffer> {
-        AsyncStream { [items] continuation in
-            guard !items.isEmpty else { return }
-            continuation.yield(RemoteClipboardOffer(changeCount: 1, typeIdentifiers: []) { items })
+        AsyncStream { [deliveries] continuation in
+            for (index, items) in deliveries.enumerated() {
+                continuation.yield(RemoteClipboardOffer(changeCount: UInt64(index + 1), typeIdentifiers: []) { items })
+            }
         }
     }
 
