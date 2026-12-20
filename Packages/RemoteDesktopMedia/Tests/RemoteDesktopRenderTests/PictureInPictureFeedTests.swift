@@ -21,6 +21,25 @@ import Testing
         #expect(attachments?.first?[kCMSampleAttachmentKey_DisplayImmediately] as? Bool == true)
     }
 
+    /// A picture kept by a layer nobody sees is one the back end cannot use for the next.
+    @Test func whileAtRestTheLayerHoldsOnlyASmallStandInOfTheSameShape() throws {
+        let sample = try #require(PictureInPictureFeed.standIn(for: PixelSize(width: 2560, height: 1600)))
+        let image = try #require(CMSampleBufferGetImageBuffer(sample))
+        #expect(CVPixelBufferGetWidth(image) == 256)
+        #expect(CVPixelBufferGetHeight(image) == 160)
+    }
+
+    @Test func aFrameIsLetGoAtRest() async throws {
+        let feed = PictureInPictureFeed()
+        feed.submit(try makeFrame(width: 64, height: 40) { _, _ in .red })
+        try await enqueued(feed, reaches: 1)
+        feed.rest()
+        feed.refresh()
+        try await enqueued(feed, reaches: 2)
+        feed.rest()
+        try await enqueued(feed, reaches: 3)
+    }
+
     /// Full-rate video into a layer nobody sees would cost power all session long.
     @Test func theLayerFollowsEveryFrameOnlyWhileLive() async throws {
         let feed = PictureInPictureFeed()

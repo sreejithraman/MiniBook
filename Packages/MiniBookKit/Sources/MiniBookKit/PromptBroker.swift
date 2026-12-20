@@ -36,7 +36,11 @@ public final class PromptBroker: PromptHandler, FallbackPromptHandler, SecretAcc
     }
 
     /// The prompt the interface should be showing, if any.
-    public private(set) var pending: Pending?
+    public private(set) var pending: Pending? {
+        didSet { if pending != nil { onPending?() } }
+    }
+    /// Called when a question starts waiting for the user.
+    @ObservationIgnored var onPending: (() -> Void)?
 
     /// The computer being connected to. Its address decides which saved secrets apply.
     @ObservationIgnored var computer: ComputerConfiguration

@@ -12,12 +12,16 @@ import Synchronization
 /// This layer takes the frames' own surfaces, which the system composes. The remote pointer, which
 /// the renderer draws, is not in them.
 ///
-/// Thread-safe. Until ``setLive(_:)`` the layer holds a picture only so that it has one to start
-/// from: the first, the first of every new size, and the latest at each ``refresh()``.
+/// Thread-safe. While nobody is about to see it the layer holds a small black stand-in of the
+/// picture's shape: a back end has few buffers for its pictures (`SnapshotBuffers`), and one kept
+/// here all session would hold up the picture on screen. ``refresh()`` puts the latest picture in
+/// its place, ``setLive(_:)`` every one, and ``rest()`` the stand-in again.
 public final class PictureInPictureFeed: Sendable {
     private struct State {
         var latest: DisplayFrame?
         var isLive = false
+        /// The layer holds the stand-in.
+        var isResting = true
         /// The size of the picture last handed to the layer.
         var shownSize: PixelSize?
         var isEnqueueScheduled = false
@@ -67,7 +71,17 @@ public final class PictureInPictureFeed: Sendable {
 
     /// Brings the layer up to the latest frame.
     public func refresh() {
+        state.withLock { $0.isResting = false }
         scheduleEnqueue()
+    }
+
+    /// Lets go of the picture: the window is closed and is not about to open.
+    public func rest() {
+        let changed = state.withLock { state in
+            defer { state.isResting = true }
+            return !state.isResting
+        }
+        if changed { scheduleEnqueue() }
     }
 
     /// How many pictures the layer has been given. For tests.
@@ -85,9 +99,9 @@ public final class PictureInPictureFeed: Sendable {
     }
 
     private func enqueueLatest() {
-        let frame = state.withLock { state in
+        let (frame, isResting) = state.withLock { state in
             state.isEnqueueScheduled = false
-            return state.latest
+            return (state.latest, state.isResting)
         }
         guard let frame else { return }
         let renderer = box.renderer
@@ -98,7 +112,7 @@ public final class PictureInPictureFeed: Sendable {
             scheduleEnqueue(after: Self.retryDelay)
             return
         }
-        guard let sample = Self.sample(of: frame) else { return }
+        guard let sample = isResting ? Self.standIn(for: frame.pixelSize) : Self.sample(of: frame) else { return }
         renderer.enqueue(sample)
         state.withLock { state in
             state.shownSize = frame.pixelSize
@@ -109,18 +123,37 @@ public final class PictureInPictureFeed: Sendable {
     /// The frame's surface as a sample to be shown at once.
     static func sample(of frame: DisplayFrame) -> CMSampleBuffer? {
         var result: CMSampleBuffer?
-        frame.surface.withUnsafeBuffer { buffer in
-            var format: CMVideoFormatDescription?
-            guard CMVideoFormatDescriptionCreateForImageBuffer(allocator: kCFAllocatorDefault, imageBuffer: buffer, formatDescriptionOut: &format) == noErr,
-                  let format
-            else { return }
-            var timing = CMSampleTimingInfo(
-                duration: .invalid, presentationTimeStamp: CMClockGetTime(CMClockGetHostTimeClock()), decodeTimeStamp: .invalid
-            )
-            CMSampleBufferCreateReadyWithImageBuffer(
-                allocator: kCFAllocatorDefault, imageBuffer: buffer, formatDescription: format, sampleTiming: &timing, sampleBufferOut: &result
-            )
-        }
+        frame.surface.withUnsafeBuffer { result = sample(of: $0) }
+        return result
+    }
+
+    /// A black picture of the same shape, at most 256 pixels on its longer side.
+    static func standIn(for size: PixelSize) -> CMSampleBuffer? {
+        guard size.width > 0, size.height > 0 else { return nil }
+        let scale = min(1, 256 / Double(max(size.width, size.height)))
+        let (width, height) = (max(2, Int(Double(size.width) * scale)), max(2, Int(Double(size.height) * scale)))
+        var created: CVPixelBuffer?
+        let attributes = [kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary] as CFDictionary
+        guard CVPixelBufferCreate(kCFAllocatorDefault, width, height, kCVPixelFormatType_32BGRA, attributes, &created) == kCVReturnSuccess,
+              let created, CVPixelBufferLockBaseAddress(created, []) == kCVReturnSuccess
+        else { return nil }
+        if let base = CVPixelBufferGetBaseAddress(created) { memset(base, 0, CVPixelBufferGetDataSize(created)) }
+        CVPixelBufferUnlockBaseAddress(created, [])
+        return sample(of: created)
+    }
+
+    private static func sample(of buffer: CVPixelBuffer) -> CMSampleBuffer? {
+        var format: CMVideoFormatDescription?
+        guard CMVideoFormatDescriptionCreateForImageBuffer(allocator: kCFAllocatorDefault, imageBuffer: buffer, formatDescriptionOut: &format) == noErr,
+              let format
+        else { return nil }
+        var timing = CMSampleTimingInfo(
+            duration: .invalid, presentationTimeStamp: CMClockGetTime(CMClockGetHostTimeClock()), decodeTimeStamp: .invalid
+        )
+        var result: CMSampleBuffer?
+        CMSampleBufferCreateReadyWithImageBuffer(
+            allocator: kCFAllocatorDefault, imageBuffer: buffer, formatDescription: format, sampleTiming: &timing, sampleBufferOut: &result
+        )
         if let result, let attachments = CMSampleBufferGetSampleAttachmentsArray(result, createIfNecessary: true) as? [NSMutableDictionary] {
             attachments.first?[kCMSampleAttachmentKey_DisplayImmediately] = true
         }

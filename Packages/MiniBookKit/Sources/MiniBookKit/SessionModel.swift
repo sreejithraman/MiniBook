@@ -329,6 +329,13 @@ public final class SessionModel: Identifiable {
         }
         transfers.destinationDirectory = dependencies.downloadsDirectory
         prompts.isComputerSaved = computer.isDemo || dependencies.repository?.record(id: computer.id) != nil
+        prompts.onPending = { [weak self] in
+            // Once the broker has finished putting the question.
+            Task { @MainActor in
+                guard let self, self.isInBackground, self.prompts.pending != nil else { return }
+                self.holdReconnect()
+            }
+        }
         prompts.onRememberUsername = { [weak self] username in
             guard let self, !self.computer.isDemo, let repository = self.dependencies.repository else { return }
             if !username.isEmpty { self.computer.username = username }
@@ -1011,6 +1018,7 @@ public final class SessionModel: Identifiable {
         isActive = true
         renderer.resumeDrawing()
         externalRenderer.resumeDrawing()
+        if !isPictureInPictureActive { pictureInPictureFeed.rest() }
         if paneChangedWhileInactive {
             paneChangedWhileInactive = false
             paneChanged()
@@ -1026,6 +1034,7 @@ public final class SessionModel: Identifiable {
     public func sceneDidEnterBackground() {
         isInBackground = true
         updateDormancy()
+        settlePictureInPicture()
         // Whoever has the device next must pass Face ID again before protected secrets are used.
         prompts.lockProtectedSecrets()
         // Already stopped when the app resigned active; this covers a path that skipped that.
@@ -1095,8 +1104,21 @@ public final class SessionModel: Identifiable {
 
     /// Nothing dials while the app is about to be suspended, nor, even with Picture in Picture up,
     /// when the owner may have to be asked for a password or key: iOS asks only in the foreground.
-    private var mustNotDial: Bool {
-        isDormant || isInBackground && (computer.passwordProtection.requiresUserPresence || computer.tunnel.isEnabled)
+    private var mustNotDial: Bool { isDormant || mayNeedOwnerInForeground }
+
+    private var mayNeedOwnerInForeground: Bool {
+        isInBackground && (computer.passwordProtection.requiresUserPresence || computer.tunnel.isEnabled)
+    }
+
+    /// Stops an automatic reconnect under way and leaves it for the return to the app.
+    private func holdReconnect() {
+        guard let connectTask, case .reconnecting(let shown) = phase else { return }
+        connectTask.cancel()
+        self.connectTask = nil
+        attempt += 1
+        prompts.cancelPending()
+        heldReconnect = max(0, shown - 1)
+        endStalePictureInPicture()
     }
 
     // MARK: Picking up again
@@ -1144,7 +1166,9 @@ public final class SessionModel: Identifiable {
         isPictureInPictureActive = isActive
         isPictureInPicturePaused = false
         pictureInPictureFeed.setLive(isActive)
+        if !isActive, self.isActive { pictureInPictureFeed.rest() }
         updateDormancy()
+        settlePictureInPicture()
     }
 
     /// The window's own play and pause button. Paused in the background, the session is treated as
@@ -1154,6 +1178,19 @@ public final class SessionModel: Identifiable {
         isPictureInPicturePaused = paused
         pictureInPictureFeed.setLive(!paused)
         updateDormancy()
+        settlePictureInPicture()
+    }
+
+    /// After the window appears or plays again, or the app leaves the screen under it: nothing that
+    /// happened before may leave it showing a session that cannot go on.
+    private func settlePictureInPicture() {
+        guard isPictureInPictureActive, !isPictureInPicturePaused else { return }
+        switch phase {
+        case .ended, .failed, .closed: endStalePictureInPicture()
+        case .reconnecting where mayNeedOwnerInForeground:
+            heldReconnect == nil ? holdReconnect() : endStalePictureInPicture()
+        default: break
+        }
     }
 
     /// The device is locked, or unlocked again. Picture in Picture does not show on a locked device.
@@ -1187,12 +1224,8 @@ public final class SessionModel: Identifiable {
             phase = .reconnecting(attempt: 1)
             await session.disconnect()
             await ssh?.close()
-        } else if let connectTask, case .reconnecting(let shown) = phase {
-            connectTask.cancel()
-            self.connectTask = nil
-            attempt += 1
-            prompts.cancelPending()
-            heldReconnect = max(0, shown - 1)
+        } else {
+            holdReconnect()
         }
     }
 

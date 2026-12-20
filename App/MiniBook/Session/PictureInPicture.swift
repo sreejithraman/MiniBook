@@ -30,6 +30,9 @@ final class PictureInPictureCoordinator: NSObject {
     /// The person asked for the window, rather than leaving the app having opened it.
     private var isRequested = false
     private var returnObserver: (any NSObjectProtocol)?
+    /// The window has finished opening. Until then the system may ignore being told to close it.
+    private var isOpen = false
+    private var closesOnceOpen = false
 
     /// The session's layer is in a window; called again whenever what it depends on changes.
     func update(_ session: SessionModel, startsAutomatically: Bool) {
@@ -76,9 +79,14 @@ final class PictureInPictureCoordinator: NSObject {
                 controller.invalidatePlaybackState()
                 controller.startPictureInPicture()
             } else {
-                controller.stopPictureInPicture()
+                self.close()
             }
         }
+    }
+
+    private func close() {
+        if !isOpen { closesOnceOpen = true }
+        controller?.stopPictureInPicture()
     }
 
     /// Coming back to the app by its icon leaves the window up, over the session it shows. One that
@@ -89,7 +97,7 @@ final class PictureInPictureCoordinator: NSObject {
             // UIApplication posts this on the main thread.
             MainActor.assumeIsolated {
                 guard let self, !self.isRequested, self.session?.isPictureInPictureActive == true else { return }
-                self.controller?.stopPictureInPicture()
+                self.close()
             }
         }
     }
@@ -115,7 +123,15 @@ final class PictureInPictureCoordinator: NSObject {
 extension PictureInPictureCoordinator: @preconcurrency AVPictureInPictureControllerDelegate {
     func pictureInPictureControllerWillStartPictureInPicture(_ controller: AVPictureInPictureController) {
         guard controller === self.controller else { return }
+        isOpen = false
+        closesOnceOpen = false
         session?.pictureInPictureChanged(isActive: true)
+    }
+
+    func pictureInPictureControllerDidStartPictureInPicture(_ controller: AVPictureInPictureController) {
+        guard controller === self.controller else { return }
+        isOpen = true
+        if closesOnceOpen { close() }
     }
 
     func pictureInPictureController(_ controller: AVPictureInPictureController, failedToStartPictureInPictureWithError error: any Error) {
@@ -128,6 +144,7 @@ extension PictureInPictureCoordinator: @preconcurrency AVPictureInPictureControl
     func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {
         guard controller === self.controller else { return }
         isRequested = false
+        isOpen = false
         session?.pictureInPictureChanged(isActive: false)
         // Closing the window pauses it first. The system has to hear that this is over, or it does
         // not start the next one by itself.
