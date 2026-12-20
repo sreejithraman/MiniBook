@@ -1213,7 +1213,7 @@ final class ScriptedMac: Sendable {
                     configured(modes)
                 case .mediaOffer(let keys):
                     let written = ContinuousClock.now + options.wayshareWritesPictureFor
-                    while ContinuousClock.now < written {
+                    while ContinuousClock.now < written, await !stream.isIncomingClosed {
                         sendBell()
                         try await Task.sleep(for: .milliseconds(20))
                     }
