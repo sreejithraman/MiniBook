@@ -31,6 +31,8 @@ public final class ComputerEditorModel: Identifiable {
     public private(set) var isSaving = false
 
     private let original: ComputerConfiguration
+    /// What the computer was seen to be, for a new one found nearby.
+    private let kind: ComputerKind?
     private var originalPassword: String
     private var originalTunnelPassword: String
     private let repository: ComputerRepository
@@ -47,6 +49,7 @@ public final class ComputerEditorModel: Identifiable {
 
     init(
         configuration: ComputerConfiguration,
+        kind: ComputerKind? = nil,
         isNew: Bool,
         repository: ComputerRepository,
         secrets: any SecretStore,
@@ -63,6 +66,7 @@ public final class ComputerEditorModel: Identifiable {
         }
         self.configuration = configuration
         self.original = configuration
+        self.kind = kind
         self.repository = repository
         self.secrets = secrets
         self.clock = clock
@@ -317,6 +321,9 @@ public final class ComputerEditorModel: Identifiable {
             }
         }
         repository.save(result, now: clock.now)
+        if isNew, result.remoteDesktopRoute == original.remoteDesktopRoute {
+            repository.setKind(kind, id: result.id)
+        }
         store(
             password, original: originalPassword, for: passwordKey, was: .remoteDesktopPassword(for: original),
             protection: result.passwordProtection, keepsLocked: isPasswordLocked, rewrite: protectionChanged

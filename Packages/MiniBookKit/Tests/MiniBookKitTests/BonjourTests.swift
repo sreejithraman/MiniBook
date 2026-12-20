@@ -16,13 +16,17 @@ private final class ScriptedBrowser: BonjourBrowsing {
         var isStopped = false
         var addresses: [String: BonjourAddress] = [:]
         var resolveRequests: [String] = []
-        var models: [String: String] = [:]
+        /// The answers each machine gives, one per request; the last one repeats.
+        var models: [String: [String?]] = [:]
         var modelRequests: [String] = []
+        /// Requests not answered yet, while answers are held.
+        var heldModels: [CheckedContinuation<String?, Never>] = []
+        var holdsModels = false
     }
 
     private let state = Mutex(State())
 
-    init(addresses: [String: BonjourAddress] = [:], models: [String: String] = [:]) {
+    init(addresses: [String: BonjourAddress] = [:], models: [String: [String?]] = [:]) {
         state.withLock {
             $0.addresses = addresses
             $0.models = models
@@ -38,8 +42,16 @@ private final class ScriptedBrowser: BonjourBrowsing {
         state.withLock { $0.addresses[name] = address }
     }
 
-    func describe(_ name: String, as model: String) {
-        state.withLock { $0.models[name] = model }
+    /// Requests for models wait for ``answerHeldModel(with:)`` from now on.
+    func holdModels() {
+        state.withLock { $0.holdsModels = true }
+    }
+
+    var heldModelCount: Int { state.withLock { $0.heldModels.count } }
+
+    /// Answers the oldest held request.
+    func answerHeldModel(with model: String?) {
+        state.withLock { $0.heldModels.removeFirst() }.resume(returning: model)
     }
 
     func send(_ event: BonjourBrowseEvent) {
@@ -68,9 +80,19 @@ private final class ScriptedBrowser: BonjourBrowsing {
     }
 
     func model(of service: BonjourService) async -> String? {
-        state.withLock {
-            $0.modelRequests.append(service.name)
-            return $0.models[service.name]
+        await withCheckedContinuation { continuation in
+            let answer: String?? = state.withLock {
+                $0.modelRequests.append(service.name)
+                if $0.holdsModels {
+                    $0.heldModels.append(continuation)
+                    return .none
+                }
+                guard var answers = $0.models[service.name], let answer = answers.first else { return .some(nil) }
+                if answers.count > 1 { answers.removeFirst() }
+                $0.models[service.name] = answers
+                return .some(answer)
+            }
+            if let answer { continuation.resume(returning: answer) }
         }
     }
 }
@@ -130,8 +152,8 @@ private final class ScriptedBrowser: BonjourBrowsing {
         #expect(BonjourMapping.model(fromTXT: txt("model=")) == nil)
         #expect(BonjourMapping.model(fromTXT: txt("modelname=x", "osxvers=26")) == nil)
         #expect(BonjourMapping.model(fromTXT: Data()) == nil)
-        // A length running past the end is cut off, not trusted.
-        #expect(BonjourMapping.model(fromTXT: Data([40]) + Data("model=Mac".utf8)) == "Mac")
+        // A length running past the end is not trusted.
+        #expect(BonjourMapping.model(fromTXT: Data([40]) + Data("model=Mac".utf8)) == nil)
     }
 }
 
@@ -211,8 +233,8 @@ private final class ScriptedBrowser: BonjourBrowsing {
 
     /// A Mac is listed as soon as it is found; which Mac it is follows, and a machine that does not
     /// say stays listed without it.
-    @Test func whichMacItIsFollowsOnceItSays() async throws {
-        let browser = ScriptedBrowser(addresses: addresses, models: ["Studio Mac": "Mac13,1"])
+    @Test(.timeLimit(.minutes(1))) func whichMacItIsFollowsOnceItSays() async throws {
+        let browser = ScriptedBrowser(addresses: addresses, models: ["Studio Mac": ["Mac13,1"]])
         var events = BonjourDiscoveryProvider(browser: browser, resolveRetryDelay: { _ in .milliseconds(20) }).browse().makeAsyncIterator()
         async let first = events.next()
         await eventually { !browser.browsedTypes.isEmpty }
@@ -231,19 +253,45 @@ private final class ScriptedBrowser: BonjourBrowsing {
         #expect(browser.modelRequests.sorted() == ["Build Server", "Build Server", "Studio Mac"])
     }
 
-    @Test func aModelThatWasLostTheFirstTimeArrivesOnTheSecond() async throws {
-        let browser = ScriptedBrowser(addresses: addresses)
-        var events = BonjourDiscoveryProvider(browser: browser, resolveRetryDelay: { _ in .milliseconds(300) }).browse().makeAsyncIterator()
+    @Test(.timeLimit(.minutes(1))) func aModelThatWasLostTheFirstTimeArrivesOnTheSecond() async throws {
+        let browser = ScriptedBrowser(addresses: addresses, models: ["Studio Mac": [nil, "Mac13,1"]])
+        var events = BonjourDiscoveryProvider(browser: browser, resolveRetryDelay: { _ in .milliseconds(20) }).browse().makeAsyncIterator()
         async let first = events.next()
         await eventually { !browser.browsedTypes.isEmpty }
         browser.advertise("Studio Mac")
         var last = await first
         while last == .results([]) { last = await events.next() }
         #expect(last == .results([DiscoveredComputer(name: "Studio Mac", host: "Studio-Mac.local", port: 5900, backendID: BackendID.appleScreenSharing)]))
-        await eventually { browser.modelRequests.count == 1 }
-        browser.describe("Studio Mac", as: "Mac13,1")
         #expect(await events.next() == .results([
             DiscoveredComputer(name: "Studio Mac", host: "Studio-Mac.local", port: 5900, backendID: BackendID.appleScreenSharing, kind: .macStudio),
+        ]))
+        #expect(browser.modelRequests == ["Studio Mac", "Studio Mac"])
+    }
+
+    /// An answer that arrives after its machine went away and another took the name elsewhere is
+    /// about the machine that left.
+    @Test(.timeLimit(.minutes(1))) func aLateModelIsNotGivenToTheNextMachineByThatName() async throws {
+        let browser = ScriptedBrowser(addresses: addresses)
+        browser.holdModels()
+        var events = BonjourDiscoveryProvider(browser: browser, resolveRetryDelay: { _ in .milliseconds(20) }).browse().makeAsyncIterator()
+        async let first = events.next()
+        await eventually { !browser.browsedTypes.isEmpty }
+        browser.advertise("Studio Mac")
+        var last = await first
+        while last == .results([]) { last = await events.next() }
+        await eventually { browser.heldModelCount == 1 }
+        browser.advertise()
+        #expect(await events.next() == .results([]))
+        let elsewhere = BonjourAddress(host: "studio-2.local", port: 5900)
+        browser.answer("Studio Mac", with: elsewhere)
+        browser.advertise("Studio Mac")
+        #expect(await events.next() == .results([DiscoveredComputer(name: "Studio Mac", host: "studio-2.local", port: 5900, backendID: BackendID.appleScreenSharing)]))
+        await eventually { browser.heldModelCount == 2 }
+        browser.answerHeldModel(with: "Mac13,1")   // the Mac Studio that left
+        try await Task.sleep(for: .milliseconds(100))
+        browser.answerHeldModel(with: "Mac14,2")   // the MacBook Air there now
+        #expect(await events.next() == .results([
+            DiscoveredComputer(name: "Studio Mac", host: "studio-2.local", port: 5900, backendID: BackendID.appleScreenSharing, kind: .macBook),
         ]))
     }
 

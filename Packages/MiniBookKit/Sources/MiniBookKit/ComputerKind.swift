@@ -6,7 +6,7 @@ import RemoteDesktopCore
 /// What a computer is, as far as MiniBook can tell: which kind of Mac, or the Linux desktop that
 /// WayShare shares. Unknown (`nil` where it is optional) for plain VNC servers, which say nothing
 /// about the machine behind them.
-public enum ComputerKind: String, Sendable, Hashable, CaseIterable {
+public enum ComputerKind: String, Sendable, Hashable {
     case macBook
     case iMac
     case macMini
@@ -17,14 +17,14 @@ public enum ComputerKind: String, Sendable, Hashable, CaseIterable {
     /// Omarchy's Hyprland desktop, shared by WayShare.
     case omarchy
 
-    public var isMac: Bool { self != .omarchy }
+    var isMac: Bool { self != .omarchy }
 
     /// The kind behind a hardware model identifier, as a Mac advertises it nearby
     /// (`model=MacBookAir10,1` in its `_device-info._tcp` record). ``mac`` for a Mac newer than
     /// this list. `nil` for anything else, including the file servers that advertise a made-up
     /// model to get a Mac's icon in the Finder (Samba's "MacSamba").
     public init?(model: String) {
-        let code = model.split(separator: "@").first.map(String.init) ?? model
+        let code = String(model.prefix { $0 != "@" })
         if let kind = Self.numberedModels[code] {
             self = kind
             return

@@ -19,26 +19,18 @@ extension ComputerKind {
     }
 }
 
-/// A picture of what a computer is: its Mac, the Omarchy logo, or a plain display when that is
-/// not known. All are symbols, so they take the font and baseline of the text around them.
-struct ComputerKindImage: View {
-    let kind: ComputerKind?
-
-    var body: some View { image }
-
-    /// For a place a view cannot go, such as inside a `Text`.
-    var image: Image {
-        kind == .omarchy ? Image(.omarchyLogo) : Image(systemName: symbolName)
-    }
-
-    private var symbolName: String {
+extension Image {
+    /// A picture of what a computer is: its Mac, the Omarchy logo, or a plain display when that is
+    /// not known. All are symbols, so they take the font and baseline of the text around them.
+    init(kind: ComputerKind?) {
         switch kind {
-        case .macBook: "macbook"
-        case .macMini: "macmini"
-        case .macStudio: "macstudio"
-        case .macPro: "macpro.gen3"
-        case .iMac, .mac: "desktopcomputer"
-        case .omarchy, nil: "display"
+        case .macBook: self.init(systemName: "macbook")
+        case .macMini: self.init(systemName: "macmini")
+        case .macStudio: self.init(systemName: "macstudio")
+        case .macPro: self.init(systemName: "macpro.gen3")
+        case .iMac, .mac: self.init(systemName: "desktopcomputer")
+        case .omarchy: self.init(.omarchyLogo)
+        case nil: self.init(systemName: "display")
         }
     }
 }

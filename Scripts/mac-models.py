@@ -24,12 +24,14 @@ KINDS = [
     ("macPro", ["com.apple.macpro"]),
 ]
 
+def listed(value):
+    return [value] if isinstance(value, str) else value or []
+
+
 types = {}  # identifier -> (conforms to, model codes)
 for path in [f"{BUNDLE}/Contents/Info.plist"] + sorted(glob.glob(f"{BUNDLE}/Contents/Library/*.bundle/Contents/Info.plist")):
     plist = json.loads(subprocess.run(["plutil", "-convert", "json", "-o", "-", path], capture_output=True, check=True).stdout)
     for declaration in plist.get("UTExportedTypeDeclarations", []) + plist.get("UTImportedTypeDeclarations", []):
-        def listed(value):
-            return [value] if isinstance(value, str) else value or []
         parents, codes = types.setdefault(declaration["UTTypeIdentifier"], (set(), set()))
         parents.update(listed(declaration.get("UTTypeConformsTo")))
         codes.update(code.split("@")[0] for code in listed(declaration.get("UTTypeTagSpecification", {}).get("com.apple.device-model-code")))

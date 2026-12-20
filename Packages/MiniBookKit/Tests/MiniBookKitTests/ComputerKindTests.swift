@@ -103,6 +103,103 @@ import Testing
         #expect(repository.record(id: added.id)?.kind == .macBook)
     }
 
+    @Test func theMachineAtItsAddressSpeaksForItOverOneThatSharesItsName() async throws {
+        let namesake = DiscoveredComputer(name: "Studio", host: "other.local", port: 5900, backendID: BackendID.appleScreenSharing, kind: .macBook)
+        let atItsAddress = DiscoveredComputer(name: "Office", host: "studio.local", port: 5900, backendID: BackendID.appleScreenSharing, kind: .macStudio)
+        let repository = ComputerRepository(container: try ComputerRepository.makeContainer(inMemory: true))
+        let saved = ComputerConfiguration(name: "Studio", host: "studio.local")
+        repository.save(saved, now: Date(timeIntervalSince1970: 0))
+        repository.setKind(.macMini, id: saved.id)
+        // Saved under another address: only its name ties it to a machine here, which does not say
+        // which Mac a Mac already known to be one is.
+        let away = ComputerConfiguration(name: "Studio", host: "studio.tail1234.ts.net")
+        repository.save(away, now: Date(timeIntervalSince1970: 1))
+        repository.setKind(.macMini, id: away.id)
+        let library = LibraryModel(
+            repository: repository, secrets: InMemorySecretStore(),
+            discovery: SimulatedDiscoveryProvider(computers: [namesake, atItsAddress], delay: .milliseconds(5)), clock: FixedClock()
+        )
+        library.reload()
+        library.startDiscovery()
+        defer { library.stopDiscovery() }
+        try await waitUntil { library.items.first { $0.id == saved.id }?.record.kind == .macStudio }
+        #expect(repository.record(id: saved.id)?.kind == .macStudio)
+        #expect(repository.record(id: away.id)?.kind == .macMini)
+    }
+
+    /// A session can learn what a computer is while the library is still showing what it knew
+    /// before; a Mac nearby that goes by the same name must not undo that.
+    @Test func aMacNearbyDoesNotUndoWhatASessionShowed() async throws {
+        let namesake = DiscoveredComputer(name: "Studio", host: "studio.local", port: 5900, backendID: BackendID.appleScreenSharing, kind: .macStudio)
+        let repository = ComputerRepository(container: try ComputerRepository.makeContainer(inMemory: true))
+        let saved = ComputerConfiguration(name: "Studio", host: "studio.tail1234.ts.net")
+        repository.save(saved, now: Date(timeIntervalSince1970: 0))
+        repository.setKind(.mac, id: saved.id)
+        let library = LibraryModel(
+            repository: repository, secrets: InMemorySecretStore(),
+            discovery: SimulatedDiscoveryProvider(computers: [namesake], delay: .milliseconds(5)), clock: FixedClock()
+        )
+        library.reload()
+        repository.recordConnection(id: saved.id, mode: .standard, kind: .omarchy, at: Date(timeIntervalSince1970: 1))
+        library.startDiscovery()
+        defer { library.stopDiscovery() }
+        try await waitUntil { library.items.first?.record.kind == .omarchy }
+        #expect(repository.record(id: saved.id)?.kind == .omarchy)
+    }
+
+    /// What a Mac said nearby is kept by every way of saving it, even once it is out of sight.
+    @Test func everyWayOfSavingAFoundMacKeepsWhatItIs() async throws {
+        let laptop = DiscoveredComputer(name: "Jamie’s MacBook Air", host: "jamies-macbook-air.local", port: 5900, backendID: BackendID.appleScreenSharing, kind: .macBook)
+        let repository = ComputerRepository(container: try ComputerRepository.makeContainer(inMemory: true))
+        let library = LibraryModel(repository: repository, secrets: InMemorySecretStore(), discovery: SimulatedDiscoveryProvider(computers: []), clock: FixedClock())
+        let added = try #require(await library.editor(for: laptop).save())
+        #expect(repository.record(id: added.id)?.kind == .macBook)
+        library.duplicate(added.id)
+        #expect(library.items.map(\.record.kind) == [.macBook, .macBook])
+
+        let moved = library.editor(for: laptop)
+        moved.address = "other.local"
+        let elsewhere = try #require(await moved.save())
+        #expect(repository.record(id: elsewhere.id)?.kind == nil, "another address may be another machine")
+    }
+
+    @Test func savingAFoundMacWhileSigningInKeepsWhichMacItIs() async throws {
+        var fixture = try Fixture(savePassword: false)
+        fixture.backend = RecordingBackend([fastScenario()], id: BackendID.appleScreenSharing)
+        fixture.computer = ComputerConfiguration(name: "Kitchen iMac", host: "kitchen-imac.local")
+        fixture.kind = .iMac
+        let model = fixture.makeModel()
+        #expect(model.kind == .iMac)
+        model.start()
+        try await waitUntil { model.prompts.pending != nil }
+        model.prompts.reply(.credentials(username: "demo", password: "demo"), remember: true)
+        try await waitUntil { model.phase == .connected }
+        #expect(model.kind == .iMac)
+        #expect(fixture.repository.record(id: model.computer.id)?.kind == .iMac)
+        model.disconnect()
+    }
+
+    @Test func applesProtocolShowsAMacAndKeepsWhichMac() async throws {
+        var fixture = try Fixture()
+        fixture.backend = RecordingBackend([fastScenario()], id: BackendID.appleScreenSharing)
+        let first = try await fixture.connectedModel()
+        #expect(first.kind == .mac)
+        #expect(fixture.repository.record(id: fixture.computer.id)?.kind == .mac)
+        first.disconnect()
+
+        fixture.repository.setKind(.macMini, id: fixture.computer.id)
+        let second = try await fixture.connectedModel()
+        #expect(second.kind == .macMini)
+        #expect(fixture.repository.record(id: fixture.computer.id)?.kind == .macMini)
+        second.disconnect()
+    }
+
+    @Test func theDemoIsAMac() throws {
+        var fixture = try Fixture()
+        fixture.computer = .demo
+        #expect(fixture.makeModel().kind == .mac)
+    }
+
     @Test func aSessionLearnsItIsAnOmarchyDesktop() async throws {
         var scenario = fastScenario()
         scenario.desktopEnvironment = .hyprland

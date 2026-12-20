@@ -79,19 +79,14 @@ enum BonjourMapping {
         target.hasSuffix(".") ? String(target.dropLast()) : target
     }
 
-    /// The `model` of a DNS TXT record's "key=value" strings, each after its length. Keys ignore case.
+    /// The `model` of a DNS TXT record's "key=value" strings. Keys ignore case; a record whose
+    /// lengths run past its end is not trusted.
     static func model(fromTXT data: Data) -> String? {
-        let bytes = [UInt8](data)
-        var index = 0
-        while index < bytes.count {
-            let end = min(index + 1 + Int(bytes[index]), bytes.count)
-            let entry = String(decoding: bytes[(index + 1)..<end], as: UTF8.self)
-            index = end
-            guard let separator = entry.firstIndex(of: "="), entry[..<separator].lowercased() == "model" else { continue }
-            let value = entry[entry.index(after: separator)...]
-            return value.isEmpty ? nil : String(value)
+        data.withUnsafeBytes { record in
+            var length: UInt8 = 0
+            guard let value = TXTRecordGetValuePtr(UInt16(clamping: record.count), record.baseAddress, "model", &length), length > 0 else { return nil }
+            return String(decoding: UnsafeRawBufferPointer(start: value, count: Int(length)), as: UTF8.self)
         }
-        return nil
     }
 
     /// The machines to show: one per address, sorted by name.
@@ -200,7 +195,9 @@ public struct BonjourDiscoveryProvider: DiscoveryProvider {
         private enum Input: Sendable {
             case browse(BonjourBrowseEvent)
             case resolved(BonjourService, BonjourAddress?)
-            case described(BonjourService, model: String?, attempt: Int)
+            /// `address` is where the service was when it was asked: an answer for an earlier
+            /// address is about another machine.
+            case described(BonjourService, at: BonjourAddress, model: String?, attempt: Int)
         }
 
         private func start() -> (events: AsyncStream<DiscoveryEvent>, task: Task<Void, Never>) {
@@ -257,7 +254,7 @@ public struct BonjourDiscoveryProvider: DiscoveryProvider {
                                 resolved[service] = address
                                 report()
                                 // Listed at once; which Mac it is follows, if it says.
-                                group.addTask { input.yield(.described(service, model: await browser.model(of: service), attempt: 1)) }
+                                group.addTask { input.yield(.described(service, at: address, model: await browser.model(of: service), attempt: 1)) }
                             } else {
                                 // No answer: ask again later rather than leave the machine out until
                                 // the person refreshes. It stays "resolving" meanwhile.
@@ -270,8 +267,8 @@ public struct BonjourDiscoveryProvider: DiscoveryProvider {
                                     input.yield(.resolved(service, await browser.resolve(service)))
                                 }
                             }
-                        case .described(let service, let model, let attempt):
-                            guard resolved[service] != nil else { continue }
+                        case .described(let service, let address, let model, let attempt):
+                            guard resolved[service] == address else { continue }
                             guard let model else {
                                 // One lost answer must not cost the icon; a machine that is no Mac
                                 // never answers, so it is asked only once more.
@@ -280,7 +277,7 @@ public struct BonjourDiscoveryProvider: DiscoveryProvider {
                                 group.addTask {
                                     try? await Task.sleep(for: delay)
                                     guard !Task.isCancelled else { return }
-                                    input.yield(.described(service, model: await browser.model(of: service), attempt: attempt + 1))
+                                    input.yield(.described(service, at: address, model: await browser.model(of: service), attempt: attempt + 1))
                                 }
                                 continue
                             }
@@ -350,13 +347,15 @@ struct NetworkBonjourBrowser: BonjourBrowsing {
             var operation: DNSServiceRef?
             let status = DNSServiceQueryRecord(
                 &operation, 0, 0, name, UInt16(kDNSServiceType_TXT), UInt16(kDNSServiceClass_IN),
-                { _, _, _, status, _, _, _, length, data, _, context in
+                { _, flags, _, status, _, _, _, length, data, _, context in
                     guard let context else { return }
                     let query = Unmanaged<DNSServiceQuery<String>>.fromOpaque(context).takeUnretainedValue()
-                    guard status == kDNSServiceErr_NoError, let data else {
+                    guard status == kDNSServiceErr_NoError else {
                         query.finish(nil)
                         return
                     }
+                    // A record going away (or leaving the cache) is no answer: wait for one that comes.
+                    guard flags & DNSServiceFlags(kDNSServiceFlagsAdd) != 0, let data else { return }
                     query.finish(BonjourMapping.model(fromTXT: Data(bytes: data, count: Int(length))))
                 },
                 context
@@ -402,7 +401,10 @@ private final class DNSServiceQuery<Value: Sendable>: @unchecked Sendable {
             return
         }
         self.operation = operation
-        DNSServiceSetDispatchQueue(operation, queue)
+        guard DNSServiceSetDispatchQueue(operation, queue) == kDNSServiceErr_NoError else {
+            finish(nil)
+            return
+        }
         queue.asyncAfter(deadline: .now() + .nanoseconds(Int(timeout / .nanoseconds(1)))) { self.finish(nil) }
     }
 

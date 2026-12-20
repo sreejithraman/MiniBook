@@ -73,7 +73,7 @@ func fastScenario(_ base: SimulationScenario = .highPerformance) -> SimulationSc
 /// A session model wired to a recording back end, with everything else in memory.
 @MainActor
 struct Fixture {
-    let backend: RecordingBackend
+    var backend: RecordingBackend
     let secrets = InMemorySecretStore()
     let pasteboard = InMemoryPasteboard()
     /// The clipboard the model uses in place of `pasteboard`.
@@ -81,6 +81,8 @@ struct Fixture {
     let repository: ComputerRepository
     var defaults: UserDefaults
     var computer: ComputerConfiguration
+    /// What the computer was seen to be nearby, for one that is not saved.
+    var kind: ComputerKind?
     /// A plain VNC back end, registered as the last rung under the Mac's.
     var vnc: RecordingBackend?
     var reconnection = ReconnectionPolicy(attempts: 2, initialDelay: .milliseconds(5), maximumDelay: .milliseconds(5), jitter: 0)
@@ -134,7 +136,7 @@ struct Fixture {
         dependencies.recentStreams = recentStreams
         dependencies.nearbyEndpoint = { [nearby] _ in nearby }
         if let downloadsDirectory { dependencies.downloadsDirectory = { downloadsDirectory } }
-        let model = SessionModel(computer: computer, dependencies: dependencies)
+        let model = SessionModel(computer: computer, kind: kind, dependencies: dependencies)
         if screenReported { model.windowScreenChanged(showsHDR: false) }
         return model
     }

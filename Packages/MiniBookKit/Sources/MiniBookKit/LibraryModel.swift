@@ -85,10 +85,12 @@ public final class LibraryModel {
 
     /// A copy with a new identity, placed after the original.
     public func duplicate(_ id: UUID) {
-        guard var copy = repository.record(id: id)?.configuration else { return }
+        guard let record = repository.record(id: id) else { return }
+        var copy = record.configuration
         copy.id = UUID()
         copy.name = String(localized: "\(copy.displayName) Copy", bundle: #bundle)
         repository.save(copy, now: clock.now)
+        repository.setKind(record.kind, id: copy.id)
         reload()
     }
 
@@ -103,7 +105,7 @@ public final class LibraryModel {
 
     /// An editor pre-filled from a machine found on the network.
     public func editor(for discovered: DiscoveredComputer) -> ComputerEditorModel {
-        makeEditor(Self.configuration(for: discovered), isNew: true)
+        makeEditor(Self.configuration(for: discovered), kind: discovered.kind, isNew: true)
     }
 
     /// Saves a discovered machine as it is and returns its configuration, for "connect now".
@@ -131,8 +133,10 @@ public final class LibraryModel {
         )
     }
 
-    private func makeEditor(_ configuration: ComputerConfiguration, isNew: Bool) -> ComputerEditorModel {
-        ComputerEditorModel(configuration: configuration, isNew: isNew, repository: repository, secrets: secrets, clock: clock, owner: owner, network: network) { [weak self] in
+    private func makeEditor(_ configuration: ComputerConfiguration, kind: ComputerKind? = nil, isNew: Bool) -> ComputerEditorModel {
+        ComputerEditorModel(
+            configuration: configuration, kind: kind, isNew: isNew, repository: repository, secrets: secrets, clock: clock, owner: owner, network: network
+        ) { [weak self] in
             self?.reload()
         }
     }
@@ -148,9 +152,8 @@ public final class LibraryModel {
     /// Where a saved computer seems to be on this network, when exactly one machine there goes by
     /// its name. It may still be another machine: whoever connects has to check.
     func nearbyEndpoint(of computer: ComputerConfiguration) -> Endpoint? {
-        guard let keys = repository.record(id: computer.id)?.matchKeys else { return nil }
-        let matches = found.filter { !keys.isDisjoint(with: $0.matchKeys) }
-        guard matches.count == 1, let match = matches.first else { return nil }
+        guard let keys = repository.record(id: computer.id)?.matchKeys,
+              let match = Self.only(found.filter { !keys.isDisjoint(with: $0.matchKeys) }) else { return nil }
         return Endpoint(host: match.host, port: match.port)
     }
 
@@ -197,25 +200,27 @@ public final class LibraryModel {
         try? await clock.sleep(for: .seconds(1.5))
     }
 
-    /// A Mac nearby says which Mac it is, and so which Mac a saved computer at its address is. One
-    /// that only goes by the same name may be another machine, so its name only tells which Mac a
-    /// computer already known to be a Mac is; it never makes a VNC server a Mac, or an Omarchy
-    /// desktop anything else.
+    /// What the Macs nearby say about saved computers. The machine at a computer's address speaks
+    /// for it over one that only goes by its name; the repository decides what either may change.
     private func learnKinds() {
-        for index in records.indices where records[index].kind != .omarchy {
-            let record = records[index]
-            let keys = record.matchKeys
+        for index in records.indices {
+            let keys = records[index].matchKeys
             let matches = found.filter { !$0.matchKeys.isDisjoint(with: keys) }
-            guard matches.count == 1, let seen = matches[0].kind else { continue }
-            let atItsAddress = matches[0].matchKeys.contains { key in
-                if case .address = key { keys.contains(key) } else { false }
+            let atItsAddress = matches.filter { match in
+                match.matchKeys.contains { key in
+                    if case .address = key { keys.contains(key) } else { false }
+                }
             }
-            guard atItsAddress || record.kind?.isMac == true else { continue }
-            let kind = seen.replacing(record.kind)
-            guard kind != record.kind else { continue }
-            repository.setKind(kind, id: record.id)
-            records[index].kind = kind
+            let (match, isAtItsAddress) = atItsAddress.isEmpty ? (Self.only(matches), false) : (Self.only(atItsAddress), true)
+            guard let seen = match?.kind else { continue }
+            let kind = repository.learnKind(seen, id: records[index].id, atItsAddress: isAtItsAddress)
+            if kind != records[index].kind { records[index].kind = kind }
         }
+    }
+
+    /// The one machine of `matches`; none when several could be the computer.
+    private static func only(_ matches: [DiscoveredComputer]) -> DiscoveredComputer? {
+        matches.count == 1 ? matches.first : nil
     }
 
     public func stopDiscovery() {

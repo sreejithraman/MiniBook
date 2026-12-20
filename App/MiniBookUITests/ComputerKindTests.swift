@@ -35,10 +35,3 @@ final class ComputerKindTests: XCTestCase {
         XCTAssertTrue(value.hasPrefix(text), "got “\(value)”", file: file, line: line)
     }
 }
-
-private extension XCUIElement {
-    func waitForValue(containing text: String, timeout: TimeInterval) -> Bool {
-        let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS %@", text), object: self)
-        return XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed
-    }
-}

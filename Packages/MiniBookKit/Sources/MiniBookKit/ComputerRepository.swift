@@ -116,6 +116,20 @@ public final class ComputerRepository {
         try? context.save()
     }
 
+    /// What a Mac nearby says computer `id` is, if the stored record lets it say so; returns what
+    /// the computer is now known to be. Only one found where the computer is saved (`atItsAddress`)
+    /// says what it is. One that goes by the same name may be another machine, so it only says
+    /// which Mac a computer already known to be a Mac is. An Omarchy desktop stays one either way.
+    @discardableResult
+    public func learnKind(_ seen: ComputerKind, id: UUID, atItsAddress: Bool) -> ComputerKind? {
+        guard let existing = model(id: id) else { return nil }
+        let known = existing.kindRaw.flatMap(ComputerKind.init(rawValue:))
+        guard known != .omarchy, atItsAddress || known == .mac else { return known }
+        let kind = seen.replacing(known)
+        setKind(kind, id: id)
+        return kind
+    }
+
     public func setKind(_ kind: ComputerKind?, id: UUID) {
         guard let existing = model(id: id), existing.kindRaw != kind?.rawValue else { return }
         existing.kindRaw = kind?.rawValue

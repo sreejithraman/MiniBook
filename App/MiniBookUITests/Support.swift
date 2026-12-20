@@ -213,13 +213,18 @@ extension XCUIApplication {
     /// Waits until the remote display reports the given text in its accessibility value.
     @discardableResult
     func waitForRemoteDisplay(containing text: String, timeout: TimeInterval = 15) -> Bool {
-        let predicate = NSPredicate(format: "value CONTAINS %@", text)
-        let expectation = XCTNSPredicateExpectation(predicate: predicate, object: remoteDisplay)
-        return XCTWaiter().wait(for: [expectation], timeout: timeout) == .completed
+        remoteDisplay.waitForValue(containing: text, timeout: timeout)
     }
 }
 
 extension XCUIElement {
+    /// Waits until the element's accessibility value contains `text`.
+    @discardableResult
+    func waitForValue(containing text: String, timeout: TimeInterval = 15) -> Bool {
+        let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS %@", text), object: self)
+        return XCTWaiter().wait(for: [expectation], timeout: timeout) == .completed
+    }
+
     @discardableResult
     func waitToExist(_ timeout: TimeInterval = 15, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
         XCTAssertTrue(waitForExistence(timeout: timeout), "\(self) did not appear", file: file, line: line)

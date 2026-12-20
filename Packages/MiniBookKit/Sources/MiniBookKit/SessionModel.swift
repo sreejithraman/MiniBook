@@ -304,12 +304,12 @@ public final class SessionModel: Identifiable {
     /// Called once when the session reaches ``SessionPhase/closed``.
     @ObservationIgnored var onClose: ((SessionModel) -> Void)?
 
-    /// `kind` is what the computer was seen to be, for one that is not saved.
+    /// `kind` is what the computer was seen to be, for one that is not saved. The demo is a Mac.
     public init(computer: ComputerConfiguration, kind: ComputerKind? = nil, dependencies: Dependencies) {
         id = UUID()
         self.computer = computer
         self.dependencies = dependencies
-        self.kind = dependencies.repository?.record(id: computer.id)?.kind ?? kind
+        self.kind = dependencies.repository?.record(id: computer.id)?.kind ?? kind ?? (computer.isDemo ? .mac : nil)
         audio = dependencies.makeAudioPlayer()
         quality = computer.quality == .full ? .full : .adaptive
         let settings = SessionPreferences(defaults: dependencies.defaults)
@@ -372,6 +372,7 @@ public final class SessionModel: Identifiable {
                 repository.save(saved, now: self.dependencies.clock.now)
             } else {
                 repository.save(self.computer, now: self.dependencies.clock.now)
+                repository.setKind(self.kind, id: self.computer.id)
                 self.prompts.isComputerSaved = true
             }
         }

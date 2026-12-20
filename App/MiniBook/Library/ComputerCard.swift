@@ -32,7 +32,7 @@ struct ComputerCard: View {
             VStack(alignment: .leading, spacing: 2) {
                 // What the computer is leads its name, set in the text so that it wraps and
                 // scales with it: the picture above is of its screen, not of the machine.
-                Text("\(kindIcon) \(configuration.displayName)")
+                Text("\(kindIcon) \(configuration.displayName)", comment: "A saved computer’s name, after a picture of what kind of computer it is.")
                     .font(.headline)
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
                 Text(subtitle)
@@ -53,7 +53,7 @@ struct ComputerCard: View {
     }
 
     private var kindIcon: Text {
-        Text(ComputerKindImage(kind: item.record.kind).image)
+        Text(Image(kind: item.record.kind))
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(.secondary)
     }
@@ -77,7 +77,7 @@ struct DiscoveredRow: View {
     var body: some View {
         HStack(spacing: 14) {
             if !dynamicTypeSize.isAccessibilitySize {
-                ComputerKindImage(kind: computer.kind)
+                Image(kind: computer.kind)
                     .font(.title2)
                     .foregroundStyle(.tint)
                     .frame(width: 46, height: 46)
@@ -128,7 +128,7 @@ private struct Thumbnail: View {
                     ZStack {
                         LinearGradient(colors: [.accentColor.opacity(0.18), .accentColor.opacity(0.06)],
                                        startPoint: .topLeading, endPoint: .bottomTrailing)
-                        ComputerKindImage(kind: kind)
+                        Image(kind: kind)
                             .font(.largeTitle.weight(.medium))
                             .foregroundStyle(.tint)
                             // As in Apple's own locked computers, the lock of the SSH tunnel.
