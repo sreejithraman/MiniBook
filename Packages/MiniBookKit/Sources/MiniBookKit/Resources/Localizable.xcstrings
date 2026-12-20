@@ -60,6 +60,7 @@
     "Host Key Not Trusted" : {},
     "How to Turn On Remote Login" : {},
     "How to Turn On Screen Sharing" : {},
+    "Hyprland Message" : {},
     "iCloud Keychain" : {},
     "If you connect through Tailscale, check that it’s connected on both devices." : {},
     "Imported Key" : {},
@@ -210,7 +211,7 @@
     "“%@” didn’t answer over SSH. Check that Remote Login is turned on." : {},
     "“%@” didn’t respond. Check that it’s awake, on the network, and has Screen Sharing turned on.%@" : {},
     "“%@” proved its identity before, but what answered now can’t. It may not be your computer. Your password wasn’t sent." : {},
-    "“%@” still didn’t accept this iPhone. Check in the terminal that the command ran without an error, and as the user you sign in as." : {}
+    "“%@” still didn’t accept this iPhone. If its screen was locked, unlock it and try again. Otherwise check in the terminal that the command ran without an error, and as the user you sign in as." : {}
   },
   "version" : "1.0"
 }
