@@ -19,10 +19,6 @@ struct WorkspaceStrip: View {
     /// The narrowest the current workspace can be and still show one window beside its number.
     private static let minimumCurrent: CGFloat = 140
 
-    init(session: SessionModel) {
-        self.session = session
-    }
-
     var body: some View {
         HStack(spacing: Self.spacing) {
             Button { act { session.pressKey(.escape) } } label: {
@@ -176,17 +172,17 @@ private struct CurrentWorkspace: View {
                         .contentShape(.rect)
                 }
                 .buttonStyle(StripButtonStyle())
-                .accessibilityLabel(Text(verbatim: window.label))
                 .accessibilityAddTraits(window.id == state.focusedWindow ? .isSelected : [])
-                .accessibilityShowsLargeContentViewer { Text(verbatim: window.title.isEmpty ? window.label : window.title) }
+                .accessibilityShowsLargeContentViewer { Text(verbatim: window.title) }
                 .accessibilityIdentifier("window-\(window.id)")
             }
             if shown.count < windows.count {
                 Menu {
                     ForEach(windows) { window in
                         Toggle(isOn: Binding(get: { window.id == state.focusedWindow }, set: { _ in focus(window) })) {
-                            Text(verbatim: window.title.isEmpty ? window.label : window.title)
+                            Text(verbatim: window.title)
                         }
+                        .accessibilityIdentifier("listed-window-\(window.id)")
                     }
                 } label: {
                     Text(verbatim: "+\(windows.count - shown.count)")

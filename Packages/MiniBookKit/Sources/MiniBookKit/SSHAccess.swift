@@ -10,17 +10,6 @@ import Synchronization
 
 // MARK: - Seam
 
-/// What a command run over SSH printed, and how it ended.
-public struct SSHCommandOutput: Sendable, Hashable {
-    public var output: Data
-    public var status: Int32
-
-    public init(output: Data, status: Int32 = 0) {
-        self.output = output
-        self.status = status
-    }
-}
-
 /// An authenticated SSH connection, as much of it as MiniBookKit uses: the tunnel a session runs through,
 /// the files it moves, the commands it runs, and the means to end it. Whoever is handed one closes it.
 public protocol SSHSessionHandle: Sendable {
@@ -30,9 +19,9 @@ public protocol SSHSessionHandle: Sendable {
     func makeTunnel(to peer: Endpoint, hostFromServer: String) -> any TransportProvider
     /// File transfer with the SSH server (SFTP).
     func makeFileTransfer() -> any FileTransfer
-    /// Runs a command in the account's login shell. Throws only when the connection is gone or
-    /// refuses; a command that fails says so in its status.
-    func run(_ command: String) async throws -> SSHCommandOutput
+    /// Runs a command in the account's login shell and returns what it printed, whether or not it
+    /// succeeded. Throws ``TransportError/closed`` only when the connection is gone.
+    func run(_ command: String) async throws -> Data
     /// Ends the connection and everything riding on it. Idempotent.
     func close() async
 }
@@ -68,9 +57,8 @@ public struct LiveSSHSessionHandle: SSHSessionHandle {
         SFTPFileTransfer(connection: connection)
     }
 
-    public func run(_ command: String) async throws -> SSHCommandOutput {
-        let result = try await connection.run(command)
-        return SSHCommandOutput(output: result.output, status: result.status)
+    public func run(_ command: String) async throws -> Data {
+        try await connection.run(command, limit: 1 << 20).output
     }
 
     public func close() async {
@@ -302,7 +290,7 @@ public final class ScriptedSSHConnector: SSHConnecting {
         /// What the handed-out connections offer as file transfer.
         public var files: (any FileTransfer)?
         /// Answers the commands run on the handed-out connections. Without it there is no shell.
-        public var shell: (@Sendable (String) async throws -> SSHCommandOutput)?
+        public var shell: (@Sendable (String) async throws -> Data)?
         public var delay: Duration = .zero
 
         public init() {}
@@ -313,7 +301,7 @@ public final class ScriptedSSHConnector: SSHConnecting {
         public let server: Endpoint
         public let login: SSHLogin
         private let files: (any FileTransfer)?
-        private let shell: (@Sendable (String) async throws -> SSHCommandOutput)?
+        private let shell: (@Sendable (String) async throws -> Data)?
         private let closed = Mutex(false)
 
         init(login: SSHLogin, server: Server) {
@@ -333,9 +321,9 @@ public final class ScriptedSSHConnector: SSHConnecting {
             files ?? NoFiles()
         }
 
-        public func run(_ command: String) async throws -> SSHCommandOutput {
+        public func run(_ command: String) async throws -> Data {
             if isClosed { throw TransportError.closed }
-            return try await shell?(command) ?? SSHCommandOutput(output: Data(), status: 127)
+            return try await shell?(command) ?? Data()
         }
 
         public func close() async {

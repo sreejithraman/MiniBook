@@ -725,8 +725,9 @@ public final class SSHSession: @unchecked Sendable {
         }
     }
 
-    /// Runs a command on the server and collects what it prints.
-    public func run(_ command: String) async throws -> CommandResult {
+    /// Runs a command on the server and collects what it prints. Throws if that is more than
+    /// `limit` bytes.
+    public func run(_ command: String, limit: Int = .max) async throws -> CommandResult {
         let pointer = try await perform(abandonable: false) { session -> Step<LibraryPointer> in
             guard let pointer = session.session else { return .failed(.disconnected) }
             if let channel = minibook_ssh2_channel_open_session(pointer) { return .done(LibraryPointer(raw: channel)) }
@@ -764,6 +765,9 @@ public final class SSHSession: @unchecked Sendable {
                     } else {
                         errorsOpen = false
                     }
+                }
+                if output.count + errors.count > limit {
+                    throw SSHError.library(code: LIBSSH2_ERROR_OUT_OF_BOUNDARY, message: "The command printed too much.")
                 }
                 if outputOpen, errorsOpen, !progressed { try await channel.waitForArrival(after: seen) }
             }

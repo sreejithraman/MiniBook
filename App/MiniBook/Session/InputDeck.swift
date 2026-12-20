@@ -105,7 +105,7 @@ private struct DeckPanel: View {
                     }
                 }
                 if hasTools {
-                    TrackpadTools(session: session)
+                    TrackpadTools(session: session, hasStrip: hasStrip)
                 }
             }
         }

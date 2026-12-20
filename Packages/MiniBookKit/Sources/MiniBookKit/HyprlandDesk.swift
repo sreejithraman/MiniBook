@@ -14,6 +14,7 @@ public struct HyprlandState: Sendable, Hashable {
         public var id: String
         /// What to call it on a button: the app, or the title where the app has several here.
         public var label: String
+        /// What it calls itself, or the app where it says nothing.
         public var title: String
     }
 
@@ -25,13 +26,6 @@ public struct HyprlandState: Sendable, Hashable {
     /// Whether the numbers are those of the screen with the focus, as Omarchy gives every monitor
     /// its own 1 to 10. Otherwise they are Hyprland's, which all the monitors share.
     var isNumberedPerMonitor: Bool
-
-    init(currentWorkspace: Int? = nil, focusedWindow: Window.ID? = nil, windows: [Int: [Window]] = [:], isNumberedPerMonitor: Bool = false) {
-        self.currentWorkspace = currentWorkspace
-        self.focusedWindow = focusedWindow
-        self.windows = windows
-        self.isNumberedPerMonitor = isNumberedPerMonitor
-    }
 
     /// The workspaces worth a button: the first five, which Omarchy's bar always shows too, every
     /// other one with windows, and the current one.
@@ -104,7 +98,8 @@ enum HyprlandCommand {
             guard let name = monitor?.name, let blocks else { return nil }
             for entry in blocks.split(separator: ",") {
                 let parts = entry.split(separator: ":", maxSplits: 1)
-                if parts.count == 2, parts[1] == name { return Int(parts[0]) }
+                // Far more monitors than anyone has, and few enough to count with.
+                if parts.count == 2, parts[1] == name, let block = Int(parts[0]), 0..<1000 ~= block { return block }
             }
             return nil
         }
@@ -117,7 +112,8 @@ enum HyprlandCommand {
         let block = answer.block(of: monitor)
         // Scratchpads have negative numbers. Another monitor's workspaces are not on this screen.
         func number(_ id: Int) -> Int? {
-            guard let block else { return id > 0 ? id : nil }
+            guard id > 0 else { return nil }
+            guard let block else { return id }
             let slot = id - block * 10
             return (1...10).contains(slot) ? slot : nil
         }
@@ -127,11 +123,12 @@ enum HyprlandCommand {
             .sorted { ($0.at ?? []).lexicographicallyPrecedes($1.at ?? []) }
         let windows = Dictionary(grouping: clients, by: { number($0.workspace.id) ?? 0 }).mapValues { clients in
             let apps = clients.map { appName(class: $0.class ?? "") }
+            let counts = Dictionary(grouping: apps, by: \.self).mapValues(\.count)
             return zip(clients, apps).map { client, app in
                 let title = (client.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                let isOnlyOne = apps.count { $0 == app } == 1
-                let label = (isOnlyOne ? app : nil) ?? (title.isEmpty ? app : title)
-                return HyprlandState.Window(id: client.address, label: label ?? String(localized: "Window", bundle: #bundle), title: title)
+                let fullTitle = title.isEmpty ? app ?? String(localized: "Window", bundle: #bundle) : title
+                let label = counts[app] == 1 ? app ?? fullTitle : fullTitle
+                return HyprlandState.Window(id: client.address, label: label, title: fullTitle)
             }
         }
         return HyprlandState(
@@ -153,18 +150,28 @@ enum HyprlandCommand {
     }
 }
 
-/// Watches and controls the windows of a Hyprland desktop, over an SSH connection to it.
+/// Watches and controls the windows of a Hyprland desktop, over an SSH connection to it that
+/// belongs to somebody else.
 ///
 /// It looks only while something shows what it finds: every ``interval``, and at once after
 /// anything that changes the desktop.
 @MainActor
 @Observable
 public final class HyprlandDesk {
-    /// What the desktop looks like; `nil` without a connection, or before the first answer.
+    /// Why the connection may be of no more use.
+    enum Loss: Sendable {
+        case closed
+        /// It did not answer within ``patience``, as when it ended while the app was away.
+        case silent
+    }
+
+    /// What the desktop looks like; `nil` without a connection, before the first answer, and when
+    /// the answers stop making sense.
     public private(set) var state: HyprlandState?
 
-    /// Called when the connection turned out to be gone, with whether it had worked before.
-    @ObservationIgnored var onConnectionLost: ((Bool) -> Void)?
+    /// Called each time asking shows that the connection may be gone, with whether a desktop ever
+    /// answered on it. Asking goes on until there is another connection, or none.
+    @ObservationIgnored var onConnectionLost: ((Loss, Bool) -> Void)?
 
     @ObservationIgnored private let clock: any AppClock
     @ObservationIgnored private var shell: (any SSHSessionHandle)?
@@ -173,12 +180,17 @@ public final class HyprlandDesk {
     @ObservationIgnored private var watchers = 0
     @ObservationIgnored private var isPaused = false
     @ObservationIgnored private var watch: Task<Void, Never>?
+    /// The look under way, which everybody who wants one shares.
+    @ObservationIgnored private var looking: Task<Void, Never>?
     /// Bumped with every request, so that a look begun before a change cannot undo it on screen.
     @ObservationIgnored private var latest = 0
+    /// A desktop has answered on this connection.
+    @ObservationIgnored private var hasAnswered = false
+    /// The last answer made no sense. One can be bad luck, such as a monitor just coming or going.
+    @ObservationIgnored private var isDoubtful = false
 
     static let interval: Duration = .seconds(2)
-    /// A connection that a spell in the background ended often says nothing at all. This long
-    /// without an answer means it is gone.
+    /// This long without an answer, a request is given up.
     static let patience: Duration = .seconds(8)
     /// How long a shortcut takes to reach the desktop and have its effect.
     static let shortcutDelay: Duration = .milliseconds(300)
@@ -188,9 +200,11 @@ public final class HyprlandDesk {
     }
 
     func connect(_ shell: (any SSHSessionHandle)?) {
-        latest += 1
+        abandonLook()
         self.shell = shell
         state = nil
+        hasAnswered = false
+        isDoubtful = false
         restart()
     }
 
@@ -226,80 +240,106 @@ public final class HyprlandDesk {
 
     /// A shortcut that may have changed the windows was sent.
     func shortcutSent() {
-        guard state != nil else { return }
-        let clock = clock
-        Task { [weak self] in
-            try? await clock.sleep(for: Self.shortcutDelay)
-            self?.request(.look)
-        }
+        restart(after: Self.shortcutDelay)
     }
 
-    /// Looks once, and says whether there is a Hyprland to see.
+    /// Looks once, or waits for the look under way, and says whether there is a Hyprland to see.
     func look() async -> Bool {
-        await ask(.look)
+        let look = looking ?? Task { await ask(.look) }
+        looking = look
+        await look.value
+        if looking == look { looking = nil }
         return state != nil
     }
 
-    private func restart() {
+    private func abandonLook() {
+        latest += 1
+        looking?.cancel()
+        looking = nil
+    }
+
+    private func restart(after delay: Duration? = nil) {
         watch?.cancel()
         watch = nil
         guard shell != nil, watchers > 0, !isPaused else { return }
         let clock = clock
         watch = Task { [weak self] in
+            if let delay {
+                try? await clock.sleep(for: delay)
+                guard !Task.isCancelled else { return }
+                // One begun before the change would not show it.
+                self?.abandonLook()
+            }
             while !Task.isCancelled {
-                guard await self?.ask(.look) == true else { return }
+                guard await self?.look() != nil else { return }
                 try? await clock.sleep(for: Self.interval)
             }
         }
     }
 
     private func request(_ command: HyprlandCommand) {
-        // Counted now rather than when the task runs: an older answer may be waiting to be read.
-        let token = nextToken()
-        Task { await ask(command, token: token) }
+        // Immediate, so that it is counted now: an older answer may be waiting to be read.
+        Task.immediate { await ask(command) }
     }
 
-    private func nextToken() -> Int {
+    private func ask(_ command: HyprlandCommand) async {
+        guard let shell else { return }
         latest += 1
-        return latest
-    }
-
-    /// Returns whether it is worth asking again.
-    @discardableResult
-    private func ask(_ command: HyprlandCommand, token: Int? = nil) async -> Bool {
-        guard let shell else { return false }
-        let token = token ?? nextToken()
-        let clock = clock
-        let timeout = Task { [weak self] in
-            try await clock.sleep(for: Self.patience)
-            self?.connectionLost(token)
-        }
-        defer { timeout.cancel() }
-        do {
-            let answer = try await shell.run(command.commandLine)
-            // Something newer was asked meanwhile, and its answer is the one to show.
-            guard token == latest else { return true }
-            let found = HyprlandCommand.state(from: answer.output)
+        let token = latest
+        let reply = await reply(to: command, from: shell)
+        // Something newer was asked meanwhile, and its answer is the one to show.
+        guard token == latest else { return }
+        switch reply {
+        case .desktop(let found):
+            hasAnswered = true
+            isDoubtful = false
             if state != found { state = found }
-            return found != nil
-        } catch {
-            guard !Task.isCancelled else { return false }
-            connectionLost(token)
-            return token != latest
+        case .nonsense:
+            if isDoubtful { state = nil }
+            isDoubtful = true
+        case .none(let loss):
+            state = nil
+            onConnectionLost?(loss, hasAnswered)
         }
     }
 
-    private func connectionLost(_ token: Int) {
-        guard token == latest, shell != nil else { return }
-        let worked = state != nil
-        state = nil
-        onConnectionLost?(worked)
+    private enum Reply: Sendable {
+        case desktop(HyprlandState)
+        /// Not Hyprland's answer, or none because just this command was refused.
+        case nonsense
+        case none(Loss)
+    }
+
+    /// Never waits longer than ``patience``, even for a command that ignores being cancelled.
+    private func reply(to command: HyprlandCommand, from shell: any SSHSessionHandle) async -> Reply {
+        let (replies, reply) = AsyncStream<Reply>.makeStream()
+        let clock = clock
+        let asking = Task {
+            do {
+                let output = try await shell.run(command.commandLine)
+                reply.yield(HyprlandCommand.state(from: output).map(Reply.desktop) ?? .nonsense)
+            } catch TransportError.closed {
+                reply.yield(.none(.closed))
+            } catch {
+                reply.yield(.nonsense)
+            }
+        }
+        let waiting = Task {
+            try await clock.sleep(for: Self.patience)
+            reply.yield(.none(.silent))
+        }
+        defer {
+            asking.cancel()
+            waiting.cancel()
+        }
+        for await reply in replies { return reply }
+        return .nonsense
     }
 }
 
 /// The Omarchy shortcuts behind the workspace strip. They travel as key presses, so they work
 /// without SSH.
-public enum OmarchyShortcut: CaseIterable, Sendable {
+public enum OmarchyShortcut: Sendable {
     case fullScreen
     case close
     case menu
@@ -320,7 +360,7 @@ public enum OmarchyShortcut: CaseIterable, Sendable {
         let digits: [KeyCode] = [.digit1, .digit2, .digit3, .digit4, .digit5, .digit6, .digit7, .digit8, .digit9, .digit0]
         guard digits.indices.contains(number - 1) else { return nil }
         return Shortcut(
-            id: "omarchy.workspace.\(number)", title: String(localized: "Workspace \(number)", bundle: #bundle),
+            id: "omarchy.workspace.\(number)", title: "\(number)",
             category: .windows, modifiers: .leftCommand, key: digits[number - 1]
         )
     }
@@ -356,7 +396,7 @@ final class ScriptedHyprland: Sendable {
         self.desk = Mutex(desk)
     }
 
-    func run(_ command: String) -> SSHCommandOutput {
+    func run(_ command: String) -> Data {
         desk.withLock { desk in
             let plain = command.replacing("\\\"", with: "\"")
             let workspace = plain.firstMatch(of: /focus\({ workspace = "(\d+)" }\)/).flatMap { Int($0.1) }
@@ -378,7 +418,7 @@ final class ScriptedHyprland: Sendable {
                 "window": desk.focused.map { ["address": $0] } ?? [:],
                 "blocks": desk.block.map { "0:HDMI-A-1,\($0):HEADLESS-1," } ?? "",
             ]
-            return SSHCommandOutput(output: (try? JSONSerialization.data(withJSONObject: answer)) ?? Data())
+            return (try? JSONSerialization.data(withJSONObject: answer)) ?? Data()
         }
     }
 }

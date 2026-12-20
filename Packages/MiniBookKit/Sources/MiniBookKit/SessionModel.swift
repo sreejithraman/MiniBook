@@ -340,11 +340,11 @@ public final class SessionModel: Identifiable {
             self.transfers.setTransfer(transfer)
             self.fileBrowser = transfer.flatMap { $0.canBrowse ? RemoteFileBrowserModel(transfer: $0) : nil }
         }
-        files.onShellChanged = { [weak self] shell in
-            guard let self else { return }
-            self.desk.connect(self.info?.desktopEnvironment == .hyprland ? shell : nil)
+        files.onShellChanged = { [weak self] _ in
+            self?.connectDesk()
         }
-        desk.onConnectionLost = { [weak self] worked in self?.windowConnectionLost(worked: worked) }
+        desk.onConnectionLost = { [weak self] loss, worked in self?.windowConnectionLost(loss, worked: worked) }
+        wantsWindows = savedDefaults?.bool(forKey: wantsWindowsKey) ?? false
         transfers.destinationDirectory = dependencies.downloadsDirectory
         prompts.isComputerSaved = computer.isDemo || dependencies.repository?.record(id: computer.id) != nil
         prompts.onPending = { [weak self] in
@@ -728,6 +728,7 @@ public final class SessionModel: Identifiable {
         let nearbyHost = route?.kind == .nearby ? route?.configuration.host : nil
         files.sessionConnected(computer: fileComputer ?? computer, nearbyHost: nearbyHost, tunnel: tunnel, builtIn: capabilities.fileTransfer.value)
         mayReopenWindows = true
+        windowSignIn = nil
         reopenWindows()
         clipboard.connected(capabilities.clipboard.value, isEncrypted: isSessionEncrypted)
         fileDrags.connected(capabilities.fileDrag.value)
@@ -943,65 +944,117 @@ public final class SessionModel: Identifiable {
         showsWorkspaceStrip && phase == .connected && (files.canSignIn || files.isSigningIn || files.isSignedIn)
     }
 
-    /// Whether there is a connection to see the windows with, or one on its way.
-    public var showsWindows: Bool { files.shell != nil || files.isSigningIn }
+    /// Whether there is a connection to see the windows with, or one on its way. The tunnel's is
+    /// always used. The one Files uses is only borrowed, once the user has asked for windows.
+    public var showsWindows: Bool { windowSignIn != nil || desktopShell != nil }
 
-    /// Signs in over SSH to see the windows, now and in later sessions with this computer, or stops.
-    /// Files use the same connection.
+    private var desktopShell: (any SSHSessionHandle)? {
+        info?.desktopEnvironment == .hyprland && (wantsWindows || !files.isSignedIn) ? files.shell : nil
+    }
+
+    private func connectDesk() {
+        desk.connect(desktopShell)
+    }
+
+    /// Shows the windows, now and in later sessions with this computer, or stops. Signs in over SSH
+    /// if nobody has. Stopping leaves the connection to Files, which may be using it.
     public func setShowsWindows(_ shows: Bool) {
         if shows {
-            signInForWindows(reportingFailure: true)
+            openWindows(isRequested: true)
         } else {
+            cancelWindowSignIn()
+            windowSignIn = nil
             wantsWindows = false
-            files.signOut()
+            savedDefaults?.set(false, forKey: wantsWindowsKey)
+            connectDesk()
         }
     }
 
-    /// The user had the windows showing the last time they chose.
-    private var wantsWindows: Bool {
-        get { savedDefaults?.bool(forKey: wantsWindowsKey) ?? false }
-        set { savedDefaults?.set(newValue, forKey: wantsWindowsKey) }
-    }
+    /// The user has the windows showing. Kept for later sessions once it has worked.
+    private var wantsWindows = false
+
+    private var wantsWindowsKey: String { "session.windows.\(computer.id.uuidString)" }
 
     /// Windows the user wants may be signed in for again: not tried since the session connected, or
     /// since a connection that had worked was lost.
     @ObservationIgnored private var mayReopenWindows = false
 
-    private var wantsWindowsKey: String { "session.windows.\(computer.id.uuidString)" }
+    /// Windows on their way.
+    private struct WindowSignIn {
+        /// The user asked just now, and is told if it fails.
+        var isRequested: Bool
+        /// Whether the sign-in was begun for the windows, rather than by Files.
+        var isOwn: Bool
+        var task: Task<Void, Never>?
+    }
+
+    private var windowSignIn: WindowSignIn?
+    /// One the app left behind when it went to the background, to begin again on its return.
+    @ObservationIgnored private var heldWindowSignIn: WindowSignIn?
+
+    private func openWindows(isRequested: Bool) {
+        mayReopenWindows = false
+        windowSignIn?.task?.cancel()
+        let wantedBefore = wantsWindows
+        wantsWindows = true
+        windowSignIn = WindowSignIn(isRequested: isRequested, isOwn: files.canSignIn)
+        files.signIn()
+        // Files may have been signed in already.
+        if desktopShell != nil { connectDesk() }
+        let token = attempt
+        windowSignIn?.task = Task { [weak self] in
+            await self?.files.waitUntilSettled()
+            guard let self, self.attempt == token, !Task.isCancelled else { return }
+            let works = await self.desk.look()
+            guard self.attempt == token, !Task.isCancelled else { return }
+            self.windowSignIn = nil
+            if works {
+                self.savedDefaults?.set(true, forKey: self.wantsWindowsKey)
+            } else if isRequested {
+                let message = self.files.signInFailure ?? (self.files.shell == nil ? nil
+                    : String(localized: "MiniBook signed in, but couldn’t ask Hyprland for its windows.", bundle: #bundle))
+                self.wantsWindows = wantedBefore
+                self.connectDesk()
+                guard let message else { return }
+                self.show(SessionBanner(kind: .information, title: String(localized: "Windows Aren’t Available", bundle: #bundle), message: message))
+            }
+        }
+    }
+
+    private func cancelWindowSignIn() {
+        windowSignIn?.task?.cancel()
+        if windowSignIn?.isOwn == true, files.isSigningIn { files.signOut() }
+    }
 
     /// Brings back windows the user left showing. It may have to ask them something, which waits for
     /// the app to be on screen.
     private func reopenWindows() {
-        guard mayReopenWindows, wantsWindows, offersWindows, !showsWindows, !isInBackground else { return }
-        signInForWindows(reportingFailure: false)
+        guard !isInBackground else { return }
+        let held = heldWindowSignIn
+        heldWindowSignIn = nil
+        guard mayReopenWindows || held != nil, wantsWindows, offersWindows, !showsWindows else { return }
+        openWindows(isRequested: held?.isRequested ?? false)
     }
 
-    private func signInForWindows(reportingFailure: Bool) {
-        mayReopenWindows = false
-        files.signIn()
-        let token = attempt
-        sessionTasks.append(Task { [weak self] in
-            await self?.files.waitUntilSettled()
-            guard let self, self.attempt == token, !Task.isCancelled else { return }
-            if self.files.shell != nil, await self.desk.look() {
-                self.wantsWindows = true
-            } else if reportingFailure, self.attempt == token, self.files.shell != nil || self.files.signInFailure != nil {
-                self.show(SessionBanner(
-                    kind: .information, title: String(localized: "Windows Aren’t Available", bundle: #bundle),
-                    message: self.files.signInFailure
-                        ?? String(localized: "MiniBook signed in, but couldn’t ask Hyprland for its windows.", bundle: #bundle)
-                ))
-            }
-        })
+    /// A sign-in under way could go on to ask for something with nobody there. One that has asked
+    /// already waits with its question, as someone may be fetching the password from another app.
+    private func holdWindowSignIn() {
+        guard let windowSignIn, windowSignIn.isOwn, files.isSigningIn, prompts.pending == nil else { return }
+        cancelWindowSignIn()
+        heldWindowSignIn = windowSignIn
+        self.windowSignIn = nil
     }
 
-    /// A connection opened for windows and files ended, most often while the app was away. One
-    /// that had worked is opened again, and so is one kept from before a reconnect, which may have
-    /// been lost along with the session. One just opened that never worked would only fail again.
-    private func windowConnectionLost(worked: Bool) {
+    /// The connection borrowed for windows is gone, most often since the app was away. Windows that
+    /// had worked on it are opened again, and so are those kept from before a reconnect, which may
+    /// have been lost along with the session. One just opened that never worked would only fail again.
+    private func windowConnectionLost(_ loss: HyprlandDesk.Loss, worked: Bool) {
+        // The tunnel's carries the session, which notices for itself.
         guard files.isSignedIn else { return }
-        files.signOut()
+        // A file on its way is better evidence than one command without an answer.
+        if loss == .silent, transfers.hasActivity { return }
         if worked { mayReopenWindows = true }
+        files.signOut()
         reopenWindows()
     }
 
@@ -1022,7 +1075,6 @@ public final class SessionModel: Identifiable {
     }
 
     public func perform(_ shortcut: OmarchyShortcut) {
-        guard acceptsInput else { return }
         perform(shortcut.shortcut)
         desk.shortcutSent()
     }
@@ -1145,6 +1197,7 @@ public final class SessionModel: Identifiable {
         isInBackground = true
         // Not even Picture in Picture shows the windows' names.
         desk.setPaused(true)
+        holdWindowSignIn()
         updateDormancy()
         settlePictureInPicture()
         // Whoever has the device next must pass Face ID again before protected secrets are used.

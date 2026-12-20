@@ -166,7 +166,8 @@ public final class FileAccessModel {
     public func setBuiltIn(_ transfer: (any FileTransfer)?) {
         guard isSessionConnected else { return }
         builtIn = transfer
-        refresh(transferChanged: true)
+        // The shell is not the back end's, and whatever it is being used for goes on.
+        refresh(transferChanged: true, shellChanged: false)
     }
 
     /// The session dropped and may come back: reconnecting, or ended with Retry on offer. File
@@ -260,7 +261,7 @@ public final class FileAccessModel {
         refresh(transferChanged: hadOwn)
     }
 
-    /// Suspends until a sign-in in flight has finished. For tests.
+    /// Suspends until a sign-in in flight has finished.
     public func waitUntilSettled() async {
         while let signInTask {
             await signInTask.value
@@ -287,7 +288,7 @@ public final class FileAccessModel {
     }
 
     /// Derives ``state`` and ``transfer`` from what there is.
-    private func refresh(transferChanged: Bool) {
+    private func refresh(transferChanged: Bool, shellChanged: Bool = true) {
         let candidates = [builtIn, tunnelFiles, own?.files].compactMap { $0 }
         let files = candidates.first { $0.canBrowse } ?? candidates.first
         isSigningIn = signInTask != nil
@@ -308,6 +309,8 @@ public final class FileAccessModel {
         if transferChanged {
             transfer = files
             onTransferChanged?(files)
+        }
+        if transferChanged, shellChanged {
             // While the session is down there is no desktop to run anything for.
             shell = isSessionConnected ? tunnelShell ?? own?.handle : nil
             onShellChanged?(shell)

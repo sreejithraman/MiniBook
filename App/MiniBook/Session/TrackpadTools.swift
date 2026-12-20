@@ -9,12 +9,19 @@ import SwiftUI
 /// In particular ⌘V has a different job from the system Paste control on the floating strip.
 struct TrackpadTools: View {
     let session: SessionModel
+    /// The workspace strip is above the trackpad, with an esc of its own.
+    var hasStrip = false
 
     var body: some View {
         GeometryReader { proxy in
             let gap: CGFloat = 6
             let slots = Int((proxy.size.width + gap) / (44 + gap))
             HStack(spacing: gap) {
+                if slots >= 7, !hasStrip {
+                    Button { session.pressKey(.escape) } label: { Text("esc") }
+                        .accessibilityLabel("Escape")
+                        .accessibilityIdentifier("quick-escape")
+                }
                 if session.showsWorkspaceStrip {
                     // Omarchy copies and pastes with the same keys. Its other shortcuts are not a
                     // Mac's (⌘T floats a window), and the strip has the ones worth a button.
@@ -46,11 +53,6 @@ struct TrackpadTools: View {
 
     @ViewBuilder
     private func macShortcuts(slots: Int) -> some View {
-        if slots >= 7 {
-            Button { session.pressKey(.escape) } label: { Text("esc") }
-                .accessibilityLabel("Escape")
-                .accessibilityIdentifier("quick-escape")
-        }
         if slots >= 6 { shortcut("editing.undo") }
         shortcut("editing.copy")
         shortcut("editing.paste")

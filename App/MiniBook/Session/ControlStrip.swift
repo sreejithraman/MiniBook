@@ -476,7 +476,7 @@ struct SessionMoreMenu: View {
                     .disabled(!session.canPresent(.composeText))
                     .accessibilityIdentifier("compose-text")
             }
-            if session.offersWindows {
+            if session.offersWindows, session.uiState.isDeckDocked {
                 Toggle(isOn: Binding(get: { session.showsWindows }, set: { session.setShowsWindows($0) })) {
                     Label {
                         Text("Show Windows")

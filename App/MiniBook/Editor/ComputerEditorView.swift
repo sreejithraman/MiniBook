@@ -258,7 +258,7 @@ struct ComputerEditorView: View {
             if showsTunnel {
                 if model.isTunnelEnabled {
                     Text("Screen sharing travels inside an encrypted SSH connection. High Performance mode and audio are turned off.")
-                } else if model.configuration.tunnelServerIsComputer {
+                } else if model.resolved().tunnelServerIsComputer {
                     Text("Files, and windows on a Linux desktop, use this sign-in. Screen sharing connects directly.")
                 } else {
                     Text("Only the tunnel uses this server. Files, and windows on a Linux desktop, sign in to the computer itself.")
