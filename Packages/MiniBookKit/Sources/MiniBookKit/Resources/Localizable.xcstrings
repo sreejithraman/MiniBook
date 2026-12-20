@@ -150,7 +150,6 @@
     "The remote computer doesn’t offer this." : {},
     "The Remote Computer Ended the Session" : {},
     "The remote computer’s screen is locked." : {},
-    "The saved password couldn’t be moved to the full Tailscale name, so nothing was saved." : {},
     "The Secure Enclave couldn’t make a key." : {},
     "The session ended." : {},
     "The session would not be encrypted." : {},

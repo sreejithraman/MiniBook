@@ -126,87 +126,18 @@ private let fullName = "studio-mac.tail1234.ts.net"
         #expect(editor.suggestedFullName == nil)
     }
 
-    @Test func aMacThatProvedItselfKeepsItsPasswordUnderItsFullName() async throws {
-        let computer = ComputerConfiguration(host: address, username: "demo")
-        try secrets.setSecret("secret", for: .remoteDesktopPassword(for: computer))
-        try secrets.setSecret("1", for: .provenIdentity(for: computer))
-        try secrets.setSecret("1", for: .encryptedBefore(for: computer))
-        let editor = editor(computer)
-        await editor.lookUpTailscaleName(of: editor.address)
-        editor.useFullName()
-        let saved = try #require(await editor.save())
-        #expect(try secrets.secret(for: .remoteDesktopPassword(for: saved)) == "secret")
-        #expect(try secrets.secret(for: .provenIdentity(for: saved)) != nil, "it must prove itself before the password is used")
-        #expect(try secrets.secret(for: .encryptedBefore(for: saved)) != nil)
-        for old in [SecretKey.remoteDesktopPassword(for: computer), .provenIdentity(for: computer), .encryptedBefore(for: computer)] {
-            #expect(try secrets.secret(for: old) == nil)
-        }
-    }
-
-    /// Without the proof, whatever the name leads to might be sent the password.
-    @Test func aComputerThatNeverProvedItselfDoesNotTakeItsPasswordAlong() async throws {
-        let computer = ComputerConfiguration(host: address, username: "demo")
-        try secrets.setSecret("secret", for: .remoteDesktopPassword(for: computer))
-        let editor = editor(computer)
-        await editor.lookUpTailscaleName(of: editor.address)
-        editor.useFullName()
-        let saved = try #require(await editor.save())
-        #expect(try secrets.secret(for: .remoteDesktopPassword(for: saved)) == nil)
-    }
-
-    @Test func anotherAddressTypedAfterTheOfferDoesNotTakeThePasswordAlong() async throws {
+    /// Like any other edited address: what the name leads to has yet to prove that it is the same Mac.
+    @Test func theFullNameDoesNotTakeThePasswordAlong() async throws {
         let computer = ComputerConfiguration(host: address, username: "demo")
         try secrets.setSecret("secret", for: .remoteDesktopPassword(for: computer))
         try secrets.setSecret("1", for: .provenIdentity(for: computer))
         let editor = editor(computer)
         await editor.lookUpTailscaleName(of: editor.address)
         editor.useFullName()
-        editor.address = "other.tail1234.ts.net"
         let saved = try #require(await editor.save())
-        #expect(try secrets.secret(for: .remoteDesktopPassword(for: saved)) == nil)
-        #expect(try secrets.secret(for: .provenIdentity(for: saved)) == nil)
-    }
-
-    /// The password is neither lost nor left where the computer no longer is.
-    @Test func aRenameTheOwnerDoesNotUnlockIsNotSaved() async throws {
-        let computer = ComputerConfiguration(host: address, username: "demo")
-        let locked = SecretProtection(requiresUserPresence: true)
-        try secrets.setSecret("secret", for: .remoteDesktopPassword(for: computer), protection: locked)
-        try secrets.setSecret("1", for: .provenIdentity(for: computer))
-        let editor = editor(computer, owner: OwnerAuthentication(check: { .faceID }, makeAccess: { .denied }))
-        await editor.lookUpTailscaleName(of: editor.address)
-        editor.useFullName()
-        #expect(await editor.save() == nil)
-        #expect(editor.problem != nil)
-        #expect(repository.record(id: computer.id)?.configuration.host == address)
-        #expect(secrets.hasSecret(for: .remoteDesktopPassword(for: computer)))
-        #expect(secrets.hasSecret(for: .provenIdentity(for: computer)))
-    }
-
-    /// A password without the mark would be sent to whatever the new name leads to.
-    @Test(arguments: [SecretKey.Kind.provenIdentity, .encryptedBefore, .remoteDesktopPassword])
-    func aRenameThatCannotBeStoredWholeIsNotSaved(failing: SecretKey.Kind) async throws {
-        let computer = ComputerConfiguration(host: address, username: "demo")
-        let store = FullStore()
-        let keys: [SecretKey] = [.remoteDesktopPassword(for: computer), .provenIdentity(for: computer), .encryptedBefore(for: computer)]
-        for key in keys { try store.setSecret("1", for: key) }
-        repository.save(computer, now: Date(timeIntervalSince1970: 0))
-        let editor = ComputerEditorModel(
-            configuration: computer, isNew: false, repository: repository, secrets: store, clock: InstantClock(),
-            network: NetworkSurroundings(hasTailscaleAddress: { true }, fullTailscaleName: { _ in fullName }), onSave: {}
-        )
-        await editor.lookUpTailscaleName(of: editor.address)
-        editor.useFullName()
-        store.refuses(failing)
-        #expect(await editor.save() == nil)
-        #expect(editor.problem != nil)
-        #expect(repository.record(id: computer.id)?.configuration.host == address)
-        var renamed = computer
-        renamed.host = fullName
-        for key in keys { #expect(store.hasSecret(for: key)) }
-        for key in [SecretKey.remoteDesktopPassword(for: renamed), .provenIdentity(for: renamed), .encryptedBefore(for: renamed)] {
-            #expect(!store.hasSecret(for: key))
-        }
+        #expect(saved.host == fullName)
+        #expect(!secrets.hasSecret(for: .remoteDesktopPassword(for: saved)))
+        #expect(!secrets.hasSecret(for: .provenIdentity(for: saved)))
     }
 
     @Test func anAwayAddressTakesNoPortOfItsOwn() {
@@ -269,21 +200,6 @@ private let fullName = "studio-mac.tail1234.ts.net"
         secrets.removeAllSecrets(for: computer)
         #expect(try secrets.secret(for: awaySSH) == nil)
     }
-}
-
-/// A Keychain that stops storing one kind of secret.
-private final class FullStore: SecretStore {
-    private let base = InMemorySecretStore()
-    private let refused = Mutex<SecretKey.Kind?>(nil)
-
-    func refuses(_ kind: SecretKey.Kind) { refused.withLock { $0 = kind } }
-    func secret(for key: SecretKey, access: SecretAccess?) throws -> String? { try base.secret(for: key, access: access) }
-    func setSecret(_ secret: String, for key: SecretKey, protection: SecretProtection) throws {
-        if refused.withLock({ $0 }) == key.kind { throw SecretStoreError.storeFailure(code: -25299) }
-        try base.setSecret(secret, for: key, protection: protection)
-    }
-    func removeSecret(for key: SecretKey) throws { try base.removeSecret(for: key) }
-    func names(of kind: SecretKey.Kind) throws -> [String] { try base.names(of: kind) }
 }
 
 @MainActor

@@ -44,8 +44,6 @@ public final class ComputerEditorModel: Identifiable {
     private let hasOtherSSHPassword: Bool
     /// What Tailscale calls the hosts typed so far, once they have been looked up.
     private var tailscaleNames: [String: String] = [:]
-    /// The address ``useFullName()`` replaced, and the name it was replaced with.
-    private var renamed: (from: String, to: String)?
 
     init(
         configuration: ComputerConfiguration,
@@ -249,9 +247,8 @@ public final class ComputerEditorModel: Identifiable {
     }
 
     public func useFullName() {
-        guard let name = suggestedFullName, let host = ParsedAddress(address)?.host else { return }
+        guard let name = suggestedFullName else { return }
         commitAddress()
-        renamed = (host, name)
         address = name
     }
 
@@ -281,7 +278,7 @@ public final class ComputerEditorModel: Identifiable {
     }
 
     /// Stores the computer and its secrets. Returns the saved configuration, or `nil` when it is
-    /// invalid, a protected password that has to be stored anew stayed locked, or it could not be
+    /// invalid or a protected password the new Password Security applies to stayed locked
     /// (``problem`` says so). Password Security applies to all of the computer's passwords.
     @discardableResult
     public func save() async -> ComputerConfiguration? {
@@ -294,14 +291,8 @@ public final class ComputerEditorModel: Identifiable {
         let passwordKey = SecretKey.remoteDesktopPassword(for: result)
         let tunnelPasswordKey = SecretKey.sshPassword(for: result, server: result.tunnelServer)
         let protectionChanged = result.passwordProtection != original.passwordProtection
-        let isRenamed = isRenamed(to: result)
         let access = owner.makeAccess()
         problem = nil
-        // A password only the owner can read has to be read to be filed anew.
-        if isRenamed, isPasswordLocked, password.isEmpty, await !unlockPasswords(with: access) {
-            problem = Self.notMoved
-            return nil
-        }
         // A locked password that stays where it is must be read to be stored the new way.
         let mustUnlock = (passwordKey == .remoteDesktopPassword(for: original) && isPasswordLocked && password.isEmpty)
             || (tunnelPasswordKey == .sshPassword(for: original, server: original.tunnelServer) && isTunnelPasswordLocked && tunnelPassword.isEmpty)
@@ -319,10 +310,6 @@ public final class ComputerEditorModel: Identifiable {
                 }
                 otherSSHPasswords[key] = saved
             }
-        }
-        if isRenamed, !fileUnderNewName(result) {
-            problem = Self.notMoved
-            return nil
         }
         repository.save(result, now: clock.now)
         store(
@@ -358,40 +345,7 @@ public final class ComputerEditorModel: Identifiable {
         return result
     }
 
-    /// Whether `result` only names the computer differently: its Tailscale address or short name
-    /// became the full name Tailscale gave for it, all else about the route being the same. Only
-    /// for a computer that proved its identity.
-    private func isRenamed(to result: ComputerConfiguration) -> Bool {
-        guard let renamed else { return false }
-        return result.host == renamed.to && original.host == renamed.from
-            && result.port == original.port && !result.tunnel.isEnabled && !original.tunnel.isEnabled
-            && result.backendID == BackendID.appleScreenSharing && secrets.hasSecret(for: .provenIdentity(for: original))
-    }
-
-    /// Files the password, and the marks that go with it, under the computer's new name: all of
-    /// them or none. The marks go first, as the computer has to prove itself again under that name
-    /// before the password is used, so that a wrong name gives nothing away.
-    private func fileUnderNewName(_ result: ComputerConfiguration) -> Bool {
-        let marks: [(old: SecretKey, new: SecretKey)] = [
-            (.provenIdentity(for: original), .provenIdentity(for: result)),
-            (.encryptedBefore(for: original), .encryptedBefore(for: result)),
-        ]
-        let passwordKey = SecretKey.remoteDesktopPassword(for: result)
-        do {
-            for mark in marks {
-                guard let value = try secrets.secret(for: mark.old) else { continue }
-                try secrets.setSecret(value, for: mark.new, protection: result.passwordProtection.withoutUserPresence)
-            }
-            if !password.isEmpty { try secrets.setSecret(password, for: passwordKey, protection: result.passwordProtection) }
-            return true
-        } catch {
-            for key in marks.map(\.new) + [passwordKey] { try? secrets.removeSecret(for: key) }
-            return false
-        }
-    }
-
     private static let protectionNotChanged = String(localized: "Password Security can’t change without unlocking the saved passwords.", bundle: #bundle)
-    private static let notMoved = String(localized: "The saved password couldn’t be moved to the full Tailscale name, so nothing was saved.", bundle: #bundle)
 
     /// Saves a password for the address it now goes to. A password is filed by address, and one
     /// shown in the form for the old address is not sent to a new one unless the user typed it
