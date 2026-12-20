@@ -77,7 +77,15 @@ public final class SessionModel: Identifiable {
 
     public nonisolated let id: UUID
     public private(set) var computer: ComputerConfiguration
-    public private(set) var phase: SessionPhase = .connecting(nil)
+    public private(set) var phase: SessionPhase = .connecting(nil) {
+        didSet {
+            switch phase {
+            case .failed, .ended, .closed: endResuming()
+            case .connecting, .connected, .reconnecting: break
+            }
+            endStalePictureInPicture()
+        }
+    }
     public private(set) var info: SessionInfo?
     public private(set) var layout: DesktopLayout = .empty
     public private(set) var features = SessionFeatures()
@@ -237,7 +245,9 @@ public final class SessionModel: Identifiable {
     /// When the session's window last moved to another screen, by the injected clock.
     @ObservationIgnored private var windowMovedAt: Double?
     /// A reconnect waiting for the app to return to the foreground: the attempts used so far.
-    @ObservationIgnored private var heldReconnect: Int?
+    @ObservationIgnored private var heldReconnect: Int? {
+        didSet { endStalePictureInPicture() }
+    }
     /// Until this uptime, just back from the background, a dropped connection is dialled again at
     /// once, without counting the attempt (once).
     @ObservationIgnored private var foregroundRedialUntil: Double?
@@ -571,7 +581,7 @@ public final class SessionModel: Identifiable {
     private func connectionFailed(_ failure: ConnectionFailure, reconnectAttempt: Int?) {
         if failure == .cancelled {
             // Only a user's cancel gets here; a superseded attempt is filtered by its token.
-            reconnectAttempt == nil ? close() : end(.connectionLost(detail: ""))
+            reconnectAttempt == nil ? close() : (phase = .ended(.connectionLost(detail: "")))
             return
         }
         if let reconnectAttempt, failure.isWorthRetrying {
@@ -583,9 +593,7 @@ public final class SessionModel: Identifiable {
 
     private func showFailure(_ failure: ConnectionFailure) {
         updateTailscaleStatus()
-        endResuming()
         phase = .failed(failure)
-        endStalePictureInPicture()
         let changes = networkChanges
         networkChanges = nil
         guard failure.isFailureToReachHost, networkRetries < Self.maximumNetworkRetries, let changes else { return }
@@ -833,14 +841,8 @@ public final class SessionModel: Identifiable {
         case _ where reason.isRecoverable && dependencies.reconnection.attempts > 0:
             scheduleReconnect(after: 0, lastFailure: nil, reason: reason)
         default:
-            end(reason)
+            phase = .ended(reason)
         }
-    }
-
-    private func end(_ reason: DisconnectReason) {
-        endResuming()
-        phase = .ended(reason)
-        endStalePictureInPicture()
     }
 
     private func tearDownSession() {
@@ -887,7 +889,7 @@ public final class SessionModel: Identifiable {
             if let lastFailure {
                 showFailure(lastFailure)
             } else {
-                end(reason ?? .connectionLost(detail: ""))
+                phase = .ended(reason ?? .connectionLost(detail: ""))
             }
             return
         }
@@ -899,7 +901,6 @@ public final class SessionModel: Identifiable {
             // Attempts made while the app is suspended fail for that reason alone, and would use
             // up the attempts before the user is back.
             heldReconnect = attemptsUsed
-            endStalePictureInPicture()
             return
         }
         if let until = foregroundRedialUntil, dependencies.clock.uptime < until {
@@ -917,7 +918,6 @@ public final class SessionModel: Identifiable {
             self.connectTask = nil
             if self.mustNotDial {
                 self.heldReconnect = attemptsUsed
-                self.endStalePictureInPicture()
             } else {
                 self.beginConnecting(reconnectAttempt: next)
             }
@@ -989,7 +989,6 @@ public final class SessionModel: Identifiable {
     private func close() {
         guard phase != .closed else { return }
         phase = .closed
-        endResuming()
         onPictureInPictureRequest?(false)
         bannerTask?.cancel()
         networkWatch?.cancel()
@@ -1100,11 +1099,7 @@ public final class SessionModel: Identifiable {
     }
 
     private func dialHeldReconnect() {
-        guard let attemptsUsed = heldReconnect else { return }
-        guard !mustNotDial else {
-            endStalePictureInPicture()
-            return
-        }
+        guard let attemptsUsed = heldReconnect, !mustNotDial else { return }
         heldReconnect = nil
         foregroundRedialUntil = nil
         beginResuming()
@@ -1127,7 +1122,6 @@ public final class SessionModel: Identifiable {
         attempt += 1
         prompts.cancelPending()
         heldReconnect = max(0, shown - 1)
-        endStalePictureInPicture()
     }
 
     // MARK: Picking up again
@@ -1198,24 +1192,25 @@ public final class SessionModel: Identifiable {
     /// After the window appears or plays again, or the app leaves the screen under it: nothing that
     /// happened before may leave it showing a session that cannot go on.
     private func settlePictureInPicture() {
-        guard isPictureInPictureActive, !isPictureInPicturePaused else { return }
-        switch phase {
-        case .ended, .failed, .closed: endStalePictureInPicture()
-        case .reconnecting where mayNeedOwnerInForeground:
-            heldReconnect == nil ? holdReconnect() : endStalePictureInPicture()
-        default: break
-        }
+        endStalePictureInPicture()
+        if isPictureInPictureActive, mayNeedOwnerInForeground { holdReconnect() }
     }
 
     /// The device is locked, or unlocked again. Picture in Picture does not show on a locked device.
     public func deviceLockChanged(isLocked: Bool) {
         isDeviceLocked = isLocked
         updateDormancy()
+        settlePictureInPicture()
     }
 
     /// A window that can only show an old picture goes away, rather than pass for a live one.
     private func endStalePictureInPicture() {
-        if isPictureInPictureActive, !isPictureInPicturePaused { onPictureInPictureRequest?(false) }
+        guard isPictureInPictureActive, !isPictureInPicturePaused else { return }
+        switch phase {
+        case .failed, .ended, .closed: onPictureInPictureRequest?(false)
+        case .reconnecting where heldReconnect != nil: onPictureInPictureRequest?(false)
+        case .connecting, .connected, .reconnecting: break
+        }
     }
 
     /// How long after returning to the foreground a dropped connection is dialled again at once.
