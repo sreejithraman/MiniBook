@@ -826,10 +826,12 @@ actor ARDEngine {
     /// briefly before it counts as taken.
     private func bindReceiver(ports: MediaStreamReceiver.Ports, offer: MediaOffer) async throws -> MediaStreamReceiver {
         guard let core else { throw ARDError.cancelled }
+        var timing = MediaStreamReceiver.Timing()
+        timing.stripBandwidthLimit = core.timing.wayshareBandwidthLimit
         var attempt = 0
         while true {
             do {
-                let created = try await MediaStreamReceiver(transport: core.transport, ports: ports, offer: offer, diagnostics: core.diagnostics) { [weak core] event in
+                let created = try await MediaStreamReceiver(transport: core.transport, ports: ports, offer: offer, timing: timing, diagnostics: core.diagnostics) { [weak core] event in
                     core?.handleMedia(event)
                 }
                 created.start()
@@ -1084,9 +1086,10 @@ actor ARDEngine {
     }
 
     /// Goes on in the constrained media profile (0.33–6 Mbit/s instead of 20–60), with a fresh
-    /// stream. Returns false when the stream is constrained already: then only Standard mode is left.
+    /// stream. Returns false when the stream is constrained already, or the server is WayShare, which
+    /// ends the session when asked for that profile: then only Standard mode is left.
     func stepDown() -> Bool {
-        guard var state = highPerformance, state.offer.bandwidthProfile == .full else { return false }
+        guard core?.isMac == true, var state = highPerformance, state.offer.bandwidthProfile == .full else { return false }
         core?.note("the path cannot carry the full rate; going on in the constrained media profile")
         core?.setHDRUnavailable(.lowBandwidth)
         state.offer.bandwidthProfile = .constrained

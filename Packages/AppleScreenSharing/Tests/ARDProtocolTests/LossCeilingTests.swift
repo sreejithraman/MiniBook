@@ -54,6 +54,23 @@ import Testing
         #expect(path.ceiling.kbps == nil)
     }
 
+    @Test func aLimitHoldsFromTheStartAndAfterLoss() throws {
+        var path = Path()
+        path.ceiling = LossCeiling(limit: 10_000)
+        #expect(path.ceiling.kbps == 10_000)
+        path.run(seconds: 4, kbps: 9_000, loss: 0.3, estimate: 60_001)
+        #expect(try #require(path.ceiling.kbps) < 9_000)
+        path.run(seconds: 60, kbps: 9_000, loss: 0, estimate: 60_001)
+        #expect(path.ceiling.kbps == 10_000)
+    }
+
+    @Test func aLimitBelowTheFloorIsKeptToo() {
+        var path = Path()
+        path.ceiling = LossCeiling(limit: 2_000)
+        path.run(seconds: 4, kbps: 9_000, loss: 0.3, estimate: 60_001)
+        #expect(path.ceiling.kbps == 2_000)
+    }
+
     @Test func tooMuchLossLowersTheCeilingToWhatArrives() throws {
         var path = Path()
         path.run(seconds: 2.1, kbps: 25_000, loss: 0.2, estimate: 60_001)

@@ -119,6 +119,9 @@ public struct SimulationScenario: Sendable {
     /// The most fingers the machine takes as a touch screen of its own; 0 for none, as before
     /// macOS 27.3.
     public var touchContacts = 0
+    /// The displays are black until a key or the pointer reaches the machine, and again this long
+    /// after the last one did, as those of a locked Omarchy desktop.
+    public var displaysSleepAfter: Duration?
     /// Produce a continuous test tone on the audio capability.
     public var playsTone = true
     /// Whether the session reports itself encrypted (``SessionInfo/isEncrypted``), as Apple's

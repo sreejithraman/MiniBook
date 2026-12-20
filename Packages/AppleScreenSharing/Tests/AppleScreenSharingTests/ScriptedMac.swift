@@ -304,7 +304,8 @@ final class ScriptedMac: Sendable {
         case event(kind: UInt16, message: Data)
         /// The requested mode of each virtual display, and whether they may be resized live.
         case displayConfiguration([VirtualDisplayMode], dynamic: Bool)
-        case mediaOffer(videoKeys: [MediaLegKeys])
+        /// `isFullProfile`: every picture leg names negotiator mode 7.
+        case mediaOffer(videoKeys: [MediaLegKeys], isFullProfile: Bool = true)
         case curtain(curtained: Bool, note: String)
         /// A drag entering the picture, by the names of the files it carries. No names: the drag is over.
         case drag(token: UInt32, names: [String])
@@ -652,13 +653,15 @@ final class ScriptedMac: Sendable {
             let videoLengths = [Int(try body.u16()), Int(try body.u16())].filter { $0 > 0 }
             try body.skip(4 + 16 + 2 * MediaKey.length + audioLength)
             var keys: [MediaLegKeys] = []
+            var isFullProfile = true
             for length in videoLengths {
                 let viewerToServer = MediaKey(bytes: try body.take(MediaKey.length))
                 let serverToViewer = MediaKey(bytes: try body.take(MediaKey.length))
                 keys.append(MediaLegKeys(viewerToServer: viewerToServer, serverToViewer: serverToViewer))
-                try body.skip(length)
+                let offer = try? PropertyListSerialization.propertyList(from: Data(try body.take(length)), format: nil) as? [String: Any]
+                if offer?["avcMediaStreamNegotiatorMode"] as? Int != 7 { isFullProfile = false }
             }
-            return .mediaOffer(videoKeys: keys)
+            return .mediaOffer(videoKeys: keys, isFullProfile: isFullProfile)
         case ClientMessageType.setMode:
             try reader.skip(1)
             return .mode(try reader.u16())
@@ -1211,7 +1214,9 @@ final class ScriptedMac: Sendable {
                         break
                     }
                     configured(modes)
-                case .mediaOffer(let keys):
+                case .mediaOffer(let keys, let isFullProfile):
+                    // "HP backend failed: unsupported negotiator mode 5", and the session is over.
+                    if options.wayshareHighPerformance, !isFullProfile { throw Failure.unexpected("negotiator mode") }
                     let written = ContinuousClock.now + options.wayshareWritesPictureFor
                     while ContinuousClock.now < written, await !stream.isIncomingClosed {
                         sendBell()
@@ -1269,12 +1274,16 @@ struct MediaState {
     var pictures: [Int: Int] = [:]
     /// Datagrams the viewer sent, by the Mac's port.
     var received: [UInt16: Int] = [:]
+    /// The bandwidth in each of the viewer's rate reports, in kbit/s.
+    var reportedBandwidths: [Int] = []
     /// Every this many picture packets one is lost on the way (0: none).
     var dropEvery = 0
     var packetCount = 0
 }
 
 extension ScriptedMac {
+    var reportedBandwidths: [Int] { media.withLock { $0.reportedBandwidths } }
+
     var videoPorts: [UInt16] { Array(options.highPerformance.ports.dropFirst()) }
 
     var configurations: [[VirtualDisplayMode]] {
@@ -1512,9 +1521,12 @@ extension ScriptedMac {
         let answer: Int? = media.withLock { state in
             state.received[port, default: 0] += 1
             guard let index = state.legs.firstIndex(where: { $0.port == port }),
-                  let clear = try? state.legs[index].inbound.unprotectRTCP(datagram), clear.count >= 2,
-                  clear[clear.startIndex + 1] == 206
+                  let clear = try? state.legs[index].inbound.unprotectRTCP(datagram), clear.count >= 2
             else { return nil }
+            if clear[clear.startIndex + 1] == 204, clear.count == 32 {
+                state.reportedBandwidths.append(clear.suffix(2).reduce(0) { $0 << 8 | Int($1) })
+            }
+            guard clear[clear.startIndex + 1] == 206 else { return nil }
             if let last = state.legs[index].lastKeyframe, ContinuousClock.now - last < .milliseconds(100) { return nil }
             state.legs[index].lastKeyframe = .now
             return index

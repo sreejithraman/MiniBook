@@ -1406,6 +1406,31 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
         }
     }
 
+    /// wayshare ends the session at a Mac's constrained profile. On a path that asks for it, as a
+    /// cellular one does, it is told of a bandwidth to keep to instead.
+    @Test func wayshareIsHeldBackByItsBandwidthNotItsProfile() async throws {
+        var backend = AppleScreenSharingBackend()
+        backend.sessionTiming.bandwidthProfile = .constrained
+        let transport = ScriptedMacTransport(options: Self.wayshareVideo, supportsDatagrams: true)
+        let session = try await backend.connect(Self.request(transport, displays: [Self.size(922, 1356)]))
+        #expect(session.info.mode == .highPerformance)
+        let mac = transport.latest
+        #expect(mac.offerCount == 1)
+        let limit = Int(AppleScreenSharingBackend.meteredWayShareBandwidth)
+        await until("some reports") { mac.reportedBandwidths.count >= 3 }
+        #expect(mac.reportedBandwidths.contains(limit))
+        // A new size brings a new stream, held back as well.
+        try await #require(session.capabilities.displayConfiguration.value).setVirtualDisplays([Self.size(1356, 922)])
+        await until("the new stream's offer") { mac.offerCount == 2 }
+        let reports = mac.reportedBandwidths.count
+        await until("reports of the new stream") { mac.reportedBandwidths.count >= reports + 3 }
+        #expect(mac.reportedBandwidths.allSatisfy { $0 <= limit })
+        let connected = try #require(session as? ARDSession)
+        #expect(await !connected.stepDown())
+        #expect(session.state == .connected)
+        await session.disconnect()
+    }
+
     /// wayshare's encoder may refuse strips of fewer than 128 rows, and with them the session.
     @Test(arguments: [MediaOffer.BandwidthProfile.full, .constrained])
     func wayshareIsNotAskedForADisplayItsEncoderRefuses(profile: MediaOffer.BandwidthProfile) async throws {
@@ -1578,7 +1603,7 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
         let transport = Self.transport()
         let session = try await Self.backend.connect(Self.request(transport))
         try await #require(session.capabilities.displayConfiguration.value).setVirtualDisplays([Self.size(400, 300)])
-        let offered = transport.latest.record.withLock { $0.messages.compactMap { if case .mediaOffer(let keys) = $0 { keys } else { nil } } }
+        let offered = transport.latest.record.withLock { $0.messages.compactMap { if case .mediaOffer(let keys, _) = $0 { keys } else { nil } } }
         #expect(offered.count == 2)
         #expect(Set(offered.flatMap { $0.map(\.serverToViewer) }).count == 2)
         await until("the new stream's picture") { (try? Self.display(session).state) == .live }

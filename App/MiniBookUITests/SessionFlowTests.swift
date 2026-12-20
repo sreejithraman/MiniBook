@@ -1100,6 +1100,14 @@ final class SessionFlowTests: XCTestCase {
     }
 
     @MainActor
+    func testASleepingOmarchyScreenIsWokenFirstByItselfAndThenByATap() {
+        let app = XCUIApplication.minibook(scenario: "omarchy-asleep", autoConnect: true)
+        // Woken on connecting, and asleep again after eight seconds without input.
+        app.buttons["wake-screen"].waitToExist(40).tap()
+        XCTAssertTrue(app.buttons["wake-screen"].waitForNonExistence(timeout: 5))
+    }
+
+    @MainActor
     func testAWindowIsDraggedToAnotherWorkspaceOnTheMap() {
         let app = XCUIApplication.minibook(scenario: "omarchy", autoConnect: true, extra: ["-MiniBookFoldOverride", "docked"])
         app.buttons["show-workspaces"].waitToExist().tap()

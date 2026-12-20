@@ -94,7 +94,7 @@ final class WayShareStrips {
     private let timing: MediaStreamReceiver.Timing
     var pacing: StripRequestPacing
     /// A Mac lowers its rate on loss by itself; WayShare has to be told to.
-    var lossCeiling = LossCeiling()
+    var lossCeiling: LossCeiling
     /// How long the rest of a strip or frame is waited for when nothing at all follows. A
     /// Wi-Fi radio that looks at other channels holds everything back for 100 ms at a time.
     static let silenceHold: Duration = .milliseconds(200)
@@ -122,6 +122,7 @@ final class WayShareStrips {
     init(_ timing: MediaStreamReceiver.Timing = .init()) {
         self.timing = timing
         pacing = StripRequestPacing(timing)
+        lossCeiling = LossCeiling(limit: timing.stripBandwidthLimit)
     }
 
     /// Whether only a refresh will set the display right.

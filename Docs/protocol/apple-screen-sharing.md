@@ -602,6 +602,10 @@ switching the same connection to the constrained profile (a new display configur
 a first picture 2 s later, then no loss. On the Mac mini the constrained profile ran at 2880 × 1792,
 42 pictures/s.
 
+WayShare v0.4.0 knows mode 7 alone. Offered mode 5 it logs "unsupported negotiator mode 5" and ends
+the session. It does follow the bandwidth a viewer reports, from its first report on, so on a
+metered path MiniBook offers it mode 7 and reports at most 10 Mbit/s.
+
 ### HDR
 
 Both machines, macOS 27 and macOS 15.6, send 10-bit HDR pictures for a virtual display asked for in

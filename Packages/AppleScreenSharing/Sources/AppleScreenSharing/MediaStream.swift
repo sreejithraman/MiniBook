@@ -269,6 +269,9 @@ public final class MediaStreamReceiver: Sendable {
         public var stripRequestGap: Duration = .milliseconds(650)
         /// …and never a third within this long of the first.
         public var stripRequestWindow: Duration = .milliseconds(2200)
+        /// The most bandwidth to report for a stream of strips, in kbit/s; `nil` for no limit. WayShare
+        /// aims its encoder at 90 % of it.
+        public var stripBandwidthLimit: UInt16?
         /// How long packets behind a gap wait for the missing ones before it counts as a loss.
         public var reorderHold: Duration = .milliseconds(15)
         /// How long a new stream's first packets wait, so that it starts from the lowest number.

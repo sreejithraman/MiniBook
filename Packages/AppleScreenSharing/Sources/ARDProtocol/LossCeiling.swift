@@ -28,15 +28,21 @@ public struct LossCeiling: Sendable {
     /// How it rises each `stretch` seconds. WayShare itself raises its target by 8 % a second.
     static let rise = 1.06
     static let floor = 3_000.0
-    static let top = 60_000.0
+    /// What is as good as no ceiling: the most an estimate says.
+    static let unlimited = 60_000.0
 
+    private let top: Double
     private var start: (time: Double, expected: Int, received: Int, bytes: Int)?
-    private var ceiling = LossCeiling.top
+    private var ceiling: Double
 
     /// The most to report, in kbit/s; `nil` while nothing needs holding back.
-    public var kbps: UInt16? { ceiling < Self.top ? UInt16(ceiling) : nil }
+    public var kbps: UInt16? { ceiling < Self.unlimited ? UInt16(ceiling) : nil }
 
-    public init() {}
+    /// `limit` is the most to report however clean the path is, in kbit/s.
+    public init(limit: UInt16? = nil) {
+        top = min(Self.unlimited, limit.map(Double.init) ?? Self.unlimited)
+        ceiling = top
+    }
 
     /// Takes the stream's running totals at `time`, in seconds. `estimate` is what the path is
     /// thought to carry, in kbit/s, or 0.
@@ -51,12 +57,12 @@ public struct LossCeiling: Sendable {
         self.start = (time, expected, received, bytes)
         let got = received - start.received
         if Double(sent - got) <= Self.tooMuch * Double(sent) {
-            ceiling = min(Self.top, ceiling * pow(Self.rise, seconds / Self.stretch))
+            ceiling = min(top, ceiling * pow(Self.rise, seconds / Self.stretch))
             return
         }
         let arrived = Double(bytes - start.bytes) * 8 / 1000 / seconds
         guard sent >= Self.minimumPackets, arrived * Double(sent) >= Self.floor * Double(got) else { return }
         let current = estimate > 0 ? min(ceiling, Double(estimate)) : ceiling
-        ceiling = max(Self.floor, min(current, max(arrived * Self.arrivedShare, current * Self.steepestFall)))
+        ceiling = max(min(top, Self.floor), min(current, max(arrived * Self.arrivedShare, current * Self.steepestFall)))
     }
 }

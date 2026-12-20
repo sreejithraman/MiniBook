@@ -93,6 +93,9 @@ public final class SessionModel: Identifiable {
     /// The spoken equivalent of the local practice desktop's checklist.
     public private(set) var demoProgress: String?
     public private(set) var isRemoteScreenLocked = false
+    /// The remote screen has been black for a while, most likely asleep. ``wakeRemoteScreen()`` wakes it.
+    public private(set) var isRemoteScreenAsleep = false
+    @ObservationIgnored private var sleepingScreen = SleepingScreen()
     public private(set) var isAudioMuted: Bool
     /// High Dynamic Range: High Performance displays are HDR where the screen showing them can
     /// show it. On unless the user turned it off; kept across sessions.
@@ -645,6 +648,12 @@ public final class SessionModel: Identifiable {
         setFeatures(SessionFeatures(session.capabilities))
         hasFirstFrame = false
         isRemoteScreenLocked = false
+        if case .reconnecting = phase, !isResuming {
+            // Nobody arrived: a poor connection must not keep waking a locked computer.
+            sleepingScreen.pictureLost()
+        } else {
+            sleepingScreen.userArrived(at: dependencies.clock.uptime)
+        }
         heldButtons = []
         prompts.connectionSucceeded()
         networkRetries = 0
@@ -696,6 +705,7 @@ public final class SessionModel: Identifiable {
             }
         })
         startCapabilityConsumers(for: session)
+        watchForSleepingScreen()
         if case .disconnected(let reason) = session.state { sessionEnded(reason) }
     }
 
@@ -881,6 +891,7 @@ public final class SessionModel: Identifiable {
         externalRenderer.stop()
         externalShownDisplay = nil
         session = nil
+        isRemoteScreenAsleep = false
         demoProgress = nil
         uiState.isPasswordEntryPresented = false
         uiState.presentedTool = nil
@@ -935,6 +946,46 @@ public final class SessionModel: Identifiable {
                 self.beginConnecting(reconnectAttempt: next)
             }
         }
+    }
+
+    // MARK: Sleeping screen
+
+    /// Wakes a Hyprland desktop's screen, if that is what a black picture means; see ``SleepingScreen``.
+    private func watchForSleepingScreen() {
+        guard info?.desktopEnvironment == .hyprland, acceptsInput else { return }
+        let token = attempt
+        let clock = dependencies.clock
+        sessionTasks.append(Task { [weak self, renderer] in
+            var looked: (frame: UInt64, isBlack: Bool)?
+            while !Task.isCancelled {
+                let frame = renderer.frameCount
+                if looked?.frame != frame { looked = (frame, await renderer.showsOnlyBlack()) }
+                guard let self, self.attempt == token, !Task.isCancelled else { return }
+                // Until this connection's first frame the picture is the last one's.
+                if !self.isInBackground, self.hasFirstFrame, let looked { self.noteScreen(isDark: looked.isBlack) }
+                try? await clock.sleep(for: .milliseconds(250))
+            }
+        })
+    }
+
+    private func noteScreen(isDark: Bool) {
+        if sleepingScreen.note(isDark: isDark, at: dependencies.clock.uptime) { tapShift() }
+        if isRemoteScreenAsleep != sleepingScreen.isReported { isRemoteScreenAsleep = sleepingScreen.isReported }
+    }
+
+    public func wakeRemoteScreen() {
+        sleepingScreen.userAnswered(at: dependencies.clock.uptime)
+        isRemoteScreenAsleep = false
+        tapShift()
+    }
+
+    /// The key that does the least: it types nothing, also into a lock screen's password. One that is
+    /// held or latched is left alone, since the tap would let go of it on the remote machine.
+    private func tapShift() {
+        guard acceptsInput, let key = [KeyCode.leftShift, .rightShift, .leftControl].first(where: { key in
+            key.modifier.map { keyboard.modifiers.isDisjoint(with: $0) } ?? false
+        }) else { return }
+        send(translator.stroke(key))
     }
 
     // MARK: Workspaces
@@ -1400,6 +1451,10 @@ public final class SessionModel: Identifiable {
         let wasInBackground = isInBackground
         isInBackground = false
         isDeviceLocked = false
+        if wasInBackground {
+            sleepingScreen.userArrived(at: dependencies.clock.uptime)
+            isRemoteScreenAsleep = false
+        }
         clipboard.setActive(true)
         updateDormancy()
         dialHeldReconnect()

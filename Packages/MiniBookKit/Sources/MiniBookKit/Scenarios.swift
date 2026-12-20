@@ -93,7 +93,7 @@ public enum ScenarioCatalog {
         "host-key", "host-key-changed", "session-select", "keyboard-interactive", "unreachable",
         "unreachable-tailscale", "hp-unavailable",
         "fallback", "unreliable-network", "fit-to-device", "busy", "tunnel-failed", "local-network-denied", "drop",
-        "remote-closed", "files-send-only", "file-drag", "remote-drag", "omarchy", "omarchy-new", "showcase",
+        "remote-closed", "files-send-only", "file-drag", "remote-drag", "omarchy", "omarchy-new", "omarchy-asleep", "showcase",
     ]
 
     /// A screen-sized desktop that fills quickly and animates gently.
@@ -275,9 +275,10 @@ public enum ScenarioCatalog {
                 scenario.fileDrags?.automaticDrag = (.seconds(1), [movie, "/Users/demo/Documents/Readme.txt"])
             }
             return ScenarioSetup(scenario)
-        case "omarchy", "omarchy-new":
+        case "omarchy", "omarchy-new", "omarchy-asleep":
             // A Linux desktop shared by WayShare: workspaces and windows on the laptop deck. "omarchy-new"
-            // does not know this device's SSH key yet.
+            // does not know this device's SSH key yet, and "omarchy-asleep" is locked: its screen goes black.
+            if name == "omarchy-asleep" { scenario.displaysSleepAfter = .seconds(8) }
             scenario.desktopEnvironment = .hyprland
             scenario.remoteName = "Omarchy"
             scenario.fileTransferCanBrowse = false
