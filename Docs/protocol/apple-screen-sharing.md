@@ -946,12 +946,23 @@ only replies to a display configuration request with DisplayInfo2 if the viewer 
 advertised that encoding. With resizing disabled, the layout describes the current display.
 A new request during High Performance stops the old stream and reoffers media ports.
 
+With text already copied, WayShare v0.4.0 can send it as a ServerCutText **in clear before its rekey**,
+even with `--stream-encryption`: its session loop sends the text until it has handled the viewer's
+AutoPasteboard (`0x15`) *(from its source)*. A viewer that takes this for a violation cannot connect.
+MiniBook drops the text and sends AutoPasteboard again inside the record layer, once the layout has
+arrived. WayShare answers each such request with status 2 (pasteboard changed) if anything is copied,
+so the text then travels encrypted. Seen on a Hyprland desktop with text copied beforehand: 6 of 6
+connections failed without this, and 10 of 10, alternating High Performance and Standard, connected
+and received the text with it.
+
 A still desktop can leave the control channel idle. In Standard mode MiniBook requests a single
 pixel after a quiet interval. A non-incremental request gets an immediate reply even without
 damage. In High Performance mode the video sender continues reporting over UDP.
 
 The simulator tests cover this startup sequence and synthetic encrypted strip packets.
 The test-pattern server alone does not exercise the live Hyprland encoder.
+High Performance from WayShare v0.4.0 on a headless Hyprland output, encoded with VAAPI, has been seen
+working with video, input, the clipboard and resizing.
 
 ## A Mac as a plain VNC server
 
@@ -991,7 +1002,7 @@ A viewer that answers the Mac's `003.889` with `003.008` (LibVNCClient does) get
 - `0x15` (accessibility), `0x23` and `0x51` are advertised by Apple's viewer as messages it accepts;
   none was seen in a capture.
 - Session-select command 1, and the undescribed command 3 offered to a VNC-password guest.
-- High Performance from wayshare on a real Hyprland output.
+- Sound in High Performance from wayshare, and its video from a physical Hyprland output.
 
 ## Tools
 

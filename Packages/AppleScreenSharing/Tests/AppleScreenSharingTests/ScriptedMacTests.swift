@@ -508,6 +508,21 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
         await session.disconnect()
     }
 
+    /// With something already copied, wayshare 0.4.0 can send it in clear before its keys.
+    @Test func textWayshareSendsBeforeItsKeysIsDroppedAndAskedForAgain() async throws {
+        var options = Self.wayshare
+        options.wayshareCopiedText = "copied earlier"
+        let transport = ScriptedMacTransport(options: options)
+        let session = try await AppleScreenSharingBackend().connect(request(transport))
+        let server = transport.latest
+        #expect(session.info.isEncrypted)
+        #expect(server.record.withLock { $0.prelude.contains(.autoPasteboard) })
+        await until("the pasteboard request inside the records") {
+            server.record.withLock { $0.messages.contains(.autoPasteboard) }
+        }
+        await session.disconnect()
+    }
+
     @Test func anUnansweredWayShareProbeEndsAStandardSession() async throws {
         var options = Self.wayshare
         options.ignoresPixelProbes = true

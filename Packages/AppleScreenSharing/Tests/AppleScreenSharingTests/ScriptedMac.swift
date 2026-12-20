@@ -209,6 +209,8 @@ final class ScriptedMac: Sendable {
         /// wayshare only: offer the record layer, as `--stream-encryption` does. It sends the keys
         /// once the viewer asks, and drops a viewer whose switch to records comes before them.
         var wayshareEncrypts = true
+        /// wayshare only: text already copied on it, which it sends in clear ahead of the keys.
+        var wayshareCopiedText: String?
         /// A single WayShare output with High Performance enabled and resizing disabled.
         var wayshareHighPerformance = false
         var ignoresPixelProbes = false
@@ -1043,6 +1045,13 @@ final class ScriptedMac: Sendable {
                     clear.append(await stream.readAvailable())
                     if try clear.parse({ (reader: inout WireReader) throws(WireError) in try Self.parseClientMessage(&reader) }) == .encryption(command: 2) {
                         throw Failure.unexpected("the viewer switched to records before wayshare sent its keys")
+                    }
+                    if let text = options.wayshareCopiedText {
+                        var cutText = WireWriter()
+                        cutText.bytes(Data([3, 0, 0, 0]))
+                        cutText.u32(UInt32(text.utf8.count))
+                        cutText.bytes(Data(text.utf8))
+                        try await stream.write(cutText.data)
                     }
                     try await stream.write(try rekey())
                 }
