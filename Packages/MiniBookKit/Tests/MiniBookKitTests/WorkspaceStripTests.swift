@@ -119,8 +119,11 @@ import Testing
     /// address, and Hyprland crashes when it centres a window whose monitor is gone.
     @Test func windowsAreLookedAtAgainBeforeTheyAreClosedOrCentred() {
         let close = HyprlandCommand.closeWindows([window("0xa1", isMessage: true), window("0xa2")]).commandLine.replacing("\\\"", with: "\"")
-        #expect(close.contains(#"(hl.get_window("address:0xa1") or {}).class == "hyprland-dialog" and hl.dsp.window.close({ window = "address:0xa1" })"#))
+        #expect(close.contains(#"(hl.get_window("address:0xa1") or {}).class == "hyprland-dialog" and hl.dsp.window.kill({ window = "address:0xa1" })"#))
         #expect(close.contains(#"hl.get_window("address:0xa2") and hl.dsp.window.close({ window = "address:0xa2" })"#))
+        // Whatever has the focus by then says which of the two it takes.
+        let act = HyprlandCommand.act(.close, shown: "0xa1").commandLine.replacing("\\\"", with: "\"")
+        #expect(act.contains(#"((hl.get_active_window() or {}).class == "hyprland-dialog" and hl.dsp.window.kill() or hl.dsp.window.close())"#))
         let bring = HyprlandCommand.bringWindow("0xa1", toWorkspace: 21).commandLine.replacing("\\\"", with: "\"")
         #expect(bring.contains(#"(hl.get_window("address:0xa1") or {}).monitor and hl.dsp.window.center({ window = "address:0xa1" })"#))
     }

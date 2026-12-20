@@ -66,6 +66,11 @@ public struct HyprlandState: Sendable, Hashable {
     }
 }
 
+/// The class of Hyprland's own messages, such as "Application Not Responding". It will not close
+/// those ("not closeable yet (noclosefor)") but kills them itself once they are over, so they are
+/// killed here too. That answers neither of their buttons.
+private let messageClass = "hyprland-dialog"
+
 /// What is asked of Hyprland over SSH, and how its answer reads.
 enum HyprlandCommand {
     /// Anything that changes the desktop is followed by a look at it, in one round trip.
@@ -88,7 +93,7 @@ enum HyprlandCommand {
 
         var lua: String {
             switch self {
-            case .close: "hl.dsp.window.close()"
+            case .close: #"((hl.get_active_window() or {}).class == "\#(messageClass)" and hl.dsp.window.kill() or hl.dsp.window.close())"#
             case .fullScreen: #"hl.dsp.window.fullscreen({ mode = "fullscreen" })"#
             case .float: #"hl.dsp.window.float({ action = "toggle" })"#
             }
@@ -134,9 +139,9 @@ enum HyprlandCommand {
         case .closeWindows(let windows):
             windows.map { window in
                 // Another window may have a message's address by now, and work in it.
-                let isThere = window.isMessage
-                    ? #"(hl.get_window("address:\#(window.id)") or {}).class == "\#(Self.messageClass)""# : #"hl.get_window("address:\#(window.id)")"#
-                return #"\#(isThere) and hl.dsp.window.close({ window = "address:\#(window.id)" }) or hl.dsp.no_op()"#
+                window.isMessage
+                    ? #"(hl.get_window("address:\#(window.id)") or {}).class == "\#(messageClass)" and hl.dsp.window.kill({ window = "address:\#(window.id)" }) or hl.dsp.no_op()"#
+                    : #"hl.get_window("address:\#(window.id)") and hl.dsp.window.close({ window = "address:\#(window.id)" }) or hl.dsp.no_op()"#
             }
         case .act(let action, shown: let id):
             // The pointer takes the focus along, so another window may have it by now. If the one shown
@@ -144,8 +149,6 @@ enum HyprlandCommand {
             [#"hl.get_window("address:\#(id)") and \#(action.lua) or hl.dsp.no_op()"#]
         }
     }
-
-    private static let messageClass = "hyprland-dialog"
 
     private static func focus(_ id: HyprlandState.Window.ID) -> String { #"hl.dsp.focus({ window = "address:\#(id)" })"# }
 
@@ -165,7 +168,7 @@ enum HyprlandCommand {
             var `class`: String?
             var title: String?
 
-            var isMessage: Bool { self.class == HyprlandCommand.messageClass }
+            var isMessage: Bool { self.class == messageClass }
         }
         struct Monitor: Decodable {
             var name: String?
@@ -635,7 +638,7 @@ final class ScriptedHyprland: Sendable {
                   let client = desk.clients.first(where: { $0.address == match.1 }) {
             desk.current = client.workspace
             desk.focused = client.address
-        } else if let match = plain.firstMatch(of: /get_window\("address:(0x[0-9a-f]+)"\) and hl\.dsp\.window\.close\(\)/) {
+        } else if let match = plain.firstMatch(of: /get_window\("address:(0x[0-9a-f]+)"\) and .* hl\.dsp\.window\.close\(\)/) {
             if desk.clients.contains(where: { $0.address == match.1 }) {
                 desk.clients.removeAll { $0.address == desk.focused }
                 desk.focused = desk.clients.first { $0.workspace == desk.current }?.address
@@ -649,8 +652,9 @@ final class ScriptedHyprland: Sendable {
         } else if let match = plain.firstMatch(of: /window\.center\({ window = "address:(0x[0-9a-f]+)" }\)/),
                   let index = desk.clients.firstIndex(where: { $0.address == match.1 }) {
             desk.clients[index].isOffScreen = false
-        } else if let match = plain.firstMatch(of: /window\.close\({ window = "address:(0x[0-9a-f]+)" }\)/) {
-            desk.clients.removeAll { $0.address == match.1 }
+        } else if let match = plain.firstMatch(of: /window\.(close|kill)\({ window = "address:(0x[0-9a-f]+)" }\)/) {
+            // Hyprland refuses to close its own messages.
+            desk.clients.removeAll { $0.address == match.2 && (match.1 == "kill" || $0.app != messageClass) }
         }
     }
 }
