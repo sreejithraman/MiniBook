@@ -499,6 +499,12 @@ private final class HeldFiles: FileTransfer {
         isFocused.withLock { $0 = true }
         try await waitUntil { keys(session) == [.leftCommand, .space, .leftCommand, .w] }
 
+        // With the window that had the focus moved away, nothing shows which is next until it is known.
+        model.moveWindow("0xb2", toWorkspace: 3)
+        model.perform(OmarchyShortcut.close)
+        await model.desk.waitForChanges()
+        #expect(model.desk.state?.focusedWindow == "0xb1" && model.desk.state?.workspace(of: "0xb2") == 3)
+
         // One that is gone by then leaves the focus elsewhere, where nothing is to be closed.
         model.focusWindow(.init(id: "0xdead", label: "", title: ""))
         model.perform(OmarchyShortcut.close)
