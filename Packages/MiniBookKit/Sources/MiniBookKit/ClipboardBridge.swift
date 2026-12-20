@@ -97,7 +97,14 @@ public final class ClipboardBridge {
     /// simulator, after the test runner's writes). While the stamp is there, the contents are
     /// still MiniBook's.
     @ObservationIgnored private var ownStamp: String?
-    @ObservationIgnored private var lastSent: [ClipboardItem]?
+    /// What the remote clipboard may hold of what MiniBook knows, ending with what was last sent.
+    /// The rest is what it held before the latest sends: a send into a connection that is already
+    /// lost looks like any other, so after a reconnect the remote clipboard may still hold that.
+    @ObservationIgnored private var remoteMayHold: [[ClipboardItem]] = []
+    /// Contents can be large, and few copies are made before a lost connection is noticed.
+    private static let maximumRemembered = 5
+    /// The session has reconnected, and the remote clipboard has not been delivered since.
+    @ObservationIgnored private var awaitsFirstDeliveryAfterReconnect = false
     /// The last contents the remote computer delivered, as it delivered them; kept across
     /// reconnects, which deliver the remote clipboard again.
     @ObservationIgnored private var lastRemote: [ClipboardItem]?
@@ -154,6 +161,7 @@ public final class ClipboardBridge {
         generation += 1
         for task in tasks { task.cancel() }
         tasks.removeAll()
+        if sync != nil { awaitsFirstDeliveryAfterReconnect = true }
         sync = nil
         isAvailable = false
         sendsAutomatically = false
@@ -173,10 +181,17 @@ public final class ClipboardBridge {
         // what was copied here since is newer and must stay.
         let isRepeat = items == lastRemote
         lastRemote = items
-        // A server that announces our own write as a change of its clipboard would otherwise bounce
-        // it straight back.
-        if isRepeat || items == lastSent { return }
-        let converted = await Task.detached(priority: .userInitiated) { ClipboardConversion.incoming(items) }.value
+        // What was sent from here comes back after a reconnect, or from a server that announces our
+        // own write. Writing it could replace something copied here since.
+        let lastSent = remoteMayHold.suffix(1)
+        let known = awaitsFirstDeliveryAfterReconnect ? remoteMayHold[...] : lastSent
+        remoteMayHold = Array(lastSent)
+        awaitsFirstDeliveryAfterReconnect = false
+        if isRepeat { return }
+        let converted = await Task.detached(priority: .userInitiated) { () -> [ClipboardItem] in
+            if known.contains(where: { ClipboardConversion.isEcho(items, of: $0) }) { return [] }
+            return ClipboardConversion.incoming(items)
+        }.value
         guard generation == token, !converted.isEmpty else { return }
         if let lastWritten, lastWritten.items == converted, await pasteboard.changeCount == lastWritten.changeCount { return }
         isWriting = true
@@ -191,7 +206,7 @@ public final class ClipboardBridge {
         guard generation == token else { return }
         acknowledgedChangeCount = count
         lastWritten = (converted, count)
-        lastSent = nil
+        remoteMayHold = []
         clearFlag()
     }
 
@@ -272,7 +287,9 @@ public final class ClipboardBridge {
     /// The remote clipboard now holds `items`: whatever it delivers next, even what it held
     /// before, is a change there.
     private func noteSent(_ items: [ClipboardItem]) {
-        lastSent = items
+        if let lastRemote { remoteMayHold.append(lastRemote) }
+        remoteMayHold.removeAll { $0 == items }
+        remoteMayHold = (remoteMayHold + [items]).suffix(Self.maximumRemembered)
         lastRemote = nil
     }
 

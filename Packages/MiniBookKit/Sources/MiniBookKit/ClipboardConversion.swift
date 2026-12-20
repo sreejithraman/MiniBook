@@ -74,6 +74,33 @@ public enum ClipboardConversion {
     /// What arrived from the remote computer, in the types this device uses. Items left with
     /// nothing usable are dropped. Converting an image is CPU-bound: call this off the main actor.
     public static func incoming(_ items: [ClipboardItem]) -> [ClipboardItem] {
+        standardForms(of: items).compactMap { item in
+            var representations = item.representations
+            let types = Set(representations.keys)
+            if types.isDisjoint(with: commonImages), let source = representations[tiff] ?? representations[bmp],
+               let converted = pngData(from: source) {
+                representations[png] = converted
+            }
+            // Nothing on this device reads BMP; the PNG stands in for it.
+            representations[bmp] = nil
+            return representations.isEmpty ? nil : ClipboardItem(representations: representations)
+        }
+    }
+
+    /// Whether `items`, as the remote computer delivered them, hold nothing beyond `known`: what was
+    /// sent from here, or delivered before. A server may keep only some of what it is sent: WayShare
+    /// drops links, and every item after the first. A Mac adds legacy names and UTF-16 of its own.
+    static func isEcho(_ items: [ClipboardItem], of known: [ClipboardItem]) -> Bool {
+        let delivered = standardForms(of: items), known = standardForms(of: known)
+        guard !delivered.isEmpty, delivered.count <= known.count else { return false }
+        return zip(delivered, known).allSatisfy { delivered, known in
+            delivered.representations.allSatisfy { known.representations[$0.key] == $0.value }
+        }
+    }
+
+    /// The forms that are carried over, under their standard names, with text as UTF-8. Items left
+    /// with none are dropped.
+    private static func standardForms(of items: [ClipboardItem]) -> [ClipboardItem] {
         items.compactMap { item in
             var representations: [String: Data] = [:]
             // Standard names first, so that a legacy duplicate never replaces the real thing.
@@ -87,13 +114,6 @@ public enum ClipboardConversion {
                let text = decodeUTF16(utf16) {
                 representations[utf8Text] = Data(text.utf8)
             }
-            let types = Set(representations.keys)
-            if types.isDisjoint(with: commonImages), let source = representations[tiff] ?? representations[bmp],
-               let converted = pngData(from: source) {
-                representations[png] = converted
-            }
-            // Nothing on this device reads BMP; the PNG stands in for it.
-            representations[bmp] = nil
             return representations.isEmpty ? nil : ClipboardItem(representations: representations)
         }
     }
