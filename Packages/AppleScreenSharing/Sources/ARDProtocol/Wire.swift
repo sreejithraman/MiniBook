@@ -212,6 +212,14 @@ public struct InboundBuffer: Sendable {
         }
     }
 
+    /// Throws away up to `limit` unconsumed bytes and returns how many it did.
+    mutating func discard(upTo limit: Int) -> Int {
+        let discarded = min(limit, count)
+        consumed += discarded
+        compactIfWorthwhile()
+        return discarded
+    }
+
     /// Removes and returns every unconsumed byte.
     public mutating func drain() -> Data {
         defer {

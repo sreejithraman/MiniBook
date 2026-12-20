@@ -60,7 +60,7 @@ import zlib
             case .updateBegan(let count): "begin(\(count))"
             case .updateEnded: "end"
             case .bell: "bell"
-            case .cutText(let text): "cut(\(text))"
+            case .cutText(let length): "cut(\(length))"
             case .status(let status): "status(\(status.rawValue))"
             case .pasteboard(let data): "pasteboard(\(data.token),\(data.isPromisesOnly),\(data.uncompressedLength),\(data.compressed.count))"
             case .drag(let drag): "drag(\(drag.token),\(drag.compressed.count))"
@@ -97,7 +97,7 @@ import zlib
             "begin(1)", "layout(2)", "end",
             "begin(7)", "cursor(7,3)@2,1", "cursor(7,0)@0,0", "cursorPos(10,20)", "keyboard(com.apple.keylayout.ABC,true)", "ignored", "ignored", "media(3)", "end",
             "begin(5)", "raw(16)", "zlib(300)", "zrle(5)", "adaptive(2)", "desktopSize(800x600)", "end",
-            "cut(hello)", "pasteboard(42,true,16,3)",
+            "cut(5)", "pasteboard(42,true,16,3)",
             "begin(0)", "end",
             "begin(65535)", "raw(4)", "last", "end",
             "status(2)",
@@ -187,6 +187,27 @@ import zlib
         #expect(throws: WireError.self) { _ = try events(in: pasteboard, chunkSizes: [pasteboard.count]) }
         let inflated = Data(hex: "1f 00 00 00 00000000 7fffffff 00000000")
         #expect(throws: WireError.self) { _ = try events(in: inflated, chunkSizes: [inflated.count]) }
+    }
+
+    @Test func cutTextIsThrownAwayAsItArrives() throws {
+        let length = 3 << 20, chunk = Data(repeating: 0x61, count: 1 << 16)
+        var parser = ServerMessageParser()
+        var buffer = InboundBuffer()
+        var header = WireWriter()
+        header.bytes(Data([3, 0, 0, 0]))
+        header.u32(UInt32(length))
+        buffer.append(header.data)
+        #expect(try parser.next(from: &buffer) == .cutText(length: length))
+        for _ in 0..<(length / chunk.count) {
+            buffer.append(chunk)
+            #expect(try parser.next(from: &buffer) == nil)
+            #expect(buffer.isEmpty)
+        }
+        buffer.append(ServerBytes.status(.heartbeat))
+        #expect(try parser.next(from: &buffer) == .status(.heartbeat))
+
+        let hostile = Data(hex: "03 000000 7fffffff")
+        #expect(throws: WireError.self) { _ = try events(in: hostile, chunkSizes: [hostile.count]) }
     }
 
     @Test func shortStatusIsSteppedOver() throws {

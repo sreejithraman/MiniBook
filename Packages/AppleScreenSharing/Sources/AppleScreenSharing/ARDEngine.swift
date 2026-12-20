@@ -600,6 +600,12 @@ actor ARDEngine {
             // A layout drops the Mac's update arming. Ask for all of the framebuffer once and arm
             // it; from then on the Mac pushes what changes.
             armUpdates(requestingWholePicture: true)
+            // wayshare announces again what was copied before the session, which it may have sent
+            // in clear ahead of its keys, where it is dropped. Once only: at a later layout it would
+            // bring back an old copy over a newer one made on this device.
+            if previous == nil, !core.isMac, core.options.wantsClipboard {
+                connection.send(ClientMessage.autoPasteboard(true))
+            }
             resolvePhysicalSelection(current: newLayout.currentScreen)
         case .highPerformance:
             await connection.setPixelFormat(.bgrx)

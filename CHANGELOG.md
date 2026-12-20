@@ -9,6 +9,8 @@ made from the section for its version, so write entries as plain text for tester
 - High Performance video from WayShare servers keeps moving on cellular and weak Wi-Fi. Lost data
   used to freeze the whole picture for seconds. Now part of it may look smeared for a moment. Try it
   with a video or scrolling text on the remote screen.
+- MiniBook now connects to an encrypted WayShare server that already has text copied. To try it, copy
+  text on the Linux computer, connect, then paste on your device.
 - The MiniBook privacy policy is linked from Settings → About.
 - With the iOS keyboard open on iPhone, the session controls move into the row above it. Swipe
   that row for more keys. More and Hide stay put, and swiping no longer types on your Mac.

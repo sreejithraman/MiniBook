@@ -403,7 +403,11 @@ public actor ARDConnection {
                 } catch {
                     throw ARDError(error)
                 }
-            case .cutText, .pasteboard, .drag, .dropDestination, .fileTransfer:
+            case .cutText:
+                // wayshare can send text that is already copied before it reads the pasteboard
+                // request. Nothing in clear is trusted: the engine asks again inside the record layer.
+                continue
+            case .pasteboard, .drag, .dropDestination, .fileTransfer:
                 throw .protocolViolation("unexpected message before the record layer")
             }
         }
@@ -463,7 +467,7 @@ public actor ARDConnection {
             do {
                 try await fill()
             } catch .closedByPeer {
-                if wire.isEmpty, plain.isEmpty, !parser.isInsideUpdate { return nil }
+                if wire.isEmpty, plain.isEmpty, !parser.isInsideUpdate, !parser.isInsideCutText { return nil }
                 throw .closedByPeer
             }
         }
