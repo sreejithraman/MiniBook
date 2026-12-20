@@ -32,6 +32,9 @@ made from the section for its version, so write entries as plain text for tester
   of dropping to Standard and blaming another viewer. Try disconnecting and reconnecting at once.
 - MiniBook now connects to an encrypted WayShare server that already has text copied. To try it, copy
   text on the Linux computer, connect, then paste on your device.
+- With the clipboard set to Automatically, reconnecting to a WayShare server no longer replaces
+  something you've just copied with an older link you sent there. To try it, copy a link, let it
+  reach the Linux computer, turn on Airplane Mode, copy something else, then reconnect and paste.
 - The MiniBook privacy policy is linked from Settings → About.
 - With the iOS keyboard open on iPhone, the session controls move into the row above it. Swipe
   that row for more keys. More and Hide stay put, and swiping no longer types on your Mac.

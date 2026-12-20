@@ -173,10 +173,15 @@ public final class ClipboardBridge {
         // what was copied here since is newer and must stay.
         let isRepeat = items == lastRemote
         lastRemote = items
-        // A server that announces our own write as a change of its clipboard would otherwise bounce
-        // it straight back.
-        if isRepeat || items == lastSent { return }
-        let converted = await Task.detached(priority: .userInitiated) { ClipboardConversion.incoming(items) }.value
+        if isRepeat { return }
+        let sent = lastSent
+        let converted = await Task.detached(priority: .userInitiated) { () -> [ClipboardItem] in
+            let converted = ClipboardConversion.incoming(items)
+            // What was sent from here comes back when the session reconnects, or from a server that
+            // announces our own write. Writing it could replace something copied here since.
+            if let sent, ClipboardConversion.isEcho(converted, of: sent) { return [] }
+            return converted
+        }.value
         guard generation == token, !converted.isEmpty else { return }
         if let lastWritten, lastWritten.items == converted, await pasteboard.changeCount == lastWritten.changeCount { return }
         isWriting = true

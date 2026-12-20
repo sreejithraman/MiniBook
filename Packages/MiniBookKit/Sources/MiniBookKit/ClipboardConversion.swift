@@ -98,6 +98,17 @@ public enum ClipboardConversion {
         }
     }
 
+    /// Whether `converted`, from ``incoming(_:)``, is no more than what was `sent` from here. A server
+    /// may keep only some of it: WayShare drops links, and every item after the first.
+    static func isEcho(_ converted: [ClipboardItem], of sent: [ClipboardItem]) -> Bool {
+        guard !converted.isEmpty, converted.count <= sent.count else { return false }
+        return zip(converted, sent).allSatisfy { item, sent in
+            // Converted as the delivery was, so that a PNG made from a TIFF is on both sides.
+            let kept = sent.representations.filter { item.representations[$0.key] != nil }
+            return incoming([ClipboardItem(representations: kept)]) == [item]
+        }
+    }
+
     /// One item of this device's pasteboard, as the platform hands it over (type identifier to
     /// `Data`, `String` or `URL`), in the types sent to the remote computer. Images must already be
     /// encoded as data. A URL also travels as text, which is what most Mac apps paste.

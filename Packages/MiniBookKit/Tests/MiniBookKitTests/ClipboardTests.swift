@@ -359,6 +359,60 @@ import Testing
         }
     }
 
+    private nonisolated static let sentLink = ClipboardItem(representations: [
+        ClipboardConversion.url: Data("https://example.com/a".utf8),
+        ClipboardConversion.utf8Text: Data("https://example.com/a".utf8),
+        ClipboardConversion.html: Data("<a>link</a>".utf8),
+    ])
+
+    /// What the remote clipboard holds after a reconnect, having been sent `sent` before it and
+    /// with something newer copied here in between; the answer is what this device then holds.
+    private func localTextAfterReconnecting(sent: [ClipboardItem], delivering offered: [ClipboardItem]) async throws -> String? {
+        let pasteboard = InMemoryPasteboard()
+        let bridge = ClipboardBridge(mode: .explicit, pasteboard: pasteboard, clock: SystemClock(), pollInterval: .milliseconds(10))
+        bridge.connected(Offers([]), isEncrypted: true)
+        await pasteboard.write(sent, localOnly: false)
+        await bridge.sendCurrentContents()
+        #expect(bridge.sendCount == 1)
+        bridge.disconnected()
+        await pasteboard.write([ClipboardItem(text: "newer, from the phone")], localOnly: false)
+        bridge.connected(Offers(offered), isEncrypted: true)
+        try await waitUntil { bridge.handledOffers == 1 }
+        bridge.disconnected()
+        return await pasteboard.items.first?.text
+    }
+
+    /// A server may keep only some forms of what was sent: WayShare drops links and every item
+    /// after the first. A Mac adds names of its own. Either is still what was sent from here.
+    @Test(arguments: [
+        [ClipboardItem(text: "https://example.com/a")],
+        [ClipboardItem(representations: [
+            ClipboardConversion.html: Data("<a>link</a>".utf8),
+            ClipboardConversion.utf8Text: Data("https://example.com/a".utf8),
+        ])],
+        [ClipboardItem(representations: [
+            ClipboardConversion.utf8Text: Data("https://example.com/a".utf8),
+            "NSStringPboardType": Data("https://example.com/a".utf8),
+        ])],
+    ])
+    func whatWasSentDoesNotReplaceANewerLocalCopyAfterAReconnect(offered: [ClipboardItem]) async throws {
+        let sent = [Self.sentLink, ClipboardItem(text: "a second item")]
+        #expect(try await localTextAfterReconnecting(sent: sent, delivering: offered) == "newer, from the phone")
+    }
+
+    /// Anything the remote clipboard holds that was not sent from here was copied there.
+    @Test(arguments: [
+        [ClipboardItem(text: "copied there")],
+        [ClipboardItem(representations: [
+            ClipboardConversion.rtf: Data("{\\rtf1}".utf8),
+            ClipboardConversion.utf8Text: Data("https://example.com/a".utf8),
+        ])],
+        [sentLink, ClipboardItem(text: "another item")],
+    ])
+    func aCopyMadeThereStillArrivesAfterAReconnect(offered: [ClipboardItem]) async throws {
+        #expect(try await localTextAfterReconnecting(sent: [Self.sentLink], delivering: offered) == offered.first?.text)
+    }
+
     @Test func aRepeatedDeliveryOfWhatIsAlreadyHereIsNotWrittenAgain() async throws {
         let fixture = try fixture(mode: .explicit, remoteText: "from the Mac")
         let model = try await connected(fixture)
@@ -786,6 +840,22 @@ private actor HoldingPasteboard: LocalPasteboard {
         changeCount += 1
         return changeCount
     }
+}
+
+/// A remote clipboard that delivers `items` as the session opens, if there are any.
+private struct Offers: ClipboardSync {
+    let items: [ClipboardItem]
+
+    init(_ items: [ClipboardItem]) { self.items = items }
+
+    func remoteOffers() -> AsyncStream<RemoteClipboardOffer> {
+        AsyncStream { [items] continuation in
+            guard !items.isEmpty else { return }
+            continuation.yield(RemoteClipboardOffer(changeCount: 1, typeIdentifiers: []) { items })
+        }
+    }
+
+    func sendToRemote(_ items: [ClipboardItem]) async throws {}
 }
 
 private struct SendFailed: Error {}
