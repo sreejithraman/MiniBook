@@ -262,7 +262,7 @@ public final class HyprlandDesk {
     }
 
     /// Whether the desktop has yet to answer for a change shown here already.
-    var isChanging: Bool { line?.change != nil }
+    var isChanging: Bool { state != nil && line?.change != nil }
 
     func waitForChanges() async {
         while let change = line?.change { await change.value }
@@ -327,6 +327,8 @@ public final class HyprlandDesk {
         case .nonsense:
             if line.isDoubtful { state = nil }
             line.isDoubtful = true
+            // A change that was refused left the focus where it was.
+            if case .look = command {} else { state?.focusedWindow = nil }
         case .none(let loss):
             state = nil
             // Nobody misses what is not on screen. Whoever looks next finds out again.

@@ -742,6 +742,8 @@ public final class SSHSession: @unchecked Sendable {
         do {
             try Task.checkCancellation()
             try await perform(abandonable: false) { session -> Step<Void> in
+                // Closing the session meanwhile freed its channels.
+                guard session.session != nil else { return .failed(.disconnected) }
                 let status = minibook_ssh2_channel_exec(pointer.raw, command)
                 if status == LIBSSH2_ERROR_EAGAIN { return .again }
                 return status == 0 ? .done(()) : .failed(refusal(session))

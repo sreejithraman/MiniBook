@@ -450,11 +450,12 @@ private final class HeldFiles: FileTransfer {
 
     /// A shortcut travels faster than a command, and must not close the window that had the focus.
     @Test func closingAWindowJustTappedWaitsForItToHaveTheFocus() async throws {
-        let isFocused = Mutex(false)
+        let isFocused = Mutex(false), refuses = Mutex(false)
         let scripted = ScriptedHyprland()
         let (fixture, _) = try Self.withSSH {
             $0.shell = { command in
                 while command.contains("dispatch"), !isFocused.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(5)) }
+                if refuses.withLock({ $0 }) { throw TransportError.unreachable(detail: "refused") }
                 return scripted.run(command)
             }
         }
@@ -474,7 +475,17 @@ private final class HeldFiles: FileTransfer {
         // One that is gone by then leaves the focus elsewhere, where nothing is to be closed.
         model.focusWindow(.init(id: "0xdead", label: "", title: ""))
         model.perform(OmarchyShortcut.close)
-        try await waitUntil { !model.desk.isChanging }
+        await model.desk.waitForChanges()
+        // Nor is there anything to close before it is known what has the focus.
+        model.goToWorkspace(1)
+        model.perform(OmarchyShortcut.close)
+        model.goToWorkspace(3)
+        await model.desk.waitForChanges()
+        // A change that is refused leaves the focus where it was.
+        refuses.withLock { $0 = true }
+        model.focusWindow(try #require(model.desk.state?.windows[2]?.last))
+        model.perform(OmarchyShortcut.close)
+        await model.desk.waitForChanges()
         try await Task.sleep(for: .milliseconds(50))
         #expect(keys(session).count == 4)
     }
@@ -535,6 +546,27 @@ private final class HeldFiles: FileTransfer {
         model.setDeckDocked(true)
         try await trust(model)
         #expect(connector.logins.count == 2)
+    }
+
+    /// The one attempt made when the connection was lost can come before the server is back.
+    @Test func windowsComeBackWithTheAppAfterAServerThatWasDown() async throws {
+        let (fixture, connector) = try Self.withSSH()
+        let model = try await docked(fixture)
+        defer { model.disconnect() }
+        model.desk.beginWatching()
+        defer { model.desk.endWatching() }
+        model.setShowsWindows(true)
+        try await trust(model)
+        connector.server.failure = .unreachable(.timedOut)
+        await connector.handles[0].close()
+        try await waitUntil { connector.logins.count == 2 && !model.showsWindows }
+        connector.server.failure = nil
+        model.pictureInPictureChanged(isActive: true)
+        model.sceneDidResignActive()
+        model.sceneDidEnterBackground()
+        model.sceneWillEnterForeground()
+        model.sceneDidBecomeActive()
+        try await waitUntil { connector.logins.count == 3 && model.desk.state != nil }
     }
 
     /// The connection is the one Files uses, so closing it would cut off whatever it is moving.

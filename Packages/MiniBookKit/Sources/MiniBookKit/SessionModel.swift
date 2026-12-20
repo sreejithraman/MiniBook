@@ -1011,6 +1011,8 @@ public final class SessionModel: Identifiable {
             }
             // Turned down, not again until they are asked for, or the next session.
             self.wantsWindows = wantedBefore && !self.files.wasTurnedDown
+            // A server that could not be reached may be back by the time the app is, or the strip.
+            self.mayReopenWindows = self.wantsWindows && self.files.shell == nil
             let message = self.files.signInFailure ?? (self.files.shell == nil ? nil
                 : String(localized: "MiniBook signed in, but couldn’t ask Hyprland for its windows.", bundle: #bundle))
             if !self.wantsWindows { self.connectDesk() }
@@ -1071,13 +1073,13 @@ public final class SessionModel: Identifiable {
     }
 
     /// Presses an Omarchy shortcut. One for a window is meant for the one shown with the focus, so it
-    /// waits while the desktop has yet to move the focus there.
+    /// waits while the desktop has yet to move the focus there, and is dropped if that fails.
     public func perform(_ shortcut: OmarchyShortcut) {
         guard shortcut.actsOnWindow, desk.isChanging else { return press(shortcut) }
-        let window = desk.state?.focusedWindow
+        guard let window = desk.state?.focusedWindow else { return }
         Task {
             await desk.waitForChanges()
-            guard let state = desk.state, window == nil || state.focusedWindow == window else { return }
+            guard desk.state?.focusedWindow == window else { return }
             press(shortcut)
         }
     }

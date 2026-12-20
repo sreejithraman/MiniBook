@@ -344,11 +344,16 @@ public final class ScriptedSSHConnector: SSHConnecting {
         }
     }
 
-    public let server: Server
+    /// What answers the next login.
+    public var server: Server {
+        get { current.withLock { $0 } }
+        set { current.withLock { $0 = newValue } }
+    }
+    private let current: Mutex<Server>
     private let state = Mutex<(logins: [SSHLogin], handles: [Handle])>(([], []))
 
     public init(_ server: Server = Server()) {
-        self.server = server
+        current = Mutex(server)
     }
 
     /// Every login attempted, in order.
@@ -360,6 +365,7 @@ public final class ScriptedSSHConnector: SSHConnecting {
         _ login: SSHLogin, prompts: any PromptHandler, hostKeys: any HostKeyStore
     ) async throws(SSHConnectionError) -> any SSHSessionHandle {
         state.withLock { $0.logins.append(login) }
+        let server = server
         if server.delay > .zero {
             do { try await Task.sleep(for: server.delay) } catch { throw .cancelled }
         }
