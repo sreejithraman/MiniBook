@@ -964,7 +964,6 @@ public final class SessionModel: Identifiable {
             openWindows(isRequested: true)
         } else {
             cancelWindowSignIn()
-            windowSignIn = nil
             wantsWindows = false
             savedDefaults?.set(false, forKey: wantsWindowsKey)
             connectDesk()
@@ -976,29 +975,26 @@ public final class SessionModel: Identifiable {
 
     private var wantsWindowsKey: String { "session.windows.\(computer.id.uuidString)" }
 
-    /// Windows the user wants may be signed in for again: not tried since the session connected, or
-    /// since a connection that had worked was lost.
+    /// Windows the user wants may be signed in for again: not tried since the session connected or a
+    /// connection that had worked was lost, or left half done when the app went to the background.
     @ObservationIgnored private var mayReopenWindows = false
 
     /// Windows on their way.
     private struct WindowSignIn {
-        /// The user asked just now, and is told if it fails.
-        var isRequested: Bool
         /// Whether the sign-in was begun for the windows, rather than by Files.
         var isOwn: Bool
         var task: Task<Void, Never>?
     }
 
     private var windowSignIn: WindowSignIn?
-    /// One the app left behind when it went to the background, to begin again on its return.
-    @ObservationIgnored private var heldWindowSignIn: WindowSignIn?
 
+    /// - Parameter isRequested: The user asked just now, and is told if it fails.
     private func openWindows(isRequested: Bool) {
         mayReopenWindows = false
         windowSignIn?.task?.cancel()
         let wantedBefore = wantsWindows
         wantsWindows = true
-        windowSignIn = WindowSignIn(isRequested: isRequested, isOwn: files.canSignIn)
+        windowSignIn = WindowSignIn(isOwn: files.canSignIn)
         files.signIn()
         // Files may have been signed in already.
         if desktopShell != nil { connectDesk() }
@@ -1011,15 +1007,14 @@ public final class SessionModel: Identifiable {
             self.windowSignIn = nil
             if works {
                 self.savedDefaults?.set(true, forKey: self.wantsWindowsKey)
-            } else if !isRequested, self.files.wasTurnedDown {
-                // Not again until they are asked for, or the next session.
-                self.wantsWindows = false
-            } else if isRequested {
-                let message = self.files.signInFailure ?? (self.files.shell == nil ? nil
-                    : String(localized: "MiniBook signed in, but couldn’t ask Hyprland for its windows.", bundle: #bundle))
-                self.wantsWindows = wantedBefore
-                self.connectDesk()
-                guard let message else { return }
+                return
+            }
+            // Turned down, not again until they are asked for, or the next session.
+            self.wantsWindows = wantedBefore && !self.files.wasTurnedDown
+            let message = self.files.signInFailure ?? (self.files.shell == nil ? nil
+                : String(localized: "MiniBook signed in, but couldn’t ask Hyprland for its windows.", bundle: #bundle))
+            if !self.wantsWindows { self.connectDesk() }
+            if isRequested, let message {
                 self.show(SessionBanner(kind: .information, title: String(localized: "Windows Aren’t Available", bundle: #bundle), message: message))
             }
         }
@@ -1028,25 +1023,22 @@ public final class SessionModel: Identifiable {
     private func cancelWindowSignIn() {
         windowSignIn?.task?.cancel()
         if windowSignIn?.isOwn == true, files.isSigningIn { files.signOut() }
+        windowSignIn = nil
     }
 
-    /// Brings back windows the user left showing, when there is a strip to show them. It may have to ask them something, which waits for
-    /// the app to be on screen.
+    /// Brings back windows the user left showing, when there is a strip to show them. It may have to
+    /// ask them something, which waits for the app to be on screen.
     private func reopenWindows() {
-        guard !isInBackground else { return }
-        let held = heldWindowSignIn
-        heldWindowSignIn = nil
-        guard mayReopenWindows || held != nil, wantsWindows, offersWindows, !showsWindows else { return }
-        openWindows(isRequested: held?.isRequested ?? false)
+        guard !isInBackground, mayReopenWindows, wantsWindows, offersWindows, !showsWindows else { return }
+        openWindows(isRequested: false)
     }
 
     /// A sign-in under way could go on to ask for something with nobody there. One that has asked
     /// already waits with its question, as someone may be fetching the password from another app.
     private func holdWindowSignIn() {
-        guard let windowSignIn, windowSignIn.isOwn, files.isSigningIn, prompts.pending == nil else { return }
+        guard windowSignIn?.isOwn == true, files.isSigningIn, prompts.pending == nil else { return }
         cancelWindowSignIn()
-        heldWindowSignIn = windowSignIn
-        self.windowSignIn = nil
+        mayReopenWindows = true
     }
 
     /// The connection borrowed for windows is gone, most often since the app was away. Windows that
@@ -1078,7 +1070,19 @@ public final class SessionModel: Identifiable {
         desk.focus(window)
     }
 
+    /// Presses an Omarchy shortcut. One for a window is meant for the one shown with the focus, so it
+    /// waits while the desktop has yet to move the focus there.
     public func perform(_ shortcut: OmarchyShortcut) {
+        guard shortcut.actsOnWindow, desk.isChanging else { return press(shortcut) }
+        let window = desk.state?.focusedWindow
+        Task {
+            await desk.waitForChanges()
+            guard let state = desk.state, window == nil || state.focusedWindow == window else { return }
+            press(shortcut)
+        }
+    }
+
+    private func press(_ shortcut: OmarchyShortcut) {
         perform(shortcut.shortcut)
         desk.shortcutSent()
     }

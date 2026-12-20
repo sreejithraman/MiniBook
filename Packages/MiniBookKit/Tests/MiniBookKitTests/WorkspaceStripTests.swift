@@ -298,8 +298,28 @@ import Testing
         desk.beginWatching()
         try await waitUntil { losses > 20 }
         desk.endWatching()
-        // Each keeps a channel on the connection, so there is an end to it.
-        #expect(asked.withLock { $0 } == HyprlandDesk.mostUnfinished)
+        // It keeps a channel on the connection, so nothing more is sent until it ends.
+        #expect(asked.withLock { $0 } == 1)
+    }
+
+    /// Commands sent together may run in any order, and a look among them must not undo what they do.
+    @Test func changesAreMadeInOrderHoweverFastTheyAreAskedFor() async throws {
+        let order = Mutex<[String]>([])
+        let scripted = ScriptedHyprland()
+        let desk = HyprlandDesk(clock: SystemClock())
+        desk.connect(Shell { command in
+            let digit = command.firstMatch(of: /workspace = ..(\d)/).map { String($0.1) }
+            // The first is the slowest.
+            if digit == "2" { try await Task.sleep(for: .milliseconds(80)) }
+            order.withLock { $0.append(digit ?? "look") }
+            return scripted.run(command)
+        })
+        #expect(await desk.look())
+        for number in [2, 4, 5, 3] + Array(repeating: 1, count: 8) + [3] { desk.focus(workspace: number) }
+        #expect(desk.isChanging && desk.state?.currentWorkspace == 3)
+        #expect(await desk.look())
+        #expect(!desk.isChanging && desk.state?.focusedWindow == "0xc1")
+        #expect(order.withLock { $0 } == ["look", "2", "4", "5", "3"] + Array(repeating: "1", count: 8) + ["3", "look"])
     }
 
     @Test func everybodyWhoLooksAtOnceSharesOneLook() async throws {
@@ -428,6 +448,37 @@ private final class HeldFiles: FileTransfer {
         last.disconnect()
     }
 
+    /// A shortcut travels faster than a command, and must not close the window that had the focus.
+    @Test func closingAWindowJustTappedWaitsForItToHaveTheFocus() async throws {
+        let isFocused = Mutex(false)
+        let scripted = ScriptedHyprland()
+        let (fixture, _) = try Self.withSSH {
+            $0.shell = { command in
+                while command.contains("dispatch"), !isFocused.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(5)) }
+                return scripted.run(command)
+            }
+        }
+        let model = try await docked(fixture)
+        defer { model.disconnect() }
+        model.setShowsWindows(true)
+        try await trust(model)
+        let session = fixture.backend.sessions[0]
+        model.focusWindow(try #require(model.desk.state?.windows[2]?.last))
+        model.perform(OmarchyShortcut.close)
+        model.perform(OmarchyShortcut.menu)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(keys(session) == [.leftCommand, .space])
+        isFocused.withLock { $0 = true }
+        try await waitUntil { keys(session) == [.leftCommand, .space, .leftCommand, .w] }
+
+        // One that is gone by then leaves the focus elsewhere, where nothing is to be closed.
+        model.focusWindow(.init(id: "0xdead", label: "", title: ""))
+        model.perform(OmarchyShortcut.close)
+        try await waitUntil { !model.desk.isChanging }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(keys(session).count == 4)
+    }
+
     @Test func windowsLostWithTheSessionComeBackWithIt() async throws {
         let (fixture, connector) = try Self.withSSH(sessions: 2)
         let model = try await docked(fixture)
@@ -476,8 +527,12 @@ private final class HeldFiles: FileTransfer {
         model.sceneDidEnterBackground()
         try await Task.sleep(for: .milliseconds(400))
         #expect(model.prompts.pending == nil && !model.showsWindows)
+        // Opened flat, there is nowhere to show them yet.
+        model.setDeckDocked(false)
         model.sceneWillEnterForeground()
         model.sceneDidBecomeActive()
+        #expect(!model.showsWindows)
+        model.setDeckDocked(true)
         try await trust(model)
         #expect(connector.logins.count == 2)
     }
@@ -525,6 +580,23 @@ private final class HeldFiles: FileTransfer {
         fixture.backend.sessions[0].simulateDisconnect(.connectionLost(detail: ""))
         try await waitUntil { fixture.backend.attempts == 2 && model.phase == .connected }
         #expect(!model.showsWindows && connector.logins.count == 1)
+    }
+
+    /// Whether the app asked or the user did.
+    @Test func turningDownWindowsAskedForIsNotForgottenOnReconnecting() async throws {
+        let (fixture, connector) = try Self.withSSH(sessions: 2) { $0.delay = .milliseconds(50) }
+        fixture.defaults.set(true, forKey: "session.windows.\(fixture.computer.id.uuidString)")
+        let model = try await docked(fixture)
+        defer { model.disconnect() }
+        model.setShowsWindows(true)
+        try await waitUntil { model.prompts.pending != nil }
+        model.prompts.reply(.cancel)
+        try await waitUntil { !model.showsWindows }
+        let logins = connector.logins.count
+        fixture.backend.sessions[0].simulateDisconnect(.connectionLost(detail: ""))
+        try await waitUntil { fixture.backend.attempts == 2 && model.phase == .connected }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(!model.showsWindows && connector.logins.count == logins)
     }
 
     /// Gives up on a command at once, and is otherwise a real clock.

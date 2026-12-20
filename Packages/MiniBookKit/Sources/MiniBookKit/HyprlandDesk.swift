@@ -174,56 +174,56 @@ public final class HyprlandDesk {
     @ObservationIgnored var onConnectionLost: ((Loss, Bool) -> Void)?
 
     @ObservationIgnored private let clock: any AppClock
-    @ObservationIgnored private var shell: (any SSHSessionHandle)?
-    /// Which connection this is.
-    @ObservationIgnored private var generation = 0
+    @ObservationIgnored private var line: Line?
     /// How many views show the windows. Folding the device replaces one deck with another, and the
     /// one going away may be the last to say so.
     @ObservationIgnored private var watchers = 0
     @ObservationIgnored private var isPaused = false
     @ObservationIgnored private var watch: Task<Void, Never>?
-    /// The look under way, which everybody who wants one shares.
-    @ObservationIgnored private var looking: Task<Void, Never>?
-    /// Bumped with every request, so that a look begun before a change cannot undo it on screen.
-    @ObservationIgnored private var latest = 0
-    /// Commands sent on this connection and not finished, whether or not anybody still waits.
-    @ObservationIgnored private var unfinished = 0
-    /// The connection may have ended without a word since the last answer. Otherwise one that does
-    /// not answer is only slow, or the command is, and it is left to carry whatever else it carries.
-    @ObservationIgnored private var isSuspect = false
-    /// A desktop has answered on this connection.
-    @ObservationIgnored private var hasAnswered = false
-    /// The last answer made no sense. One can be bad luck, such as a monitor just coming or going.
-    @ObservationIgnored private var isDoubtful = false
-
     static let interval: Duration = .seconds(2)
     /// This long without an answer, a request is given up.
     static let patience: Duration = .seconds(8)
-    /// A connection that leaves this many commands unfinished is not given more.
-    static let mostUnfinished = 8
     /// How long a shortcut takes to reach the desktop and have its effect.
     static let shortcutDelay: Duration = .milliseconds(300)
+
+    /// One connection and what is known of it. Work left over from one that was replaced touches only
+    /// its own.
+    @MainActor private final class Line {
+        let shell: any SSHSessionHandle
+        /// The look under way, which everybody who wants one shares.
+        var look: Task<Void, Never>?
+        /// The last of the changes on their way. Each waits for the one before: commands sent
+        /// together may run in any order.
+        var change: Task<Void, Never>?
+        /// How many changes were asked for, so that an answer from before one cannot undo it on screen.
+        var changes = 0
+        /// Commands given up that have not ended.
+        var overdue = 0
+        /// The connection may have ended without a word since the last answer. Otherwise one that
+        /// does not answer is only slow, or the command is, and it is left to carry what else it carries.
+        var isSuspect = false
+        /// A desktop has answered.
+        var hasAnswered = false
+        /// The last answer made no sense. One can be bad luck, such as a monitor just coming or going.
+        var isDoubtful = false
+
+        init(_ shell: any SSHSessionHandle) { self.shell = shell }
+    }
 
     init(clock: any AppClock) {
         self.clock = clock
     }
 
     func connect(_ shell: (any SSHSessionHandle)?) {
-        abandonLook()
-        self.shell = shell
-        generation += 1
-        unfinished = 0
+        line = shell.map { Line($0) }
         state = nil
-        hasAnswered = false
-        isDoubtful = false
-        isSuspect = false
         restart()
     }
 
     /// The app was away, or the session had to reconnect: whatever ended that may have ended the
     /// connection too.
     func suspectConnection() {
-        isSuspect = true
+        line?.isSuspect = true
     }
 
     /// A view that shows the windows appeared. Balance with ``endWatching()``.
@@ -258,38 +258,42 @@ public final class HyprlandDesk {
 
     /// A shortcut that may have changed the windows was sent.
     func shortcutSent() {
-        // The first look is yet to come, and somebody may be waiting for it.
-        guard state != nil else { return }
         restart(after: Self.shortcutDelay)
+    }
+
+    /// Whether the desktop has yet to answer for a change shown here already.
+    var isChanging: Bool { line?.change != nil }
+
+    func waitForChanges() async {
+        while let change = line?.change { await change.value }
     }
 
     /// Looks once, or waits for the look under way, and says whether there is a Hyprland to see.
     func look() async -> Bool {
-        let look = looking ?? Task { await ask(.look) }
-        looking = look
+        guard let line else { return false }
+        let look = line.look ?? Task {
+            while let change = line.change { await change.value }
+            await ask(.look, on: line, after: line.changes)
+            line.look = nil
+        }
+        line.look = look
         await look.value
         return state != nil
     }
 
     private var isWatched: Bool { watchers > 0 && !isPaused }
 
-    private func abandonLook() {
-        latest += 1
-        looking?.cancel()
-        looking = nil
-    }
-
     private func restart(after delay: Duration? = nil) {
         watch?.cancel()
         watch = nil
-        guard shell != nil, isWatched else { return }
+        guard line != nil, isWatched else { return }
         let clock = clock
         watch = Task { [weak self] in
             if let delay {
                 try? await clock.sleep(for: delay)
                 guard !Task.isCancelled else { return }
-                // One begun before the change would not show it.
-                self?.abandonLook()
+                // One begun before the shortcut may not show what it did.
+                await self?.line?.look?.value
             }
             while !Task.isCancelled {
                 guard await self?.look() != nil else { return }
@@ -299,33 +303,34 @@ public final class HyprlandDesk {
     }
 
     private func request(_ command: HyprlandCommand) {
-        // Immediate, so that it is counted now: an older answer may be waiting to be read.
-        Task.immediate { await ask(command) }
+        guard let line else { return }
+        line.changes += 1
+        let number = line.changes, before = line.change
+        line.change = Task {
+            await before?.value
+            await ask(command, on: line, after: number)
+            if line.changes == number { line.change = nil }
+        }
     }
 
-    private func ask(_ command: HyprlandCommand) async {
-        // At once, as one that has finished has nothing to share. An abandoned one is cancelled,
-        // and there may be another by now.
-        defer { if case .look = command, !Task.isCancelled { looking = nil } }
-        guard let shell else { return }
-        latest += 1
-        let token = latest
-        let reply = await reply(to: command, from: shell)
-        // Something newer was asked meanwhile, and its answer is the one to show.
-        guard token == latest else { return }
+    /// Asks, and shows the answer unless something has changed since `changes`.
+    private func ask(_ command: HyprlandCommand, on line: Line, after changes: Int) async {
+        guard line === self.line else { return }
+        let reply = await reply(to: command, on: line)
+        guard line === self.line, line.changes == changes else { return }
         switch reply {
         case .desktop(let found):
-            hasAnswered = true
-            isDoubtful = false
-            isSuspect = false
+            line.hasAnswered = true
+            line.isDoubtful = false
+            line.isSuspect = false
             if state != found { state = found }
         case .nonsense:
-            if isDoubtful { state = nil }
-            isDoubtful = true
+            if line.isDoubtful { state = nil }
+            line.isDoubtful = true
         case .none(let loss):
             state = nil
             // Nobody misses what is not on screen. Whoever looks next finds out again.
-            if isWatched, loss == .closed || isSuspect { onConnectionLost?(loss, hasAnswered) }
+            if isWatched, loss == .closed || line.isSuspect { onConnectionLost?(loss, line.hasAnswered) }
         }
     }
 
@@ -337,26 +342,27 @@ public final class HyprlandDesk {
     }
 
     /// Never waits longer than ``patience``, even for a command that ignores being cancelled.
-    private func reply(to command: HyprlandCommand, from shell: any SSHSessionHandle) async -> Reply {
-        guard unfinished < Self.mostUnfinished else { return .none(.silent) }
-        unfinished += 1
-        let generation = generation
+    private func reply(to command: HyprlandCommand, on line: Line) async -> Reply {
+        // Another would only wait behind it.
+        guard line.overdue == 0 else { return .none(.silent) }
         let (replies, reply) = AsyncStream<Reply>.makeStream()
         let clock = clock
         let asking = Task {
             do {
-                let output = try await shell.run(command.commandLine)
+                let output = try await line.shell.run(command.commandLine)
                 reply.yield(HyprlandCommand.state(from: output).map(Reply.desktop) ?? .nonsense)
             } catch TransportError.closed {
                 reply.yield(.none(.closed))
             } catch {
                 reply.yield(.nonsense)
             }
-            if self.generation == generation { unfinished -= 1 }
         }
         let waiting = Task {
             try await clock.sleep(for: Self.patience)
             reply.yield(.none(.silent))
+            line.overdue += 1
+            await asking.value
+            line.overdue -= 1
         }
         defer {
             asking.cancel()
@@ -373,6 +379,14 @@ public enum OmarchyShortcut: Sendable {
     case fullScreen
     case close
     case menu
+
+    /// Whether it does something to the window with the focus.
+    var actsOnWindow: Bool {
+        switch self {
+        case .fullScreen, .close: true
+        case .menu: false
+        }
+    }
 
     public var shortcut: Shortcut {
         switch self {
