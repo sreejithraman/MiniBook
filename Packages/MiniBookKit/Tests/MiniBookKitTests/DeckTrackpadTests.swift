@@ -202,6 +202,36 @@ private func cell(of layout: DeckLayout) -> (width: Double, height: Double) {
         }
     }
 
+    // MARK: The map of workspaces
+
+    /// The map reads its own touches: a window is dragged on it.
+    @Test func aFingerFromBelowTheMapHasTheWholeDeckAndOneOnTheMapStaysTheMaps() {
+        let layout = DeckLayout(in: ViewSize(width: 386, height: 375), mapHeight: 264)
+        var deck = DeckTouchRecognizer()
+        deck.regions = layout.trackpadRegions
+        deck.keys = layout.keys
+        deck.showsKeys = true
+        deck.acceptsKeys = false
+        let onMap = ViewPoint(x: 100, y: 120), onPad = ViewPoint(x: 100, y: 320)
+        #expect(layout.trackpadRegions == [ViewRect(x: 0, y: 270, width: 386, height: 105)])
+        let claimsMap = deck.claims(onMap), claimsPad = deck.claims(onPad)
+        #expect(!claimsMap && claimsPad)
+        _ = send(&deck, sample(.began, onPad, at: 0))
+        #expect(deck.growth == 0)
+        _ = send(&deck, sample(.moved, ViewPoint(x: 100, y: 270), at: 0.05))
+        #expect(deck.growth > 0 && deck.growth < 1, "the map fades as the finger nears it")
+        #expect(trackpad(send(&deck, sample(.moved, onMap, at: 0.1))).map(\.phase) == [.moved])
+        #expect(deck.growth == 1)
+        // A second finger joins in to scroll, instead of pressing a window.
+        let claimsMapNow = deck.claims(onMap)
+        #expect(claimsMapNow)
+        #expect(trackpad(send(&deck, sample(.began, ViewPoint(x: 200, y: 120), at: 0.2, finger: 2))).map(\.phase) == [.began])
+        _ = send(&deck, sample(.ended, ViewPoint(x: 200, y: 120), at: 0.3, finger: 2))
+        _ = send(&deck, sample(.ended, onMap, at: 0.3))
+        let claimsMapAfter = deck.claims(onMap)
+        #expect(deck.growth == 0 && !claimsMapAfter)
+    }
+
     // MARK: Typing
 
     @Test func aKeyGoesDownAndUpWhenItsFingerLifts() {
