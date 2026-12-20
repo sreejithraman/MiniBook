@@ -96,7 +96,8 @@ options:
   --resize WxH       resize the virtual displays after a second (session)
   --type TEXT        type text into the Mac (session)
   --copy TEXT        put text on the Mac's clipboard (session)
-  --clipboard-dump   print every type and size of each clipboard the Mac announces (session)
+  --clipboard-dump   print the type, size and first bytes of everything copied on the Mac, which can
+                     include passwords (session)
   --loss PERCENT     drop this share of media datagrams, each way (session)
   --loss-after SECS  leave each media flow alone for this long first, so the session starts cleanly (session)
   --reorder PERCENT  deliver this share of media datagrams one place late (session)
