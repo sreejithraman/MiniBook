@@ -70,7 +70,8 @@ public final class FileAccessModel {
     public private(set) var isSigningIn = false
     /// Why the last sign-in failed, while a transfer that cannot browse is ready.
     public private(set) var signInFailure: String?
-    /// The last sign-in ended because the user did not answer it, or did not trust the server.
+    /// The last sign-in ended because the user did not answer it or did not trust the server, or the
+    /// server did not accept the login. Trying again would only ask again.
     @ObservationIgnored private(set) var wasTurnedDown = false
     /// Called whenever ``transfer`` changes, with the new value. The session hands it to its
     /// ``TransferQueue``.
@@ -246,7 +247,7 @@ public final class FileAccessModel {
             case .failure(.cancelled):
                 self.wasTurnedDown = true
             case .failure(let error):
-                self.wasTurnedDown = error == .hostKeyRejected
+                self.wasTurnedDown = error == .hostKeyRejected || error == .authenticationFailed
                 self.failure = error.fileAccessMessage(server: target.server)
             }
             self.refresh(transferChanged: self.own != nil)

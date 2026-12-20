@@ -262,7 +262,7 @@ public final class HyprlandDesk {
     }
 
     /// Whether the desktop has yet to answer for a change shown here already.
-    var isChanging: Bool { state != nil && line?.change != nil }
+    var isChanging: Bool { line?.change != nil }
 
     func waitForChanges() async {
         while let change = line?.change { await change.value }

@@ -486,6 +486,7 @@ private final class HeldFiles: FileTransfer {
         model.focusWindow(try #require(model.desk.state?.windows[2]?.last))
         model.perform(OmarchyShortcut.close)
         await model.desk.waitForChanges()
+        model.perform(OmarchyShortcut.close)
         try await Task.sleep(for: .milliseconds(50))
         #expect(keys(session).count == 4)
     }
@@ -567,6 +568,14 @@ private final class HeldFiles: FileTransfer {
         model.sceneWillEnterForeground()
         model.sceneDidBecomeActive()
         try await waitUntil { connector.logins.count == 3 && model.desk.state != nil }
+
+        // One that turns the login down would only do so again, and could ask for a passphrase each time.
+        connector.server.failure = .authenticationFailed
+        await connector.handles[1].close()
+        try await waitUntil { connector.logins.count == 4 && !model.showsWindows }
+        model.setDeckDocked(false)
+        model.setDeckDocked(true)
+        #expect(!model.showsWindows && connector.logins.count == 4)
     }
 
     /// The connection is the one Files uses, so closing it would cut off whatever it is moving.

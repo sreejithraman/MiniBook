@@ -1072,11 +1072,13 @@ public final class SessionModel: Identifiable {
         desk.focus(window)
     }
 
-    /// Presses an Omarchy shortcut. One for a window is meant for the one shown with the focus, so it
-    /// waits while the desktop has yet to move the focus there, and is dropped if that fails.
+    /// Presses an Omarchy shortcut. One for a window is meant for the one shown with the focus, where
+    /// windows are shown. It waits while the desktop has yet to move the focus there, and is dropped
+    /// if that fails or if none is shown to have it.
     public func perform(_ shortcut: OmarchyShortcut) {
-        guard shortcut.actsOnWindow, desk.isChanging else { return press(shortcut) }
-        guard let window = desk.state?.focusedWindow else { return }
+        guard shortcut.actsOnWindow, let state = desk.state else { return press(shortcut) }
+        guard let window = state.focusedWindow else { return }
+        guard desk.isChanging else { return press(shortcut) }
         Task {
             await desk.waitForChanges()
             guard desk.state?.focusedWindow == window else { return }
