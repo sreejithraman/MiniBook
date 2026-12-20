@@ -60,6 +60,12 @@ Each layer depends only on the ones below it.
   for HDR (`VirtualDisplayRequest.wantsHDR`, `SessionOptions.wantsHDR`) while High Dynamic Range is
   on and the screen showing a display can show it; the back end grants it where the device decodes
   it and the Mac makes it.
+- **A session nobody can see is given up; one in Picture in Picture is not.** iOS suspends an app soon
+  after it leaves the screen, and a Mac would go on holding the stream for it. So a dormant session
+  (`SessionModel.isDormant`) is suspended at once, ended cleanly after a grace period and dialled
+  again on return. Picture in Picture keeps the app running, which needs the audio background mode.
+  Its picture comes from `PictureInPictureFeed`, a sample buffer layer, since iOS ends an app that
+  uses the GPU in the background.
 - **The simulated back end ships in the app.** It powers the demo computer, the UI tests and the
   screenshots through named scenarios (`ScenarioCatalog`).
 - **C libraries keep to one thread each.** libssh2 runs non-blocking on a serial queue; LibVNCClient

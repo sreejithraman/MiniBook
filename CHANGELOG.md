@@ -6,6 +6,11 @@ made from the section for its version, so write entries as plain text for tester
 
 ## 1.1.0
 
+- Picture in Picture: go to another app and your session stays live in a small window, with sound,
+  instead of disconnecting after about 25 seconds. You can also start it from More, or turn off Start
+  Automatically in Settings. Try it on cellular, and for longer than a minute.
+- Coming back after a longer time away picks up quietly, with your last picture still clear, instead
+  of warning that the connection was interrupted.
 - At home, browsing a Mac's files over SSH works with Tailscale off, even if you saved the Mac by its
   Tailscale address. Try it by connecting on your home Wi-Fi and opening Files.
 - High Performance video from WayShare servers keeps moving on cellular and weak Wi-Fi. Lost data

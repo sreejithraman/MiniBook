@@ -77,7 +77,15 @@ public final class SessionModel: Identifiable {
 
     public nonisolated let id: UUID
     public private(set) var computer: ComputerConfiguration
-    public private(set) var phase: SessionPhase = .connecting(nil)
+    public private(set) var phase: SessionPhase = .connecting(nil) {
+        didSet {
+            switch phase {
+            case .failed, .ended, .closed: endResuming()
+            case .connecting, .connected, .reconnecting: break
+            }
+            endStalePictureInPicture()
+        }
+    }
     public private(set) var info: SessionInfo?
     public private(set) var layout: DesktopLayout = .empty
     public private(set) var features = SessionFeatures()
@@ -102,6 +110,15 @@ public final class SessionModel: Identifiable {
     public private(set) var externalDisplayMode: ExternalDisplayMode = .mirror
     /// True once the shown display has produced a frame in the current connection.
     public private(set) var hasFirstFrame = false
+    /// The connection was given up while the app was away and is being picked up again, with nothing
+    /// wrong so far: the last picture stays clear, with no notice of a lost connection over it.
+    public private(set) var isResuming = false
+    /// Picture in Picture can show this session, as the system last said.
+    public private(set) var isPictureInPictureAvailable = false
+    /// The session's picture is in a Picture in Picture window.
+    public private(set) var isPictureInPictureActive = false
+    /// The person paused the Picture in Picture window.
+    public private(set) var isPictureInPicturePaused = false
     /// Set when the user picks "Edit Computer" from a failure; the library opens the editor.
     public private(set) var wantsEditor = false
     /// Tailscale on this device, as of the last connection attempt or return to the app.
@@ -122,6 +139,8 @@ public final class SessionModel: Identifiable {
 
     /// Draws the shown display. Views host its layer; nothing else talks to it.
     @ObservationIgnored public let renderer = DisplayRenderer()
+    /// The shown display again, for Picture in Picture.
+    @ObservationIgnored public let pictureInPictureFeed = PictureInPictureFeed()
     /// Pastes bringing this device's clipboard over, and the input that arrived meanwhile.
     @ObservationIgnored private var pastesInFlight = 0
     @ObservationIgnored private var heldDuringPaste: [HeldInput] = []
@@ -209,8 +228,14 @@ public final class SessionModel: Identifiable {
     @ObservationIgnored private var networkChanges: AsyncStream<Void>?
     /// Attempts begun by changes of network since the user last did something about the failure.
     @ObservationIgnored private var networkRetries = 0
-    /// The app is in the background: nothing is drawn, and nothing dials.
+    /// The app is in the background: nothing is drawn.
     @ObservationIgnored public private(set) var isInBackground = false
+    /// Nobody can see the session: the app is in the background without Picture in Picture (or it is
+    /// paused, or the device locked). The session is suspended, and nothing dials.
+    @ObservationIgnored public private(set) var isDormant = false
+    @ObservationIgnored private var isDeviceLocked = false
+    /// Ends ``isResuming`` when picking the connection up again takes long.
+    @ObservationIgnored private var resumingTask: Task<Void, Never>?
     /// The app is active (not behind Control Center, the app switcher or the lock screen).
     @ObservationIgnored private var isActive = true
     /// The pane changed while the app was not active; it is looked at again on return.
@@ -220,7 +245,9 @@ public final class SessionModel: Identifiable {
     /// When the session's window last moved to another screen, by the injected clock.
     @ObservationIgnored private var windowMovedAt: Double?
     /// A reconnect waiting for the app to return to the foreground: the attempts used so far.
-    @ObservationIgnored private var heldReconnect: Int?
+    @ObservationIgnored private var heldReconnect: Int? {
+        didSet { endStalePictureInPicture() }
+    }
     /// Until this uptime, just back from the background, a dropped connection is dialled again at
     /// once, without counting the attempt (once).
     @ObservationIgnored private var foregroundRedialUntil: Double?
@@ -263,6 +290,10 @@ public final class SessionModel: Identifiable {
     @ObservationIgnored public var onDeckKey: ((KeyCode) -> Void)?
     /// Plays haptics for gesture milestones; set by the platform layer.
     @ObservationIgnored public var onFeedback: ((InteractionEffect.Feedback) -> Void)?
+    /// Starts (`true`) or ends (`false`) Picture in Picture; set by the platform layer.
+    @ObservationIgnored public var onPictureInPictureRequest: ((Bool) -> Void)?
+    /// Called when ``isDormant`` changes: what keeps the app running ends soon, or does not.
+    @ObservationIgnored var onDormancyChanged: (() -> Void)?
     /// Called once when the session reaches ``SessionPhase/closed``.
     @ObservationIgnored var onClose: ((SessionModel) -> Void)?
 
@@ -300,6 +331,7 @@ public final class SessionModel: Identifiable {
         fileDrags = FileDragModel(transfers: transfers)
         fileDrags.host = self
         audio.isMuted = isAudioMuted
+        renderer.setFrameTap { [pictureInPictureFeed] in pictureInPictureFeed.submit($0) }
         files.onTransferChanged = { [weak self] transfer in
             guard let self else { return }
             self.transfers.setTransfer(transfer)
@@ -307,6 +339,13 @@ public final class SessionModel: Identifiable {
         }
         transfers.destinationDirectory = dependencies.downloadsDirectory
         prompts.isComputerSaved = computer.isDemo || dependencies.repository?.record(id: computer.id) != nil
+        prompts.onPending = { [weak self] in
+            // Once the broker has finished putting the question.
+            Task { @MainActor in
+                guard let self, self.isInBackground, self.prompts.pending != nil else { return }
+                self.holdReconnect()
+            }
+        }
         prompts.onRememberUsername = { [weak self] username in
             guard let self, !self.computer.isDemo, let repository = self.dependencies.repository else { return }
             if !username.isEmpty { self.computer.username = username }
@@ -346,7 +385,8 @@ public final class SessionModel: Identifiable {
     public var statusLine: String {
         switch phase {
         case .connecting(let step): return step?.title ?? String(localized: "Connecting…", bundle: #bundle)
-        case .reconnecting: return String(localized: "Reconnecting…", bundle: #bundle)
+        case .reconnecting:
+            return isResuming ? String(localized: "Resuming…", bundle: #bundle) : String(localized: "Reconnecting…", bundle: #bundle)
         case .failed: return String(localized: "Not Connected", bundle: #bundle)
         case .ended, .closed: return String(localized: "Disconnected", bundle: #bundle)
         case .connected:
@@ -374,7 +414,7 @@ public final class SessionModel: Identifiable {
     /// in the middle of the stage, where the deck would cover them. (Folded like a laptop the deck
     /// has a pane of its own and draws ``SessionUIState/deckSurface`` throughout.)
     public var shownDeckSurface: DeckSurface? {
-        phase == .connected ? uiState.deckSurface : nil
+        phase == .connected || isResuming ? uiState.deckSurface : nil
     }
 
     // MARK: Connection life cycle
@@ -615,7 +655,7 @@ public final class SessionModel: Identifiable {
         if session.info.isEncrypted, dependencies.repository?.record(id: computer.id) != nil {
             try? dependencies.secrets.setSecret("1", for: .encryptedBefore(for: computer), protection: computer.passwordProtection.withoutUserPresence)
         }
-        if isInBackground {
+        if isDormant {
             // Reconnected while the app is away: nothing may draw or play until it is back.
             setSuspended(true, session)
         }
@@ -671,7 +711,7 @@ public final class SessionModel: Identifiable {
 
     private func startCapabilityConsumers(for session: any RemoteSession) {
         let capabilities = session.capabilities
-        if !isInBackground, let output = capabilities.audio.value {
+        if !isDormant, let output = capabilities.audio.value {
             audio.start(output.chunks())
         }
         // Files come from where the session is. The away address is an SSH server of its own, which
@@ -760,13 +800,16 @@ public final class SessionModel: Identifiable {
             if previous?.id != display.id {
                 uiState.pointer = PixelPoint(x: Double(display.pixelSize.width) / 2, y: Double(display.pixelSize.height) / 2)
             }
+            let shown = renderer.frameCount
             renderer.start(frames: session.frames(for: display.id), cursor: session.cursor())
             renderer.setLocalPointer(uiState.pointer)
             let token = attempt
             sessionTasks.append(Task { [weak self, renderer] in
-                await renderer.firstFrame()
+                // After a reconnect the renderer still has the last connection's picture.
+                await renderer.frame(after: shown)
                 guard let self, self.attempt == token, !Task.isCancelled else { return }
                 self.hasFirstFrame = true
+                self.endResuming()
             })
         }
         pushGeometry()
@@ -837,6 +880,8 @@ public final class SessionModel: Identifiable {
     /// Dials again after `attemptsUsed` automatic attempts, after a pause, unless they are used up.
     private func scheduleReconnect(after attemptsUsed: Int, lastFailure: ConnectionFailure?, reason: DisconnectReason? = nil) {
         let policy = dependencies.reconnection
+        // Whatever happens next, the connection did not simply come back.
+        if lastFailure != nil { endResuming() }
         guard attemptsUsed < policy.attempts else {
             // The real failure, with its own ways forward, rather than a generic "connection lost".
             if let lastFailure {
@@ -850,7 +895,7 @@ public final class SessionModel: Identifiable {
         phase = .reconnecting(attempt: next)
         attempt += 1
         let token = attempt
-        if isInBackground {
+        if mustNotDial {
             // Attempts made while the app is suspended fail for that reason alone, and would use
             // up the attempts before the user is back.
             heldReconnect = attemptsUsed
@@ -860,6 +905,7 @@ public final class SessionModel: Identifiable {
             // The connection did not survive the time in the background. That says nothing about
             // the network now, so the first dial after returning is immediate and not counted.
             foregroundRedialUntil = nil
+            beginResuming()
             beginConnecting(reconnectAttempt: attemptsUsed)
             return
         }
@@ -868,7 +914,7 @@ public final class SessionModel: Identifiable {
             try? await clock.sleep(for: delay)
             guard let self, self.attempt == token, !Task.isCancelled else { return }
             self.connectTask = nil
-            if self.isInBackground {
+            if self.mustNotDial {
                 self.heldReconnect = attemptsUsed
             } else {
                 self.beginConnecting(reconnectAttempt: next)
@@ -903,6 +949,7 @@ public final class SessionModel: Identifiable {
     public func reconnect() {
         guard session == nil, connectTask == nil else { return }
         heldReconnect = nil
+        endResuming()
         networkRetries = 0
         beginConnecting(reconnectAttempt: nil)
     }
@@ -940,6 +987,7 @@ public final class SessionModel: Identifiable {
     private func close() {
         guard phase != .closed else { return }
         phase = .closed
+        onPictureInPictureRequest?(false)
         bannerTask?.cancel()
         networkWatch?.cancel()
         networkChanges = nil
@@ -957,6 +1005,8 @@ public final class SessionModel: Identifiable {
     public func sceneDidResignActive() {
         renderer.suspendDrawing()
         externalRenderer.suspendDrawing()
+        // Picture in Picture may start from what its layer holds now.
+        pictureInPictureFeed.refresh()
         isActive = false
         if sizerTask != nil {
             // A resize asked for just now waits too; the pane is looked at again on return.
@@ -973,6 +1023,7 @@ public final class SessionModel: Identifiable {
         isActive = true
         renderer.resumeDrawing()
         externalRenderer.resumeDrawing()
+        if !isPictureInPictureActive { pictureInPictureFeed.rest() }
         if paneChangedWhileInactive {
             paneChangedWhileInactive = false
             paneChanged()
@@ -987,17 +1038,32 @@ public final class SessionModel: Identifiable {
 
     public func sceneDidEnterBackground() {
         isInBackground = true
-        // The remote pause is asynchronous. Invalidate queued audio and stop the local
-        // engine now, even if the connection keeps delivering chunks in the meantime.
-        audio.stop()
+        updateDormancy()
+        settlePictureInPicture()
         // Whoever has the device next must pass Face ID again before protected secrets are used.
         prompts.lockProtectedSecrets()
         // Already stopped when the app resigned active; this covers a path that skipped that.
         renderer.suspendDrawing()
         externalRenderer.suspendDrawing()
         clipboard.setActive(false)
-        guard let session else { return }
-        setSuspended(true, session)
+    }
+
+    /// Suspends the session when nobody can see it any more, and resumes it when somebody can.
+    private func updateDormancy() {
+        let isWatched = isPictureInPictureActive && !isPictureInPicturePaused && !isDeviceLocked
+        let dormant = isInBackground && !isWatched
+        guard dormant != isDormant else { return }
+        isDormant = dormant
+        guard dormant else {
+            onDormancyChanged?()
+            wake()
+            return
+        }
+        // The remote pause is asynchronous. Invalidate queued audio and stop the local
+        // engine now, even if the connection keeps delivering chunks in the meantime.
+        audio.stop()
+        if let session { setSuspended(true, session) }
+        onDormancyChanged?()
     }
 
     private func setSuspended(_ suspended: Bool, _ session: any RemoteSession) {
@@ -1008,25 +1074,142 @@ public final class SessionModel: Identifiable {
         }
     }
 
-    /// Back from the background. A connection that ended meanwhile is dialled again at once, and
-    /// so is one that turns out not to have survived (within ``foregroundRedialWindow``).
     public func sceneWillEnterForeground() {
         let wasInBackground = isInBackground
         isInBackground = false
+        isDeviceLocked = false
         clipboard.setActive(true)
+        updateDormancy()
+        dialHeldReconnect()
+        // The user may have been away to turn on Tailscale, or Wi-Fi.
+        if wasInBackground, hasFailedToReachHost { reconnect() }
+    }
+
+    /// Somebody can see the session again. A connection that ended meanwhile is dialled again at
+    /// once, and so is one that turns out not to have survived (within ``foregroundRedialWindow``).
+    private func wake() {
         if let session { setSuspended(false, session) }
-        guard wasInBackground else { return }
         if let output = session?.capabilities.audio.value {
             audio.start(output.chunks())
         }
         foregroundRedialUntil = dependencies.clock.uptime + Self.foregroundRedialWindow
-        if let attemptsUsed = heldReconnect {
-            heldReconnect = nil
-            foregroundRedialUntil = nil
-            beginConnecting(reconnectAttempt: attemptsUsed)
-        } else if hasFailedToReachHost {
-            // The user may have been away to turn on Tailscale, or Wi-Fi.
-            reconnect()
+        dialHeldReconnect()
+    }
+
+    private func dialHeldReconnect() {
+        guard let attemptsUsed = heldReconnect, !mustNotDial else { return }
+        heldReconnect = nil
+        foregroundRedialUntil = nil
+        beginResuming()
+        beginConnecting(reconnectAttempt: attemptsUsed)
+    }
+
+    /// Nothing dials while the app is about to be suspended, nor, even with Picture in Picture up,
+    /// when the owner may have to be asked for a password or key: iOS asks only in the foreground.
+    private var mustNotDial: Bool { isDormant || mayNeedOwnerInForeground }
+
+    private var mayNeedOwnerInForeground: Bool {
+        isInBackground && (computer.passwordProtection.requiresUserPresence || computer.tunnel.isEnabled)
+    }
+
+    /// Stops an automatic reconnect under way and leaves it for the return to the app.
+    private func holdReconnect() {
+        guard let connectTask, case .reconnecting(let shown) = phase else { return }
+        connectTask.cancel()
+        self.connectTask = nil
+        attempt += 1
+        prompts.cancelPending()
+        heldReconnect = max(0, shown - 1)
+    }
+
+    // MARK: Picking up again
+
+    /// How long picking a connection up again may take before the screen says that it is reconnecting.
+    static let quietResumeTime: Duration = .seconds(4)
+
+    private func beginResuming() {
+        isResuming = true
+        resumingTask?.cancel()
+        let clock = dependencies.clock
+        resumingTask = Task { [weak self] in
+            try? await clock.sleep(for: Self.quietResumeTime)
+            guard !Task.isCancelled else { return }
+            self?.endResuming()
+        }
+    }
+
+    private func endResuming() {
+        resumingTask?.cancel()
+        resumingTask = nil
+        if isResuming { isResuming = false }
+    }
+
+    // MARK: Picture in Picture
+
+    /// Whether leaving the app should put the session in a Picture in Picture window.
+    public var startsPictureInPictureAutomatically: Bool {
+        hasLivePicture && !computer.isDemo && SessionPreferences(defaults: dependencies.defaults).startsPictureInPicture
+    }
+
+    public func setPictureInPictureAvailable(_ available: Bool) {
+        if available != isPictureInPictureAvailable { isPictureInPictureAvailable = available }
+    }
+
+    /// Whether ``togglePictureInPicture()`` is offered: there has to be a live picture to show.
+    public var canTogglePictureInPicture: Bool {
+        isPictureInPictureActive || isPictureInPictureAvailable && hasLivePicture
+    }
+
+    private var hasLivePicture: Bool { phase == .connected && hasFirstFrame }
+
+    /// Starts Picture in Picture, or ends it.
+    public func togglePictureInPicture() {
+        onPictureInPictureRequest?(!isPictureInPictureActive)
+    }
+
+    /// The Picture in Picture window is about to appear, or has gone. While it is up the session
+    /// goes on in the background: pictures, sound, and reconnecting if the connection drops.
+    public func pictureInPictureChanged(isActive: Bool) {
+        guard isActive != isPictureInPictureActive else { return }
+        isPictureInPictureActive = isActive
+        isPictureInPicturePaused = false
+        pictureInPictureFeed.setLive(isActive)
+        if !isActive, self.isActive { pictureInPictureFeed.rest() }
+        updateDormancy()
+        settlePictureInPicture()
+    }
+
+    /// The window's own play and pause button. Paused in the background, the session is treated as
+    /// if the window were not there.
+    public func setPictureInPicturePaused(_ paused: Bool) {
+        guard isPictureInPictureActive, paused != isPictureInPicturePaused else { return }
+        isPictureInPicturePaused = paused
+        pictureInPictureFeed.setLive(!paused)
+        updateDormancy()
+        settlePictureInPicture()
+    }
+
+    /// After the window appears or plays again, or the app leaves the screen under it: nothing that
+    /// happened before may leave it showing a session that cannot go on.
+    private func settlePictureInPicture() {
+        endStalePictureInPicture()
+        if isPictureInPictureActive, mayNeedOwnerInForeground || isInBackground && prompts.pending != nil { holdReconnect() }
+    }
+
+    /// The device is locked, or unlocked again. Picture in Picture does not show on a locked device.
+    public func deviceLockChanged(isLocked: Bool) {
+        isDeviceLocked = isLocked
+        updateDormancy()
+        settlePictureInPicture()
+    }
+
+    /// A window that can only show an old picture goes away, rather than pass for a live one.
+    private func endStalePictureInPicture() {
+        guard isPictureInPictureActive, !isPictureInPicturePaused else { return }
+        switch phase {
+        case .failed, .ended, .closed: onPictureInPictureRequest?(false)
+        case .reconnecting where heldReconnect != nil: onPictureInPictureRequest?(false)
+        case .connecting, .connected, .reconnecting: break
         }
     }
 
@@ -1038,8 +1221,10 @@ public final class SessionModel: Identifiable {
     /// otherwise hold the virtual display and the High Performance seat, or wait on a connection
     /// iOS soon reclaims anyway (rootshell: 38 of 40 unexpected disconnects were that).
     public func backgroundTimeExpired() async {
-        guard isInBackground else { return }
+        guard isDormant else { return }
         if let session {
+            // Nothing is wrong: the screen must not say so when the app comes back.
+            isResuming = true
             releaseAllInput(notifyingRemote: false)
             tearDownSession()
             let ssh = takeTunnel()
@@ -1048,12 +1233,8 @@ public final class SessionModel: Identifiable {
             phase = .reconnecting(attempt: 1)
             await session.disconnect()
             await ssh?.close()
-        } else if let connectTask, case .reconnecting(let shown) = phase {
-            connectTask.cancel()
-            self.connectTask = nil
-            attempt += 1
-            prompts.cancelPending()
-            heldReconnect = max(0, shown - 1)
+        } else {
+            holdReconnect()
         }
     }
 
