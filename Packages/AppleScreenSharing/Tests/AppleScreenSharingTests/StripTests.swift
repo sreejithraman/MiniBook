@@ -7,18 +7,18 @@ import Foundation
 import SwiftSRTP
 import Testing
 
+/// Strips that predict across places, as x265 makes them: passed on unchanged, and stopped by a loss.
 @Suite struct StripTests {
     @Test func wraparoundAndReorderingPreserveTheOriginalSlices() throws {
         let strips = WayShareStrips()
-        var decoder = VideoDepacketizer()
         var units: [AccessUnit] = []
         for index in [3, 2, 0, 1, 4] {
             for data in WayShareVideo.packets(index).reversed() {
                 var packet = try RTPPacket.parse(data)
                 // Strip 1's three packets cross the RTP sequence boundary.
                 packet.sequence &-= 1101
-                for result in strips.push(packet, at: .now, decoder: &decoder) {
-                    if case .picture(let unit) = result { units.append(unit) } else { Issue.record("unexpected loss") }
+                for result in strips.push(packet, at: .now) {
+                    if case .strip(let unit) = result { units.append(unit) } else { Issue.record("unexpected loss") }
                 }
             }
         }
@@ -30,20 +30,21 @@ import Testing
 
     @Test func aMalformedTrailerIsNeverDecoded() throws {
         let strips = WayShareStrips()
-        var decoder = VideoDepacketizer()
         for data in WayShareVideo.packets(0) {
             var packet = try RTPPacket.parse(data)
             if packet.marker { packet.payload[packet.payload.endIndex - 1] = 0 }
-            let results = strips.push(packet, at: .now, decoder: &decoder)
+            let results = strips.push(packet, at: .now)
             if packet.marker { #expect(results == [.loss]) }
         }
-        #expect(decoder.isWaitingForRestart)
+        #expect(strips.needsRefresh)
+        #expect(!strips.showsWholeDisplay)
     }
 
     @Test(arguments: [1, 3])
     func aMissingStripRequiresAKeyframeEvenOnAStillDesktop(missing: Int) async throws {
         var timing = FakeMac.quick
-        timing.repeatInterval = .seconds(3)
+        timing.stripStartGap = .milliseconds(50)
+        timing.stripRequestGap = .seconds(60)
         let peer = try await FakeMac(timing: timing, decodes: false)
         defer { peer.receiver.stop() }
         var offer = FakeMac.offer
@@ -60,9 +61,12 @@ import Testing
         #expect(peer.receiver.videoStatistics(leg: 0).pictures == 0)
         #expect(await peer.nextRequests("a new intra picture") == ["keyframe request"])
 
-        // Expiring a delta while waiting for the keyframe must respect the retry interval.
+        // A delta that cannot be shown while waiting for the keyframe must not bring on another
+        // request. Without strip 3 before it, it also expires.
         for packet in WayShareVideo.packets(4) { peer.channel.arrive(try sender.protect(packet)) }
-        await until("the delta expires", timeout: .seconds(1)) { peer.events.filter { $0 == "loss" }.count == 2 }
+        if missing == 3 {
+            await until("the delta expires", timeout: .seconds(1)) { peer.events.filter { $0 == "loss" }.count == 2 }
+        }
         await peer.settle()
         #expect(peer.requests().isEmpty)
 
@@ -82,17 +86,16 @@ import Testing
 
     @Test func aGapInsideAFragmentNeverReachesTheDecoder() throws {
         let strips = WayShareStrips()
-        var decoder = VideoDepacketizer()
         let now = ContinuousClock.now
         for index in 0..<4 {
             for (offset, data) in WayShareVideo.packets(index).enumerated() where index != 1 || offset != 1 {
                 let packet = try RTPPacket.parse(data)
-                let results = strips.push(packet, at: now, decoder: &decoder)
+                let results = strips.push(packet, at: now)
                 if index > 0 { #expect(results.isEmpty) }
             }
         }
-        #expect(strips.expire(at: now + .seconds(1), decoder: &decoder) == .loss)
-        #expect(decoder.isWaitingForRestart)
+        #expect(strips.expire(at: now + .seconds(1)).filter { $0 == .loss }.count == 1)
+        #expect(!strips.showsWholeDisplay)
         #expect(strips.deadline == nil)
     }
 }

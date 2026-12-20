@@ -11,7 +11,8 @@ public struct AccessUnit: Sendable, Equatable {
     public var nalUnits: [Data]
     /// Starts a decodable sequence: an intra picture together with its parameter sets.
     public var isKeyframe: Bool
-    /// The Mac's mark on a picture predicted only from one the viewer acknowledged.
+    /// The Mac's mark on a picture predicted only from one the viewer acknowledged; on a strip, that
+    /// it is intra and mends its part of the display.
     public var isRefresh: Bool
     /// The Mac asked for this picture to be acknowledged.
     public var wantsAcknowledgement: Bool
@@ -181,8 +182,11 @@ public struct VideoDepacketizer: Sendable {
     /// few slices); aggregation packets of two-byte units could otherwise make millions.
     static let maximumUnits = 1024
 
-    public init(codec: MediaVideoCodec = .hevc) {
+    /// - Parameter waitsForKeyframe: Withhold pictures until a keyframe. Off for a caller that
+    ///   knows better which pictures can be decoded.
+    public init(codec: MediaVideoCodec = .hevc, waitsForKeyframe: Bool = true) {
         self.codec = codec
+        isWaitingForRestart = waitsForKeyframe
     }
 
     public mutating func push(_ packet: RTPPacket) -> Output {

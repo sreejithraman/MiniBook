@@ -486,8 +486,8 @@ decode HEVC 4:4:4:
 
 **Strips**. For [WayShare v0.4.0](https://github.com/wesleygrimes/wayshare/blob/v0.4.0/src/encode/mod.rs)
 MiniBook offers HEVC with `tilesPerFrame` set to 4. A Mac still gets one picture per display.
-WayShare encodes four horizontal strips in one prediction chain. Each strip is a quarter of the
-display height rounded up to 16 rows. The bottom of the last strip may need cropping.
+WayShare encodes four horizontal strips as the pictures of one HEVC sequence. Each strip is a
+quarter of the display height rounded up to 16 rows. The bottom of the last strip may need cropping.
 
 The [packetizer](https://github.com/wesleygrimes/wayshare/blob/v0.4.0/src/hp/packetizer.rs) sends
 each strip on its own SSRC (aligned base plus strip index), with independent packet numbers.
@@ -495,8 +495,8 @@ The packet count and marker apply to that strip. A 16-bit decoding order number 
 payload header, including on every fragment. It advances once per transmitted strip, skipping
 unchanged regions without leaving gaps. The final slice has an escaped control trailer whose
 end-of-display bit marks the last strip sent. MiniBook submits the strips in decoding order to
-one decoder and publishes a complete frame at that mark, retaining unchanged strips. A lost
-strip requires a new keyframe.
+one decoder and publishes a complete frame at that mark, retaining unchanged strips. What a lost
+strip costs is under [Loss and recovery with WayShare](#loss-and-recovery-with-wayshare).
 
 ### Sound
 
@@ -546,6 +546,45 @@ What follows for a viewer:
   of a stream, separates the two.
 - **A 6 Mbit/s downlink is not enough to start the full profile**; a cap of 4 Mbit/s imposed
   mid-session dropped datagrams at once.
+
+### Loss and recovery with WayShare
+
+From the source of WayShare v0.4.0, and from sessions with it on a Hyprland desktop:
+
+- **It resends nothing and repairs nothing.** It has no retransmission and no forward error
+  correction. It reads picture acknowledgements and the loss figures in reports, and uses neither.
+- **Its one repair is a refresh of the whole display**: an IDR picture in the top strip and intra
+  pictures in the other three. That took 34–56 packets for a test pattern and 42–174 with a window of
+  text. With 2 % of packets dropped, 4 of 18 refreshes arrived whole but 45 of their 72 strips did. The
+  encoder can refresh one strip, but no request reaches that.
+- **One refresh in half a second.** A request within 500 ms of the last one it answered is dropped. Any
+  three requests within 2 s, at least 100 ms apart, also cut the bitrate by 30 %.
+- **A strip is predicted only from the strip before it at the same place** by the VAAPI encoder, which
+  is what makes independent recovery possible. Each slice header still lists the latest strip of
+  every place, so a decoder given the stream as it is misses pictures after any loss. The x265
+  encoder may predict from any of the last four strips.
+- **Its bitrate ignores loss.** The target follows 90 % of the bandwidth the viewer reports and falls
+  when the one-way delay grows by 100 ms. From 20 Mbit/s it rises 8 % a second. The packet-train
+  estimate read 60,000 kbit/s on a Wi-Fi path that lost 3–14 % of the packets above 15 Mbit/s.
+
+What follows for a viewer:
+
+- **Number the strips anew.** MiniBook rewrites each slice header so that it names only strips the
+  decoder was given (the coded data behind the header is untouched). A loss then concerns one
+  place: the others carry on, the damaged one goes on from its last good strip, and any intra strip
+  that arrives whole mends its place without the rest of the refresh.
+- **Show the damaged strip** rather than hold it still. It is wrong where the lost strip changed
+  something, until a refresh. Against the true picture, over recorded sessions with 0.2, 1 and 2 %
+  of packets dropped, scrolling text had 0.3, 2.7 and 4.5 % of its pixels visibly wrong, against 0.5,
+  4.4 and 5.5 % with that strip held still and 1.2, 5.4 and 7.1 % with the whole display held
+  still. A pattern of saturated flat colours is the exception: at 2 % it did worse moving (5.3 %) than
+  still (1.6 %).
+- **Ask at once, but not often**: at most two requests in 2.2 s, 650 ms apart.
+- **Tell a pause from a loss.** A Mac's Wi-Fi was seen to hold everything back for 90–110 ms twice a
+  second. A missing packet counts as lost 15 ms after a later one arrived, and only after 200 ms when
+  nothing follows.
+- **Report less bandwidth when packets are lost.** Nothing else slows WayShare down on a path that
+  drops packets instead of queueing them.
 
 ### Profiles
 
@@ -991,7 +1030,6 @@ A viewer that answers the Mac's `003.889` with `003.008` (LibVNCClient does) get
 - `0x15` (accessibility), `0x23` and `0x51` are advertised by Apple's viewer as messages it accepts;
   none was seen in a capture.
 - Session-select command 1, and the undescribed command 3 offered to a VNC-password guest.
-- High Performance from wayshare on a real Hyprland output.
 
 ## Tools
 
