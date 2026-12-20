@@ -38,7 +38,7 @@ struct PressAndSlide: UIGestureRecognizerRepresentable {
 
 final class PressAndSlideRecognizer: UIGestureRecognizer {
     /// Longer than a tap, shorter than a menu's press.
-    static let hold = Duration.milliseconds(180)
+    static let hold = Duration.milliseconds(350)
     /// Less than the drag that moves the toolbar needs, which would otherwise take the finger.
     static let slop: CGFloat = 6
 

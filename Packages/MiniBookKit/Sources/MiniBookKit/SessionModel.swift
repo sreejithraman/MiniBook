@@ -1726,7 +1726,7 @@ public final class SessionModel: Identifiable {
 
     public func setZoomMode(_ mode: ViewportModel.ZoomMode) {
         let viewport = uiState.viewport
-        if mode == .fit, viewport.mode != .fit {
+        if mode == .fit, viewport.mode != .fit, abs(viewport.scale / viewport.fitScale - 1) > 0.02 {
             zoomBeforeFit = (uiState.selectedDisplay, viewport.mode == .actualSize ? nil : viewport.scale / viewport.fitScale)
         }
         uiState.viewport.setMode(mode)
@@ -1805,7 +1805,7 @@ public final class SessionModel: Identifiable {
         let previous = zoomBeforeFit.flatMap { $0.display == uiState.selectedDisplay ? $0 : nil }
         if viewport.mode != .fit, abs(viewport.scale / viewport.fitScale - 1) > 0.02 {
             setScaleToFit(true)
-        } else if let factor = previous?.factor, abs(factor - 1) > 0.02 {
+        } else if let factor = previous?.factor {
             zoomAroundPointer(to: viewport.fitScale * factor)
         } else if viewport.actualSizeFraction != nil || (previous != nil && viewport.actualSizeScale < viewport.fitScale * 0.98) {
             zoomAroundPointer(to: viewport.actualSizeScale)

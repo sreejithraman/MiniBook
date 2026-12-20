@@ -119,12 +119,13 @@ struct KeyboardAccessoryBar: View {
     private func scrollingKeys(width: CGFloat) -> some View {
         if width < 492 {
             // Escape, Tab, Command and the arrows on one page, at about the width of a letter.
-            let count = max(1, min(7, Int((width + 4) / 34)))
+            let gap: CGFloat = width < 234 ? 2 : 4
+            let count = max(1, min(7, Int((width + gap) / (29 + gap))))
             ScrollView(.horizontal) {
                 Group(subviews: keyContent(compact: true)) { keys in
                     HStack(spacing: 0) {
                         ForEach(Array(stride(from: 0, to: keys.count, by: count)), id: \.self) { start in
-                            HStack(spacing: 4) {
+                            HStack(spacing: gap) {
                                 ForEach(keys[start..<min(start + count, keys.count)]) { key in
                                     key.frame(maxWidth: 60)
                                 }

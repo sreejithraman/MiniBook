@@ -167,6 +167,18 @@ import Testing
         #expect(model.uiState.viewport.scale == model.uiState.viewport.fitScale * 2)
     }
 
+    @Test func fittingAfterATinyTrackpadPinchDoesNotChooseActualSize() async throws {
+        let model = try await Fixture().connectedModel()
+        defer { model.disconnect() }
+        let viewport = model.uiState.viewport
+        #expect(viewport.actualSizeScale < viewport.fitScale)
+        model.pointerMagnified(by: 1.01, at: viewport.availableRect.center)
+        #expect(model.uiState.zoomMode == .free)
+        model.setScaleToFit(true)
+        model.toggleZoom()
+        #expect(model.uiState.viewport.scale == viewport.fitScale * 2)
+    }
+
     @Test func actualSizeCanBeSmallerThanTheFittedDesktop() async throws {
         let model = try await Fixture().connectedModel()
         defer { model.disconnect() }

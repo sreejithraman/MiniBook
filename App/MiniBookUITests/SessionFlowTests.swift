@@ -312,7 +312,7 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertTrue(waitForRemoteDisplayValue(app) { !$0.contains(fitted) })
         let chosen = try zoomValue(app)
         XCTAssertEqual(app.element("control-strip").frame, strip, "the toolbar must not move with the finger")
-        zoom.tap()
+        zoom.press(forDuration: 0.22)
         XCTAssertTrue(app.waitForRemoteDisplay(containing: fitted))
         zoom.tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: chosen))
@@ -471,6 +471,9 @@ final class SessionFlowTests: XCTestCase {
         try XCTSkipUnless(app.windows.firstMatch.frame.width < 540, "The compact keyboard scrolls")
         app.showInputPanel("System Keyboard")
         let command = app.element("modifier-command").waitToExist()
+        if app.windows.firstMatch.frame.width >= 375 {
+            XCTAssertTrue(app.element("key-Right Arrow").waitToExist().isHittable)
+        }
         command.press(forDuration: 0.6, thenDragTo: app.element("key-Escape"))
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "0 key presses"))
         app.revealAccessoryKey("accessory-paste")
@@ -957,6 +960,21 @@ final class SessionFlowTests: XCTestCase {
         grip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).doubleTap()
         app.buttons["expand-controls"].waitToExist()
         XCTAssertTrue((app.remoteDisplay.value as? String ?? "").contains("0 clicks"))
+    }
+
+    @MainActor
+    func testClosingMoreAboveTheKeyboardDoesNotClickTheDesktop() {
+        let app = XCUIApplication.minibook(autoConnect: true)
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        app.showInputPanel("System Keyboard")
+        app.buttons["more-menu"].waitToExist().tap()
+        let item = app.buttons["Compose Text…"].firstMatch.waitToExist()
+        let picture = app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.2))
+        picture.tap()
+        XCTAssertTrue(item.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "0 clicks, 0 secondary clicks"))
+        picture.tap()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 clicks"))
     }
 
     @MainActor
