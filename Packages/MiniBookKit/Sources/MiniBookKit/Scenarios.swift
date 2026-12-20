@@ -278,7 +278,7 @@ public enum ScenarioCatalog {
         case "omarchy", "omarchy-new", "omarchy-asleep":
             // A Linux desktop shared by WayShare: workspaces and windows on the laptop deck. "omarchy-new"
             // does not know this device's SSH key yet, and "omarchy-asleep" is locked: its screen goes black.
-            if name == "omarchy-asleep" { scenario.displaysSleepAfter = .seconds(5) }
+            if name == "omarchy-asleep" { scenario.displaysSleepAfter = .seconds(8) }
             scenario.desktopEnvironment = .hyprland
             scenario.remoteName = "Omarchy"
             scenario.fileTransferCanBrowse = false

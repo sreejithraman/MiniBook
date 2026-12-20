@@ -641,7 +641,7 @@ public final class ARDSession: RemoteSession {
                         if core.takeHDRRefusal() { await engine.giveUpHDR() }
                         if core.checkMediaHealth() { await engine.restartStream() }
                         if core.isLosingTooMuch(), await !engine.stepDown() {
-                            core.note("the path loses too much even for the constrained media profile")
+                            core.note("the path loses too much, and no lighter media profile is left")
                             core.finish(.mediaStalled(.lossy))
                         }
                     }
@@ -687,7 +687,8 @@ public final class ARDSession: RemoteSession {
         await core.closed()
     }
 
-    /// Steps the stream down to the constrained media profile; false if it is there already.
+    /// Steps the stream down to the constrained media profile; false if it is there already, or the
+    /// server has none.
     func stepDown() async -> Bool {
         await engine.stepDown()
     }

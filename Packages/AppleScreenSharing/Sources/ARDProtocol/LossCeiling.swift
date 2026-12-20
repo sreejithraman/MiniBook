@@ -63,6 +63,6 @@ public struct LossCeiling: Sendable {
         let arrived = Double(bytes - start.bytes) * 8 / 1000 / seconds
         guard sent >= Self.minimumPackets, arrived * Double(sent) >= Self.floor * Double(got) else { return }
         let current = estimate > 0 ? min(ceiling, Double(estimate)) : ceiling
-        ceiling = max(Self.floor, min(current, max(arrived * Self.arrivedShare, current * Self.steepestFall)))
+        ceiling = max(min(top, Self.floor), min(current, max(arrived * Self.arrivedShare, current * Self.steepestFall)))
     }
 }

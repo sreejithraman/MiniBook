@@ -1418,7 +1418,13 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
         #expect(mac.offerCount == 1)
         let limit = Int(AppleScreenSharingBackend.meteredWayShareBandwidth)
         await until("some reports") { mac.reportedBandwidths.count >= 3 }
-        #expect(mac.reportedBandwidths.allSatisfy { $0 <= limit } && mac.reportedBandwidths.contains(limit))
+        #expect(mac.reportedBandwidths.contains(limit))
+        // A new size brings a new stream, held back as well.
+        try await #require(session.capabilities.displayConfiguration.value).setVirtualDisplays([Self.size(1356, 922)])
+        await until("the new stream's offer") { mac.offerCount == 2 }
+        let reports = mac.reportedBandwidths.count
+        await until("reports of the new stream") { mac.reportedBandwidths.count >= reports + 3 }
+        #expect(mac.reportedBandwidths.allSatisfy { $0 <= limit })
         let connected = try #require(session as? ARDSession)
         #expect(await !connected.stepDown())
         #expect(session.state == .connected)

@@ -648,7 +648,12 @@ public final class SessionModel: Identifiable {
         setFeatures(SessionFeatures(session.capabilities))
         hasFirstFrame = false
         isRemoteScreenLocked = false
-        sleepingScreen.userArrived(at: dependencies.clock.uptime)
+        if case .reconnecting = phase, !isResuming {
+            // Nobody arrived: a poor connection must not keep waking a locked computer.
+            sleepingScreen.pictureLost()
+        } else {
+            sleepingScreen.userArrived(at: dependencies.clock.uptime)
+        }
         heldButtons = []
         prompts.connectionSucceeded()
         networkRetries = 0
@@ -956,8 +961,8 @@ public final class SessionModel: Identifiable {
                 let frame = renderer.frameCount
                 if looked?.frame != frame { looked = (frame, await renderer.showsOnlyBlack()) }
                 guard let self, self.attempt == token, !Task.isCancelled else { return }
-                // The picture may also be the last connection's.
-                if !self.isInBackground { self.noteScreen(isDark: !self.hasFirstFrame || looked?.isBlack == true) }
+                // Until this connection's first frame the picture is the last one's.
+                if !self.isInBackground, self.hasFirstFrame, let looked { self.noteScreen(isDark: looked.isBlack) }
                 try? await clock.sleep(for: .milliseconds(250))
             }
         })
@@ -965,20 +970,22 @@ public final class SessionModel: Identifiable {
 
     private func noteScreen(isDark: Bool) {
         if sleepingScreen.note(isDark: isDark, at: dependencies.clock.uptime) { tapShift() }
-        let isAsleep = hasFirstFrame && sleepingScreen.isReported
-        if isRemoteScreenAsleep != isAsleep { isRemoteScreenAsleep = isAsleep }
+        if isRemoteScreenAsleep != sleepingScreen.isReported { isRemoteScreenAsleep = sleepingScreen.isReported }
     }
 
     public func wakeRemoteScreen() {
-        sleepingScreen.userAnswered()
+        sleepingScreen.userAnswered(at: dependencies.clock.uptime)
         isRemoteScreenAsleep = false
         tapShift()
     }
 
-    /// The key that does the least: it types nothing, also into a lock screen's password.
+    /// The key that does the least: it types nothing, also into a lock screen's password. One that is
+    /// held or latched is left alone, since the tap would let go of it on the remote machine.
     private func tapShift() {
-        guard acceptsInput else { return }
-        send(translator.stroke(.leftShift))
+        guard acceptsInput, let key = [KeyCode.leftShift, .rightShift, .leftControl].first(where: { key in
+            key.modifier.map { keyboard.modifiers.isDisjoint(with: $0) } ?? false
+        }) else { return }
+        send(translator.stroke(key))
     }
 
     // MARK: Workspaces
@@ -1439,7 +1446,10 @@ public final class SessionModel: Identifiable {
         let wasInBackground = isInBackground
         isInBackground = false
         isDeviceLocked = false
-        if wasInBackground { sleepingScreen.userArrived(at: dependencies.clock.uptime) }
+        if wasInBackground {
+            sleepingScreen.userArrived(at: dependencies.clock.uptime)
+            isRemoteScreenAsleep = false
+        }
         clipboard.setActive(true)
         updateDormancy()
         dialHeldReconnect()

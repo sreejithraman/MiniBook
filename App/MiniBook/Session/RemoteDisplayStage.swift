@@ -407,8 +407,11 @@ private struct StageStatus: View {
             }
             .buttonStyle(.glass)
             .environment(\.colorScheme, .dark)
-            .padding()
             .accessibilityIdentifier("wake-screen")
+            .padding()
+            // Clear of the keyboard, and of the words in the middle when the picture is elsewhere.
+            .padding(.bottom, session.uiState.bottomObstruction)
+            .frame(maxHeight: .infinity, alignment: session.externalDisplayMode == .externalOnly ? .top : .center)
         case .reconnecting:
             dimmed {
                 ProgressView().controlSize(.large)

@@ -26,7 +26,7 @@ import Testing
     @Test func aScreenFoundBlackIsWokenOnceAndThenReported() {
         var screen = SleepingScreen()
         screen.userArrived(at: 100)
-        #expect(play(&screen, from: 100, to: 130, isDark: true) == Outcome(woken: [100.5], reported: 102.5))
+        #expect(play(&screen, from: 100, to: 130, isDark: true) == Outcome(woken: [100.5], reported: 105.5))
     }
 
     @Test func aScreenThatGoesBlackLaterIsOnlyReported() {
@@ -38,12 +38,21 @@ import Testing
         #expect(!screen.isReported)
     }
 
-    @Test func nothingMoreIsSaidOfAScreenThatStaysBlackWhenWoken() {
+    /// Omarchy's lock screen goes dark five seconds after it was lit.
+    @Test func aScreenThatGoesBlackSoonAfterArrivingIsWokenOnce() {
         var screen = SleepingScreen()
-        _ = play(&screen, from: 0, to: 5, isDark: true)
-        #expect(screen.isReported)
-        screen.userAnswered()
-        #expect(play(&screen, from: 5, to: 60, isDark: true) == Outcome())
+        screen.userArrived(at: 0)
+        #expect(play(&screen, from: 0, to: 5, isDark: false) == Outcome())
+        #expect(play(&screen, from: 5, to: 6, isDark: true) == Outcome(woken: [5.5]))
+        #expect(play(&screen, from: 6, to: 11, isDark: false) == Outcome())
+        #expect(play(&screen, from: 11, to: 20, isDark: true) == Outcome(reported: 13))
+    }
+
+    @Test func anAnswerIsAllThatIsSentAndCanBeGivenAgain() {
+        var screen = SleepingScreen()
+        screen.userArrived(at: 0)
+        screen.userAnswered(at: 0)
+        #expect(play(&screen, from: 0, to: 60, isDark: true) == Outcome(reported: 10))
         // Having shown something, it can fall asleep again.
         _ = play(&screen, from: 60, to: 61, isDark: false)
         #expect(play(&screen, from: 61, to: 70, isDark: true) == Outcome(reported: 63))
@@ -79,6 +88,7 @@ import Testing
         let session = fixture.backend.sessions[0]
         try await waitUntil { Self.shifts(session) == [.down, .up] }
         let renderer = model.renderer
+        #expect(renderer.hasFrame)
         try await waitUntil { () async -> Bool in await !renderer.showsOnlyBlack() }
         #expect(!model.isRemoteScreenAsleep)
         model.disconnect()
@@ -98,10 +108,48 @@ import Testing
         #expect(!model.isRemoteScreenAsleep)
     }
 
+    @Test func comingBackToTheAppWakesTheScreenAgain() async throws {
+        let fixture = try Self.fixture(sleepsAfter: .zero)
+        let model = try await fixture.connectedModel()
+        let session = fixture.backend.sessions[0]
+        try await waitUntil { Self.shifts(session) == [.down, .up] }
+        model.sceneDidEnterBackground()
+        model.sceneWillEnterForeground()
+        try await waitUntil { Self.shifts(session) == [.down, .up, .down, .up] }
+        model.disconnect()
+    }
+
+    @Test func aReconnectIsNoReasonToWakeTheScreen() async throws {
+        let fixture = try Self.fixture(sleepsAfter: .zero)
+        let model = try await fixture.connectedModel()
+        let first = fixture.backend.sessions[0]
+        try await waitUntil { Self.shifts(first) == [.down, .up] }
+        first.simulateDisconnect(.connectionLost(detail: ""))
+        try await waitUntil { fixture.backend.sessions.count == 2 && model.phase == .connected && model.hasFirstFrame }
+        try await waitUntil(timeout: .seconds(10)) { model.isRemoteScreenAsleep }
+        #expect(Self.shifts(fixture.backend.sessions[1]).isEmpty)
+        model.disconnect()
+    }
+
+    /// Letting go of a Shift the user latched would turn their next shortcut into another one.
+    @Test func wakingLeavesALatchedShiftDown() async throws {
+        let fixture = try Self.fixture(sleepsAfter: .seconds(600))
+        let model = try await fixture.connectedModel()
+        let session = fixture.backend.sessions[0]
+        try await waitUntil { Self.shifts(session) == [.down, .up] }
+        model.tapModifier(.shift)
+        model.wakeRemoteScreen()
+        try await waitUntil { session.receivedInput.compactMap(\.key).contains { $0.key == .rightShift && $0.phase == .up } }
+        #expect(Self.shifts(session) == [.down, .up, .down])
+        model.disconnect()
+    }
+
     @Test func aBlackPictureOfAnotherDesktopIsLeftAlone() async throws {
         let fixture = try Self.fixture(sleepsAfter: .zero, desktop: nil)
         let model = try await fixture.connectedModel()
         let session = fixture.backend.sessions[0]
+        let renderer = model.renderer
+        try await waitUntil { () async -> Bool in await renderer.showsOnlyBlack() }
         try await Task.sleep(for: .seconds(1))
         #expect(Self.shifts(session).isEmpty)
         model.disconnect()
