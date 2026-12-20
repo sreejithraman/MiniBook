@@ -720,6 +720,7 @@ import Testing
         // Data that is not an image is not converted, and BMP is never written.
         let broken = ClipboardConversion.incoming([ClipboardItem(representations: ["com.microsoft.bmp": Data([1, 2, 3]), "public.utf8-plain-text": Data("x".utf8)])])
         #expect(broken == [ClipboardItem(text: "x")])
+        #expect(ClipboardConversion.incoming([ClipboardItem(representations: ["com.microsoft.bmp": Data([1, 2, 3])])]).isEmpty)
     }
 
     /// A PNG made here from a TIFF is not something the remote computer added.

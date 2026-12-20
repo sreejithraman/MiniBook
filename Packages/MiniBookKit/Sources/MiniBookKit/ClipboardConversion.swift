@@ -74,8 +74,8 @@ public enum ClipboardConversion {
     /// What arrived from the remote computer, in the types this device uses. Items left with
     /// nothing usable are dropped. Converting an image is CPU-bound: call this off the main actor.
     public static func incoming(_ items: [ClipboardItem]) -> [ClipboardItem] {
-        items.compactMap { item in
-            var representations = standardForms(of: item)
+        standardForms(of: items).compactMap { item in
+            var representations = item.representations
             let types = Set(representations.keys)
             if types.isDisjoint(with: commonImages), let source = representations[tiff] ?? representations[bmp],
                let converted = pngData(from: source) {
@@ -91,29 +91,31 @@ public enum ClipboardConversion {
     /// sent from here, or delivered before. A server may keep only some of what it is sent: WayShare
     /// drops links, and every item after the first. A Mac adds legacy names and UTF-16 of its own.
     static func isEcho(_ items: [ClipboardItem], of known: [ClipboardItem]) -> Bool {
-        let delivered = items.map(standardForms).filter { !$0.isEmpty }
-        let knownForms = known.map(standardForms).filter { !$0.isEmpty }
-        guard !delivered.isEmpty, delivered.count <= knownForms.count else { return false }
-        return zip(delivered, knownForms).allSatisfy { delivered, known in
-            delivered.allSatisfy { known[$0.key] == $0.value }
+        let delivered = standardForms(of: items), known = standardForms(of: known)
+        guard !delivered.isEmpty, delivered.count <= known.count else { return false }
+        return zip(delivered, known).allSatisfy { delivered, known in
+            delivered.representations.allSatisfy { known.representations[$0.key] == $0.value }
         }
     }
 
-    /// The forms of an item that are carried over, under their standard names, with text as UTF-8.
-    private static func standardForms(of item: ClipboardItem) -> [String: Data] {
-        var representations: [String: Data] = [:]
-        // Standard names first, so that a legacy duplicate never replaces the real thing.
-        let standardFirst = item.representations.filter { canonical($0.key) == $0.key }
-            + item.representations.filter { canonical($0.key) != $0.key }
-        for (name, data) in standardFirst {
-            guard let type = canonical(name), representations[type] == nil else { continue }
-            representations[type] = data
+    /// The forms that are carried over, under their standard names, with text as UTF-8. Items left
+    /// with none are dropped.
+    private static func standardForms(of items: [ClipboardItem]) -> [ClipboardItem] {
+        items.compactMap { item in
+            var representations: [String: Data] = [:]
+            // Standard names first, so that a legacy duplicate never replaces the real thing.
+            let standardFirst = item.representations.filter { canonical($0.key) == $0.key }
+                + item.representations.filter { canonical($0.key) != $0.key }
+            for (name, data) in standardFirst {
+                guard let type = canonical(name), representations[type] == nil else { continue }
+                representations[type] = data
+            }
+            if let utf16 = representations.removeValue(forKey: utf16Text), representations[utf8Text] == nil,
+               let text = decodeUTF16(utf16) {
+                representations[utf8Text] = Data(text.utf8)
+            }
+            return representations.isEmpty ? nil : ClipboardItem(representations: representations)
         }
-        if let utf16 = representations.removeValue(forKey: utf16Text), representations[utf8Text] == nil,
-           let text = decodeUTF16(utf16) {
-            representations[utf8Text] = Data(text.utf8)
-        }
-        return representations
     }
 
     /// One item of this device's pasteboard, as the platform hands it over (type identifier to
