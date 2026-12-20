@@ -186,6 +186,260 @@ import Testing
         model.disconnect()
     }
 
+    // MARK: Picture in Picture
+
+    @Test func pictureInPictureKeepsTheSessionRunningInTheBackground() async throws {
+        var scenario = fastScenario()
+        scenario.playsTone = true
+        var fixture = try Fixture([scenario])
+        let player = AudioPlayer(output: .offline(sampleRate: 48_000, channelCount: 2))
+        fixture.audioPlayer = player
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        var graces = 0
+        model.onDormancyChanged = { [unowned model] in if model.isDormant { graces += 1 } }
+        try await waitUntil(timeout: .seconds(45)) { player.isEngineRunning }
+        model.pictureInPictureChanged(isActive: true)
+        toBackground(model)
+        #expect(model.renderer.isDrawingSuspended, "the GPU is out of bounds in the background all the same")
+        let scheduled = player.scheduledChunkCount
+        try await waitUntil(timeout: .seconds(45)) { player.scheduledChunkCount > scheduled }
+        await model.backgroundTimeExpired()
+        #expect(fixture.backend.sessions[0].state == .connected)
+        #expect(graces == 0)
+
+        // Closed in the background: from here on it is like any other session there.
+        model.pictureInPictureChanged(isActive: false)
+        #expect(graces == 1)
+        #expect(!player.isEngineRunning)
+        try await waitUntil { fixture.backend.sessions[0].state == .suspended }
+        await model.backgroundTimeExpired()
+        #expect(fixture.backend.sessions[0].state == .disconnected(.userInitiated))
+    }
+
+    /// iOS may say that the window starts only once the app is in the background.
+    @Test func pictureInPictureThatStartsLateResumesTheSession() async throws {
+        let fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        toBackground(model)
+        model.pictureInPictureChanged(isActive: true)
+        try await waitUntil { !model.isDormant && fixture.backend.sessions[0].state == .connected }
+        await model.backgroundTimeExpired()
+        #expect(fixture.backend.sessions[0].state == .connected)
+    }
+
+    @Test(arguments: [true, false]) func pausingOrLockingSuspendsAPictureInPictureSession(locks: Bool) async throws {
+        let fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        func set(_ away: Bool) {
+            if locks { model.deviceLockChanged(isLocked: away) } else { model.setPictureInPicturePaused(away) }
+        }
+        model.pictureInPictureChanged(isActive: true)
+        toBackground(model)
+        set(true)
+        try await waitUntil { fixture.backend.sessions[0].state == .suspended }
+        set(false)
+        try await waitUntil { fixture.backend.sessions[0].state == .connected }
+    }
+
+    @Test func aDropDuringPictureInPictureIsRedialledInTheBackground() async throws {
+        let fixture = try Fixture([fastScenario(), fastScenario()])
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        model.pictureInPictureChanged(isActive: true)
+        toBackground(model)
+        fixture.backend.sessions[0].simulateDisconnect(.connectionLost(detail: ""))
+        try await waitUntil { fixture.backend.attempts == 2 && model.phase == .connected }
+        #expect(model.isInBackground)
+        #expect(fixture.backend.sessions[1].state == .connected, "not suspended: the window is up")
+    }
+
+    /// Face ID cannot be asked for in the background. The window would go on showing an old picture.
+    @Test(arguments: [true, false]) func aDropThatNeedsTheOwnerClosesPictureInPictureAndWaits(throughTunnel: Bool) async throws {
+        var fixture = try Fixture([fastScenario(), fastScenario()])
+        if throughTunnel {
+            fixture.computer.tunnel.isEnabled = true
+            try fixture.secrets.setSecret("demo", for: .remoteDesktopPassword(for: fixture.computer))
+        } else {
+            fixture.computer.passwordProtection.requiresUserPresence = true
+        }
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        var requests: [Bool] = []
+        model.onPictureInPictureRequest = { requests.append($0) }
+        model.pictureInPictureChanged(isActive: true)
+        toBackground(model)
+        fixture.backend.sessions[0].simulateDisconnect(.connectionLost(detail: ""))
+        try await waitUntil { requests == [false] }
+        #expect(fixture.backend.attempts == 1)
+        // Even if the window is still there when the app returns.
+        toForeground(model)
+        try await waitUntil { fixture.backend.attempts == 2 }
+    }
+
+    /// The prompt would wait, unseen, behind a window that shows an old picture.
+    @Test func aQuestionDuringABackgroundReconnectClosesPictureInPictureAndWaits() async throws {
+        var asks = fastScenario()
+        asks.consoleUser = "jamie"
+        let fixture = try Fixture([fastScenario(), asks, fastScenario()])
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        var requests: [Bool] = []
+        model.onPictureInPictureRequest = { requests.append($0) }
+        model.pictureInPictureChanged(isActive: true)
+        toBackground(model)
+        fixture.backend.sessions[0].simulateDisconnect(.connectionLost(detail: ""))
+        try await waitUntil { requests == [false] }
+        #expect(model.prompts.pending == nil)
+        #expect(model.phase == .reconnecting(attempt: 1))
+        model.pictureInPictureChanged(isActive: false)
+        toForeground(model)
+        try await waitUntil { model.phase == .connected }
+    }
+
+    @Test func aQuestionLeftUnansweredInTheAppIsNotLeftBehindPictureInPicture() async throws {
+        var asks = fastScenario()
+        asks.consoleUser = "jamie"
+        let fixture = try Fixture([fastScenario(), asks, fastScenario()])
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        var requests: [Bool] = []
+        model.onPictureInPictureRequest = { requests.append($0) }
+        model.pictureInPictureChanged(isActive: true)
+        fixture.backend.sessions[0].simulateDisconnect(.connectionLost(detail: ""))
+        try await waitUntil { model.prompts.pending != nil }
+        #expect(requests.isEmpty)
+        toBackground(model)
+        #expect(requests == [false])
+        model.pictureInPictureChanged(isActive: false)
+        toForeground(model)
+        try await waitUntil { model.phase == .connected }
+    }
+
+    @Test func aReconnectUnderWayThatMayNeedTheOwnerIsHeldWhenTheAppLeaves() async throws {
+        var stuck = fastScenario()
+        stuck.phaseDelay = .seconds(600)
+        var fixture = try Fixture([fastScenario(), stuck, fastScenario()])
+        fixture.computer.passwordProtection.requiresUserPresence = true
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        var requests: [Bool] = []
+        model.onPictureInPictureRequest = { requests.append($0) }
+        model.pictureInPictureChanged(isActive: true)
+        fixture.backend.sessions[0].simulateDisconnect(.connectionLost(detail: ""))
+        try await waitUntil { fixture.backend.attempts == 2 }
+        toBackground(model)
+        #expect(requests == [false])
+        toForeground(model)
+        try await waitUntil { fixture.backend.attempts == 3 && model.phase == .connected }
+    }
+
+    @Test func aWindowPausedWhileTheSessionEndedClosesWhenItPlaysAgain() async throws {
+        let fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        var requests: [Bool] = []
+        model.onPictureInPictureRequest = { requests.append($0) }
+        model.pictureInPictureChanged(isActive: true)
+        model.setPictureInPicturePaused(true)
+        fixture.backend.sessions[0].simulateDisconnect(.remoteClosed(detail: nil))
+        try await waitUntil { if case .ended = model.phase { true } else { false } }
+        #expect(requests.isEmpty)
+        model.setPictureInPicturePaused(false)
+        #expect(requests == [false])
+    }
+
+    @Test func pictureInPictureIsOfferedOnlyWithALivePicture() async throws {
+        let fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        #expect(!model.canTogglePictureInPicture)
+        model.setPictureInPictureAvailable(true)
+        try await waitUntil { model.hasFirstFrame }
+        #expect(model.canTogglePictureInPicture && model.startsPictureInPictureAutomatically)
+        var preferences = SessionPreferences(defaults: fixture.defaults)
+        preferences.startsPictureInPicture = false
+        preferences.save(to: fixture.defaults)
+        #expect(model.canTogglePictureInPicture && !model.startsPictureInPictureAutomatically)
+        fixture.backend.sessions[0].simulateDisconnect(.remoteClosed(detail: nil))
+        try await waitUntil { if case .ended = model.phase { true } else { false } }
+        #expect(!model.canTogglePictureInPicture)
+    }
+
+    // MARK: Coming back
+
+    @Test func aResumeThatTakesLongSaysThatItIsReconnecting() async throws {
+        var stuck = fastScenario()
+        stuck.phaseDelay = .seconds(600)
+        var fixture = try Fixture([fastScenario(), stuck])
+        fixture.clock = InstantClock()
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        toBackground(model)
+        await model.backgroundTimeExpired()
+        toForeground(model)
+        try await waitUntil { !model.isResuming }
+        #expect(model.phase == .reconnecting(attempt: 1))
+    }
+
+    /// The last connection's picture is still up, and must not pass for a live one.
+    @Test func aConnectionThatBringsNoPictureDoesNotPassForALiveOne() async throws {
+        var blank = fastScenario()
+        blank.sendsFrames = false
+        var fixture = try Fixture([fastScenario(), blank])
+        fixture.clock = InstantClock()
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        model.setPictureInPictureAvailable(true)
+        try await waitUntil { model.canTogglePictureInPicture }
+        toBackground(model)
+        await model.backgroundTimeExpired()
+        toForeground(model)
+        try await waitUntil { model.phase == .connected && !model.isResuming }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(!model.hasFirstFrame)
+        #expect(!model.canTogglePictureInPicture && !model.startsPictureInPictureAutomatically)
+    }
+
+    @Test func comingBackAfterALongTimeResumesWithoutSayingThatTheConnectionWasLost() async throws {
+        var fixture = try Fixture([fastScenario(), fastScenario()])
+        fixture.reconnection = Self.slow
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        toBackground(model)
+        await model.backgroundTimeExpired()
+        #expect(model.isResuming)
+        toForeground(model)
+        #expect(model.isResuming)
+        try await waitUntil { model.phase == .connected && model.hasFirstFrame }
+        try await waitUntil { !model.isResuming }
+    }
+
+    @Test func aResumeThatFailsSaysSo() async throws {
+        var refused = fastScenario()
+        refused.failure = (.negotiating, .permissionDenied(detail: "No."))
+        let fixture = try Fixture([fastScenario(), refused])
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        toBackground(model)
+        await model.backgroundTimeExpired()
+        toForeground(model)
+        try await waitUntil { if case .failed = model.phase { true } else { false } }
+        #expect(!model.isResuming)
+    }
+
+    @Test func aDropInTheForegroundIsNotAResume() async throws {
+        var fixture = try Fixture([fastScenario(), fastScenario()])
+        fixture.reconnection = Self.slow
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        fixture.backend.sessions[0].simulateDisconnect(.connectionLost(detail: ""))
+        try await waitUntil { if case .reconnecting = model.phase { true } else { false } }
+        #expect(!model.isResuming)
+    }
+
     @Test func whenTheBackgroundTimeRunsOutTheSessionEndsCleanlyAndReturnsWithTheApp() async throws {
         var fixture = try Fixture([fastScenario(), fastScenario()])
         fixture.reconnection = Self.slow

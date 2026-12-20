@@ -60,6 +60,9 @@ targets:
           - tailscale
         LSApplicationCategoryType: public.app-category.productivity
         UIApplicationSupportsIndirectInputEvents: true
+        # Picture in Picture, with the computer's sound.
+        UIBackgroundModes:
+          - audio
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
         UILaunchScreen: {}

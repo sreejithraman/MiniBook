@@ -778,7 +778,7 @@ final class ARDDisplayConfiguration: DisplayConfiguration {
         return DisplayConfigurationLimits(
             // The number of virtual displays is fixed when the session starts.
             maximumVirtualDisplays: isHighPerformance ? max(1, legs) : 0,
-            minimumPointSize: PixelSize(width: Int(VirtualDisplayMode.minimumPointSideAt1x), height: Int(VirtualDisplayMode.minimumPointSideAt1x)),
+            minimumPointSize: PixelSize(width: Int(VirtualDisplayMode.minimumPointSideAt1x), height: Int(core?.minimumDisplayHeightAt1x ?? VirtualDisplayMode.minimumPointSideAt1x)),
             minimumHiDPIPointSize: PixelSize(width: Int(VirtualDisplayMode.minimumPointWidth), height: Int(VirtualDisplayMode.minimumPointHeight)),
             maximumPixelSize: PixelSize(width: Int(VirtualDisplayMode.maximumPixelWidth), height: Int(VirtualDisplayMode.maximumPixelHeight)),
             canSelectPhysicalDisplays: !isHighPerformance

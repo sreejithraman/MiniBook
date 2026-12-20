@@ -488,6 +488,13 @@ struct SessionMoreMenu: View {
                 qualityPicker.pickerStyle(.menu)
                     .accessibilityIdentifier("quality-menu")
             }
+            if session.canTogglePictureInPicture {
+                let isActive = session.isPictureInPictureActive
+                Button(isActive ? "Stop Picture in Picture" : "Picture in Picture", systemImage: isActive ? "pip.exit" : "pip.enter") {
+                    session.togglePictureInPicture()
+                }
+                .accessibilityIdentifier("picture-in-picture")
+            }
             if session.offersHDR {
                 // Screen Sharing's symbol for the same setting. Off and disabled where HDR cannot
                 // happen; the choice itself is kept for when it can.

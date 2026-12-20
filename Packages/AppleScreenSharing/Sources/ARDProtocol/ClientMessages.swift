@@ -557,6 +557,10 @@ public struct VirtualDisplayMode: Sendable, Hashable {
     public static let minimumPointHeight: UInt32 = 600
     /// The least side of a 1x display. A Mac made one of 200 × 200; nothing smaller was tried.
     public static let minimumPointSideAt1x: UInt32 = 200
+    /// The least height wayshare is asked for at 1x. It codes a picture as four strips in whole rows
+    /// of 16, AMD's encoder refuses a strip of fewer than 128 rows, and wayshare then ends the stream
+    /// (measured with 0.4.0: 448 failed, 464 did not).
+    public static let minimumPointHeightInStrips: UInt32 = 464
 
     /// The mode every virtual display is first created with, before the session's own size is applied.
     public static let opening = VirtualDisplayMode(pixelWidth: 3840, pixelHeight: 2160, pointWidth: 1920, pointHeight: 1080)
@@ -570,7 +574,10 @@ public struct VirtualDisplayMode: Sendable, Hashable {
     /// - an even number of pixels on each side.
     ///
     /// The point size is re-derived after clamping so pixels and points keep one ratio.
-    public static func fitting(pointWidth: Int, pointHeight: Int, scale: Int, refreshRate: Double = 60, isHDR: Bool = false) -> VirtualDisplayMode {
+    public static func fitting(
+        pointWidth: Int, pointHeight: Int, scale: Int, refreshRate: Double = 60, isHDR: Bool = false,
+        minimumHeightAt1x: UInt32 = minimumPointSideAt1x
+    ) -> VirtualDisplayMode {
         var scale = UInt32(scale >= 2 ? 2 : 1)
         var wantedWidth = max(pointWidth, 1)
         var wantedHeight = max(pointHeight, 1)
@@ -586,7 +593,7 @@ public struct VirtualDisplayMode: Sendable, Hashable {
             return (pixels, pixels / scale)
         }
         let width = axis(wantedWidth, minimum: scale == 2 ? minimumPointWidth : minimumPointSideAt1x, maximum: maximumPixelWidth)
-        let height = axis(wantedHeight, minimum: scale == 2 ? minimumPointHeight : minimumPointSideAt1x, maximum: maximumPixelHeight)
+        let height = axis(wantedHeight, minimum: scale == 2 ? minimumPointHeight : minimumHeightAt1x, maximum: maximumPixelHeight)
         return VirtualDisplayMode(
             pixelWidth: width.pixels, pixelHeight: height.pixels,
             pointWidth: width.points, pointHeight: height.points,

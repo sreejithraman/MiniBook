@@ -72,6 +72,16 @@ struct SettingsView: View {
                 } header: {
                     Text("Clipboard Sharing")
                 }
+                if PictureInPictureCoordinator.isSupported {
+                    Section {
+                        Toggle("Start Automatically", isOn: $preferences.startsPictureInPicture)
+                            .accessibilityIdentifier("picture-in-picture-automatically")
+                    } header: {
+                        Text("Picture in Picture")
+                    } footer: {
+                        Text("Keeps your session live in a small window when you go to another app.")
+                    }
+                }
                 Section("Mac Keyboard") {
                     Toggle("Character Preview", isOn: keyboard.$previews)
                         .accessibilityIdentifier("keyboard-previews")
@@ -129,6 +139,7 @@ struct SettingsView: View {
                 stored.pointerSpeed = new.pointerSpeed
                 stored.secondaryDisplayEdge = new.secondaryDisplayEdge
                 stored.clipboardMode = new.clipboardMode
+                stored.startsPictureInPicture = new.startsPictureInPicture
                 stored.save(to: environment.defaults)
             }
         }

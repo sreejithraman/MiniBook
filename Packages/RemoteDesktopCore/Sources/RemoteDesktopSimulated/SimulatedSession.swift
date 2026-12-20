@@ -673,7 +673,7 @@ actor SimulatedEngine {
             content.frameCounter = frameCounter
             let damage = screens[index].canvas.update(to: content)
             screens[index].content = content
-            guard !damage.isEmpty, let surface = screens[index].canvas.snapshot() else { continue }
+            guard core.scenario.sendsFrames, !damage.isEmpty, let surface = screens[index].canvas.snapshot() else { continue }
             screens[index].hub.publish(
                 DisplayFrame(
                     display: screens[index].display.id,

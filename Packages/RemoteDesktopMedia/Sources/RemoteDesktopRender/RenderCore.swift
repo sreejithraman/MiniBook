@@ -99,6 +99,13 @@ final class RenderCore {
         commandBuffer.commit()
     }
 
+    /// Lets go of the current frame's surface. The next draw takes it from its inputs again.
+    func releaseFrame() {
+        frameTexture = nil
+        preparedSerial = nil
+        if let textureCache { CVMetalTextureCacheFlush(textureCache, 0) }
+    }
+
     /// Draws the same composition into a texture and reads it back.
     func renderOffscreen(_ inputs: RenderInputs, pixelWidth: Int, pixelHeight: Int) -> CGImage? {
         guard pixelWidth > 0, pixelHeight > 0, pixelWidth <= 16_384, pixelHeight <= 16_384,
