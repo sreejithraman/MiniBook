@@ -51,7 +51,11 @@ public struct SSHKeySigner: Sendable {
 
 /// How to log in to an SSH server.
 public struct SSHLogin: Sendable {
+    /// The server the user knows, which prompts name and whose host key is remembered.
     public var server: Endpoint
+    /// Where to dial instead of `server`, when the same machine is at another address for now.
+    /// It must present the host key known for `server`.
+    public var address: Endpoint?
     public var username: String
     /// A private key in OpenSSH or PEM format. Tried before asking for a password.
     public var privateKey: Data?
@@ -111,6 +115,8 @@ enum ReplayableLogin: Sendable {
 public final class SSHConnection: Sendable {
     public let server: Endpoint
     public let hostKey: KnownHostKey
+    /// Where `server` was dialled.
+    private let address: Endpoint
     private let session: SSHSession
     private let username: String
     private let replay: ReplayableLogin?
@@ -128,8 +134,9 @@ public final class SSHConnection: Sendable {
         var handshake: Duration
     }
 
-    private init(server: Endpoint, hostKey: KnownHostKey, session: SSHSession, username: String, replay: ReplayableLogin?, timeouts: Timeouts) {
+    private init(server: Endpoint, address: Endpoint, hostKey: KnownHostKey, session: SSHSession, username: String, replay: ReplayableLogin?, timeouts: Timeouts) {
         self.server = server
+        self.address = address
         self.hostKey = hostKey
         self.session = session
         self.username = username
@@ -153,7 +160,8 @@ public final class SSHConnection: Sendable {
         handshakeTimeout: Duration = .seconds(15)
     ) async throws(SSHConnectionError) -> SSHConnection {
         let timeouts = Timeouts(connect: connectTimeout, handshake: handshakeTimeout)
-        let session = try await handshake(with: login.server, timeouts: timeouts)
+        let address = login.address ?? login.server
+        let session = try await handshake(with: address, timeouts: timeouts)
         let watchdog = Watchdog(session: session, timeout: handshakeTimeout)
         do throws(SSHConnectionError) {
             let (key, replay) = try await withTaskCancellationHandler { () async throws(SSHConnectionError) -> (KnownHostKey, ReplayableLogin?) in
@@ -163,7 +171,7 @@ public final class SSHConnection: Sendable {
             } onCancel: {
                 session.abort()
             }
-            return SSHConnection(server: login.server, hostKey: key, session: session, username: login.username, replay: replay, timeouts: timeouts)
+            return SSHConnection(server: login.server, address: address, hostKey: key, session: session, username: login.username, replay: replay, timeouts: timeouts)
         } catch {
             await session.disconnect()
             if Task.isCancelled { throw .cancelled }
@@ -172,10 +180,10 @@ public final class SSHConnection: Sendable {
         }
     }
 
-    private static func handshake(with server: Endpoint, timeouts: Timeouts) async throws(SSHConnectionError) -> SSHSession {
+    private static func handshake(with address: Endpoint, timeouts: Timeouts) async throws(SSHConnectionError) -> SSHSession {
         let stream: TCPByteStream
         do {
-            stream = try await TCPByteStream.connect(to: server, timeout: timeouts.connect)
+            stream = try await TCPByteStream.connect(to: address, timeout: timeouts.connect)
         } catch let error as TransportError {
             throw .unreachable(error)
         } catch is CancellationError {
@@ -190,7 +198,7 @@ public final class SSHConnection: Sendable {
         } catch is CancellationError {
             throw .cancelled
         } catch {
-            throw .failed(String(localized: "The SSH handshake with \(server) failed: \(explanation(of: error))", bundle: #bundle))
+            throw .failed(String(localized: "The SSH handshake with \(address) failed: \(explanation(of: error))", bundle: #bundle))
         }
     }
 
@@ -373,7 +381,7 @@ public final class SSHConnection: Sendable {
     /// differs from this connection's. Closed with this connection.
     func openDedicated() async throws -> SSHConnection? {
         guard let replay else { return nil }
-        let session = try await Self.handshake(with: server, timeouts: timeouts)
+        let session = try await Self.handshake(with: address, timeouts: timeouts)
         let watchdog = Watchdog(session: session, timeout: timeouts.handshake)
         do {
             guard let presented = session.hostKey, presented.keyData == hostKey.keyData, presented.algorithm == hostKey.algorithm else {
@@ -395,7 +403,7 @@ public final class SSHConnection: Sendable {
             await session.disconnect()
             throw error
         }
-        let dedicated = SSHConnection(server: server, hostKey: hostKey, session: session, username: username, replay: replay, timeouts: timeouts)
+        let dedicated = SSHConnection(server: server, address: address, hostKey: hostKey, session: session, username: username, replay: replay, timeouts: timeouts)
         let keep = state.withLock { state in
             if !state.isClosed { state.dedicated.append(dedicated) }
             return !state.isClosed

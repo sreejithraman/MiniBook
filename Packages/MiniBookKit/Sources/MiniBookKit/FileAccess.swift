@@ -83,13 +83,15 @@ public final class FileAccessModel {
     @ObservationIgnored private let onSignedIn: () -> Void
 
     @ObservationIgnored private var computer: ComputerConfiguration?
+    /// Where the session found the computer on this network.
+    @ObservationIgnored private var nearbyHost: String?
     /// The session is connected. A connection of this model's own can outlive it (see
     /// ``sessionInterrupted()``).
     @ObservationIgnored private var isSessionConnected = false
     @ObservationIgnored private var builtIn: (any FileTransfer)?
     @ObservationIgnored private var tunnelFiles: (any FileTransfer)?
     /// The connection this model opened by signing in. Never the tunnel's.
-    @ObservationIgnored private var own: (handle: any SSHSessionHandle, files: any FileTransfer)?
+    @ObservationIgnored private var own: (handle: any SSHSessionHandle, files: any FileTransfer, address: Endpoint)?
     @ObservationIgnored private var signInTask: Task<Void, Never>?
     @ObservationIgnored private var failure: String?
     /// Bumped whenever a sign-in in flight stops mattering.
@@ -133,12 +135,18 @@ public final class FileAccessModel {
     /// The session is connected. `tunnel` is the SSH connection it runs through, if any
     /// (``ConnectionLadder/Outcome/ssh``); `builtIn` is the back end's own file transfer, if it has one.
     /// Either makes files ready at once.
-    public func sessionConnected(computer: ComputerConfiguration, tunnel: (any SSHSessionHandle)?, builtIn: (any FileTransfer)?) {
+    ///
+    /// `nearbyHost` is where the session found the computer on this network, if not at its own
+    /// address. Signing in dials it there, as the computer it was saved as.
+    public func sessionConnected(computer: ComputerConfiguration, nearbyHost: String? = nil, tunnel: (any SSHSessionHandle)?, builtIn: (any FileTransfer)?) {
         abandonSignIn()
-        // A connection opened by signing in belongs to the computer, not to one session of it: a
-        // reconnect keeps it, with whatever it is transferring.
-        if self.computer?.id != computer.id { closeOwn() }
+        let previous = self.computer
         self.computer = computer
+        self.nearbyHost = nearbyHost
+        // A connection opened by signing in belongs to the computer, not to one session of it: a
+        // reconnect keeps it, with whatever it is transferring. One that led to another address
+        // was lost with the network the session left.
+        if previous?.id != computer.id || own?.address != target?.address { closeOwn() }
         isSessionConnected = true
         self.builtIn = builtIn
         tunnelFiles = tunnel?.makeFileTransfer()
@@ -193,8 +201,7 @@ public final class FileAccessModel {
 
     /// Opens an SSH connection to the computer itself, with the session's account, for files.
     public func signIn() {
-        guard canSignIn, let ssh, let computer else { return }
-        var target = computer.fileAccessTarget
+        guard canSignIn, let ssh, var target, let address = target.address else { return }
         let known = accountCredentials()
         if target.username.trimmingCharacters(in: .whitespaces).isEmpty, let known, !known.username.isEmpty {
             target.username = known.username
@@ -221,7 +228,7 @@ public final class FileAccessModel {
             self.signInTask = nil
             switch result {
             case .success(let handle):
-                self.own = (handle, handle.makeFileTransfer())
+                self.own = (handle, handle.makeFileTransfer(), address)
                 self.onSignedIn()
             case .failure(.cancelled):
                 break
@@ -249,6 +256,13 @@ public final class FileAccessModel {
         while let signInTask {
             await signInTask.value
         }
+    }
+
+    /// The computer's SSH server, where this session can reach it.
+    private var target: SSHTarget? {
+        guard var target = computer?.fileAccessTarget else { return nil }
+        target.address = Endpoint(host: nearbyHost ?? target.server.host, port: target.server.port)
+        return target
     }
 
     private func abandonSignIn() {

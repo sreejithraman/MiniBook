@@ -6,6 +6,8 @@ made from the section for its version, so write entries as plain text for tester
 
 ## 1.1.0
 
+- At home, browsing a Mac's files over SSH works with Tailscale off, even if you saved the Mac by its
+  Tailscale address. Try it by connecting on your home Wi-Fi and opening Files.
 - High Performance video from WayShare servers keeps moving on cellular and weak Wi-Fi. Lost data
   used to freeze the whole picture for seconds. Now part of it may look smeared for a moment. Try it
   with a video or scrolling text on the remote screen.

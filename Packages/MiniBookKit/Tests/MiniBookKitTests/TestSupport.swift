@@ -85,6 +85,8 @@ struct Fixture {
     let recentStreams = RecentStreams()
     /// Where the computer seems to be on this network.
     var nearby: Endpoint?
+    /// What signing in for files connects with.
+    var ssh: SSHServices?
 
     init(_ scenarios: [SimulationScenario] = [fastScenario()], claimedModes: [SessionMode]? = nil, savePassword: Bool = true, byHost: [String: SimulationScenario] = [:]) throws {
         backend = RecordingBackend(scenarios, claimedModes: claimedModes, byHost: byHost)
@@ -104,7 +106,7 @@ struct Fixture {
         registry.register(backend)
         if let vnc { registry.register(vnc) }
         registry.fallbackBackendID = SimulatedBackend.backendID
-        return ConnectionLadder(registry: registry, transports: SimulatedTransportFactory())
+        return ConnectionLadder(registry: registry, transports: SimulatedTransportFactory(ssh: ssh))
     }
 
     /// A model for this fixture. Its window's screen has said it shows SDR, as the session screen
