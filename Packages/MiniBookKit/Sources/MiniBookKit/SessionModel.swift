@@ -87,6 +87,8 @@ public final class SessionModel: Identifiable {
         }
     }
     public private(set) var info: SessionInfo?
+    /// What the computer is, as saved and as the session shows it.
+    public private(set) var kind: ComputerKind?
     public private(set) var layout: DesktopLayout = .empty
     public private(set) var features = SessionFeatures()
     public private(set) var banner: SessionBanner?
@@ -302,10 +304,12 @@ public final class SessionModel: Identifiable {
     /// Called once when the session reaches ``SessionPhase/closed``.
     @ObservationIgnored var onClose: ((SessionModel) -> Void)?
 
-    public init(computer: ComputerConfiguration, dependencies: Dependencies) {
+    /// `kind` is what the computer was seen to be, for one that is not saved.
+    public init(computer: ComputerConfiguration, kind: ComputerKind? = nil, dependencies: Dependencies) {
         id = UUID()
         self.computer = computer
         self.dependencies = dependencies
+        self.kind = dependencies.repository?.record(id: computer.id)?.kind ?? kind
         audio = dependencies.makeAudioPlayer()
         quality = computer.quality == .full ? .full : .adaptive
         let settings = SessionPreferences(defaults: dependencies.defaults)
@@ -663,9 +667,12 @@ public final class SessionModel: Identifiable {
         noteDetectedProtocol(outcome)
         // A VNC server's desktop name is not the name the computer advertises nearby, and plain VNC
         // reaching a Mac says nothing about which Mac it is.
+        let shownKind = ComputerKind.shown(by: session.info, over: outcome.step.backendID)
+        if let shownKind { kind = shownKind.replacing(kind) }
         dependencies.repository?.recordConnection(
             id: computer.id, mode: session.info.mode,
-            remoteName: outcome.step.backendID == BackendID.vnc ? nil : session.info.remoteName, at: dependencies.clock.now
+            remoteName: outcome.step.backendID == BackendID.vnc ? nil : session.info.remoteName,
+            kind: shownKind, at: dependencies.clock.now
         )
         if session.info.isServerAuthenticated, computer.backendID == BackendID.appleScreenSharing,
            dependencies.repository?.record(id: computer.id) != nil {

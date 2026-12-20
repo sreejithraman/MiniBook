@@ -40,6 +40,9 @@ protocol BonjourBrowsing: Sendable {
     func browse(type: String) -> AsyncStream<BonjourBrowseEvent>
     /// Asks the advertising machine for its host name and the service's port. `nil` if it does not answer.
     func resolve(_ service: BonjourService) async -> BonjourAddress?
+    /// Asks the advertising machine for its hardware model ("MacBookAir10,1"), which a Mac
+    /// publishes under the same name as its services. `nil` if it does not say.
+    func model(of service: BonjourService) async -> String?
 }
 
 // MARK: - Mapping
@@ -76,11 +79,33 @@ enum BonjourMapping {
         target.hasSuffix(".") ? String(target.dropLast()) : target
     }
 
+    /// The `model` of a DNS TXT record's "key=value" strings, each after its length. Keys ignore case.
+    static func model(fromTXT data: Data) -> String? {
+        let bytes = [UInt8](data)
+        var index = 0
+        while index < bytes.count {
+            let end = min(index + 1 + Int(bytes[index]), bytes.count)
+            let entry = String(decoding: bytes[(index + 1)..<end], as: UTF8.self)
+            index = end
+            guard let separator = entry.firstIndex(of: "="), entry[..<separator].lowercased() == "model" else { continue }
+            let value = entry[entry.index(after: separator)...]
+            return value.isEmpty ? nil : String(value)
+        }
+        return nil
+    }
+
     /// The machines to show: one per address, sorted by name.
-    static func computers(_ resolved: [BonjourService: BonjourAddress], backendID: String) -> [DiscoveredComputer] {
+    static func computers(
+        _ resolved: [BonjourService: BonjourAddress], models: [BonjourService: String] = [:], backendID: String
+    ) -> [DiscoveredComputer] {
         var seen = Set<String>()
         return resolved
-            .map { DiscoveredComputer(name: $0.key.name, host: $0.value.host, port: $0.value.port, backendID: backendID) }
+            .map {
+                DiscoveredComputer(
+                    name: $0.key.name, host: $0.value.host, port: $0.value.port, backendID: backendID,
+                    kind: models[$0.key].flatMap(ComputerKind.init(model:))
+                )
+            }
             .sorted {
                 let order = $0.name.localizedStandardCompare($1.name)
                 return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
@@ -175,6 +200,7 @@ public struct BonjourDiscoveryProvider: DiscoveryProvider {
         private enum Input: Sendable {
             case browse(BonjourBrowseEvent)
             case resolved(BonjourService, BonjourAddress?)
+            case described(BonjourService, model: String?, attempt: Int)
         }
 
         private func start() -> (events: AsyncStream<DiscoveryEvent>, task: Task<Void, Never>) {
@@ -191,10 +217,11 @@ public struct BonjourDiscoveryProvider: DiscoveryProvider {
                     var advertised = Set<BonjourService>()
                     var resolving = Set<BonjourService>()
                     var resolved: [BonjourService: BonjourAddress] = [:]
+                    var models: [BonjourService: String] = [:]
                     var failedResolves: [BonjourService: Int] = [:]
                     var reported: [DiscoveredComputer]?
                     func report() {
-                        let computers = BonjourMapping.computers(resolved, backendID: backendID)
+                        let computers = BonjourMapping.computers(resolved, models: models, backendID: backendID)
                         guard computers != reported else { return }
                         reported = computers
                         output.yield(.results(computers))
@@ -204,6 +231,7 @@ public struct BonjourDiscoveryProvider: DiscoveryProvider {
                         case .browse(.services(let services)):
                             advertised = services
                             resolved = resolved.filter { services.contains($0.key) }
+                            models = models.filter { services.contains($0.key) }
                             failedResolves = failedResolves.filter { services.contains($0.key) }
                             for service in services where resolved[service] == nil && !resolving.contains(service) {
                                 resolving.insert(service)
@@ -228,6 +256,8 @@ public struct BonjourDiscoveryProvider: DiscoveryProvider {
                                 failedResolves[service] = nil
                                 resolved[service] = address
                                 report()
+                                // Listed at once; which Mac it is follows, if it says.
+                                group.addTask { input.yield(.described(service, model: await browser.model(of: service), attempt: 1)) }
                             } else {
                                 // No answer: ask again later rather than leave the machine out until
                                 // the person refreshes. It stays "resolving" meanwhile.
@@ -240,6 +270,22 @@ public struct BonjourDiscoveryProvider: DiscoveryProvider {
                                     input.yield(.resolved(service, await browser.resolve(service)))
                                 }
                             }
+                        case .described(let service, let model, let attempt):
+                            guard resolved[service] != nil else { continue }
+                            guard let model else {
+                                // One lost answer must not cost the icon; a machine that is no Mac
+                                // never answers, so it is asked only once more.
+                                guard attempt < 2 else { continue }
+                                let delay = retryDelay(attempt)
+                                group.addTask {
+                                    try? await Task.sleep(for: delay)
+                                    guard !Task.isCancelled else { return }
+                                    input.yield(.described(service, model: await browser.model(of: service), attempt: attempt + 1))
+                                }
+                                continue
+                            }
+                            models[service] = model
+                            report()
                         }
                     }
                     group.cancelAll()
@@ -252,10 +298,11 @@ public struct BonjourDiscoveryProvider: DiscoveryProvider {
 
 // MARK: - Live
 
-/// Browsing with `NWBrowser`; resolving with DNS-SD, which reports a service's host name and port
-/// without connecting to it.
+/// Browsing with `NWBrowser`; resolving and asking for models with DNS-SD, which answers from
+/// what machines publish without connecting to them.
 struct NetworkBonjourBrowser: BonjourBrowsing {
     var resolveTimeout: Duration = .seconds(5)
+    var modelTimeout: Duration = .seconds(3)
 
     func browse(type: String) -> AsyncStream<BonjourBrowseEvent> {
         AsyncStream { continuation in
@@ -274,65 +321,99 @@ struct NetworkBonjourBrowser: BonjourBrowsing {
     }
 
     func resolve(_ service: BonjourService) async -> BonjourAddress? {
-        let resolution = Resolution()
-        let timeout = resolveTimeout
-        return await withTaskCancellationHandler {
-            await withCheckedContinuation { continuation in
-                resolution.queue.async { resolution.start(service, timeout: timeout, continuation: continuation) }
-            }
-        } onCancel: {
-            resolution.queue.async { resolution.finish(nil) }
-        }
-    }
-
-    // @unchecked Sendable: every property is only touched on `queue`, where DNS-SD also calls back.
-    private final class Resolution: @unchecked Sendable {
-        let queue = DispatchQueue(label: "world.sree.minibook.bonjour.resolve")
-        private var operation: DNSServiceRef?
-        private var continuation: CheckedContinuation<BonjourAddress?, Never>?
-        private var isFinished = false
-
-        func start(_ service: BonjourService, timeout: Duration, continuation: CheckedContinuation<BonjourAddress?, Never>) {
-            guard !isFinished else {
-                continuation.resume(returning: nil)
-                return
-            }
-            self.continuation = continuation
-            // Unretained: the caller keeps this object alive until the continuation resumes, and
-            // `finish` ends the operation before that, after which DNS-SD calls back no more.
-            let context = Unmanaged.passUnretained(self).toOpaque()
+        await DNSServiceQuery<BonjourAddress>.run(timeout: resolveTimeout) { context in
             var operation: DNSServiceRef?
             let status = DNSServiceResolve(
                 &operation, 0, 0, service.name, service.type, service.domain,
                 { _, _, _, status, _, target, port, _, _, context in
                     guard let context else { return }
-                    let resolution = Unmanaged<Resolution>.fromOpaque(context).takeUnretainedValue()
+                    let query = Unmanaged<DNSServiceQuery<BonjourAddress>>.fromOpaque(context).takeUnretainedValue()
                     guard status == kDNSServiceErr_NoError, let target else {
-                        resolution.finish(nil)
+                        query.finish(nil)
                         return
                     }
-                    resolution.finish(BonjourAddress(host: BonjourMapping.host(fromTarget: String(cString: target)), port: UInt16(bigEndian: port)))
+                    query.finish(BonjourAddress(host: BonjourMapping.host(fromTarget: String(cString: target)), port: UInt16(bigEndian: port)))
                 },
                 context
             )
-            guard status == kDNSServiceErr_NoError, let operation else {
-                finish(nil)
-                return
-            }
-            self.operation = operation
-            DNSServiceSetDispatchQueue(operation, queue)
-            queue.asyncAfter(deadline: .now() + .milliseconds(Int(timeout.components.seconds * 1000))) { self.finish(nil) }
+            return status == kDNSServiceErr_NoError ? operation : nil
         }
+    }
 
-        func finish(_ address: BonjourAddress?) {
-            guard !isFinished else { return }
-            isFinished = true
-            if let operation {
-                DNSServiceRefDeallocate(operation)
-                self.operation = nil
-            }
-            continuation?.resume(returning: address)
-            continuation = nil
+    func model(of service: BonjourService) async -> String? {
+        // The record the Finder takes a Mac's icon from: "<name>._device-info._tcp.local." with
+        // "model=MacBookAir10,1". It cannot be browsed, only asked for by name.
+        var fullName = [CChar](repeating: 0, count: Int(kDNSServiceMaxDomainName))
+        guard DNSServiceConstructFullName(&fullName, service.name, "_device-info._tcp", service.domain) == kDNSServiceErr_NoError else { return nil }
+        let name = String(decoding: fullName.prefix { $0 != 0 }.map(UInt8.init(bitPattern:)), as: UTF8.self)
+        return await DNSServiceQuery<String>.run(timeout: modelTimeout) { context in
+            var operation: DNSServiceRef?
+            let status = DNSServiceQueryRecord(
+                &operation, 0, 0, name, UInt16(kDNSServiceType_TXT), UInt16(kDNSServiceClass_IN),
+                { _, _, _, status, _, _, _, length, data, _, context in
+                    guard let context else { return }
+                    let query = Unmanaged<DNSServiceQuery<String>>.fromOpaque(context).takeUnretainedValue()
+                    guard status == kDNSServiceErr_NoError, let data else {
+                        query.finish(nil)
+                        return
+                    }
+                    query.finish(BonjourMapping.model(fromTXT: Data(bytes: data, count: Int(length))))
+                },
+                context
+            )
+            return status == kDNSServiceErr_NoError ? operation : nil
         }
+    }
+}
+
+/// One DNS-SD operation, ended by its first answer, a timeout or cancellation.
+// @unchecked Sendable: every property is only touched on `queue`, where DNS-SD also calls back.
+private final class DNSServiceQuery<Value: Sendable>: @unchecked Sendable {
+    let queue = DispatchQueue(label: "world.sree.minibook.bonjour.query")
+    private var operation: DNSServiceRef?
+    private var continuation: CheckedContinuation<Value?, Never>?
+    private var isFinished = false
+
+    /// `start` begins the operation, handing DNS-SD the context its reply finds this query by, and
+    /// returns it; `nil` if it did not start. The reply must call ``finish(_:)``.
+    static func run(timeout: Duration, _ start: @escaping @Sendable (UnsafeMutableRawPointer) -> DNSServiceRef?) async -> Value? {
+        let query = DNSServiceQuery()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                query.queue.async { query.start(timeout: timeout, continuation: continuation, start) }
+            }
+        } onCancel: {
+            query.queue.async { query.finish(nil) }
+        }
+    }
+
+    private func start(
+        timeout: Duration, continuation: CheckedContinuation<Value?, Never>, _ start: (UnsafeMutableRawPointer) -> DNSServiceRef?
+    ) {
+        guard !isFinished else {
+            continuation.resume(returning: nil)
+            return
+        }
+        self.continuation = continuation
+        // Unretained: `run` keeps this object alive until the continuation resumes, and `finish`
+        // ends the operation before that, after which DNS-SD calls back no more.
+        guard let operation = start(Unmanaged.passUnretained(self).toOpaque()) else {
+            finish(nil)
+            return
+        }
+        self.operation = operation
+        DNSServiceSetDispatchQueue(operation, queue)
+        queue.asyncAfter(deadline: .now() + .nanoseconds(Int(timeout / .nanoseconds(1)))) { self.finish(nil) }
+    }
+
+    func finish(_ value: Value?) {
+        guard !isFinished else { return }
+        isFinished = true
+        if let operation {
+            DNSServiceRefDeallocate(operation)
+            self.operation = nil
+        }
+        continuation?.resume(returning: value)
+        continuation = nil
     }
 }

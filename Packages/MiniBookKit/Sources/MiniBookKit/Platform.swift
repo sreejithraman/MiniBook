@@ -341,12 +341,15 @@ public struct DiscoveredComputer: Sendable, Hashable, Identifiable {
     public var port: UInt16
     /// The back end that understands the advertised service.
     public var backendID: String
+    /// Which Mac it is, when it says.
+    public var kind: ComputerKind?
 
-    public init(name: String, host: String, port: UInt16, backendID: String) {
+    public init(name: String, host: String, port: UInt16, backendID: String, kind: ComputerKind? = nil) {
         self.name = name
         self.host = host
         self.port = port
         self.backendID = backendID
+        self.kind = kind
     }
 
     public var id: String { "\(backendID)|\(host)|\(port)" }
@@ -383,10 +386,10 @@ public struct SimulatedDiscoveryProvider: DiscoveryProvider {
     }
 
     public static let sampleComputers = [
-        DiscoveredComputer(name: "Studio Mac", host: "studio-mac.local", port: 5900, backendID: BackendID.appleScreenSharing),
-        DiscoveredComputer(name: "Jamie’s MacBook Air", host: "jamies-macbook-air.local", port: 5900, backendID: BackendID.appleScreenSharing),
-        DiscoveredComputer(name: "Kitchen iMac", host: "kitchen-imac.local", port: 5900, backendID: BackendID.appleScreenSharing),
-        DiscoveredComputer(name: "Mac Studio", host: "mac-studio.local", port: 5900, backendID: BackendID.appleScreenSharing),
+        DiscoveredComputer(name: "Studio Mac", host: "studio-mac.local", port: 5900, backendID: BackendID.appleScreenSharing, kind: .macStudio),
+        DiscoveredComputer(name: "Jamie’s MacBook Air", host: "jamies-macbook-air.local", port: 5900, backendID: BackendID.appleScreenSharing, kind: .macBook),
+        DiscoveredComputer(name: "Kitchen iMac", host: "kitchen-imac.local", port: 5900, backendID: BackendID.appleScreenSharing, kind: .iMac),
+        DiscoveredComputer(name: "Mac Studio", host: "mac-studio.local", port: 5900, backendID: BackendID.appleScreenSharing, kind: .macStudio),
     ]
 
     public func browse() -> AsyncStream<DiscoveryEvent> {

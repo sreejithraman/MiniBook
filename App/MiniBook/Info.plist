@@ -34,6 +34,7 @@
 	<array>
 		<string>_rfb._tcp</string>
 		<string>_ssh._tcp</string>
+		<string>_device-info._tcp</string>
 	</array>
 	<key>NSFaceIDUsageDescription</key>
 	<string>MiniBook uses Face ID to unlock the passwords and SSH keys you protect with it.</string>

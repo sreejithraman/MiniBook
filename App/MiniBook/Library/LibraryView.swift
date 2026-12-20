@@ -133,12 +133,12 @@ struct LibraryView: View {
                             if computer.id != nearby.first?.id {
                                 Divider().padding(.leading, dynamicTypeSize.isAccessibilitySize ? 0 : 60)
                             }
-                            Button { connect(library.unsavedConfiguration(for: computer)) } label: {
+                            Button { connect(library.unsavedConfiguration(for: computer), kind: computer.kind) } label: {
                                 DiscoveredRow(computer: computer)
                             }
                             .buttonStyle(.plain)
                             .contextMenu {
-                                Button("Connect", systemImage: "play") { connect(library.unsavedConfiguration(for: computer)) }
+                                Button("Connect", systemImage: "play") { connect(library.unsavedConfiguration(for: computer), kind: computer.kind) }
                                 Button("Add…", systemImage: "plus") { editor = library.editor(for: computer) }
                             }
                             .accessibilityHint("Connects to this computer")
@@ -303,8 +303,8 @@ struct LibraryView: View {
         Button("Delete", systemImage: "trash", role: .destructive) { pendingDeletion = item }
     }
 
-    private func connect(_ configuration: ComputerConfiguration) {
-        sessions.open(configuration)
+    private func connect(_ configuration: ComputerConfiguration, kind: ComputerKind? = nil) {
+        sessions.open(configuration, kind: kind)
         library.activeComputerIDs = sessions.activeComputerIDs
     }
 }

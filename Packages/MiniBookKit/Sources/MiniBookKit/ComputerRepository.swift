@@ -18,6 +18,8 @@ public final class SavedComputer {
     public var lastModeRaw: String?
     /// The name the computer gave for itself when last connected.
     public var remoteName: String?
+    /// A ``ComputerKind``.
+    public var kindRaw: String?
     public var configurationData: Data
     @Attribute(.externalStorage) public var thumbnail: Data?
 
@@ -44,7 +46,8 @@ public final class SavedComputer {
             thumbnail: thumbnail,
             lastConnected: lastConnected,
             lastMode: lastModeRaw.flatMap(SessionMode.init(rawValue:)),
-            remoteName: remoteName
+            remoteName: remoteName,
+            kind: kindRaw.flatMap(ComputerKind.init(rawValue:))
         )
     }
 }
@@ -83,6 +86,7 @@ public final class ComputerRepository {
             if existing.configuration?.remoteDesktopRoute != configuration.remoteDesktopRoute {
                 // Another address may be another machine, with a name of its own.
                 existing.remoteName = nil
+                existing.kindRaw = nil
             }
             existing.configuration = configuration
         } else {
@@ -97,14 +101,24 @@ public final class ComputerRepository {
         try? context.save()
     }
 
-    /// Notes a successful connection. A blank `remoteName` keeps the one from before.
-    public func recordConnection(id: UUID, mode: SessionMode, remoteName: String? = nil, at date: Date) {
+    /// Notes a successful connection. A blank `remoteName` keeps the one from before, and so does
+    /// a `nil` `kind`; learning only that it is a Mac keeps which Mac.
+    public func recordConnection(id: UUID, mode: SessionMode, remoteName: String? = nil, kind: ComputerKind? = nil, at date: Date) {
         guard let existing = model(id: id) else { return }
         existing.lastConnected = date
         existing.lastModeRaw = mode.rawValue
         if let name = remoteName?.trimmingCharacters(in: .whitespacesAndNewlines.union(.controlCharacters)), !name.isEmpty {
             existing.remoteName = name
         }
+        if let kind {
+            existing.kindRaw = kind.replacing(existing.kindRaw.flatMap(ComputerKind.init(rawValue:))).rawValue
+        }
+        try? context.save()
+    }
+
+    public func setKind(_ kind: ComputerKind?, id: UUID) {
+        guard let existing = model(id: id), existing.kindRaw != kind?.rawValue else { return }
+        existing.kindRaw = kind?.rawValue
         try? context.save()
     }
 

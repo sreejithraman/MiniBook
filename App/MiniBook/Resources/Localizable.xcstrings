@@ -3,6 +3,7 @@
   "strings" : {
     "" : {},
     "%@  %@" : {},
+    "%@ %@" : {},
     "%@ declined your request to share the display." : {},
     "%@ is using this computer" : {},
     "%@, Invalid" : {},

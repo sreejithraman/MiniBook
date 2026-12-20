@@ -35,8 +35,9 @@ public final class SessionStore {
     }
 
     /// Opens a session with a computer and presents it; an already open one is brought back instead.
+    /// `kind` is what an unsaved computer was seen to be nearby; a saved one's is remembered.
     @discardableResult
-    public func open(_ computer: ComputerConfiguration) -> SessionModel {
+    public func open(_ computer: ComputerConfiguration, kind: ComputerKind? = nil) -> SessionModel {
         // Keep the original “demo” address working alongside the library's Try Demo action.
         let computer = computer.isDemo || computer.isDemoAddress ? .demo : computer
         if let existing = sessions.first(where: { $0.computer.id == computer.id }) {
@@ -44,7 +45,7 @@ public final class SessionStore {
             return existing
         }
         let dependencies = makeDependencies()
-        let session = SessionModel(computer: computer, dependencies: computer.isDemo ? dependencies.forPractice() : dependencies)
+        let session = SessionModel(computer: computer, kind: kind, dependencies: computer.isDemo ? dependencies.forPractice() : dependencies)
         session.onClose = { [weak self] closed in self?.didClose(closed) }
         session.onDormancyChanged = { [weak self, weak session] in
             if let self, let session { self.onDormancyChanged?(session) }

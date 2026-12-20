@@ -15,9 +15,11 @@ enum SeedData {
     static let buildServerID = UUID(uuidString: "00000000-0000-4000-8000-000000000003")!
     static let macBookID = UUID(uuidString: "00000000-0000-4000-8000-000000000004")!
 
-    /// A seeded computer: what is saved, how it was last used and how long ago, and the simulated
-    /// desktop its thumbnail shows.
-    private typealias Entry = (configuration: ComputerConfiguration, mode: SessionMode?, ago: TimeInterval?, desktop: SimulationScenario?)
+    /// A seeded computer: what is saved, how it was last used and how long ago, the simulated
+    /// desktop its thumbnail shows and what it was seen to be.
+    private typealias Entry = (
+        configuration: ComputerConfiguration, mode: SessionMode?, ago: TimeInterval?, desktop: SimulationScenario?, kind: ComputerKind?
+    )
 
     /// `thumbnails` is the folder of `-MiniBookThumbnails`.
     @MainActor
@@ -42,6 +44,7 @@ enum SeedData {
             if let mode = entry.mode, let ago = entry.ago {
                 repository.recordConnection(id: configuration.id, mode: mode, at: now.addingTimeInterval(ago))
             }
+            repository.setKind(entry.kind, id: configuration.id)
             if let picture = thumbnails.flatMap({ try? Data(contentsOf: $0.appending(path: "\(configuration.displayName).jpg")) }) {
                 repository.setThumbnail(picture, id: configuration.id)
             } else if let desktop = entry.desktop, let thumbnail = await thumbnail(for: desktop) {
@@ -64,10 +67,11 @@ enum SeedData {
         let server = ComputerConfiguration(id: buildServerID, name: "Build Server", host: "192.168.1.40", port: 5901, backendID: BackendID.vnc)
         let laptop = ComputerConfiguration(id: macBookID, name: "", host: "jamies-macbook-air.local", username: "jamie")
         return [
-            (studio, .highPerformance, -18 * 60, .highPerformance),
-            (mini, .standard, -26 * 3600, .standard),
-            (server, .standard, -6 * 86400, .genericVNC),
-            (laptop, nil, nil, nil),
+            (studio, .highPerformance, -18 * 60, .highPerformance, primaryKind(setup)),
+            (mini, .standard, -26 * 3600, .standard, .macMini),
+            // A plain VNC server says nothing of the machine behind it, and the laptop was never reached.
+            (server, .standard, -6 * 86400, .genericVNC, nil),
+            (laptop, nil, nil, nil, nil),
         ]
     }
 
@@ -80,10 +84,15 @@ enum SeedData {
         mini.tunnel.username = "demo"
         // Times whose descriptions fit on one line under a card on an iPhone.
         return [
-            (studio, .highPerformance, -2 * 3600, .highPerformance),
-            (laptop, .highPerformance, -26 * 3600, .highPerformance),
-            (mini, .standard, -6 * 86400, .standard),
+            (studio, .highPerformance, -2 * 3600, .highPerformance, primaryKind(setup)),
+            (laptop, .highPerformance, -26 * 3600, .highPerformance, .macBook),
+            (mini, .standard, -6 * 86400, .standard, .macMini),
         ]
+    }
+
+    /// The scenario's desktop is the first computer's.
+    private static func primaryKind(_ setup: ScenarioSetup) -> ComputerKind {
+        setup.scenarios.first?.desktopEnvironment == .hyprland ? .omarchy : .macStudio
     }
 
     /// The first frame the simulated desktop draws for a scenario, as JPEG.

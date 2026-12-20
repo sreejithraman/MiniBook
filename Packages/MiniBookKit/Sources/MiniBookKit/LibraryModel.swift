@@ -72,6 +72,7 @@ public final class LibraryModel {
 
     public func reload() {
         records = repository.records()
+        learnKinds()
     }
 
     public func delete(_ id: UUID) {
@@ -110,6 +111,7 @@ public final class LibraryModel {
     public func save(_ discovered: DiscoveredComputer) -> ComputerConfiguration {
         let configuration = Self.configuration(for: discovered)
         repository.save(configuration, now: clock.now)
+        repository.setKind(discovered.kind, id: configuration.id)
         reload()
         return configuration
     }
@@ -163,6 +165,7 @@ public final class LibraryModel {
                 switch event {
                 case .results(let computers):
                     self.found = computers
+                    self.learnKinds()
                 case .permissionDenied:
                     self.found = []
                     self.discoveryState = .denied
@@ -192,6 +195,27 @@ public final class LibraryModel {
         stopDiscovery()
         startDiscovery()
         try? await clock.sleep(for: .seconds(1.5))
+    }
+
+    /// A Mac nearby says which Mac it is, and so which Mac a saved computer at its address is. One
+    /// that only goes by the same name may be another machine, so its name only tells which Mac a
+    /// computer already known to be a Mac is; it never makes a VNC server a Mac, or an Omarchy
+    /// desktop anything else.
+    private func learnKinds() {
+        for index in records.indices where records[index].kind != .omarchy {
+            let record = records[index]
+            let keys = record.matchKeys
+            let matches = found.filter { !$0.matchKeys.isDisjoint(with: keys) }
+            guard matches.count == 1, let seen = matches[0].kind else { continue }
+            let atItsAddress = matches[0].matchKeys.contains { key in
+                if case .address = key { keys.contains(key) } else { false }
+            }
+            guard atItsAddress || record.kind?.isMac == true else { continue }
+            let kind = seen.replacing(record.kind)
+            guard kind != record.kind else { continue }
+            repository.setKind(kind, id: record.id)
+            records[index].kind = kind
+        }
     }
 
     public func stopDiscovery() {
