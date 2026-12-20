@@ -16,6 +16,9 @@ public struct HyprlandState: Sendable, Hashable {
         public var label: String
         /// What it calls itself, or the app where it says nothing.
         public var title: String
+        /// A box Hyprland itself put up, such as for an app that is not responding. There is no work
+        /// in it to lose, and closing it answers nothing.
+        public var isMessage = false
     }
 
     /// The workspace on the screen that has the focus. `nil` if it is not a numbered one.
@@ -23,6 +26,8 @@ public struct HyprlandState: Sendable, Hashable {
     public var focusedWindow: Window.ID?
     /// The windows on each numbered workspace that has any, in reading order.
     public var windows: [Int: [Window]]
+    /// Windows that no monitor shows, whichever workspace they belong to. They are not in ``windows``.
+    public var offScreen: [Window] = []
     /// Where Omarchy gives every monitor workspaces 1 to 10 of its own, which ten of Hyprland's the
     /// screen with the focus has. `nil` if the numbers are Hyprland's, which all monitors share.
     var block: Int?
@@ -48,6 +53,12 @@ public struct HyprlandState: Sendable, Hashable {
         if focusedWindow == id { focusedWindow = nil }
     }
 
+    mutating func bring(_ id: Window.ID) {
+        guard let currentWorkspace, let index = offScreen.firstIndex(where: { $0.id == id }) else { return }
+        windows[currentWorkspace, default: []].append(offScreen.remove(at: index))
+        focusedWindow = id
+    }
+
     /// The workspaces worth a button: the first five, which Omarchy's bar always shows too, every
     /// other one with windows, and the current one.
     public var shownWorkspaces: [Int] {
@@ -63,6 +74,9 @@ enum HyprlandCommand {
     case focusWindow(HyprlandState.Window.ID)
     /// To a workspace by Hyprland's own number, leaving the focus where it is.
     case moveWindow(HyprlandState.Window.ID, toWorkspace: Int)
+    /// To the middle of the screen a workspace is on, by Hyprland's own number, with the focus.
+    case bringWindow(HyprlandState.Window.ID, toWorkspace: Int)
+    case closeWindows([HyprlandState.Window])
     /// To the window with the focus, if the one last shown to have it is still there.
     case act(WindowAction, shown: HyprlandState.Window.ID)
 
@@ -88,7 +102,7 @@ enum HyprlandCommand {
         export HYPRLAND_INSTANCE_SIGNATURE="$(systemctl --user show-environment | sed -n "s/^HYPRLAND_INSTANCE_SIGNATURE=//p")"
 
         """#
-        if let dispatch {
+        for dispatch in dispatches {
             script += "hyprctl dispatch \"\(dispatch.replacing("\"", with: "\\\""))\" >/dev/null\n"
         }
         script += #"""
@@ -100,20 +114,43 @@ enum HyprlandCommand {
         return "exec sh -c '\(script)'"
     }
 
-    var dispatch: String? {
+    /// What Hyprland is to do, in order.
+    private var dispatches: [String] {
         switch self {
-        case .look: nil
+        case .look: []
         // What Omarchy's own shortcut does.
-        case .focusWorkspace(let number, perMonitor: true): "o.workspaces.focus(\(number))"
-        case .focusWorkspace(let number, perMonitor: false): #"hl.dsp.focus({ workspace = "\#(number)" })"#
-        case .focusWindow(let id): #"hl.dsp.focus({ window = "address:\#(id)" })"#
-        case .moveWindow(let id, let number):
-            #"hl.dsp.window.move({ workspace = "\#(number)", follow = false, window = "address:\#(id)" })"#
+        case .focusWorkspace(let number, perMonitor: true): ["o.workspaces.focus(\(number))"]
+        case .focusWorkspace(let number, perMonitor: false): [#"hl.dsp.focus({ workspace = "\#(number)" })"#]
+        case .focusWindow(let id): [Self.focus(id)]
+        case .moveWindow(let id, let number): [Self.move(id, to: number)]
+        case .bringWindow(let id, let number):
+            [
+                Self.move(id, to: number),
+                // A pinned window keeps a monitor that was unplugged, unless it changes workspace.
+                // Hyprland 0.56 crashes when asked to centre a window on a monitor that is gone.
+                #"(hl.get_window("address:\#(id)") or {}).monitor and hl.dsp.window.center({ window = "address:\#(id)" }) or hl.dsp.no_op()"#,
+                Self.focus(id),
+            ]
+        case .closeWindows(let windows):
+            windows.map { window in
+                // Another window may have a message's address by now, and work in it.
+                let isThere = window.isMessage
+                    ? #"(hl.get_window("address:\#(window.id)") or {}).class == "\#(Self.messageClass)""# : #"hl.get_window("address:\#(window.id)")"#
+                return #"\#(isThere) and hl.dsp.window.close({ window = "address:\#(window.id)" }) or hl.dsp.no_op()"#
+            }
         case .act(let action, shown: let id):
             // The pointer takes the focus along, so another window may have it by now. If the one shown
             // has gone, though, this was a tap too many and is not for the next.
-            #"hl.get_window("address:\#(id)") and \#(action.lua) or hl.dsp.no_op()"#
+            [#"hl.get_window("address:\#(id)") and \#(action.lua) or hl.dsp.no_op()"#]
         }
+    }
+
+    private static let messageClass = "hyprland-dialog"
+
+    private static func focus(_ id: HyprlandState.Window.ID) -> String { #"hl.dsp.focus({ window = "address:\#(id)" })"# }
+
+    private static func move(_ id: HyprlandState.Window.ID, to workspace: Int) -> String {
+        #"hl.dsp.window.move({ workspace = "\#(workspace)", follow = false, window = "address:\#(id)" })"#
     }
 
     private struct Answer: Decodable {
@@ -122,14 +159,36 @@ enum HyprlandCommand {
             var address: String
             var mapped: Bool?
             var at: [Int]?
+            var size: [Int]?
+            var floating: Bool?
             var workspace: Place
             var `class`: String?
             var title: String?
+
+            var isMessage: Bool { self.class == HyprlandCommand.messageClass }
         }
         struct Monitor: Decodable {
             var name: String?
             var focused: Bool
             var activeWorkspace: Place
+            var x: Int?
+            var y: Int?
+            /// In pixels and before any rotation, unlike everything else here.
+            var width: Int?
+            var height: Int?
+            var scale: Double?
+            var transform: Int?
+
+            /// Where it is among the others, in the coordinates windows have. `nil` if it does not say.
+            var frame: CGRect? {
+                guard let x, let y, let width, let height, let scale, width > 0, height > 0, scale > 0 else { return nil }
+                let size = CGSize(width: Double(width) / scale, height: Double(height) / scale)
+                let isTurned = (transform ?? 0) % 2 != 0
+                return CGRect(
+                    x: Double(x), y: Double(y),
+                    width: isTurned ? size.height : size.width, height: isTurned ? size.width : size.height
+                )
+            }
         }
         struct Focus: Decodable { var address: String? }
 
@@ -139,6 +198,20 @@ enum HyprlandCommand {
         /// "0:eDP-1,1:HDMI-A-1," where Omarchy numbers workspaces per monitor: each monitor owns
         /// the ten after ten times its block.
         var blocks: String?
+
+        /// The windows that float where no monitor is, as Hyprland's own dialogs can after monitors
+        /// come and go. One that is tiled comes into view when it gets the focus, however far a
+        /// scrolling layout has put it.
+        func offScreen(_ clients: [Client]) -> [Client] {
+            let frames = monitors.compactMap(\.frame)
+            // Between one monitor and the next there may be none.
+            guard !frames.isEmpty, frames.count == monitors.count else { return [] }
+            return clients.filter { client in
+                guard client.floating == true, let at = client.at, let size = client.size, at.count == 2, size.count == 2 else { return false }
+                let window = CGRect(x: Double(at[0]), y: Double(at[1]), width: Double(size[0]), height: Double(size[1]))
+                return !frames.contains { $0.intersects(window) }
+            }
+        }
 
         func block(of monitor: Monitor?) -> Int? {
             guard let name = monitor?.name, let blocks else { return nil }
@@ -165,22 +238,30 @@ enum HyprlandCommand {
         }
         let clients = answer.clients
             // An address goes back into a command line, so it has to be one.
-            .filter { number($0.workspace.id) != nil && $0.mapped != false && isAddress($0.address) }
+            .filter { $0.workspace.id > 0 && $0.mapped != false && isAddress($0.address) }
             .sorted { ($0.at ?? []).lexicographicallyPrecedes($1.at ?? []) }
-        let windows = Dictionary(grouping: clients, by: { number($0.workspace.id) ?? 0 }).mapValues { clients in
-            let apps = clients.map { appName(class: $0.class ?? "") }
+        func named(_ clients: [Answer.Client]) -> [HyprlandState.Window] {
+            let apps = clients.map { $0.isMessage ? String(localized: "Hyprland Message", bundle: #bundle) : appName(class: $0.class ?? "") }
             let counts = Dictionary(grouping: apps, by: \.self).mapValues(\.count)
             return zip(clients, apps).map { client, app in
                 let title = (client.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 let fullTitle = title.isEmpty ? app ?? String(localized: "Window", bundle: #bundle) : title
                 let label = counts[app] == 1 ? app ?? fullTitle : fullTitle
-                return HyprlandState.Window(id: client.address, label: label, title: fullTitle)
+                return HyprlandState.Window(id: client.address, label: label, title: fullTitle, isMessage: client.isMessage)
             }
         }
+        let currentWorkspace = (monitor?.activeWorkspace.id).flatMap(number)
+        // Lost on another monitor's workspace is as lost as on this one's. They are brought to the
+        // current one, so without it they stay on their own.
+        let offScreen = currentWorkspace == nil ? [] : answer.offScreen(clients)
+        let lost = Set(offScreen.map(\.address))
+        let shown = clients.filter { number($0.workspace.id) != nil && !lost.contains($0.address) }
         return HyprlandState(
-            currentWorkspace: (monitor?.activeWorkspace.id).flatMap(number),
-            focusedWindow: answer.window.address.flatMap { isAddress($0) ? $0 : nil }, windows: windows,
-            block: block
+            currentWorkspace: currentWorkspace,
+            // Nobody means one they cannot see by the buttons for the window with the focus.
+            focusedWindow: answer.window.address.flatMap { isAddress($0) && !lost.contains($0) ? $0 : nil },
+            windows: Dictionary(grouping: shown, by: { number($0.workspace.id) ?? 0 }).mapValues(named),
+            offScreen: named(offScreen), block: block
         )
     }
 
@@ -308,6 +389,23 @@ public final class HyprlandDesk {
         guard let state, state.block == shown.block, let source = state.workspace(of: window), source != workspace else { return }
         self.state?.move(window, to: workspace)
         request(.moveWindow(window, toWorkspace: state.hyprlandNumber(of: workspace)))
+    }
+
+    /// Brings a window that is off screen to the workspace on screen.
+    func bring(_ window: HyprlandState.Window.ID) {
+        guard let state, let workspace = state.currentWorkspace, state.offScreen.contains(where: { $0.id == window }) else { return }
+        self.state?.bring(window)
+        request(.bringWindow(window, toWorkspace: state.hyprlandNumber(of: workspace)))
+    }
+
+    /// Closes windows that are off screen. One that has been brought back since is left alone.
+    func closeOffScreen(_ windows: [HyprlandState.Window]) {
+        guard let state else { return }
+        let lost = windows.filter { window in state.offScreen.contains { $0.id == window.id && $0.isMessage == window.isMessage } }
+        guard !lost.isEmpty else { return }
+        request(.closeWindows(lost))
+        // The answer comes before they have had the time to close.
+        shortcutSent()
     }
 
     /// Acts on the window with the focus, as a shortcut would. After a tap on a window that is the
@@ -485,6 +583,8 @@ final class ScriptedHyprland: Sendable {
         var app: String
         var title: String
         var workspace: Int
+        /// Floats far to the left of the only monitor.
+        var isOffScreen = false
     }
 
     struct Desk: Sendable {
@@ -509,38 +609,48 @@ final class ScriptedHyprland: Sendable {
 
     func run(_ command: String) -> Data {
         desk.withLock { desk in
-            let plain = command.replacing("\\\"", with: "\"")
-            let workspace = plain.firstMatch(of: /focus\({ workspace = "(\d+)" }\)/).flatMap { Int($0.1) }
-                ?? plain.firstMatch(of: /o\.workspaces\.focus\((\d+)\)/).flatMap { Int($0.1) }.map { (desk.block ?? 0) * 10 + $0 }
-            if let workspace {
-                desk.current = workspace
-                desk.focused = desk.clients.first { $0.workspace == workspace }?.address
-            } else if let match = plain.firstMatch(of: /focus\({ window = "address:(0x[0-9a-f]+)" }\)/),
-                      let client = desk.clients.first(where: { $0.address == match.1 }) {
-                desk.current = client.workspace
-                desk.focused = client.address
-            } else if let match = plain.firstMatch(of: /get_window\("address:(0x[0-9a-f]+)"\) and hl\.dsp\.window\.close\(\)/) {
-                if desk.clients.contains(where: { $0.address == match.1 }) {
-                    desk.clients.removeAll { $0.address == desk.focused }
-                    desk.focused = desk.clients.first { $0.workspace == desk.current }?.address
-                }
-            } else if let match = plain.firstMatch(of: /window\.move\({ workspace = "(\d+)", follow = false, window = "address:(0x[0-9a-f]+)" }\)/),
-                      let index = desk.clients.firstIndex(where: { $0.address == match.2 }), let workspace = Int(match.1) {
-                desk.clients[index].workspace = workspace
-                if desk.focused == desk.clients[index].address {
-                    desk.focused = desk.clients.first { $0.workspace == desk.current }?.address
-                }
-            }
+            for line in command.replacing("\\\"", with: "\"").split(separator: "\n") { Self.follow(line, on: &desk) }
             let answer: [String: Any] = [
                 "clients": desk.clients.enumerated().map { index, client in
                     ["address": client.address, "class": client.app, "title": client.title, "mapped": true,
-                     "at": [index * 100, 0], "workspace": ["id": client.workspace]] as [String: Any]
+                     "at": [client.isOffScreen ? -40_000 : index * 100, 0], "size": [550, 150], "floating": client.isOffScreen,
+                     "workspace": ["id": client.workspace]] as [String: Any]
                 },
-                "monitors": [["name": "HEADLESS-1", "focused": true, "activeWorkspace": ["id": desk.current]] as [String: Any]],
+                "monitors": [["name": "HEADLESS-1", "focused": true, "activeWorkspace": ["id": desk.current],
+                              "x": 0, "y": 0, "width": 1920, "height": 1080, "scale": 1, "transform": 0] as [String: Any]],
                 "window": desk.focused.map { ["address": $0] } ?? [:],
                 "blocks": desk.block.map { "0:HDMI-A-1,\($0):HEADLESS-1," } ?? "",
             ]
             return (try? JSONSerialization.data(withJSONObject: answer)) ?? Data()
+        }
+    }
+
+    private static func follow(_ plain: Substring, on desk: inout Desk) {
+        let workspace = plain.firstMatch(of: /focus\({ workspace = "(\d+)" }\)/).flatMap { Int($0.1) }
+            ?? plain.firstMatch(of: /o\.workspaces\.focus\((\d+)\)/).flatMap { Int($0.1) }.map { (desk.block ?? 0) * 10 + $0 }
+        if let workspace {
+            desk.current = workspace
+            desk.focused = desk.clients.first { $0.workspace == workspace }?.address
+        } else if let match = plain.firstMatch(of: /focus\({ window = "address:(0x[0-9a-f]+)" }\)/),
+                  let client = desk.clients.first(where: { $0.address == match.1 }) {
+            desk.current = client.workspace
+            desk.focused = client.address
+        } else if let match = plain.firstMatch(of: /get_window\("address:(0x[0-9a-f]+)"\) and hl\.dsp\.window\.close\(\)/) {
+            if desk.clients.contains(where: { $0.address == match.1 }) {
+                desk.clients.removeAll { $0.address == desk.focused }
+                desk.focused = desk.clients.first { $0.workspace == desk.current }?.address
+            }
+        } else if let match = plain.firstMatch(of: /window\.move\({ workspace = "(\d+)", follow = false, window = "address:(0x[0-9a-f]+)" }\)/),
+                  let index = desk.clients.firstIndex(where: { $0.address == match.2 }), let workspace = Int(match.1) {
+            desk.clients[index].workspace = workspace
+            if desk.focused == desk.clients[index].address {
+                desk.focused = desk.clients.first { $0.workspace == desk.current }?.address
+            }
+        } else if let match = plain.firstMatch(of: /window\.center\({ window = "address:(0x[0-9a-f]+)" }\)/),
+                  let index = desk.clients.firstIndex(where: { $0.address == match.1 }) {
+            desk.clients[index].isOffScreen = false
+        } else if let match = plain.firstMatch(of: /window\.close\({ window = "address:(0x[0-9a-f]+)" }\)/) {
+            desk.clients.removeAll { $0.address == match.1 }
         }
     }
 }

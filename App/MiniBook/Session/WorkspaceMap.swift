@@ -70,6 +70,8 @@ struct WorkspaceMap: View {
                         goToWorkspace: { act { session.goToWorkspace(card.workspace) } },
                         focus: { window in act { session.focusWindow(window) } },
                         move: { window, workspace in act { session.moveWindow(window.id, toWorkspace: workspace, on: state) } },
+                        bring: { window in act { session.bringWindow(window.id) } },
+                        closeOffScreen: { windows in act { session.closeOffScreenWindows(windows) } },
                         dragging: { window in dragging(window, from: card.workspace, on: state, in: layout) }
                     )
                     .frame(width: card.frame.width, height: card.frame.height)
@@ -196,9 +198,13 @@ private struct WorkspaceCard<Dragging: Gesture>: View {
     let goToWorkspace: () -> Void
     let focus: (HyprlandState.Window) -> Void
     let move: (HyprlandState.Window, Int) -> Void
+    let bring: (HyprlandState.Window) -> Void
+    let closeOffScreen: ([HyprlandState.Window]) -> Void
     let dragging: (HyprlandState.Window) -> Dragging
 
     private var isCurrent: Bool { workspace == state.currentWorkspace }
+
+    private static var numberWidth: CGFloat { 36 }
 
     var body: some View {
         let all = state.windows[workspace] ?? []
@@ -219,6 +225,11 @@ private struct WorkspaceCard<Dragging: Gesture>: View {
             .accessibilityValue(Text("^[\(windows.count) window](inflect: true)"))
             .accessibilityAddTraits(isCurrent ? .isSelected : [])
             .accessibilityIdentifier("workspace-\(workspace)")
+            if isCurrent, !state.offScreen.isEmpty {
+                offScreen(state.offScreen)
+                    .frame(width: max(0, size.width - Self.numberWidth), height: WorkspaceMapLayout.headerHeight, alignment: .trailing)
+                    .offset(x: Self.numberWidth)
+            }
             ForEach(Array(zip(windows, tiles.frames)), id: \.0.id) { window, frame in
                 tile(window)
                     .frame(width: frame.width, height: frame.height)
@@ -262,6 +273,43 @@ private struct WorkspaceCard<Dragging: Gesture>: View {
         ForEach(state.allWorkspaces.filter { $0 != workspace }, id: \.self) { other in
             Button("Move to Workspace \(other)") { move(window, other) }
         }
+    }
+
+    /// The windows no monitor shows, beside the number of the workspace they can be brought to.
+    private func offScreen(_ windows: [HyprlandState.Window]) -> some View {
+        let messages = windows.filter(\.isMessage)
+        return Menu {
+            Section("No screen shows these windows") {
+                ForEach(windows) { window in
+                    Menu {
+                        Button("Bring Here", systemImage: "arrow.down.right.and.arrow.up.left") { bring(window) }
+                        Button("Close", systemImage: "xmark", role: .destructive) { closeOffScreen([window]) }
+                    } label: {
+                        Text(verbatim: window.title)
+                    }
+                }
+            }
+            // Only Hyprland's own: any other window may have work in it that was not saved.
+            if messages.count > 1 {
+                Button("Close All Messages", systemImage: "xmark", role: .destructive) { closeOffScreen(messages) }
+                    .accessibilityIdentifier("close-all-messages")
+            }
+        } label: {
+            ViewThatFits(in: .horizontal) {
+                Text("\(windows.count) off screen")
+                Label { Text(verbatim: "\(windows.count)") } icon: { Image(systemName: "questionmark.square.dashed") }
+            }
+            .font(.footnote.weight(.medium).monospacedDigit())
+            .lineLimit(1)
+            .padding(.horizontal, 10)
+            .frame(maxHeight: .infinity)
+            .contentShape(.rect)
+        }
+        .menuOrder(.fixed)
+        .tint(.primary)
+        .buttonStyle(StripButtonStyle())
+        .accessibilityLabel("\(windows.count) off screen")
+        .accessibilityIdentifier("off-screen-windows")
     }
 
     private func overflow(_ windows: [HyprlandState.Window]) -> some View {

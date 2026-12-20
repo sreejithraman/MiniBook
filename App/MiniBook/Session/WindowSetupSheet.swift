@@ -20,21 +20,23 @@ struct WindowSetupSheet: View {
                             .accessibilityIdentifier("window-setup-problem")
                     }
                     if let command = setup.command {
-                        Text("A terminal is opening on “\(session.title)”. Once you see it, tap Add This iPhone to run this there:")
+                        Text("A terminal is opening on “\(session.title)”. Once you see it, tap Add This iPhone. MiniBook types this there for you:")
                         Text(verbatim: command)
                             .font(.footnote.monospaced())
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(10)
                             .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 10))
                             .accessibilityIdentifier("window-setup-command")
-                        ViewThatFits(in: .horizontal) {
-                            HStack(spacing: 10) { alternatives }
-                            VStack(alignment: .leading, spacing: 10) { alternatives }
+                        // Out of the way: copying ends the setup, with the rest left to the user.
+                        Menu("Terminal didn’t open?") {
+                            Button("Open Terminal Again", systemImage: "terminal") { session.openTerminal() }
+                            Button("Copy Command", systemImage: "doc.on.doc") { session.copyWindowSetupCommand() }
+                                .accessibilityIdentifier("window-setup-copy")
                         }
-                        .buttonStyle(.bordered)
                         .font(.footnote)
+                        .accessibilityIdentifier("window-setup-help")
                     } else {
-                        Text("“\(session.title)” doesn’t know this iPhone yet. MiniBook can make a key for it, then open a terminal there to add the key.")
+                        Text("“\(session.title)” doesn’t know this iPhone yet. MiniBook can make a key for it, then open a terminal there to add the key. If its screen is locked, unlock it first.")
                         Text("This iPhone will be able to sign in to your account there over SSH, for windows and files.")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
@@ -78,12 +80,5 @@ struct WindowSetupSheet: View {
                 .disabled(setup.isTerminalOpening)
                 .accessibilityIdentifier("window-setup-add")
         }
-    }
-
-    @ViewBuilder
-    private var alternatives: some View {
-        Button("Open Terminal Again", systemImage: "terminal") { session.openTerminal() }
-        Button("Copy Command", systemImage: "doc.on.doc") { session.copyWindowSetupCommand() }
-            .accessibilityIdentifier("window-setup-copy")
     }
 }
