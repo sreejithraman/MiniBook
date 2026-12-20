@@ -189,10 +189,10 @@ public struct Encoding: RawRepresentable, Sendable, Hashable, CustomStringConver
     public static let highPerformance: [Encoding] = [.appleMediaStream] + appleMetadata + [.zrle]
 
     /// One of the lists above for WayShare, which has two picture codecs, zlib and raw, and takes
-    /// whichever comes first. It needs one in High Performance too: each time its display changes
-    /// size it sends a whole picture before it reads the next message.
+    /// whichever comes first, or raw when neither is there. It matters in High Performance too:
+    /// before video starts it sends a whole picture, and reads the media offer only after that.
     public static func forWayShare(_ list: [Encoding]) -> [Encoding] {
-        [.zlib] + list.filter { $0 != .zlib }
+        list.filter { $0 != .zlib && $0 != .raw } + [.zlib, .raw]
     }
 }
 

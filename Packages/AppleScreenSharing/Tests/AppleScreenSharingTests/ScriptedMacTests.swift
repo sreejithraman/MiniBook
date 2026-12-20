@@ -553,9 +553,11 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
         var request = request(transport)
         request.options.quality = quality
         let session = try await AppleScreenSharingBackend().connect(request)
-        let lists = transport.latest.encodingLists
-        #expect(!lists.isEmpty)
-        #expect(lists.allSatisfy { Self.wayshareCodec($0) == .zlib })
+        let before = transport.latest.encodingLists.count
+        try await #require(session.capabilities.quality.value).setPreset(quality == .full ? .adaptive : .full)
+        await until("the list for the other quality") { transport.latest.encodingLists.count > before }
+        #expect(before > 0)
+        #expect(transport.latest.encodingLists.allSatisfy { Self.wayshareCodec($0) == .zlib })
         await session.disconnect()
     }
 
@@ -1373,29 +1375,34 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
     @Test func wayshareIsAskedForCompressedPicturesBesideItsVideo() async throws {
         let transport = ScriptedMacTransport(options: Self.wayshareVideo, supportsDatagrams: true)
         let session = try await AppleScreenSharingBackend().connect(Self.request(transport, displays: [Self.size(922, 1356)]))
-        // The first list names the layout alone, so that the display request is answered with one.
-        let lists = transport.latest.encodingLists.filter { $0.count > 1 }
+        let lists = transport.latest.encodingLists
         #expect(!lists.isEmpty)
         #expect(lists.allSatisfy { ScriptedMacTests.wayshareCodec($0) == .zlib })
         await session.disconnect()
     }
 
-    /// On a slow path the picture before the answer takes longer than an answer may.
-    @Test(arguments: [true, false])
-    func anOfferIsWaitedForWhileWayshareIsStillWriting(writes: Bool) async throws {
+    /// On a slow path the picture before the answer takes longer than an answer may. The wait ends
+    /// when nothing comes, and also when something always does.
+    @Test(.timeLimit(.minutes(1)), arguments: [(.seconds(3), true), (.zero, false), (.seconds(30), false)] as [(Duration, Bool)])
+    func anOfferIsWaitedForWhileWayshareIsStillWriting(writesFor: Duration, answers: Bool) async throws {
         var options = Self.wayshareVideo
-        options.wayshareWritesPictureFor = writes ? .milliseconds(900) : .zero
-        options.highPerformance.answersOffers = writes
+        options.wayshareWritesPictureFor = writesFor
+        options.highPerformance.answersOffers = answers
         let transport = ScriptedMacTransport(options: options, supportsDatagrams: true)
         var backend = AppleScreenSharingBackend()
-        backend.sessionTiming.offerTimeout = .milliseconds(600)
+        backend.sessionTiming.offerTimeout = .seconds(2)
+        backend.firstPictureTimeout = .seconds(50)
         let request = Self.request(transport, displays: [Self.size(922, 1356)])
-        if writes {
+        if answers {
             let session = try await backend.connect(request)
             #expect(transport.latest.offerCount == 1)
             await session.disconnect()
         } else {
-            await #expect(throws: (any Error).self) { _ = try await backend.connect(request) }
+            let start = ContinuousClock.now
+            await #expect(throws: ConnectionFailure.modeUnavailable(mode: .highPerformance, reason: .notSupportedByServer)) {
+                _ = try await backend.connect(request)
+            }
+            #expect(.now - start < .seconds(25), "by its own limit, not the attempt's")
         }
     }
 

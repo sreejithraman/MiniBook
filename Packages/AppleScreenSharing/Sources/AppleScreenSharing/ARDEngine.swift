@@ -106,7 +106,7 @@ actor ARDEngine {
                 // the display request arrives. The physical-display path lists it below.
                 // Leave the media encoding until after the request so ports follow the layout.
                 if !core.isMac {
-                    connection.send(ClientMessage.setEncodings([.appleDisplayLayout]))
+                    sendEncodings([.appleDisplayLayout])
                 }
                 beginHighPerformance(requests: Array(wanted.prefix(limit)))
                 return
@@ -949,7 +949,8 @@ actor ARDEngine {
             }
         case .offer:
             guard state.offerOutstanding else { return }
-            // WayShare reads the offer only once it has written the picture it is sending.
+            // WayShare reads its first offer only once it has written the picture it is sending. At
+            // the start of a session `firstPictureTimeout` may end the attempt sooner than this.
             let now = ContinuousClock.now
             if !core.isMac, now - core.connection.lastReceivedAt < core.timing.offerTimeout / 5,
                let sent = state.offeredAt, now - sent < core.timing.offerTimeout * 2 {
