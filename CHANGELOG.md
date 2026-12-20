@@ -7,8 +7,9 @@ made from the section for its version, so write entries as plain text for tester
 ## 1.1.0
 
 - Reconnecting to a WayShare server no longer replaces something you've just copied with something
-  older you sent there. To try it, set the clipboard to Automatically, copy a link, let it reach the
-  Linux computer, turn on Airplane Mode, copy something else, then reconnect and paste on your device.
+  older you sent there. To try it over an encrypted connection, set the clipboard to Automatically,
+  copy a link, let it reach the Linux computer, turn on Airplane Mode, copy something else, then
+  reconnect and paste on your device.
 - Picture in Picture: go to another app and your session stays live in a small window, with sound,
   instead of disconnecting after about 25 seconds. You can also start it from More, or turn off Start
   Automatically in Settings. Try it on cellular, and for longer than a minute.
