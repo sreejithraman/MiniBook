@@ -51,7 +51,7 @@ import Testing
         #expect(state.block == 2 && state.currentWorkspace == 1)
         #expect(state.hyprlandNumber(of: 10) == 30)
         #expect(state.windows.mapValues { $0.map(\.label) } == [1: ["Foot"], 10: ["Zed"]])
-        #expect(state.shownWorkspaces == [1, 2, 3, 4, 5, 10])
+        #expect(state.shownWorkspaces == [1, 2, 3, 4, 5, 10] && state.allWorkspaces == Array(1...10))
 
         // A monitor the file does not know, or no such file, leaves Hyprland's numbers.
         let plain = try #require(HyprlandCommand.state(from: Data(json.replacing("2:HEADLESS-1", with: "").utf8)))
@@ -539,12 +539,59 @@ private final class HeldFiles: FileTransfer {
         #expect(next.deckPage == .trackpad)
         next.disconnect()
 
-        // A Mac has no such page, whatever was chosen for another computer.
-        let mac = try await Fixture().connectedModel()
-        mac.setDeckDocked(true)
+    }
+
+    /// Computers share the choice of keyboard or trackpad, and a Mac knows nothing of the map.
+    @Test func choosingTheMapChangesNothingForOtherComputers() async throws {
+        let (omarchy, _) = try Self.withSSH(sessions: 2)
+        var macs = try Fixture([fastScenario(), fastScenario()])
+        macs.defaults = omarchy.defaults
+        let model = try await docked(omarchy)
+        model.setDeckPage(.workspaces)
+        // The fold brings the map back, and the keyboard once that was chosen.
+        model.setDeckDocked(false)
+        model.setDeckDocked(true)
+        #expect(model.deckPage == .workspaces)
+        model.setDeckPage(.keyboard)
+        model.setDeckDocked(false)
+        model.setDeckDocked(true)
+        #expect(model.deckPage == .keyboard)
+        model.setDeckPage(.workspaces)
+        model.disconnect()
+
+        let mac = try await docked(macs)
         mac.setDeckPage(.workspaces)
         #expect(mac.deckPages == [.keyboard, .trackpad] && mac.deckPage == .keyboard)
+        mac.setDeckPage(.trackpad)
+        mac.setDeckPage(.keyboard)
         mac.disconnect()
+
+        let next = try await docked(omarchy)
+        #expect(next.deckPage == .workspaces)
+        next.disconnect()
+    }
+
+    /// The trackpad is not in the same place on both pages.
+    @Test func changingPagesLetsGoOfWhatIsBeingDragged() async throws {
+        let fixture = try Fixture([Self.omarchy()])
+        let model = try await docked(fixture)
+        defer { model.disconnect() }
+        model.setDeckPage(.trackpad)
+        func touch(_ phase: TouchSample.Phase, x: Double, at time: Double) {
+            model.handleTouches([TouchSample(id: 1, phase: phase, location: ViewPoint(x: x, y: 100), timestamp: time)], on: .deck)
+        }
+        func pointers() -> [PointerEvent] { fixture.backend.sessions[0].receivedInput.compactMap(\.pointer) }
+        // A tap, and a second one that goes on to drag.
+        touch(.began, x: 100, at: 1)
+        touch(.ended, x: 100, at: 1.05)
+        touch(.began, x: 100, at: 1.15)
+        for step in 1...5 { touch(.moved, x: 100 + Double(step) * 10, at: 1.15 + Double(step) * 0.02) }
+        #expect(pointers().last?.buttons == .primary)
+        model.setDeckPage(.workspaces)
+        #expect(pointers().last?.buttons == [])
+        let count = pointers().count
+        touch(.moved, x: 300, at: 1.4)
+        #expect(pointers().count == count)
     }
 
     @Test func windowsLostWithTheSessionComeBackWithIt() async throws {

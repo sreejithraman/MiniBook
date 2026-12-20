@@ -70,7 +70,7 @@ struct Fixture {
     /// The clipboard the model uses in place of `pasteboard`.
     var localPasteboard: (any LocalPasteboard)?
     let repository: ComputerRepository
-    let defaults: UserDefaults
+    var defaults: UserDefaults
     var computer: ComputerConfiguration
     /// A plain VNC back end, registered as the last rung under the Mac's.
     var vnc: RecordingBackend?

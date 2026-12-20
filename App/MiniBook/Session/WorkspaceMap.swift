@@ -17,6 +17,7 @@ struct WorkspaceMap: View {
     @GestureState private var drag: WindowDrag?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    private static let mostHeight: CGFloat = 240
     private static let actionsHeight: CGFloat = 44
     private static let spacing: CGFloat = 6
     private static let minimumTrackpad: CGFloat = 96
@@ -30,11 +31,17 @@ struct WorkspaceMap: View {
 
     var body: some View {
         VStack(spacing: Self.spacing) {
-            if let state = session.desk.state {
-                map(state)
-            } else {
-                numbers
+            Group {
+                // Nothing moves under a window on its way: the answers that come meanwhile are shown
+                // once it is let go of.
+                if let state = drag?.state ?? session.desk.state {
+                    map(state)
+                } else {
+                    numbers
+                }
             }
+            // The same whatever it shows, so that the buttons and the trackpad below stay put.
+            .frame(height: min(Self.mostHeight, availableHeight - Self.actionsHeight - Self.minimumTrackpad - 2 * Self.spacing))
             actions
         }
         // The cards cannot grow with the text.
@@ -50,12 +57,9 @@ struct WorkspaceMap: View {
     // MARK: Cards
 
     private func map(_ state: HyprlandState) -> some View {
-        let workspaces = state.shownWorkspaces
-        let most: CGFloat = workspaces.count > 6 ? 240 : 196
-        let height = min(most, availableHeight - Self.actionsHeight - Self.minimumTrackpad - 2 * Self.spacing)
-        return GeometryReader { proxy in
+        GeometryReader { proxy in
             let layout = WorkspaceMapLayout(
-                workspaces: workspaces, current: state.currentWorkspace, in: ViewSize(width: proxy.size.width, height: proxy.size.height)
+                workspaces: state.allWorkspaces, current: state.currentWorkspace, in: ViewSize(width: proxy.size.width, height: proxy.size.height)
             )
             ZStack(alignment: .topLeading) {
                 ForEach(layout.cards) { card in
@@ -65,7 +69,7 @@ struct WorkspaceMap: View {
                         goToWorkspace: { act { session.goToWorkspace(card.workspace) } },
                         focus: { window in act { session.focusWindow(window) } },
                         move: { window, workspace in act { session.moveWindow(window.id, toWorkspace: workspace) } },
-                        dragging: { window in dragging(window, from: card.workspace, in: layout) }
+                        dragging: { window in dragging(window, from: card.workspace, on: state, in: layout) }
                     )
                     .frame(width: card.frame.width, height: card.frame.height)
                     .offset(x: card.frame.x, y: card.frame.y)
@@ -82,19 +86,18 @@ struct WorkspaceMap: View {
             .coordinateSpace(.named(Self.space))
             .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: state)
         }
-        .frame(height: height)
         // In the order of the desktop's own bar.
         .environment(\.layoutDirection, .leftToRight)
     }
 
-    private func dragging(_ window: HyprlandState.Window, from source: Int, in layout: WorkspaceMapLayout) -> some Gesture {
+    private func dragging(_ window: HyprlandState.Window, from source: Int, on state: HyprlandState, in layout: WorkspaceMapLayout) -> some Gesture {
         func target(at point: CGPoint) -> Int? {
             let workspace = layout.workspace(at: ViewPoint(x: point.x, y: point.y))
             return workspace == source ? nil : workspace
         }
         return DragGesture(minimumDistance: 8, coordinateSpace: .named(Self.space))
             .updating($drag) { value, drag, _ in
-                drag = WindowDrag(window: window, location: value.location, target: target(at: value.location))
+                drag = WindowDrag(window: window, state: state, location: value.location, target: target(at: value.location))
             }
             .onEnded { value in
                 guard let workspace = target(at: value.location) else { return }
@@ -116,7 +119,6 @@ struct WorkspaceMap: View {
                 }
             }
             .buttonStyle(KeyCapButtonStyle())
-            .frame(height: 64)
             if session.offersWindows {
                 HStack(spacing: 12) {
                     Text("See each workspace’s windows here, and drag them between workspaces. Uses SSH.")
@@ -175,8 +177,10 @@ struct WorkspaceMap: View {
 }
 
 /// A window on its way to another workspace.
-private struct WindowDrag: Equatable {
+private struct WindowDrag {
     var window: HyprlandState.Window
+    /// The desktop as it was when the window was picked up.
+    var state: HyprlandState
     var location: CGPoint
     /// The workspace it would go to if let go of now.
     var target: Int?
@@ -247,18 +251,28 @@ private struct WorkspaceCard<Dragging: Gesture>: View {
             .accessibilityAddTraits(isFocused ? .isSelected : [])
             .accessibilityShowsLargeContentViewer { Text(verbatim: window.title) }
             .accessibilityActions {
-                ForEach(state.shownWorkspaces.filter { $0 != workspace }, id: \.self) { other in
-                    Button("Move to Workspace \(other)") { move(window, other) }
-                }
+                moves(of: window)
             }
             .accessibilityIdentifier("window-\(window.id)")
+    }
+
+    private func moves(of window: HyprlandState.Window) -> some View {
+        ForEach(state.allWorkspaces.filter { $0 != workspace }, id: \.self) { other in
+            Button("Move to Workspace \(other)") { move(window, other) }
+        }
     }
 
     private func overflow(_ windows: [HyprlandState.Window]) -> some View {
         Menu {
             ForEach(windows) { window in
-                Button { focus(window) } label: { Text(verbatim: window.title) }
-                    .accessibilityIdentifier("listed-window-\(window.id)")
+                // There is no tile to drag.
+                Menu {
+                    Button("Go to Window") { focus(window) }
+                    Section { moves(of: window) }
+                } label: {
+                    Text(verbatim: window.title)
+                }
+                .accessibilityIdentifier("listed-window-\(window.id)")
             }
         } label: {
             Text(verbatim: "+\(windows.count)")
@@ -268,7 +282,7 @@ private struct WorkspaceCard<Dragging: Gesture>: View {
         }
         .tint(.primary)
         .buttonStyle(StripButtonStyle())
-        .accessibilityLabel("All Windows")
+        .accessibilityLabel(Text("^[\(windows.count) more window](inflect: true) on Workspace \(workspace)"))
         .accessibilityIdentifier("more-windows-\(workspace)")
     }
 }

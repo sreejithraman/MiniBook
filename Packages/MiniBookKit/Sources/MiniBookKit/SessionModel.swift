@@ -333,7 +333,8 @@ public final class SessionModel: Identifiable {
         fileDrags = FileDragModel(transfers: transfers)
         desk = HyprlandDesk(clock: dependencies.clock)
         fileDrags.host = self
-        uiState.isWorkspaceMapChosen = savedDefaults?.bool(forKey: workspaceMapKey) ?? false
+        foldsToWorkspaceMap = savedDefaults?.bool(forKey: workspaceMapKey) ?? false
+        uiState.isWorkspaceMapChosen = foldsToWorkspaceMap
         audio.isMuted = isAudioMuted
         renderer.setFrameTap { [pictureInPictureFeed] in pictureInPictureFeed.submit($0) }
         files.onTransferChanged = { [weak self] transfer in
@@ -948,16 +949,28 @@ public final class SessionModel: Identifiable {
 
     public var deckPages: [DeckPage] { showsWorkspaceStrip ? [.keyboard, .trackpad, .workspaces] : [.keyboard, .trackpad] }
 
-    /// Kept for later sessions with this computer.
     public func setDeckPage(_ page: DeckPage) {
-        guard deckPages.contains(page) else { return }
+        guard deckPages.contains(page), page != deckPage else { return }
+        // The trackpad moves down to make room for the map, and back.
+        cancelGestures()
         // Leaving for the keyboard, the trackpad's page stays as it was for the shortcut back.
-        if page != .keyboard, uiState.isWorkspaceMapChosen != (page == .workspaces) {
-            uiState.isWorkspaceMapChosen = page == .workspaces
-            savedDefaults?.set(uiState.isWorkspaceMapChosen, forKey: workspaceMapKey)
-        }
-        setInputPanel(page == .keyboard ? .deckKeyboard : .trackpad)
+        if page != .keyboard { uiState.isWorkspaceMapChosen = page == .workspaces }
+        uiState.inputPanel = page == .keyboard ? .deckKeyboard : .trackpad
+        saveDeckPage()
     }
+
+    /// The keyboard or the trackpad is kept for every computer, and the map, which few have, for
+    /// this one.
+    private func saveDeckPage() {
+        if showsWorkspaceStrip {
+            foldsToWorkspaceMap = deckPage == .workspaces
+            savedDefaults?.set(foldsToWorkspaceMap, forKey: workspaceMapKey)
+        }
+        savePreferences(dockedInputPanel: deckPage == .workspaces ? nil : uiState.inputPanel)
+    }
+
+    /// The map was the last page chosen for this computer.
+    @ObservationIgnored private var foldsToWorkspaceMap = false
 
     private var workspaceMapKey: String { "session.workspaceMap.\(computer.id.uuidString)" }
 
@@ -1579,7 +1592,7 @@ public final class SessionModel: Identifiable {
         uiState.inputPanel = panel
         if panel != .hidden, !uiState.isDeckDocked { lastShownPanel = panel }
         if uiState.deckSurface == nil { setDeckOverlap(0) }
-        savePreferences(dockedInputPanel: uiState.isDeckDocked ? panel : nil)
+        if uiState.isDeckDocked { saveDeckPage() } else { savePreferences() }
     }
 
     /// The keyboard control was pressed: it shows the last panel shown (or the one chosen in
@@ -1612,7 +1625,7 @@ public final class SessionModel: Identifiable {
             inputPanelBeforeDocking = uiState.inputPanel
             // Read at each fold: the choice may have been made in another window since this one opened.
             let chosen = (savedDefaults.map(SessionPreferences.init(defaults:)) ?? inputPreferences).dockedInputPanel
-            uiState.inputPanel = chosen ?? uiState.inputPanel.docked
+            uiState.inputPanel = foldsToWorkspaceMap ? .trackpad : chosen ?? uiState.inputPanel.docked
             reopenWindows()
         } else {
             if let before = inputPanelBeforeDocking {
