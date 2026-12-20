@@ -16,7 +16,7 @@ made from the section for its version, so write entries as plain text for tester
   iPad, not only with iPhone Duo folded like a laptop.
 - The keyboard, trackpad and Workspaces buttons now sit together at the end of the toolbar, in the
   same order everywhere, with Hide after them while one is open. Tap one, or press and slide along
-  them and lift on the one you want.
+  them and lift on the one you want. The toolbar stays put while you slide.
 - The row above the iOS keyboard has a button beside Hide that goes back to the trackpad or
   Workspaces, whichever you used last. Press and slide on it to choose.
 - One magnifier replaces the two zoom buttons and the trackpad's zoom rail. Press it, then slide

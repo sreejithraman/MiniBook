@@ -10,10 +10,10 @@ import SwiftUI
 struct PanelSwitch: View {
     let session: SessionModel
     var vertical = false
+    @Binding var isPressed: Bool
     /// Told before a choice moves the toolbar from under the finger.
     var willChange: () -> Void = {}
 
-    @State private var isPressed = false
     @State private var target: DeckPage?
     @State private var size = CGSize.zero
     @Environment(\.layoutDirection) private var layoutDirection
@@ -41,6 +41,7 @@ struct PanelSwitch: View {
                 }
             })
             .sensoryFeedback(.selection, trigger: target) { _, new in new != nil }
+            .onDisappear { isPressed = false }
     }
 
     private func choose(_ page: DeckPage) {

@@ -53,14 +53,17 @@ final class SessionFlowTests: XCTestCase {
             if title.exists { title.tap() } else { bar.staticTexts["Studio Mac"].firstMatch.waitToExist().tap() }
             app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Direct Connection")).firstMatch.waitToExist()
         }
+        func closeTitleMenu() {
+            // Tap below the menu but above the toolbar. A tap on Full Screen hides the title.
+            app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75)).tap()
+            XCTAssertTrue(app.buttons["Disconnect"].waitForNonExistence(timeout: 5))
+        }
 
         app.buttons["computer-Studio Mac"].waitToExist().tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
         openTitleMenu()
         XCTAssertFalse(app.buttons["HDR"].exists, "the Mac's own displays are SDR")
-        // Away from the menu to close it, then out of the session.
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)).tap()
-        app.disconnectSession()
+        app.buttons["Disconnect"].waitToExist().tap()
 
         // Just after a session closes, a long press sometimes opens no context menu on iPad.
         let edit = app.buttons["Edit"]
@@ -89,12 +92,12 @@ final class SessionFlowTests: XCTestCase {
         for _ in 0..<5 {
             openTitleMenu()
             if app.buttons["HDR"].waitForExistence(timeout: 2) { break }
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)).tap()
+            closeTitleMenu()
         }
         XCTAssertTrue(app.buttons["HDR"].exists)
 
         // Turned off in the More menu, the display goes back to SDR, and the title menu says so.
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)).tap()
+        closeTitleMenu()
         app.buttons["more-menu"].waitToExist().tap()
         app.descendants(matching: .any)["high-dynamic-range"].waitToExist().tap()
         // The menu shows what was true when it opened, so it is opened again until the row goes.
@@ -103,7 +106,7 @@ final class SessionFlowTests: XCTestCase {
             openTitleMenu()
             let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: hdrRow)
             if XCTWaiter().wait(for: [gone], timeout: 2) == .completed { break }
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)).tap()
+            closeTitleMenu()
         }
         XCTAssertFalse(hdrRow.exists)
     }
@@ -401,7 +404,18 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
         XCTAssertFalse(app.buttons["gesture-guide"].exists, "only the demo has a button for the guide")
         app.buttons["more-menu"].waitToExist().tap()
-        app.buttons["Controls and Gestures"].firstMatch.waitToExist().tap()
+        let guide = app.buttons["Controls and Gestures"].firstMatch.waitToExist()
+        // On the Duo's outer screen More opens upwards. XCTest can find the guide
+        // above the visible menu but fail to scroll it into view before tapping.
+        if !guide.isHittable {
+            let row = app.buttons["Show Desktop"].firstMatch.waitToExist()
+            // A swipe confined to one row can select it. Drag through several rows instead.
+            let start = row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            let distance = row.frame.height * (guide.frame.midY < row.frame.midY ? 5 : -5)
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: distance)))
+        }
+        XCTAssertTrue(guide.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        guide.tap()
         app.buttons["close-guide"].waitToExist().tap()
         app.buttons["show-trackpad"].waitToExist().tap()
         app.element("deck-trackpad").waitToExist()
@@ -887,6 +901,26 @@ final class SessionFlowTests: XCTestCase {
     }
 
     @MainActor
+    func testSlidingDownThePanelSwitchDoesNotMoveTheToolbar() {
+        let app = XCUIApplication.minibook(autoConnect: true)
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        // A vertical toolbar has room to follow the finger down, even on a narrow phone.
+        let grip = app.buttons["collapse-controls"].waitToExist()
+        let left = app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.5))
+        grip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.15, thenDragTo: left)
+        let keyboard = app.buttons["show-system-keyboard"].waitToExist()
+        let trackpad = app.buttons["show-trackpad"].waitToExist()
+        XCTAssertGreaterThan(trackpad.frame.midY, keyboard.frame.midY)
+        let before = grip.frame.midY
+        keyboard.press(forDuration: 0.4, thenDragTo: trackpad)
+        app.element("deck-trackpad").waitToExist()
+        XCTAssertTrue(trackpad.isSelected)
+        // Opening the panel can temporarily displace the strip.
+        app.buttons["hide-panel"].waitToExist().tap()
+        XCTAssertEqual(grip.waitToExist().frame.midY, before, accuracy: 1)
+    }
+
+    @MainActor
     func testDraggingTheInputButtonToTheTopKeepsNoticesClear() {
         let app = XCUIApplication.minibook(scenario: "fallback", autoConnect: true)
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "Standard"))
@@ -1136,12 +1170,13 @@ final class SessionFlowTests: XCTestCase {
         app.buttons["Trust"].firstMatch.waitToExist().tap()
         // Alone on its workspace, so that it has a tile on the smallest phone too.
         let window = app.buttons["window-0xc1"].waitToExist()
-        let card = app.buttons["workspace-4"].waitToExist()
-        let before = window.frame
-        window.press(forDuration: 0.1, thenDragTo: card)
-        let moved = expectation(for: NSPredicate { _, _ in window.exists && card.frame.contains(window.frame) }, evaluatedWith: nil)
+        let source = app.buttons["workspace-3"].waitToExist()
+        let destination = app.buttons["workspace-4"].waitToExist()
+        // Empty cards shrink on narrow maps, so the cards change width after the drop.
+        XCTAssertTrue(source.frame.contains(window.frame))
+        window.press(forDuration: 0.1, thenDragTo: destination)
+        let moved = expectation(for: NSPredicate { _, _ in window.exists && destination.frame.contains(window.frame) }, evaluatedWith: nil)
         wait(for: [moved], timeout: 10)
-        XCTAssertGreaterThan(window.frame.minX, before.maxX)
     }
 
     @MainActor

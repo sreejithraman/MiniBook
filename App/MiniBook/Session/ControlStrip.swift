@@ -19,6 +19,7 @@ struct ControlStrip: View {
     @State private var gripFrame = CGRect.zero
     @State private var keyboardFrame = CGRect.zero
     @State private var switchFrame = CGRect.zero
+    @State private var isPanelSwitchPressed = false
     @State private var fullScreenFrame = CGRect.zero
     @State private var previousTarget: CGRect?
     /// Open while a finger is on the zoom control.
@@ -99,7 +100,7 @@ struct ControlStrip: View {
             if !collapsed {
                 additionalControls(placement.actions)
                 if session.acceptsInput {
-                    PanelSwitch(session: session, vertical: vertical) { previousTarget = switchFrame }
+                    PanelSwitch(session: session, vertical: vertical, isPressed: $isPanelSwitchPressed) { previousTarget = switchFrame }
                         .trackTarget($switchFrame)
                 }
             }
@@ -128,7 +129,8 @@ struct ControlStrip: View {
                 .onEnded { drag in
                     session.moveControls(to: placement.drop(at: drag.location, translation: drag.translation))
                 },
-            including: zoomSlider == nil ? .all : .subviews
+            // A slide must not move the switch or the zoom track under the finger.
+            including: zoomSlider == nil && !isPanelSwitchPressed ? .all : .subviews
         )
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("control-strip")
@@ -357,7 +359,7 @@ struct ControlStrip: View {
     }
 
     /// In the handle's place while a panel is up, as at the end of the row above the keyboard. The
-    /// toolbar can still be moved by any part of it, and collapsed from More.
+    /// toolbar can still be moved by this button, and collapsed from More.
     private func hideButton(_ placement: ControlStripLayout) -> some View {
         Button {
             previousTarget = gripFrame
