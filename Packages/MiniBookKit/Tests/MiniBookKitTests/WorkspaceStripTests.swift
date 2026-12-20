@@ -522,10 +522,10 @@ private final class HeldFiles: FileTransfer {
 
     @Test func onlyAHyprlandDesktopGetsTheStrip() async throws {
         let mac = try await Fixture().connectedModel()
-        #expect(!mac.showsWorkspaceStrip && !mac.offersWindows)
+        #expect(!mac.showsWorkspaceStrip && !mac.offersWindows && !mac.callsCommandSuper)
         mac.disconnect()
         let linux = try await docked(Fixture([Self.omarchy()]))
-        #expect(linux.showsWorkspaceStrip)
+        #expect(linux.showsWorkspaceStrip && linux.callsCommandSuper)
         linux.disconnect()
         var fixture = try Fixture([Self.omarchy()])
         fixture.computer.observeOnly = true

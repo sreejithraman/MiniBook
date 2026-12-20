@@ -74,7 +74,6 @@ struct MacKeyboardView: View {
     private func keyCap(_ key: MacKeyboardLayout.Key, pressed: Bool) -> some View {
         if case .modifier(let modifier) = key.role {
             ModifierKeyCap(session: session, modifier: modifier, pressed: pressed, deckKey: key)
-                .accessibilityLabel(key.accessibilityName)
         } else {
             KeyCap(
                 tone: key.role == .character ? .character : .control,

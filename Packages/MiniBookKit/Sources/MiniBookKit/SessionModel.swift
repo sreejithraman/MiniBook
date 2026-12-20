@@ -942,6 +942,9 @@ public final class SessionModel: Identifiable {
     /// The laptop deck has a strip of workspaces and window actions in place of the function keys.
     public var showsWorkspaceStrip: Bool { info?.desktopEnvironment == .hyprland && !computer.observeOnly }
 
+    /// The desktop's own name for Command is Super, and most of its shortcuts start with it.
+    public var callsCommandSuper: Bool { info?.desktopEnvironment == .hyprland }
+
     /// What the laptop deck shows. The map is the trackpad's page with the workspaces above it.
     public var deckPage: DeckPage {
         guard uiState.inputPanel.docked == .trackpad else { return .keyboard }

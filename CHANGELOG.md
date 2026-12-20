@@ -14,6 +14,8 @@ made from the section for its version, so write entries as plain text for tester
 - Seeing your Omarchy windows no longer needs an SSH key set up by hand. If Show Windows is turned
   down, unlock the desktop and tap Set Up: MiniBook makes a key for your iPhone and opens a terminal
   there. Tap Add This iPhone when you see it, and your windows appear.
+- On an Omarchy desktop, the Command key on MiniBook's keyboards now says “super”, as Omarchy's
+  shortcuts do. Tap it, then another key, such as super and K for the list of shortcuts.
 - Windows lost off every screen of your Omarchy desktop, such as old “not responding” messages, no
   longer fill its workspaces. The map counts them on the workspace you're on instead. Tap “off
   screen” there to bring one back or close it.

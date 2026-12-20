@@ -150,12 +150,14 @@ struct ModifierKeyCap: View {
     var deckKey: MacKeyboardLayout.Key?
     @ScaledMetric(relativeTo: .caption2) private var lockSize: CGFloat = 7
 
+    private var side: ModifierLatch.Side { deckKey?.modifierSide ?? .left }
+    private var isSuper: Bool { modifier == .command && session.callsCommandSuper }
+
     var body: some View {
-        let side = deckKey?.modifierSide ?? .left
         let state = session.uiState.modifiers.state(of: modifier, side: side)
         KeyCap(
             tone: state == .off ? .control : .active,
-            accessibilityName: Self.name(of: modifier),
+            accessibilityName: name,
             accessibilityValue: state == .off ? String(localized: "Off") : state == .oneShot ? String(localized: "On for the next key") : String(localized: "Locked"),
             pressed: pressed,
             onPress: {
@@ -165,10 +167,11 @@ struct ModifierKeyCap: View {
             hold: .modifier { session.trackAccessoryModifier(modifier, onChord: $0) }
         ) {
             VStack(spacing: 0) {
-                Text(deckKey?.label ?? modifier.symbol)
-                    .font(.system(.body, design: .rounded).weight(.medium))
-                    .minimumScaleFactor(0.6)
+                Text(isSuper ? String(localized: "super") : deckKey?.label ?? modifier.symbol)
+                    .font(.system(isSuper ? .footnote : .body, design: .rounded).weight(.medium))
+                    .minimumScaleFactor(isSuper ? 0.4 : 0.6)
                     .lineLimit(1)
+                    .padding(.horizontal, isSuper ? 3 : 0)
                 // The lock mark is what tells "locked" from "next key only" without relying on colour.
                 Image(systemName: "lock.fill")
                     .font(.system(size: lockSize, weight: .bold))
@@ -181,8 +184,10 @@ struct ModifierKeyCap: View {
         .accessibilityIdentifier(side == .left || modifier == .function ? "modifier-\(modifier.rawValue)" : "modifier-\(modifier.rawValue)-right")
     }
 
-    static func name(of modifier: ModifierLatch.Modifier) -> String {
-        switch modifier {
+    private var name: String {
+        if isSuper { return side == .left ? String(localized: "Left Super") : String(localized: "Right Super") }
+        if let deckKey { return deckKey.accessibilityName }
+        return switch modifier {
         case .control: String(localized: "Control")
         case .option: String(localized: "Option")
         case .shift: String(localized: "Shift")

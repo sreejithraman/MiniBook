@@ -1082,6 +1082,7 @@ final class SessionFlowTests: XCTestCase {
     func testAnOmarchyDesktopShowsItsWorkspacesAndWindowsAboveTheKeyboard() {
         let app = XCUIApplication.minibook(scenario: "omarchy", autoConnect: true, extra: ["-MiniBookFoldOverride", "docked"])
         app.buttons["workspace-2"].waitToExist()
+        XCTAssertEqual(app.element("modifier-command").waitToExist().label, "Left Super")
         app.buttons["strip-show-windows"].waitToExist().tap()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
         app.buttons["window-0xa1"].waitToExist()
