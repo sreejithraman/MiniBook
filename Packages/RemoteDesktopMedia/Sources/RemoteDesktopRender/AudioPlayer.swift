@@ -144,6 +144,11 @@ public final class AudioPlayer: Sendable {
         }
     }
 
+    /// Whether a stream was started and not stopped since, heard or not. For tests.
+    var hasStream: Bool {
+        shared.withLock { $0.task != nil }
+    }
+
     /// Waits until every chunk enqueued so far has been scheduled or dropped. For tests.
     func waitUntilIdle() {
         queue.sync {}
