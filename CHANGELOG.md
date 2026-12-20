@@ -33,7 +33,8 @@ made from the section for its version, so write entries as plain text for tester
   the right of the laptop keyboard’s space bar or in the workspace row to open the Omarchy menu.
 - Windows lost off every screen of your Omarchy desktop, such as old “not responding” messages, no
   longer fill its workspaces. The map counts them on the workspace you're on instead. Tap “off
-  screen” there to bring one back or close it.
+  screen” there to bring one back or close it. Closing now works on Hyprland's own “not responding”
+  messages too, on screen or off.
 - WayShare desktops now connect in High Performance over cellular too, instead of dropping to Standard
   Mode. MiniBook asks for less data there, so fast movement may look softer than on Wi-Fi.
 - Connecting to a locked Omarchy desktop no longer shows just a black picture: MiniBook wakes its
