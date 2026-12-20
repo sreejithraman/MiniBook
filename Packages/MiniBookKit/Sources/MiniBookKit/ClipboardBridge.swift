@@ -288,7 +288,7 @@ public final class ClipboardBridge {
     /// The remote clipboard now holds `items`: whatever it delivers next, even what it held
     /// before, is a change there.
     private func noteSent(_ items: [ClipboardItem]) {
-        if let held = lastRemote ?? lastSent {
+        if let held = lastRemote ?? lastSent, held != items {
             heldBeforeSends = (heldBeforeSends + [held]).suffix(Self.maximumHeldBeforeSends)
         }
         lastSent = items

@@ -417,7 +417,9 @@ import Testing
     /// still holds what was sent, or copied there, before it.
     @Test(arguments: [false, true])
     func whatWasThereBeforeALostSendDoesNotReplaceTheCopyThatWasLost(copiedThere: Bool) async throws {
-        let older = [ClipboardItem(text: "older")]
+        // A Mac can also offer items of which nothing here can use any form.
+        let unusable = ClipboardItem(representations: ["dyn.x": Data([1])])
+        let older = (copiedThere ? [unusable] : []) + [ClipboardItem(text: "older")]
         let pasteboard = InMemoryPasteboard()
         let bridge = ClipboardBridge(mode: .explicit, pasteboard: pasteboard, clock: SystemClock(), pollInterval: .milliseconds(10))
         bridge.connected(Offers(copiedThere ? older : []), isEncrypted: true)
@@ -427,7 +429,8 @@ import Testing
             await pasteboard.write(older, localOnly: false)
             await bridge.sendCurrentContents()
         }
-        for lost in ["lost", "lost too"] {
+        // The same copy can be pasted again and again while nothing seems to happen.
+        for lost in ["lost"] + Array(repeating: "lost too", count: 6) {
             await pasteboard.write([ClipboardItem(text: lost)], localOnly: false)
             await bridge.sendCurrentContents()
         }

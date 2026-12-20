@@ -87,14 +87,15 @@ public enum ClipboardConversion {
         }
     }
 
-    /// Whether `items`, as the remote computer delivered them, hold nothing beyond what was `sent`
-    /// from here. A server may keep only some of it: WayShare drops links, and every item after the
-    /// first. A Mac adds legacy names and UTF-16 of its own.
-    static func isEcho(_ items: [ClipboardItem], of sent: [ClipboardItem]) -> Bool {
+    /// Whether `items`, as the remote computer delivered them, hold nothing beyond `known`: what was
+    /// sent from here, or delivered before. A server may keep only some of what it is sent: WayShare
+    /// drops links, and every item after the first. A Mac adds legacy names and UTF-16 of its own.
+    static func isEcho(_ items: [ClipboardItem], of known: [ClipboardItem]) -> Bool {
         let delivered = items.map(standardForms).filter { !$0.isEmpty }
-        guard !delivered.isEmpty, delivered.count <= sent.count else { return false }
-        return zip(delivered, sent.map(standardForms)).allSatisfy { delivered, sent in
-            delivered.allSatisfy { sent[$0.key] == $0.value }
+        let knownForms = known.map(standardForms).filter { !$0.isEmpty }
+        guard !delivered.isEmpty, delivered.count <= knownForms.count else { return false }
+        return zip(delivered, knownForms).allSatisfy { delivered, known in
+            delivered.allSatisfy { known[$0.key] == $0.value }
         }
     }
 
