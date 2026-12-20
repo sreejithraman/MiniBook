@@ -105,7 +105,8 @@ public enum PasteboardArchive {
         return UTType(tag: tag, tagClass: UTTagClass(rawValue: tagClass), conformingTo: nil)?.identifier
     }
 
-    /// Everything an archive holds, promises and tags included, one line per flavor: for diagnostics.
+    /// What an archive holds, promises and tags included, one line per flavor: for diagnostics. Of
+    /// the contents it gives only the size, as anything copied can be a password.
     public static func describe(_ data: PasteboardData) -> String {
         var lines = ["pasteboard: token \(data.token), \(data.isPromisesOnly ? "promises only, " : "")\(data.uncompressedLength) bytes inflated, \(data.compressed.count) sent"]
         guard data.uncompressedLength > 0,
@@ -130,8 +131,8 @@ public enum PasteboardArchive {
                         tags.append("\(text(key))=\(hex(value))")
                     }
                     let length = Int(try reader.u32())
-                    let body = try reader.take(length)
-                    lines.append("    \(name) reserved \(reserved) tags [\(tags.joined(separator: ", "))] data \(length) \(hex(body)) “\(text(body))”")
+                    _ = try reader.take(length)
+                    lines.append("    \(name) reserved \(reserved) tags [\(tags.joined(separator: ", "))] data \(length) bytes")
                 }
                 item += 1
             }

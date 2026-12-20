@@ -284,7 +284,8 @@ func runSession(_ arguments: Arguments) async throws {
         tasks.append(Task {
             for await offer in clipboard.remoteOffers() {
                 let items = (try? await offer.load()) ?? []
-                log("remote clipboard changed: \(items.first?.text.map { "“\($0.prefix(60))”" } ?? "\(items.count) item(s), no text")")
+                // The clipboard can hold a password, so its contents are printed only with --clipboard-dump.
+                log("remote clipboard changed: \(items.count) item(s), \(items.first?.text.map { "\($0.count) characters of text" } ?? "no text")")
                 if arguments.flags.contains("clipboard-dump") {
                     for (index, item) in items.enumerated() {
                         for (type, data) in item.representations.sorted(by: { $0.key < $1.key }) {
@@ -308,11 +309,11 @@ func runSession(_ arguments: Arguments) async throws {
         }
         if let text = arguments.option("copy"), let clipboard = capabilities.clipboard.value {
             try await clipboard.sendToRemote([ClipboardItem(text: text)])
-            log("put “\(text)” on the Mac's clipboard")
+            log("put \(text.count) characters on the Mac's clipboard")
         }
         if let text = arguments.option("type") {
             session.input.send(.text(text))
-            log("typed “\(text)”")
+            log("typed \(text.count) characters")
         }
         if let script = arguments.option("script") {
             try await runInputScript(script, on: session, wantsHDR: wantsHDR, log: log) { name in
@@ -673,7 +674,7 @@ func runInputScript(_ script: String, on session: any RemoteSession, wantsHDR wa
         default:
             throw Failure("unknown script verb in “\(step)”")
         }
-        log("script: \(step)")
+        log(verb == "text" ? "script: typed \(argument.count) characters" : "script: \(step)")
         try await Task.sleep(for: .milliseconds(120))
     }
 }

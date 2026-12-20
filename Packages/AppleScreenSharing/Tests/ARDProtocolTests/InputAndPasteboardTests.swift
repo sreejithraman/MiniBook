@@ -228,6 +228,17 @@ import Testing
         #expect(try PasteboardArchive.items(from: received) == items)
     }
 
+    /// Anything copied can be a password, and diagnostics are printed and passed on.
+    @Test func descriptionsForDiagnosticsLeaveContentsOut() throws {
+        let text = Data("hunter2".utf8), blob = Data([0xde, 0xad, 0xbe, 0xef])
+        let archive = PasteboardArchive.encode([ClipboardItem(representations: ["public.utf8-plain-text": text, "com.example.blob": blob])])
+        let description = PasteboardArchive.describe(PasteboardData(isPromisesOnly: false, token: 7, uncompressedLength: UInt32(archive.count), compressed: Deflate.compressSyncFlushed(archive)))
+        #expect(description.contains("public.utf8-plain-text") && description.contains("data 7 bytes"))
+        #expect(description.contains("com.example.blob") && description.contains("data 4 bytes"))
+        #expect(!description.contains("hunter2") && !description.contains("68756e74657232"))
+        #expect(!description.contains("deadbeef"))
+    }
+
     @Test func hostileArchivesAreRejected() {
         #expect(throws: WireError.self) { try PasteboardArchive.decode(Data(hex: "7fffffff")) }
         #expect(throws: WireError.self) { try PasteboardArchive.decode(Data(hex: "00000001 7fffffff")) }
