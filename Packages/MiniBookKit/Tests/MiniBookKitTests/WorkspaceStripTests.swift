@@ -61,6 +61,7 @@ import Testing
 
     /// Scratchpads have negative numbers, and an address goes back into a command line.
     @Test func scratchpadsUnmappedWindowsAndOddAddressesAreLeftOut() throws {
+        #expect(state(clients: "", focused: #"{"address":"0xa; reboot"}"#)?.focusedWindow == nil)
         let state = try #require(state(clients: [
             client("0xa", "foot", "a", workspace: -98), client("0xb", "foot", "b", mapped: false), client("0xa; reboot", "foot", "c"), client("", "foot", "d"),
         ].joined(separator: ","), current: -98, focused: "{}"))
@@ -87,8 +88,10 @@ import Testing
 
     /// The script is one single-quoted argument, so nothing in it may end the quotes.
     @Test func commandsAreOneArgumentForAnyShell() {
-        for command in [HyprlandCommand.look, .focusWorkspace(21, perMonitor: false), .focusWorkspace(2, perMonitor: true), .focusWindow("0xa1"), .moveWindow("0xa1", toWorkspace: 22),
-                        .closeWindow("0xa1"), .toggleFullScreen("0xa1"), .toggleFloating("0xa1")] {
+        let actions = HyprlandCommand.WindowAction.allCases.flatMap { action in
+            [true, false].map { HyprlandCommand.act(action, "0xa1", isTapped: $0) }
+        }
+        for command in actions + [HyprlandCommand.look, .focusWorkspace(21, perMonitor: false), .focusWorkspace(2, perMonitor: true), .focusWindow("0xa1"), .moveWindow("0xa1", toWorkspace: 22)] {
             #expect(command.commandLine.hasPrefix("exec sh -c '") && command.commandLine.hasSuffix("'"))
             #expect(command.commandLine.count { $0 == "'" } == 2)
         }
@@ -509,6 +512,21 @@ private final class HeldFiles: FileTransfer {
         #expect(left == ["0xa1", "0xa2", "0xb1", "0xc1"] && model.desk.state?.focusedWindow == "0xb1")
         // Only the menu is a key press.
         #expect(keys(fixture.backend.sessions[0]) == [.leftCommand, .space])
+
+        // The pointer has moved on to another window since the last look, and then that one is meant.
+        _ = scripted.run(HyprlandCommand.focusWindow("0xc1").commandLine)
+        model.perform(OmarchyShortcut.close)
+        #expect(await model.desk.look())
+        #expect(model.desk.state?.windows[3] == nil && model.desk.state?.windows[2]?.map(\.id) == ["0xb1"])
+
+        // The window shown has closed by itself, and the next one is not meant.
+        model.goToWorkspace(2)
+        #expect(await model.desk.look())
+        _ = scripted.run(HyprlandCommand.act(.close, "0xb1", isTapped: true).commandLine)
+        _ = scripted.run(HyprlandCommand.focusWindow("0xa2").commandLine)
+        model.perform(OmarchyShortcut.close)
+        #expect(await model.desk.look())
+        #expect(model.desk.state?.windows.mapValues(\.count) == [1: 2])
 
         // Until it is known which window has the focus there is none to close.
         model.goToWorkspace(1)

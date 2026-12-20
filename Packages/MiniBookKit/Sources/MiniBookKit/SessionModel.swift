@@ -1116,8 +1116,8 @@ public final class SessionModel: Identifiable {
     /// Presses an Omarchy shortcut. One for a window is asked for over SSH where windows are shown.
     public func perform(_ shortcut: OmarchyShortcut) {
         guard acceptsInput else { return }
-        if desk.state != nil, let command = shortcut.command {
-            desk.perform(command)
+        if desk.state != nil, let action = shortcut.windowAction {
+            desk.perform(action)
         } else {
             perform(shortcut.shortcut)
             desk.shortcutSent()

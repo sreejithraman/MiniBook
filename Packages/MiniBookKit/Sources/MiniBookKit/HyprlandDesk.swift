@@ -63,9 +63,14 @@ enum HyprlandCommand {
     case focusWindow(HyprlandState.Window.ID)
     /// To a workspace by Hyprland's own number, leaving the focus where it is.
     case moveWindow(HyprlandState.Window.ID, toWorkspace: Int)
-    case closeWindow(HyprlandState.Window.ID)
-    case toggleFullScreen(HyprlandState.Window.ID)
-    case toggleFloating(HyprlandState.Window.ID)
+    case act(WindowAction, HyprlandState.Window.ID, isTapped: Bool)
+
+    /// What can be done to the window with the focus.
+    enum WindowAction: CaseIterable {
+        case close
+        case fullScreen
+        case float
+    }
 
     /// A command line for any login shell. A login over SSH is not part of the desktop's session,
     /// so it asks the user's service manager which Hyprland is the one on screen.
@@ -95,9 +100,19 @@ enum HyprlandCommand {
         case .focusWindow(let id): #"hl.dsp.focus({ window = "address:\#(id)" })"#
         case .moveWindow(let id, let number):
             #"hl.dsp.window.move({ workspace = "\#(number)", follow = false, window = "address:\#(id)" })"#
-        case .closeWindow(let id): #"hl.dsp.window.close({ window = "address:\#(id)" })"#
-        case .toggleFullScreen(let id): #"hl.dsp.window.fullscreen({ mode = "fullscreen", window = "address:\#(id)" })"#
-        case .toggleFloating(let id): #"hl.dsp.window.float({ action = "toggle", window = "address:\#(id)" })"#
+        case .act(let action, let id, let isTapped):
+            // The pointer takes the focus along, so it may have moved on from the window last shown to
+            // have it. If that window has gone, this was one tap too many and is not for the next.
+            isTapped ? Self.lua(action, window: #""address:\#(id)""#)
+                : #"hl.get_window("address:\#(id)") and \#(Self.lua(action, window: "nil")) or hl.dsp.no_op()"#
+        }
+    }
+
+    private static func lua(_ action: WindowAction, window: String) -> String {
+        switch action {
+        case .close: "hl.dsp.window.close({ window = \(window) })"
+        case .fullScreen: #"hl.dsp.window.fullscreen({ mode = "fullscreen", window = \#(window) })"#
+        case .float: #"hl.dsp.window.float({ action = "toggle", window = \#(window) })"#
         }
     }
 
@@ -164,7 +179,7 @@ enum HyprlandCommand {
         }
         return HyprlandState(
             currentWorkspace: (monitor?.activeWorkspace.id).flatMap(number),
-            focusedWindow: answer.window.address, windows: windows,
+            focusedWindow: answer.window.address.flatMap { isAddress($0) ? $0 : nil }, windows: windows,
             block: block
         )
     }
@@ -295,11 +310,11 @@ public final class HyprlandDesk {
         request(.moveWindow(window, toWorkspace: state.hyprlandNumber(of: workspace)))
     }
 
-    /// Does to the window with the focus what a shortcut would. It goes by the window's address, so
-    /// that a tap that was late, or one too many, does nothing to another window.
-    func perform(_ command: (HyprlandState.Window.ID) -> HyprlandCommand) {
+    /// Acts on the window with the focus, as a shortcut would, or on the one just tapped if the
+    /// desktop has yet to answer for that.
+    func perform(_ action: HyprlandCommand.WindowAction) {
         guard let window = state?.focusedWindow else { return }
-        request(command(window))
+        request(.act(action, window, isTapped: line?.change != nil))
         // The answer comes before a window has had the time to close.
         shortcutSent()
     }
@@ -423,12 +438,12 @@ public enum OmarchyShortcut: Sendable {
     case float
     case close
 
-    /// What does the same over SSH to one window, for a shortcut that is about the one with the focus.
-    var command: ((HyprlandState.Window.ID) -> HyprlandCommand)? {
+    /// What it does, for a shortcut that is about the window with the focus.
+    var windowAction: HyprlandCommand.WindowAction? {
         switch self {
-        case .fullScreen: HyprlandCommand.toggleFullScreen
-        case .float: HyprlandCommand.toggleFloating
-        case .close: HyprlandCommand.closeWindow
+        case .fullScreen: .fullScreen
+        case .float: .float
+        case .close: .close
         case .menu, .apps: nil
         }
     }
@@ -501,9 +516,11 @@ final class ScriptedHyprland: Sendable {
                       let client = desk.clients.first(where: { $0.address == match.1 }) {
                 desk.current = client.workspace
                 desk.focused = client.address
-            } else if let match = plain.firstMatch(of: /window\.close\({ window = "address:(0x[0-9a-f]+)" }\)/) {
-                desk.clients.removeAll { $0.address == match.1 }
-                if desk.focused == String(match.1) { desk.focused = desk.clients.first { $0.workspace == desk.current }?.address }
+            } else if let match = plain.firstMatch(of: /(?:get_window\("address:(0x[0-9a-f]+)"\) and )?hl\.dsp\.window\.close\({ window = (?:nil|"address:(0x[0-9a-f]+)") }\)/) {
+                let shown = match.1, exists = desk.clients.contains { $0.address == shown ?? "" }
+                let target = match.2.map(String.init) ?? (exists ? desk.focused : nil)
+                desk.clients.removeAll { $0.address == target }
+                if desk.focused == target { desk.focused = desk.clients.first { $0.workspace == desk.current }?.address }
             } else if let match = plain.firstMatch(of: /window\.move\({ workspace = "(\d+)", follow = false, window = "address:(0x[0-9a-f]+)" }\)/),
                       let index = desk.clients.firstIndex(where: { $0.address == match.2 }), let workspace = Int(match.1) {
                 desk.clients[index].workspace = workspace
