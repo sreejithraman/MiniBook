@@ -108,6 +108,9 @@ public final class ClipboardBridge {
     /// The last contents the remote computer delivered, as it delivered them; kept across
     /// reconnects, which deliver the remote clipboard again.
     @ObservationIgnored private var lastRemote: [ClipboardItem]?
+    /// Counts the remote computer's deliveries, repeats left out, so that one still being converted
+    /// when the connection is lost does not replace a later one.
+    @ObservationIgnored private var deliveries = 0
     /// What the local clipboard held at a change count, as MiniBook last wrote it there.
     @ObservationIgnored private var lastWritten: (items: [ClipboardItem], changeCount: Int)?
     @ObservationIgnored private var isActive = true
@@ -166,7 +169,6 @@ public final class ClipboardBridge {
         isAvailable = false
         sendsAutomatically = false
         clearFlag()
-        isWriting = false
     }
 
     /// Whether the app is in the foreground. Nothing is read from the clipboard in the background.
@@ -188,22 +190,29 @@ public final class ClipboardBridge {
         remoteMayHold = Array(lastSent)
         awaitsFirstDeliveryAfterReconnect = false
         if isRepeat { return }
+        deliveries += 1
+        let delivery = deliveries
+        // From here on the copy is this device's to finish, also when the connection is lost
+        // meanwhile: delivered again after a reconnect, it counts as a repeat.
         let converted = await Task.detached(priority: .userInitiated) { () -> [ClipboardItem] in
             if known.contains(where: { ClipboardConversion.isEcho(items, of: $0) }) { return [] }
             return ClipboardConversion.incoming(items)
         }.value
-        guard generation == token, !converted.isEmpty else { return }
+        guard !converted.isEmpty else { return }
         if let lastWritten, lastWritten.items == converted, await pasteboard.changeCount == lastWritten.changeCount { return }
+        guard deliveries == delivery else { return }
         isWriting = true
         writes += 1
+        let write = writes
         let stamp = "world.sree.minibook.write.\(UUID().uuidString)"
         var stamped = converted
         stamped[0].representations[stamp] = Data([1])
         // Kept off Universal Clipboard: it came from another computer, not from this person's devices.
         let count = await pasteboard.write(stamped, localOnly: true)
+        // A later write under way has its own outcome to note.
+        guard writes == write else { return }
         isWriting = false
         ownStamp = stamp
-        guard generation == token else { return }
         acknowledgedChangeCount = count
         lastWritten = (converted, count)
         remoteMayHold = []

@@ -6,6 +6,9 @@ made from the section for its version, so write entries as plain text for tester
 
 ## 1.1.0
 
+- If your connection drops just as something you copied on the remote computer is arriving, such as a
+  large image, it now still reaches your device. To try it, copy a large screenshot there, turn on
+  Airplane Mode a moment later, then paste on your device.
 - Connected to an Omarchy desktop through WayShare? Fold iPhone Duo like a laptop for a row of its
   workspaces above the keyboard, with full screen, close window and the Omarchy menu beside them.
   Tap Show Windows to sign in over SSH, then tap any window to bring it forward.

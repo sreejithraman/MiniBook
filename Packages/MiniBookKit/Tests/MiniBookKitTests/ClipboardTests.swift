@@ -456,6 +456,63 @@ import Testing
         bridge.disconnected()
     }
 
+    /// A picture that takes a good part of a second to convert.
+    private static let largePicture = Result {
+        let side = 2400
+        var random = SystemRandomNumberGenerator()
+        var pixels = Data(capacity: side * side * 4)
+        for _ in 0..<(side * side / 2) { withUnsafeBytes(of: random.next()) { pixels.append(contentsOf: $0) } }
+        let provider = try #require(CGDataProvider(data: pixels as CFData))
+        let image = CGImage(
+            width: side, height: side, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: side * 4,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+            provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent
+        )
+        let output = NSMutableData()
+        let destination = try #require(CGImageDestinationCreateWithData(output, ClipboardConversion.tiff as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, try #require(image), nil)
+        #expect(CGImageDestinationFinalize(destination))
+        return [ClipboardItem(representations: [ClipboardConversion.tiff: output as Data])]
+    }
+
+    /// A session lost while a picture it delivered is still being converted.
+    private func cutOffWhileConverting(_ picture: [ClipboardItem], on pasteboard: InMemoryPasteboard) async throws -> ClipboardBridge {
+        let bridge = ClipboardBridge(mode: .explicit, pasteboard: pasteboard, clock: SystemClock(), pollInterval: .milliseconds(10))
+        let offers = Offers(picture)
+        bridge.connected(offers, isEncrypted: true)
+        try await waitUntil { offers.loads.count.withLock { $0 } == 1 }
+        // Time to note the delivery; converting it takes many times as long.
+        try await Task.sleep(for: .milliseconds(50))
+        bridge.disconnected()
+        return bridge
+    }
+
+    /// It still arrives, and the same picture delivered again after the reconnect is no news.
+    @Test func aRemoteCopyCutOffWhileItIsConvertedStillArrives() async throws {
+        let picture = try Self.largePicture.get()
+        let pasteboard = InMemoryPasteboard()
+        let bridge = try await cutOffWhileConverting(picture, on: pasteboard)
+        bridge.connected(Offers(picture), isEncrypted: true)
+        try await waitUntil { bridge.handledOffers == 2 }
+        #expect(await pasteboard.contains(ClipboardConversion.png))
+        #expect(await pasteboard.changeCount == 1)
+
+        await pasteboard.write([ClipboardItem(text: "newer, from the phone")], localOnly: false)
+        bridge.connected(Offers(picture), isEncrypted: true)
+        try await waitUntil { bridge.handledOffers == 3 }
+        #expect(await pasteboard.items.first?.text == "newer, from the phone")
+        bridge.disconnected()
+    }
+
+    @Test func aRemoteCopyCutOffWhileItIsConvertedDoesNotReplaceTheNextOne() async throws {
+        let pasteboard = InMemoryPasteboard()
+        let bridge = try await cutOffWhileConverting(try Self.largePicture.get(), on: pasteboard)
+        bridge.connected(Offers([ClipboardItem(text: "copied there since")]), isEncrypted: true)
+        try await waitUntil { bridge.handledOffers == 2 }
+        #expect(await pasteboard.items.first?.text == "copied there since")
+        bridge.disconnected()
+    }
+
     @Test func aRepeatedDeliveryOfWhatIsAlreadyHereIsNotWrittenAgain() async throws {
         let fixture = try fixture(mode: .explicit, remoteText: "from the Mac")
         let model = try await connected(fixture)
@@ -910,16 +967,23 @@ private actor HoldingPasteboard: LocalPasteboard {
 
 /// A remote clipboard that makes these deliveries, if any, as the session opens, and takes every send.
 private struct Offers: ClipboardSync {
+    final class Loads: Sendable { let count = Mutex(0) }
+
     let deliveries: [[ClipboardItem]]
+    /// How many deliveries have been fetched.
+    let loads = Loads()
 
     init(_ first: [ClipboardItem], then second: [ClipboardItem] = []) {
         deliveries = [first, second].filter { !$0.isEmpty }
     }
 
     func remoteOffers() -> AsyncStream<RemoteClipboardOffer> {
-        AsyncStream { [deliveries] continuation in
+        AsyncStream { [deliveries, loads] continuation in
             for (index, items) in deliveries.enumerated() {
-                continuation.yield(RemoteClipboardOffer(changeCount: UInt64(index + 1), typeIdentifiers: []) { items })
+                continuation.yield(RemoteClipboardOffer(changeCount: UInt64(index + 1), typeIdentifiers: []) {
+                    loads.count.withLock { $0 += 1 }
+                    return items
+                })
             }
         }
     }
