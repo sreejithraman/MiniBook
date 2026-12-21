@@ -59,7 +59,7 @@ import Testing
         defer { unsaved.disconnect() }
         #expect(!unsaved.systemKeys.isEmpty)
 
-        // Without sealed input there are no Mac key codes, so no Dictation or Do Not Disturb key.
+        // Without sealed input there are no Mac key codes, so only the keys that need none.
         var clear = fastScenario()
         clear.takesMacKeyCodes = false
         let (inClear, clearLayout, _) = try await macKeyboard(scenario: clear)
@@ -105,6 +105,22 @@ import Testing
         try tap(model, layout, id: "f5", time: &time)
         try await waitUntil { session.receivedInput.compactMap(\.key).count >= 4 }
         #expect(session.receivedInput.compactMap(\.key).map(\.key) == [.doNotDisturb, .doNotDisturb, .dictation, .dictation])
+    }
+
+    /// One tap is one press of the Mac's key, a step of brightness; fn gives F1 and F2 back.
+    @Test func theBrightnessKeysSendTheirOwnKeys() async throws {
+        let (model, layout, fixture) = try await macKeyboard()
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        var time = 1.0
+        try tap(model, layout, id: "f1", time: &time)
+        try tap(model, layout, id: "f2", time: &time)
+        try await waitUntil { session.receivedInput.compactMap(\.key).count >= 4 }
+        #expect(session.receivedInput.compactMap(\.key).map(\.key) == [.brightnessDown, .brightnessDown, .brightnessUp, .brightnessUp])
+        try tap(model, layout, id: "function", time: &time)
+        try tap(model, layout, id: "f1", time: &time)
+        try await waitUntil { session.receivedInput.compactMap(\.key).count >= 6 }
+        #expect(session.receivedInput.compactMap(\.key).suffix(2).map(\.key) == [.f1, .f1])
     }
 
     /// fn makes the key its F-key, as on a MacBook; the row's other keys are F-keys already.
