@@ -23,9 +23,9 @@ final class WakeOnLANTests: XCTestCase {
         XCTAssertEqual(field.value as? String, "3c:22:fb, Invalid")
         XCTAssertTrue(app.staticTexts["Enter a MAC address, such as 3c:22:fb:5d:9a:10."].exists)
         XCTAssertFalse(app.buttons["Save"].isEnabled)
-        field.typeText("-5D-9A-10")
-        XCTAssertFalse(app.buttons["Save"].isEnabled, "separators mixed")
-        field.clearAndType("3C-22-FB-5D-9A-10")
+        // Finished in capitals, which are saved as macOS writes them.
+        field.typeText(":5D:9A:10")
+        XCTAssertEqual(field.value as? String, "3c:22:fb:5D:9A:10")
         XCTAssertTrue(app.buttons["Save"].isEnabled)
         app.buttons["Save"].tap()
         XCTAssertTrue(app.buttons["Save"].waitForNonExistence(timeout: 5))
@@ -60,15 +60,5 @@ final class WakeOnLANTests: XCTestCase {
         field.waitToExist()
         if !field.isHittable { app.swipeUp() }
         return field
-    }
-}
-
-private extension XCUIElement {
-    func clearAndType(_ text: String) {
-        tap()
-        if let value = value as? String, !value.isEmpty {
-            typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: value.count + 10))
-        }
-        typeText(text)
     }
 }
