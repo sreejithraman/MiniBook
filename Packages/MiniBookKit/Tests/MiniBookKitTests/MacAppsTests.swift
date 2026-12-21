@@ -330,6 +330,25 @@ import Testing
         #expect(!(await desk.look()))
     }
 
+    /// A Mac that was never told to sleep can be told again.
+    @Test func sleepThatWasNotSentCanBeAskedForAgain() async throws {
+        let refuses = Mutex(true)
+        let scripted = ScriptedMac()
+        let desk = MacDesk(clock: SystemClock())
+        desk.connect(Shell { command in
+            if command.contains("pmset sleepnow"), refuses.withLock({ $0 }) { throw TransportError.tunnel(detail: "channel refused") }
+            return scripted.run(command)
+        })
+        #expect(await desk.look())
+        desk.sleep()
+        #expect(desk.isGoingToSleep)
+        try await waitUntil { !desk.isGoingToSleep }
+        refuses.withLock { $0 = false }
+        desk.sleep()
+        try await waitUntil { scripted.current.isAsleep }
+        #expect(desk.isGoingToSleep)
+    }
+
     /// The answer printed straight after the change could still show the app as it was.
     @Test func changesLetTheMacSettleBeforeTheyLook() throws {
         for command in [MacCommand.activate("com.apple.mail"), .hide("com.apple.mail"), .quit("com.apple.mail")] {

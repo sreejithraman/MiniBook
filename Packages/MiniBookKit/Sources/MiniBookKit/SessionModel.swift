@@ -1357,7 +1357,8 @@ public final class SessionModel: Identifiable {
         info != nil && info?.desktopEnvironment != .hyprland && kind?.isMac == true && !computer.observeOnly && !computer.isDemo
     }
 
-    /// The bundle identifier of the app in front on a Mac, while its apps are being watched over SSH.
+    /// The bundle identifier of the app in front on a Mac, as last seen over SSH. Kept up to date only
+    /// while the Apps page is on screen.
     public var frontAppID: MacState.App.ID? { macDesk.state?.frontApp }
 
     /// Brings an app of the Mac to the front, showing it again if it was hidden.
@@ -1386,7 +1387,6 @@ public final class SessionModel: Identifiable {
         macDesk.sleep()
     }
 
-    /// Presses a Mac shortcut. Hide and Quit go over SSH to the app shown in front, where apps are shown.
     /// Whether ``perform(_:)`` would do anything. While the apps are shown, Hide and
     /// Quit act on the app in front over SSH, so they need one that can be hidden or quit.
     public func canPerform(_ shortcut: MacShortcut) -> Bool {
@@ -1401,6 +1401,7 @@ public final class SessionModel: Identifiable {
         }
     }
 
+    /// Presses a Mac shortcut. Hide and Quit go over SSH to the app shown in front, where apps are shown.
     public func perform(_ shortcut: MacShortcut) {
         guard canPerform(shortcut) else { return }
         switch shortcut {

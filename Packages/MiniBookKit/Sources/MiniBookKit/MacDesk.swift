@@ -431,6 +431,11 @@ public final class MacDesk {
         request(.sleep)
     }
 
+    /// The Mac may not have been asked: it can be asked again.
+    private func sleepFailed(on line: Line) {
+        if line === self.line { isGoingToSleep = false }
+    }
+
     /// A shortcut that may have changed what is running was sent, or a change was asked for whose
     /// effect takes a moment.
     func changeSent() {
@@ -486,7 +491,11 @@ public final class MacDesk {
     private func ask(_ command: MacCommand, on line: Line, after changes: Int) async {
         guard line === self.line else { return }
         let reply = await reply(to: command, on: line)
-        guard line === self.line, line.changes == changes, command != .sleep else { return }
+        if command == .sleep {
+            if case .output = reply {} else { sleepFailed(on: line) }
+            return
+        }
+        guard line === self.line, line.changes == changes else { return }
         if !hasReplied { hasReplied = true }
         switch reply {
         case .output(let output):
@@ -519,6 +528,11 @@ public final class MacDesk {
             var isComplete = true
             for batch in stride(from: 0, to: missing.count, by: MacCommand.iconsPerRequest).map({ Array(missing[$0..<min($0 + MacCommand.iconsPerRequest, missing.count)]) }) {
                 guard let self, line === self.line, !Task.isCancelled else { return }
+                // Not asked while a look is overdue: after the next one that comes.
+                guard line.overdue == 0 else {
+                    isComplete = false
+                    break
+                }
                 let reply = await self.reply(to: .icons(batch), on: line)
                 guard line === self.line else { return }
                 guard case .output(let output) = reply else {
@@ -726,6 +740,6 @@ extension WorkspaceMapLayout {
     /// The height of the Apps page's apps above its keys in a deck this tall: the map's, or none
     /// where only the keys and the trackpad fit. `nil` where not even those do.
     public static func appsHeight(inDeckOf height: Double) -> Double? {
-        cardsHeight(inDeckOf: height) ?? (height >= actionsHeight + minimumTrackpad + rowSpacing ? 0 : nil)
+        cardsHeight(inDeckOf: height) ?? (height >= actionsHeight + minimumTrackpad + 2 * rowSpacing ? 0 : nil)
     }
 }
