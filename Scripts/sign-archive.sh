@@ -148,6 +148,19 @@ version="$(property CFBundleShortVersionString)"
 build="$(property CFBundleVersion)"
 echo "==> MiniBook $version ($build)"
 
+# An archive built without signing, as CI's is, carries no entitlements, and the export keeps only
+# those a bundle is already signed with. A copy signed for this Mac with the project's own keeps the
+# App Group; the export then signs it again for real. The widgets go first, being inside the app.
+if [[ "$archive" != "$work"/* ]]; then
+    ditto "$archive" "$work/MiniBook.xcarchive"
+    archive="$work/MiniBook.xcarchive"
+fi
+archived="$archive/Products/Applications/MiniBook.app"
+codesign --force --sign - --entitlements "$scripts/../App/MiniBookWidgets/MiniBookWidgets.entitlements" \
+    "$archived/PlugIns/MiniBookWidgets.appex" >/dev/null 2>&1 || fail "could not prepare the archive's widgets for signing."
+codesign --force --sign - --entitlements "$scripts/../App/MiniBook/MiniBook.entitlements" \
+    "$archived" >/dev/null 2>&1 || fail "could not prepare the archived app for signing."
+
 # MARK: - Signing
 
 export_archive() {  # export_archive <method> <destination> <output folder> [xcodebuild options…]
@@ -194,8 +207,7 @@ ipa="$(find "$work/export" -maxdepth 1 -name '*.ipa' | head -1)"
 ditto -x -k "$ipa" "$work/ipa"
 app="$work/ipa/Payload/MiniBook.app"
 
-# An archive built without signing carries no entitlements of its own, so check what the export gave
-# the app before it goes anywhere.
+# Check what the export gave the app before it goes anywhere.
 codesign --verify --deep --strict "$app" || fail "the signed app does not verify."
 [[ "$(plutil -extract CFBundleIdentifier raw -o - "$app/Info.plist")" == "$bundle_id" &&
    "$(plutil -extract CFBundleShortVersionString raw -o - "$app/Info.plist")" == "$version" &&
