@@ -18,7 +18,7 @@ struct LibraryView: View {
     @State private var showsSettings = false
     @State private var showsSSHKeys = false
     /// The computer last woken, while the note saying so is up.
-    @State private var wokenComputer: String?
+    @State private var wokenComputer: WokenComputer?
     @State private var wakeFailure: WakeFailure?
     private let addComputerTip = AddComputerTip()
     @Environment(\.openURL) private var openURL
@@ -46,7 +46,7 @@ struct LibraryView: View {
             }
         }
         .overlay(alignment: .bottom) {
-            if let name = wokenComputer {
+            if let name = wokenComputer?.name {
                 Label("Wake Sent to “\(name)”", systemImage: "power")
                     .font(.callout.weight(.medium))
                     .padding(.horizontal, 16)
@@ -336,8 +336,9 @@ struct LibraryView: View {
         let name = item.configuration.displayName
         Task {
             do throws(WakeError) {
-                try await library.wake(item.id)
-                wokenComputer = name
+                guard try await library.wake(item.id) else { return }
+                // A new note each time, so that waking again keeps it up for its full time.
+                wokenComputer = WokenComputer(name: name)
                 AccessibilityNotification.Announcement(String(localized: "Wake sent to “\(name)”")).post()
             } catch {
                 wakeFailure = WakeFailure(name: name, explanation: error.explanation)
@@ -349,6 +350,11 @@ struct LibraryView: View {
         sessions.open(configuration, kind: kind)
         library.activeComputerIDs = sessions.activeComputerIDs
     }
+}
+
+private struct WokenComputer: Hashable {
+    let id = UUID()
+    var name: String
 }
 
 private struct WakeFailure: Hashable {

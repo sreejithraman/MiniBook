@@ -1093,11 +1093,11 @@ public final class SessionModel: Identifiable {
               info?.desktopEnvironment != .hyprland, let repository = dependencies.repository,
               repository.record(id: computer.id) != nil
         else { return }
-        let token = attempt
+        // Not tied to the connection attempt: the shell belongs to Files, and the computer is the same.
         Task { [weak self] in
             guard let output = try? await shell.run(MacHardwareAddressQuery.command),
                   let address = MacHardwareAddressQuery.address(in: String(decoding: output, as: UTF8.self)),
-                  let self, self.attempt == token, repository.learnWakeAddress(address, id: self.computer.id)
+                  let self, repository.learnWakeAddress(address, id: self.computer.id)
             else { return }
             self.computer.wakeAddress = address
         }

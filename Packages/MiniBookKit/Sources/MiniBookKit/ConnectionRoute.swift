@@ -169,10 +169,11 @@ struct RouteConnector: Sendable {
     /// How long a computer that can be woken has to answer before it is taken to be asleep. A
     /// computer awake on this network answers well within it.
     static let wakeGrace: Duration = .seconds(1)
-    /// How often a woken computer is looked for again, and how many times, before connecting goes
-    /// ahead as it would have anyway. A Mac takes a few seconds to wake; its network, a few more.
-    static let wakeCheckInterval: Duration = .seconds(2)
-    static let wakeChecks = 15
+    /// How long each look for a woken computer may take, and how many there are, before connecting
+    /// goes ahead as it would have anyway. A Mac takes a few seconds to wake, and its network a few
+    /// more. A look is long enough for a refusal to come back through the dial's redials.
+    static let wakeCheckInterval: Duration = .seconds(5)
+    static let wakeChecks = 3
 
     /// The way to wake the computer, if it can be woken here: it has a hardware address saved, and
     /// one of its addresses is on this network. Waking through an SSH tunnel, Tailscale or the
@@ -186,46 +187,45 @@ struct RouteConnector: Sendable {
         return (address, local.first { WakeOnLAN.ipv4Octets($0) != nil })
     }
 
-    /// Wakes a computer that does not answer at once, and waits for it to answer before connecting.
-    /// One that can't be woken here, or answers, is connected to without delay; one that stays
-    /// silent is then connected to as it would have been, and fails as it would have.
+    /// Wakes a computer that does not answer at once, and waits a little for it before connecting.
+    /// One that can't be woken here, or answers, is connected to without delay. One that refuses
+    /// is awake, and is left to say so. One that stays silent is then connected to as it would have
+    /// been, and fails as it would have, at most ``wakeCheckInterval`` × ``wakeChecks`` later.
     func wakeIfAsleep(_ routes: [ConnectionRoute], progress: @Sendable (ConnectionPhase) -> Void) async {
         guard let plan = Self.wakePlan(for: routes) else { return }
         progress(.reachingHost)
-        switch await look(for: routes, within: Self.wakeGrace) {
-        case .answered, .denied: return
-        case .silent: break
-        }
-        // Not sent (no network, or not allowed to): connecting says what is wrong better than this.
+        guard await look(for: routes, within: Self.wakeGrace) == .noAnswer else { return }
+        // Not sent (this device is on no Wi-Fi or Ethernet, or may not send): connecting says what
+        // is wrong better than this.
         do { try await network.wake(plan.address, plan.host) } catch { return }
         for _ in 0..<Self.wakeChecks {
-            guard !Task.isCancelled else { return }
-            if await look(for: routes, within: Self.wakeCheckInterval) != .silent { return }
+            guard !Task.isCancelled, await look(for: routes, within: Self.wakeCheckInterval) == .noAnswer else { return }
         }
     }
 
     private enum Look: Sendable, Equatable {
-        case answered
+        /// A route accepted a connection, or refused one: the computer is awake either way.
+        case awake
         /// Local Network access is off: nothing on this network can be reached, or woken.
         case denied
-        case silent
+        /// Nothing accepted or refused a connection in time.
+        case noAnswer
     }
 
-    /// Whether any route accepts a connection within `limit`. A look that fails sooner still takes
-    /// `limit`, so that looking again is paced.
+    /// What the routes say within `limit`. A look in which every route failed otherwise still
+    /// takes `limit`, so that looking again is paced.
     private func look(for routes: [ConnectionRoute], within limit: Duration) async -> Look {
         await withTaskGroup(of: Look?.self) { group in
             group.addTask {
                 let race = await firstReachable(of: routes)
-                if race.reached != nil { return .answered }
+                if race.reached != nil || race.failures.contains(where: { Self.isRefusal($0.failure) }) { return .awake }
                 return race.failures.contains { $0.failure == .localNetworkDenied } ? .denied : nil
             }
             group.addTask { [clock] in
                 try? await clock.sleep(for: limit)
-                return .silent
+                return .noAnswer
             }
-            var look = Look.silent
-            // `nil` is a race in which every route failed: the time limit still has to pass.
+            var look = Look.noAnswer
             while let next = await group.next() {
                 guard let next else { continue }
                 look = next
@@ -235,6 +235,15 @@ struct RouteConnector: Sendable {
             return look
         }
     }
+
+    /// Something at the address turned the connection away: a machine that is awake, whatever it
+    /// serves.
+    static func isRefusal(_ failure: ConnectionFailure) -> Bool {
+        if case .unreachable(_, let detail) = failure { detail == refusalDetail } else { false }
+    }
+
+    /// How the transport describes a refused connection (``TransportError/unreachable(detail:)``).
+    static let refusalDetail = String(describing: POSIXErrorCode.ECONNREFUSED)
 
     // MARK: Race
 

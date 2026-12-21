@@ -81,7 +81,7 @@ public enum WakeOnLAN {
     static func ipv4Octets(_ host: String) -> [UInt8]? {
         let parts = host.split(separator: ".", omittingEmptySubsequences: false)
         guard parts.count == 4 else { return nil }
-        let octets = parts.compactMap { $0.allSatisfy(\.isASCII) && !$0.isEmpty && $0.count <= 3 ? UInt8($0) : nil }
+        let octets = parts.compactMap { (1...3).contains($0.count) && $0.allSatisfy({ $0.isASCII && $0.isNumber }) ? UInt8($0) : nil }
         return octets.count == 4 ? octets : nil
     }
 
@@ -109,7 +109,7 @@ public enum WakeOnLAN {
     /// (its broadcast address, and the all-ones one there), and `host` itself when it is an IPv4
     /// address. That last one is a plain datagram to one machine, which needs no permission beyond
     /// Local Network, but only arrives while this device still knows the sleeping computer's
-    /// hardware address.
+    /// hardware address. Nowhere at all without Wi-Fi or Ethernet: then no computer here can hear it.
     static func destinations(interfaces: [Interface], host: String?) -> [Destination] {
         var destinations: [Destination] = []
         func add(_ destination: Destination) {
@@ -123,7 +123,7 @@ public enum WakeOnLAN {
             }
             add(Destination(address: "255.255.255.255", interface: interface.index))
         }
-        if let host, ipv4Octets(host) != nil, isOnLocalNetwork(host) {
+        if !destinations.isEmpty, let host, ipv4Octets(host) != nil, isOnLocalNetwork(host) {
             add(Destination(address: host, interface: nil))
         }
         return destinations
@@ -132,8 +132,7 @@ public enum WakeOnLAN {
 
 /// Why a magic packet could not be sent.
 public enum WakeError: Error, Sendable, Hashable {
-    /// This device is on no Wi-Fi or Ethernet network, and the computer's address is not one to
-    /// send to directly.
+    /// This device is on no Wi-Fi or Ethernet network.
     case noLocalNetwork
     /// The system refused every datagram: Local Network access is off, or (on a device, without
     /// Apple's multicast networking entitlement) the app may not broadcast.
@@ -176,7 +175,9 @@ enum WakeOnLANSender {
             if error == 0 {
                 sent += 1
             } else {
-                if error == EACCES || error == EPERM { refused += 1 }
+                // Without the multicast entitlement a broadcast may be refused as unroutable.
+                let isBroadcast = destination.interface != nil
+                if error == EACCES || error == EPERM || (isBroadcast && error == EHOSTUNREACH) { refused += 1 }
                 lastError = error
             }
         }

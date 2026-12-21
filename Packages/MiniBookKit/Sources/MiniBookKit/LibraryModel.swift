@@ -96,11 +96,14 @@ public final class LibraryModel {
 
     /// Sends computer `id` a Wake-on-LAN packet over the networks this device is on. It wakes the
     /// computer if it is on one of them, has waking for network access turned on, and has the
-    /// hardware address saved. Nothing comes back to say it did.
-    public func wake(_ id: UUID) async throws(WakeError) {
-        guard let computer = repository.record(id: id)?.configuration, let address = computer.wakeAddress else { return }
+    /// hardware address saved. Returns whether a wake was sent; nothing comes back to say the
+    /// computer heard it.
+    @discardableResult
+    public func wake(_ id: UUID) async throws(WakeError) -> Bool {
+        guard let computer = repository.record(id: id)?.configuration, let address = computer.wakeAddress else { return false }
         let host = [computer.host, computer.awayHost].first { WakeOnLAN.ipv4Octets($0) != nil && WakeOnLAN.isOnLocalNetwork($0) }
         try await network.wake(address, host)
+        return true
     }
 
     public func editor(for id: UUID) -> ComputerEditorModel? {

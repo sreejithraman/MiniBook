@@ -68,6 +68,7 @@ private let ifconfigOutput = """
         ("fe80::1c2b:3a4d", true), ("fd7a:115c:a1e0::1", true),
         ("100.101.102.103", false), ("studio.tail1234.ts.net", false), ("mini.example.com", false),
         ("172.32.0.1", false), ("8.8.8.8", false), ("studio", false), ("2001:db8::1", false), ("192.168.1", false),
+        ("+10.0.0.1", false),
     ])
     func knowsWhatIsOnThisNetwork(host: String, isLocal: Bool) {
         #expect(WakeOnLAN.isOnLocalNetwork(host) == isLocal)
@@ -90,7 +91,7 @@ private let ifconfigOutput = """
         ])
         #expect(WakeOnLAN.destinations(interfaces: interfaces, host: "100.101.102.103").count == 2, "not across Tailscale")
         #expect(WakeOnLAN.destinations(interfaces: Array(interfaces.prefix(2)), host: "studio-mac.local").isEmpty, "on mobile data alone")
-        #expect(WakeOnLAN.destinations(interfaces: [], host: "10.0.0.2") == [.init(address: "10.0.0.2", interface: nil)])
+        #expect(WakeOnLAN.destinations(interfaces: [], host: "10.0.0.2").isEmpty, "off Wi-Fi, no computer here can hear it")
     }
 
     /// Through a real socket, to one bound on this machine.
@@ -202,6 +203,30 @@ private let ifconfigOutput = """
         #expect(repository.record(id: saved.id)?.configuration.wakeAddress == nil, "cleared")
     }
 
+    /// An address a Mac gave over SSH while the form was open, or one this version can't read,
+    /// stays when the form is saved without touching it.
+    @Test func anAddressTheFormDidNotTouchIsKept() async throws {
+        let (library, repository) = try library()
+        let computer = ComputerConfiguration(name: "Studio", host: "studio-mac.local")
+        repository.save(computer, now: Date())
+        let editor = try #require(library.editor(for: computer.id))
+        repository.learnWakeAddress(mac, id: computer.id)
+        editor.configuration.name = "Studio Mac"
+        _ = await editor.save()
+        #expect(repository.record(id: computer.id)?.configuration.wakeAddress == mac)
+
+        var json = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(computer)) as? [String: Any])
+        json["wakeOnLAN"] = "from a later version"
+        let unreadable = try JSONDecoder().decode(ComputerConfiguration.self, from: JSONSerialization.data(withJSONObject: json))
+        repository.save(unreadable, now: Date())
+        let second = try #require(library.editor(for: computer.id))
+        #expect(!second.hasChanges)
+        second.configuration.name = "Studio"
+        _ = await second.save()
+        let stored = try JSONSerialization.jsonObject(with: JSONEncoder().encode(try #require(repository.record(id: computer.id)).configuration)) as? [String: Any]
+        #expect(stored?["wakeOnLAN"] as? String == "from a later version")
+    }
+
     @Test func somethingElseIsNotSaved() async throws {
         let (library, _) = try library()
         let editor = library.editorForNewComputer()
@@ -223,13 +248,18 @@ private final class SleepingNetwork: Sendable {
         var wakes: [(address: HardwareAddress, host: String?)] = []
         var looks = 0
         var deniesLocalNetwork = false
+        /// Awake, and turning connections away (Screen Sharing off, say).
+        var refuses = false
     }
 
     private let state: Mutex<State>
 
-    init(isAwake: Bool = false, wakeAfter: Int = 1, deniesLocalNetwork: Bool = false) {
-        state = Mutex(State(isAwake: isAwake, wakeAfter: wakeAfter, deniesLocalNetwork: deniesLocalNetwork))
+    init(isAwake: Bool = false, wakeAfter: Int = 1, deniesLocalNetwork: Bool = false, refuses: Bool = false) {
+        state = Mutex(State(isAwake: isAwake, wakeAfter: wakeAfter, deniesLocalNetwork: deniesLocalNetwork, refuses: refuses))
     }
+
+    /// Refuses from the next look on.
+    func startRefusing() { state.withLock { $0.refuses = true } }
 
     var wakes: [(address: HardwareAddress, host: String?)] { state.withLock { $0.wakes } }
     var looks: Int { state.withLock { $0.looks } }
@@ -237,15 +267,16 @@ private final class SleepingNetwork: Sendable {
     var surroundings: NetworkSurroundings {
         NetworkSurroundings(
             reach: { _ in
-                let (isAwake, denies) = self.state.withLock { state in
+                let (isAwake, denies, refuses) = self.state.withLock { state in
                     state.looks += 1
                     if !state.wakes.isEmpty, !state.isAwake {
                         state.wakeAfter -= 1
                         state.isAwake = state.wakeAfter <= 0
                     }
-                    return (state.isAwake, state.deniesLocalNetwork)
+                    return (state.isAwake, state.deniesLocalNetwork, state.refuses)
                 }
                 if denies { throw TransportError.localNetworkDenied }
+                if refuses { throw TransportError.unreachable(detail: RouteConnector.refusalDetail) }
                 if !isAwake { throw TransportError.unreachable(detail: "host is down") }
             },
             wake: { address, host in self.state.withLock { $0.wakes.append((address, host)) } }
@@ -268,11 +299,11 @@ private final class SleepingNetwork: Sendable {
     }
 
     @Test func anAsleepMacOnThisNetworkIsWokenAndWaitedFor() async {
-        let network = SleepingNetwork(wakeAfter: 3)
+        let network = SleepingNetwork(wakeAfter: 2)
         await connector(network).wakeIfAsleep(makeComputer().routes(nearby: nil)) { _ in }
         #expect(network.wakes.map(\.address) == [mac])
         #expect(network.wakes.map(\.host) == [nil], "a name is not sent to directly")
-        #expect(network.looks == 4, "one look, the wake, then looks until it answers")
+        #expect(network.looks == 3, "one look, the wake, then looks until it answers")
     }
 
     @Test func anAwakeMacIsNotWoken() async {
@@ -317,6 +348,44 @@ private final class SleepingNetwork: Sendable {
         let network = SleepingNetwork(deniesLocalNetwork: true)
         await connector(network).wakeIfAsleep(makeComputer().routes(nearby: nil)) { _ in }
         #expect(network.wakes.isEmpty)
+    }
+
+    /// Something that turns the connection away is awake: there is nothing to wake, nor to wait for.
+    @Test func aMacThatRefusesIsNotWoken() async {
+        let network = SleepingNetwork(refuses: true)
+        await connector(network).wakeIfAsleep(makeComputer().routes(nearby: nil)) { _ in }
+        #expect(network.wakes.isEmpty)
+        #expect(network.looks == 1)
+    }
+
+    @Test func aRefusalAfterTheWakeEndsTheWait() async {
+        let network = SleepingNetwork(wakeAfter: .max)
+        let connector = connector(network)
+        var computer = makeComputer()
+        computer.awayHost = ""
+        let routes = computer.routes(nearby: nil)
+        // Woken, it is up at once but serves nothing.
+        let wait = Task { await connector.wakeIfAsleep(routes) { _ in } }
+        while network.wakes.isEmpty { try? await Task.sleep(for: .milliseconds(1)) }
+        network.startRefusing()
+        await wait.value
+        #expect(network.looks < 1 + RouteConnector.wakeChecks)
+    }
+
+    @Test func cancellingStopsTheWait() async throws {
+        let network = SleepingNetwork(wakeAfter: .max)
+        let connector = RouteConnector(
+            ladder: ConnectionLadder(registry: BackendRegistry(), transports: SimulatedTransportFactory()),
+            network: network.surroundings, clock: SystemClock()
+        )
+        let routes = makeComputer().routes(nearby: nil)
+        let started = ContinuousClock.now
+        let wait = Task { await connector.wakeIfAsleep(routes) { _ in } }
+        while network.wakes.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+        wait.cancel()
+        await wait.value
+        #expect(ContinuousClock.now - started < .seconds(3), "not the whole wait")
+        #expect(network.looks <= 2)
     }
 
     /// One that stays asleep is looked for a while, then connected to as before.
@@ -399,8 +468,8 @@ private final class SleepingNetwork: Sendable {
             repository: repository, secrets: InMemorySecretStore(), discovery: SimulatedDiscoveryProvider(computers: []), clock: FixedClock(),
             network: network.surroundings
         )
-        try await library.wake(computer.id)
-        try await library.wake(other.id)
+        #expect(try await library.wake(computer.id))
+        #expect(try await !library.wake(other.id))
         #expect(network.wakes.map(\.address) == [mac], "nothing for one without an address")
         #expect(network.wakes.map(\.host) == ["192.168.1.40"])
     }

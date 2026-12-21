@@ -20,6 +20,7 @@ public final class ComputerEditorModel: Identifiable {
     public var tunnelPortText: String
     /// The hardware address for waking the computer, as typed; empty for none.
     public var wakeAddressText: String
+    private let originalWakeAddressText: String
     public var password: String
     public var tunnelPassword: String
     /// A password is saved that only the device owner can read. The field stays empty, and
@@ -80,6 +81,7 @@ public final class ComputerEditorModel: Identifiable {
         portText = configuration.port.map(String.init) ?? ""
         tunnelPortText = configuration.tunnel.port == 22 ? "" : String(configuration.tunnel.port)
         wakeAddressText = configuration.wakeAddress?.description ?? ""
+        originalWakeAddressText = configuration.wakeAddress?.description ?? ""
         secrets.migrateLegacySecrets(of: configuration)
         let (savedPassword, passwordLocked) = Self.load(.remoteDesktopPassword(for: configuration), from: secrets)
         let (savedTunnelPassword, tunnelPasswordLocked) = Self.load(.sshPassword(for: configuration, server: configuration.tunnelServer), from: secrets)
@@ -285,7 +287,8 @@ public final class ComputerEditorModel: Identifiable {
             result.port = UInt16(portText)
         }
         result.awayHost = ParsedAddress(awayAddress)?.host ?? ""
-        result.wakeAddress = HardwareAddress(wakeAddressText)
+        // Left as it was, it stays as stored: one this version can't read is not lost.
+        if wakeAddressText != originalWakeAddressText { result.wakeAddress = HardwareAddress(wakeAddressText) }
         result.name = result.name.trimmingCharacters(in: .whitespaces)
         result.username = result.username.trimmingCharacters(in: .whitespaces)
         result.tunnel.port = UInt16(tunnelPortText) ?? 22
@@ -303,6 +306,11 @@ public final class ComputerEditorModel: Identifiable {
         isSaving = true
         defer { isSaving = false }
         var result = resolved()
+        // A Mac may have given its address over SSH while the form was open.
+        if wakeAddressText == originalWakeAddressText, result.wakeAddress == nil,
+           let learned = repository.record(id: result.id)?.configuration.wakeAddress {
+            result.wakeAddress = learned
+        }
         // Nothing can be required on a device without a passcode.
         if owner.check() == .unavailable { result.passwordProtection.requiresUserPresence = false }
         let passwordKey = SecretKey.remoteDesktopPassword(for: result)
