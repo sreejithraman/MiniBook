@@ -6,6 +6,10 @@ made from the section for its version, so write entries as plain text for tester
 
 ## 1.1.0
 
+- When your Mac shows its lock screen or asks for a password, MiniBook offers Unlock (or Fill
+  Password) at the top of the screen. Tap it to type the Mac's saved password, after Face ID if
+  you set the password to need it. MiniBook doesn't press Return for you, so press it yourself to
+  sign in.
 - MiniBook can wake a Mac that's asleep on the same network. Add its MAC address under Connection
   when you edit the computer, or sign in to Files over SSH once and MiniBook fills it in. Then
   choose Wake from the computer's menu in the library. MiniBook also tries a wake when you connect to
