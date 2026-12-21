@@ -259,6 +259,9 @@ public final class SessionModel: Identifiable {
     @ObservationIgnored private var networkChanges: AsyncStream<Void>?
     /// Attempts begun by changes of network since the user last did something about the failure.
     @ObservationIgnored private var networkRetries = 0
+    /// Whether connecting may wake the computer first. Not once its session was lost, until the
+    /// user asks to connect again: a Mac that stopped answering may have been put to sleep from it.
+    @ObservationIgnored private var mayWake = true
     /// The app is in the background: nothing is drawn.
     @ObservationIgnored public private(set) var isInBackground = false
     /// Nobody can see the session: the app is in the background without Picture in Picture (or it is
@@ -381,8 +384,9 @@ public final class SessionModel: Identifiable {
             self.transfers.setTransfer(transfer)
             self.fileBrowser = transfer.flatMap { $0.canBrowse ? RemoteFileBrowserModel(transfer: $0) : nil }
         }
-        files.onShellChanged = { [weak self] _ in
+        files.onShellChanged = { [weak self] shell in
             self?.connectDesk()
+            if let shell { self?.learnWakeAddress(over: shell) }
         }
         desk.onConnectionLost = { [weak self] loss, worked in self?.windowConnectionLost(loss, worked: worked) }
         wantsWindows = savedDefaults?.bool(forKey: wantsWindowsKey) ?? false
@@ -502,6 +506,8 @@ public final class SessionModel: Identifiable {
         let progressTask = Task { [weak self] in
             for await step in steps { self?.noteProgress(step, token: token) }
         }
+        // Never on a redial of a session that ended, however it ended: see ``mayWake``.
+        let wakesFirst = mayWake && reconnectAttempt == nil
         let needsPane = configuration.display == .fitToDevice
         let needsScreen = isHDREnabled && configuration.mode != .standard
         connectTask = Task { [weak self] in
@@ -526,7 +532,9 @@ public final class SessionModel: Identifiable {
             // Looked up again for every attempt: the device may have left home since the last one.
             let routes = configuration.routes(nearby: self?.nearbyEndpoint)
             do throws(ConnectionFailure) {
-                let connection = try await connector.connect(over: routes, options: options, isFirstContact: isFirstContact, prompts: broker) { progress.yield($0) }
+                let connection = try await connector.connect(
+                    over: routes, options: options, isFirstContact: isFirstContact, wakesFirst: wakesFirst, prompts: broker
+                ) { progress.yield($0) }
                 guard let self, self.attempt == token, !Task.isCancelled else {
                     if connection.outcome.session.info.mode == .highPerformance { streams.ended(with: computerID, at: clock.uptime) }
                     await connection.outcome.close()
@@ -909,6 +917,7 @@ public final class SessionModel: Identifiable {
         case .userInitiated:
             close()
         case _ where reason.isRecoverable && dependencies.reconnection.attempts > 0:
+            mayWake = false
             scheduleReconnect(after: 0, lastFailure: nil, reason: reason)
         default:
             phase = .ended(reason)
@@ -1120,6 +1129,24 @@ public final class SessionModel: Identifiable {
 
     private func connectDesk() {
         desk.connect(desktopShell)
+    }
+
+    /// Asks a saved Mac without a hardware address for its own, once SSH is signed in to it, so
+    /// that it can be woken later. A Linux desktop or a VNC server is left to the user.
+    private func learnWakeAddress(over shell: any SSHSessionHandle) {
+        guard computer.mayLearnWakeAddress, !computer.isDemo, computer.backendID == BackendID.appleScreenSharing,
+              info?.desktopEnvironment != .hyprland, let repository = dependencies.repository,
+              repository.record(id: computer.id) != nil
+        else { return }
+        // Not tied to the connection attempt: the shell belongs to Files, and the computer is the same.
+        let host = computer.host
+        Task { [weak self] in
+            guard let output = try? await shell.run(MacHardwareAddressQuery.command),
+                  let address = MacHardwareAddressQuery.address(in: String(decoding: output, as: UTF8.self), savedAt: host),
+                  let self, repository.learnWakeAddress(address, id: self.computer.id)
+            else { return }
+            self.computer.wakeAddress = address
+        }
     }
 
     /// Shows the windows, now and in later sessions with this computer, or stops. Signs in over SSH
@@ -1387,9 +1414,16 @@ public final class SessionModel: Identifiable {
         }
     }
 
-    /// Starts over after a failure or an ended session.
+    /// Starts over after a failure or an ended session, as the user asked.
     public func reconnect() {
+        startOver(asked: true)
+    }
+
+    /// Starts over. Only when the user asks may a computer that lost its session be woken: a Mac
+    /// that stopped answering in a session may have been put to sleep from it.
+    private func startOver(asked: Bool) {
         guard session == nil, connectTask == nil else { return }
+        if asked { mayWake = true }
         heldReconnect = nil
         endResuming()
         networkRetries = 0
@@ -1474,7 +1508,7 @@ public final class SessionModel: Identifiable {
             // Tailscale can be turned on from Control Center, without leaving the app.
             let before = tailscaleStatus
             updateTailscaleStatus()
-            if tailscaleStatus == .connected, before != .connected { reconnect() }
+            if tailscaleStatus == .connected, before != .connected { startOver(asked: false) }
         }
     }
 
@@ -1536,7 +1570,7 @@ public final class SessionModel: Identifiable {
         desk.setPaused(false)
         reopenWindows()
         // The user may have been away to turn on Tailscale, or Wi-Fi.
-        if wasInBackground, hasFailedToReachHost { reconnect() }
+        if wasInBackground, hasFailedToReachHost { startOver(asked: false) }
     }
 
     /// Somebody can see the session again. A connection that ended meanwhile is dialled again at

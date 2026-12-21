@@ -82,10 +82,15 @@ struct RouteConnector: Sendable {
 
     /// With a single route this is the ladder's own attempt. With several, the first to accept a
     /// TCP connection is used, and one that turns out not to lead to the computer gives way to the rest.
+    /// With `wakesFirst`, a computer that may be asleep on this network is woken first.
     func connect(
-        over routes: [ConnectionRoute], options: SessionOptions, isFirstContact: Bool,
+        over routes: [ConnectionRoute], options: SessionOptions, isFirstContact: Bool, wakesFirst: Bool = false,
         prompts: any PromptHandler & SecretAccessHolder, progress: @escaping @Sendable (ConnectionPhase) -> Void
     ) async throws(ConnectionFailure) -> Connection {
+        if wakesFirst {
+            await wakeIfAsleep(routes, progress: progress)
+            if Task.isCancelled { throw .cancelled }
+        }
         var remaining = routes
         var failures: [(route: ConnectionRoute, failure: ConnectionFailure)] = []
         attempts: while let first = remaining.first {
@@ -161,6 +166,82 @@ struct RouteConnector: Sendable {
         }
         return shown.failure
     }
+
+    // MARK: Wake on LAN
+
+    /// How long a computer that can be woken has to answer before it is taken to be asleep. A
+    /// computer awake on this network answers well within it.
+    static let wakeGrace: Duration = .seconds(1)
+    /// How long each look for a woken computer may take, and how many there are, before connecting
+    /// goes ahead as it would have anyway. A Mac takes a few seconds to wake, and its network a few
+    /// more. A look is long enough for a refusal to come back through the dial's redials.
+    static let wakeCheckInterval: Duration = .seconds(5)
+    static let wakeChecks = 3
+
+    /// The way to wake the computer, if it can be woken here: it has a hardware address saved, and
+    /// one of its addresses may be on this network. Waking through an SSH tunnel, Tailscale or the
+    /// internet is not attempted, since a magic packet stays on the network it is sent on.
+    static func wakePlan(for routes: [ConnectionRoute]) -> (address: HardwareAddress, hosts: [String])? {
+        guard let computer = routes.first?.configuration, !computer.isDemo, !computer.tunnel.isEnabled,
+              let address = computer.wakeAddress else { return nil }
+        let local = routes.map(\.configuration.host).filter(WakeOnLAN.isOnLocalNetwork)
+        return local.isEmpty ? nil : (address, local)
+    }
+
+    /// Wakes a computer that does not answer at once, and waits a little for it before connecting.
+    /// One that can't be woken here, or answers, is connected to without delay. One that refuses
+    /// is awake, and is left to say so. One that stays silent is then connected to as it would have
+    /// been, and fails as it would have, at most ``wakeCheckInterval`` × ``wakeChecks`` later.
+    func wakeIfAsleep(_ routes: [ConnectionRoute], progress: @Sendable (ConnectionPhase) -> Void) async {
+        guard let plan = Self.wakePlan(for: routes) else { return }
+        progress(.reachingHost)
+        guard await !answers(routes, within: Self.wakeGrace), !Task.isCancelled else { return }
+        // Not sent (this device is on none of the computer's networks, or may not send):
+        // connecting says what is wrong better than this.
+        do { try await network.wake(plan.address, plan.hosts) } catch { return }
+        for _ in 0..<Self.wakeChecks {
+            guard !Task.isCancelled, await !answers(routes, within: Self.wakeCheckInterval) else { return }
+        }
+    }
+
+    /// Whether any of the routes answers within `limit`, all of them asked at once. A computer
+    /// that accepts a connection or turns it away is awake. So is one this device may not reach
+    /// for want of Local Network access, as far as waking it goes: there is nothing to wait for.
+    /// A look in which every route failed otherwise still takes `limit`, so that looking again is
+    /// paced.
+    private func answers(_ routes: [ConnectionRoute], within limit: Duration) async -> Bool {
+        await withTaskGroup(of: Bool?.self) { group in
+            for endpoint in routes.map(\.configuration.endpoint) {
+                group.addTask { [network] in
+                    do {
+                        try await network.reach(endpoint)
+                        return true
+                    } catch {
+                        let failure = Self.failure(for: error, host: endpoint.host)
+                        return Self.isRefusal(failure) || failure == .localNetworkDenied ? true : nil
+                    }
+                }
+            }
+            group.addTask { [clock] in
+                try? await clock.sleep(for: limit)
+                return false
+            }
+            for await case let answer? in group {
+                group.cancelAll()
+                return answer
+            }
+            return false
+        }
+    }
+
+    /// Something at the address turned the connection away: a machine that is awake, whatever it
+    /// serves.
+    static func isRefusal(_ failure: ConnectionFailure) -> Bool {
+        if case .unreachable(_, let detail) = failure { detail == refusalDetail } else { false }
+    }
+
+    /// How the transport describes a refused connection (``TransportError/unreachable(detail:)``).
+    static let refusalDetail = String(describing: POSIXErrorCode.ECONNREFUSED)
 
     // MARK: Race
 
