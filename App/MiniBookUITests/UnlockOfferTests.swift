@@ -22,7 +22,7 @@ final class UnlockOfferTests: XCTestCase {
     func testTheOfferTypesThePasswordWithoutReturnAndGoes() {
         let app = connectToTheLockedMac()
         let unlock = app.buttons["unlock-offer"].waitToExist()
-        XCTAssertTrue(unlock.label.hasPrefix("Unlock"), unlock.label)
+        XCTAssertEqual(unlock.label, "Unlock with Face ID")
         unlock.tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 passwords"), "\(app.remoteDisplay.value ?? "")")
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “”, 0 key presses"), "typed as a password, with no Return: \(app.remoteDisplay.value ?? "")")

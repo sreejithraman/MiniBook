@@ -306,8 +306,10 @@ public enum ScenarioCatalog {
             setup.hyprland = ScriptedHyprland(desk)
             return setup
         case "locked":
-            // The Mac locks a moment after connecting, and unlocks for its password and Return.
+            // The Mac locks a moment after connecting, and unlocks for its password and Return. Its
+            // password needs Face ID, which the simulated device owner always passes.
             var setup = ScenarioSetup(scenario)
+            setup.primaryComputer = { $0.passwordProtection.requiresUserPresence = true }
             setup.lockScreen = ScriptedLockScreen(password: scenario.account?.password ?? "")
             return setup
         case "remote-closed":
