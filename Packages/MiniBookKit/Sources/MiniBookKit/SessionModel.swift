@@ -55,6 +55,9 @@ public final class SessionModel: Identifiable {
         public var recentStreams = RecentStreams()
         /// Where the computer seems to be on this network, by the name it advertises.
         public var nearbyEndpoint: @MainActor (ComputerConfiguration) -> Endpoint? = { _ in nil }
+        /// How long a secure text field must keep focus on the remote machine before the session
+        /// offers to fill it. A Mac reports one for a moment right after a viewer connects.
+        public var secureInputSettleDelay: Duration = .milliseconds(500)
 
         public init(
             ladder: ConnectionLadder,
@@ -94,7 +97,18 @@ public final class SessionModel: Identifiable {
     public private(set) var banner: SessionBanner?
     /// The spoken equivalent of the local practice desktop's checklist.
     public private(set) var demoProgress: String?
+    /// The remote machine shows its lock screen or login window.
     public private(set) var isRemoteScreenLocked = false
+    /// A secure text field, such as a password field or the lock screen's, has had focus on the
+    /// remote machine for ``Dependencies/secureInputSettleDelay``.
+    public private(set) var isRemoteSecureInputActive = false
+    @ObservationIgnored private var secureInputSettling: Task<Void, Never>?
+    /// A password was typed for what the remote machine is asking for now, or the login password is
+    /// on its way: ``unlockOffer`` waits for the next time it asks.
+    private var isPasswordRequestAnswered = false
+    private var loginPasswordsOnTheirWay = 0
+    /// The check the device owner passes for protected secrets on this device; nil without one.
+    @ObservationIgnored private let ownerCheck: OwnerCheck?
     /// The remote screen has been black for a while, most likely asleep. ``wakeRemoteScreen()`` wakes it.
     public private(set) var isRemoteScreenAsleep = false
     @ObservationIgnored private var sleepingScreen = SleepingScreen()
@@ -330,6 +344,8 @@ public final class SessionModel: Identifiable {
         deckTrackpad = TrackpadInterpreter(configuration: padGestures, zoomAnchor: .pointer)
         pointerInterpreter = PointerInterpreter(configuration: gestures)
         prompts = PromptBroker(computer: computer, secrets: dependencies.secrets, access: dependencies.owner.makeAccess())
+        let check = dependencies.owner.check()
+        ownerCheck = check == .unavailable ? nil : check
         clipboard = ClipboardBridge(
             mode: preferences.clipboardMode,
             pasteboard: dependencies.pasteboard,
@@ -658,7 +674,7 @@ public final class SessionModel: Identifiable {
         info = session.info
         setFeatures(SessionFeatures(session.capabilities))
         hasFirstFrame = false
-        isRemoteScreenLocked = false
+        forgetPasswordRequest()
         if case .reconnecting = phase, !isResuming {
             // Nobody arrived: a poor connection must not keep waking a locked computer.
             sleepingScreen.pictureLost()
@@ -795,6 +811,9 @@ public final class SessionModel: Identifiable {
             }
         case .notice(.remoteScreenLocked(let locked)):
             isRemoteScreenLocked = locked
+            passwordRequestChanged()
+        case .notice(.remoteSecureInput(let isActive)):
+            remoteSecureInputChanged(isActive)
         case .notice(.message(let text)):
             if computer.isDemo {
                 demoProgress = text
@@ -906,6 +925,7 @@ public final class SessionModel: Identifiable {
         externalShownDisplay = nil
         session = nil
         isRemoteScreenAsleep = false
+        forgetPasswordRequest()
         demoProgress = nil
         uiState.isPasswordEntryPresented = false
         uiState.presentedTool = nil
@@ -2838,6 +2858,55 @@ public final class SessionModel: Identifiable {
         } else {
             inputTally.notePassword()
         }
+        if isRemoteScreenLocked || isRemoteSecureInputActive || secureInputSettling != nil { isPasswordRequestAnswered = true }
+    }
+
+    /// The remote machine is asking for a password and the session has the computer's own to type:
+    /// ``pasteLoginPassword()`` answers it. Withdrawn once a password has been typed for it, while
+    /// the password field is up, and when the remote machine stops asking or the session drops.
+    public var unlockOffer: UnlockOffer? {
+        guard !isPasswordRequestAnswered, loginPasswordsOnTheirWay == 0, !uiState.isPasswordEntryPresented, hasLoginPassword else { return nil }
+        let reason: UnlockOffer.Reason
+        if isRemoteScreenLocked {
+            reason = .lockScreen
+        } else if isRemoteSecureInputActive {
+            reason = .passwordField
+        } else {
+            return nil
+        }
+        return UnlockOffer(reason: reason, ownerCheck: computer.passwordProtection.requiresUserPresence ? ownerCheck : nil)
+    }
+
+    private func remoteSecureInputChanged(_ isActive: Bool) {
+        secureInputSettling?.cancel()
+        secureInputSettling = nil
+        guard isActive else {
+            isRemoteSecureInputActive = false
+            passwordRequestChanged()
+            return
+        }
+        guard !isRemoteSecureInputActive else { return }
+        let token = attempt
+        secureInputSettling = Task { [weak self, clock = dependencies.clock, delay = dependencies.secureInputSettleDelay] in
+            try? await clock.sleep(for: delay)
+            guard !Task.isCancelled, let self, self.attempt == token else { return }
+            self.secureInputSettling = nil
+            self.isRemoteSecureInputActive = true
+        }
+    }
+
+    /// Once the remote machine has stopped asking, the next time it asks is a new request.
+    private func passwordRequestChanged() {
+        if !isRemoteScreenLocked, !isRemoteSecureInputActive { isPasswordRequestAnswered = false }
+    }
+
+    /// A new connection reports the remote machine's state afresh.
+    private func forgetPasswordRequest() {
+        secureInputSettling?.cancel()
+        secureInputSettling = nil
+        isRemoteScreenLocked = false
+        isRemoteSecureInputActive = false
+        isPasswordRequestAnswered = false
     }
 
     /// Whether there is a password for the computer itself to type. See ``pasteLoginPassword()``.
@@ -2846,13 +2915,17 @@ public final class SessionModel: Identifiable {
     public var hasLoginPassword: Bool { acceptsInput && !isOnFallbackRung && prompts.hasLoginPassword }
 
     /// Types the computer's own password at the remote machine: the one sent when signing in, else
-    /// the saved one. The device owner is asked first if the password requires them.
+    /// the saved one. The device owner is asked first if the password requires them. Return is not
+    /// pressed: the person sends it.
     public func pasteLoginPassword() {
         guard hasLoginPassword else { return }
         let token = attempt
+        loginPasswordsOnTheirWay += 1
         Task { [weak self] in
-            guard let password = await self?.prompts.loginPassword() else { return }
-            guard let self, self.attempt == token else { return }
+            let password = await self?.prompts.loginPassword()
+            guard let self else { return }
+            self.loginPasswordsOnTheirWay -= 1
+            guard let password, self.attempt == token else { return }
             self.typePassword(password)
         }
     }

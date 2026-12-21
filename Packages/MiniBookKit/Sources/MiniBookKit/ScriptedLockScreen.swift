@@ -1,0 +1,62 @@
+// Copyright © 2026 Sree Raman
+// SPDX-License-Identifier: Apache-2.0
+
+import Foundation
+import RemoteDesktopCore
+import RemoteDesktopSimulated
+
+/// A simulated Mac that locks a moment after the viewer connects, as a Mac's lock screen reports
+/// itself: the lock-screen flag, and a secure text field with focus. It unlocks once its password has
+/// been typed and Return pressed, and not before.
+struct ScriptedLockScreen: Sendable {
+    var password: String
+    /// How long after connecting the screen locks.
+    var delay: Duration = .seconds(2)
+
+    func play(on session: SimulatedSession) {
+        Task { [weak session, self] in
+            try? await Task.sleep(for: delay)
+            guard let locked = session, !locked.state.isDisconnected else { return }
+            locked.simulateNotice(.remoteScreenLocked(true))
+            locked.simulateNotice(.remoteSecureInput(true))
+            var seen = locked.receivedInput.count
+            var typed = ""
+            while true {
+                try? await Task.sleep(for: .milliseconds(100))
+                guard let session, !session.state.isDisconnected else { return }
+                let input = session.receivedInput
+                for event in input.dropFirst(seen) {
+                    switch event {
+                    case .text(let text):
+                        for character in text {
+                            if character.isNewline {
+                                if typed == password { return unlock(session) }
+                                typed = ""
+                            } else {
+                                typed.append(character)
+                            }
+                        }
+                    case .key(let key) where key.phase == .down && !key.modifiers.hasCommand && !key.modifiers.hasControl:
+                        switch key.key {
+                        case .returnOrEnter?, .keypadEnter?:
+                            if typed == password { return unlock(session) }
+                            typed = ""
+                        case .deleteBackward?:
+                            if !typed.isEmpty { typed.removeLast() }
+                        default:
+                            if let characters = key.characters, key.key?.modifier == nil { typed += characters }
+                        }
+                    default:
+                        break
+                    }
+                }
+                seen = input.count
+            }
+        }
+    }
+
+    private func unlock(_ session: SimulatedSession) {
+        session.simulateNotice(.remoteSecureInput(false))
+        session.simulateNotice(.remoteScreenLocked(false))
+    }
+}
