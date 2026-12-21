@@ -253,7 +253,7 @@ private struct MacStatusLine: View {
                     Button("Sleep") { session.sleepMac() }
                         .accessibilityIdentifier("mac-sleep-confirm")
                 } message: {
-                    Text("Its screen goes dark and the session ends. Waking it takes a key press or a click on the Mac itself.")
+                    Text("Its screen goes dark and the session ends.")
                 }
         }
         .font(.footnote.weight(.medium))

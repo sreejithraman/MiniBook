@@ -908,6 +908,8 @@ public final class SessionModel: Identifiable {
 
     private func sessionEnded(_ reason: DisconnectReason) {
         guard session != nil else { return }
+        // Put to sleep from here, it went as asked, and dialling it again would wake it.
+        let isAsleep = macDesk.isGoingToSleep
         releaseAllInput(notifyingRemote: false)
         captureThumbnail()
         tearDownSession()
@@ -926,7 +928,7 @@ public final class SessionModel: Identifiable {
         switch reason {
         case .userInitiated:
             close()
-        case _ where reason.isRecoverable && dependencies.reconnection.attempts > 0:
+        case _ where reason.isRecoverable && dependencies.reconnection.attempts > 0 && !isAsleep:
             mayWake = false
             scheduleReconnect(after: 0, lastFailure: nil, reason: reason)
         default:
@@ -1356,7 +1358,7 @@ public final class SessionModel: Identifiable {
     /// Brings back windows the user left showing, when there is a strip to show them. It may have to
     /// ask them something, which waits for the app to be on screen.
     private func reopenWindows() {
-        guard !isInBackground, mayReopenWindows, wantsWindows, offersWindows, !showsWindows else { return }
+        guard !isInBackground, mayReopenWindows, wantsWindows, offersWindows, !showsWindows, !macDesk.isGoingToSleep else { return }
         openWindows(isRequested: false)
     }
 
@@ -1457,7 +1459,8 @@ public final class SessionModel: Identifiable {
     /// Whether the Mac can be put to sleep from here: only over SSH.
     public var canSleepMac: Bool { acceptsInput && macDesk.state != nil && !macDesk.isGoingToSleep }
 
-    /// Puts the Mac to sleep. Its screen goes dark and the session ends soon after.
+    /// Puts the Mac to sleep. Its screen goes dark and the session ends soon after, for good unless the
+    /// user connects again.
     public func sleepMac() {
         guard canSleepMac else { return }
         macDesk.sleep()
@@ -1525,7 +1528,10 @@ public final class SessionModel: Identifiable {
     /// that stopped answering in a session may have been put to sleep from it.
     private func startOver(asked: Bool) {
         guard session == nil, connectTask == nil else { return }
-        if asked { mayWake = true }
+        if asked {
+            mayWake = true
+            macDesk.forgetSleep()
+        }
         heldReconnect = nil
         endResuming()
         networkRetries = 0
@@ -1816,16 +1822,21 @@ public final class SessionModel: Identifiable {
     public func backgroundTimeExpired() async {
         guard isDormant else { return }
         if let session {
+            let isAsleep = macDesk.isGoingToSleep
             // Nothing is wrong: the screen must not say so when the app comes back.
-            isResuming = true
+            isResuming = !isAsleep
             releaseAllInput(notifyingRemote: false)
             tearDownSession()
             let ssh = takeTunnel()
             attempt += 1
-            heldReconnect = 0
             // The Mac may be put to sleep before the app returns: see ``mayWake``.
             mayWake = false
-            phase = .reconnecting(attempt: 1)
+            if isAsleep {
+                phase = .ended(.connectionLost(detail: ""))
+            } else {
+                heldReconnect = 0
+                phase = .reconnecting(attempt: 1)
+            }
             await session.disconnect()
             await ssh?.close()
         } else {
