@@ -1,0 +1,220 @@
+// Copyright © 2026 MiniBook contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import XCTest
+
+/// Not part of the regular run: walks through Siri's and Shortcuts' actions, the Computers widget and
+/// the Connect control on a simulator, against the live app, and saves a screenshot of each. Opt-in
+/// with `TEST_RUNNER_MINIBOOK_SYSTEM_SURFACES=<folder for the screenshots>`, on a full (not slim)
+/// simulator, since a slim one turns widgets, Siri and search off. The tests run in order: the first
+/// adds two computers to the simulator's library and leaves them there.
+final class SystemSurfaceChecks: XCTestCase {
+    private var output: URL!
+    @MainActor private var springboard: XCUIApplication { XCUIApplication(bundleIdentifier: "com.apple.springboard") }
+    @MainActor private var shortcuts: XCUIApplication { XCUIApplication(bundleIdentifier: "com.apple.shortcuts") }
+
+    override func setUpWithError() throws {
+        continueAfterFailure = false
+        guard let folder = ProcessInfo.processInfo.environment["MINIBOOK_SYSTEM_SURFACES"], !folder.isEmpty else {
+            throw XCTSkip("opt-in: set MINIBOOK_SYSTEM_SURFACES")
+        }
+        output = URL(fileURLWithPath: folder, isDirectory: true)
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+    }
+
+    /// Saves the screen, and what `app` holds for finding its elements.
+    @MainActor
+    private func capture(_ name: String, of app: XCUIApplication? = nil) {
+        Thread.sleep(forTimeInterval: 1)
+        let screenshot = XCUIScreen.main.screenshot()
+        try? screenshot.pngRepresentation.write(to: output.appending(path: "\(name).png"))
+        if let app { try? app.debugDescription.write(to: output.appending(path: "\(name).txt"), atomically: true, encoding: .utf8) }
+        let attachment = XCTAttachment(screenshot: screenshot)
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    @MainActor
+    private func dismissSystemAlerts() {
+        for title in ["Allow", "Not Now", "Continue", "OK"] where springboard.buttons[title].waitForExistence(timeout: 1) {
+            springboard.buttons[title].tap()
+        }
+    }
+
+    @MainActor
+    private func label(_ text: String, in app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", text)).firstMatch
+    }
+
+    /// Closes a shortcut's result, which stays over whatever comes next.
+    @MainActor
+    private func dismissDialog() {
+        for app in [springboard, shortcuts] where app.buttons["Done"].waitForExistence(timeout: 1) {
+            app.buttons["Done"].tap()
+            return
+        }
+    }
+
+    /// A session's screen while it connects or after it failed: the test computers have addresses
+    /// that never answer.
+    @MainActor
+    private func sessionScreen(of app: XCUIApplication) -> XCUIElement {
+        app.staticTexts.matching(NSPredicate(format: "label IN %@", ["Contacting computer…", "Can’t Reach Computer"])).firstMatch
+    }
+
+    /// Opens MiniBook's page of shortcuts in the Shortcuts app.
+    @MainActor
+    @discardableResult
+    private func openMiniBookInShortcuts() -> XCUIApplication {
+        let shortcuts = shortcuts
+        shortcuts.launch()
+        if shortcuts.buttons["Continue"].waitForExistence(timeout: 5) { shortcuts.buttons["Continue"].tap() }
+        dismissSystemAlerts()
+        if shortcuts.buttons["BackButton"].waitForExistence(timeout: 3) { shortcuts.buttons["BackButton"].tap() }
+        shortcuts.buttons["MiniBook"].waitToExist().tap()
+        return shortcuts
+    }
+
+    /// Two saved computers, added through the editor.
+    @MainActor
+    func test1AddComputers() {
+        let app = XCUIApplication()
+        app.launch()
+        dismissSystemAlerts()
+        for (name, address) in [("Studio Mac", "studio-mac.invalid"), ("Workstation", "workstation.invalid")] {
+            if app.buttons["computer-\(name)"].waitForExistence(timeout: 3) { continue }
+            app.buttons["add-computer"].firstMatch.waitToExist().tap()
+            let field = app.textFields["address"].waitToExist()
+            field.tap()
+            field.typeText(address)
+            let nameField = app.textFields["name"]
+            nameField.tap()
+            nameField.typeText(name)
+            app.buttons["Add"].tap()
+            app.buttons["computer-\(name)"].waitToExist()
+        }
+        dismissSystemAlerts()
+        capture("1-library", of: app)
+        app.terminate()
+    }
+
+    /// MiniBook's page in Shortcuts: Disconnect, and Connect for each saved computer.
+    @MainActor
+    func test2Shortcuts() {
+        let shortcuts = openMiniBookInShortcuts()
+        for text in ["Disconnect", "Studio Mac", "Workstation"] { label(text, in: shortcuts).waitToExist() }
+        capture("2-shortcuts-minibook", of: shortcuts)
+    }
+
+    /// Runs Connect for one computer from Shortcuts, then Disconnect.
+    @MainActor
+    func test3RunFromShortcuts() {
+        let minibook = XCUIApplication()
+        let shortcuts = openMiniBookInShortcuts()
+        label("Studio Mac", in: shortcuts).waitToExist().tap()
+        XCTAssertTrue(minibook.wait(for: .runningForeground, timeout: 15), "Connect opens MiniBook")
+        dismissSystemAlerts()
+        XCTAssertTrue(sessionScreen(of: minibook).waitForExistence(timeout: 15), "Connect opens a session")
+        capture("3-connect-from-shortcuts", of: minibook)
+        shortcuts.activate()
+        label("Disconnect", in: shortcuts).waitToExist().tap()
+        // Shortcuts shows the dialog over its own window, or SpringBoard does.
+        let said = NSPredicate(format: "label CONTAINS 'Disconnected from Studio Mac'")
+        let dialog = [shortcuts, springboard].map { $0.descendants(matching: .any).matching(said).firstMatch }
+        let deadline = Date().addingTimeInterval(10)
+        while !dialog.contains(where: \.exists), Date() < deadline { Thread.sleep(forTimeInterval: 0.2) }
+        capture("3-disconnect-from-shortcuts", of: springboard)
+        XCTAssertTrue(dialog.contains(where: \.exists), "Disconnect says which session it ended")
+        dismissDialog()
+        minibook.activate()
+        XCTAssertTrue(minibook.buttons["computer-Studio Mac"].waitForExistence(timeout: 10), "the session is gone")
+        let gone = NSPredicate(format: "exists == false")
+        expectation(for: gone, evaluatedWith: label("Contacting computer…", in: minibook))
+        waitForExpectations(timeout: 10)
+        capture("3-after-disconnect", of: minibook)
+    }
+
+    /// Adds the Computers widget to the Home Screen and taps a computer on it.
+    @MainActor
+    func test4Widget() {
+        let springboard = springboard
+        dismissDialog()
+        XCUIDevice.shared.press(.home)
+        // A long press on an empty part of the Home Screen starts editing it.
+        springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55)).press(forDuration: 1.5)
+        capture("4-edit", of: springboard)
+        let edit = springboard.buttons["Edit"]
+        edit.waitToExist().tap()
+        springboard.buttons["Add Widget"].waitToExist().tap()
+        capture("4-gallery", of: springboard)
+        let search = springboard.searchFields.firstMatch.waitToExist()
+        search.tap()
+        search.typeText("MiniBook")
+        capture("4-gallery-search", of: springboard)
+        springboard.cells["MiniBook"].waitToExist().tap()
+        capture("4-gallery-small", of: springboard)
+        // The sizes go small, medium, large.
+        springboard.swipeLeft()
+        capture("4-gallery-medium", of: springboard)
+        springboard.buttons.matching(NSPredicate(format: "label ENDSWITH 'Add Widget'")).firstMatch.waitToExist().tap()
+        springboard.buttons["Done"].waitToExist().tap()
+        capture("4-home-widget", of: springboard)
+        let minibook = XCUIApplication()
+        label("Connect to Workstation", in: springboard).waitToExist().tap()
+        XCTAssertTrue(minibook.wait(for: .runningForeground, timeout: 15), "the widget opens MiniBook")
+        XCTAssertTrue(sessionScreen(of: minibook).waitForExistence(timeout: 15), "the widget connects")
+        capture("4-connect-from-widget", of: minibook)
+        minibook.terminate()
+    }
+
+    /// Adds a Connect control for Studio Mac to Control Center and uses it.
+    @MainActor
+    func test5Control() {
+        let springboard = springboard
+        // Home leaves Control Center and its editing from an earlier run.
+        XCUIDevice.shared.press(.home)
+        XCUIDevice.shared.press(.home)
+        let top = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.005))
+        top.press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.7)))
+        capture("5-control-center", of: springboard)
+        let add = springboard.buttons["Add a Control"]
+        if !add.waitForExistence(timeout: 8) {
+            // A long press on an empty part of Control Center starts editing it.
+            springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)).press(forDuration: 1.5)
+        }
+        add.waitToExist()
+        // Remove controls an earlier run left, by their minus badge.
+        let placed = springboard.icons["Connect to Computer"]
+        while placed.firstMatch.exists, placed.firstMatch.frame.width > 0 {
+            placed.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.14, dy: 0.14)).tap()
+            sleep(1)
+        }
+        add.tap()
+        let search = springboard.searchFields.firstMatch.waitToExist()
+        search.tap()
+        search.typeText("MiniBook")
+        capture("5-control-gallery", of: springboard)
+        springboard.buttons["world.sree.minibook.connect-computer"].waitToExist().tap()
+        springboard.buttons["Choose"].waitToExist().tap()
+        capture("5-control-choose", of: springboard)
+        label("Studio Mac", in: springboard).waitToExist().tap()
+        capture("5-control-configured", of: springboard)
+        // Tapping outside the card places the control; tapping outside again stops editing.
+        springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.82)).tap()
+        capture("5-control-placed", of: springboard)
+        springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.82)).tap()
+        let control = springboard.buttons.matching(identifier: "world.sree.minibook.connect-computer")
+        XCTAssertEqual(control.count, 1)
+        let configured = control.matching(NSPredicate(format: "label == 'Studio Mac'")).firstMatch
+        XCTAssertTrue(configured.waitForExistence(timeout: 20), "the control shows the chosen computer")
+        capture("5-control-center-done", of: springboard)
+        configured.tap()
+        let minibook = XCUIApplication()
+        XCTAssertTrue(minibook.wait(for: .runningForeground, timeout: 15), "the control opens MiniBook")
+        XCTAssertTrue(sessionScreen(of: minibook).waitForExistence(timeout: 15), "the control connects")
+        XCTAssertTrue(label("Studio Mac", in: minibook).exists)
+        capture("5-connect-from-control", of: minibook)
+        minibook.terminate()
+    }
+}

@@ -148,12 +148,30 @@ Screenshots are written to `Artifacts/screenshots/<device>/`.
 The pictures for the App Store are made differently, from real sessions:
 [App Store assets](app-store-assets.md).
 
-The live tests, the manual set-up, the App Store captures, the external display test and the
-pasteboard measurement in the same test target skip themselves unless their environment variables
-are set.
+The live tests, the manual set-up, the App Store captures, the external display test, the system
+surface checks and the pasteboard measurement in the same test target skip themselves unless their
+environment variables are set.
 
 `xcodebuild` passes a variable to the tests only when its name starts with `TEST_RUNNER_`, which it
 strips: `TEST_RUNNER_MINIBOOK_TEST_HOST=… xcodebuild test …`. The scripts do this.
+
+### Siri, Shortcuts, widgets and Control Center
+
+`SystemSurfaceChecks` drives the live app from outside: it adds two computers that cannot be
+reached, runs Connect to Computer and Disconnect from the Shortcuts app, adds the Computers widget
+to the Home Screen and a Connect control to Control Center, and taps each. Its five tests run in
+order and save a screenshot of every step:
+
+```
+TEST_RUNNER_MINIBOOK_SYSTEM_SURFACES=Artifacts/screenshots/system xcodebuild test \
+    -project MiniBook.xcodeproj -scheme MiniBook -destination 'id=<simulator udid>' \
+    -only-testing:MiniBookUITests/SystemSurfaceChecks
+```
+
+Use a simulator with widgets, Siri and search turned on, on which MiniBook was uninstalled first,
+since the tests add to its library and leave the widget and the control in place. `xcodebuild
+test-without-building` does not reinstall the app: install it with `simctl install` after a
+change to the widgets.
 
 ### The iPhone Duo simulator
 
