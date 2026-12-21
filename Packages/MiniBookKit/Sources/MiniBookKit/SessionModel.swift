@@ -2790,7 +2790,12 @@ public final class SessionModel: Identifiable {
     // MARK: Dictation
 
     /// Live dictation while it runs, or after it has failed until the failure is dismissed.
-    public private(set) var dictation: DictationState?
+    public private(set) var dictation: DictationState? {
+        didSet { if dictationPhase != dictation?.phase { dictationPhase = dictation?.phase } }
+    }
+    /// ``dictation``'s phase, kept apart so that the session's controls are not drawn again at every
+    /// word heard.
+    public private(set) var dictationPhase: DictationState.Phase?
     @ObservationIgnored private var dictationRun: DictationRun?
     @ObservationIgnored private var dictationTask: Task<Void, Never>?
     @ObservationIgnored private var dictationTimeout: Task<Void, Never>?
@@ -2800,9 +2805,17 @@ public final class SessionModel: Identifiable {
     /// Dictation is possible on this device and this session takes input.
     public var offersDictation: Bool { dependencies.dictation != nil && acceptsInput }
 
+    /// Dictation runs, from starting until its last words settle.
+    public var isDictating: Bool {
+        switch dictationPhase {
+        case .starting, .listening, .finishing: true
+        case .failed, nil: false
+        }
+    }
+
     /// Nothing else has the keyboard or the screen's attention.
     public var canStartDictation: Bool {
-        offersDictation && (dictation == nil || dictation?.isFailed == true) && !remoteAsksForPassword
+        offersDictation && !isDictating && !remoteAsksForPassword
             && uiState.presentedTool == nil
             && !uiState.isPasswordEntryPresented && !uiState.isFilesPresented && prompts.pending == nil
             && windowSetup == nil

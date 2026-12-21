@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import Foundation
+import Observation
 import RemoteDesktopCore
 import RemoteDesktopInteraction
 import RemoteDesktopSimulated
+import Synchronization
 import Testing
 @testable import MiniBookKit
 
@@ -350,6 +352,28 @@ import Testing
         #expect(model.dictation?.phase == .finishing)
         // Stopping again would do nothing while the last words settle.
         #expect(model.isOn(.dictate) && !model.commandContext.capabilities.contains(.dictationControl))
+    }
+
+    @Test func wordsHeardDoNotRedrawTheControls() async throws {
+        let engine = ManualDictation()
+        var fixture = try Fixture()
+        fixture.dictation = engine
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        model.run(.dictate)
+        engine.send(.listening)
+        try await waitUntil { model.dictation?.phase == .listening }
+        let redraws = Mutex(0)
+        withObservationTracking {
+            _ = (model.commandContext, model.isOn(.dictate))
+        } onChange: {
+            redraws.withLock { $0 += 1 }
+        }
+        engine.send(.segment(DictationSegment("Meet me", isFinal: false, start: 0, end: 0.6)))
+        try await waitUntil { model.dictation?.heard == "Meet me" }
+        #expect(redraws.withLock { $0 } == 0)
+        model.run(.dictate)
+        #expect(redraws.withLock { $0 } == 1)
     }
 
     @Test func aSessionWithoutDictationDoesNotOfferIt() async throws {

@@ -696,9 +696,12 @@ struct DictateButton: View {
     var body: some View {
         let command = SessionCommand.dictate
         let isOn = session.isOn(command)
-        Button(command.title(isOn: isOn), systemImage: command.systemImage(isOn: isOn) ?? "") { session.run(command) }
-            .disabled(!SessionCommandCatalog.isEnabled(command, in: session.commandContext))
-            .accessibilityIdentifier(command.identifier() ?? "")
+        Button(command.title(isOn: isOn), systemImage: command.systemImage(isOn: isOn) ?? "") {
+            // Dictation can end by itself as Stop is tapped, which must not open the microphone again.
+            if isOn { session.stopDictation() } else { session.startDictation() }
+        }
+        .disabled(!SessionCommandCatalog.isEnabled(command, in: session.commandContext))
+        .accessibilityIdentifier(command.identifier() ?? "")
     }
 }
 

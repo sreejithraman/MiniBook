@@ -551,7 +551,7 @@ extension SessionModel {
         if externalDisplayMode != .externalOnly { capabilities.insert(.localPicture) }
         if canPresent(.gestureGuide) { capabilities.insert(.sheets) }
         if offersDictation { capabilities.insert(.dictation) }
-        if isOn(.dictate) ? dictation?.phase != .finishing : canStartDictation { capabilities.insert(.dictationControl) }
+        if isDictating ? dictationPhase != .finishing : canStartDictation { capabilities.insert(.dictationControl) }
         return SessionCommandContext(
             desktop: DesktopKind(kind), capabilities: capabilities, remoteActions: features.remoteActions,
             isWindowed: uiState.isWindowed, isDeckDocked: uiState.isDeckDocked,
@@ -568,7 +568,7 @@ extension SessionModel {
         case .mute: isAudioMuted
         case .showWindows: showsWindows
         case .pictureInPicture: isPictureInPictureActive
-        case .dictate: dictation.map { !$0.isFailed } == true
+        case .dictate: isDictating
         case .highDynamicRange: isHDREnabled && isHDRAvailable
         case .curtain: features.isCurtained
         default: false
@@ -585,7 +585,7 @@ extension SessionModel {
         case .files: setFilesPresented(true)
         case .mute: setAudioMuted(!isAudioMuted)
         case .composeText: setPresentedTool(.composeText)
-        case .dictate: if isOn(.dictate) { stopDictation() } else { startDictation() }
+        case .dictate: if isDictating { stopDictation() } else { startDictation() }
         case .showWindows: setShowsWindows(!showsWindows)
         case .collapseControls: setControlsCollapsed(true)
         case .desktopOnly: showDesktopOnly()
