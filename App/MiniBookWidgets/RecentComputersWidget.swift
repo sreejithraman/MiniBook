@@ -81,8 +81,10 @@ struct RecentComputersView: View {
     }
 
     private var grid: some View {
-        let (columns, rows) = layout
-        let shown = Array(entry.computers.prefix(columns * rows))
+        let (columns, most) = layout
+        let shown = Array(entry.computers.prefix(columns * most))
+        // The rows there are computers for share the height, so two fill the widget as eight do.
+        let rows = (shown.count + columns - 1) / columns
         return Grid(horizontalSpacing: 8, verticalSpacing: 8) {
             ForEach(0..<rows, id: \.self) { row in
                 GridRow {
@@ -119,18 +121,19 @@ private struct ComputerButton: View {
 
     var body: some View {
         Button(intent: ConnectComputerIntent(computer: ComputerEntity(computer))) {
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 Image(kind: computer.kind)
                     .font(.body.weight(.medium))
                     .foregroundStyle(.tint)
-                    .frame(width: 24)
+                    .frame(width: 22)
+                // One line: a name broken across two reads as two computers.
                 Text(computer.name)
                     .font(.subheadline.weight(.medium))
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.8)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 8)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(.background.opacity(0.6), in: .rect(cornerRadius: 12))
         }
