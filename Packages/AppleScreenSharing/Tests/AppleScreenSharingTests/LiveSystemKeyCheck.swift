@@ -172,14 +172,15 @@ struct LiveSystemKeyCheck {
             let core = try #require((session as? ARDSession)?.core)
             let display = try #require(session.layout.displays.first)
             let frames = session.frames(for: display.id)
-            let original = probe.watches?.read()
+            let save = { try Self.table(outcomes).write(to: results.appending(path: "results.md"), atomically: true, encoding: .utf8) }
             // Say why a key was not sent rather than report one that did nothing.
-            let notSent = probe.needsKeyCodes && !session.info.takesMacKeyCodes ? "not sent: no sealed input"
-                : probe.watches != nil && original == nil ? "not sent: the setting cannot be read" : nil
-            if let notSent {
+            func skip(_ reason: String, original: Reading? = nil, putBack: Bool = true) async throws {
                 await session.disconnect()
-                outcomes.append(Result(row: index + 1, probe: probe, change: 0, peak: 0, restored: true, notSent: notSent))
-                try Self.table(outcomes).write(to: results.appending(path: "results.md"), atomically: true, encoding: .utf8)
+                outcomes.append(Result(row: index + 1, probe: probe, change: 0, peak: 0, restored: putBack, notSent: "not sent: \(reason)"))
+                try Self.finish(putBack: putBack, original: original, save: save)
+            }
+            if probe.needsKeyCodes, !session.info.takesMacKeyCodes {
+                try await skip("no sealed input")
                 continue
             }
             // A Mac discards input for a moment after a login.
@@ -187,18 +188,22 @@ struct LiveSystemKeyCheck {
             // The first frame is the whole screen; after it, frames come only with changes.
             let first = try #require(await LiveAppleScreenSharingTests.frame(from: frames, within: .seconds(10)))
             let before = await Self.watch(frames, from: first, quiet: .seconds(1), limit: .seconds(10)).last
-            // From half brightness, so that a step either way has room to show. Confirmed, or what
-            // this set up would count as the key's doing.
+            // Read just before the key goes, so that nothing else's change counts as the key's.
+            let original = probe.watches?.read()
             var settingBefore = original
-            if let watches = probe.watches, let original, case .brightness = original {
-                settingBefore = Self.settle(.brightness(0.5), read: watches.read, write: { $0.write() })
-                if settingBefore == nil {
-                    let restored = Self.settle(original, read: watches.read, write: { $0.write() }) != nil
-                    await session.disconnect()
-                    outcomes.append(Result(row: index + 1, probe: probe, change: 0, peak: 0, restored: restored, notSent: "not sent: the setting cannot be changed"))
-                    try Self.table(outcomes).write(to: results.appending(path: "results.md"), atomically: true, encoding: .utf8)
-                    try #require(restored, "Set it back by hand: it was \(original)")
+            if let watches = probe.watches {
+                guard let original else {
+                    try await skip("the setting cannot be read")
                     continue
+                }
+                // From half brightness, so that a step either way has room to show.
+                if case .brightness = original {
+                    settingBefore = Self.settle(.brightness(0.5), read: watches.read, write: { $0.write() })
+                    if settingBefore == nil {
+                        let putBack = Self.settle(original, read: watches.read, write: { $0.write() }) != nil
+                        try await skip("the setting cannot be changed", original: original, putBack: putBack)
+                        continue
+                    }
                 }
             }
             var changeAfterDown: Double?
@@ -254,10 +259,7 @@ struct LiveSystemKeyCheck {
                 setting: settingBefore.map { ($0, settingAfter) },
                 restored: restored
             ))
-            // Written as it goes, so a run cut short keeps what it found.
-            try Self.table(outcomes).write(to: results.appending(path: "results.md"), atomically: true, encoding: .utf8)
-            // Stop rather than take what this key left for the next one's original.
-            if let original { try #require(restored, "Set it back by hand: it was \(original)") }
+            try Self.finish(putBack: restored, original: original, save: save)
             // After the Mac is put back, so a failed write leaves nothing on.
             let name = String(format: "%02d", index + 1) + "-" + probe.key.lowercased().replacing(/[^a-z0-9]+/, with: "-")
             try Self.writePNG(before, to: results.appending(path: "\(name)-before.png"))
@@ -383,6 +385,23 @@ struct LiveSystemKeyCheck {
         }
     }
 
+    /// A setting this check changed is not back as it was.
+    struct NotPutBack: Error, CustomStringConvertible {
+        var original: Reading
+        var description: String { "Set it back by hand: it was \(original)" }
+    }
+
+    /// Ends one key: saves the table, as it goes so that a run cut short keeps what it found. Where a
+    /// setting is not back, that is the error whether or not the table is saved, and the run stops
+    /// rather than take what this key left for the next one's original.
+    static func finish(putBack: Bool, original: Reading?, save: () throws -> Void) throws {
+        if let original, !putBack {
+            try? save()
+            throw NotPutBack(original: original)
+        }
+        try save()
+    }
+
     /// Writes `wanted` until it reads back, a few times over: a shell can fail once. Returns the
     /// reading that confirmed it, `nil` if none did.
     static func settle(_ wanted: Reading, read: () -> Reading?, write: (Reading) -> Void) -> Reading? {
@@ -499,6 +518,22 @@ struct LiveSystemKeyCheck {
         #expect(writes == 3)
         #expect(LiveSystemKeyCheck.settle(original, read: { .brightness(0) }, write: { _ in }) == nil, "the write never takes")
         #expect(LiveSystemKeyCheck.settle(original, read: { nil }, write: { _ in }) == nil, "it never reads back")
+    }
+
+    @Test func aSettingNotPutBackIsTheErrorEvenWhenTheTableCannotBeSaved() throws {
+        struct DiskFull: Error {}
+        var saves = 0
+        let error = #expect(throws: LiveSystemKeyCheck.NotPutBack.self) {
+            try LiveSystemKeyCheck.finish(putBack: false, original: .brightness(0.8)) { saves += 1; throw DiskFull() }
+        }
+        #expect(error?.description == "Set it back by hand: it was 0.8000")
+        #expect(saves == 1, "the table is still tried")
+        #expect(throws: DiskFull.self) {
+            try LiveSystemKeyCheck.finish(putBack: true, original: .brightness(0.8)) { throw DiskFull() }
+        }
+        // A picture left changed is only recorded.
+        try LiveSystemKeyCheck.finish(putBack: false, original: nil) { saves += 1 }
+        #expect(saves == 2)
     }
 
     @Test func theRowListNamesRowsOfTheTableOrIsRefused() {
