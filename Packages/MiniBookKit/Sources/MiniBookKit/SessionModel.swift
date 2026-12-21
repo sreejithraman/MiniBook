@@ -57,6 +57,8 @@ public final class SessionModel: Identifiable {
         public var nearbyEndpoint: @MainActor (ComputerConfiguration) -> Endpoint? = { _ in nil }
         /// Recognises speech for live dictation; `nil` where the device cannot.
         public var dictation: (any DictationEngine)?
+        /// Shared by the sessions, so that only one listens at a time.
+        public var dictationMicrophone = DictationMicrophone()
         /// How long the last words may take to settle after dictation is stopped.
         public var dictationFinishTimeout: Duration = .seconds(3)
 
@@ -367,6 +369,8 @@ public final class SessionModel: Identifiable {
         transfers.destinationDirectory = dependencies.downloadsDirectory
         prompts.isComputerSaved = computer.isDemo || dependencies.repository?.record(id: computer.id) != nil
         prompts.onPending = { [weak self] in
+            // A question takes the screen; words must not go on reaching the computer behind it.
+            self?.cancelDictation()
             // Once the broker has finished putting the question.
             Task { @MainActor in
                 guard let self, self.isInBackground, self.prompts.pending != nil else { return }
@@ -1177,7 +1181,9 @@ public final class SessionModel: Identifiable {
     }
 
     /// Set while the computer does not know this device's SSH key and the user can have MiniBook add it.
-    public private(set) var windowSetup: WindowSetup?
+    public private(set) var windowSetup: WindowSetup? {
+        didSet { if windowSetup != nil { cancelDictation() } }
+    }
 
     /// How long a terminal takes to open, and a second tap on the button that opened it to come.
     static let terminalDelay: Duration = .seconds(1)
@@ -1961,6 +1967,7 @@ public final class SessionModel: Identifiable {
 
     public func setFilesPresented(_ presented: Bool) {
         guard !presented || uiState.presentedTool == nil && windowSetup == nil else { return }
+        if presented { cancelDictation() }
         uiState.isFilesPresented = presented
     }
 
@@ -2728,18 +2735,20 @@ public final class SessionModel: Identifiable {
     public func startDictation() {
         guard canStartDictation, let engine = dependencies.dictation, let session else { return }
         cancelDictation()
+        // Another window's session gives the microphone up, or the same words would go to both.
+        if let other = dependencies.dictationMicrophone.listener, other !== self { other.cancelDictation() }
+        dependencies.dictationMicrophone.listener = self
         releaseAllInput()
         dictationGeneration += 1
         let generation = dictationGeneration
-        let connection = ObjectIdentifier(session)
         let run = engine.start()
         dictation = DictationState()
         dictationRun = run
-        dictationTask = Task { [weak self] in
+        dictationTask = Task { [weak self, weak session] in
             do {
                 for try await event in run.events {
                     guard let self, self.dictationGeneration == generation else { return }
-                    self.dictationReceived(event, from: connection)
+                    self.dictationReceived(event, from: session)
                 }
                 self?.dictationEnded(generation, failure: nil)
             } catch {
@@ -2781,10 +2790,12 @@ public final class SessionModel: Identifiable {
         dictationTimeout = nil
         dictationRun = nil
         dictation = nil
+        if dependencies.dictationMicrophone.listener === self { dependencies.dictationMicrophone.listener = nil }
     }
 
-    private func dictationReceived(_ event: DictationEvent, from connection: ObjectIdentifier) {
-        guard acceptsInput, let session, ObjectIdentifier(session) == connection else {
+    /// `connection` is the session dictation began on, while it lasts.
+    private func dictationReceived(_ event: DictationEvent, from connection: (any RemoteSession)?) {
+        guard acceptsInput, let session, let connection, session === connection else {
             cancelDictation()
             return
         }
@@ -2793,7 +2804,9 @@ public final class SessionModel: Identifiable {
             if dictation?.phase == .starting { dictation?.phase = .listening }
         case .segment(let segment):
             guard let text = dictation?.transcript.receive(segment) else { return }
-            // Dictated words are words: a modifier latched meanwhile would turn them into shortcuts.
+            // Dictated words are words: a modifier latched or held meanwhile would turn them into
+            // shortcuts.
+            pendingModifiers.removeAll()
             if !uiState.modifiers.isEmpty { send(updateLatch { $0.releaseAll() }) }
             insertText(text)
         }
@@ -2809,6 +2822,7 @@ public final class SessionModel: Identifiable {
             dictation?.phase = .failed(failure)
         } else {
             dictation = nil
+            if dependencies.dictationMicrophone.listener === self { dependencies.dictationMicrophone.listener = nil }
         }
     }
 

@@ -218,14 +218,16 @@ struct RemoteDisplayStage: View {
             }
             .overlay(alignment: .top) {
                 // The drop well has the top of the picture while files are dragged there.
-                let banner = session.fileDrags.remoteDrag == nil ? session.banner : nil
-                if banner != nil || session.dictation != nil {
+                let isDropWellShown = session.fileDrags.remoteDrag != nil
+                let banner = isDropWellShown ? nil : session.banner
+                let dictation = isDropWellShown ? nil : session.dictation
+                if banner != nil || dictation != nil {
                     let ui = session.uiState
                     let edge = isDocked || ui.isPasswordEntryPresented || ui.usesKeyboardToolbar ? nil : strip.edge
                     let top = edge == .top ? strip.frame.maxY - safe.top + 8 : 8
                     VStack(spacing: 8) {
                         // Above any notice: it is what the person is doing now.
-                        if let dictation = session.dictation {
+                        if let dictation {
                             DictationBar(session: session, state: dictation)
                         }
                         if let banner {

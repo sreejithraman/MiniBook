@@ -135,6 +135,7 @@ public final class AppEnvironment {
         let ladder = ConnectionLadder(registry: registry, transports: transports)
         let isUITestMode = options.isUITestMode
         let recentStreams = RecentStreams()
+        let microphone = DictationMicrophone()
         sessions = SessionStore {
             var dependencies = SessionModel.Dependencies(
                 ladder: ladder, secrets: secrets, pasteboard: pasteboard, clock: clock, repository: repository, defaults: defaults
@@ -144,6 +145,7 @@ public final class AppEnvironment {
             dependencies.recentStreams = recentStreams
             dependencies.nearbyEndpoint = library.nearbyEndpoint(of:)
             dependencies.dictation = dictation
+            dependencies.dictationMicrophone = microphone
             if isUITestMode {
                 dependencies.mutesAudio = true
                 dependencies.bannerDuration = nil
@@ -306,6 +308,7 @@ extension SessionModel.Dependencies {
         )
         // Dictating into the demo is a way to try it out; what is heard stays on the device.
         practice.dictation = dictation
+        practice.dictationMicrophone = dictationMicrophone
         return practice
     }
 }

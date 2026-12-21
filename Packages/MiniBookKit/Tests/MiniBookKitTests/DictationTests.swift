@@ -236,6 +236,10 @@ private func heard(_ text: String, final isFinal: Bool = true, _ start: Double, 
         #expect(model.dictation == nil)
         model.setPasswordEntryPresented(false)
         model.startDictation()
+        model.setFilesPresented(true)
+        #expect(model.dictation == nil)
+        model.setFilesPresented(false)
+        model.startDictation()
         model.sceneDidEnterBackground()
         #expect(model.dictation == nil)
         model.sceneWillEnterForeground()
@@ -253,6 +257,31 @@ private func heard(_ text: String, final isFinal: Bool = true, _ start: Double, 
         let without = try await fixture.connectedModel()
         defer { without.disconnect() }
         #expect(!without.offersDictation)
+    }
+
+    @Test func oneSessionDictatesAtATime() async throws {
+        let engine = ManualDictation()
+        var first = try Fixture()
+        first.dictation = engine
+        var second = try Fixture()
+        second.dictation = engine
+        second.dictationMicrophone = first.dictationMicrophone
+        let one = try await first.connectedModel()
+        let other = try await second.connectedModel()
+        defer {
+            one.disconnect()
+            other.disconnect()
+        }
+        one.startDictation()
+        engine.send(.listening, run: 0)
+        try await waitUntil { one.dictation?.phase == .listening }
+        other.startDictation()
+        #expect(one.dictation == nil)
+        engine.send(heard("for the other window", 0, 1), run: 0)
+        engine.send(.listening, run: 1)
+        engine.send(heard("for the other window", 0, 1), run: 1)
+        try await waitUntil { other.inputTally.typed == "for the other window" }
+        #expect(one.inputTally.typed.isEmpty)
     }
 
     @Test func theScriptedEngineTypesItsSentence() async throws {

@@ -60,14 +60,16 @@ public struct SpeechDictation: DictationEngine {
         try await withTaskCancellationHandler {
             try await withThrowingTaskGroup(of: Void.self) { group in
                 group.addTask {
+                    // However the results end, nothing more is listened for.
+                    defer { microphone.close() }
                     for try await segment in transcriber.results {
                         continuation.yield(.segment(segment))
                     }
                 }
                 group.addTask {
-                    // The microphone has closed and its input ended: settle the last words.
-                    await microphone.waitUntilFinished()
-                    try Task.checkCancellation()
+                    // Stopped, rather than closed or cancelled: the input has ended, so the last
+                    // words are settled and the results end after them.
+                    guard await microphone.waitUntilStopped(), !Task.isCancelled else { return }
                     try await analyzer.finalizeAndFinishThroughEndOfInput()
                 }
                 try await group.waitForAll()
@@ -152,9 +154,13 @@ private final class Microphone: @unchecked Sendable {
     private struct State {
         var engine: AVAudioEngine?
         var input: AsyncStream<AnalyzerInput>.Continuation?
-        var isClosed = false
-        var finished: [CheckedContinuation<Void, Never>] = []
+        var observers: [any NSObjectProtocol] = []
+        /// Stopped on purpose, by ``finish()`` or an interruption: what was heard is still settled.
         var isFinished = false
+        /// Given up: nothing more is settled or opened.
+        var isClosed = false
+        /// Waiting in ``waitUntilStopped()``, by ID.
+        var waiters: [UUID: CheckedContinuation<Bool, Never>] = [:]
     }
 
     private let state = Mutex(State())
@@ -186,41 +192,73 @@ private final class Microphone: @unchecked Sendable {
             }
             state.engine = engine
             state.input = continuation
+            state.observers = observe(engine)
         }
         return stream
     }
 
+    /// A call, Siri or a new route (AirPods coming or going) stops the input engine; the words
+    /// heard until then are settled rather than left waiting for audio that will not come.
+    private func observe(_ engine: AVAudioEngine) -> [any NSObjectProtocol] {
+        let center = NotificationCenter.default
+        var observers = [center.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { [weak self] _ in
+            self?.finish()
+        }]
+        #if !os(macOS)
+        observers.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: AVAudioSession.sharedInstance(), queue: nil) { [weak self] _ in
+            self?.finish()
+        })
+        #endif
+        return observers
+    }
+
     /// Stops listening; the analyser settles what it already has.
     func finish() {
-        let waiting = state.withLock { state -> [CheckedContinuation<Void, Never>] in
+        let (waiting, settles) = state.withLock { state in
+            if !state.isClosed { state.isFinished = true }
             stop(&state)
-            state.isFinished = true
-            defer { state.finished = [] }
-            return state.finished
+            return (takeWaiters(&state), !state.isClosed)
         }
-        for continuation in waiting { continuation.resume() }
+        for waiter in waiting { waiter.resume(returning: settles) }
     }
 
-    /// Stops listening for good, opening nothing later.
+    /// Stops listening for good, opening and settling nothing more.
     func close() {
-        state.withLock { state in
+        let waiting = state.withLock { state -> [CheckedContinuation<Bool, Never>] in
             state.isClosed = true
             stop(&state)
+            return takeWaiters(&state)
+        }
+        for waiter in waiting { waiter.resume(returning: false) }
+    }
+
+    /// True once listening was stopped on purpose; false once it was closed, or the caller cancelled.
+    func waitUntilStopped() async -> Bool {
+        let id = UUID()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { (waiter: CheckedContinuation<Bool, Never>) in
+                let answer: Bool? = state.withLock { state in
+                    if state.isClosed || Task.isCancelled { return false }
+                    if state.isFinished { return true }
+                    state.waiters[id] = waiter
+                    return nil
+                }
+                if let answer { waiter.resume(returning: answer) }
+            }
+        } onCancel: {
+            let waiter = state.withLock { $0.waiters.removeValue(forKey: id) }
+            waiter?.resume(returning: false)
         }
     }
 
-    func waitUntilFinished() async {
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            let resumeNow = state.withLock { state in
-                if state.isFinished { return true }
-                state.finished.append(continuation)
-                return false
-            }
-            if resumeNow { continuation.resume() }
-        }
+    private func takeWaiters(_ state: inout State) -> [CheckedContinuation<Bool, Never>] {
+        defer { state.waiters = [:] }
+        return Array(state.waiters.values)
     }
 
     private func stop(_ state: inout State) {
+        for observer in state.observers { NotificationCenter.default.removeObserver(observer) }
+        state.observers = []
         guard let engine = state.engine else {
             state.input?.finish()
             state.input = nil
@@ -240,7 +278,9 @@ private final class Microphone: @unchecked Sendable {
         #if !os(macOS)
         let session = AVAudioSession.sharedInstance()
         do {
-            try session.setCategory(.playAndRecord, mode: .default, options: [.mixWithOthers, .defaultToSpeaker, .allowBluetoothHFP])
+            // AirPods stay on their high-quality route for the remote sound, so the device's own
+            // microphone listens.
+            try session.setCategory(.playAndRecord, mode: .default, options: [.mixWithOthers, .defaultToSpeaker, .allowBluetoothA2DP])
             try session.setActive(true)
         } catch {
             throw DictationFailure.interrupted

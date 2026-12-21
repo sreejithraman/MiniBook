@@ -147,6 +147,14 @@ public struct DictationState: Sendable, Hashable {
     }
 }
 
+/// The one microphone the sessions share: whichever window dictates, the others stop. Used only by
+/// sessions, on the main actor.
+public final class DictationMicrophone {
+    @MainActor weak var listener: SessionModel?
+
+    public init() {}
+}
+
 /// An engine that says the same thing every time, for the demo scenarios and tests.
 public struct ScriptedDictation: DictationEngine {
     public struct Step: Sendable {

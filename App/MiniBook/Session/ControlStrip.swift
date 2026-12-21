@@ -656,6 +656,7 @@ struct DictateButton: View {
     var body: some View {
         if session.dictation.map({ !$0.isFailed }) == true {
             Button("Stop Dictation", systemImage: "mic.slash") { session.stopDictation() }
+                .disabled(session.dictation?.phase == .finishing)
                 .accessibilityIdentifier("dictate")
         } else {
             Button("Dictate", systemImage: "mic") { session.startDictation() }

@@ -100,6 +100,8 @@ struct Fixture {
     var ssh: SSHServices?
     /// What live dictation hears.
     var dictation: (any DictationEngine)?
+    /// Shared with another fixture's sessions, as an app's windows share it.
+    var dictationMicrophone = DictationMicrophone()
 
     init(_ scenarios: [SimulationScenario] = [fastScenario()], claimedModes: [SessionMode]? = nil, savePassword: Bool = true, byHost: [String: SimulationScenario] = [:], holdingAttempt: Int? = nil) throws {
         backend = RecordingBackend(scenarios, claimedModes: claimedModes, byHost: byHost, holdingAttempt: holdingAttempt)
@@ -139,6 +141,7 @@ struct Fixture {
         dependencies.nearbyEndpoint = { [nearby] _ in nearby }
         if let downloadsDirectory { dependencies.downloadsDirectory = { downloadsDirectory } }
         dependencies.dictation = dictation
+        dependencies.dictationMicrophone = dictationMicrophone
         let model = SessionModel(computer: computer, kind: kind, dependencies: dependencies)
         if screenReported { model.windowScreenChanged(showsHDR: false) }
         return model

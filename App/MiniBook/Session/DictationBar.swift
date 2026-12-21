@@ -44,6 +44,8 @@ struct DictationBar: View {
         .environment(\.colorScheme, .dark)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("dictation-bar")
+        // Nothing is announced while listening: VoiceOver's voice would be heard, and typed. Why
+        // dictation stopped by itself is said once the microphone is closed.
         .onChange(of: state.isFailed) { _, failed in
             guard failed, case .failed(let failure) = state.phase else { return }
             AccessibilityNotification.Announcement(failure.message).post()
@@ -89,6 +91,7 @@ struct DictationBar: View {
             .font(.subheadline)
             .accessibilityLabel("Dictation")
             .accessibilityValue(heard.isEmpty ? placeholder : heard)
+            .accessibilityAddTraits(.updatesFrequently)
             .accessibilityIdentifier("dictation-heard")
         }
     }
