@@ -26,7 +26,7 @@ import Testing
         #expect(roles["f4"] == .system(.spotlight))
         #expect(roles["f5"] == .system(.dictation))
         #expect(roles["f6"] == .system(.doNotDisturb))
-        // Brightness, the media keys and volume do nothing on a Mac over Screen Sharing.
+        // Volume and the media keys do nothing on a Mac over Screen Sharing; brightness is not known yet.
         for id in ["f1", "f2", "f7", "f8", "f9", "f10", "f11", "f12"] {
             #expect(roles[id] == .function, "\(id)")
         }

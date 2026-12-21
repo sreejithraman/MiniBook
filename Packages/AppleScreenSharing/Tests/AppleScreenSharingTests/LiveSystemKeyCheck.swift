@@ -395,8 +395,13 @@ struct LiveSystemKeyCheck {
 /// The live check's own reading of what it is given, without a Mac.
 @Suite struct LiveSystemKeyCheckInputTests {
     @Test func aVolumeReadingIsALevelAndAMuteStateOrNothing() {
-        #expect(LiveSystemKeyCheck.Volume(reading: "50 false") == LiveSystemKeyCheck.Volume(reading: "50 false"))
-        #expect(LiveSystemKeyCheck.Volume(reading: "0 true")?.muted == true)
+        let unmuted = LiveSystemKeyCheck.Volume(reading: "50 false")
+        #expect(unmuted?.level == 50)
+        #expect(unmuted?.muted == false)
+        let muted = LiveSystemKeyCheck.Volume(reading: "0 true")
+        #expect(muted?.level == 0)
+        #expect(muted?.muted == true)
+        #expect(LiveSystemKeyCheck.Volume(reading: "100 false")?.level == 100)
         for reading in ["", "50", "50 maybe", "loud false", "101 false", "Last login: today\n50 false"] {
             #expect(LiveSystemKeyCheck.Volume(reading: reading) == nil, "\(reading)")
         }
