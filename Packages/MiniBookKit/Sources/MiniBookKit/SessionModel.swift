@@ -494,7 +494,8 @@ public final class SessionModel: Identifiable {
         let progressTask = Task { [weak self] in
             for await step in steps { self?.noteProgress(step, token: token) }
         }
-        let wakesFirst = mayWake
+        // Never on a redial of a session that ended, however it ended: see ``mayWake``.
+        let wakesFirst = mayWake && reconnectAttempt == nil
         let needsPane = configuration.display == .fitToDevice
         let needsScreen = isHDREnabled && configuration.mode != .standard
         connectTask = Task { [weak self] in

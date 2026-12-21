@@ -616,6 +616,27 @@ private final class SleepingNetwork: Sendable {
         model.disconnect()
     }
 
+    /// Ended while the app was away, and dialled again on its return: the Mac may have been put to
+    /// sleep meanwhile, and isn't woken.
+    @Test func comingBackToTheAppDoesNotWake() async throws {
+        let network = SleepingNetwork(isAwake: true)
+        var fixture = try Fixture()
+        fixture.computer.wakeAddress = mac
+        fixture.repository.save(fixture.computer, now: Date(timeIntervalSince1970: 0))
+        fixture.network = network.surroundings
+        let model = try await fixture.connectedModel()
+        let backend = fixture.backend
+        model.sceneDidResignActive()
+        model.sceneDidEnterBackground()
+        await model.backgroundTimeExpired()
+        network.fallAsleep()
+        model.sceneWillEnterForeground()
+        model.sceneDidBecomeActive()
+        try await waitUntil { backend.attempts == 2 }
+        #expect(network.wakes.isEmpty)
+        model.disconnect()
+    }
+
     /// Reconnecting by itself gives up, and the app comes back from the background to dial once
     /// more: still not a wake. The user asking again is.
     @Test func onlyAskingAgainWakesAfterALostSession() async throws {
