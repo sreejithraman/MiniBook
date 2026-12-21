@@ -30,16 +30,17 @@ public struct NetworkSurroundings: Sendable {
     /// The full MagicDNS name (`….ts.net`) of the machine at a Tailscale address or short name.
     public var fullTailscaleName: @Sendable (String) async -> String?
     /// Sends a Wake-on-LAN packet for the hardware address over each Wi-Fi or Ethernet network this
-    /// device is on, and to `host` itself when it is an IP address there. Returns once it is sent;
-    /// nothing says whether the computer heard it.
-    public var wake: @Sendable (_ address: HardwareAddress, _ host: String?) async throws(WakeError) -> Void
+    /// device is on that a computer at `hosts` can be on, and to the computer itself at any of
+    /// those that is an IP address there. Returns once it is sent; nothing says whether the
+    /// computer heard it.
+    public var wake: @Sendable (_ address: HardwareAddress, _ hosts: [String]) async throws(WakeError) -> Void
 
     public init(
         hasTailscaleAddress: @escaping @Sendable () -> Bool = { false },
         changes: @escaping @Sendable () -> AsyncStream<Void> = { AsyncStream { $0.finish() } },
         reach: @escaping @Sendable (Endpoint) async throws -> Void = { _ in },
         fullTailscaleName: @escaping @Sendable (String) async -> String? = { _ in nil },
-        wake: @escaping @Sendable (HardwareAddress, String?) async throws(WakeError) -> Void = { _, _ in }
+        wake: @escaping @Sendable (HardwareAddress, [String]) async throws(WakeError) -> Void = { _, _ in }
     ) {
         self.hasTailscaleAddress = hasTailscaleAddress
         self.changes = changes
@@ -73,8 +74,8 @@ public struct NetworkSurroundings: Sendable {
                 }
             }
         },
-        wake: { address, host throws(WakeError) in
-            try WakeOnLANSender.wake(address, host: host)
+        wake: { address, hosts throws(WakeError) in
+            try WakeOnLANSender.wake(address, hosts: hosts)
         }
     )
 

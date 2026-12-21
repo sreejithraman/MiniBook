@@ -1117,9 +1117,10 @@ public final class SessionModel: Identifiable {
               repository.record(id: computer.id) != nil
         else { return }
         // Not tied to the connection attempt: the shell belongs to Files, and the computer is the same.
+        let host = computer.host
         Task { [weak self] in
             guard let output = try? await shell.run(MacHardwareAddressQuery.command),
-                  let address = MacHardwareAddressQuery.address(in: String(decoding: output, as: UTF8.self)),
+                  let address = MacHardwareAddressQuery.address(in: String(decoding: output, as: UTF8.self), savedAt: host),
                   let self, repository.learnWakeAddress(address, id: self.computer.id)
             else { return }
             self.computer.wakeAddress = address

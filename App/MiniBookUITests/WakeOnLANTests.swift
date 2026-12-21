@@ -48,7 +48,13 @@ final class WakeOnLANTests: XCTestCase {
         app.buttons["Wake"].waitToExist().tap()
         let note = app.element("wake-sent").waitToExist()
         XCTAssertEqual(note.label, "Wake Sent to “Studio Mac”")
+        // Waking again while it is up puts up a new one, which stays its full time.
+        app.buttons["computer-Studio Mac"].press(forDuration: 1.0)
+        app.buttons["Wake"].waitToExist().tap()
+        let woken = Date()
+        XCTAssertTrue(note.waitForExistence(timeout: 2))
         XCTAssertTrue(note.waitForNonExistence(timeout: 8), "the note goes by itself")
+        XCTAssertGreaterThan(Date().timeIntervalSince(woken), 2, "not as soon as the first one's time is up")
     }
 
     /// The field is under Connection, which starts closed.

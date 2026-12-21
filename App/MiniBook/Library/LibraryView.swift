@@ -26,6 +26,7 @@ struct LibraryView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var library: LibraryModel { environment.library }
     private var sessions: SessionStore { environment.sessions }
@@ -46,22 +47,25 @@ struct LibraryView: View {
             }
         }
         .overlay(alignment: .bottom) {
-            if let name = wokenComputer?.name {
-                Label("Wake Sent to “\(name)”", systemImage: "power")
+            if let woken = wokenComputer {
+                Label(woken.note, systemImage: "power")
                     .font(.callout.weight(.medium))
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
                     .glassEffect(.regular, in: .capsule)
+                    .padding(.horizontal)
                     .padding(.bottom, 24)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .allowsHitTesting(false)
+                    .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
                     .accessibilityIdentifier("wake-sent")
             }
         }
         .animation(.default, value: wokenComputer)
         .task(id: wokenComputer) {
-            guard wokenComputer != nil else { return }
-            try? await Task.sleep(for: .seconds(3))
-            wokenComputer = nil
+            guard let woken = wokenComputer else { return }
+            // Waking again replaces the note, and its time starts over.
+            do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            if wokenComputer == woken { wokenComputer = nil }
         }
         .alert("Couldn’t Wake “\(wakeFailure?.name ?? "")”", isPresented: Binding(get: { wakeFailure != nil }, set: { if !$0 { wakeFailure = nil } })) {
             Button("OK", role: .cancel) {}
@@ -338,8 +342,9 @@ struct LibraryView: View {
             do throws(WakeError) {
                 guard try await library.wake(item.id) else { return }
                 // A new note each time, so that waking again keeps it up for its full time.
-                wokenComputer = WokenComputer(name: name)
-                AccessibilityNotification.Announcement(String(localized: "Wake sent to “\(name)”")).post()
+                let woken = WokenComputer(name: name)
+                wokenComputer = woken
+                AccessibilityNotification.Announcement(woken.note).post()
             } catch {
                 wakeFailure = WakeFailure(name: name, explanation: error.explanation)
             }
@@ -355,6 +360,8 @@ struct LibraryView: View {
 private struct WokenComputer: Hashable {
     let id = UUID()
     var name: String
+
+    var note: String { String(localized: "Wake Sent to “\(name)”") }
 }
 
 private struct WakeFailure: Hashable {

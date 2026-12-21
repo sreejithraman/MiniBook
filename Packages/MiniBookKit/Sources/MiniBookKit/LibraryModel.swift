@@ -101,8 +101,7 @@ public final class LibraryModel {
     @discardableResult
     public func wake(_ id: UUID) async throws(WakeError) -> Bool {
         guard let computer = repository.record(id: id)?.configuration, let address = computer.wakeAddress else { return false }
-        let host = [computer.host, computer.awayHost].first { WakeOnLAN.ipv4Octets($0) != nil && WakeOnLAN.isOnLocalNetwork($0) }
-        try await network.wake(address, host)
+        try await network.wake(address, [computer.host, computer.awayHost].filter { !$0.isEmpty })
         return true
     }
 

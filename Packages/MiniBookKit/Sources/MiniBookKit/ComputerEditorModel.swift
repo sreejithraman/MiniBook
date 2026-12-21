@@ -150,7 +150,8 @@ public final class ComputerEditorModel: Identifiable {
     }
 
     public var hasChanges: Bool {
-        resolved() != original || password != originalPassword || tunnelPassword != originalTunnelPassword
+        // Typing in the MAC address field counts, even what isn't an address yet.
+        resolved() != original || wakeAddressText != originalWakeAddressText || password != originalPassword || tunnelPassword != originalTunnelPassword
     }
 
     /// Shown under the address field once something invalid has been typed.
@@ -306,11 +307,6 @@ public final class ComputerEditorModel: Identifiable {
         isSaving = true
         defer { isSaving = false }
         var result = resolved()
-        // A Mac may have given its address over SSH while the form was open.
-        if wakeAddressText == originalWakeAddressText, result.wakeAddress == nil,
-           let learned = repository.record(id: result.id)?.configuration.wakeAddress {
-            result.wakeAddress = learned
-        }
         // Nothing can be required on a device without a passcode.
         if owner.check() == .unavailable { result.passwordProtection.requiresUserPresence = false }
         let passwordKey = SecretKey.remoteDesktopPassword(for: result)
@@ -340,6 +336,12 @@ public final class ComputerEditorModel: Identifiable {
                 }
                 otherSSHPasswords[key] = saved
             }
+        }
+        // A Mac may have given its address over SSH while the form was open, or while it waited
+        // for a password above.
+        if wakeAddressText == originalWakeAddressText, result.wakeAddress == nil,
+           let learned = repository.record(id: result.id)?.configuration.wakeAddress {
+            result.wakeAddress = learned
         }
         repository.save(result, now: clock.now)
         if isNew, result.remoteDesktopRoute == original.remoteDesktopRoute {

@@ -52,7 +52,9 @@ private let ifconfigOutput = """
     }
 }
 
-@Suite struct MagicPacketTests {
+private func ip(_ dotted: String) -> UInt32 { WakeOnLAN.ipv4(dotted)! }
+
+@Suite(.timeLimit(.minutes(1))) struct MagicPacketTests {
     @Test func isSixFFsAndTheAddressSixteenTimes() {
         let packet = WakeOnLAN.magicPacket(for: mac)
         #expect(packet.count == 102)
@@ -65,33 +67,52 @@ private let ifconfigOutput = """
     @Test(arguments: [
         ("studio-mac.local", true), ("Studio-Mac.local.", true), ("nas.lan", true), ("mac.home.arpa", true),
         ("192.168.1.40", true), ("10.0.0.2", true), ("172.20.1.1", true), ("169.254.3.4", true),
-        ("fe80::1c2b:3a4d", true), ("fd7a:115c:a1e0::1", true),
-        ("100.101.102.103", false), ("studio.tail1234.ts.net", false), ("mini.example.com", false),
+        ("fe80::1c2b:3a4d", true), ("fe80::1%en0", true), ("fd00::1", true),
+        ("100.101.102.103", false), ("fd7a:115c:a1e0::1", false), ("studio.tail1234.ts.net", false), ("mini.example.com", false),
         ("172.32.0.1", false), ("8.8.8.8", false), ("studio", false), ("2001:db8::1", false), ("192.168.1", false),
-        ("+10.0.0.1", false),
+        ("+10.0.0.1", false), ("fe80:not-ipv6", false),
     ])
     func knowsWhatIsOnThisNetwork(host: String, isLocal: Bool) {
         #expect(WakeOnLAN.isOnLocalNetwork(host) == isLocal)
     }
 
-    /// Everyone on each Wi-Fi or Ethernet network, never the mobile network or a VPN, and the
-    /// computer itself when its IP address is known.
-    @Test func goesToEveryoneOnEachLocalNetworkAndToTheComputer() {
-        let interfaces = [
-            WakeOnLAN.Interface(name: "lo0", index: 1, address: "127.0.0.1", broadcast: nil, isUp: true, isLoopback: true),
-            WakeOnLAN.Interface(name: "pdp_ip0", index: 2, address: "10.64.1.2", broadcast: nil, isUp: true, isLoopback: false),
-            WakeOnLAN.Interface(name: "en0", index: 6, address: "192.168.1.23", broadcast: "192.168.1.255", isUp: true, isLoopback: false),
-            WakeOnLAN.Interface(name: "en1", index: 7, address: "192.168.2.5", broadcast: "192.168.2.255", isUp: false, isLoopback: false),
-            WakeOnLAN.Interface(name: "utun4", index: 9, address: "100.80.1.2", broadcast: nil, isUp: true, isLoopback: false),
-        ]
-        #expect(WakeOnLAN.destinations(interfaces: interfaces, host: "192.168.1.40") == [
-            .init(address: "192.168.1.255", interface: 6),
-            .init(address: "255.255.255.255", interface: 6),
-            .init(address: "192.168.1.40", interface: nil),
+    private static let interfaces = [
+        WakeOnLAN.Interface(name: "lo0", index: 1, address: ip("127.0.0.1"), mask: ip("255.0.0.0"), isUp: true),
+        WakeOnLAN.Interface(name: "pdp_ip0", index: 2, address: ip("10.64.1.2"), mask: ip("255.255.255.255"), isUp: true),
+        WakeOnLAN.Interface(name: "en0", index: 6, address: ip("192.168.1.23"), mask: ip("255.255.255.0"), isUp: true),
+        WakeOnLAN.Interface(name: "en1", index: 7, address: ip("192.168.2.5"), mask: ip("255.255.255.0"), isUp: false),
+        WakeOnLAN.Interface(name: "en0", index: 6, address: ip("10.0.0.7"), mask: ip("255.255.0.0"), isUp: true),
+        WakeOnLAN.Interface(name: "utun4", index: 9, address: ip("100.80.1.2"), mask: ip("255.192.0.0"), isUp: true),
+    ]
+
+    /// Everyone on the Wi-Fi or Ethernet network the computer is on, never the mobile network or a
+    /// VPN, and the computer itself at its IP address there.
+    @Test func goesToEveryoneOnTheComputersNetworkAndToTheComputer() {
+        #expect(WakeOnLAN.destinations(interfaces: Self.interfaces, hosts: ["192.168.1.40", "100.101.102.103"]) == [
+            .init(address: ip("192.168.1.255"), interface: 6, isBroadcast: true),
+            .init(address: ip("255.255.255.255"), interface: 6, isBroadcast: true),
+            .init(address: ip("192.168.1.40"), interface: 6, isBroadcast: false),
+        ], "not across Tailscale, nor on the interface's other network")
+        #expect(WakeOnLAN.destinations(interfaces: Self.interfaces, hosts: ["10.0.3.4"]) == [
+            .init(address: ip("10.0.255.255"), interface: 6, isBroadcast: true),
+            .init(address: ip("255.255.255.255"), interface: 6, isBroadcast: true),
+            .init(address: ip("10.0.3.4"), interface: 6, isBroadcast: false),
+        ], "an interface's second address")
+    }
+
+    /// Saved by name, it may be on any of this device's networks.
+    @Test func aComputerSavedByNameMayBeOnAnyNetwork() {
+        #expect(WakeOnLAN.destinations(interfaces: Self.interfaces, hosts: ["studio-mac.local"]) == [
+            .init(address: ip("192.168.1.255"), interface: 6, isBroadcast: true),
+            .init(address: ip("255.255.255.255"), interface: 6, isBroadcast: true),
+            .init(address: ip("10.0.255.255"), interface: 6, isBroadcast: true),
         ])
-        #expect(WakeOnLAN.destinations(interfaces: interfaces, host: "100.101.102.103").count == 2, "not across Tailscale")
-        #expect(WakeOnLAN.destinations(interfaces: Array(interfaces.prefix(2)), host: "studio-mac.local").isEmpty, "on mobile data alone")
-        #expect(WakeOnLAN.destinations(interfaces: [], host: "10.0.0.2").isEmpty, "off Wi-Fi, no computer here can hear it")
+    }
+
+    @Test func goesNowhereTheComputerCannotBe() {
+        #expect(WakeOnLAN.destinations(interfaces: Self.interfaces, hosts: ["172.20.1.1"]).isEmpty, "another network: a café's, say")
+        #expect(WakeOnLAN.destinations(interfaces: Array(Self.interfaces.prefix(2)), hosts: ["studio-mac.local"]).isEmpty, "on mobile data alone")
+        #expect(WakeOnLAN.destinations(interfaces: [], hosts: ["10.0.0.2"]).isEmpty, "off Wi-Fi, no computer here can hear it")
     }
 
     /// Through a real socket, to one bound on this machine.
@@ -111,7 +132,10 @@ private let ifconfigOutput = """
         var timeout = timeval(tv_sec: 2, tv_usec: 0)
         setsockopt(listener, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
 
-        try WakeOnLANSender.send(WakeOnLAN.magicPacket(for: mac), to: [.init(address: "127.0.0.1", interface: nil)], port: UInt16(bigEndian: address.sin_port))
+        try WakeOnLANSender.send(
+            WakeOnLAN.magicPacket(for: mac), to: [.init(address: ip("127.0.0.1"), interface: nil, isBroadcast: false)],
+            port: UInt16(bigEndian: address.sin_port)
+        )
 
         var received: [[UInt8]] = []
         var buffer = [UInt8](repeating: 0, count: 512)
@@ -123,9 +147,36 @@ private let ifconfigOutput = """
         #expect(received == [[UInt8]](repeating: WakeOnLAN.magicPacket(for: mac), count: WakeOnLANSender.copies))
     }
 
+    private static let atHome: [WakeOnLAN.Destination] = [
+        .init(address: ip("192.168.1.255"), interface: 6, isBroadcast: true),
+        .init(address: ip("255.255.255.255"), interface: 6, isBroadcast: true),
+        .init(address: ip("192.168.1.40"), interface: 6, isBroadcast: false),
+    ]
+
+    private func send(failing errors: @escaping (WakeOnLAN.Destination) -> Int32) throws(WakeError) {
+        try WakeOnLANSender.send([0], to: Self.atHome) { _, destination, _ in errors(destination) }
+    }
+
+    /// Without Apple's multicast entitlement a device may not broadcast, but the computer itself
+    /// still gets it.
+    @Test func oneDatagramThatLeftIsEnough() throws {
+        try send { $0.isBroadcast ? EHOSTUNREACH : 0 }
+    }
+
+    @Test(arguments: [(EHOSTUNREACH, EACCES), (EACCES, EACCES), (EPERM, EPERM)])
+    func saysWhenTheSystemRefusedEverything(broadcast: Int32, direct: Int32) {
+        #expect(throws: WakeError.notPermitted) {
+            try send { $0.isBroadcast ? broadcast : direct }
+        }
+    }
+
+    /// Unroutable to the computer itself is not a refusal: its network is gone.
     @Test func saysWhenNothingCouldBeSent() {
-        #expect(throws: WakeError.failed(String(cString: strerror(EINVAL)))) {
-            try WakeOnLANSender.send([0], to: [.init(address: "not an address", interface: nil)], port: 9)
+        #expect(throws: WakeError.failed(String(cString: strerror(EHOSTUNREACH)))) {
+            try send { _ in EHOSTUNREACH }
+        }
+        #expect(throws: WakeError.failed(String(cString: strerror(ENETDOWN)))) {
+            try send { _ in ENETDOWN }
         }
     }
 }
@@ -135,6 +186,19 @@ private let ifconfigOutput = """
     /// The interface the Mac's default route uses, not the first one listed.
     @Test func readsTheAddressOfTheInterfaceOnTheMacsNetwork() {
         #expect(MacHardwareAddressQuery.address(in: ifconfigOutput) == mac)
+    }
+
+    /// Saved by the IP address of an interface that isn't the default route's, it is that
+    /// interface a direct wake has to reach.
+    @Test func readsTheAddressOfTheInterfaceTheMacIsSavedAt() {
+        let ethernet = HardwareAddress("a8:20:66:01:02:03")!
+        let output = ifconfigOutput.replacingOccurrences(
+            of: "\tether a8:20:66:01:02:03\n", with: "\tether a8:20:66:01:02:03\n\tinet 10.0.0.9 netmask 0xffffff00 broadcast 10.0.0.255\n"
+        )
+        #expect(MacHardwareAddressQuery.address(in: output, savedAt: "10.0.0.9") == ethernet)
+        #expect(MacHardwareAddressQuery.address(in: output, savedAt: "192.168.1.23") == mac)
+        #expect(MacHardwareAddressQuery.address(in: output, savedAt: "studio-mac.local") == mac, "by name: the default route's")
+        #expect(MacHardwareAddressQuery.address(in: output, savedAt: "10.0.0.50") == mac, "not one of its own")
     }
 
     @Test(arguments: [
@@ -227,6 +291,18 @@ private let ifconfigOutput = """
         #expect(stored?["wakeOnLAN"] as? String == "from a later version")
     }
 
+    /// Leaving with part of an address typed asks first, as any other change does.
+    @Test func aPartAddressIsAChange() throws {
+        let (library, repository) = try library()
+        let computer = ComputerConfiguration(name: "Studio", host: "studio-mac.local")
+        repository.save(computer, now: Date())
+        let editor = try #require(library.editor(for: computer.id))
+        editor.wakeAddressText = "3c:22:fb"
+        #expect(editor.hasChanges)
+        editor.wakeAddressText = ""
+        #expect(!editor.hasChanges)
+    }
+
     @Test func somethingElseIsNotSaved() async throws {
         let (library, _) = try library()
         let editor = library.editorForNewComputer()
@@ -245,28 +321,39 @@ private final class SleepingNetwork: Sendable {
     private struct State {
         var isAwake: Bool
         var wakeAfter: Int
-        var wakes: [(address: HardwareAddress, host: String?)] = []
+        var wakes: [(address: HardwareAddress, hosts: [String])] = []
         var looks = 0
         var deniesLocalNetwork = false
         /// Awake, and turning connections away (Screen Sharing off, say).
         var refuses = false
+        /// Woken, it is up at once but serves nothing.
+        var refusesOnceWoken = false
     }
 
     private let state: Mutex<State>
+    /// Where nothing answers at all until the look is given up: Tailscale while it is off, say.
+    private let hangsAt: Set<String>
 
-    init(isAwake: Bool = false, wakeAfter: Int = 1, deniesLocalNetwork: Bool = false, refuses: Bool = false) {
-        state = Mutex(State(isAwake: isAwake, wakeAfter: wakeAfter, deniesLocalNetwork: deniesLocalNetwork, refuses: refuses))
+    init(
+        isAwake: Bool = false, wakeAfter: Int = 1, deniesLocalNetwork: Bool = false, refuses: Bool = false,
+        refusesOnceWoken: Bool = false, hangsAt: Set<String> = []
+    ) {
+        state = Mutex(State(
+            isAwake: isAwake, wakeAfter: wakeAfter, deniesLocalNetwork: deniesLocalNetwork, refuses: refuses, refusesOnceWoken: refusesOnceWoken
+        ))
+        self.hangsAt = hangsAt
     }
 
-    /// Refuses from the next look on.
-    func startRefusing() { state.withLock { $0.refuses = true } }
-
-    var wakes: [(address: HardwareAddress, host: String?)] { state.withLock { $0.wakes } }
+    var wakes: [(address: HardwareAddress, hosts: [String])] { state.withLock { $0.wakes } }
     var looks: Int { state.withLock { $0.looks } }
 
     var surroundings: NetworkSurroundings {
         NetworkSurroundings(
-            reach: { _ in
+            reach: { endpoint in
+                if self.hangsAt.contains(endpoint.host) {
+                    self.state.withLock { $0.looks += 1 }
+                    try await Task.sleep(for: .seconds(60))
+                }
                 let (isAwake, denies, refuses) = self.state.withLock { state in
                     state.looks += 1
                     if !state.wakes.isEmpty, !state.isAwake {
@@ -279,7 +366,12 @@ private final class SleepingNetwork: Sendable {
                 if refuses { throw TransportError.unreachable(detail: RouteConnector.refusalDetail) }
                 if !isAwake { throw TransportError.unreachable(detail: "host is down") }
             },
-            wake: { address, host in self.state.withLock { $0.wakes.append((address, host)) } }
+            wake: { address, hosts in
+                self.state.withLock { state in
+                    state.wakes.append((address, hosts))
+                    if state.refusesOnceWoken { state.refuses = true }
+                }
+            }
         )
     }
 }
@@ -302,7 +394,7 @@ private final class SleepingNetwork: Sendable {
         let network = SleepingNetwork(wakeAfter: 2)
         await connector(network).wakeIfAsleep(makeComputer().routes(nearby: nil)) { _ in }
         #expect(network.wakes.map(\.address) == [mac])
-        #expect(network.wakes.map(\.host) == [nil], "a name is not sent to directly")
+        #expect(network.wakes.map(\.hosts) == [["studio-mac.local"]])
         #expect(network.looks == 3, "one look, the wake, then looks until it answers")
     }
 
@@ -317,7 +409,7 @@ private final class SleepingNetwork: Sendable {
     @Test func anIPAddressOnThisNetworkIsSentToDirectly() async {
         let network = SleepingNetwork()
         await connector(network).wakeIfAsleep(makeComputer(host: "192.168.1.40").routes(nearby: nil)) { _ in }
-        #expect(network.wakes.map(\.host) == ["192.168.1.40"])
+        #expect(network.wakes.map(\.hosts) == [["192.168.1.40"]])
     }
 
     /// A Mac saved under its Tailscale name, found at home by its own.
@@ -358,30 +450,50 @@ private final class SleepingNetwork: Sendable {
         #expect(network.looks == 1)
     }
 
+    /// At home, an address that turns the connection away answers for the Mac, whatever its
+    /// other addresses do.
+    @Test func aRefusalIsAnAnswerWhileAnotherAddressIsSilent() async {
+        let network = SleepingNetwork(refuses: true, hangsAt: ["100.101.102.103"])
+        var computer = makeComputer(host: "192.168.1.40")
+        computer.awayHost = "100.101.102.103"
+        await connector(network).wakeIfAsleep(computer.routes(nearby: nil)) { _ in }
+        #expect(network.wakes.isEmpty)
+    }
+
     @Test func aRefusalAfterTheWakeEndsTheWait() async {
-        let network = SleepingNetwork(wakeAfter: .max)
-        let connector = connector(network)
-        var computer = makeComputer()
-        computer.awayHost = ""
-        let routes = computer.routes(nearby: nil)
-        // Woken, it is up at once but serves nothing.
-        let wait = Task { await connector.wakeIfAsleep(routes) { _ in } }
-        while network.wakes.isEmpty { try? await Task.sleep(for: .milliseconds(1)) }
-        network.startRefusing()
+        let network = SleepingNetwork(wakeAfter: .max, refusesOnceWoken: true)
+        await connector(network).wakeIfAsleep(makeComputer().routes(nearby: nil)) { _ in }
+        #expect(network.wakes.count == 1)
+        #expect(network.looks == 2, "the first look after the wake")
+    }
+
+    private func realTimeConnector(_ network: SleepingNetwork) -> RouteConnector {
+        RouteConnector(
+            ladder: ConnectionLadder(registry: BackendRegistry(), transports: SimulatedTransportFactory()),
+            network: network.surroundings, clock: SystemClock()
+        )
+    }
+
+    /// Given up on before it could answer, it isn't woken either.
+    @Test func cancellingFirstSendsNothing() async throws {
+        let network = SleepingNetwork(hangsAt: ["studio-mac.local"])
+        let routes = makeComputer().routes(nearby: nil)
+        let wait = Task { await realTimeConnector(network).wakeIfAsleep(routes) { _ in } }
+        defer { wait.cancel() }
+        try await waitUntil { network.looks == 1 }
+        wait.cancel()
         await wait.value
-        #expect(network.looks < 1 + RouteConnector.wakeChecks)
+        #expect(network.wakes.isEmpty)
+        #expect(network.looks == 1)
     }
 
     @Test func cancellingStopsTheWait() async throws {
         let network = SleepingNetwork(wakeAfter: .max)
-        let connector = RouteConnector(
-            ladder: ConnectionLadder(registry: BackendRegistry(), transports: SimulatedTransportFactory()),
-            network: network.surroundings, clock: SystemClock()
-        )
         let routes = makeComputer().routes(nearby: nil)
         let started = ContinuousClock.now
-        let wait = Task { await connector.wakeIfAsleep(routes) { _ in } }
-        while network.wakes.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+        let wait = Task { await realTimeConnector(network).wakeIfAsleep(routes) { _ in } }
+        defer { wait.cancel() }
+        try await waitUntil { !network.wakes.isEmpty }
         wait.cancel()
         await wait.value
         #expect(ContinuousClock.now - started < .seconds(3), "not the whole wait")
@@ -471,7 +583,7 @@ private final class SleepingNetwork: Sendable {
         #expect(try await library.wake(computer.id))
         #expect(try await !library.wake(other.id))
         #expect(network.wakes.map(\.address) == [mac], "nothing for one without an address")
-        #expect(network.wakes.map(\.host) == ["192.168.1.40"])
+        #expect(network.wakes.map(\.hosts) == [["192.168.1.40"]])
     }
 
     @Test func saysWhyAWakeWasNotSent() async throws {

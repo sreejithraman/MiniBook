@@ -176,15 +176,13 @@ struct RouteConnector: Sendable {
     static let wakeChecks = 3
 
     /// The way to wake the computer, if it can be woken here: it has a hardware address saved, and
-    /// one of its addresses is on this network. Waking through an SSH tunnel, Tailscale or the
+    /// one of its addresses may be on this network. Waking through an SSH tunnel, Tailscale or the
     /// internet is not attempted, since a magic packet stays on the network it is sent on.
-    static func wakePlan(for routes: [ConnectionRoute]) -> (address: HardwareAddress, host: String?)? {
+    static func wakePlan(for routes: [ConnectionRoute]) -> (address: HardwareAddress, hosts: [String])? {
         guard let computer = routes.first?.configuration, !computer.isDemo, !computer.tunnel.isEnabled,
               let address = computer.wakeAddress else { return nil }
         let local = routes.map(\.configuration.host).filter(WakeOnLAN.isOnLocalNetwork)
-        guard !local.isEmpty else { return nil }
-        // An IP address can also be sent to directly.
-        return (address, local.first { WakeOnLAN.ipv4Octets($0) != nil })
+        return local.isEmpty ? nil : (address, local)
     }
 
     /// Wakes a computer that does not answer at once, and waits a little for it before connecting.
@@ -194,45 +192,42 @@ struct RouteConnector: Sendable {
     func wakeIfAsleep(_ routes: [ConnectionRoute], progress: @Sendable (ConnectionPhase) -> Void) async {
         guard let plan = Self.wakePlan(for: routes) else { return }
         progress(.reachingHost)
-        guard await look(for: routes, within: Self.wakeGrace) == .noAnswer else { return }
-        // Not sent (this device is on no Wi-Fi or Ethernet, or may not send): connecting says what
-        // is wrong better than this.
-        do { try await network.wake(plan.address, plan.host) } catch { return }
+        guard await !answers(routes, within: Self.wakeGrace), !Task.isCancelled else { return }
+        // Not sent (this device is on none of the computer's networks, or may not send):
+        // connecting says what is wrong better than this.
+        do { try await network.wake(plan.address, plan.hosts) } catch { return }
         for _ in 0..<Self.wakeChecks {
-            guard !Task.isCancelled, await look(for: routes, within: Self.wakeCheckInterval) == .noAnswer else { return }
+            guard !Task.isCancelled, await !answers(routes, within: Self.wakeCheckInterval) else { return }
         }
     }
 
-    private enum Look: Sendable, Equatable {
-        /// A route accepted a connection, or refused one: the computer is awake either way.
-        case awake
-        /// Local Network access is off: nothing on this network can be reached, or woken.
-        case denied
-        /// Nothing accepted or refused a connection in time.
-        case noAnswer
-    }
-
-    /// What the routes say within `limit`. A look in which every route failed otherwise still
-    /// takes `limit`, so that looking again is paced.
-    private func look(for routes: [ConnectionRoute], within limit: Duration) async -> Look {
-        await withTaskGroup(of: Look?.self) { group in
-            group.addTask {
-                let race = await firstReachable(of: routes)
-                if race.reached != nil || race.failures.contains(where: { Self.isRefusal($0.failure) }) { return .awake }
-                return race.failures.contains { $0.failure == .localNetworkDenied } ? .denied : nil
+    /// Whether any of the routes answers within `limit`, all of them asked at once. A computer
+    /// that accepts a connection or turns it away is awake. So is one this device may not reach
+    /// for want of Local Network access, as far as waking it goes: there is nothing to wait for.
+    /// A look in which every route failed otherwise still takes `limit`, so that looking again is
+    /// paced.
+    private func answers(_ routes: [ConnectionRoute], within limit: Duration) async -> Bool {
+        await withTaskGroup(of: Bool?.self) { group in
+            for endpoint in routes.map(\.configuration.endpoint) {
+                group.addTask { [network] in
+                    do {
+                        try await network.reach(endpoint)
+                        return true
+                    } catch {
+                        let failure = Self.failure(for: error, host: endpoint.host)
+                        return Self.isRefusal(failure) || failure == .localNetworkDenied ? true : nil
+                    }
+                }
             }
             group.addTask { [clock] in
                 try? await clock.sleep(for: limit)
-                return .noAnswer
+                return false
             }
-            var look = Look.noAnswer
-            while let next = await group.next() {
-                guard let next else { continue }
-                look = next
-                break
+            for await case let answer? in group {
+                group.cancelAll()
+                return answer
             }
-            group.cancelAll()
-            return look
+            return false
         }
     }
 
