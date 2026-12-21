@@ -355,8 +355,9 @@ public final class SessionModel: Identifiable {
             self.transfers.setTransfer(transfer)
             self.fileBrowser = transfer.flatMap { $0.canBrowse ? RemoteFileBrowserModel(transfer: $0) : nil }
         }
-        files.onShellChanged = { [weak self] _ in
+        files.onShellChanged = { [weak self] shell in
             self?.connectDesk()
+            if let shell { self?.learnWakeAddress(over: shell) }
         }
         desk.onConnectionLost = { [weak self] loss, worked in self?.windowConnectionLost(loss, worked: worked) }
         wantsWindows = savedDefaults?.bool(forKey: wantsWindowsKey) ?? false
@@ -1083,6 +1084,23 @@ public final class SessionModel: Identifiable {
 
     private func connectDesk() {
         desk.connect(desktopShell)
+    }
+
+    /// Asks a saved Mac without a hardware address for its own, once SSH is signed in to it, so
+    /// that it can be woken later. A Linux desktop or a VNC server is left to the user.
+    private func learnWakeAddress(over shell: any SSHSessionHandle) {
+        guard computer.wakeAddress == nil, !computer.isDemo, computer.backendID == BackendID.appleScreenSharing,
+              info?.desktopEnvironment != .hyprland, let repository = dependencies.repository,
+              repository.record(id: computer.id) != nil
+        else { return }
+        let token = attempt
+        Task { [weak self] in
+            guard let output = try? await shell.run(MacHardwareAddressQuery.command),
+                  let address = MacHardwareAddressQuery.address(in: String(decoding: output, as: UTF8.self)),
+                  let self, self.attempt == token, repository.learnWakeAddress(address, id: self.computer.id)
+            else { return }
+            self.computer.wakeAddress = address
+        }
     }
 
     /// Shows the windows, now and in later sessions with this computer, or stops. Signs in over SSH

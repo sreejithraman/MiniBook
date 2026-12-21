@@ -215,6 +215,22 @@ struct ComputerEditorView: View {
                         .accessibilityValue(model.isPortValid ? model.portText : String(localized: "\(model.portText), Invalid"))
                 }
                 Toggle("View Only", isOn: $model.configuration.observeOnly)
+                FieldRow("MAC Address") {
+                    TextField("MAC Address", text: $model.wakeAddressText, prompt: Text("Optional"))
+                        .keyboardType(.asciiCapable)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .foregroundStyle(model.isWakeAddressValid ? .primary : Color.errorText)
+                        .accessibilityValue(model.isWakeAddressValid ? model.wakeAddressText : String(localized: "\(model.wakeAddressText), Invalid"))
+                        .accessibilityIdentifier("wake-address")
+                }
+            }
+        } footer: {
+            if let problem = model.wakeAddressProblem {
+                Label(problem, systemImage: "exclamationmark.circle")
+                    .foregroundStyle(Color.errorText)
+            } else if showsConnection {
+                Text("With its MAC address, MiniBook can wake the computer on the same network. On a Mac, find it in System Settings → Network → Details → Hardware, or sign in to Files over SSH to fill it in. For now the wake goes straight to the computer’s IP address; waking it by its network name is coming.")
             }
         }
     }

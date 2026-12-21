@@ -63,6 +63,8 @@ public struct ComputerConfiguration: Sendable, Hashable, Codable, Identifiable {
     private var secondDisplay: Bool?
     private var passwordStorage: SecretProtection?
     private var awayAddress: String?
+    /// Saved as text, so that a value this version can't read never costs the whole computer.
+    private var wakeOnLAN: String?
 
     /// How the computer's saved passwords are kept (the remote-desktop one and its SSH ones), and
     /// the marks kept beside them. Never in iCloud Keychain, since the computer is not either.
@@ -83,6 +85,14 @@ public struct ComputerConfiguration: Sendable, Hashable, Codable, Identifiable {
     public var awayHost: String {
         get { awayAddress ?? "" }
         set { awayAddress = newValue.isEmpty ? nil : newValue }
+    }
+
+    /// The hardware address of the computer's Wi-Fi or Ethernet interface, for waking it on this
+    /// network (``WakeOnLAN``). `nil` means it can't be woken. Typed in, or read from a Mac over
+    /// SSH.
+    public var wakeAddress: HardwareAddress? {
+        get { wakeOnLAN.flatMap(HardwareAddress.init) }
+        set { wakeOnLAN = newValue?.description }
     }
 
     /// Fit This Device: ask for a Retina (2x) display wherever the Mac makes one for the pane's

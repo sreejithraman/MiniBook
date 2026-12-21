@@ -60,6 +60,8 @@ enum SeedData {
     private static func populated(_ setup: ScenarioSetup) -> [Entry] {
         // Remote displays rather than fitted ones, so screenshots look the same on every device.
         var studio = ComputerConfiguration(id: studioMacID, name: "Studio Mac", host: "studio-mac.local", username: "demo", display: .remoteDisplays)
+        // It can be woken from the library; the others can't yet.
+        studio.wakeAddress = HardwareAddress("3c:22:fb:5d:9a:10")
         setup.primaryComputer(&studio)
         var mini = ComputerConfiguration(id: macMiniID, name: "Mac mini", host: "mini.example.com", username: "demo", display: .remoteDisplays)
         mini.tunnel.isEnabled = true

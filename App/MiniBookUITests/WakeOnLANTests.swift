@@ -1,0 +1,74 @@
+// Copyright © 2026 Sree Raman
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import XCTest
+
+/// A computer's MAC address is entered in the editor, and its menu in the library then wakes it.
+final class WakeOnLANTests: XCTestCase {
+    override func setUp() {
+        continueAfterFailure = false
+    }
+
+    @MainActor
+    func testAMACAddressTypedInTheEditorAddsWake() {
+        let app = XCUIApplication.minibook()
+        let card = app.buttons["computer-Mac mini"].waitToExist()
+        card.press(forDuration: 1.0)
+        XCTAssertFalse(app.buttons["Wake"].waitForExistence(timeout: 1), "nothing to wake it with yet")
+        app.buttons["Edit"].waitToExist().tap()
+
+        let field = openWakeAddress(in: app)
+        field.tap()
+        field.typeText("3c:22:fb")
+        XCTAssertEqual(field.value as? String, "3c:22:fb, Invalid")
+        XCTAssertTrue(app.staticTexts["Enter a MAC address, such as 3c:22:fb:5d:9a:10."].exists)
+        XCTAssertFalse(app.buttons["Save"].isEnabled)
+        field.typeText("-5D-9A-10")
+        XCTAssertFalse(app.buttons["Save"].isEnabled, "separators mixed")
+        field.clearAndType("3C-22-FB-5D-9A-10")
+        XCTAssertTrue(app.buttons["Save"].isEnabled)
+        app.buttons["Save"].tap()
+        XCTAssertTrue(app.buttons["Save"].waitForNonExistence(timeout: 5))
+
+        // Saved as macOS writes it.
+        card.press(forDuration: 1.0)
+        app.buttons["Edit"].waitToExist().tap()
+        XCTAssertEqual(openWakeAddress(in: app).value as? String, "3c:22:fb:5d:9a:10")
+        app.buttons["Cancel"].tap()
+
+        card.press(forDuration: 1.0)
+        app.buttons["Wake"].waitToExist().tap()
+        XCTAssertTrue(app.element("wake-sent").waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    func testWakeFromTheMenuSaysItWasSent() {
+        let app = XCUIApplication.minibook()
+        app.buttons["computer-Studio Mac"].waitToExist().press(forDuration: 1.0)
+        app.buttons["Wake"].waitToExist().tap()
+        let note = app.element("wake-sent").waitToExist()
+        XCTAssertEqual(note.label, "Wake Sent to “Studio Mac”")
+        XCTAssertTrue(note.waitForNonExistence(timeout: 8), "the note goes by itself")
+    }
+
+    /// The field is under Connection, which starts closed.
+    private func openWakeAddress(in app: XCUIApplication) -> XCUIElement {
+        let field = app.textFields["wake-address"]
+        if !field.waitForExistence(timeout: 2) {
+            app.buttons["Connection"].waitToExist().tap()
+        }
+        field.waitToExist()
+        if !field.isHittable { app.swipeUp() }
+        return field
+    }
+}
+
+private extension XCUIElement {
+    func clearAndType(_ text: String) {
+        tap()
+        if let value = value as? String, !value.isEmpty {
+            typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: value.count + 10))
+        }
+        typeText(text)
+    }
+}

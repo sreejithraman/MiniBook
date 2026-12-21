@@ -136,6 +136,17 @@ public final class ComputerRepository {
         try? context.save()
     }
 
+    /// Saves the hardware address a Mac gave for itself, unless the computer has one already: one
+    /// the user typed is theirs to change.
+    @discardableResult
+    func learnWakeAddress(_ address: HardwareAddress, id: UUID) -> Bool {
+        guard let existing = model(id: id), var configuration = existing.configuration, configuration.wakeAddress == nil else { return false }
+        configuration.wakeAddress = address
+        existing.configuration = configuration
+        try? context.save()
+        return true
+    }
+
     public func setThumbnail(_ data: Data?, id: UUID) {
         guard let existing = model(id: id) else { return }
         existing.thumbnail = data

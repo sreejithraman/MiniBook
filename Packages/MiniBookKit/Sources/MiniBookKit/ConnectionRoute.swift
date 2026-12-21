@@ -86,6 +86,8 @@ struct RouteConnector: Sendable {
         over routes: [ConnectionRoute], options: SessionOptions, isFirstContact: Bool,
         prompts: any PromptHandler & SecretAccessHolder, progress: @escaping @Sendable (ConnectionPhase) -> Void
     ) async throws(ConnectionFailure) -> Connection {
+        await wakeIfAsleep(routes, progress: progress)
+        if Task.isCancelled { throw .cancelled }
         var remaining = routes
         var failures: [(route: ConnectionRoute, failure: ConnectionFailure)] = []
         attempts: while let first = remaining.first {
@@ -160,6 +162,78 @@ struct RouteConnector: Sendable {
             return .identityUnverifiable(detail: String(localized: "What answered at “\(computer.host)” can’t prove that it’s “\(computer.displayName)”. Your password wasn’t sent.", bundle: #bundle))
         }
         return shown.failure
+    }
+
+    // MARK: Wake on LAN
+
+    /// How long a computer that can be woken has to answer before it is taken to be asleep. A
+    /// computer awake on this network answers well within it.
+    static let wakeGrace: Duration = .seconds(1)
+    /// How often a woken computer is looked for again, and how many times, before connecting goes
+    /// ahead as it would have anyway. A Mac takes a few seconds to wake; its network, a few more.
+    static let wakeCheckInterval: Duration = .seconds(2)
+    static let wakeChecks = 15
+
+    /// The way to wake the computer, if it can be woken here: it has a hardware address saved, and
+    /// one of its addresses is on this network. Waking through an SSH tunnel, Tailscale or the
+    /// internet is not attempted, since a magic packet stays on the network it is sent on.
+    static func wakePlan(for routes: [ConnectionRoute]) -> (address: HardwareAddress, host: String?)? {
+        guard let computer = routes.first?.configuration, !computer.isDemo, !computer.tunnel.isEnabled,
+              let address = computer.wakeAddress else { return nil }
+        let local = routes.map(\.configuration.host).filter(WakeOnLAN.isOnLocalNetwork)
+        guard !local.isEmpty else { return nil }
+        // An IP address can also be sent to directly.
+        return (address, local.first { WakeOnLAN.ipv4Octets($0) != nil })
+    }
+
+    /// Wakes a computer that does not answer at once, and waits for it to answer before connecting.
+    /// One that can't be woken here, or answers, is connected to without delay; one that stays
+    /// silent is then connected to as it would have been, and fails as it would have.
+    func wakeIfAsleep(_ routes: [ConnectionRoute], progress: @Sendable (ConnectionPhase) -> Void) async {
+        guard let plan = Self.wakePlan(for: routes) else { return }
+        progress(.reachingHost)
+        switch await look(for: routes, within: Self.wakeGrace) {
+        case .answered, .denied: return
+        case .silent: break
+        }
+        // Not sent (no network, or not allowed to): connecting says what is wrong better than this.
+        do { try await network.wake(plan.address, plan.host) } catch { return }
+        for _ in 0..<Self.wakeChecks {
+            guard !Task.isCancelled else { return }
+            if await look(for: routes, within: Self.wakeCheckInterval) != .silent { return }
+        }
+    }
+
+    private enum Look: Sendable, Equatable {
+        case answered
+        /// Local Network access is off: nothing on this network can be reached, or woken.
+        case denied
+        case silent
+    }
+
+    /// Whether any route accepts a connection within `limit`. A look that fails sooner still takes
+    /// `limit`, so that looking again is paced.
+    private func look(for routes: [ConnectionRoute], within limit: Duration) async -> Look {
+        await withTaskGroup(of: Look?.self) { group in
+            group.addTask {
+                let race = await firstReachable(of: routes)
+                if race.reached != nil { return .answered }
+                return race.failures.contains { $0.failure == .localNetworkDenied } ? .denied : nil
+            }
+            group.addTask { [clock] in
+                try? await clock.sleep(for: limit)
+                return .silent
+            }
+            var look = Look.silent
+            // `nil` is a race in which every route failed: the time limit still has to pass.
+            while let next = await group.next() {
+                guard let next else { continue }
+                look = next
+                break
+            }
+            group.cancelAll()
+            return look
+        }
     }
 
     // MARK: Race

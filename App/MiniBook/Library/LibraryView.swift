@@ -17,6 +17,9 @@ struct LibraryView: View {
     @State private var pendingDeletion: LibraryModel.Item?
     @State private var showsSettings = false
     @State private var showsSSHKeys = false
+    /// The computer last woken, while the note saying so is up.
+    @State private var wokenComputer: String?
+    @State private var wakeFailure: WakeFailure?
     private let addComputerTip = AddComputerTip()
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
@@ -41,6 +44,29 @@ struct LibraryView: View {
                 editor = nil
                 library.delete(model.configuration.id)
             }
+        }
+        .overlay(alignment: .bottom) {
+            if let name = wokenComputer {
+                Label("Wake Sent to “\(name)”", systemImage: "power")
+                    .font(.callout.weight(.medium))
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .glassEffect(.regular, in: .capsule)
+                    .padding(.bottom, 24)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .accessibilityIdentifier("wake-sent")
+            }
+        }
+        .animation(.default, value: wokenComputer)
+        .task(id: wokenComputer) {
+            guard wokenComputer != nil else { return }
+            try? await Task.sleep(for: .seconds(3))
+            wokenComputer = nil
+        }
+        .alert("Couldn’t Wake “\(wakeFailure?.name ?? "")”", isPresented: Binding(get: { wakeFailure != nil }, set: { if !$0 { wakeFailure = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(wakeFailure?.explanation ?? "")
         }
         .sheet(item: $helpTopic) { topic in
             HelpSheet(topic: topic)
@@ -297,16 +323,37 @@ struct LibraryView: View {
     @ViewBuilder
     private func contextMenu(for item: LibraryModel.Item) -> some View {
         Button("Connect", systemImage: "play") { connect(item.configuration) }
+        if item.configuration.wakeAddress != nil {
+            Button("Wake", systemImage: "power") { wake(item) }
+        }
         Button("Edit", systemImage: "pencil") { editor = library.editor(for: item.id) }
         Button("Duplicate", systemImage: "plus.square.on.square") { library.duplicate(item.id) }
         Divider()
         Button("Delete", systemImage: "trash", role: .destructive) { pendingDeletion = item }
     }
 
+    private func wake(_ item: LibraryModel.Item) {
+        let name = item.configuration.displayName
+        Task {
+            do throws(WakeError) {
+                try await library.wake(item.id)
+                wokenComputer = name
+                AccessibilityNotification.Announcement(String(localized: "Wake sent to “\(name)”")).post()
+            } catch {
+                wakeFailure = WakeFailure(name: name, explanation: error.explanation)
+            }
+        }
+    }
+
     private func connect(_ configuration: ComputerConfiguration, kind: ComputerKind? = nil) {
         sessions.open(configuration, kind: kind)
         library.activeComputerIDs = sessions.activeComputerIDs
     }
+}
+
+private struct WakeFailure: Hashable {
+    var name: String
+    var explanation: String
 }
 
 extension HelpTopic: @retroactive Identifiable {

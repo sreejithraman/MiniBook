@@ -6,6 +6,12 @@ made from the section for its version, so write entries as plain text for tester
 
 ## 1.1.0
 
+- MiniBook can wake a Mac that's asleep on the same network. Add its MAC address under Connection
+  when you edit the computer, or sign in to Files over SSH once and MiniBook fills it in. Then
+  choose Wake from the computer's menu in the library. MiniBook also tries a wake when you connect to
+  a Mac that doesn't answer. For now the wake goes straight to the Mac's IP address, so save it by
+  its IP address and turn on "Wake for network access" on the Mac. Waking it by its network name is
+  coming.
 - Each computer now shows what it is beside its name: a MacBook, iMac, Mac mini, Mac Studio or Mac
   Pro, or the Omarchy logo for an Omarchy desktop. Macs on your network say which Mac they are, so
   even one you haven't connected to yet gets its icon. VoiceOver reads it too.

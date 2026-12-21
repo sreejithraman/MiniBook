@@ -29,20 +29,26 @@ public struct NetworkSurroundings: Sendable {
     public var reach: @Sendable (Endpoint) async throws -> Void
     /// The full MagicDNS name (`….ts.net`) of the machine at a Tailscale address or short name.
     public var fullTailscaleName: @Sendable (String) async -> String?
+    /// Sends a Wake-on-LAN packet for the hardware address over each Wi-Fi or Ethernet network this
+    /// device is on, and to `host` itself when it is an IP address there. Returns once it is sent;
+    /// nothing says whether the computer heard it.
+    public var wake: @Sendable (_ address: HardwareAddress, _ host: String?) async throws(WakeError) -> Void
 
     public init(
         hasTailscaleAddress: @escaping @Sendable () -> Bool = { false },
         changes: @escaping @Sendable () -> AsyncStream<Void> = { AsyncStream { $0.finish() } },
         reach: @escaping @Sendable (Endpoint) async throws -> Void = { _ in },
-        fullTailscaleName: @escaping @Sendable (String) async -> String? = { _ in nil }
+        fullTailscaleName: @escaping @Sendable (String) async -> String? = { _ in nil },
+        wake: @escaping @Sendable (HardwareAddress, String?) async throws(WakeError) -> Void = { _, _ in }
     ) {
         self.hasTailscaleAddress = hasTailscaleAddress
         self.changes = changes
         self.reach = reach
         self.fullTailscaleName = fullTailscaleName
+        self.wake = wake
     }
 
-    /// No Tailscale, a network that never changes, and every address reachable.
+    /// No Tailscale, a network that never changes, every address reachable, and every wake sent.
     public static let quiet = NetworkSurroundings()
 
     /// A device whose Tailscale is as given, in a tailnet that knows every short name.
@@ -66,6 +72,9 @@ public struct NetworkSurroundings: Sendable {
                     continuation.resume(returning: TailscaleNames.fullName(for: host, resolver: .system))
                 }
             }
+        },
+        wake: { address, host throws(WakeError) in
+            try WakeOnLANSender.wake(address, host: host)
         }
     )
 
