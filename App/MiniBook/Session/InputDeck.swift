@@ -7,8 +7,8 @@ import RemoteDesktopInteraction
 import SwiftUI
 import MiniBookKit
 
-/// The lower pane of a session: a trackpad, with or without the Mac keyboard or a map of an Omarchy
-/// desktop's workspaces on it.
+/// The lower pane of a session: a trackpad, with or without the Mac keyboard, a map of an Omarchy
+/// desktop's workspaces or a Mac's apps on it.
 ///
 /// Folded like a laptop, the deck always fills the pane below the fold. Otherwise it is a panel over
 /// the bottom of the remote display, or beside it in a wide window.
@@ -31,7 +31,7 @@ struct InputDeck: View {
             let bookFold = division.map { Double($0.minX)..<Double($0.maxX) }
             let width = DeckLayout.sidePanelWidth(in: size, bookFold: bookFold).map { CGFloat($0) }
             let height = width == nil ? CGFloat(DeckLayout.panelHeight(
-                availableHeight: size.height, showsMap: session.deckPage == .workspaces
+                availableHeight: size.height, showsMap: session.deckPage?.isAboveTrackpad == true
             )) : nil
             let alignment: Alignment = width == nil ? .bottom : .trailing
             let overlap = EdgeInsets(top: 0, leading: 0, bottom: height.map { $0 + proxy.safeAreaInsets.bottom } ?? 0,
@@ -95,7 +95,7 @@ private struct DeckPanel: View {
     var body: some View {
         GeometryReader { area in
             let trackpadOnly = surface == .trackpad
-            let wantsMap = trackpadOnly && session.trackpadPage == .workspaces
+            let wantsMap = trackpadOnly && session.trackpadPage.isAboveTrackpad
             let cardsHeight = wantsMap ? WorkspaceMapLayout.cardsHeight(inDeckOf: area.size.height) : nil
             // Where the map does not fit, the strip has its place.
             let hasStrip = session.showsWorkspaceStrip && (docked || wantsMap) && cardsHeight == nil
@@ -149,7 +149,9 @@ private struct DeckPanel: View {
                             .placed(at: region)
                     }
                     Group {
-                        if let cardsHeight {
+                        if let cardsHeight, session.trackpadPage == .apps {
+                            MacAppsPage(session: session, cardsHeight: cardsHeight)
+                        } else if let cardsHeight {
                             WorkspaceMap(session: session, cardsHeight: cardsHeight)
                         } else {
                             // Faded out, the keys stay: one that is held when the trackpad grows

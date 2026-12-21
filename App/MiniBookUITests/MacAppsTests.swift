@@ -1,0 +1,57 @@
+// Copyright © 2026 Turing Software, LLC
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import XCTest
+
+/// A Mac's Apps page beside the keyboard and trackpad: its running apps over SSH, or the keys that
+/// act on the app in front without it.
+final class MacAppsTests: XCTestCase {
+    override func setUp() {
+        continueAfterFailure = false
+    }
+
+    @MainActor
+    func testAppsAreSwitchedToAndQuitOverSSH() {
+        let app = XCUIApplication.minibook(scenario: "mac-apps", autoConnect: true)
+        app.buttons["show-apps"].waitToExist(30).tap()
+        app.buttons["apps-show"].waitToExist().tap()
+        app.buttons["Trust"].firstMatch.waitToExist().tap()
+        let mail = app.buttons["app-com.apple.mail"].waitToExist()
+        XCTAssertEqual(app.buttons["app-com.apple.Safari"].value as? String, "In front")
+        XCTAssertEqual(app.buttons["app-com.apple.Notes"].value as? String, "Hidden")
+        XCTAssertTrue(app.element("mac-battery").exists)
+        mail.tap()
+        XCTAssertTrue(mail.waitForValue(containing: "In front", timeout: 10), "got “\(mail.value as? String ?? "")”")
+
+        let music = app.buttons["app-com.apple.Music"].waitToExist()
+        music.press(forDuration: 1.2)
+        app.buttons["Quit"].waitToExist().tap()
+        XCTAssertTrue(music.waitForNonExistence(timeout: 10))
+        // Nothing reached the Mac as keys.
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "0 key presses"), "\(app.remoteDisplay.value ?? "")")
+    }
+
+    @MainActor
+    func testTheMacIsPutToSleepOnlyOnceConfirmed() {
+        let app = XCUIApplication.minibook(scenario: "mac-apps", autoConnect: true)
+        app.buttons["show-apps"].waitToExist(30).tap()
+        app.buttons["apps-show"].waitToExist().tap()
+        app.buttons["Trust"].firstMatch.waitToExist().tap()
+        app.buttons["mac-sleep"].waitToExist().tap()
+        let confirm = app.buttons["mac-sleep-confirm"].waitToExist()
+        XCTAssertTrue(app.staticTexts["Put “Studio Mac” to Sleep?"].exists)
+        confirm.tap()
+        XCTAssertTrue(confirm.waitForNonExistence(timeout: 5))
+    }
+
+    /// This Mac has no SSH server: the page says how to turn Remote Login on, and its keys work.
+    @MainActor
+    func testWithoutSSHThePageExplainsRemoteLoginAndPressesKeys() {
+        let app = XCUIApplication.minibook(autoConnect: true)
+        app.buttons["show-apps"].waitToExist(30).tap()
+        app.element("mac-apps-without-ssh").waitToExist()
+        XCTAssertFalse(app.buttons["apps-show"].exists)
+        app.buttons["mac-apps-appSwitcher"].waitToExist().tap()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "2 key presses"), "\(app.remoteDisplay.value ?? "")")
+    }
+}

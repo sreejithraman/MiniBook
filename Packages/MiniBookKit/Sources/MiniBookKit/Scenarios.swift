@@ -73,6 +73,8 @@ public struct ScenarioSetup: Sendable {
     public var sshNeedsKey = false
     /// What the pretend SSH server's shell reaches: the windows of a Hyprland desktop.
     var hyprland: ScriptedHyprland?
+    /// What the pretend SSH server's shell reaches: the apps of a Mac.
+    var mac: ScriptedMac?
 
     public init(_ scenario: SimulationScenario) {
         scenarios = [scenario]
@@ -94,6 +96,7 @@ public enum ScenarioCatalog {
         "unreachable-tailscale", "hp-unavailable",
         "fallback", "unreliable-network", "fit-to-device", "busy", "tunnel-failed", "local-network-denied", "drop",
         "remote-closed", "files-send-only", "file-drag", "remote-drag", "omarchy", "omarchy-new", "omarchy-asleep", "showcase",
+        "mac-apps",
     ]
 
     /// A screen-sized desktop that fills quickly and animates gently.
@@ -292,6 +295,12 @@ public enum ScenarioCatalog {
                 .init(address: "0xd3", app: "org.gnome.Calculator", title: "Calculator", workspace: 2, isOffScreen: true),
             ]
             setup.hyprland = ScriptedHyprland(desk)
+            return setup
+        case "mac-apps":
+            // A Mac with Remote Login on: its running apps on the Apps page, once signed in over SSH.
+            var setup = ScenarioSetup(scenario)
+            setup.providesSSH = true
+            setup.mac = ScriptedMac()
             return setup
         case "remote-closed":
             scenario.disconnect = (.seconds(3), .remoteClosed(detail: nil))
