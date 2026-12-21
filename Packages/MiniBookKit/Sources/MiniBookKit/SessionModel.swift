@@ -2787,6 +2787,8 @@ public final class SessionModel: Identifiable {
                 var state = DictationState()
                 state.phase = .failed(.interrupted)
                 self.dictation = state
+                // As after any failure: another window's Dictate dismisses it.
+                self.dependencies.dictationMicrophone.listener = self
             }
         }
     }
