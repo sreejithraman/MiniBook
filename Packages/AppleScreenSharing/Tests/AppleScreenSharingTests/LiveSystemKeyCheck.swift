@@ -79,7 +79,7 @@ struct LiveSystemKeyCheck {
         /// For a press sent as a separate down and up: the most it changed after the down alone.
         var changeAfterDown: Double?
         /// For a volume key: the Mac's volume before and after, `nil` after where it could not be read.
-        var volume: (before: String, after: String?)?
+        var volume: (before: Volume, after: Volume?)?
         var restored: Bool
         /// Why it was not sent at all, as a key code without sealed input; `nil` when it was.
         var notSent: String?
@@ -175,6 +175,7 @@ struct LiveSystemKeyCheck {
             if let notSent {
                 await session.disconnect()
                 outcomes.append(Result(row: index + 1, probe: probe, change: 0, peak: 0, restored: true, notSent: notSent))
+                try Self.table(outcomes).write(to: results.appending(path: "results.md"), atomically: true, encoding: .utf8)
                 continue
             }
             // A Mac discards input for a moment after a login.
@@ -289,15 +290,31 @@ struct LiveSystemKeyCheck {
 
     // MARK: The Mac
 
-    /// The output volume and mute state, over SSH; `nil` without a shell to the Mac.
-    static func volume() -> String? {
-        shell("osascript -e 'set s to get volume settings' -e 'return (output volume of s as text) & \" \" & (output muted of s as text)'")
+    /// The Mac's output volume, 0–100, and whether it is muted.
+    struct Volume: Equatable, CustomStringConvertible {
+        var level: Int
+        var muted: Bool
+
+        /// A reading as `volume()` asks for it, "50 false"; `nil` for anything else.
+        init?(reading: String) {
+            let parts = reading.split(separator: " ")
+            guard parts.count == 2, let level = Int(parts[0]), (0...100).contains(level),
+                  let muted = ["true": true, "false": false][String(parts[1])] else { return nil }
+            self.level = level
+            self.muted = muted
+        }
+
+        var description: String { "\(level)\(muted ? ", muted" : "")" }
     }
 
-    static func setVolume(_ setting: String) {
-        let parts = setting.split(separator: " ")
-        guard parts.count == 2, let level = Int(parts[0]) else { return }
-        _ = shell("osascript -e 'set volume output volume \(level)' -e 'set volume output muted \(parts[1] == "true")'")
+    /// The output volume and mute state, over SSH; `nil` without a shell to the Mac or a reading.
+    static func volume() -> Volume? {
+        shell("osascript -e 'set s to get volume settings' -e 'return (output volume of s as text) & \" \" & (output muted of s as text)'")
+            .flatMap(Volume.init(reading:))
+    }
+
+    static func setVolume(_ volume: Volume) {
+        _ = shell("osascript -e 'set volume output volume \(volume.level)' -e 'set volume output muted \(volume.muted)'")
     }
 
     private static func shell(_ command: String) -> String? {
@@ -362,10 +379,45 @@ struct LiveSystemKeyCheck {
         ]
         for result in results {
             let down = result.changeAfterDown.map { String(format: "%.1f", $0) } ?? "–"
-            let volume = result.volume.map { "\($0.before) → \($0.after)" } ?? "–"
+            let volume = result.volume.map { "\($0.before) → \($0.after.map(String.init(describing:)) ?? "unknown")" } ?? "–"
             let acted = result.notSent ?? result.acted.map { $0 ? "yes" : "no" } ?? "unknown"
-            lines.append("| \(result.row) | \(result.probe.key) | \(result.probe.form) | \(acted) | \(String(format: "%.1f", result.change)) | \(String(format: "%.1f", result.peak)) | \(down) | \(volume) | \(result.restored ? "yes" : "no") |")
+            // A key not sent has nothing measured.
+            let measured = result.notSent == nil
+            let change = measured ? String(format: "%.1f", result.change) : "–"
+            let peak = measured ? String(format: "%.1f", result.peak) : "–"
+            let restored = measured ? (result.restored ? "yes" : "no") : "–"
+            lines.append("| \(result.row) | \(result.probe.key) | \(result.probe.form) | \(acted) | \(change) | \(peak) | \(down) | \(volume) | \(restored) |")
         }
         return lines.joined(separator: "\n") + "\n"
+    }
+}
+
+/// The live check's own reading of what it is given, without a Mac.
+@Suite struct LiveSystemKeyCheckInputTests {
+    @Test func aVolumeReadingIsALevelAndAMuteStateOrNothing() {
+        #expect(LiveSystemKeyCheck.Volume(reading: "50 false") == LiveSystemKeyCheck.Volume(reading: "50 false"))
+        #expect(LiveSystemKeyCheck.Volume(reading: "0 true")?.muted == true)
+        for reading in ["", "50", "50 maybe", "loud false", "101 false", "Last login: today\n50 false"] {
+            #expect(LiveSystemKeyCheck.Volume(reading: reading) == nil, "\(reading)")
+        }
+    }
+
+    @Test func theRowListNamesRowsOfTheTableOrIsRefused() {
+        let all = Set(1...LiveSystemKeyCheck.probes.count)
+        #expect(LiveSystemKeyCheck.rows(nil) == all)
+        #expect(LiveSystemKeyCheck.rows(" ") == all)
+        #expect(LiveSystemKeyCheck.rows("1, 3") == [1, 3])
+        for selection in ["0", "\(all.count + 1)", "1,,3", "one", "1;3"] {
+            #expect(LiveSystemKeyCheck.rows(selection) == nil, "\(selection)")
+        }
+    }
+
+    @Test func aKeyNotSentIsInTheTableWithItsReasonAndNothingMeasured() {
+        let probe = LiveSystemKeyCheck.probes[10]
+        #expect(probe.needsKeyCodes, "the app's Dictation key")
+        let result = LiveSystemKeyCheck.Result(row: 11, probe: probe, change: 0, peak: 0, restored: true, notSent: "not sent: no sealed input")
+        #expect(result.acted == nil)
+        let row = LiveSystemKeyCheck.table([result]).split(separator: "\n").last.map(String.init)
+        #expect(row == "| 11 | Dictation | the app's Dictation key | not sent: no sealed input | – | – | – | – | – |")
     }
 }

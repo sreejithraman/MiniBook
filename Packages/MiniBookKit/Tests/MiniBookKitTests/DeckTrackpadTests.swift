@@ -308,6 +308,22 @@ private func cell(of layout: DeckLayout) -> (width: Double, height: Double) {
         #expect(roles(send(&deck, sample(.ended, on("f6"), at: 2.05, finger: 5))) == [.system(.doNotDisturb)], "fn lifted: the key acts")
     }
 
+    /// fn and the key lifting in one event, in either order, still give the F-key: what counts is
+    /// that fn was down when the key was touched.
+    @Test(arguments: [true, false])
+    func fnAndATopRowKeyLiftingTogetherStillGiveTheFKey(fnFirst: Bool) {
+        var deck = recognizer()
+        deck.keyFrames = DeckLayout(in: ViewSize(width: 657, height: 420), systemKeys: Set(MacSystemKey.allCases)).keyFrames
+        _ = send(&deck, sample(.began, on("function"), at: 0, finger: 1))
+        _ = send(&deck, sample(.began, on("f3"), at: 0.4, finger: 2))
+        #expect(roles(send(&deck, sample(.ended, on("f3"), at: 0.45, finger: 2))) == [.function])
+        _ = send(&deck, sample(.began, on("f6"), at: 0.6, finger: 3))
+        let fn = sample(.ended, on("function"), at: 0.65, finger: 1), key = sample(.ended, on("f6"), at: 0.65, finger: 3)
+        let lifted = deck.admit(fnFirst ? [fn, key] : [key, fn], tapSlop: 10, hitTested: true)
+        #expect(keys(lifted) == ["down f6", "up f6"])
+        #expect(roles(lifted) == [.function])
+    }
+
     @Test func fnTouchedAfterATopRowKeyDoesNotChangeIt() {
         var deck = recognizer()
         deck.keyFrames = DeckLayout(in: ViewSize(width: 657, height: 420), systemKeys: Set(MacSystemKey.allCases)).keyFrames

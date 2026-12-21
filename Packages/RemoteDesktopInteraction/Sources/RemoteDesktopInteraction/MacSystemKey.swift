@@ -8,8 +8,9 @@ public import RemoteDesktopCore
 /// Screen Sharing passes on. With fn it is the F-key in its place (``functionKey``).
 ///
 /// Only keys a Mac acts on through Screen Sharing are here, as checked on a Mac (macOS 27.3). Its
-/// agent posts no system-defined events, so brightness, volume and the media keys never reach the
-/// Mac's own handling: those places keep their F-keys
+/// agent posts no system-defined events, so volume and the media keys never reach the Mac's own
+/// handling, and those places keep their F-keys. So do F1 and F2: brightness is not known yet,
+/// because the Mac checked was a VM, which has none
 /// (Docs/protocol/apple-screen-sharing.md, "System keys").
 public enum MacSystemKey: Sendable, Hashable, CaseIterable {
     case missionControl

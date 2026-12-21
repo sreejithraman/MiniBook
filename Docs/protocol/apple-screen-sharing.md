@@ -686,7 +686,7 @@ Standard mode with sealed input, one session per key, read from its pictures *(l
 
 | Key (MacBook) | Acts on the Mac | Sent as |
 |---|---|---|
-| F1, F2 brightness | no | neither keysym `0x1008FF02`/`03` nor key code 144/145 (the VM has no brightness either) |
+| F1, F2 brightness | not known | neither keysym `0x1008FF02`/`03` nor key code 144/145 acted, but the VM has no display brightness to change, so this settles nothing |
 | F3 Mission Control | yes | Apple's keysym `0x1008FD02`, on its press alone; key code 160 too |
 | F4 Spotlight | yes | ⌘Space, or key code 177 |
 | F5 Dictation | yes | key code 176 (it asks to turn Dictation on where it is off) |
@@ -707,7 +707,9 @@ Standard mode with sealed input, one session per key, read from its pictures *(l
   keyboard type `0x5b` (`EncryptedInputEvent.keyBlock`), so only sealed input can carry one. A
   Mac acts on such a key itself where it is an ordinary key event (Dictation, Do Not Disturb,
   Spotlight, Mission Control, Applications 131), but not for volume: the agent never posts the
-  system-defined events a Mac's own brightness, volume and media keys make.
+  system-defined events a Mac's own volume and media keys make. Brightness key codes 144/145 are
+  ordinary key events too; whether a Mac laptop acts on them through Screen Sharing is still to be
+  checked on one *(unverified)*.
 - MiniBook's laptop keyboard sends Mission Control as `0x1008FD02`, once as a press and never held
   (both backends treat every `0x1008FDxx` keysym so), and Spotlight as ⌘Space, which needs no
   sealed input. Dictation and Do Not Disturb go as key codes 176 and 178, each as one tap when

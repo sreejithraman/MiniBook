@@ -191,4 +191,21 @@ import Testing
         #expect(session.receivedInput.compactMap(\.key).map(\.key).filter { $0 != .function } == [.f3, .f3, .f6, .f6])
         #expect(model.uiState.modifiers.activeModifiers.isEmpty)
     }
+
+    /// Lifting fn and the key together, as a quick chord does, still sends the F-key.
+    @Test func fnAndTheKeyLiftedTogetherStillSendTheFKey() async throws {
+        let (model, layout, fixture) = try await macKeyboard()
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        func point(_ id: String) throws -> ViewPoint { try #require(layout.keyFrames.first { $0.key.id == id }).frame.center }
+        let fn = try point("function"), f3 = try point("f3"), f6 = try point("f6")
+        model.handleTouches([TouchSample(id: 1, phase: .began, location: fn, timestamp: 1)], on: .deck)
+        model.handleTouches([TouchSample(id: 2, phase: .began, location: f3, timestamp: 1.4)], on: .deck)
+        model.handleTouches([TouchSample(id: 2, phase: .ended, location: f3, timestamp: 1.45)], on: .deck)
+        model.handleTouches([TouchSample(id: 3, phase: .began, location: f6, timestamp: 1.6)], on: .deck)
+        model.handleTouches([TouchSample(id: 1, phase: .ended, location: fn, timestamp: 1.65),
+                             TouchSample(id: 3, phase: .ended, location: f6, timestamp: 1.65)], on: .deck)
+        try await waitUntil { session.receivedInput.compactMap(\.key).filter { $0.key != .function }.count >= 4 }
+        #expect(session.receivedInput.compactMap(\.key).map(\.key).filter { $0 != .function } == [.f3, .f3, .f6, .f6])
+    }
 }
