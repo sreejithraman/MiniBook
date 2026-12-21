@@ -326,6 +326,39 @@ private func heard(_ text: String, final isFinal: Bool = true, _ start: Double, 
         #expect(!without.offersDictation)
     }
 
+    @Test func wordsAreNotTypedIntoAPasswordFieldOrTheLockScreen() async throws {
+        let engine = ManualDictation()
+        var fixture = try Fixture()
+        fixture.dictation = engine
+        fixture.secureInputSettleDelay = .milliseconds(200)
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        model.startDictation()
+        engine.send(.listening)
+        try await waitUntil { model.dictation?.phase == .listening }
+        // While a password field has only just taken focus, words go nowhere.
+        session.simulateNotice(.remoteSecureInput(true))
+        try await Task.sleep(for: .milliseconds(20))
+        engine.send(heard("my secret", 0, 1))
+        // Once it keeps focus, dictation ends and cannot start again.
+        try await waitUntil { model.dictation == nil }
+        #expect(model.inputTally.typed.isEmpty)
+        #expect(!model.canStartDictation)
+        session.simulateNotice(.remoteSecureInput(false))
+        try await waitUntil { model.canStartDictation }
+
+        model.startDictation()
+        engine.send(.listening)
+        try await waitUntil { model.dictation?.phase == .listening }
+        session.simulateNotice(.remoteScreenLocked(true))
+        try await waitUntil { model.dictation == nil }
+        #expect(!model.canStartDictation)
+        engine.send(heard("unlock please", 0, 1))
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(model.inputTally.typed.isEmpty)
+    }
+
     @Test func oneSessionDictatesAtATime() async throws {
         let engine = ManualDictation()
         var first = try Fixture()

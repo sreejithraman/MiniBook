@@ -102,6 +102,7 @@ struct Fixture {
     var dictation: (any DictationEngine)?
     /// Shared with another fixture's sessions, as an app's windows share it.
     var dictationMicrophone = DictationMicrophone()
+    var secureInputSettleDelay: Duration = .milliseconds(20)
 
     init(_ scenarios: [SimulationScenario] = [fastScenario()], claimedModes: [SessionMode]? = nil, savePassword: Bool = true, byHost: [String: SimulationScenario] = [:], holdingAttempt: Int? = nil) throws {
         backend = RecordingBackend(scenarios, claimedModes: claimedModes, byHost: byHost, holdingAttempt: holdingAttempt)
@@ -137,6 +138,7 @@ struct Fixture {
         dependencies.clipboardPollInterval = clipboardPollInterval
         dependencies.owner = owner
         dependencies.network = network
+        dependencies.secureInputSettleDelay = secureInputSettleDelay
         dependencies.recentStreams = recentStreams
         dependencies.nearbyEndpoint = { [nearby] _ in nearby }
         if let downloadsDirectory { dependencies.downloadsDirectory = { downloadsDirectory } }
