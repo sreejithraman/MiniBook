@@ -63,6 +63,8 @@ struct PanelSwitchFace: View {
     var body: some View {
         let layout = vertical ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
         let shown = session.deckPage
+        // Folded like a laptop one of them always shows.
+        let isDocked = session.uiState.isDeckDocked
         layout {
             ForEach(session.deckPages, id: \.self) { page in
                 let isShown = page == shown
@@ -77,11 +79,11 @@ struct PanelSwitchFace: View {
                     }
                     .accessibilityElement(children: .ignore)
                     .accessibilityAddTraits(isShown ? [.isButton, .isSelected] : .isButton)
-                    .accessibilityLabel(page.title)
-                    .accessibilityHint(isShown ? "Hides this panel" : "Shows this panel")
+                    .accessibilityLabel(page.title(isDocked: isDocked))
+                    .accessibilityHint(!isShown ? Text("Shows this panel") : isDocked ? Text(verbatim: "") : Text("Hides this panel"))
                     .accessibilityAction { choose(page) }
-                    .accessibilityShowsLargeContentViewer { Label { Text(page.title) } icon: { page.glyph } }
-                    .accessibilityIdentifier(page.controlIdentifier)
+                    .accessibilityShowsLargeContentViewer { Label { Text(page.title(isDocked: isDocked)) } icon: { page.glyph } }
+                    .accessibilityIdentifier(isDocked ? page.dockedIdentifier : page.controlIdentifier)
             }
         }
         .background(.black.opacity(0.22), in: .capsule)
@@ -181,6 +183,9 @@ struct PanelButton: View {
         }
     }
 
+    /// Folded like a laptop the keyboard is a Mac's.
+    func title(isDocked: Bool) -> String { isDocked && self == .keyboard ? InputPanel.deckKeyboard.title : title }
+
     @ViewBuilder var glyph: some View {
         switch self {
         case .keyboard: ControlStripGlyph(systemImage: "keyboard")
@@ -194,6 +199,13 @@ struct PanelButton: View {
         case .keyboard: "show-system-keyboard"
         case .trackpad: "show-trackpad"
         case .workspaces: "show-workspaces"
+        }
+    }
+    var dockedIdentifier: String {
+        switch self {
+        case .keyboard: "show-mac-keyboard"
+        case .trackpad: "expand-trackpad"
+        case .workspaces: controlIdentifier
         }
     }
 }

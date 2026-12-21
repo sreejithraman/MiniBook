@@ -18,6 +18,7 @@ struct RemoteDisplayStage: View {
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.launchOptions) private var launchOptions
     @Environment(\.foldContext) private var fold
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var hasPlacedControls = false
 
     private struct Metrics: Equatable {
@@ -61,22 +62,19 @@ struct RemoteDisplayStage: View {
         let position = ui.controlStripPosition ?? ControlStripPosition(edge: side ?? .bottom)
         // When the pad occupies one pane, the bounds already keep the strip on the other.
         let spansBook = fold.pose == .book && ui.inputInsets.left == 0 && ui.inputInsets.right == 0
+        let contents = session.toolbarContents(textSize: dynamicTypeSize)
         func layout(column: CGRect? = nil) -> ControlStripLayout {
             ControlStripLayout(
-                bounds: bounds, position: position, collapsed: ui.areControlsCollapsed,
-                acceptsInput: session.acceptsInput, windowed: ui.isWindowed, transferring: session.transfers.hasActivity,
-                availableActions: session.controlStripActions,
-                rowStart: spansBook ? fold.division.map { $0.maxX + 8 } : nil,
-                systemColumn: column,
-                allowsPaste: session.offersDevicePaste, pages: session.deckPages.count
+                bounds: bounds, position: position, collapsed: ui.areControlsCollapsed, contents: contents,
+                rowStart: spansBook ? fold.division.map { $0.maxX + 8 } : nil, rowMargin: 4, systemColumn: column
             )
         }
 
         let standard = layout()
         guard let side, side == position.edge, standard.vertical, fold.pose == .flat else { return standard }
         guard side == .left ? ui.inputInsets.left == 0 : ui.inputInsets.right == 0 else { return standard }
-        // Centre the strip in the system column if it can hold the same buttons. The camera
-        // can be at either end, and a Live Activity can change the space below the clock.
+        // The strip stands in the system column, off the picture, if there is room for it between the
+        // icons. The camera can be at either end, and a Live Activity can change the space below the clock.
         let inset = side == .left ? safe.left : safe.right
         guard inset >= 44 else { return standard }
         let x = side == .left ? inset / 2 : size.width - inset / 2
@@ -93,7 +91,7 @@ struct RemoteDisplayStage: View {
                 end = min(end, region.minY - 8)
             }
         }
-        guard end - start >= standard.lengthWithoutSpacing else { return standard }
+        guard standard.fits(columnOf: end - start) else { return standard }
         return layout(column: CGRect(x: span.lowerBound, y: start, width: 44, height: end - start))
     }
 

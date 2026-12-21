@@ -2977,6 +2977,57 @@ public final class SessionModel: Identifiable {
         activeShortcut = (release, timer)
     }
 
+    // MARK: Switching apps
+
+    /// ⌘Tab with ⌘ held, while a finger is on the toolbar's Desktop zone. The Mac shows its own
+    /// switcher meanwhile. Nothing here knows which apps are in it.
+    public private(set) var appSwitch: AppSwitch?
+
+    /// Holds ⌘ and presses Tab, as a quick ⌘Tab does: lifting now goes to the app used before.
+    public func beginAppSwitch() {
+        guard acceptsInput, appSwitch == nil else { return }
+        finishShortcut()
+        // A latched Shift would go the other way, and Option or Control make another shortcut of it.
+        pendingModifiers.removeAll()
+        if !uiState.modifiers.isEmpty { send(updateLatch { $0.releaseAll() }) }
+        appSwitch = AppSwitch(borrowsCommand: keyboard.modifiers.hasCommand)
+        if appSwitch?.borrowsCommand == false { sendKeyPresses(keyboard.keyDown(.leftCommand, source: .onScreen)) }
+        moveAppSwitch(to: 1)
+    }
+
+    /// Goes to the app `offset` along from the one in front, with a Tab, or Shift-Tab back, for each
+    /// on the way.
+    public func moveAppSwitch(to offset: Int) {
+        guard let current = appSwitch?.offset, current != offset else { return }
+        appSwitch?.offset = offset
+        let isBack = offset < current
+        if isBack { sendKeyPresses(keyboard.keyDown(.leftShift, source: .onScreen)) }
+        for _ in 0..<abs(offset - current) { send(translator.stroke(.tab, modifiers: keyboard.modifiers)) }
+        if isBack { sendKeyPresses(keyboard.keyUp(.leftShift, source: .onScreen)) }
+    }
+
+    /// Lets go of ⌘, which brings the chosen app to the front.
+    public func finishAppSwitch() {
+        guard let ended = appSwitch else { return }
+        appSwitch = nil
+        if !ended.borrowsCommand { sendKeyPresses(keyboard.keyUp(.leftCommand, source: .onScreen)) }
+    }
+
+    /// Lets go of ⌘ on the app that was in front, so that nothing switches.
+    public func cancelAppSwitch() {
+        moveAppSwitch(to: 0)
+        finishAppSwitch()
+    }
+
+    /// One quick ⌘Tab.
+    public func switchToPreviousApp() {
+        guard let shortcut = ShortcutCatalog.shortcut(withID: "system.appSwitcher") else { return }
+        perform(shortcut)
+    }
+
+    /// The page about the desktop itself, which a tap on the Desktop zone shows and hides.
+    public var desktopPage: DeckPage? { deckPages.first { $0 == .workspaces } }
+
     /// End a chord before another input can inherit its modifiers or reuse one of its keys.
     private func finishShortcut(notifyingRemote: Bool = true) {
         guard let shortcut = activeShortcut else { return }
@@ -3329,6 +3380,7 @@ public final class SessionModel: Identifiable {
 
     private func releaseAllInput(notifyingRemote: Bool) {
         pendingModifiers.removeAll()
+        if notifyingRemote { cancelAppSwitch() } else { appSwitch = nil }
         finishShortcut(notifyingRemote: notifyingRemote)
         // A drag of this device's files over the picture holds the remote button too.
         fileDrags.dragExited()

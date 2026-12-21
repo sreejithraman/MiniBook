@@ -41,20 +41,25 @@ choose **More → Disconnect**.
 - **Use the trackpad.** Tap to click, tap with two fingers to right-click, or slide two fingers
   to scroll. Press the magnifier on the toolbar and slide to zoom around the pointer. Tap it to
   switch between the whole desktop and your last zoom. Tap ⌘C and ⌘V below the pad to copy and
-  paste on the remote computer. To paste from your iPhone or iPad, tap the clipboard on the toolbar.
+  paste on the remote computer. To paste from your iPhone or iPad, choose **More → Paste**.
 - **Review text before sending.** Tap the pencil below the trackpad or choose **More → Compose Text**.
   Type or dictate, then tap **Send** to type the draft at the remote cursor. MiniBook asks before
   sending line breaks, which can run commands or send messages. It adds no Return at the end.
   If the connection drops, MiniBook discards the draft so it cannot reach a new session.
-- **Move the toolbar.** Drag it to any edge of the display. It turns to follow the edge and remembers
-  its position. Tap the double chevron to collapse or reopen the toolbar. The keyboard
-  stays one tap away when the toolbar is collapsed.
-  When there’s room, zoom, Files, Mute Sound, View and Quality move out of More and onto
-  the toolbar. During a transfer, tap the progress ring to open Files. Disconnect is in More and in
-  the computer name menu.
+- **Switch apps or workspaces.** On a Mac, press the apps button on the toolbar and slide: MiniBook
+  holds ⌘Tab, and lifting switches to the app you're on. Tap it to go back to the last app. On an
+  Omarchy desktop the button shows the workspace you're on: slide to another, or tap to see them all.
+- **Reach the keys you use most.** Escape, Tab, Return, Spotlight, Mission Control and Screenshot are
+  on the toolbar where there's room, and behind the ⌘ button where there isn't. An Omarchy desktop
+  has its launcher, terminal, full screen and close window there.
+- **Move the toolbar.** Drag any part of it to another edge of the display. It turns to follow the
+  edge and remembers its position. Tap the double chevron to collapse or reopen the toolbar. The
+  keyboard stays one tap away when the toolbar is collapsed. Files, Paste, Mute Sound and Full Screen
+  are in More. During a transfer, tap the progress ring to open Files. Disconnect is in More and in
+  the computer's menu.
 - **Fold like a laptop.** Type on the Mac keyboard and use the trackpad below the space bar.
-  The switch on the right expands the trackpad or brings back the keys. Tap the computer name
-  on the left to check the connection or disconnect. In **Settings → Mac Keyboard**, choose
+  The switch at the end of the toolbar expands the trackpad or brings back the keys. Tap the computer
+  at the start to check the connection or disconnect. In **Settings → Mac Keyboard**, choose
   whether to preview characters, feel a tap or hear a click as you type.
 - **Unfold for the desktop.** Choose **More → Desktop Only** to fit the whole Mac, hide the keyboard
   and collapse the controls. Tap the double chevron to reopen the toolbar.

@@ -1,0 +1,118 @@
+// Copyright © 2026 Sree Raman
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import XCTest
+
+/// The toolbar's zones as a finger uses them. What each shows at a given length is `ToolbarPlanTests`'.
+final class ToolbarZoneTests: XCTestCase {
+    private let centre = CGVector(dx: 0.5, dy: 0.5)
+
+    override func setUp() {
+        continueAfterFailure = false
+    }
+
+    @MainActor
+    private func connect(scenario: String? = nil, extra: [String] = []) -> XCUIApplication {
+        let app = XCUIApplication.minibook(scenario: scenario, autoConnect: true, extra: extra)
+        app.element("desktop-zone").waitToExist(30)
+        return app
+    }
+
+    /// Slides `distance` points along the toolbar from the middle of the Desktop zone.
+    @MainActor
+    private func slide(_ app: XCUIApplication, by distance: CGFloat) {
+        let strip = app.element("control-strip").frame
+        let offset = strip.width > strip.height ? CGVector(dx: distance, dy: 0) : CGVector(dx: 0, dy: distance)
+        let start = app.element("desktop-zone").coordinate(withNormalizedOffset: centre)
+        start.press(forDuration: 0.6, thenDragTo: start.withOffset(offset))
+    }
+
+    @MainActor
+    func testOnAMacTheDesktopZoneSwitchesApps() {
+        let app = connect()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        let strip = app.element("control-strip").frame
+        // ⌘, a Tab as the zone opens and one for each of two steps.
+        slide(app, by: 75)
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 4 key presses, 0 clicks"), "\(app.remoteDisplay.value ?? "")")
+        XCTAssertTrue(app.element("desktop-slide").waitForNonExistence(timeout: 5))
+        XCTAssertEqual(app.element("control-strip").frame, strip, "the toolbar must not move with the finger")
+        // ⌘ is up again: a key types.
+        app.typeFirstHardwareKey()
+        // Without a page of the Mac's apps, a tap is one quick ⌘Tab.
+        let before = 5
+        app.element("desktop-zone").tap()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " \(before + 2) key presses"), "\(app.remoteDisplay.value ?? "")")
+    }
+
+    @MainActor
+    func testOnOmarchyTheDesktopZoneChangesWorkspaceAndATapShowsThem() {
+        let app = connect(scenario: "omarchy")
+        slide(app, by: 45)
+        // Nobody is signed in to say which workspace is current, so the slide starts at the first.
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 2 key presses, 0 clicks"), "\(app.remoteDisplay.value ?? "")")
+        let zone = app.element("desktop-zone")
+        zone.tap()
+        let map = app.element("workspace-map").waitToExist()
+        // The toolbar moves up with the panel, out from under the finger.
+        Thread.sleep(forTimeInterval: 0.8)
+        zone.tap()
+        XCTAssertTrue(map.waitForNonExistence(timeout: 5))
+    }
+
+    @MainActor
+    func testPinnedKeysAreOnTheToolbarOrBehindKeys() {
+        let app = connect()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        app.tapPinnedKey("key.41")
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 1 key presses"))
+        // Behind Keys, a key can be pressed again. A shortcut closes them.
+        app.tapPinnedKey("key.43")
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 2 key presses"))
+        app.tapPinnedKey("system.spotlight")
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 4 key presses, 0 clicks"))
+    }
+
+    @MainActor
+    func testEveryIslandFoldsIntoOneHandleAndMovesWithTheOthers() {
+        let app = connect()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        let left = app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.5))
+        app.buttons["collapse-controls"].coordinate(withNormalizedOffset: centre).press(forDuration: 0.15, thenDragTo: left)
+        let zones = ["more-menu", "desktop-zone", "pinned-key.41", "show-trackpad"].map { app.element($0).waitToExist() }
+        for (above, below) in zip(zones, zones.dropFirst()) { XCTAssertLessThan(above.frame.maxY, below.frame.minY) }
+        app.buttons["collapse-controls"].tap()
+        app.buttons["expand-controls"].waitToExist()
+        for zone in zones { XCTAssertTrue(zone.waitForNonExistence(timeout: 5)) }
+        app.buttons["expand-controls"].tap()
+        for zone in zones { zone.waitToExist() }
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses, 0 clicks"))
+    }
+
+    /// Between the islands a touch is the desktop's.
+    @MainActor
+    func testATapBetweenIslandsReachesTheDesktop() throws {
+        let app = connect(scenario: "fit-to-device")
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        app.enterFullScreen()
+        let (key, page) = (app.buttons["pinned-key.41"], app.buttons["show-system-keyboard"].waitToExist())
+        try XCTSkipUnless(key.exists && app.windows.firstMatch.frame.width > 900, "Only a wide screen has a gap wide enough to aim at")
+        let last = app.element("desktop-zone").frame.maxX
+        let gap = (last + key.frame.minX) / 2
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: gap, dy: page.frame.midY)).tap()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 1 clicks"), "\(app.remoteDisplay.value ?? "")")
+    }
+
+    @MainActor
+    func testTheLaptopRowKeepsTheComputerMenu() {
+        let app = connect(scenario: "controls", extra: ["-MiniBookFoldOverride", "docked"])
+        let menu = app.buttons["connection-menu"].waitToExist()
+        let row = app.element("laptop-controls").frame
+        for id in ["connection-menu", "more-menu", "desktop-zone", "show-mac-keyboard", "expand-trackpad"] {
+            XCTAssertTrue(row.insetBy(dx: -1, dy: -1).contains(app.element(id).frame), id)
+        }
+        XCTAssertFalse(app.buttons["hide-panel"].exists, "the lower pane always shows a panel")
+        menu.tap()
+        app.buttons["Disconnect"].waitToExist()
+    }
+}

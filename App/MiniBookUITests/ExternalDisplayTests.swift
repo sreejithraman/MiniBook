@@ -22,13 +22,13 @@ final class ExternalDisplayTests: XCTestCase {
         // On a phone, External Only is where a session starts when a monitor is there.
         XCTAssertTrue(app.element("external-only-trackpad").waitForExistence(timeout: 45), "the monitor did not reach the app")
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "trackpad mode"))
-        XCTAssertFalse(app.buttons["toggle-input-mode"].isEnabled, "the picture is on the monitor: trackpad only")
+        XCTAssertFalse(touchModeIsEnabled(app), "the picture is on the monitor: trackpad only")
 
         app.openViewMenu()
         app.buttons["Both Displays"].waitToExist().tap()
         XCTAssertTrue(app.element("external-only-trackpad").waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "touch mode"), "the user's own input mode comes back")
-        XCTAssertTrue(app.buttons["toggle-input-mode"].isEnabled)
+        XCTAssertTrue(touchModeIsEnabled(app))
 
         app.openViewMenu()
         app.buttons["Mirror This Device"].waitToExist().tap()
@@ -37,6 +37,19 @@ final class ExternalDisplayTests: XCTestCase {
         app.openViewMenu()
         app.buttons["External Display Only"].waitToExist().tap()
         app.element("external-only-trackpad").waitToExist()
+    }
+
+    /// On the toolbar, or in More on a phone.
+    @MainActor
+    private func touchModeIsEnabled(_ app: XCUIApplication) -> Bool {
+        app.showControls()
+        let mode = app.buttons["toggle-input-mode"]
+        if mode.exists { return mode.isEnabled }
+        app.buttons["more-menu"].waitToExist().tap()
+        let isEnabled = mode.waitToExist().isEnabled
+        app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.2)).tap()
+        XCTAssertTrue(mode.waitForNonExistence(timeout: 5))
+        return isEnabled
     }
 
     /// iPad: another display of the session in a window of its own (with Stage Manager on an

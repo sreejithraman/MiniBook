@@ -35,7 +35,7 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: app.remoteDisplay)], timeout: 10), .completed)
         XCTAssertTrue((app.remoteDisplay.value as? String ?? "").contains("1 clicks"), "a pinch must not click")
 
-        app.buttons["toggle-input-mode"].tap()
+        app.tapSessionControl("toggle-input-mode")
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "trackpad mode"))
 
         app.disconnectSession()
@@ -187,13 +187,6 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertFalse(app.secureTextFields["prompt-password"].exists)
     }
 
-    // A hidden navigation bar can still be in the hierarchy. Its title is a button or static text.
-    @MainActor
-    private func sessionTitle(in app: XCUIApplication) -> XCUIElement {
-        app.navigationBars.descendants(matching: .any)
-            .matching(NSPredicate(format: "label CONTAINS %@", "Studio Mac")).firstMatch
-    }
-
     @MainActor
     func testKeyboardControlFullScreenAndStripCarryOverToTheNextSession() {
         let app = XCUIApplication.minibook(autoConnect: true)
@@ -216,8 +209,6 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 10))
 
         app.enterFullScreen()
-        XCTAssertTrue(sessionTitle(in: app).waitForNonExistence(timeout: 5))
-        app.buttons["exit-full-screen"].waitToExist()
         app.buttons["collapse-controls"].tap()
         let handle = app.buttons["expand-controls"].waitToExist()
         XCTAssertTrue(control.isHittable)
@@ -237,10 +228,9 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
         app.showInputPanel("Hidden")
         app.showControls()
-        XCTAssertFalse(app.buttons["enter-full-screen"].exists, "still in full screen")
-        app.buttons["exit-full-screen"].waitToExist()
+        XCTAssertFalse(app.sessionTitle.exists, "still in full screen")
         app.exitFullScreen()
-        sessionTitle(in: app).waitToExist()
+        app.sessionTitle.waitToExist()
     }
 
     @MainActor
@@ -262,7 +252,6 @@ final class SessionFlowTests: XCTestCase {
         app.buttons["try-demo"].waitToExist().tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "On this device"))
         XCTAssertFalse(app.secureTextFields["prompt-password"].exists)
-        XCTAssertFalse(app.buttons["toolbar-paste"].exists)
         app.buttons["gesture-guide"].waitToExist().tap()
         app.buttons["close-guide"].waitToExist().tap()
         app.buttons["quick-compose"].waitToExist()
@@ -760,30 +749,6 @@ final class SessionFlowTests: XCTestCase {
     }
 
     @MainActor
-    func testLongEdgeShowsFilesAndQualityOutsideMore() {
-        let app = XCUIApplication.minibook(scenario: "standard", autoConnect: true)
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "Standard"))
-        let grip = app.buttons["collapse-controls"].waitToExist()
-        let left = app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.5))
-        grip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.15, thenDragTo: left)
-        let files = app.buttons["open-files"].waitToExist()
-        let quality = app.buttons["quality-menu"].waitToExist()
-        XCTAssertFalse(files.frame.intersects(quality.frame))
-        XCTAssertFalse(app.buttons["mute-sound"].exists)
-        quality.tap()
-        app.buttons["Full Quality"].waitToExist().tap()
-        let strip = app.element("control-strip").frame
-        app.buttons["more-menu"].waitToExist().tap()
-        app.buttons["Disconnect"].waitToExist()
-        // XCTest can still see the strip behind the menu. No second copy belongs in the menu.
-        for id in ["open-files", "quality-menu"] {
-            for button in app.buttons.matching(identifier: id).allElementsBoundByIndex {
-                XCTAssertTrue(strip.contains(button.frame), "\(id) also appeared in More")
-            }
-        }
-    }
-
-    @MainActor
     func testFilesBrowseAndDownload() {
         let app = XCUIApplication.minibook(autoConnect: true)
         app.remoteDisplay.waitToExist()
@@ -812,10 +777,9 @@ final class SessionFlowTests: XCTestCase {
         // ⌃⌥⌘F is the app's own: full screen, and the Mac never sees an F.
         let chord: XCUIElement.KeyModifierFlags = [.control, .option, .command]
         app.typeKey("f", modifierFlags: chord)
-        app.buttons["exit-full-screen"].waitToExist()
-        XCTAssertFalse(app.buttons["enter-full-screen"].exists)
+        XCTAssertTrue(app.sessionTitle.waitForNonExistence(timeout: 5))
         app.typeKey("f", modifierFlags: chord)
-        app.buttons["enter-full-screen"].waitToExist()
+        app.sessionTitle.waitToExist()
         // ⌃⌥⌘K presses the keyboard control: the on-screen input from Settings comes, then goes.
         app.typeKey("k", modifierFlags: chord)
         XCTAssertTrue(app.buttons["accessory-dismiss"].waitForExistence(timeout: 3) || app.buttons["show-system-keyboard"].isSelected)
@@ -858,18 +822,17 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
         // No title bar, and nothing that leaves full screen: the session is the window.
         app.buttons["more-menu"].waitToExist()
-        XCTAssertFalse(app.buttons["enter-full-screen"].exists)
-        XCTAssertFalse(sessionTitle(in: app).exists)
-        XCTAssertFalse(app.buttons["exit-full-screen"].exists)
+        XCTAssertFalse(app.sessionTitle.exists)
         app.element("zoom").waitToExist()
-        XCTAssertFalse(app.buttons["Full Screen"].exists)
         let top = app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08))
         let grip = app.buttons["collapse-controls"].waitToExist()
         grip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.15, thenDragTo: top)
         XCTAssertLessThan(app.element("control-strip").frame.midY, app.remoteDisplay.frame.midY)
         XCTAssertGreaterThanOrEqual(grip.frame.minY.rounded(), 44)
         app.buttons["more-menu"].waitToExist().tap()
-        app.buttons["Disconnect"].waitToExist().tap()
+        let disconnect = app.buttons["Disconnect"].waitToExist()
+        XCTAssertFalse(app.buttons["Full Screen"].exists || app.buttons["Exit Full Screen"].exists)
+        disconnect.tap()
         app.buttons["computer-Studio Mac"].waitToExist()
     }
 
@@ -886,7 +849,7 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertLessThan(strip.frame.width, strip.frame.height)
         XCTAssertLessThan(strip.frame.midX, app.remoteDisplay.frame.midX)
         XCTAssertLessThanOrEqual(app.buttons["toggle-input-mode"].frame.maxY, grip.frame.minY)
-        XCTAssertFalse(app.buttons["enter-full-screen"].frame.intersects(app.buttons["show-trackpad"].frame))
+        XCTAssertFalse(app.buttons["pinned-key.41"].waitToExist().frame.intersects(app.buttons["show-trackpad"].frame))
         let value = try XCTUnwrap(app.remoteDisplay.value as? String)
         let fitted = try XCTUnwrap(value.components(separatedBy: ", ").first { $0.hasPrefix("zoom ") })
         grip.tap()
@@ -927,31 +890,18 @@ final class SessionFlowTests: XCTestCase {
     }
 
     @MainActor
-    func testDraggingTheInputButtonToTheTopKeepsNoticesClear() {
+    func testDraggingAButtonToTheTopKeepsNoticesClear() {
         let app = XCUIApplication.minibook(scenario: "fallback", autoConnect: true)
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "Standard"))
         let notice = app.element("session-banner").waitToExist()
-        let mode = app.buttons["toggle-input-mode"].waitToExist()
+        // A key on a wide toolbar, and the button that has them all on a narrow one.
+        let keys = app.buttons["pinned-keys"].waitForExistence(timeout: 5) ? app.buttons["pinned-keys"] : app.buttons["pinned-key.41"]
         let top = app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15))
-        mode.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.15, thenDragTo: top)
+        keys.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.15, thenDragTo: top)
         XCTAssertLessThan(app.element("control-strip").frame.maxY, notice.frame.minY)
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "touch mode"))
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "0 clicks"))
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "0 key presses, 0 clicks"))
         app.buttons["collapse-controls"].tap()
         XCTAssertLessThan(app.buttons["expand-controls"].waitToExist().frame.maxY, notice.frame.minY)
-    }
-
-    @MainActor
-    func testEnteringFullScreenWithTwoTapsDoesNotClickTheDesktop() {
-        let app = XCUIApplication.minibook(autoConnect: true)
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
-        let centre = CGVector(dx: 0.5, dy: 0.5)
-        let top = app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15))
-        let grip = app.buttons["collapse-controls"].waitToExist()
-        grip.coordinate(withNormalizedOffset: centre).press(forDuration: 0.15, thenDragTo: top)
-        app.buttons["enter-full-screen"].waitToExist().coordinate(withNormalizedOffset: centre).doubleTap()
-        app.buttons["exit-full-screen"].waitToExist()
-        XCTAssertTrue((app.remoteDisplay.value as? String ?? "").contains("0 clicks, 0 secondary clicks"))
     }
 
     @MainActor
@@ -1137,7 +1087,7 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “a”"))
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 clicks"))
 
-        app.buttons["toggle-input-mode"].tap()
+        app.tapSessionControl("toggle-input-mode")
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "trackpad mode"))
         XCTAssertTrue(keyboard.exists)
         // The native picker is shorter than the toolbar. Its top and bottom margins still take taps.

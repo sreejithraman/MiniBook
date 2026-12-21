@@ -89,7 +89,7 @@ final class StoreScreenshots: XCTestCase {
         if tidy {
             app.showInputPanel("Hidden")
             app.showControls()
-            if app.buttons["enter-full-screen"].waitForExistence(timeout: 8) { app.enterFullScreen() }
+            if app.navigationBars.firstMatch.waitForExistence(timeout: 8) { app.enterFullScreen() }
         }
         return app
     }

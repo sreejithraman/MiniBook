@@ -182,7 +182,7 @@ struct KeyboardAccessoryBar: View {
     /// The system paste control: hands over the clipboard without the "Allow Paste" prompt. Shown
     /// in every clipboard mode; with sharing off it types the text instead.
     private var pasteButton: some View {
-        SessionPasteControl(session: session, isKeyCap: true)
+        SessionPasteControl(session: session)
     }
 }
 

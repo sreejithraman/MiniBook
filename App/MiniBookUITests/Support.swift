@@ -49,7 +49,7 @@ extension XCUIApplication {
         }
     }
 
-    /// A session command can be on the strip or inside More, depending on the available space.
+    /// A session command can be on the toolbar or inside More, depending on the available space.
     func tapSessionControl(_ identifier: String) {
         showControls()
         if identifier == "open-files", buttons["transfer-indicator"].exists {
@@ -75,7 +75,7 @@ extension XCUIApplication {
     /// Opens the control strip if it is folded into its handle.
     func showControls() {
         // With a panel up its Hide button is where the handle is otherwise.
-        if buttons["connection-menu"].exists || buttons["accessory-dismiss"].exists || buttons["hide-panel"].exists { return }
+        if element("laptop-controls").exists || buttons["accessory-dismiss"].exists || buttons["hide-panel"].exists { return }
         if buttons["collapse-controls"].waitForExistence(timeout: 2) { return }
         buttons["expand-controls"].waitToExist().tap()
         buttons["collapse-controls"].waitToExist()
@@ -143,13 +143,14 @@ extension XCUIApplication {
         XCTAssertEqual(XCTWaiter().wait(for: [landed], timeout: 15), .completed, "nothing reached the clipboard", file: file, line: line)
     }
 
-    /// Opens the paste control's menu (press and hold).
+    /// Opens More's menu of passwords to paste.
     func openPasteMenu() {
         showControls()
-        buttons["toolbar-paste"].waitToExist().press(forDuration: 1.0)
+        buttons["more-menu"].waitToExist().tap()
+        buttons["Paste Password"].waitToExist().tap()
     }
 
-    /// An item of the paste control's menu: "From Clipboard", "Password…" or "Login Password". Found
+    /// An item of that menu: "Password…" or "Login Password". Found
     /// by its title, as the keyboard control's are: in a menu's section the items lose their
     /// accessibility identifiers (iOS 27.0 iPad simulator).
     func pasteMenuItem(_ title: String) -> XCUIElement {
@@ -197,18 +198,28 @@ extension XCUIApplication {
         Thread.sleep(forTimeInterval: 0.8)
     }
 
-    /// Enters full screen from the control strip.
+    /// Enters full screen from More, which hides the title bar.
     func enterFullScreen() {
-        showControls()
-        buttons["enter-full-screen"].waitToExist().tap()
-        XCTAssertTrue(buttons["enter-full-screen"].waitForNonExistence(timeout: 5))
+        tapSessionControl("enter-full-screen")
+        XCTAssertTrue(sessionTitle.waitForNonExistence(timeout: 5))
     }
 
-    /// Leaves full screen from the control strip.
+    /// Leaves full screen from More.
     func exitFullScreen() {
-        showControls()
-        buttons["exit-full-screen"].waitToExist().tap()
-        buttons["enter-full-screen"].waitToExist()
+        tapSessionControl("exit-full-screen")
+        navigationBars.firstMatch.waitToExist()
+    }
+
+    // A hidden navigation bar can still be in the hierarchy. Its title is a button or static text.
+    var sessionTitle: XCUIElement {
+        navigationBars.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Studio Mac")).firstMatch
+    }
+
+    /// Presses one of the toolbar's pinned keys, on the toolbar itself or behind Keys.
+    func tapPinnedKey(_ id: String) {
+        let key = buttons["pinned-\(id)"]
+        if !key.exists { buttons["pinned-keys"].waitToExist().tap() }
+        key.waitToExist().tap()
     }
 
     /// Waits until the remote display reports the given text in its accessibility value.

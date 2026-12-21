@@ -237,7 +237,7 @@ final class LiveConnectionTests: XCTestCase {
         // Device → Mac with the paste control.
         UIPasteboard.general.string = "minibook-device-\(nonce)"
         app.element("clipboard-changed").waitToExist(15)
-        app.buttons["toolbar-paste"].waitToExist().tap()
+        app.tapSessionControl("paste-clipboard")
         app.allowPasteIfAsked()
         XCTAssertTrue(app.element("clipboard-changed").waitForNonExistence(timeout: 10))
         mark("pasted")
@@ -422,7 +422,7 @@ final class LiveConnectionTests: XCTestCase {
         Thread.sleep(forTimeInterval: 2)
         // Filled, a window may still sit under the system's menu bar: smaller than the screen, it
         // shows the session without bars already and offers no full screen of its own.
-        let ownFullScreen = app.buttons["enter-full-screen"].waitForExistence(timeout: 3)
+        let ownFullScreen = app.navigationBars.firstMatch.waitForExistence(timeout: 3)
         if ownFullScreen { app.enterFullScreen() }
         print("LIVE DROP FULL SCREEN: \(ownFullScreen ? "the app's own" : "a filled window under the menu bar"), window \(app.windows.firstMatch.frame)")
         files.activate()

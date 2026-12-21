@@ -1,0 +1,432 @@
+// Copyright © 2026 Sree Raman
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import MiniBookKit
+import RemoteDesktopInteraction
+import SwiftUI
+import UIKit
+
+// MARK: Measurement
+
+extension SessionModel {
+    /// What the toolbar has to show of this session, with its names measured at this text size.
+    func toolbarContents(textSize: DynamicTypeSize, isLaptopRow: Bool = false, hasKeyPreviewToggle: Bool = false) -> ToolbarContents {
+        let computer = ComputerMenu.length(of: ComputerMenu.name(of: self, isLaptopRow: isLaptopRow), textSize: textSize)
+        return ToolbarContents(
+            computerLength: computer,
+            desktopLength: hasDesktopZone ? DesktopZone.length(of: self, textSize: textSize) : nil,
+            hasDisplays: layout.displays.count > 1,
+            pinnedCount: SessionCommandCatalog.pinnedCommands(in: commandContext).count,
+            pageCount: acceptsInput ? deckPages.count : 0,
+            isTransferring: transfers.hasActivity,
+            isLaptopRow: isLaptopRow,
+            hasKeyPreviewToggle: hasKeyPreviewToggle
+        )
+    }
+
+    /// A Mac's apps, or an Omarchy desktop's workspaces. Other desktops have neither.
+    fileprivate var hasDesktopZone: Bool {
+        acceptsInput && (showsWorkspaceStrip || commandContext.desktop == .mac)
+    }
+}
+
+/// The names beside the toolbar's symbols. The toolbar cannot grow in height, so they stop at the
+/// largest size that is not an accessibility one, where the Large Content Viewer takes over.
+private enum ToolbarName {
+    static let largest = DynamicTypeSize.xxxLarge
+
+    static func width(_ text: String, textSize: DynamicTypeSize) -> CGFloat {
+        let size = UIFont.preferredFont(forTextStyle: .subheadline, compatibleWith: traits(textSize)).pointSize
+        let font = UIFont.systemFont(ofSize: size, weight: .semibold)
+        return (text as NSString).size(withAttributes: [.font: font]).width.rounded(.up)
+    }
+
+    static func scaled(_ length: CGFloat, textSize: DynamicTypeSize) -> CGFloat {
+        UIFontMetrics(forTextStyle: .subheadline).scaledValue(for: length, compatibleWith: traits(textSize))
+    }
+
+    private static func traits(_ textSize: DynamicTypeSize) -> UITraitCollection {
+        UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(min(textSize, largest)))
+    }
+}
+
+// MARK: Session
+
+/// What the computer is, with its name where there is room, and its connection's menu.
+struct ComputerMenu: View {
+    let session: SessionModel
+    let contents: ToolbarContents
+    let plan: ToolbarPlan
+
+    var body: some View {
+        let warns = Self.warns(session, isLaptopRow: contents.isLaptopRow)
+        Menu {
+            SessionConnectionMenu(session: session)
+        } label: {
+            HStack(spacing: 6) {
+                Group {
+                    if warns {
+                        Image(systemName: "lock.open.fill").foregroundStyle(.yellow)
+                    } else {
+                        Image(kind: session.kind)
+                    }
+                }
+                .font(.system(size: 17, weight: .medium))
+                if plan.showsNames {
+                    Text(verbatim: Self.name(of: session, isLaptopRow: contents.isLaptopRow))
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .frame(minWidth: plan.showsNames ? contents.computerLength : 36,
+                   maxWidth: plan.showsNames ? contents.computerLength : ToolbarPlan.button, minHeight: ToolbarPlan.button)
+            .contentShape(.rect)
+        }
+        .dynamicTypeSize(...ToolbarName.largest)
+        .tint(.primary)
+        .accessibilityLabel(session.title)
+        .accessibilityValue(session.statusLine)
+        .accessibilityShowsLargeContentViewer { Label { Text(verbatim: session.title) } icon: { Image(kind: session.kind) } }
+        .accessibilityIdentifier("connection-menu")
+    }
+
+    /// Folded like a laptop there is no title bar to say so.
+    private static func warns(_ session: SessionModel, isLaptopRow: Bool) -> Bool {
+        isLaptopRow && !session.computer.isDemo && session.info != nil && !session.isSessionEncrypted
+    }
+
+    static func name(of session: SessionModel, isLaptopRow: Bool) -> String {
+        warns(session, isLaptopRow: isLaptopRow) ? String(localized: "Not Secure") : session.title
+    }
+
+    static func length(of name: String, textSize: DynamicTypeSize) -> CGFloat {
+        // The symbol, the chevron, the gaps between them and a margin at each end.
+        let fixed: CGFloat = 26 + 6 + 6 + 10 + 16
+        return min(fixed + ToolbarName.width(name, textSize: textSize), ToolbarName.scaled(150, textSize: textSize))
+    }
+}
+
+// MARK: Desktop
+
+/// The workspaces under a sliding finger.
+struct WorkspaceSlide: Equatable {
+    var numbers: [Int]
+    var current: Int?
+    var selected: Int?
+}
+
+/// On a Mac, press and slide for ⌘Tab. On an Omarchy desktop, the workspace on screen, with a slide
+/// to another. A tap shows the desktop's own page of the deck.
+struct DesktopZone: View {
+    let session: SessionModel
+    let contents: ToolbarContents
+    let plan: ToolbarPlan
+    let vertical: Bool
+    @Binding var isPressed: Bool
+    @Binding var workspaces: WorkspaceSlide?
+    /// Told before a tap moves the toolbar from under the finger.
+    var willChange: () -> Void = {}
+
+    @State private var start = CGPoint.zero
+
+    private static let space = NamedCoordinateSpace.named("desktop-zone")
+    private static let symbol: CGFloat = 26
+
+    var body: some View {
+        let length = plan.showsNames ? contents.desktopLength ?? ToolbarPlan.desktopSymbol : ToolbarPlan.desktopSymbol
+        let isOpen = session.appSwitch != nil || workspaces != nil
+        HStack(spacing: 7) {
+            symbol.frame(minWidth: Self.symbol)
+            if plan.showsNames {
+                Text(verbatim: Self.name(of: session))
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                    .dynamicTypeSize(...ToolbarName.largest)
+            }
+        }
+        .foregroundStyle(.primary)
+        .frame(width: vertical ? ToolbarPlan.button : length, height: vertical ? length : ToolbarPlan.button)
+        .background { Capsule().fill(.white.opacity(isOpen ? 0.3 : isPressed ? 0.2 : 0.12)).padding(vertical ? .horizontal : .vertical, 4) }
+        .contentShape(.rect)
+        .coordinateSpace(Self.space)
+        .gesture(PressAndSlide(space: Self.space, isPressed: $isPressed, onChange: follow))
+        .sensoryFeedback(.selection, trigger: session.appSwitch?.offset) { _, new in new != nil }
+        .sensoryFeedback(.selection, trigger: workspaces?.selected) { _, new in new != nil }
+        // The number on it is as fresh as the map's.
+        .onAppear { session.desk.beginWatching() }
+        .onDisappear {
+            session.desk.endWatching()
+            session.cancelAppSwitch()
+            workspaces = nil
+            isPressed = false
+        }
+        .modifier(DesktopZoneAccessibility(session: session, title: title, tap: tap))
+    }
+
+    @ViewBuilder private var symbol: some View {
+        if let current = session.showsWorkspaceStrip ? session.desk.state?.currentWorkspace : nil {
+            Text(verbatim: "\(current)")
+                .font(.system(size: 15, weight: .bold, design: .rounded))
+                .frame(minWidth: 24, minHeight: 24)
+                .background(.white.opacity(0.22), in: .rect(cornerRadius: 6))
+        } else {
+            Image(systemName: Self.systemImage(for: session)).font(.system(size: 17, weight: .medium))
+        }
+    }
+
+    private var title: String {
+        guard session.showsWorkspaceStrip else { return String(localized: "App Switcher") }
+        return session.desk.state?.currentWorkspace.map { String(localized: "Workspace \($0)") } ?? String(localized: "Workspaces")
+    }
+
+    private static func name(of session: SessionModel) -> String {
+        guard session.showsWorkspaceStrip else { return String(localized: "Apps") }
+        return session.desk.state?.currentWorkspace == nil ? String(localized: "Workspaces") : String(localized: "Workspace")
+    }
+
+    static func systemImage(for session: SessionModel) -> String {
+        session.showsWorkspaceStrip ? "rectangle.split.3x1" : "rectangle.on.rectangle"
+    }
+
+    static func length(of session: SessionModel, textSize: DynamicTypeSize) -> CGFloat {
+        symbol + 7 + ToolbarName.width(name(of: session), textSize: textSize) + 24
+    }
+
+    private func follow(_ phase: PressAndSlide.Phase, _ location: CGPoint) {
+        let steps = DesktopSlide.steps(vertical ? location.y - start.y : location.x - start.x)
+        switch phase {
+        case .tapped:
+            tap()
+        case .opened:
+            start = location
+            if session.showsWorkspaceStrip {
+                let state = session.desk.state
+                workspaces = WorkspaceSlide(numbers: state?.shownWorkspaces ?? Array(1...5), current: state?.currentWorkspace,
+                                            selected: state?.currentWorkspace)
+            } else {
+                session.beginAppSwitch()
+            }
+        case .moved:
+            if let slide = workspaces {
+                workspaces?.selected = DesktopSlide.workspace(steps, along: slide.numbers, from: slide.current)
+            } else {
+                // A press alone is on the app used before, as ⌘Tab is.
+                session.moveAppSwitch(to: 1 + steps)
+            }
+        case .lifted:
+            if let slide = workspaces, let number = slide.selected, number != slide.current { session.goToWorkspace(number) }
+            workspaces = nil
+            session.finishAppSwitch()
+        case .cancelled:
+            workspaces = nil
+            session.cancelAppSwitch()
+        }
+    }
+
+    private func tap() {
+        guard let page = session.desktopPage else {
+            session.switchToPreviousApp()
+            return
+        }
+        willChange()
+        if page != session.deckPage {
+            session.setDeckPage(page)
+        } else if session.uiState.isDeckDocked {
+            session.setDeckPage(.keyboard)
+        } else {
+            session.setInputPanel(.hidden)
+        }
+    }
+}
+
+/// VoiceOver's way to what a slide does.
+private struct DesktopZoneAccessibility: ViewModifier {
+    let session: SessionModel
+    let title: String
+    let tap: () -> Void
+
+    func body(content: Content) -> some View {
+        let element = content
+            .accessibilityElement(children: .ignore)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityLabel(title)
+            .accessibilityAction { tap() }
+            .accessibilityShowsLargeContentViewer { Label(title, systemImage: DesktopZone.systemImage(for: session)) }
+            .accessibilityIdentifier("desktop-zone")
+        if session.showsWorkspaceStrip {
+            element
+                .accessibilityHint("Shows the workspaces. Swipe up or down to go to another one.")
+                .accessibilityAdjustableAction { direction in
+                    let state = session.desk.state
+                    let step = direction == .increment ? 1 : -1
+                    guard let number = DesktopSlide.workspace(step, along: state?.shownWorkspaces ?? Array(1...5), from: state?.currentWorkspace),
+                          number != state?.currentWorkspace else { return }
+                    session.goToWorkspace(number)
+                }
+        } else {
+            element.accessibilityHint(session.desktopPage == nil
+                ? Text("Switches to the app used before. Press and slide for the others.")
+                : Text("Shows the apps. Press and slide to switch."))
+                .accessibilityAction(named: "Switch to Last App") { session.switchToPreviousApp() }
+        }
+    }
+}
+
+/// What a finger sliding along the Desktop zone is on. The Mac draws its own switcher on the picture,
+/// with its apps, so for ⌘Tab this says only what is held and how far along it is.
+struct DesktopSlidePanel: View {
+    let session: SessionModel
+    let workspaces: WorkspaceSlide?
+    /// The room across the picture.
+    let room: CGFloat
+
+    var body: some View {
+        VStack(spacing: 8) {
+            if let workspaces {
+                numbers(workspaces)
+                Text(workspaces.selected.map { String(localized: "Workspace \($0)") } ?? String(localized: "Slide to choose a workspace"))
+            } else if let offset = session.appSwitch?.offset {
+                HStack(spacing: 8) {
+                    Image(systemName: "chevron.backward").foregroundStyle(offset < 1 ? .primary : .tertiary)
+                    cap("command", isHeld: true)
+                    cap("arrow.right.to.line", isHeld: false)
+                    Image(systemName: "chevron.forward").foregroundStyle(offset > 1 ? .primary : .tertiary)
+                }
+                .font(.system(size: 15, weight: .semibold))
+                Text("⌘ held · \(Self.place(of: offset))")
+            }
+        }
+        .font(.footnote.weight(.semibold))
+        .lineLimit(1)
+        .foregroundStyle(.white)
+        .padding(12)
+        .fixedSize()
+        .glassEffect(.regular.tint(.black.opacity(0.5)), in: .rect(cornerRadius: 22))
+        .environment(\.colorScheme, .dark)
+        // Workspaces and the Mac's switcher both run from left to right, as the finger does.
+        .environment(\.layoutDirection, .leftToRight)
+        .dynamicTypeSize(...ToolbarName.largest)
+        .allowsHitTesting(false)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("desktop-slide")
+    }
+
+    private func numbers(_ slide: WorkspaceSlide) -> some View {
+        // As big as the Mac's switcher has its icons, unless there are too many for the screen.
+        let spacing: CGFloat = 8
+        let size = min(44, max(24, (room - 24) / CGFloat(max(1, slide.numbers.count)) - spacing))
+        return HStack(spacing: spacing) {
+            ForEach(slide.numbers, id: \.self) { number in
+                let isSelected = number == slide.selected
+                Text(verbatim: "\(number)")
+                    .font(.system(size: size * 0.45, weight: .bold, design: .rounded))
+                    .foregroundStyle(isSelected ? .black : .white)
+                    .frame(width: size, height: size)
+                    .background(.white.opacity(isSelected ? 0.94 : 0.16), in: .rect(cornerRadius: size / 4))
+            }
+        }
+    }
+
+    private func cap(_ symbol: String, isHeld: Bool) -> some View {
+        Image(systemName: symbol)
+            .foregroundStyle(isHeld ? .black : .white)
+            .frame(width: 40, height: 36)
+            .background(.white.opacity(isHeld ? 0.94 : 0.16), in: .rect(cornerRadius: 9))
+    }
+
+    private static func place(of offset: Int) -> String {
+        switch offset {
+        case 0: String(localized: "This App")
+        case 1: String(localized: "Last App")
+        case 2...: String(localized: "\(offset) Apps Along")
+        default: String(localized: "\(-offset) Back")
+        }
+    }
+}
+
+// MARK: Pinned
+
+/// A pinned key's face: its symbol, or the words on its cap.
+private struct PinnedKeyFace: View {
+    let command: SessionCommand
+    var size: CGFloat = 18
+
+    var body: some View {
+        if let symbol = command.systemImage {
+            Image(systemName: symbol).font(.system(size: size, weight: .medium))
+        } else {
+            Text(command.keyCap ?? command.title)
+                .font(.system(size: size - 3, weight: .semibold, design: .rounded))
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+        }
+    }
+}
+
+struct PinnedKeyButton: View {
+    let session: SessionModel
+    let command: SessionCommand
+
+    var body: some View {
+        Button { session.run(command) } label: {
+            PinnedKeyFace(command: command)
+                .foregroundStyle(.primary)
+                .controlStripTarget()
+        }
+        .buttonStyle(StripButtonStyle())
+        .accessibilityLabel(command.title)
+        .accessibilityShowsLargeContentViewer { VStack { PinnedKeyFace(command: command); Text(command.title) } }
+        .accessibilityIdentifier(command.pinnedIdentifier)
+    }
+}
+
+/// The pinned keys the toolbar has no room for, in a grid that opens from one button.
+struct PinnedKeysButton: View {
+    let session: SessionModel
+    let commands: [SessionCommand]
+    @State private var isOpen = false
+    @ScaledMetric(relativeTo: .caption) private var cell: CGFloat = 76
+
+    var body: some View {
+        let keys = SessionCommand.pinnedKeys
+        Button { isOpen = true } label: { ControlStripGlyph(systemImage: keys.systemImage ?? "") }
+            .buttonStyle(StripButtonStyle())
+            .accessibilityLabel(keys.title)
+            .accessibilityHint("Shows the keys there is no room for")
+            .accessibilityShowsLargeContentViewer { Label(keys.title, systemImage: keys.systemImage ?? "") }
+            .accessibilityIdentifier(keys.identifier() ?? "")
+            .popover(isPresented: $isOpen) {
+                let width = min(cell, 104)
+                LazyVGrid(columns: Array(repeating: GridItem(.fixed(width), spacing: 8), count: min(3, commands.count)), spacing: 8) {
+                    ForEach(commands, id: \.self) { command in
+                        Button {
+                            session.run(command)
+                            // A key may be wanted again. A shortcut has changed what is on screen.
+                            if case .key = command {} else { isOpen = false }
+                        } label: {
+                            VStack(spacing: 4) {
+                                PinnedKeyFace(command: command, size: 20)
+                                Text(command.title).font(.caption).lineLimit(2).minimumScaleFactor(0.7).multilineTextAlignment(.center)
+                            }
+                            .padding(4)
+                            .frame(width: width)
+                            // Room for a name on two lines, so that every key is as tall.
+                            .frame(minHeight: cell * 0.9)
+                            .background(.white.opacity(0.12), in: .rect(cornerRadius: 12))
+                            .contentShape(.rect)
+                        }
+                        .buttonStyle(StripButtonStyle())
+                        .accessibilityLabel(command.title)
+                        .accessibilityIdentifier(command.pinnedIdentifier)
+                    }
+                }
+                .padding(12)
+                .presentationCompactAdaptation(.popover)
+                .environment(\.colorScheme, .dark)
+            }
+    }
+}

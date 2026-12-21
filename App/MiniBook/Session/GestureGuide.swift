@@ -28,13 +28,18 @@ struct GestureGuide: View {
                         instruction("plus.magnifyingglass", "Zoom", "Pinch the desktop to zoom. Choose Scale to Fit to see the whole desktop.")
                     }
                     if !session.uiState.isDeckDocked {
-                        instruction("arrow.up.and.down.and.arrow.left.and.right", "Move the Toolbar", "Drag the toolbar to any edge. Tap the double chevron to collapse or reopen it.")
+                        instruction("arrow.up.and.down.and.arrow.left.and.right", "Move the Toolbar", "Drag any part of the toolbar to another edge. Tap the double chevron to collapse or reopen it.")
+                    }
+                    if session.acceptsInput, session.showsWorkspaceStrip {
+                        instruction("rectangle.split.3x1", "Change Workspace", "Press the workspace in the toolbar, slide along to another and lift. Tap it to see them all.")
+                    } else if session.acceptsInput, session.commandContext.desktop == .mac {
+                        instruction("rectangle.on.rectangle", "Switch Apps", "Press the apps button in the toolbar and slide to hold ⌘Tab, then lift on the app you want. Tap it to go to the last app.")
                     }
                 }
                 if session.acceptsInput {
                     Section("Typing") {
                         if session.uiState.isDeckDocked {
-                            instruction("keyboard", "Mac Keyboard", "Use the switch on the right to choose the Mac keyboard or a larger trackpad.")
+                            instruction("keyboard", "Mac Keyboard", "Use the switch at the end of the toolbar to choose the Mac keyboard or a larger trackpad.")
                         } else {
                             instruction("keyboard", "Keyboard and Trackpad", "Tap a panel in the toolbar, or press and slide across them. Swipe along the row above the keyboard for more keys. Tap the keyboard with a down arrow to hide the panel.")
                         }
@@ -44,7 +49,7 @@ struct GestureGuide: View {
                         instruction("command", "Modifier Keys", "Tap once for the next key, twice to lock, and again to release.")
                         instruction("square.and.pencil", "Compose Text", "Type or dictate on this device, then tap Send to type the finished text on the computer.")
                         if !session.computer.isDemo {
-                            instruction("doc.on.clipboard", "Paste", "Tap the clipboard to paste from this device. Tap ⌘V below the trackpad to paste from the computer’s clipboard.")
+                            instruction("doc.on.clipboard", "Paste", "Choose Paste in More to paste from this device. Tap ⌘V below the trackpad to paste from the computer’s clipboard.")
                         }
                     }
                 }

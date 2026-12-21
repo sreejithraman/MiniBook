@@ -294,17 +294,6 @@ final class ScreenshotTests: XCTestCase {
             app.pasteMenuItem("Password…").waitToExist().tap()
             app.secureTextFields["password-entry-field"].waitToExist()
         }
-        // Pressing the glyph reads the clipboard, which XCUITest cannot do before iOS 27.
-        guard #available(iOS 27, *) else { return }
-        // Emptied, so that what the app pastes is its own: the simulated Mac's copy.
-        UIPasteboard.general.items = []
-        capture("28d-session-paste-tip", autoConnect: true) { app in
-            waitForSession(app)
-            app.waitForTheMacsCopy()
-            app.showControls()
-            app.buttons["toolbar-paste"].waitToExist().tap()
-            app.staticTexts["Paste Passwords"].waitToExist()
-        }
     }
 
     @MainActor
@@ -581,6 +570,31 @@ final class ScreenshotTests: XCTestCase {
             app.showControls()
             app.buttons["more-menu"].waitToExist().tap()
             app.buttons["Disconnect"].waitToExist()
+        }
+    }
+
+    /// The toolbar's zones: whole, in a phone's landscape, down a side, and with its keys open.
+    @MainActor
+    func testToolbarZones() {
+        capture("75-toolbar", autoConnect: true) { app in waitForSession(app) }
+        capture("76-toolbar-omarchy", scenario: "omarchy", autoConnect: true) { app in
+            app.element("desktop-zone").waitToExist(30)
+        }
+        capture("77-toolbar-down-the-side", autoConnect: true) { app in
+            waitForSession(app)
+            let left = app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.5))
+            app.buttons["collapse-controls"].waitToExist().coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                .press(forDuration: 0.15, thenDragTo: left)
+        }
+        capture("78-toolbar-landscape", autoConnect: true, settle: 2) { app in
+            waitForSession(app)
+            XCTAssertTrue(app.turnToLandscape())
+        }
+        XCUIDevice.shared.orientation = .portrait
+        capture("79-toolbar-keys-open", autoConnect: true) { app in
+            waitForSession(app)
+            if app.buttons["pinned-keys"].exists { app.buttons["pinned-keys"].tap() }
+            app.buttons["pinned-screenshots.selection"].waitToExist()
         }
     }
 
