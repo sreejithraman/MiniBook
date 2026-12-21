@@ -1,6 +1,7 @@
 // Copyright © 2026 Turing Software, LLC
 // SPDX-License-Identifier: Apache-2.0
 
+import AVFAudio
 import Foundation
 import RemoteDesktopCore
 import RemoteDesktopInteraction
@@ -66,6 +67,13 @@ private func heard(_ text: String, final isFinal: Bool = true, _ start: Double, 
         // Punctuation settled on its own, with no length, at the end of the last phrase.
         #expect(transcript.receive(DictationSegment("!", isFinal: true, start: 2.3, end: 2.3)) == "!")
         #expect(transcript.typed == "Meet me at the café at noon.!")
+    }
+
+    /// The microphone is set up so that the remote computer's sound from the speaker is not heard
+    /// as speech, and is not turned down either.
+    @Test func theMicrophoneCancelsTheDevicesOwnSoundWithoutDuckingIt() {
+        #expect(DictationInput.dictation.cancelsEcho)
+        #expect(DictationInput.dictation.otherAudioDucking == .min)
     }
 
     @Test func lineBreaksAndTabsBecomeSpacesSoNothingIsSubmitted() {

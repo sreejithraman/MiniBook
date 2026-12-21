@@ -160,6 +160,25 @@ private extension DictationSegment {
     }
 }
 
+/// How the microphone listens while dictating.
+struct DictationInput: Equatable {
+    /// Voice processing takes whatever the device plays (the remote computer's sound, VoiceOver)
+    /// out of what the microphone hears, so it is not typed.
+    var cancelsEcho: Bool
+    /// How far voice processing turns other audio down meanwhile. The remote computer's sound
+    /// should go on as it was.
+    var otherAudioDucking: AVAudioVoiceProcessingOtherAudioDuckingConfiguration.Level
+
+    static let dictation = DictationInput(cancelsEcho: true, otherAudioDucking: .min)
+
+    /// Only while the node's engine is stopped.
+    func apply(to node: AVAudioInputNode) throws {
+        try node.setVoiceProcessingEnabled(cancelsEcho)
+        guard cancelsEcho else { return }
+        node.voiceProcessingOtherAudioDuckingConfiguration = .init(enableAdvancedDucking: false, duckingLevel: otherAudioDucking)
+    }
+}
+
 /// The microphone, from opening to closing, feeding converted buffers to the analyser.
 ///
 /// Everything it holds is confined to `queue`, where the engine is started, restarted and stopped,
@@ -220,6 +239,9 @@ private final class Microphone: @unchecked Sendable {
         guard let format, let input else { throw DictationFailure.interrupted }
         let engine = AVAudioEngine()
         let node = engine.inputNode
+        // Where voice processing is unavailable (a simulator, some routes), dictation still listens.
+        try? DictationInput.dictation.apply(to: node)
+        // Read after voice processing, which can change the microphone's format.
         let natural = node.outputFormat(forBus: 0)
         guard natural.sampleRate > 0, let converter = AVAudioConverter(from: natural, to: format) else {
             throw DictationFailure.interrupted
