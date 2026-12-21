@@ -176,6 +176,8 @@ private final class Microphone: @unchecked Sendable {
     private var observers: [any NSObjectProtocol] = []
     /// Nothing more is heard or opened. The input stream has ended, which ends the analysis.
     private var isStopped = false
+    /// The audio session is in the recording category, to be put back on stopping.
+    private var isRecording = false
 
     init(stoppedByItself: @escaping @Sendable () -> Void) {
         self.stoppedByItself = stoppedByItself
@@ -200,15 +202,14 @@ private final class Microphone: @unchecked Sendable {
         // Stopped before it began listening: there is nothing to settle.
         guard !isStopped else { throw CancellationError() }
         try Self.activateAudioSession()
+        isRecording = true
         let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream()
         self.format = format
         input = continuation
         do {
             try startEngine()
         } catch {
-            input = nil
-            continuation.finish()
-            Self.restoreAudioSession()
+            stopOnQueue()
             throw DictationFailure.interrupted
         }
         observe()
@@ -282,11 +283,16 @@ private final class Microphone: @unchecked Sendable {
         observers = []
         input?.finish()
         input = nil
-        guard let engine else { return }
-        engine.stop()
-        engine.inputNode.removeTap(onBus: 0)
-        self.engine = nil
-        Self.restoreAudioSession()
+        if let engine {
+            engine.stop()
+            engine.inputNode.removeTap(onBus: 0)
+            self.engine = nil
+        }
+        // Also after a restart that found no microphone, which leaves no engine.
+        if isRecording {
+            isRecording = false
+            Self.restoreAudioSession()
+        }
     }
 
     /// Recording shares the app's audio session with the remote computer's sound, which goes on

@@ -224,6 +224,24 @@ private func heard(_ text: String, final isFinal: Bool = true, _ start: Double, 
         #expect(model.dictation == nil)
     }
 
+    @Test func anInterruptionThatNeverSettlesStillSaysWhy() async throws {
+        let engine = ManualDictation()
+        var fixture = try Fixture()
+        fixture.dictation = engine
+        fixture.clock = InstantClock()
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        model.startDictation()
+        engine.send(.listening)
+        engine.send(.finishing)
+        try await waitUntil { model.dictation?.phase == .failed(.interrupted) }
+        engine.send(heard("too late", 0, 1))
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(model.inputTally.typed.isEmpty)
+        model.stopDictation()
+        #expect(model.dictation == nil)
+    }
+
     @Test func aHardwareModifierHeldDownIsLetGoBeforeWords() async throws {
         let engine = ManualDictation()
         var fixture = try Fixture()

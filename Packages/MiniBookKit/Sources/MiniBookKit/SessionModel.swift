@@ -2781,7 +2781,13 @@ public final class SessionModel: Identifiable {
         dictationTimeout = Task { [weak self] in
             try? await clock.sleep(for: timeout)
             guard !Task.isCancelled, let self, self.dictationGeneration == generation else { return }
+            let saysWhy = self.dictation?.endsUnexpectedly == true
             self.cancelDictation()
+            if saysWhy {
+                var state = DictationState()
+                state.phase = .failed(.interrupted)
+                self.dictation = state
+            }
         }
     }
 
