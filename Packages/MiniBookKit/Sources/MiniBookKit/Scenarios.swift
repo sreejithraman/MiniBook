@@ -13,12 +13,19 @@ public final class ScriptedBackend: RemoteDesktopBackend {
     /// The scenario for the first connection, the second, and so on. The last one repeats.
     public let scenarios: [SimulationScenario]
     public let claimedModes: [SessionMode]
+    /// Locks the simulated Mac a moment into every connection.
+    let lockScreen: ScriptedLockScreen?
     private let attempts = Mutex(0)
 
-    public init(scenarios: [SimulationScenario], claimedModes: [SessionMode]? = nil) {
+    public convenience init(scenarios: [SimulationScenario], claimedModes: [SessionMode]? = nil) {
+        self.init(scenarios: scenarios, claimedModes: claimedModes, lockScreen: nil)
+    }
+
+    init(scenarios: [SimulationScenario], claimedModes: [SessionMode]?, lockScreen: ScriptedLockScreen?) {
         precondition(!scenarios.isEmpty)
         self.scenarios = scenarios
         self.claimedModes = claimedModes ?? scenarios[0].offeredModes
+        self.lockScreen = lockScreen
     }
 
     public var descriptor: BackendDescriptor {
@@ -36,7 +43,9 @@ public final class ScriptedBackend: RemoteDesktopBackend {
             defer { count += 1 }
             return min(count, scenarios.count - 1)
         }
-        return try await SimulatedBackend(scenario: scenarios[index]).connect(request)
+        let session = try await SimulatedBackend(scenario: scenarios[index]).connectSimulated(request)
+        lockScreen?.play(on: session)
+        return session
     }
 }
 
@@ -75,6 +84,8 @@ public struct ScenarioSetup: Sendable {
     var hyprland: ScriptedHyprland?
     /// What the pretend SSH server's shell reaches: the apps of a Mac.
     var mac: ScriptedMac?
+    /// The simulated Mac locks a moment after connecting.
+    var lockScreen: ScriptedLockScreen?
 
     public init(_ scenario: SimulationScenario) {
         scenarios = [scenario]
@@ -82,7 +93,7 @@ public struct ScenarioSetup: Sendable {
 
     /// A new back end that plays this setup from its first connection.
     public func makeBackend() -> ScriptedBackend {
-        ScriptedBackend(scenarios: scenarios, claimedModes: claimedModes)
+        ScriptedBackend(scenarios: scenarios, claimedModes: claimedModes, lockScreen: lockScreen)
     }
 }
 
@@ -97,6 +108,7 @@ public enum ScenarioCatalog {
         "fallback", "unreliable-network", "fit-to-device", "busy", "tunnel-failed", "local-network-denied", "drop",
         "remote-closed", "files-send-only", "file-drag", "remote-drag", "omarchy", "omarchy-new", "omarchy-asleep", "showcase",
         "mac-apps",
+        "locked",
     ]
 
     /// A screen-sized desktop that fills quickly and animates gently.
@@ -303,6 +315,13 @@ public enum ScenarioCatalog {
             var setup = ScenarioSetup(scenario)
             setup.providesSSH = true
             setup.mac = ScriptedMac()
+            return setup
+        case "locked":
+            // The Mac locks a moment after connecting, and unlocks for its password and Return. Its
+            // password needs Face ID, which the simulated device owner always passes.
+            var setup = ScenarioSetup(scenario)
+            setup.primaryComputer = { $0.passwordProtection.requiresUserPresence = true }
+            setup.lockScreen = ScriptedLockScreen(password: scenario.account?.password ?? "")
             return setup
         case "remote-closed":
             scenario.disconnect = (.seconds(3), .remoteClosed(detail: nil))

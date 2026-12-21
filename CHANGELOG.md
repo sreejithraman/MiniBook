@@ -11,6 +11,10 @@ made from the section for its version, so write entries as plain text for tester
   their icons. Tap one to bring it to the front, or touch and hold it to hide or quit it. It also
   shows the Mac's battery and has a Sleep button. Without SSH, its keys still switch apps, hide or
   quit the app in front, and open Spotlight and Mission Control.
+- When your Mac shows its lock screen or asks for a password, MiniBook offers Unlock (or Fill
+  Password) at the top of the screen. Tap it to type the Mac's saved password, after Face ID if
+  you set the password to need it. MiniBook doesn't press Return for you, so press it yourself to
+  sign in.
 - Each computer now shows what it is beside its name: a MacBook, iMac, Mac mini, Mac Studio or Mac
   Pro, or the Omarchy logo for an Omarchy desktop. Macs on your network say which Mac they are, so
   even one you haven't connected to yet gets its icon. VoiceOver reads it too.
