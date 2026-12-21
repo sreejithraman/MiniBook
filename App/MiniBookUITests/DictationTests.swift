@@ -17,7 +17,7 @@ final class DictationTests: XCTestCase {
         app.tapSessionControl("dictate")
         app.element("dictation-bar").waitToExist()
         // The first phrase is typed while the second is still being heard.
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “Meet me at the café"), "\(app.remoteDisplay.value ?? "")")
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “Meet me at the café”"), "\(app.remoteDisplay.value ?? "")")
         attach(app, "dictation-first-phrase")
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “Meet me at the café at noon tomorrow.”, 0 key presses"), "\(app.remoteDisplay.value ?? "")")
         // The run ends by itself once everything heard is typed.

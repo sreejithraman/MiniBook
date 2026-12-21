@@ -359,6 +359,34 @@ private func heard(_ text: String, final isFinal: Bool = true, _ start: Double, 
         #expect(model.inputTally.typed.isEmpty)
     }
 
+    @Test func aPasswordFieldThatOnlyFlickersLeavesDictationRunning() async throws {
+        let engine = ManualDictation()
+        var fixture = try Fixture()
+        fixture.dictation = engine
+        fixture.secureInputSettleDelay = .seconds(5)
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        session.simulateNotice(.remoteSecureInput(true))
+        try await waitUntil { !model.canStartDictation }
+        session.simulateNotice(.remoteSecureInput(false))
+        try await waitUntil { model.canStartDictation }
+
+        model.startDictation()
+        engine.send(.listening)
+        try await waitUntil { model.dictation?.phase == .listening }
+        session.simulateNotice(.remoteSecureInput(true))
+        try await Task.sleep(for: .milliseconds(50))
+        engine.send(heard("my secret", final: false, 0, 1))
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(model.dictation?.heard.isEmpty == true)
+        session.simulateNotice(.remoteSecureInput(false))
+        try await Task.sleep(for: .milliseconds(50))
+        engine.send(heard("hello", 1, 2))
+        try await waitUntil { model.inputTally.typed == "hello" }
+        #expect(model.dictation?.phase == .listening)
+    }
+
     @Test func oneSessionDictatesAtATime() async throws {
         let engine = ManualDictation()
         var first = try Fixture()
