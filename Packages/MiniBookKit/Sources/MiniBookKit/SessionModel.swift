@@ -261,8 +261,9 @@ public final class SessionModel: Identifiable {
     @ObservationIgnored private var networkChanges: AsyncStream<Void>?
     /// Attempts begun by changes of network since the user last did something about the failure.
     @ObservationIgnored private var networkRetries = 0
-    /// Whether connecting may wake the computer first. Not once its session was lost, until the
-    /// user asks to connect again: a Mac that stopped answering may have been put to sleep from it.
+    /// Whether connecting may wake the computer first. Not once its session was lost or put away
+    /// while the app was in the background, until the user asks to connect again: a Mac that
+    /// stopped answering meanwhile may have been put to sleep on purpose.
     @ObservationIgnored private var mayWake = true
     /// The app is in the background: nothing is drawn.
     @ObservationIgnored public private(set) var isInBackground = false
@@ -1065,6 +1066,15 @@ public final class SessionModel: Identifiable {
     /// The desktop's own name for Command is Super, and most of its shortcuts start with it.
     public var callsCommandSuper: Bool { info?.desktopEnvironment == .hyprland }
 
+    /// Through a Mac's own Screen Sharing, the laptop keyboard's top row is a MacBook's: the keys
+    /// the Mac acts on itself, with their F-keys behind fn. Other servers, even in front of a Mac,
+    /// take no Mission Control key, so their row stays F-keys; Omarchy has its workspaces there.
+    /// Dictation and Do Not Disturb need sealed input, which carries the Mac's own key codes.
+    public var systemKeys: Set<MacSystemKey> {
+        guard let info, info.takesMacKeys else { return [] }
+        return MacSystemKey.available(takingMacKeyCodes: info.takesMacKeyCodes)
+    }
+
     /// The Omarchy laptop layout has a dedicated menu key to the right of Space.
     public func isOmarchyMenuKey(_ key: MacKeyboardLayout.Key) -> Bool {
         callsCommandSuper && key.key == .rightCommand
@@ -1813,6 +1823,8 @@ public final class SessionModel: Identifiable {
             let ssh = takeTunnel()
             attempt += 1
             heldReconnect = 0
+            // The Mac may be put to sleep before the app returns: see ``mayWake``.
+            mayWake = false
             phase = .reconnecting(attempt: 1)
             await session.disconnect()
             await ssh?.close()
@@ -2626,6 +2638,9 @@ public final class SessionModel: Identifiable {
             perform(OmarchyShortcut.menu)
         } else if case .modifier(let modifier) = key.role {
             tapModifier(modifier, side: key.modifierSide)
+        } else if case .system(let system) = key.role, !keyboard.modifiers.contains(.function) {
+            // Once, however long it is held: it does not repeat.
+            perform(system.shortcut)
         } else {
             guard beginKeyPress(key.key, source: .onScreen) else { return }
         }
@@ -3071,6 +3086,13 @@ public final class SessionModel: Identifiable {
         let held = keyboard.modifiers
         let capitalized = held.contains(.capsLock) && key.label.first?.isLetter == true
         return held.hasShift || capitalized ? shifted : key.label
+    }
+
+    /// What assistive technologies call a deck key: a top-row key is its F-key while fn is in
+    /// effect, because that is what it then sends.
+    public func deckAccessibilityName(for key: MacKeyboardLayout.Key) -> String {
+        if case .system = key.role, keyboard.modifiers.contains(.function) { return key.label }
+        return key.accessibilityName
     }
 
     /// A key went down, on the on-screen keyboard or a hardware one. Auto-repeats from the system

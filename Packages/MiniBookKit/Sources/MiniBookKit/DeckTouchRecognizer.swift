@@ -23,7 +23,8 @@ import RemoteDesktopInteraction
 /// Keys go down in the order they were touched: a key is sent only after every key touched before
 /// it, which keeps fast, overlapping typing in order and a held modifier ahead of its letter. A
 /// modifier latches when tapped, so it is never held and never counted as moving with another
-/// finger.
+/// finger. fn's latch lasts one key, but a finger kept on fn still means fn: each top-row key touched
+/// while it is down is its F-key, as on a MacBook, however the two fingers lift.
 ///
 /// Points are in the coordinates of the deck's surface, as ``DeckLayout`` gives them; times are the
 /// touches' timestamps.
@@ -129,7 +130,7 @@ struct DeckTouchRecognizer: Sendable, Hashable {
             case .began:
                 let trackpadFinger = isTrackpad(sample.location) || (hitTested && claimedWhileGrown)
                 guard trackpadFinger || (acceptsKeys && keys.contains(sample.location)) || hitTested else { continue }
-                let role: Role = trackpadFinger ? .trackpad : .pending(acceptsKeys ? key(at: sample.location) : nil)
+                let role: Role = trackpadFinger ? .trackpad : .pending(acceptsKeys ? key(at: sample.location).map(typed) : nil)
                 fingers[sample.id] = Finger(role: role, start: sample.location, last: sample.location, startTime: sample.timestamp, order: nextOrder)
                 nextOrder += 1
                 if role == .trackpad { trackpad.append(sample) }
@@ -220,6 +221,23 @@ struct DeckTouchRecognizer: Sendable, Hashable {
 
     private func key(at point: ViewPoint) -> MacKeyboardLayout.Key? {
         keyFrames.first { $0.frame.contains(point) }?.key
+    }
+
+    /// The key a finger landing now types: a top-row key's F-key while another finger is on fn.
+    /// Settled as it lands, so it holds whichever finger lifts first.
+    private func typed(_ key: MacKeyboardLayout.Key) -> MacKeyboardLayout.Key {
+        guard case .system = key.role else { return key }
+        let fnIsHeld = fingers.values.contains { finger in
+            switch finger.role {
+            case .pending(let held?), .tappedModifier(let held): return held.role == .modifier(.function)
+            default: return false
+            }
+        }
+        guard fnIsHeld else { return key }
+        var functionKey = key
+        functionKey.role = .function
+        functionKey.accessibilityName = key.label
+        return functionKey
     }
 
     fileprivate static func isModifier(_ key: MacKeyboardLayout.Key) -> Bool {

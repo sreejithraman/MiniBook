@@ -677,6 +677,45 @@ Keys are X11 keysyms in `KeyEvent` (`0x04`) or inside `0x10` blocks.
   "ee", not "é".
 - Typed text with quotes, `&` and non-ASCII letters arrives intact; Return, ⌘N, ⌘Q and ⌘⇧3 act.
 
+### System keys
+
+What a MacBook's top-row keys can do through Screen Sharing. The static analysis is of macOS
+27.2.1's ScreensharingAgent (`HandleVendorKeysym`, `KeyMapDictionary_ConvertKeysym` and
+`PostKeyEvent`). The live results are from `LiveSystemKeyCheck` against a macOS 27.3 VM, in
+Standard mode with sealed input, one session per key, read from its pictures *(live, 2026-12-21)*:
+
+| Key (MacBook) | Acts on the Mac | Sent as |
+|---|---|---|
+| F1, F2 brightness | not known | neither keysym `0x1008FF02`/`03` nor key code 144/145 acted, but the VM has no display brightness to change, so this settles nothing |
+| F3 Mission Control | yes | Apple's keysym `0x1008FD02`, on its press alone; key code 160 too |
+| F4 Spotlight | yes | ⌘Space, or key code 177 |
+| F5 Dictation | yes | key code 176 (it asks to turn Dictation on where it is off) |
+| F6 Do Not Disturb | yes | key code 178, a toggle |
+| F7–F9 media | no | X11's `0x1008FF14`/`16`/`17` |
+| F10–F12 volume | no | neither `0x1008FF11`–`13` nor key codes 72–74: the volume stays as it was |
+
+- **Apple's own keysyms go to the Dock before anything else is looked up** *(static, and live for
+  `FD00`–`FD03`)*: `0x1008FD00` the Applications panel (Launchpad's successor), `0x1008FD01` Show
+  Desktop, `0x1008FD02` Mission Control and `0x1008FD03` the front app's windows, whatever the Mac's
+  keyboard shortcuts are. The handler runs for the key's release as well as its press: sent as a
+  press and a release, `0x1008FD00` opens the panel and closes it again at once.
+- **The keysym table** covers the modifiers, the editing and arrow keys, the keypad and F1–F20,
+  and nothing for brightness, volume or the media keys (X11's `XF86` keysyms), which the agent logs
+  as "unable to handle keysym".
+- **With flags `03` the agent posts the viewer's key code as it is**, as an ordinary keyboard event
+  (except Help, `0x72`). The key code goes in the sealed key block's last two bytes, after the
+  keyboard type `0x5b` (`EncryptedInputEvent.keyBlock`), so only sealed input can carry one. A
+  Mac acts on such a key itself where it is an ordinary key event (Dictation, Do Not Disturb,
+  Spotlight, Mission Control, Applications 131), but not for volume: the agent never posts the
+  system-defined events a Mac's own volume and media keys make. Brightness key codes 144/145 are
+  ordinary key events too; whether a Mac laptop acts on them through Screen Sharing is still to be
+  checked on one *(unverified)*.
+- MiniBook's laptop keyboard sends Mission Control as `0x1008FD02`, once as a press and never held
+  (both backends treat every `0x1008FDxx` keysym so), and Spotlight as ⌘Space, which needs no
+  sealed input. Dictation and Do Not Disturb go as key codes 176 and 178, each as one tap when
+  pressed, and only where input is sealed (`SessionInfo.takesMacKeyCodes`); elsewhere F5 and F6
+  stay F-keys. The row appears only through a Mac's own Screen Sharing (`SessionInfo.takesMacKeys`).
+
 ### Pointer
 
 - Positions are framebuffer pixels in both dialects.
