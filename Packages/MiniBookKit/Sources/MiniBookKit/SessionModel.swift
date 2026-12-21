@@ -259,8 +259,9 @@ public final class SessionModel: Identifiable {
     @ObservationIgnored private var networkChanges: AsyncStream<Void>?
     /// Attempts begun by changes of network since the user last did something about the failure.
     @ObservationIgnored private var networkRetries = 0
-    /// Whether connecting may wake the computer first. Not once its session was lost, until the
-    /// user asks to connect again: a Mac that stopped answering may have been put to sleep from it.
+    /// Whether connecting may wake the computer first. Not once its session was lost or put away
+    /// while the app was in the background, until the user asks to connect again: a Mac that
+    /// stopped answering meanwhile may have been put to sleep on purpose.
     @ObservationIgnored private var mayWake = true
     /// The app is in the background: nothing is drawn.
     @ObservationIgnored public private(set) var isInBackground = false
@@ -1727,6 +1728,8 @@ public final class SessionModel: Identifiable {
             let ssh = takeTunnel()
             attempt += 1
             heldReconnect = 0
+            // The Mac may be put to sleep before the app returns: see ``mayWake``.
+            mayWake = false
             phase = .reconnecting(attempt: 1)
             await session.disconnect()
             await ssh?.close()

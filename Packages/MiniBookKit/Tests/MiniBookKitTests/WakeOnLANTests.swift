@@ -637,6 +637,39 @@ private final class SleepingNetwork: Sendable {
         model.disconnect()
     }
 
+    /// Parked while the app was away, the session fails to come back because the Mac was put to
+    /// sleep meanwhile. Returning to the app again dials once more without waking it; only the user
+    /// asking again does.
+    @Test func aSessionThatFailedToComeBackIsNotWokenByItself() async throws {
+        var unreachable = fastScenario()
+        unreachable.failure = (.reachingHost, .unreachable(host: "test.local", detail: ""))
+        let network = SleepingNetwork(isAwake: true)
+        var fixture = try Fixture([fastScenario(), unreachable])
+        fixture.computer.wakeAddress = mac
+        fixture.repository.save(fixture.computer, now: Date(timeIntervalSince1970: 0))
+        fixture.network = network.surroundings
+        let model = try await fixture.connectedModel()
+        let backend = fixture.backend
+        model.sceneDidResignActive()
+        model.sceneDidEnterBackground()
+        await model.backgroundTimeExpired()
+        network.fallAsleep()
+        model.sceneWillEnterForeground()
+        model.sceneDidBecomeActive()
+        try await waitUntil { if case .failed = model.phase { true } else { false } }
+        let attempts = backend.attempts
+        model.sceneDidResignActive()
+        model.sceneDidEnterBackground()
+        model.sceneWillEnterForeground()
+        model.sceneDidBecomeActive()
+        try await waitUntil { backend.attempts > attempts }
+        try await waitUntil { if case .failed = model.phase { true } else { false } }
+        #expect(network.wakes.isEmpty)
+        model.reconnect()
+        try await waitUntil(timeout: .seconds(10)) { !network.wakes.isEmpty }
+        model.disconnect()
+    }
+
     /// Reconnecting by itself gives up, and the app comes back from the background to dial once
     /// more: still not a wake. The user asking again is.
     @Test func onlyAskingAgainWakesAfterALostSession() async throws {
