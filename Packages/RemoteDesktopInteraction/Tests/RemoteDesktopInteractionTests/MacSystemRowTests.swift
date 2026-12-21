@@ -48,7 +48,7 @@ import Testing
 
     /// Mission Control goes as Apple's own key, which a Mac opens itself.
     @Test func missionControlIsOneStrokeOfItsOwnKey() {
-        let events = MacSystemKey.missionControl.events(modifiers: [])
+        let events = MacSystemKey.missionControl.shortcut.events
         #expect(events == [
             .key(KeyEvent(key: .missionControl, phase: .down)),
             .key(KeyEvent(key: .missionControl, phase: .up)),
@@ -60,7 +60,8 @@ import Testing
 
     /// Do Not Disturb has no keysym: it goes as its own key, which a Mac takes as its key code.
     @Test func doNotDisturbIsOneStrokeOfTheMacsKeyCode() {
-        #expect(MacSystemKey.doNotDisturb.events(modifiers: .function.union(.leftShift)) == [
+        let chord = MacSystemKey.doNotDisturb.shortcut.chord(holding: .function.union(.leftShift))
+        #expect(chord.press + chord.release == [
             .key(KeyEvent(key: .doNotDisturb, modifiers: .leftShift, phase: .down)),
             .key(KeyEvent(key: .doNotDisturb, modifiers: .leftShift, phase: .up)),
         ])
@@ -79,12 +80,15 @@ import Testing
         #expect(without.key(withID: "f3")?.role == .system(.missionControl))
     }
 
-    /// A Mac has no key of its own for Spotlight over Screen Sharing; its shortcut opens it.
+    /// Spotlight is ⌘Space, which needs no sealed input; the others are their own keys alone.
     @Test func spotlightIsItsShortcut() throws {
-        let shortcut = try #require(ShortcutCatalog.shortcut(withID: "system.spotlight"))
-        #expect(MacSystemKey.spotlight.shortcut == shortcut)
-        #expect(MacSystemKey.spotlight.events(modifiers: []) == shortcut.events)
-        #expect(MacSystemKey.missionControl.shortcut == nil)
+        #expect(MacSystemKey.spotlight.shortcut == ShortcutCatalog.shortcut(withID: "system.spotlight"))
+        #expect(MacSystemKey.spotlight.shortcut.symbols == "⌘Space")
+        #expect(MacSystemKey.missionControl.shortcut.key == .missionControl)
+        #expect(MacSystemKey.dictation.shortcut.key == .dictation)
+        for key in MacSystemKey.allCases where key != .spotlight {
+            #expect(key.shortcut.modifiers.isEmpty)
+        }
     }
 
     /// With fn held, the key is the F-key in its place, as on a MacBook.

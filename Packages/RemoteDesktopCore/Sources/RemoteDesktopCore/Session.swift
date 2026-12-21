@@ -76,8 +76,9 @@ public struct SessionInfo: Sendable, Hashable {
     public var isServerAuthenticated: Bool
     /// The remote desktop, where the back end can tell that it is not a Mac's; `nil` otherwise.
     public var desktopEnvironment: DesktopEnvironment?
-    /// The server is a Mac's own Screen Sharing and takes a Mac keyboard's keys: Option as Command,
-    /// and Apple's keysyms such as Mission Control. Other servers take an X11 keyboard's.
+    /// The server is a Mac's own Screen Sharing and takes a Mac keyboard's keys
+    /// (``X11Keysym/ModifierStyle/mac``): Option as Meta, and Apple's keysyms such as Mission
+    /// Control. Other servers take an X11 keyboard's.
     public var takesMacKeys: Bool
     /// The Mac takes a Mac keyboard's own key codes too (``KeyCode/macKeyCode``), which only sealed
     /// input carries: keys with no keysym, such as Do Not Disturb.

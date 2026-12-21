@@ -1042,8 +1042,6 @@ public final class SessionModel: Identifiable {
         return MacSystemKey.available(takingMacKeyCodes: info.takesMacKeyCodes)
     }
 
-    public var showsSystemRow: Bool { !systemKeys.isEmpty }
-
     /// The Omarchy laptop layout has a dedicated menu key to the right of Space.
     public func isOmarchyMenuKey(_ key: MacKeyboardLayout.Key) -> Bool {
         callsCommandSuper && key.key == .rightCommand
@@ -2486,23 +2484,12 @@ public final class SessionModel: Identifiable {
         } else if case .modifier(let modifier) = key.role {
             tapModifier(modifier, side: key.modifierSide)
         } else if case .system(let system) = key.role, !keyboard.modifiers.contains(.function) {
-            pressSystemKey(system)
+            // Once, however long it is held: it does not repeat.
+            perform(system.shortcut)
         } else {
             guard beginKeyPress(key.key, source: .onScreen) else { return }
         }
         onDeckKey?(key.key)
-    }
-
-    /// What a MacBook's top-row key does without fn, once: it does not repeat while held.
-    public func pressSystemKey(_ key: MacSystemKey) {
-        guard acceptsInput else { return }
-        if let shortcut = key.shortcut {
-            perform(shortcut)
-            return
-        }
-        commitAccessoryModifiers()
-        send(key.events(modifiers: keyboard.modifiers))
-        consumeOneShotModifiers()
     }
 
     private func runTouches(_ samples: [TouchSample], on surface: TouchSurface) {
@@ -2797,6 +2784,13 @@ public final class SessionModel: Identifiable {
         let held = keyboard.modifiers
         let capitalized = held.contains(.capsLock) && key.label.first?.isLetter == true
         return held.hasShift || capitalized ? shifted : key.label
+    }
+
+    /// What assistive technologies call a deck key: a top-row key is its F-key while fn is in
+    /// effect, because that is what it then sends.
+    public func deckAccessibilityName(for key: MacKeyboardLayout.Key) -> String {
+        if case .system = key.role, keyboard.modifiers.contains(.function) { return key.label }
+        return key.accessibilityName
     }
 
     /// A key went down, on the on-screen keyboard or a hardware one. Auto-repeats from the system

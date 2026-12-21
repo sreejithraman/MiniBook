@@ -91,13 +91,14 @@ private extension RemoteSession {
         session.key(.a, "a", .down)
         await until("the input") { mac.sealedInput.count >= 5 }
         let sealed = mac.sealedInput
+        try #require(sealed.count == 5)
         #expect(sealed.map(\.event) == [
             .key(keysym: 0, isDown: true), .key(keysym: 0, isDown: false),
             .key(keysym: 0, isDown: true), .key(keysym: 0, isDown: false),
             .key(keysym: 0x61, isDown: true),
         ])
         for (key, code) in zip(sealed.prefix(4), [178, 178, 176, 176] as [UInt8]) {
-            #expect(key.flags == EncryptedInputEvent.keyCodeFlags)
+            #expect(key.flags == 0x03, "use the key code")
             #expect(key.block.suffix(6) == Data([0, 0, 0, 0x5b, 0, code]))
         }
         #expect(sealed[4].flags == EncryptedInputEvent.plainFlags)

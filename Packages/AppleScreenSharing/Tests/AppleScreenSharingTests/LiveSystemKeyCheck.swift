@@ -17,11 +17,11 @@ import Testing
 ///     MINIBOOK_SYSTEM_KEY_CHECK=1 Scripts/with-test-host.sh Scripts/test.sh --live --filter LiveSystemKeyCheck
 ///
 /// Each key is sent on its own, from a still screen, and the screen is put back before the next.
-/// A key "acts" when the picture changes, or for the volume keys when the Mac's volume does
-/// (read over SSH, then restored). Pictures before and after, and a table, go to
-/// `MINIBOOK_SYSTEM_KEY_RESULTS` (a temporary folder if unset). They show the Mac's screen: keep
-/// them private.
-@Suite(.serialized, .enabled(if: LiveHost.isConfigured && LiveHost.environment["MINIBOOK_SYSTEM_KEY_CHECK"] == "1"))
+/// A key "acts" when the picture changes, or for the volume keys when the Mac's volume does (read
+/// over SSH, then restored and read back; without a reading, the volume keys are not sent).
+/// Pictures before and after, and a table, go to `MINIBOOK_SYSTEM_KEY_RESULTS` (a temporary folder
+/// if unset). They show the Mac's screen: keep them private.
+@Suite(.serialized, .timeLimit(.minutes(30)), .enabled(if: LiveHost.isConfigured && LiveHost.environment["MINIBOOK_SYSTEM_KEY_CHECK"] == "1"))
 struct LiveSystemKeyCheck {
     /// How one key goes on the wire.
     enum Form: CustomStringConvertible {
@@ -50,6 +50,20 @@ struct LiveSystemKeyCheck {
         var undo: [InputEvent] = Self.escape
         /// Pressed again, when it acted, to turn back what it turned on (Show Desktop, Do Not Disturb).
         var toggles = false
+        /// Whether it must act (`true`), must not (`false`), or is only recorded (`nil`).
+        var expected: Bool?
+        /// It goes as a Mac keyboard's key code, which only sealed input carries.
+        var needsKeyCodes = false
+
+        init(key: String, form: Form, watchesVolume: Bool = false, undo: [InputEvent] = Self.escape, toggles: Bool = false, expected: Bool? = nil, needsKeyCodes: Bool = false) {
+            self.key = key
+            self.form = form
+            self.watchesVolume = watchesVolume
+            self.undo = undo
+            self.toggles = toggles
+            self.expected = expected
+            if case .keyCode = form { self.needsKeyCodes = true } else { self.needsKeyCodes = needsKeyCodes }
+        }
 
         /// Twice: Escape takes the Applications panel (macOS 27) to Spotlight's search, and that away.
         static let escape = Array(repeating: [InputEvent.key(KeyEvent(key: .escape, phase: .down)), .key(KeyEvent(key: .escape, phase: .up))], count: 2).flatMap { $0 }
@@ -64,13 +78,16 @@ struct LiveSystemKeyCheck {
         var peak: Double
         /// For a press sent as a separate down and up: the most it changed after the down alone.
         var changeAfterDown: Double?
-        var volume: (before: String, after: String)?
+        /// For a volume key: the Mac's volume before and after, `nil` after where it could not be read.
+        var volume: (before: String, after: String?)?
         var restored: Bool
-        /// `false`: not sent at all, as a key code without sealed input.
-        var sent = true
+        /// Why it was not sent at all, as a key code without sealed input; `nil` when it was.
+        var notSent: String?
 
-        var acted: Bool {
-            if let volume { return volume.before != volume.after }
+        /// `nil` where it cannot be told: not sent, or the volume could not be read again.
+        var acted: Bool? {
+            guard notSent == nil else { return nil }
+            if let volume { return volume.after.map { $0 != volume.before } }
             return max(change, peak) > LiveSystemKeyCheck.visibleChange
         }
     }
@@ -107,17 +124,17 @@ struct LiveSystemKeyCheck {
         return [
             Probe(key: "Mission Control", form: .keysym(0x1008_fd02)),
             Probe(key: "Mission Control", form: .keyCode(160)),
-            Probe(key: "Mission Control", form: .events("the app's Mission Control key", [.key(KeyEvent(key: .missionControl, phase: .down)), .key(KeyEvent(key: .missionControl, phase: .up))])),
+            Probe(key: "Mission Control", form: .events("the app's Mission Control key", [.key(KeyEvent(key: .missionControl, phase: .down)), .key(KeyEvent(key: .missionControl, phase: .up))]), expected: true),
             Probe(key: "App windows", form: .keysym(0x1008_fd03)),
             Probe(key: "Launchpad", form: .keysym(0x1008_fd00)),
             Probe(key: "Launchpad", form: .keyCode(131)),
             Probe(key: "Show Desktop", form: .keysym(0x1008_fd01), undo: [], toggles: true),
-            Probe(key: "Spotlight", form: .events("⌘Space", spotlight)),
+            Probe(key: "Spotlight", form: .events("⌘Space", spotlight), expected: true),
             Probe(key: "Spotlight", form: .keyCode(177)),
             Probe(key: "Dictation", form: .keyCode(176)),
-            Probe(key: "Dictation", form: .events("the app's Dictation key", [.key(KeyEvent(key: .dictation, phase: .down)), .key(KeyEvent(key: .dictation, phase: .up))])),
+            Probe(key: "Dictation", form: .events("the app's Dictation key", [.key(KeyEvent(key: .dictation, phase: .down)), .key(KeyEvent(key: .dictation, phase: .up))]), expected: true, needsKeyCodes: true),
             Probe(key: "Do Not Disturb", form: .keyCode(178), undo: [], toggles: true),
-            Probe(key: "Do Not Disturb", form: .events("the app's Do Not Disturb key", [.key(KeyEvent(key: .doNotDisturb, phase: .down)), .key(KeyEvent(key: .doNotDisturb, phase: .up))]), undo: [], toggles: true),
+            Probe(key: "Do Not Disturb", form: .events("the app's Do Not Disturb key", [.key(KeyEvent(key: .doNotDisturb, phase: .down)), .key(KeyEvent(key: .doNotDisturb, phase: .up))]), undo: [], toggles: true, expected: true, needsKeyCodes: true),
             Probe(key: "Brightness down", form: .keysym(0x1008_ff03), undo: []),
             Probe(key: "Brightness down", form: .keyCode(145), undo: []),
             Probe(key: "Brightness up", form: .keysym(0x1008_ff02), undo: []),
@@ -132,30 +149,32 @@ struct LiveSystemKeyCheck {
             Probe(key: "Volume up", form: .keysym(0x1008_ff13), watchesVolume: true, undo: []),
             Probe(key: "Volume up", form: .keyCode(72), watchesVolume: true, undo: []),
             // Nothing is bound to F3 by default: what a key that does nothing measures.
-            Probe(key: "F3 (control)", form: .events("F3", [.key(KeyEvent(key: .f3, phase: .down)), .key(KeyEvent(key: .f3, phase: .up))])),
+            Probe(key: "F3 (control)", form: .events("F3", [.key(KeyEvent(key: .f3, phase: .down)), .key(KeyEvent(key: .f3, phase: .up))]), expected: false),
         ]
     }()
 
     @Test func eachSystemKey() async throws {
         let results = URL(fileURLWithPath: LiveHost.environment["MINIBOOK_SYSTEM_KEY_RESULTS"]
             ?? FileManager.default.temporaryDirectory.appending(path: "minibook-system-keys-\(UUID().uuidString)").path)
+        // MINIBOOK_SYSTEM_KEYS ("1,3") checks only those rows of the table.
+        let rows = try #require(Self.rows(LiveHost.environment["MINIBOOK_SYSTEM_KEYS"]), "MINIBOOK_SYSTEM_KEYS lists rows 1–\(Self.probes.count), such as 1,3")
         try FileManager.default.createDirectory(at: results, withIntermediateDirectories: true)
-        let volume = Self.volume()
 
         var outcomes: [Result] = []
-        // MINIBOOK_SYSTEM_KEYS ("1,3") checks only those rows of the table.
-        let only = Set((LiveHost.environment["MINIBOOK_SYSTEM_KEYS"] ?? "").split(separator: ",").compactMap { Int($0) })
-        for (index, probe) in Self.probes.enumerated() where only.isEmpty || only.contains(index + 1) {
+        for (index, probe) in Self.probes.enumerated() where rows.contains(index + 1) {
             // Each key in a session of its own: in one long session what a key left open, and the
             // pictures of a busy host, run on into the next key's.
             let session = try await AppleScreenSharingBackend().connect(LiveHost.request(.require(.standard)))
             let core = try #require((session as? ARDSession)?.core)
             let display = try #require(session.layout.displays.first)
             let frames = session.frames(for: display.id)
-            if case .keyCode = probe.form, core.inputCipher == nil {
-                // Only sealed input carries a key code: say so rather than report a key that did nothing.
+            let volumeBefore = probe.watchesVolume ? Self.volume() : nil
+            // Say why a key was not sent rather than report one that did nothing.
+            let notSent = probe.needsKeyCodes && !session.info.takesMacKeyCodes ? "not sent: no sealed input"
+                : probe.watchesVolume && volumeBefore == nil ? "not sent: the volume cannot be read" : nil
+            if let notSent {
                 await session.disconnect()
-                outcomes.append(Result(row: index + 1, probe: probe, change: 0, peak: 0, restored: true, sent: false))
+                outcomes.append(Result(row: index + 1, probe: probe, change: 0, peak: 0, restored: true, notSent: notSent))
                 continue
             }
             // A Mac discards input for a moment after a login.
@@ -163,7 +182,6 @@ struct LiveSystemKeyCheck {
             // The first frame is the whole screen; after it, frames come only with changes.
             let first = try #require(await LiveAppleScreenSharingTests.frame(from: frames, within: .seconds(10)))
             let before = await Self.watch(frames, from: first, quiet: .seconds(1), limit: .seconds(10)).last
-            let volumeBefore = probe.watchesVolume ? Self.volume() : nil
             var changeAfterDown: Double?
             var peak = 0.0
             var afterDown = before
@@ -182,9 +200,6 @@ struct LiveSystemKeyCheck {
             let (after, upPeak) = await Self.watch(frames, from: before, showing: afterDown, quiet: .milliseconds(2500), limit: .seconds(8))
             peak = max(peak, upPeak)
             let volumeAfter = probe.watchesVolume ? Self.volume() : nil
-            let name = String(format: "%02d", index + 1) + "-" + probe.key.lowercased().replacing(/[^a-z0-9]+/, with: "-")
-            try Self.writePNG(before, to: results.appending(path: "\(name)-before.png"))
-            try Self.writePNG(after, to: results.appending(path: "\(name)-after.png"))
 
             // MINIBOOK_SYSTEM_KEY_UNDO=0 leaves what the keys did, to set a toggle back by hand.
             let undoes = LiveHost.environment["MINIBOOK_SYSTEM_KEY_UNDO"] != "0"
@@ -202,8 +217,15 @@ struct LiveSystemKeyCheck {
                     core.deliverRawInput([Self.message(probe.form, isDown: true, core: core), Self.message(probe.form, isDown: false, core: core)].compactMap { $0 })
                 }
             }
-            if probe.watchesVolume, let volume { Self.setVolume(volume) }
-            let back = await Self.watch(frames, from: after, quiet: .seconds(1), limit: .seconds(10)).last
+            var restored: Bool
+            if let volumeBefore {
+                // Only this key's change is put back, and read back to show it was.
+                Self.setVolume(volumeBefore)
+                restored = Self.volume() == volumeBefore
+            } else {
+                let back = await Self.watch(frames, from: after, quiet: .seconds(1), limit: .seconds(10)).last
+                restored = Self.change(before, back) <= Self.visibleChange
+            }
             await session.disconnect()
             outcomes.append(Result(
                 row: index + 1,
@@ -211,25 +233,39 @@ struct LiveSystemKeyCheck {
                 change: Self.change(before, after),
                 peak: peak,
                 changeAfterDown: changeAfterDown,
-                volume: volumeBefore.map { ($0, volumeAfter ?? "?") },
-                restored: Self.change(before, back) <= Self.visibleChange
+                volume: volumeBefore.map { ($0, volumeAfter) },
+                restored: restored
             ))
-            // Written as it goes, so a run cut short keeps what it found.
+            // After the Mac is put back, so a failed write leaves nothing on. Written as it goes, so
+            // a run cut short keeps what it found.
+            let name = String(format: "%02d", index + 1) + "-" + probe.key.lowercased().replacing(/[^a-z0-9]+/, with: "-")
+            try Self.writePNG(before, to: results.appending(path: "\(name)-before.png"))
+            try Self.writePNG(after, to: results.appending(path: "\(name)-after.png"))
             try Self.table(outcomes).write(to: results.appending(path: "results.md"), atomically: true, encoding: .utf8)
         }
-        if let volume { Self.setVolume(volume) }
 
-        let table = Self.table(outcomes)
-        try table.write(to: results.appending(path: "results.md"), atomically: true, encoding: .utf8)
-        print("System keys (pictures and table in \(results.path)):\n\(table)")
-        // The row's keys must act, sent as the app sends them.
-        #expect(outcomes.first { $0.probe.form.description == "the app's Mission Control key" }?.acted != false)
-        #expect(outcomes.first { $0.probe.form.description == "⌘Space" }?.acted != false)
-        #expect(outcomes.first { $0.probe.form.description == "the app's Do Not Disturb key" }?.acted != false)
-        #expect(outcomes.first { $0.probe.form.description == "the app's Dictation key" }?.acted != false)
-        #expect(outcomes.first { $0.probe.key == "F3 (control)" }?.acted != true, "a key that does nothing changes nothing")
+        print("System keys (pictures and table in \(results.path)):\n\(Self.table(outcomes))")
+        // The row's keys must act, sent as the app sends them, and a key that does nothing must not.
+        // Keys not sent, or whose effect could not be read, are in the table and not judged.
+        for outcome in outcomes {
+            guard let expected = outcome.probe.expected, let acted = outcome.acted else { continue }
+            #expect(acted == expected, "row \(outcome.row): \(outcome.probe.key), \(outcome.probe.form)")
+        }
         // "Put back" is in the table, not expected: a window that becomes active, or the pointer
         // over a menu bar item, counts as left changed. The pictures show what stayed.
+    }
+
+    /// The rows `MINIBOOK_SYSTEM_KEYS` asks for, all of them when it is unset or empty; `nil` when it
+    /// lists anything but rows of the table.
+    static func rows(_ selection: String?) -> Set<Int>? {
+        let all = Set(1...probes.count)
+        guard let selection, !selection.trimmingCharacters(in: .whitespaces).isEmpty else { return all }
+        var rows: Set<Int> = []
+        for part in selection.split(separator: ",", omittingEmptySubsequences: false) {
+            guard let row = Int(part.trimmingCharacters(in: .whitespaces)), all.contains(row) else { return nil }
+            rows.insert(row)
+        }
+        return rows
     }
 
     // MARK: Wire
@@ -273,7 +309,13 @@ struct LiveSystemKeyCheck {
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
         guard (try? process.run()) != nil else { return nil }
-        process.waitUntilExit()
+        // A shell that hangs (an SSH prompt, a host gone) gives no reading rather than stopping the run.
+        let deadline = Date().addingTimeInterval(20)
+        while process.isRunning, Date() < deadline { usleep(100_000) }
+        guard !process.isRunning else {
+            process.terminate()
+            return nil
+        }
         let text = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         return process.terminationStatus == 0 ? text : nil
@@ -321,7 +363,8 @@ struct LiveSystemKeyCheck {
         for result in results {
             let down = result.changeAfterDown.map { String(format: "%.1f", $0) } ?? "–"
             let volume = result.volume.map { "\($0.before) → \($0.after)" } ?? "–"
-            lines.append("| \(result.row) | \(result.probe.key) | \(result.probe.form) | \(!result.sent ? "not sent: no sealed input" : result.acted ? "yes" : "no") | \(String(format: "%.1f", result.change)) | \(String(format: "%.1f", result.peak)) | \(down) | \(volume) | \(result.restored ? "yes" : "no") |")
+            let acted = result.notSent ?? result.acted.map { $0 ? "yes" : "no" } ?? "unknown"
+            lines.append("| \(result.row) | \(result.probe.key) | \(result.probe.form) | \(acted) | \(String(format: "%.1f", result.change)) | \(String(format: "%.1f", result.peak)) | \(down) | \(volume) | \(result.restored ? "yes" : "no") |")
         }
         return lines.joined(separator: "\n") + "\n"
     }

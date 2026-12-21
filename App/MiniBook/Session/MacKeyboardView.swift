@@ -84,29 +84,23 @@ struct MacKeyboardView: View {
             .accessibilityIdentifier("mac-key-omarchy-menu")
         } else if case .modifier(let modifier) = key.role {
             ModifierKeyCap(session: session, modifier: modifier, pressed: pressed, deckKey: key)
-        } else if case .system(let system) = key.role {
-            KeyCap(
-                accessibilityName: key.accessibilityName,
-                pressed: pressed,
-                onPress: { session.pressDeckKey(key) },
-                hold: .remoteKey { session.keyUp(key.key) }
-            ) {
-                SystemKeyLegend(systemImage: system.systemImage, functionLabel: key.label)
-            }
-            .accessibilityIdentifier("mac-key-\(key.id)")
         } else {
             KeyCap(
                 tone: key.role == .character ? .character : .control,
-                accessibilityName: key.accessibilityName,
+                accessibilityName: session.deckAccessibilityName(for: key),
                 pressed: pressed,
                 onPress: { session.pressDeckKey(key) },
                 hold: .remoteKey { session.keyUp(key.key) }
             ) {
-                Text(session.deckLegend(for: key))
-                    .font(.system(key.role == .character ? .title3 : .footnote, design: .rounded))
-                    .minimumScaleFactor(0.4)
-                    .lineLimit(1)
-                    .padding(.horizontal, 2)
+                if case .system(let system) = key.role {
+                    SystemKeyLegend(systemImage: system.systemImage, functionLabel: key.label)
+                } else {
+                    Text(session.deckLegend(for: key))
+                        .font(.system(key.role == .character ? .title3 : .footnote, design: .rounded))
+                        .minimumScaleFactor(0.4)
+                        .lineLimit(1)
+                        .padding(.horizontal, 2)
+                }
             }
             .accessibilityIdentifier("mac-key-\(key.id)")
         }

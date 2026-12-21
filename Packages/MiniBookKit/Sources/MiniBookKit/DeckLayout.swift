@@ -82,7 +82,7 @@ public struct DeckLayout: Sendable, Hashable {
         let ansi = MacKeyboardLayout.ansi
         let fullRows = ansi.unitHeight * minimumRow + Double(ansi.rows.count) * gap
         let functionRowHeight = docked ? fullRows + Self.minimumPadHeight : Self.functionRowMinimumHeight
-        let full = systemKeys.isEmpty ? ansi : MacKeyboardLayout.ansi(systemKeys: systemKeys)
+        let full = MacKeyboardLayout.ansi(systemKeys: systemKeys)
         let keyboard = functionRow && whole.height >= functionRowHeight ? full : .ansiCompact
         let weights = keyboard.unitHeight
         let gaps = gap * Double(keyboard.rows.count - 1)

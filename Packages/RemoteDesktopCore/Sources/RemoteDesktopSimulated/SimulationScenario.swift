@@ -155,6 +155,8 @@ public struct SimulationScenario: Sendable {
     public static var genericVNC: SimulationScenario {
         var scenario = SimulationScenario()
         scenario.remoteName = "Demo Linux"
+        scenario.takesMacKeys = false
+        scenario.takesMacKeyCodes = false
         scenario.offeredModes = [.standard]
         scenario.displays = [Display(name: String(localized: "Screen 0", bundle: #bundle), pixelSize: PixelSize(width: 1920, height: 1080), scale: 1)]
         scenario.maximumVirtualDisplays = 0

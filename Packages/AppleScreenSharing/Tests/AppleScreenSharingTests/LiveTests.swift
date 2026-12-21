@@ -456,7 +456,7 @@ struct LiveAppleScreenSharingTests {
     }
 
     /// The picture once it has stopped changing: the last frame before `quiet` passed without one.
-    static func settledFrame(from mailbox: FrameMailbox, quiet: Duration, limit: Duration) async -> DisplayFrame? {
+    private static func settledFrame(from mailbox: FrameMailbox, quiet: Duration, limit: Duration) async -> DisplayFrame? {
         let deadline = ContinuousClock.now + limit
         var latest: DisplayFrame?
         while ContinuousClock.now < deadline {

@@ -292,10 +292,12 @@ protocol reference's [System keys](protocol/apple-screen-sharing.md#system-keys)
 Control, Spotlight and the like and changes the volume for a moment, then puts them back. It runs
 only when asked, with `MINIBOOK_SYSTEM_KEY_CHECK=1 … Scripts/test.sh --live --filter LiveSystemKeyCheck`.
 It writes its table and pictures of the Mac's screen to `MINIBOOK_SYSTEM_KEY_RESULTS`, one session
-per key. `MINIBOOK_SYSTEM_KEYS=1,3` checks only those rows. Do Not Disturb and Show Desktop are
-pressed again to turn them back; to set one back by hand after an interrupted run, check its row
-once with `MINIBOOK_SYSTEM_KEY_UNDO=0`. Judge the table by the pictures: a window becoming active can count
-as a change.
+per key. `MINIBOOK_SYSTEM_KEYS=1,3` checks only those rows. The volume keys need a shell to the Mac
+(`MINIBOOK_MAC_SHELL`) to read the volume and put it back; without one they are not sent. Key codes
+need sealed input; without it they are not sent either, and the table says why. Do Not Disturb and
+Show Desktop are pressed again to turn them back; to set one back by hand after an interrupted run,
+check its row once with `MINIBOOK_SYSTEM_KEY_UNDO=0`. Judge the table by the pictures: a window
+becoming active can count as a change.
 
 ### Keeping credentials out of logs
 

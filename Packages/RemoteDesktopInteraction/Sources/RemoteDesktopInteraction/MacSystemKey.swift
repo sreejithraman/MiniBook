@@ -11,7 +11,7 @@ public import RemoteDesktopCore
 /// agent posts no system-defined events, so brightness, volume and the media keys never reach the
 /// Mac's own handling: those places keep their F-keys
 /// (Docs/protocol/apple-screen-sharing.md, "System keys").
-public enum MacSystemKey: String, Sendable, Hashable, CaseIterable {
+public enum MacSystemKey: Sendable, Hashable, CaseIterable {
     case missionControl
     case spotlight
     /// Dictation and Do Not Disturb go as the Mac keyboard's own key codes, which only sealed input
@@ -48,40 +48,24 @@ public enum MacSystemKey: String, Sendable, Hashable, CaseIterable {
         }
     }
 
-    /// The shortcut that does what the key does, for a key the Mac has no key of its own for over
-    /// Screen Sharing. `nil` for a key sent as itself.
-    public var shortcut: Shortcut? {
+    /// What one press of the key sends. Mission Control, Dictation and Do Not Disturb are their own
+    /// keys, sent without modifiers of their own. Spotlight is ⌘Space, which works on any Mac
+    /// session; its own key code works too, but only where input is sealed.
+    public var shortcut: Shortcut {
         switch self {
-        case .missionControl, .dictation, .doNotDisturb: nil
-        // Spotlight's key code does nothing over Screen Sharing; ⌘Space opens it.
-        case .spotlight: ShortcutCatalog.shortcut(withID: "system.spotlight")
+        case .missionControl: own(.missionControl)
+        case .spotlight: ShortcutCatalog.spotlight
+        case .dictation: own(.dictation)
+        case .doNotDisturb: own(.doNotDisturb)
         }
     }
 
-    /// The key sent for it, for one sent as itself.
-    public var key: KeyCode? {
-        switch self {
-        case .missionControl: .missionControl
-        case .spotlight: nil
-        case .dictation: .dictation
-        case .doNotDisturb: .doNotDisturb
-        }
-    }
-
-    /// What one press of the key sends, with `modifiers` already held: a stroke of its own key,
-    /// or its shortcut in one burst.
-    public func events(modifiers: KeyModifiers) -> [InputEvent] {
-        if let key {
-            let held = modifiers.subtracting(.function)
-            return [.key(KeyEvent(key: key, modifiers: held, phase: .down)), .key(KeyEvent(key: key, modifiers: held, phase: .up))]
-        }
-        guard let shortcut else { return [] }
-        let chord = shortcut.chord(holding: modifiers)
-        return chord.press + chord.release
+    private func own(_ key: KeyCode) -> Shortcut {
+        Shortcut(id: "macBook.\(self)", title: title, category: .system, modifiers: [], key: key)
     }
 
     /// The keys a session can send: those sent as the Mac's own key codes only where it takes them.
     public static func available(takingMacKeyCodes: Bool) -> Set<MacSystemKey> {
-        Set(allCases.filter { takingMacKeyCodes || $0.key?.macKeyCode == nil })
+        Set(allCases.filter { takingMacKeyCodes || $0.shortcut.key.macKeyCode == nil })
     }
 }

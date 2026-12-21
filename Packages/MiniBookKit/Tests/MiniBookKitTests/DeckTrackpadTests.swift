@@ -196,6 +196,13 @@ private func cell(of layout: DeckLayout) -> (width: Double, height: Double) {
         }
     }
 
+    /// The roles of the keys `effects` press.
+    private func roles(_ effects: [DeckTouchRecognizer.Effect]) -> [MacKeyboardLayout.Key.Role] {
+        effects.compactMap { effect -> MacKeyboardLayout.Key.Role? in
+            if case .keyDown(let key) = effect { key.role } else { nil }
+        }
+    }
+
     private func trackpad(_ effects: [DeckTouchRecognizer.Effect]) -> [TouchSample] {
         effects.flatMap { effect -> [TouchSample] in
             if case .trackpad(let samples) = effect { samples } else { [] }
@@ -277,6 +284,37 @@ private func cell(of layout: DeckLayout) -> (width: Double, height: Double) {
         _ = send(&deck, sample(.began, on("c"), at: 0.4, finger: 2))
         #expect(keys(send(&deck, sample(.ended, on("c"), at: 0.45, finger: 2))) == ["tap leftCommand", "down c", "up c"])
         #expect(keys(send(&deck, sample(.ended, on("leftCommand"), at: 0.5, finger: 1))).isEmpty)
+    }
+
+    @Test func whileAFingerStaysOnFnEveryTopRowKeyIsItsFKey() {
+        let rowLayout = DeckLayout(in: ViewSize(width: 657, height: 420), systemKeys: Set(MacSystemKey.allCases))
+        var deck = recognizer()
+        deck.keyFrames = rowLayout.keyFrames
+        _ = send(&deck, sample(.began, on("function"), at: 0, finger: 1))
+        _ = send(&deck, sample(.began, on("f3"), at: 0.4, finger: 2))
+        let first = send(&deck, sample(.ended, on("f3"), at: 0.45, finger: 2))
+        #expect(keys(first) == ["tap function", "down f3", "up f3"])
+        #expect(roles(first) == [.function])
+        _ = send(&deck, sample(.began, on("f6"), at: 0.6, finger: 3))
+        let second = send(&deck, sample(.ended, on("f6"), at: 0.65, finger: 3))
+        #expect(keys(second) == ["down f6", "up f6"])
+        #expect(roles(second) == [.function], "fn's latch went on F3, but the finger on fn still means fn")
+        _ = send(&deck, sample(.began, on("f5"), at: 0.7, finger: 4))
+        _ = deck.advance(to: 1.1)
+        #expect(keys(send(&deck, sample(.ended, on("f5"), at: 1.2, finger: 4))) == ["up f5"])
+        #expect(keys(send(&deck, sample(.ended, on("function"), at: 1.3, finger: 1))).isEmpty)
+
+        _ = send(&deck, sample(.began, on("f6"), at: 2, finger: 5))
+        #expect(roles(send(&deck, sample(.ended, on("f6"), at: 2.05, finger: 5))) == [.system(.doNotDisturb)], "fn lifted: the key acts")
+    }
+
+    @Test func fnTouchedAfterATopRowKeyDoesNotChangeIt() {
+        var deck = recognizer()
+        deck.keyFrames = DeckLayout(in: ViewSize(width: 657, height: 420), systemKeys: Set(MacSystemKey.allCases)).keyFrames
+        _ = send(&deck, sample(.began, on("f6"), at: 0, finger: 1))
+        _ = send(&deck, sample(.began, on("function"), at: 0.05, finger: 2))
+        let effects = send(&deck, sample(.ended, on("f6"), at: 0.1, finger: 1))
+        #expect(roles(effects) == [.system(.doNotDisturb)])
     }
 
     @Test func aModifierTappedAloneLatchesWhenItLifts() {
