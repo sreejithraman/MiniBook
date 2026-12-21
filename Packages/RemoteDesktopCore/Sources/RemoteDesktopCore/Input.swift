@@ -106,10 +106,14 @@ public struct KeyCode: RawRepresentable, Sendable, Hashable, Codable {
     public static let doNotDisturb = KeyCode(rawValue: 0xFF11)
     /// The Dictation key of a Mac keyboard (F5 on a MacBook), which a Mac takes the same way.
     public static let dictation = KeyCode(rawValue: 0xFF12)
+    /// The display brightness keys of a Mac keyboard (F1 and F2 on a MacBook), taken the same way.
+    public static let brightnessDown = KeyCode(rawValue: 0xFF13), brightnessUp = KeyCode(rawValue: 0xFF14)
 
     /// A Mac keyboard's own virtual key code, for a key a Mac takes no other way.
     public var macKeyCode: UInt16? {
         switch self {
+        case .brightnessUp: 144
+        case .brightnessDown: 145
         case .dictation: 176
         case .doNotDisturb: 178
         default: nil

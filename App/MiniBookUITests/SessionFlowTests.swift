@@ -1126,6 +1126,8 @@ final class SessionFlowTests: XCTestCase {
         let smallPad = trackpad.frame
         // On a Mac the top row, where the pane is tall enough for one, is a MacBook's.
         if app.element("mac-key-escape").exists {
+            XCTAssertEqual(app.element("mac-key-f1").label, "Brightness Down")
+            XCTAssertEqual(app.element("mac-key-f2").label, "Brightness Up")
             XCTAssertEqual(app.element("mac-key-f3").label, "Mission Control")
             XCTAssertEqual(app.element("mac-key-f4").label, "Spotlight")
             XCTAssertEqual(app.element("mac-key-f5").label, "Dictation")
