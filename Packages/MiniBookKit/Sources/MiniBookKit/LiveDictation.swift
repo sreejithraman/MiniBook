@@ -183,7 +183,7 @@ public struct ScriptedDictation: DictationEngine {
         self.failure = failure
     }
 
-    /// A sentence heard in two phrases, with guesses along the way.
+    /// A sentence heard in two phrases, with guesses along the way, at about the pace of speech.
     public static var demo: Self {
         let phrases: [(guesses: [String], final: String, start: Double, end: Double)] = [
             (["Meet", "Meet me at"], "Meet me at the café", 0, 1.4),
@@ -193,9 +193,9 @@ public struct ScriptedDictation: DictationEngine {
         for phrase in phrases {
             for (index, guess) in phrase.guesses.enumerated() {
                 let end = phrase.start + (phrase.end - phrase.start) * Double(index + 1) / Double(phrase.guesses.count + 1)
-                steps.append(Step(after: .milliseconds(350), .segment(DictationSegment(guess, isFinal: false, start: phrase.start, end: end))))
+                steps.append(Step(after: .milliseconds(600), .segment(DictationSegment(guess, isFinal: false, start: phrase.start, end: end))))
             }
-            steps.append(Step(after: .milliseconds(350), .segment(DictationSegment(phrase.final, isFinal: true, start: phrase.start, end: phrase.end))))
+            steps.append(Step(after: .milliseconds(600), .segment(DictationSegment(phrase.final, isFinal: true, start: phrase.start, end: phrase.end))))
         }
         return Self(steps)
     }
