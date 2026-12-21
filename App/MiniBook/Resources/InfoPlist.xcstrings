@@ -24,6 +24,30 @@
           }
         }
       }
+    },
+    "NSMicrophoneUsageDescription": {
+      "comment": "Shown by the system when it asks whether the app may use the microphone, the first time someone dictates.",
+      "extractionState": "extracted_with_value",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "MiniBook listens while you dictate, to type what you say on the computer. The audio isn’t saved."
+          }
+        }
+      }
+    },
+    "NSSpeechRecognitionUsageDescription": {
+      "comment": "Shown by the system when it asks whether the app may recognise speech, the first time someone dictates.",
+      "extractionState": "extracted_with_value",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "MiniBook recognises what you say on this device and types it on the computer you’re connected to."
+          }
+        }
+      }
     }
   },
   "version": "1.0"
