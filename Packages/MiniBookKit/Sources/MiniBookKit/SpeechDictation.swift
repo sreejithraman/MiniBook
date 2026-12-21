@@ -165,8 +165,8 @@ struct DictationInput: Equatable {
     /// Voice processing takes whatever the device plays (the remote computer's sound, VoiceOver)
     /// out of what the microphone hears, so it is not typed.
     var cancelsEcho: Bool
-    /// How far voice processing turns other audio down meanwhile. The remote computer's sound
-    /// should go on as it was.
+    /// How far voice processing turns other audio down meanwhile: as little as it allows, so the
+    /// remote computer's sound goes on nearly as it was.
     var otherAudioDucking: AVAudioVoiceProcessingOtherAudioDuckingConfiguration.Level
 
     static let dictation = DictationInput(cancelsEcho: true, otherAudioDucking: .min)
@@ -197,6 +197,8 @@ private final class Microphone: @unchecked Sendable {
     private var isStopped = false
     /// The audio session is in the recording category, to be put back on stopping.
     private var isRecording = false
+    private var restarts = 0
+    private static let maximumRestarts = 5
 
     init(stoppedByItself: @escaping @Sendable () -> Void) {
         self.stoppedByItself = stoppedByItself
@@ -235,12 +237,21 @@ private final class Microphone: @unchecked Sendable {
         return stream
     }
 
+    /// With echo cancellation where the route allows it, and otherwise without: hearing the remote
+    /// computer's sound is better than not listening at all.
     private func startEngine() throws {
+        do {
+            try startEngine(DictationInput.dictation)
+        } catch {
+            try startEngine(DictationInput(cancelsEcho: false, otherAudioDucking: .min))
+        }
+    }
+
+    private func startEngine(_ setup: DictationInput) throws {
         guard let format, let input else { throw DictationFailure.interrupted }
         let engine = AVAudioEngine()
         let node = engine.inputNode
-        // Where voice processing is unavailable (a simulator, some routes), dictation still listens.
-        try? DictationInput.dictation.apply(to: node)
+        try setup.apply(to: node)
         // Read after voice processing, which can change the microphone's format.
         let natural = node.outputFormat(forBus: 0)
         guard natural.sampleRate > 0, let converter = AVAudioConverter(from: natural, to: format) else {
@@ -280,6 +291,9 @@ private final class Microphone: @unchecked Sendable {
 
     private func restartOnQueue() {
         guard let old = engine, !isStopped else { return }
+        // A route that keeps changing (or a change set off by starting) must not restart forever.
+        restarts += 1
+        guard restarts <= Self.maximumRestarts else { return stopByItselfOnQueue() }
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
         observers = []
         old.stop()

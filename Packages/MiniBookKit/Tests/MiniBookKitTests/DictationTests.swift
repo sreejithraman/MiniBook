@@ -69,9 +69,10 @@ private func heard(_ text: String, final isFinal: Bool = true, _ start: Double, 
         #expect(transcript.typed == "Meet me at the café at noon.!")
     }
 
-    /// The microphone is set up so that the remote computer's sound from the speaker is not heard
-    /// as speech, and is not turned down either.
-    @Test func theMicrophoneCancelsTheDevicesOwnSoundWithoutDuckingIt() {
+    /// What dictation asks of the microphone: the remote computer's sound from the speaker is taken
+    /// out of what it hears, and turned down as little as voice processing allows. Whether iOS
+    /// honours it on a route is a device check.
+    @Test func dictationAsksForEchoCancellationWithTheLeastDucking() {
         #expect(DictationInput.dictation.cancelsEcho)
         #expect(DictationInput.dictation.otherAudioDucking == .min)
     }
