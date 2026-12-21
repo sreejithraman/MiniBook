@@ -48,6 +48,10 @@ public struct CommandCapabilities: OptionSet, Sendable, Hashable {
     public static let localPicture = Self(rawValue: 1 << 10)
     /// Nothing covers the session, so a sheet can open over it.
     public static let sheets = Self(rawValue: 1 << 11)
+    /// Speech can be typed into the session.
+    public static let dictation = Self(rawValue: 1 << 12)
+    /// Dictation can start, or, while it runs, stop: not while it finishes.
+    public static let dictationControl = Self(rawValue: 1 << 13)
 }
 
 /// Where a command is offered, and when it can be used.
@@ -85,6 +89,8 @@ public enum SessionCommand: Sendable, Hashable {
     /// A menu of the session's quality presets.
     case quality
     case composeText
+    /// Starts live dictation, or stops it while it runs.
+    case dictate
     case showWindows
     /// Folds the toolbar into its handle.
     case collapseControls
@@ -117,6 +123,7 @@ public enum SessionCommand: Sendable, Hashable {
         case .view: "view"
         case .quality: "quality"
         case .composeText: "composeText"
+        case .dictate: "dictate"
         case .showWindows: "showWindows"
         case .collapseControls: "collapseControls"
         case .desktopOnly: "desktopOnly"
@@ -150,6 +157,7 @@ public enum SessionCommand: Sendable, Hashable {
         case .view: String(localized: "View", bundle: #bundle)
         case .quality: String(localized: "Quality", bundle: #bundle)
         case .composeText: String(localized: "Compose Text…", bundle: #bundle)
+        case .dictate: isOn ? String(localized: "Stop Dictation", bundle: #bundle) : String(localized: "Dictate", bundle: #bundle)
         case .showWindows: String(localized: "Show Windows", bundle: #bundle)
         case .collapseControls: String(localized: "Hide Controls", bundle: #bundle)
         case .desktopOnly: String(localized: "Desktop Only", bundle: #bundle)
@@ -193,6 +201,7 @@ public enum SessionCommand: Sendable, Hashable {
         case .view: "display.2"
         case .quality: "dial.medium"
         case .composeText: "square.and.pencil"
+        case .dictate: isOn ? "mic.slash" : "mic"
         case .showWindows: "macwindow.on.rectangle"
         case .collapseControls: "chevron.right.2"
         case .desktopOnly: "display"
@@ -230,6 +239,7 @@ public enum SessionCommand: Sendable, Hashable {
         case .view: "view-menu"
         case .quality: "quality-menu"
         case .composeText: "compose-text"
+        case .dictate: "dictate"
         case .showWindows: "show-windows"
         case .collapseControls: "collapse-from-menu"
         case .desktopOnly: "desktop-only"
@@ -264,6 +274,7 @@ public enum SessionCommand: Sendable, Hashable {
         case .view: CommandAvailability(requires: .displayChoice)
         case .quality: CommandAvailability(requires: .qualityPresets)
         case .composeText: CommandAvailability(requires: .input, enabledBy: .sheets)
+        case .dictate: CommandAvailability(requires: .dictation, enabledBy: .dictationControl)
         case .showWindows: CommandAvailability(desktops: [.omarchy], requires: .windows)
         case .pictureInPicture: CommandAvailability(requires: .pictureInPicture)
         case .highDynamicRange: CommandAvailability(requires: .highPerformance, enabledBy: .highDynamicRange)
@@ -423,7 +434,7 @@ public enum SessionCommandCatalog {
             main += inputCommands(in: context)
             if !context.isWindowed { main.append(.fullScreen) }
         }
-        main += [SessionCommand.composeText, .showWindows].filter { isAvailable($0, in: context) }
+        main += [SessionCommand.composeText, .dictate, .showWindows].filter { isAvailable($0, in: context) }
         if strip != nil, context.canCollapseControls { main.append(.collapseControls) }
         if !context.isDeckDocked { main.append(.desktopOnly) }
         if !overflow.isDisjoint(with: [.zoom, .displays]) { main.append(.view) }
@@ -539,6 +550,8 @@ extension SessionModel {
         if features.curtain != .unavailable(.notSupportedByBackend) { capabilities.insert(.curtain) }
         if externalDisplayMode != .externalOnly { capabilities.insert(.localPicture) }
         if canPresent(.gestureGuide) { capabilities.insert(.sheets) }
+        if offersDictation { capabilities.insert(.dictation) }
+        if isOn(.dictate) ? dictation?.phase != .finishing : canStartDictation { capabilities.insert(.dictationControl) }
         return SessionCommandContext(
             desktop: DesktopKind(kind), capabilities: capabilities, remoteActions: features.remoteActions,
             isWindowed: uiState.isWindowed, isDeckDocked: uiState.isDeckDocked,
@@ -555,6 +568,7 @@ extension SessionModel {
         case .mute: isAudioMuted
         case .showWindows: showsWindows
         case .pictureInPicture: isPictureInPictureActive
+        case .dictate: dictation.map { !$0.isFailed } == true
         case .highDynamicRange: isHDREnabled && isHDRAvailable
         case .curtain: features.isCurtained
         default: false
@@ -571,6 +585,7 @@ extension SessionModel {
         case .files: setFilesPresented(true)
         case .mute: setAudioMuted(!isAudioMuted)
         case .composeText: setPresentedTool(.composeText)
+        case .dictate: if isOn(.dictate) { stopDictation() } else { startDictation() }
         case .showWindows: setShowsWindows(!showsWindows)
         case .collapseControls: setControlsCollapsed(true)
         case .desktopOnly: showDesktopOnly()

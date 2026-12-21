@@ -519,6 +519,8 @@ private struct SessionMenuItem: View {
         case .fullScreen, .pictureInPicture, .collapseControls, .desktopOnly, .files:
             Button(title, systemImage: symbol) { session.run(command) }
                 .accessibilityIdentifier(command.identifier(isOn: isOn) ?? "")
+        case .dictate:
+            DictateButton(session: session)
         case .composeText, .gestureGuide:
             Button(title, systemImage: symbol) { session.run(command) }
                 .disabled(!enabled)
@@ -684,6 +686,19 @@ struct SessionViewMenu: View {
                 .accessibilityIdentifier("external-display-mode")
             }
         }
+    }
+}
+
+/// Starts live dictation, or stops it while it runs.
+struct DictateButton: View {
+    let session: SessionModel
+
+    var body: some View {
+        let command = SessionCommand.dictate
+        let isOn = session.isOn(command)
+        Button(command.title(isOn: isOn), systemImage: command.systemImage(isOn: isOn) ?? "") { session.run(command) }
+            .disabled(!SessionCommandCatalog.isEnabled(command, in: session.commandContext))
+            .accessibilityIdentifier(command.identifier() ?? "")
     }
 }
 

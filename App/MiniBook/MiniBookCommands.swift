@@ -149,6 +149,9 @@ struct MiniBookCommands: Commands {
             .disabled(session?.acceptsInput != true)
             Button("Compose Text…") { session?.setPresentedTool(.composeText) }
                 .disabled(session?.canPresent(.composeText) != true)
+            if let session, session.offersDictation {
+                DictateButton(session: session)
+            }
             if session?.offersDevicePaste == true {
                 Menu("Paste") {
                     Button("From Clipboard") { session?.pasteDeviceClipboard() }

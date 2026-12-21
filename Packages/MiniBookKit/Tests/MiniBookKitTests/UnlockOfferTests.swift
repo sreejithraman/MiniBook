@@ -1,0 +1,212 @@
+// Copyright © 2026 Sree Raman
+// SPDX-License-Identifier: Apache-2.0
+
+import Foundation
+import RemoteDesktopCore
+import RemoteDesktopSimulated
+import Synchronization
+import Testing
+@testable import MiniBookKit
+
+/// The session's offer to type the computer's password while the remote Mac asks for one.
+@MainActor
+@Suite struct UnlockOfferTests {
+    private func text(sentTo session: SimulatedSession) -> String {
+        session.receivedInput.map { if case .text(let text) = $0 { text } else { "" } }.joined()
+    }
+
+    @Test func theLockScreenIsOfferedTheSavedPasswordUntilItGoes() async throws {
+        let fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        let session = fixture.backend.sessions[0]
+        #expect(model.unlockOffer == nil)
+        session.simulateNotice(.remoteScreenLocked(true))
+        try await waitUntil { model.unlockOffer != nil }
+        #expect(model.unlockOffer == UnlockOffer(reason: .lockScreen, ownerCheck: nil))
+        #expect(model.unlockOffer?.title == "Unlock")
+        session.simulateNotice(.remoteScreenLocked(false))
+        try await waitUntil { model.unlockOffer == nil }
+        model.disconnect()
+    }
+
+    @Test func aPasswordFieldIsOfferedOnceItKeepsFocusAndUntilItLosesIt() async throws {
+        var fixture = try Fixture()
+        fixture.secureInputSettleDelay = .milliseconds(300)
+        let model = try await fixture.connectedModel()
+        let session = fixture.backend.sessions[0]
+        // A Mac reports secure input for a moment right after a viewer connects.
+        session.simulateNotice(.remoteSecureInput(true))
+        session.simulateNotice(.remoteSecureInput(false))
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(model.unlockOffer == nil, "a moment's focus is not offered")
+
+        session.simulateNotice(.remoteSecureInput(true))
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(model.unlockOffer == nil, "not straight away")
+        try await waitUntil { model.unlockOffer != nil }
+        #expect(model.unlockOffer == UnlockOffer(reason: .passwordField, ownerCheck: nil))
+        #expect(model.unlockOffer?.title == "Fill Password")
+        session.simulateNotice(.remoteSecureInput(false))
+        try await waitUntil { model.unlockOffer == nil }
+        model.disconnect()
+    }
+
+    @Test func aLockedScreensFieldIsOfferedAsTheLockScreen() async throws {
+        let fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        let session = fixture.backend.sessions[0]
+        session.simulateNotice(.remoteScreenLocked(true))
+        session.simulateNotice(.remoteSecureInput(true))
+        try await waitUntil { model.isRemoteSecureInputActive }
+        #expect(model.unlockOffer?.reason == .lockScreen)
+        session.simulateNotice(.remoteScreenLocked(false))
+        try await waitUntil { model.unlockOffer?.reason == .passwordField }
+        model.disconnect()
+    }
+
+    @Test func usingItTypesThePasswordWithoutReturnAndItWaitsForTheNextRequest() async throws {
+        let fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        let session = fixture.backend.sessions[0]
+        let remoteClipboard = session.remoteClipboard
+        session.simulateNotice(.remoteScreenLocked(true))
+        session.simulateNotice(.remoteSecureInput(true))
+        try await waitUntil { model.unlockOffer != nil }
+        model.pasteLoginPassword()
+        #expect(model.unlockOffer == nil, "not offered twice while the password is on its way")
+        try await waitUntil { text(sentTo: session) == "demo" }
+        #expect(session.receivedInput.compactMap(\.key).isEmpty, "no Return, and no keys at all")
+        #expect(model.clipboard.sendCount == 0)
+        #expect(session.remoteClipboard == remoteClipboard)
+        #expect(model.inputTally.typed.isEmpty)
+        #expect(model.inputTally.passwords == 1)
+        #expect(model.unlockOffer == nil, "answered: the field still has focus until Return")
+
+        // The Mac unlocks, and later locks again.
+        session.simulateNotice(.remoteScreenLocked(false))
+        session.simulateNotice(.remoteSecureInput(false))
+        try await waitUntil { !model.isRemoteSecureInputActive && !model.isRemoteScreenLocked }
+        session.simulateNotice(.remoteScreenLocked(true))
+        try await waitUntil { model.unlockOffer?.reason == .lockScreen }
+        model.disconnect()
+    }
+
+    /// Secure input stays on when a Mac locks with a password field focused: the lock is asked anew.
+    @Test func aFilledFieldThatTheMacLocksOverIsOfferedTheLockScreen() async throws {
+        let fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        let session = fixture.backend.sessions[0]
+        session.simulateNotice(.remoteSecureInput(true))
+        try await waitUntil { model.unlockOffer?.reason == .passwordField }
+        model.pasteLoginPassword()
+        try await waitUntil { text(sentTo: session) == "demo" }
+        #expect(model.unlockOffer == nil)
+        session.simulateNotice(.remoteScreenLocked(true))
+        try await waitUntil { model.unlockOffer?.reason == .lockScreen }
+        model.disconnect()
+    }
+
+    @Test func aPasswordFromTheFieldAnswersTheRequestToo() async throws {
+        let fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        let session = fixture.backend.sessions[0]
+        session.simulateNotice(.remoteSecureInput(true))
+        try await waitUntil { model.unlockOffer != nil }
+        model.setPasswordEntryPresented(true)
+        #expect(model.unlockOffer == nil, "the field stands in its place")
+        model.submitPasswordEntry("from a manager")
+        #expect(text(sentTo: session) == "from a manager")
+        #expect(model.unlockOffer == nil)
+        model.disconnect()
+    }
+
+    @Test func itGoesWithTheConnectionAndDoesNotComeBackWithIt() async throws {
+        let fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        fixture.backend.sessions[0].simulateNotice(.remoteScreenLocked(true))
+        fixture.backend.sessions[0].simulateNotice(.remoteSecureInput(true))
+        try await waitUntil { model.unlockOffer != nil }
+        fixture.backend.sessions[0].simulateDisconnect(.connectionLost(detail: ""))
+        try await waitUntil { model.unlockOffer == nil }
+        #expect(!model.isRemoteScreenLocked)
+        #expect(!model.isRemoteSecureInputActive)
+        try await waitUntil { model.phase == .connected }
+        #expect(model.unlockOffer == nil, "the new connection reports the Mac's state afresh")
+        model.disconnect()
+    }
+
+    @Test func aComputerWithoutAPasswordIsOfferedNothing() async throws {
+        var open = fastScenario()
+        open.account = nil
+        let fixture = try Fixture([open], savePassword: false)
+        let model = try await fixture.connectedModel()
+        let session = fixture.backend.sessions[0]
+        session.simulateNotice(.remoteScreenLocked(true))
+        session.simulateNotice(.remoteSecureInput(true))
+        try await waitUntil { model.isRemoteSecureInputActive }
+        #expect(!model.hasLoginPassword)
+        #expect(model.unlockOffer == nil)
+        model.disconnect()
+    }
+
+    /// Plain VNC for a Mac gets nothing from the Mac's saved password.
+    @Test func nothingIsOfferedOverARungThatSpeaksAnotherProtocol() async throws {
+        var notAMac = fastScenario()
+        notAMac.failure = (.negotiating, .unsupportedServer(detail: "The server speaks RFB 3.8."))
+        var fixture = try Fixture([notAMac], claimedModes: [.highPerformance, .standard])
+        fixture.vnc = RecordingBackend([fastScenario(.genericVNC)], id: BackendID.vnc)
+        let model = fixture.makeModel()
+        model.start()
+        try await waitUntil { model.prompts.pending != nil }
+        model.prompts.reply(.credentials(username: "demo", password: "demo"), remember: false)
+        try await waitUntil { model.phase == .connected }
+        let session = try #require(fixture.vnc?.sessions.first)
+        session.simulateNotice(.remoteScreenLocked(true))
+        session.simulateNotice(.remoteSecureInput(true))
+        try await waitUntil { model.isRemoteSecureInputActive }
+        #expect(model.prompts.hasLoginPassword, "the Mac's own is saved")
+        #expect(model.unlockOffer == nil)
+        model.disconnect()
+    }
+
+    @Test func aProtectedPasswordIsOfferedWithTheOwnerCheckAndComesBackWhenTheOwnerDeclines() async throws {
+        var fixture = try Fixture(savePassword: false)
+        fixture.computer.passwordProtection.requiresUserPresence = true
+        try fixture.secrets.setSecret("demo", for: .remoteDesktopPassword(for: fixture.computer), protection: fixture.computer.passwordProtection)
+        let owner = Mutex((asked: 0, agrees: true))
+        fixture.owner = OwnerAuthentication(check: { .faceID }, makeAccess: {
+            SecretAccess { _ in
+                owner.withLock { state in
+                    state.asked += 1
+                    return state.agrees
+                }
+            }
+        })
+        let model = try await fixture.connectedModel()
+        let session = fixture.backend.sessions[0]
+        session.simulateNotice(.remoteScreenLocked(true))
+        try await waitUntil { model.unlockOffer != nil }
+        #expect(model.unlockOffer == UnlockOffer(reason: .lockScreen, ownerCheck: .faceID))
+        #expect(model.unlockOffer?.title == "Unlock with Face ID")
+
+        // Leaving the app forgets the owner's agreement; this time they decline.
+        var states = session.events().compactMap { if case .stateChanged(let state) = $0 { state } else { nil } }.makeAsyncIterator()
+        model.sceneDidEnterBackground()
+        model.sceneWillEnterForeground()
+        #expect(await states.next() == .suspended)
+        #expect(await states.next() == .connected)
+        let asked = owner.withLock { $0.asked }
+        owner.withLock { $0.agrees = false }
+        model.pasteLoginPassword()
+        try await waitUntil { owner.withLock { $0.asked } == asked + 1 }
+        try await waitUntil { model.unlockOffer != nil }
+        #expect(text(sentTo: session).isEmpty)
+        model.disconnect()
+    }
+
+    @Test func titlesNameTheOwnerCheck() {
+        #expect(UnlockOffer(reason: .lockScreen, ownerCheck: .touchID).title == "Unlock with Touch ID")
+        #expect(UnlockOffer(reason: .passwordField, ownerCheck: .faceID).title == "Fill Password with Face ID")
+        #expect(UnlockOffer(reason: .passwordField, ownerCheck: .passcode).title == "Fill Password with Passcode")
+    }
+}

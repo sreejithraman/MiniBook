@@ -218,15 +218,29 @@ struct RemoteDisplayStage: View {
             }
             .overlay(alignment: .top) {
                 // The drop well has the top of the picture while files are dragged there.
-                if let banner = session.banner, session.fileDrags.remoteDrag == nil {
+                if session.fileDrags.remoteDrag == nil {
                     let ui = session.uiState
                     let edge = isDocked || ui.isPasswordEntryPresented || ui.usesKeyboardToolbar ? nil : strip.edge
                     let top = edge == .top ? strip.frame.maxY - safe.top + 8 : 8
-                    SessionBannerView(banner: banner) { session.dismissBanner() }
-                        .padding(.horizontal, edge == .left || edge == .right ? 60 : 16)
-                        .padding(.trailing, sideDeck)
-                        .padding(.top, max(top, ui.isWindowed ? 44 : 8))
-                        .environment(\.colorScheme, .dark)
+                    let unlockOffer = session.unlockOffer
+                    VStack(spacing: 8) {
+                        // Above any notice: it is what the person is doing now.
+                        if let dictation = session.dictation {
+                            DictationBar(session: session, state: dictation)
+                        }
+                        if let banner = session.banner {
+                            SessionBannerView(banner: banner) { session.dismissBanner() }
+                        }
+                        if let unlockOffer {
+                            UnlockControl(session: session, offer: unlockOffer)
+                                .transition(.move(edge: .top).combined(with: .opacity))
+                        }
+                    }
+                    .padding(.horizontal, edge == .left || edge == .right ? 60 : 16)
+                    .padding(.trailing, sideDeck)
+                    .padding(.top, max(top, ui.isWindowed ? 44 : 8))
+                    .environment(\.colorScheme, .dark)
+                    .animation(.snappy, value: unlockOffer)
                 }
             }
             .onChange(of: metrics, initial: true) { _, new in

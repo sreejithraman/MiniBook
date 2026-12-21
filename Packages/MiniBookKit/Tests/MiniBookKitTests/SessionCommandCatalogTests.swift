@@ -80,7 +80,7 @@ import Testing
 
     @Test func idsAreUniqueAndStable() {
         let commands: [SessionCommand] = [
-            .toggleInputMode, .paste, .zoom, .fullScreen, .files, .mute, .view, .quality, .composeText, .showWindows,
+            .toggleInputMode, .paste, .zoom, .fullScreen, .files, .mute, .view, .quality, .composeText, .dictate, .showWindows,
             .collapseControls, .desktopOnly, .pictureInPicture, .highDynamicRange, .curtain, .keyboardShortcuts,
             .gestureGuide, .disconnect,
         ] + RemoteAction.allCases.map(SessionCommand.remoteAction)
@@ -181,6 +181,17 @@ import Testing
         #expect(flat(groups) == [.composeText, .desktopOnly, .keyboardShortcuts, .gestureGuide, .disconnect])
     }
 
+    @Test func dictateFollowsComposeTextWhereSpeechCanBeTyped() {
+        var dictating = vnc
+        dictating.capabilities.formUnion([.dictation, .dictationControl])
+        let groups = Catalog.moreMenu(strip([.zoom, .files], width: 700), in: dictating)
+        #expect(flat(groups) == [.composeText, .dictate, .desktopOnly, .keyboardShortcuts, .gestureGuide, .disconnect])
+        #expect(Catalog.isEnabled(.dictate, in: dictating))
+        dictating.capabilities.remove(.dictationControl)
+        #expect(Catalog.isAvailable(.dictate, in: dictating) && !Catalog.isEnabled(.dictate, in: dictating))
+        #expect(!Catalog.isAvailable(.dictate, in: vnc))
+    }
+
     @Test func moreOnOmarchyFoldedLikeALaptop() {
         let laptop = ControlStripActions.laptop(width: 700, available: Catalog.stripActions(in: omarchy), acceptsInput: true,
                                                 transferring: false, pages: 3)
@@ -247,12 +258,14 @@ import Testing
         #expect(SessionCommand.toggleInputMode.systemImage(isOn: false) == "cursorarrow.motionlines")
         let identifiers: [SessionCommand: String] = [
             .toggleInputMode: "toggle-input-mode", .files: "open-files", .mute: "mute-sound", .view: "view-menu",
-            .quality: "quality-menu", .composeText: "compose-text", .showWindows: "show-windows",
+            .quality: "quality-menu", .composeText: "compose-text", .dictate: "dictate", .showWindows: "show-windows",
             .collapseControls: "collapse-from-menu", .desktopOnly: "desktop-only", .pictureInPicture: "picture-in-picture",
             .highDynamicRange: "high-dynamic-range", .curtain: "curtain-mode", .gestureGuide: "guide-in-menu",
         ]
         for (command, identifier) in identifiers { #expect(command.identifier() == identifier) }
         #expect(SessionCommand.files.title == "Files…" && SessionCommand.composeText.title == "Compose Text…")
+        #expect(SessionCommand.dictate.title(isOn: false) == "Dictate" && SessionCommand.dictate.systemImage(isOn: false) == "mic")
+        #expect(SessionCommand.dictate.title(isOn: true) == "Stop Dictation" && SessionCommand.dictate.systemImage(isOn: true) == "mic.slash")
         #expect(SessionCommand.collapseControls.title == "Hide Controls" && SessionCommand.collapseControls.systemImage == "chevron.right.2")
     }
 
@@ -318,6 +331,32 @@ import Testing
         try await waitUntil { session.receivedInput.contains { $0.key?.key == .escape && $0.key?.phase == .down } }
         model.run(.disconnect)
         #expect(model.phase != .connected)
+    }
+
+    @Test func dictateStartsAndStopsDictation() async throws {
+        let engine = ManualDictation()
+        var fixture = try Fixture()
+        fixture.dictation = engine
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        #expect(model.commandContext.capabilities.isSuperset(of: [.dictation, .dictationControl]))
+        #expect(!model.isOn(.dictate))
+        model.run(.dictate)
+        #expect(model.dictation?.phase == .starting && model.isOn(.dictate))
+        engine.send(.listening)
+        try await waitUntil { model.dictation?.phase == .listening }
+        #expect(model.commandContext.capabilities.contains(.dictationControl))
+        model.run(.dictate)
+        #expect(model.dictation?.phase == .finishing)
+        // Stopping again would do nothing while the last words settle.
+        #expect(model.isOn(.dictate) && !model.commandContext.capabilities.contains(.dictationControl))
+    }
+
+    @Test func aSessionWithoutDictationDoesNotOfferIt() async throws {
+        let model = try await Fixture().connectedModel()
+        defer { model.disconnect() }
+        #expect(!model.commandContext.capabilities.contains(.dictation))
+        #expect(!SessionCommandCatalog.moreMenu(nil, in: model.commandContext).flatMap(\.commands).contains(.dictate))
     }
 
     @Test func anOmarchyDesktopIsOmarchys() async throws {
