@@ -66,6 +66,8 @@ struct LiveSystemKeyCheck {
         var changeAfterDown: Double?
         var volume: (before: String, after: String)?
         var restored: Bool
+        /// `false`: not sent at all, as a key code without sealed input.
+        var sent = true
 
         var acted: Bool {
             if let volume { return volume.before != volume.after }
@@ -150,6 +152,12 @@ struct LiveSystemKeyCheck {
             let core = try #require((session as? ARDSession)?.core)
             let display = try #require(session.layout.displays.first)
             let frames = session.frames(for: display.id)
+            if case .keyCode = probe.form, core.inputCipher == nil {
+                // Only sealed input carries a key code: say so rather than report a key that did nothing.
+                await session.disconnect()
+                outcomes.append(Result(row: index + 1, probe: probe, change: 0, peak: 0, restored: true, sent: false))
+                continue
+            }
             // A Mac discards input for a moment after a login.
             try await Task.sleep(for: .seconds(3))
             // The first frame is the whole screen; after it, frames come only with changes.
@@ -313,7 +321,7 @@ struct LiveSystemKeyCheck {
         for result in results {
             let down = result.changeAfterDown.map { String(format: "%.1f", $0) } ?? "–"
             let volume = result.volume.map { "\($0.before) → \($0.after)" } ?? "–"
-            lines.append("| \(result.row) | \(result.probe.key) | \(result.probe.form) | \(result.acted ? "yes" : "no") | \(String(format: "%.1f", result.change)) | \(String(format: "%.1f", result.peak)) | \(down) | \(volume) | \(result.restored ? "yes" : "no") |")
+            lines.append("| \(result.row) | \(result.probe.key) | \(result.probe.form) | \(!result.sent ? "not sent: no sealed input" : result.acted ? "yes" : "no") | \(String(format: "%.1f", result.change)) | \(String(format: "%.1f", result.peak)) | \(down) | \(volume) | \(result.restored ? "yes" : "no") |")
         }
         return lines.joined(separator: "\n") + "\n"
     }
