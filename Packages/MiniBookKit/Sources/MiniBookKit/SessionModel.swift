@@ -249,6 +249,9 @@ public final class SessionModel: Identifiable {
     @ObservationIgnored private var networkChanges: AsyncStream<Void>?
     /// Attempts begun by changes of network since the user last did something about the failure.
     @ObservationIgnored private var networkRetries = 0
+    /// Whether connecting may wake the computer first. Not once its session was lost, until the
+    /// user asks to connect again: a Mac that stopped answering may have been put to sleep from it.
+    @ObservationIgnored private var mayWake = true
     /// The app is in the background: nothing is drawn.
     @ObservationIgnored public private(set) var isInBackground = false
     /// Nobody can see the session: the app is in the background without Picture in Picture (or it is
@@ -491,9 +494,7 @@ public final class SessionModel: Identifiable {
         let progressTask = Task { [weak self] in
             for await step in steps { self?.noteProgress(step, token: token) }
         }
-        // Only when asked to connect: a Mac that stopped answering in a session may have been put to
-        // sleep from it, and reconnecting by itself should not wake it again.
-        let wakesFirst = reconnectAttempt == nil
+        let wakesFirst = mayWake
         let needsPane = configuration.display == .fitToDevice
         let needsScreen = isHDREnabled && configuration.mode != .standard
         connectTask = Task { [weak self] in
@@ -903,6 +904,7 @@ public final class SessionModel: Identifiable {
         case .userInitiated:
             close()
         case _ where reason.isRecoverable && dependencies.reconnection.attempts > 0:
+            mayWake = false
             scheduleReconnect(after: 0, lastFailure: nil, reason: reason)
         default:
             phase = .ended(reason)
@@ -1395,9 +1397,16 @@ public final class SessionModel: Identifiable {
         }
     }
 
-    /// Starts over after a failure or an ended session.
+    /// Starts over after a failure or an ended session, as the user asked.
     public func reconnect() {
+        startOver(asked: true)
+    }
+
+    /// Starts over. Only when the user asks may a computer that lost its session be woken: a Mac
+    /// that stopped answering in a session may have been put to sleep from it.
+    private func startOver(asked: Bool) {
         guard session == nil, connectTask == nil else { return }
+        if asked { mayWake = true }
         heldReconnect = nil
         endResuming()
         networkRetries = 0
@@ -1482,7 +1491,7 @@ public final class SessionModel: Identifiable {
             // Tailscale can be turned on from Control Center, without leaving the app.
             let before = tailscaleStatus
             updateTailscaleStatus()
-            if tailscaleStatus == .connected, before != .connected { reconnect() }
+            if tailscaleStatus == .connected, before != .connected { startOver(asked: false) }
         }
     }
 
@@ -1542,7 +1551,7 @@ public final class SessionModel: Identifiable {
         desk.setPaused(false)
         reopenWindows()
         // The user may have been away to turn on Tailscale, or Wi-Fi.
-        if wasInBackground, hasFailedToReachHost { reconnect() }
+        if wasInBackground, hasFailedToReachHost { startOver(asked: false) }
     }
 
     /// Somebody can see the session again. A connection that ended meanwhile is dialled again at

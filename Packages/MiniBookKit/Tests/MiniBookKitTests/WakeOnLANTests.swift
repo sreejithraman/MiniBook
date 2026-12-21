@@ -313,6 +313,32 @@ private func ip(_ dotted: String) -> UInt32 { WakeOnLAN.ipv4(dotted)! }
         #expect(again.wakeAddressText.isEmpty && !again.hasChanges)
     }
 
+    /// Two windows editing one computer: a change to the address in one isn't undone by a save in
+    /// the other that left the address alone.
+    @Test func anotherWindowsChangeToTheAddressStays() async throws {
+        let (library, repository) = try library()
+        var computer = ComputerConfiguration(name: "Studio", host: "studio-mac.local")
+        computer.wakeAddress = mac
+        repository.save(computer, now: Date())
+
+        let removing = try #require(library.editor(for: computer.id))
+        let renaming = try #require(library.editor(for: computer.id))
+        removing.wakeAddressText = ""
+        _ = try #require(await removing.save())
+        renaming.configuration.name = "Studio Mac"
+        _ = try #require(await renaming.save())
+        #expect(repository.record(id: computer.id)?.configuration.wakeAddress == nil, "removed")
+        #expect(!repository.learnWakeAddress(mac, id: computer.id), "and still removed")
+
+        let typing = try #require(library.editor(for: computer.id))
+        let renamingAgain = try #require(library.editor(for: computer.id))
+        typing.wakeAddressText = "a8:20:66:01:02:03"
+        _ = try #require(await typing.save())
+        renamingAgain.configuration.name = "Studio"
+        _ = try #require(await renamingAgain.save())
+        #expect(repository.record(id: computer.id)?.configuration.wakeAddress == HardwareAddress("a8:20:66:01:02:03"), "typed")
+    }
+
     /// Leaving with part of an address typed asks first, as any other change does.
     @Test func aPartAddressIsAChange() throws {
         let (library, repository) = try library()
@@ -590,10 +616,45 @@ private final class SleepingNetwork: Sendable {
         model.disconnect()
     }
 
-    private func signedInModel(_ fixture: inout Fixture, shell: String) async throws -> SessionModel {
+    /// Reconnecting by itself gives up, and the app comes back from the background to dial once
+    /// more: still not a wake. The user asking again is.
+    @Test func onlyAskingAgainWakesAfterALostSession() async throws {
+        var dropping = fastScenario()
+        dropping.disconnect = (.milliseconds(50), .connectionLost(detail: ""))
+        var unreachable = fastScenario()
+        unreachable.failure = (.reachingHost, .unreachable(host: "test.local", detail: ""))
+        let network = SleepingNetwork(isAwake: true)
+        var fixture = try Fixture([dropping, unreachable])
+        fixture.computer.wakeAddress = mac
+        fixture.repository.save(fixture.computer, now: Date(timeIntervalSince1970: 0))
+        fixture.network = network.surroundings
+        let model = try await fixture.startedModel { if case .failed = $0.phase { true } else { false } }
+        network.fallAsleep()
+        let backend = fixture.backend
+        let attempts = backend.attempts
+        model.sceneDidResignActive()
+        model.sceneDidEnterBackground()
+        model.sceneWillEnterForeground()
+        model.sceneDidBecomeActive()
+        try await waitUntil { backend.attempts > attempts }
+        try await waitUntil { if case .failed = model.phase { true } else { false } }
+        #expect(network.wakes.isEmpty)
+        model.reconnect()
+        try await waitUntil(timeout: .seconds(10)) { !network.wakes.isEmpty }
+        model.disconnect()
+    }
+
+    private final class Commands: Sendable {
+        private let run = Mutex<[String]>([])
+        var all: [String] { run.withLock { $0 } }
+        func append(_ command: String) { run.withLock { $0.append(command) } }
+    }
+
+    private func signedInModel(_ fixture: inout Fixture, shell: String, commands: Commands = Commands()) async throws -> SessionModel {
         var server = ScriptedSSHConnector.Server()
         server.password = "demo"
         server.shell = { command in
+            commands.append(command)
             #expect(command == MacHardwareAddressQuery.command)
             return Data(shell.utf8)
         }
@@ -624,8 +685,10 @@ private final class SleepingNetwork: Sendable {
         let own = HardwareAddress("a8:20:66:01:02:03")!
         fixture.computer.wakeAddress = own
         fixture.repository.save(fixture.computer, now: Date(timeIntervalSince1970: 0))
-        let model = try await signedInModel(&fixture, shell: Self.macOutput)
-        try await Task.sleep(for: .milliseconds(50))
+        let commands = Commands()
+        let model = try await signedInModel(&fixture, shell: Self.macOutput, commands: commands)
+        // Not even asked: the address is looked up only for a computer that never had one.
+        #expect(commands.all.isEmpty)
         #expect(fixture.repository.record(id: fixture.computer.id)?.configuration.wakeAddress == own)
         model.disconnect()
     }

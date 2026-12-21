@@ -102,6 +102,10 @@ public struct ComputerConfiguration: Sendable, Hashable, Codable, Identifiable {
     /// Takes the hardware address away so that it stays away: none is filled in over SSH later.
     mutating func removeWakeAddress() { wakeOnLAN = "" }
 
+    /// Gives the computer the hardware address `other` has, whatever that is: one, none, one
+    /// removed, or one this version can't read.
+    mutating func takeWakeAddress(from other: ComputerConfiguration) { wakeOnLAN = other.wakeOnLAN }
+
     /// Fit This Device: ask for a Retina (2x) display wherever the Mac makes one for the pane's
     /// shape, the picture then scaled to fit; off, a 1x display of the device's own pixels.
     public var prefersRetina: Bool {

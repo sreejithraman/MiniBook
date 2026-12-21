@@ -339,11 +339,10 @@ public final class ComputerEditorModel: Identifiable {
                 otherSSHPasswords[key] = saved
             }
         }
-        // A Mac may have given its address over SSH while the form was open, or while it waited
-        // for a password above.
-        if wakeAddressText == originalWakeAddressText, result.mayLearnWakeAddress,
-           let learned = repository.record(id: result.id)?.configuration.wakeAddress {
-            result.wakeAddress = learned
+        // Left as it was, the address is the one saved now: a Mac may have given its own over SSH,
+        // or another window changed it, while the form was open or waited for a password above.
+        if wakeAddressText == originalWakeAddressText, let saved = repository.record(id: result.id)?.configuration {
+            result.takeWakeAddress(from: saved)
         }
         repository.save(result, now: clock.now)
         if isNew, result.remoteDesktopRoute == original.remoteDesktopRoute {
