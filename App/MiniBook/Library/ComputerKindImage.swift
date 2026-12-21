@@ -1,7 +1,7 @@
 // Copyright © 2026 Turing Software, LLC
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import MiniBookKit
+import MiniBookDirectory
 import SwiftUI
 
 extension ComputerKind {

@@ -3,24 +3,32 @@
 # SPDX-License-Identifier: Apache-2.0
 # Modified 2026-12-12 for MiniBook.
 #
-# Checks that a provisioning profile can sign MiniBook and installs it where Xcode looks for
-# profiles. Prints "<profile uuid> <team id>" on standard output for the calling script, and
-# explains any problem on standard error without naming the profile, the team or a device.
+# Checks that a provisioning profile can sign MiniBook, or with --widgets its widget extension, and
+# installs it where Xcode looks for profiles. Prints "<profile uuid> <team id>" on standard output
+# for the calling script, and explains any problem on standard error without naming the profile,
+# the team or a device.
 #
-#   Scripts/provisioning-profile.sh development <profile> [device udid]
-#   Scripts/provisioning-profile.sh app-store <profile>
+#   Scripts/provisioning-profile.sh [--widgets] development <profile> [device udid]
+#   Scripts/provisioning-profile.sh [--widgets] app-store <profile>
 #
 # A development profile must allow debugging and, when a device is given, include it. An App Store
-# profile must list no devices.
+# profile must list no devices. Either must allow the App Group the app shares with its widgets.
 set -euo pipefail
 bundle_id="world.sree.minibook"
+target="MiniBook"
+if [[ "${1:-}" == --widgets ]]; then
+    bundle_id="world.sree.minibook.widgets"
+    target="MiniBook's widgets"
+    shift
+fi
+app_group="group.world.sree.minibook"
 
 kind="${1:-}"
 profile="${2:-}"
 device="${3:-}"
 [[ ( "$kind" == development || "$kind" == app-store ) && -n "$profile" ]] || {
     sed -n '/^#   Scripts\//,/^#$/s/^# //p' "$0" >&2; exit 2; }
-fail() { echo "The $kind profile $*" >&2; exit 1; }
+fail() { echo "The $kind profile for $target $*" >&2; exit 1; }
 [[ -f "$profile" ]] || fail "is not where its path says."
 
 plist="$(mktemp)"
@@ -42,6 +50,11 @@ debuggable="$(get Entitlements.get-task-allow)"
 pattern="${app_id#*.}"
 # shellcheck disable=SC2053 # the pattern is matched as a glob on purpose
 [[ "$bundle_id" == $pattern ]] || fail "is for another app."
+# The entitlement's name has dots, which plutil would read as a key path; and the whole profile,
+# with its dates and certificates, has no JSON form.
+plutil -extract Entitlements json -o - "$plist" 2>/dev/null | jq -e --arg group "$app_group" \
+    '.["com.apple.security.application-groups"] // [] | index($group) != null' >/dev/null ||
+    fail "does not allow the App Group $app_group: enable it for the app ID, then download the profile again."
 
 case "$kind" in
     development)
@@ -53,7 +66,7 @@ case "$kind" in
         fi
         ;;
     app-store)
-        [[ "$pattern" == "$bundle_id" ]] || fail "must be for MiniBook's explicit app ID."
+        [[ "$pattern" == "$bundle_id" ]] || fail "must be for the explicit app ID $bundle_id."
         [[ -z "${MINIBOOK_RELEASE_TEAM:-}" || "$team" == "$MINIBOOK_RELEASE_TEAM" ]] || fail "belongs to a different team."
         [[ "$debuggable" != true ]] || fail "is a development profile."
         ! has ProvisionedDevices || fail "lists devices, so it is for ad hoc distribution, not the App Store."

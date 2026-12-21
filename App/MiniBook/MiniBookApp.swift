@@ -1,6 +1,7 @@
 // Copyright © 2026 Turing Software, LLC
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import AppIntents
 import SwiftUI
 import TipKit
 import UIKit
@@ -8,7 +9,15 @@ import MiniBookKit
 
 @main
 struct MiniBookApp: App {
-    @State private var bootstrap = Bootstrap()
+    @State private var bootstrap: Bootstrap
+
+    init() {
+        let bootstrap = Bootstrap()
+        _bootstrap = State(initialValue: bootstrap)
+        // Before any intent runs: Siri and Shortcuts may launch the app only to perform one.
+        let services = ComputerIntentServices.app(bootstrap)
+        AppDependencyManager.shared.add(dependency: services)
+    }
 
     var body: some Scene {
         WindowGroup(id: "library") {
@@ -32,12 +41,19 @@ struct MiniBookApp: App {
 @Observable
 final class Bootstrap {
     private(set) var environment: AppEnvironment?
-    private var isStarted = false
+    private var starting: Task<Void, Never>?
     private var lifecycle: SessionLifecycle?
+    /// Shares the saved computers with the widgets, controls and Siri.
+    private var directory: ComputerDirectoryPublisher?
 
+    /// Makes the environment, once; a later call waits for the first to finish. The first window
+    /// calls it, or an intent the app was launched for.
     func start() async {
-        guard !isStarted else { return }
-        isStarted = true
+        if starting == nil { starting = Task { await makeEnvironment() } }
+        await starting?.value
+    }
+
+    private func makeEnvironment() async {
         LegacyExternalDisplayHost.shared.start()
         let environment = await AppEnvironment.make(arguments: ProcessInfo.processInfo.arguments, pasteboard: SystemPasteboard())
         if environment.options.isUITestMode {
@@ -49,6 +65,9 @@ final class Bootstrap {
         ExternalDisplayController.shared.preferredModeOverride = environment.options.externalDisplayMode
         lifecycle = SessionLifecycle(sessions: environment.sessions)
         PictureInPictureCoordinator.shared.sessions = environment.sessions
+        if environment.options.scenarioName == nil, !environment.options.isUITestMode {
+            directory = .app(repository: environment.repository)
+        }
         self.environment = environment
         if environment.options.autoConnect {
             environment.sessions.open(environment.autoConnectComputer)

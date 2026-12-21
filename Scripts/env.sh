@@ -26,7 +26,7 @@
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 file="${MINIBOOK_ENV_FILE:-$root/.env}"
-path_keys=" MINIBOOK_DEVELOPMENT_PROFILE MINIBOOK_DISTRIBUTION_PROFILE MINIBOOK_ASC_KEY "
+path_keys=" MINIBOOK_DEVELOPMENT_PROFILE MINIBOOK_WIDGETS_DEVELOPMENT_PROFILE MINIBOOK_DISTRIBUTION_PROFILE MINIBOOK_WIDGETS_DISTRIBUTION_PROFILE MINIBOOK_ASC_KEY "
 
 usage() { sed -n '/^#   Scripts\//,/^#$/s/^# //p' "$0" >&2; exit 2; }
 valid_key() { [[ "$1" =~ ^MINIBOOK_[A-Z0-9_]+$ ]] || { echo "Not a setting name: $1" >&2; exit 2; }; }

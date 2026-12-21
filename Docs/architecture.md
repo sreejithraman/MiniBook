@@ -11,8 +11,10 @@ Each layer depends only on the ones below it.
 
 | Layer | Where | What it holds |
 |---|---|---|
-| App | `App/MiniBook` | SwiftUI views and UIKit bridges. No logic of its own. |
+| App | `App/MiniBook` | SwiftUI views and UIKit bridges. No logic of its own. App Intents for Siri, Shortcuts and Spotlight in `Intents`. |
+| | `App/MiniBookWidgets` | The widget extension: a widget of recent computers and a Control Center control, which offer the app's intents. |
 | Models | `Packages/MiniBookKit` | Observable models (`LibraryModel`, `SessionModel`, `ComputerEditorModel`), saved computers, connection prompts, the connection ladder, the simulated scenarios, and platform services behind protocols. |
+| Directory | `Packages/MiniBookKit/Sources/MiniBookDirectory` | What the widget extension shares with the app: `ComputerKind` and the `ComputerDirectory` of saved computers' names. Depends on nothing, so the extension links it alone. |
 | Interaction | `Packages/RemoteDesktopInteraction` | Pure Swift: viewport, gesture and pointer interpreters, modifier latching, key translation, the shortcut catalogue. |
 | Rendering | `Packages/RemoteDesktopMedia` | Product `RemoteDesktopRender`: the Metal renderer and audio output every back end shares. |
 | Contract | `Packages/RemoteDesktopCore` | `RemoteDesktopBackend`, `RemoteSession`, capabilities and the value types that cross the boundary. Also `RemoteDesktopSimulated` (the back end behind UI tests and the built-in demo) and `RemoteDesktopConformance` (the suite every back end passes). |
@@ -26,6 +28,11 @@ Each layer depends only on the ones below it.
 
 ## Decisions a reader would not guess
 
+- **Widgets read a copy of the library's names, not the library.** The app writes a
+  `ComputerDirectory` (identifier, name, kind, last connection; no address, account or password)
+  to the App Group container whenever the library changes (`ComputerDirectoryPublisher`). The
+  saved computers and the Keychain stay in the app's own container. Connecting from a widget or
+  control runs the app's `ConnectComputerIntent` in the app, which opens it.
 - **Apple's protocol is written here, not added to LibVNCClient.** It differs from RFB in the login,
   an encrypted record layer that starts mid-stream, about fifteen messages and a separate media path.
   LibVNCClient serves every other VNC server.

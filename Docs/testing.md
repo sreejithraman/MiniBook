@@ -13,8 +13,10 @@ which git ignores. `.env.example` lists the keys; a variable set in the environm
 | Key | What it is | Used by |
 |---|---|---|
 | `MINIBOOK_DEVELOPMENT_PROFILE` | path to a development profile that covers `world.sree.minibook` and the device | building for a device, `Scripts/sign-archive.sh device` |
+| `MINIBOOK_WIDGETS_DEVELOPMENT_PROFILE` | the same for the widget extension, `world.sree.minibook.widgets` | the same |
 | `MINIBOOK_DEVICE` | the device's UDID | the same |
 | `MINIBOOK_DISTRIBUTION_PROFILE` | path to an App Store profile for `world.sree.minibook` | `Scripts/sign-archive.sh upload` |
+| `MINIBOOK_WIDGETS_DISTRIBUTION_PROFILE` | path to an App Store profile for `world.sree.minibook.widgets` | the same |
 | `MINIBOOK_ASC_KEY`, `MINIBOOK_ASC_ISSUER` | path to an App Store Connect API key (`AuthKey_<key id>.p8`) and its issuer ID; `MINIBOOK_ASC_KEY_ID` when the file name does not give the key ID | the same |
 | `MINIBOOK_TEST_HOST_PROFILE` | the keychain profile `Scripts/with-test-host.sh` uses without `--profile` | live tests |
 
@@ -25,7 +27,8 @@ Scripts/env.sh check MINIBOOK_DEVELOPMENT_PROFILE MINIBOOK_DEVICE
 ```
 
 `Scripts/env.sh` prints no values, so it can be run where its output is shared. A profile's team and
-UUID are read from the profile itself.
+UUID are read from the profile itself. Every profile must allow the App Group
+`group.world.sree.minibook`, which the app shares with its widgets.
 
 ## Unit tests
 
@@ -208,7 +211,8 @@ or by hand:
 ```
 xcodebuild build -project MiniBook.xcodeproj -scheme MiniBook -destination 'id=<device udid>' \
     -derivedDataPath DerivedData-device CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=<team id> \
-    CODE_SIGN_IDENTITY="Apple Development" MINIBOOK_PROVISIONING_PROFILE=<profile uuid>
+    CODE_SIGN_IDENTITY="Apple Development" MINIBOOK_PROVISIONING_PROFILE=<profile uuid> \
+    MINIBOOK_WIDGETS_PROVISIONING_PROFILE=<widgets profile uuid>
 xcrun devicectl device install app --device <device udid> DerivedData-device/Build/Products/Debug-iphoneos/MiniBook.app
 xcrun devicectl device process launch --device <device udid> --terminate-existing world.sree.minibook
 ```

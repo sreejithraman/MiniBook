@@ -6,6 +6,10 @@ made from the section for its version, so write entries as plain text for tester
 
 ## 1.1.0
 
+- Connect to a computer without opening MiniBook first. Ask Siri to "Connect to Studio Mac in
+  MiniBook", or use the Connect to Computer and Disconnect actions in Shortcuts. Add the Computers
+  widget to your Home Screen for the ones you used last, or a Connect control to Control Center,
+  the Lock Screen or the Action button. Tap one to connect.
 - When your Mac shows its lock screen or asks for a password, MiniBook offers Unlock (or Fill
   Password) at the top of the screen. Tap it to type the Mac's saved password, after Face ID if
   you set the password to need it. MiniBook doesn't press Return for you, so press it yourself to
