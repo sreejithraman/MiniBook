@@ -7,18 +7,25 @@ public import RemoteDesktopCore
 /// A key of a MacBook's top row that the Mac acts on itself, rather than an F-key, and that a Mac's
 /// Screen Sharing passes on. With fn it is the F-key in its place (``functionKey``).
 ///
-/// Only keys a Mac acts on through Screen Sharing are here. Its agent posts no system-defined
-/// events, so brightness, volume and the media keys never reach the Mac's own handling: those
-/// places keep their F-keys (Docs/protocol/apple-screen-sharing.md, "System keys").
+/// Only keys a Mac acts on through Screen Sharing are here, as checked on a Mac (macOS 27.3). Its
+/// agent posts no system-defined events, so brightness, volume and the media keys never reach the
+/// Mac's own handling: those places keep their F-keys
+/// (Docs/protocol/apple-screen-sharing.md, "System keys").
 public enum MacSystemKey: String, Sendable, Hashable, CaseIterable {
     case missionControl
     case spotlight
+    /// Dictation and Do Not Disturb go as the Mac keyboard's own key codes, which only sealed input
+    /// carries.
+    case dictation
+    case doNotDisturb
 
     /// The F-key in the key's place on a MacBook, which fn turns it back into.
     public var functionKey: KeyCode {
         switch self {
         case .missionControl: .f3
         case .spotlight: .f4
+        case .dictation: .f5
+        case .doNotDisturb: .f6
         }
     }
 
@@ -26,6 +33,8 @@ public enum MacSystemKey: String, Sendable, Hashable, CaseIterable {
         switch self {
         case .missionControl: String(localized: "Mission Control", bundle: #bundle)
         case .spotlight: String(localized: "Spotlight", bundle: #bundle)
+        case .dictation: String(localized: "Dictation", bundle: #bundle)
+        case .doNotDisturb: String(localized: "Do Not Disturb", bundle: #bundle)
         }
     }
 
@@ -34,6 +43,8 @@ public enum MacSystemKey: String, Sendable, Hashable, CaseIterable {
         switch self {
         case .missionControl: "rectangle.3.group"
         case .spotlight: "magnifyingglass"
+        case .dictation: "mic"
+        case .doNotDisturb: "moon"
         }
     }
 
@@ -41,8 +52,8 @@ public enum MacSystemKey: String, Sendable, Hashable, CaseIterable {
     /// Screen Sharing. `nil` for a key sent as itself.
     public var shortcut: Shortcut? {
         switch self {
-        case .missionControl: nil
-        // There is no Spotlight key on the wire; ⌘Space opens it.
+        case .missionControl, .dictation, .doNotDisturb: nil
+        // Spotlight's key code does nothing over Screen Sharing; ⌘Space opens it.
         case .spotlight: ShortcutCatalog.shortcut(withID: "system.spotlight")
         }
     }
@@ -52,6 +63,8 @@ public enum MacSystemKey: String, Sendable, Hashable, CaseIterable {
         switch self {
         case .missionControl: .missionControl
         case .spotlight: nil
+        case .dictation: .dictation
+        case .doNotDisturb: .doNotDisturb
         }
     }
 
@@ -65,5 +78,10 @@ public enum MacSystemKey: String, Sendable, Hashable, CaseIterable {
         guard let shortcut else { return [] }
         let chord = shortcut.chord(holding: modifiers)
         return chord.press + chord.release
+    }
+
+    /// The keys a session can send: those sent as the Mac's own key codes only where it takes them.
+    public static func available(takingMacKeyCodes: Bool) -> Set<MacSystemKey> {
+        Set(allCases.filter { takingMacKeyCodes || $0.key?.macKeyCode == nil })
     }
 }

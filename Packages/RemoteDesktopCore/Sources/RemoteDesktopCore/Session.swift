@@ -79,6 +79,9 @@ public struct SessionInfo: Sendable, Hashable {
     /// The server is a Mac's own Screen Sharing and takes a Mac keyboard's keys: Option as Command,
     /// and Apple's keysyms such as Mission Control. Other servers take an X11 keyboard's.
     public var takesMacKeys: Bool
+    /// The Mac takes a Mac keyboard's own key codes too (``KeyCode/macKeyCode``), which only sealed
+    /// input carries: keys with no keysym, such as Do Not Disturb.
+    public var takesMacKeyCodes: Bool
 
     public init(
         backendID: String,
@@ -89,7 +92,8 @@ public struct SessionInfo: Sendable, Hashable {
         isEncrypted: Bool = false,
         isServerAuthenticated: Bool = false,
         desktopEnvironment: DesktopEnvironment? = nil,
-        takesMacKeys: Bool = false
+        takesMacKeys: Bool = false,
+        takesMacKeyCodes: Bool = false
     ) {
         self.backendID = backendID
         self.mode = mode
@@ -100,6 +104,7 @@ public struct SessionInfo: Sendable, Hashable {
         self.isServerAuthenticated = isServerAuthenticated
         self.desktopEnvironment = desktopEnvironment
         self.takesMacKeys = takesMacKeys
+        self.takesMacKeyCodes = takesMacKeys && takesMacKeyCodes
     }
 }
 

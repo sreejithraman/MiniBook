@@ -216,7 +216,8 @@ final class SimulatedSessionCore: Sendable, InputSink {
             isEncrypted: scenario.encryptsSession,
             isServerAuthenticated: scenario.provesServerIdentity,
             desktopEnvironment: scenario.desktopEnvironment,
-            takesMacKeys: scenario.takesMacKeys && scenario.desktopEnvironment == nil
+            takesMacKeys: scenario.takesMacKeys && scenario.desktopEnvironment == nil,
+            takesMacKeyCodes: scenario.takesMacKeyCodes
         )
         engine = SimulatedEngine()
     }
@@ -792,6 +793,8 @@ actor SimulatedEngine {
             case .pageUp: "Page Up"
             case .pageDown: "Page Down"
             case .missionControl: "Mission Control"
+            case .dictation: "Dictation"
+            case .doNotDisturb: "Do Not Disturb"
             default:
                 (KeyCode.f1.rawValue...KeyCode.f12.rawValue).contains(code.rawValue)
                     ? "F\(code.rawValue - KeyCode.f1.rawValue + 1)"

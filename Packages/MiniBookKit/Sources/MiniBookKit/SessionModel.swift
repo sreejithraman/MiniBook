@@ -1013,7 +1013,13 @@ public final class SessionModel: Identifiable {
     /// Through a Mac's own Screen Sharing, the laptop keyboard's top row is a MacBook's: the keys
     /// the Mac acts on itself, with their F-keys behind fn. Other servers, even in front of a Mac,
     /// take no Mission Control key, so their row stays F-keys; Omarchy has its workspaces there.
-    public var showsSystemRow: Bool { info?.takesMacKeys == true }
+    /// Dictation and Do Not Disturb need sealed input, which carries the Mac's own key codes.
+    public var systemKeys: Set<MacSystemKey> {
+        guard let info, info.takesMacKeys else { return [] }
+        return MacSystemKey.available(takingMacKeyCodes: info.takesMacKeyCodes)
+    }
+
+    public var showsSystemRow: Bool { !systemKeys.isEmpty }
 
     /// The Omarchy laptop layout has a dedicated menu key to the right of Space.
     public func isOmarchyMenuKey(_ key: MacKeyboardLayout.Key) -> Bool {

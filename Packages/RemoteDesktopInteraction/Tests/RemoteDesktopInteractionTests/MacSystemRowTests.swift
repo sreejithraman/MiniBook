@@ -24,7 +24,10 @@ import Testing
         let roles = Dictionary(uniqueKeysWithValues: layout.rows[0].keys.map { ($0.id, $0.role) })
         #expect(roles["f3"] == .system(.missionControl))
         #expect(roles["f4"] == .system(.spotlight))
-        for id in ["f1", "f2", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12"] {
+        #expect(roles["f5"] == .system(.dictation))
+        #expect(roles["f6"] == .system(.doNotDisturb))
+        // Brightness, the media keys and volume do nothing on a Mac over Screen Sharing.
+        for id in ["f1", "f2", "f7", "f8", "f9", "f10", "f11", "f12"] {
             #expect(roles[id] == .function, "\(id)")
         }
         #expect(roles["escape"] == .editing)
@@ -36,6 +39,8 @@ import Testing
         #expect(missionControl.label == "F3")
         let spotlight = try #require(layout.key(withID: "f4"))
         #expect(spotlight.accessibilityName == "Spotlight")
+        #expect(layout.key(withID: "f5")?.accessibilityName == "Dictation")
+        #expect(layout.key(withID: "f6")?.accessibilityName == "Do Not Disturb")
         for key in MacSystemKey.allCases {
             #expect(!key.systemImage.isEmpty)
         }
@@ -53,6 +58,27 @@ import Testing
         }
     }
 
+    /// Do Not Disturb has no keysym: it goes as its own key, which a Mac takes as its key code.
+    @Test func doNotDisturbIsOneStrokeOfTheMacsKeyCode() {
+        #expect(MacSystemKey.doNotDisturb.events(modifiers: .function.union(.leftShift)) == [
+            .key(KeyEvent(key: .doNotDisturb, modifiers: .leftShift, phase: .down)),
+            .key(KeyEvent(key: .doNotDisturb, modifiers: .leftShift, phase: .up)),
+        ])
+        #expect(KeyCode.doNotDisturb.macKeyCode == 178)
+        #expect(KeyCode.dictation.macKeyCode == 176)
+        #expect(X11Keysym.forEvent(KeyEvent(key: .doNotDisturb, phase: .down), style: .mac) == nil)
+    }
+
+    /// Without sealed input a Mac cannot be sent Dictation or Do Not Disturb: F5 and F6 stay.
+    @Test func doNotDisturbNeedsTheMacsKeyCodes() {
+        #expect(MacSystemKey.available(takingMacKeyCodes: true) == Set(MacSystemKey.allCases))
+        #expect(MacSystemKey.available(takingMacKeyCodes: false) == [.missionControl, .spotlight])
+        let without = MacKeyboardLayout.ansi(systemKeys: MacSystemKey.available(takingMacKeyCodes: false))
+        #expect(without.key(withID: "f5")?.role == .function)
+        #expect(without.key(withID: "f6")?.role == .function)
+        #expect(without.key(withID: "f3")?.role == .system(.missionControl))
+    }
+
     /// A Mac has no key of its own for Spotlight over Screen Sharing; its shortcut opens it.
     @Test func spotlightIsItsShortcut() throws {
         let shortcut = try #require(ShortcutCatalog.shortcut(withID: "system.spotlight"))
@@ -65,6 +91,8 @@ import Testing
     @Test func eachSystemKeyIsAnFKeyBehindFn() {
         #expect(MacSystemKey.missionControl.functionKey == .f3)
         #expect(MacSystemKey.spotlight.functionKey == .f4)
+        #expect(MacSystemKey.dictation.functionKey == .f5)
+        #expect(MacSystemKey.doNotDisturb.functionKey == .f6)
         for key in MacSystemKey.allCases {
             #expect(layout.rows[0].keys.first { $0.role == .system(key) }?.key == key.functionKey)
         }

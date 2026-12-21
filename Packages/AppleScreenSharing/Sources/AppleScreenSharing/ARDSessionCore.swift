@@ -420,7 +420,8 @@ final class ARDSessionCore: Sendable, InputSink {
             isServerAuthenticated: serverAuthenticated,
             // The one other server of Apple's protocol, WayShare, shares Hyprland desktops.
             desktopEnvironment: isMac ? nil : .hyprland,
-            takesMacKeys: isMac
+            takesMacKeys: isMac,
+            takesMacKeyCodes: isMac && inputCipher != nil
         )
         shared.withLock { $0.controlMode = options.controlMode }
         // A Mac sends its cursor's shape when it first changes, which on a still screen may be a
@@ -438,6 +439,16 @@ final class ARDSessionCore: Sendable, InputSink {
             guard !shared.state.isDisconnected, !shared.isSuspended, shared.controlMode != .observe else { return }
             switch event {
             case .key(let key):
+                if let code = key.key?.macKeyCode {
+                    // A key a Mac takes only as its own key code goes sealed, as one tap when
+                    // pressed: what it does (Do Not Disturb) is a toggle, never held.
+                    guard isMac, let inputCipher, key.phase == .down, !key.isRepeat else { return }
+                    for isDown in [true, false] {
+                        let block = EncryptedInputEvent.keyBlock(keysym: 0, isDown: isDown, elapsedMicroseconds: Self.elapsedMicroseconds(&shared), keyCode: code)
+                        messages.append(inputCipher.message(flags: EncryptedInputEvent.keyCodeFlags, block: block))
+                    }
+                    return
+                }
                 let identity: KeyIdentity? = key.key.map(KeyIdentity.position)
                 if key.phase == .down {
                     guard let keysym = Keysym.forEvent(key, style: keyStyle) else { return }

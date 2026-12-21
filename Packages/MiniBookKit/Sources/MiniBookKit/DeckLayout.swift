@@ -72,9 +72,9 @@ public struct DeckLayout: Sendable, Hashable {
     }
 
     /// `functionRow`: whether the keys may include esc and F1 to F12. Not where something above the
-    /// keys stands in for that row. `systemRow`: that row is a MacBook's, with the keys a Mac acts
-    /// on itself (``MacKeyboardLayout/ansiWithSystemRow``).
-    public init(in size: ViewSize, docked: Bool = false, functionRow: Bool = true, systemRow: Bool = false) {
+    /// keys stands in for that row. `systemKeys`: these keys of a MacBook's top row, which a Mac acts
+    /// on itself, take their F-keys' places (``MacKeyboardLayout/ansi(systemKeys:)``).
+    public init(in size: ViewSize, docked: Bool = false, functionRow: Bool = true, systemKeys: Set<MacSystemKey> = []) {
         let gap = Self.keySpacing
         let whole = ViewRect(size: ViewSize(width: max(0, size.width), height: max(0, size.height)))
         // On a short lower pane, drop the function row before sacrificing the trackpad.
@@ -82,7 +82,7 @@ public struct DeckLayout: Sendable, Hashable {
         let ansi = MacKeyboardLayout.ansi
         let fullRows = ansi.unitHeight * minimumRow + Double(ansi.rows.count) * gap
         let functionRowHeight = docked ? fullRows + Self.minimumPadHeight : Self.functionRowMinimumHeight
-        let full = systemRow ? MacKeyboardLayout.ansiWithSystemRow : ansi
+        let full = systemKeys.isEmpty ? ansi : MacKeyboardLayout.ansi(systemKeys: systemKeys)
         let keyboard = functionRow && whole.height >= functionRowHeight ? full : .ansiCompact
         let weights = keyboard.unitHeight
         let gaps = gap * Double(keyboard.rows.count - 1)

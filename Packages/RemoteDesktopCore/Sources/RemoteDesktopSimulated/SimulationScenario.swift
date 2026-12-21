@@ -67,6 +67,9 @@ public struct SimulationScenario: Sendable {
     /// The server takes a Mac keyboard's keys, as a Mac's Screen Sharing does; `false` plays a
     /// plain VNC server in front of a Mac. Never for a desktop that is not a Mac's.
     public var takesMacKeys = true
+    /// The Mac takes its keyboard's own key codes too, as with sealed input; `false` plays a
+    /// session without it, after a VNC-password login.
+    public var takesMacKeyCodes = true
     /// Draw an interactive practice window instead of the frame counter and input diagnostics.
     public var showsPracticeDesktop = false
     /// Modes the simulated server offers. `automatic` picks the first that the path allows.

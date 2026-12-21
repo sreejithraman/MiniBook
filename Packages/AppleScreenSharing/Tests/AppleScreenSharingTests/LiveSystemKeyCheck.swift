@@ -51,26 +51,51 @@ struct LiveSystemKeyCheck {
         /// Pressed again, when it acted, to turn back what it turned on (Show Desktop, Do Not Disturb).
         var toggles = false
 
-        static let escape = [InputEvent.key(KeyEvent(key: .escape, phase: .down)), .key(KeyEvent(key: .escape, phase: .up))]
+        /// Twice: Escape takes the Applications panel (macOS 27) to Spotlight's search, and that away.
+        static let escape = Array(repeating: [InputEvent.key(KeyEvent(key: .escape, phase: .down)), .key(KeyEvent(key: .escape, phase: .up))], count: 2).flatMap { $0 }
     }
 
     struct Result {
+        var row: Int
         var probe: Probe
-        /// Mean change of each colour component over the screen, 0–255.
+        /// The most changed part of the screen once it is still again, 0–255.
         var change: Double
-        /// For a press sent as a separate down and up: the change after the down alone.
+        /// The most it changed on the way: an effect undone at once shows only here.
+        var peak: Double
+        /// For a press sent as a separate down and up: the most it changed after the down alone.
         var changeAfterDown: Double?
         var volume: (before: String, after: String)?
         var restored: Bool
 
         var acted: Bool {
             if let volume { return volume.before != volume.after }
-            return change > LiveSystemKeyCheck.visibleChange
+            return max(change, peak) > LiveSystemKeyCheck.visibleChange
         }
     }
 
-    /// A change above this is something drawn: Mission Control, a panel or a HUD.
-    static let visibleChange = 6.0
+    /// What the screen did after a key: its last frame once still for `quiet` (or `limit` passed),
+    /// and the most any frame on the way differed from `reference`. A Mac sends no frame while
+    /// nothing changes, so a screen that stays still is `showing`, the frame last seen.
+    static func watch(_ frames: FrameMailbox, from reference: DisplayFrame, showing: DisplayFrame? = nil, quiet: Duration, limit: Duration) async -> (last: DisplayFrame, peak: Double) {
+        let deadline = ContinuousClock.now + limit
+        var last = showing ?? reference, peak = 0.0
+        var measured = ContinuousClock.now - .seconds(1)
+        while ContinuousClock.now < deadline {
+            guard let next = await LiveAppleScreenSharingTests.frame(from: frames, within: quiet) else { break }
+            last = next
+            // A few looks a second are enough to catch something drawn; every frame is too slow.
+            if ContinuousClock.now - measured >= .milliseconds(150) {
+                peak = max(peak, change(reference, next))
+                measured = .now
+            }
+        }
+        return (last, max(peak, change(reference, last)))
+    }
+
+    /// A change above this is something drawn: Mission Control, a panel or a HUD. On a macOS 27.3
+    /// VM what the keys drew measured 27 (Do Not Disturb's moon) to 170 (App Exposé), and a window
+    /// becoming active, which an Escape or a closed panel causes, up to 11.
+    static let visibleChange = 15.0
 
     static let probes: [Probe] = {
         let spotlight = [InputEvent.key(KeyEvent(key: .leftCommand, phase: .down)),
@@ -88,7 +113,9 @@ struct LiveSystemKeyCheck {
             Probe(key: "Spotlight", form: .events("⌘Space", spotlight)),
             Probe(key: "Spotlight", form: .keyCode(177)),
             Probe(key: "Dictation", form: .keyCode(176)),
+            Probe(key: "Dictation", form: .events("the app's Dictation key", [.key(KeyEvent(key: .dictation, phase: .down)), .key(KeyEvent(key: .dictation, phase: .up))])),
             Probe(key: "Do Not Disturb", form: .keyCode(178), undo: [], toggles: true),
+            Probe(key: "Do Not Disturb", form: .events("the app's Do Not Disturb key", [.key(KeyEvent(key: .doNotDisturb, phase: .down)), .key(KeyEvent(key: .doNotDisturb, phase: .up))]), undo: [], toggles: true),
             Probe(key: "Brightness down", form: .keysym(0x1008_ff03), undo: []),
             Probe(key: "Brightness down", form: .keyCode(145), undo: []),
             Probe(key: "Brightness up", form: .keysym(0x1008_ff02), undo: []),
@@ -111,61 +138,90 @@ struct LiveSystemKeyCheck {
         let results = URL(fileURLWithPath: LiveHost.environment["MINIBOOK_SYSTEM_KEY_RESULTS"]
             ?? FileManager.default.temporaryDirectory.appending(path: "minibook-system-keys-\(UUID().uuidString)").path)
         try FileManager.default.createDirectory(at: results, withIntermediateDirectories: true)
-        let session = try await AppleScreenSharingBackend().connect(LiveHost.request(.require(.standard)))
-        let core = try #require((session as? ARDSession)?.core)
-        let display = try #require(session.layout.displays.first)
-        let frames = session.frames(for: display.id)
         let volume = Self.volume()
-        // A Mac discards input for a moment after a login.
-        try await Task.sleep(for: .seconds(3))
 
         var outcomes: [Result] = []
-        for (index, probe) in Self.probes.enumerated() {
-            let before = try #require(await LiveAppleScreenSharingTests.settledFrame(from: frames, quiet: .seconds(1), limit: .seconds(10)))
+        // MINIBOOK_SYSTEM_KEYS ("1,3") checks only those rows of the table.
+        let only = Set((LiveHost.environment["MINIBOOK_SYSTEM_KEYS"] ?? "").split(separator: ",").compactMap { Int($0) })
+        for (index, probe) in Self.probes.enumerated() where only.isEmpty || only.contains(index + 1) {
+            // Each key in a session of its own: in one long session what a key left open, and the
+            // pictures of a busy host, run on into the next key's.
+            let session = try await AppleScreenSharingBackend().connect(LiveHost.request(.require(.standard)))
+            let core = try #require((session as? ARDSession)?.core)
+            let display = try #require(session.layout.displays.first)
+            let frames = session.frames(for: display.id)
+            // A Mac discards input for a moment after a login.
+            try await Task.sleep(for: .seconds(3))
+            // The first frame is the whole screen; after it, frames come only with changes.
+            let first = try #require(await LiveAppleScreenSharingTests.frame(from: frames, within: .seconds(10)))
+            let before = await Self.watch(frames, from: first, quiet: .seconds(1), limit: .seconds(10)).last
             let volumeBefore = probe.watchesVolume ? Self.volume() : nil
             var changeAfterDown: Double?
+            var peak = 0.0
+            var afterDown = before
             switch probe.form {
             case .events(_, let events):
                 for event in events { session.input.send(event) }
             case .keysym, .keyCode:
                 core.deliverRawInput([Self.message(probe.form, isDown: true, core: core)].compactMap { $0 })
                 // Down alone first: a Mac that acts on the down and again on the up shows it here.
-                if let down = await LiveAppleScreenSharingTests.settledFrame(from: frames, quiet: .milliseconds(800), limit: .seconds(5)) {
-                    changeAfterDown = Self.change(before, down)
-                }
+                let down = await Self.watch(frames, from: before, quiet: .milliseconds(1500), limit: .seconds(5))
+                changeAfterDown = down.peak
+                peak = down.peak
+                afterDown = down.last
                 core.deliverRawInput([Self.message(probe.form, isDown: false, core: core)].compactMap { $0 })
             }
-            let after = await LiveAppleScreenSharingTests.settledFrame(from: frames, quiet: .milliseconds(800), limit: .seconds(6)) ?? before
+            let (after, upPeak) = await Self.watch(frames, from: before, showing: afterDown, quiet: .milliseconds(2500), limit: .seconds(8))
+            peak = max(peak, upPeak)
             let volumeAfter = probe.watchesVolume ? Self.volume() : nil
             let name = String(format: "%02d", index + 1) + "-" + probe.key.lowercased().replacing(/[^a-z0-9]+/, with: "-")
             try Self.writePNG(before, to: results.appending(path: "\(name)-before.png"))
             try Self.writePNG(after, to: results.appending(path: "\(name)-after.png"))
 
-            for event in probe.undo { session.input.send(event) }
-            if probe.toggles, Self.change(before, after) > Self.visibleChange {
-                core.deliverRawInput([Self.message(probe.form, isDown: true, core: core), Self.message(probe.form, isDown: false, core: core)].compactMap { $0 })
+            // MINIBOOK_SYSTEM_KEY_UNDO=0 leaves what the keys did, to set a toggle back by hand.
+            let undoes = LiveHost.environment["MINIBOOK_SYSTEM_KEY_UNDO"] != "0"
+            if undoes {
+                for event in probe.undo {
+                    session.input.send(event)
+                    // Each key after the last has had time to act.
+                    if case .key(let key) = event, key.phase == .up { try await Task.sleep(for: .milliseconds(700)) }
+                }
+            }
+            if undoes, probe.toggles, Self.change(before, after) > Self.visibleChange {
+                if case .events(_, let events) = probe.form {
+                    for event in events { session.input.send(event) }
+                } else {
+                    core.deliverRawInput([Self.message(probe.form, isDown: true, core: core), Self.message(probe.form, isDown: false, core: core)].compactMap { $0 })
+                }
             }
             if probe.watchesVolume, let volume { Self.setVolume(volume) }
-            let back = await LiveAppleScreenSharingTests.settledFrame(from: frames, quiet: .seconds(1), limit: .seconds(10)) ?? after
+            let back = await Self.watch(frames, from: after, quiet: .seconds(1), limit: .seconds(10)).last
+            await session.disconnect()
             outcomes.append(Result(
+                row: index + 1,
                 probe: probe,
                 change: Self.change(before, after),
+                peak: peak,
                 changeAfterDown: changeAfterDown,
                 volume: volumeBefore.map { ($0, volumeAfter ?? "?") },
                 restored: Self.change(before, back) <= Self.visibleChange
             ))
+            // Written as it goes, so a run cut short keeps what it found.
+            try Self.table(outcomes).write(to: results.appending(path: "results.md"), atomically: true, encoding: .utf8)
         }
         if let volume { Self.setVolume(volume) }
-        await session.disconnect()
 
         let table = Self.table(outcomes)
         try table.write(to: results.appending(path: "results.md"), atomically: true, encoding: .utf8)
         print("System keys (pictures and table in \(results.path)):\n\(table)")
         // The row's keys must act, sent as the app sends them.
-        #expect(outcomes.first { $0.probe.form.description == "the app's Mission Control key" }?.acted == true)
-        #expect(outcomes.first { $0.probe.form.description == "⌘Space" }?.acted == true)
-        #expect(outcomes.first { $0.probe.key == "F3 (control)" }?.acted == false, "a key that does nothing changes nothing")
-        #expect(outcomes.allSatisfy { $0.restored }, "every key's effect was undone")
+        #expect(outcomes.first { $0.probe.form.description == "the app's Mission Control key" }?.acted != false)
+        #expect(outcomes.first { $0.probe.form.description == "⌘Space" }?.acted != false)
+        #expect(outcomes.first { $0.probe.form.description == "the app's Do Not Disturb key" }?.acted != false)
+        #expect(outcomes.first { $0.probe.form.description == "the app's Dictation key" }?.acted != false)
+        #expect(outcomes.first { $0.probe.key == "F3 (control)" }?.acted != true, "a key that does nothing changes nothing")
+        // "Put back" is in the table, not expected: a window that becomes active, or the pointer
+        // over a menu bar item, counts as left changed. The pictures show what stayed.
     }
 
     // MARK: Wire
@@ -183,15 +239,8 @@ struct LiveSystemKeyCheck {
             // Without encrypted input there is no key code on the wire.
             return keyCode == nil ? ClientMessage.keyEvent(keysym: keysym, isDown: isDown) : nil
         }
-        var block = EncryptedInputEvent.keyBlock(keysym: keysym, isDown: isDown, elapsedMicroseconds: 0)
-        if let keyCode {
-            // Apple's viewer's keyboard type, then the key code; flag bit 1 says to use them.
-            block[12] = 0x00
-            block[13] = 0x5b
-            block[14] = UInt8(keyCode >> 8)
-            block[15] = UInt8(truncatingIfNeeded: keyCode)
-        }
-        return cipher.message(flags: keyCode == nil ? EncryptedInputEvent.plainFlags : 0x03, block: block)
+        let block = EncryptedInputEvent.keyBlock(keysym: keysym, isDown: isDown, elapsedMicroseconds: 0, keyCode: keyCode)
+        return cipher.message(flags: keyCode == nil ? EncryptedInputEvent.plainFlags : EncryptedInputEvent.keyCodeFlags, block: block)
     }
 
     // MARK: The Mac
@@ -233,6 +282,12 @@ struct LiveSystemKeyCheck {
         let top = height / 25
         let tileWidth = max(1, width / 16), tileHeight = max(1, (height - top) / 12)
         var most = 0.0
+        // The menu bar in smaller tiles, for a status item such as Do Not Disturb's moon, but not
+        // the clock at its right end.
+        let barTile = max(1, width / 32)
+        for x in stride(from: 0, to: width * 92 / 100 - barTile, by: barTile) {
+            most = max(most, LiveAppleScreenSharingTests.difference(a, b, in: (x: x..<x + barTile, y: 0..<top), width: width))
+        }
         for row in 0..<12 {
             for column in 0..<16 {
                 let x = column * tileWidth, y = top + row * tileHeight
@@ -252,13 +307,13 @@ struct LiveSystemKeyCheck {
 
     static func table(_ results: [Result]) -> String {
         var lines = [
-            "| # | Key | Sent as | Acts on the Mac | Screen change | After the down alone | Volume before → after | Put back |",
-            "|---|---|---|---|---|---|---|---|",
+            "| # | Key | Sent as | Acts on the Mac | Screen change, still | Most on the way | After the down alone | Volume before → after | Put back |",
+            "|---|---|---|---|---|---|---|---|---|",
         ]
-        for (index, result) in results.enumerated() {
+        for result in results {
             let down = result.changeAfterDown.map { String(format: "%.1f", $0) } ?? "–"
             let volume = result.volume.map { "\($0.before) → \($0.after)" } ?? "–"
-            lines.append("| \(index + 1) | \(result.probe.key) | \(result.probe.form) | \(result.acted ? "yes" : "no") | \(String(format: "%.1f", result.change)) | \(down) | \(volume) | \(result.restored ? "yes" : "no") |")
+            lines.append("| \(result.row) | \(result.probe.key) | \(result.probe.form) | \(result.acted ? "yes" : "no") | \(String(format: "%.1f", result.change)) | \(String(format: "%.1f", result.peak)) | \(down) | \(volume) | \(result.restored ? "yes" : "no") |")
         }
         return lines.joined(separator: "\n") + "\n"
     }

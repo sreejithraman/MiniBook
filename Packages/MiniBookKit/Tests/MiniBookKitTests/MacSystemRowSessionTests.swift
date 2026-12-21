@@ -17,7 +17,7 @@ import Testing
         fixture.kind = kind
         let model = try await fixture.connectedModel()
         model.setDeckDocked(true)
-        let layout = DeckLayout(in: Self.laptopPose, docked: true, systemRow: model.showsSystemRow)
+        let layout = DeckLayout(in: Self.laptopPose, docked: true, systemKeys: model.systemKeys)
         model.setDeckLayout(layout, showsKeys: true)
         return (model, layout, fixture)
     }
@@ -55,6 +55,14 @@ import Testing
         let (unsaved, _, _) = try await macKeyboard(kind: nil)
         defer { unsaved.disconnect() }
         #expect(unsaved.showsSystemRow)
+
+        // Without sealed input there are no Mac key codes, so no Dictation or Do Not Disturb key.
+        var clear = fastScenario()
+        clear.takesMacKeyCodes = false
+        let (inClear, clearLayout, _) = try await macKeyboard(scenario: clear)
+        defer { inClear.disconnect() }
+        #expect(inClear.systemKeys == [.missionControl, .spotlight])
+        #expect(clearLayout.keyboard.key(withID: "f6")?.role == .function)
     }
 
     @Test func theMissionControlKeyOpensMissionControl() async throws {
@@ -84,6 +92,18 @@ import Testing
         #expect(keys.map(\.phase) == [.down, .down, .up, .up])
     }
 
+    @Test func theDoNotDisturbAndDictationKeysSendTheirOwnKeys() async throws {
+        let (model, layout, fixture) = try await macKeyboard()
+        defer { model.disconnect() }
+        #expect(model.systemKeys == Set(MacSystemKey.allCases))
+        let session = fixture.backend.sessions[0]
+        var time = 1.0
+        try tap(model, layout, id: "f6", time: &time)
+        try tap(model, layout, id: "f5", time: &time)
+        try await waitUntil { session.receivedInput.compactMap(\.key).count >= 4 }
+        #expect(session.receivedInput.compactMap(\.key).map(\.key) == [.doNotDisturb, .doNotDisturb, .dictation, .dictation])
+    }
+
     /// fn makes the key its F-key, as on a MacBook; the row's other keys are F-keys already.
     @Test func withFnTheKeysAreFKeys() async throws {
         let (model, layout, fixture) = try await macKeyboard()
@@ -96,9 +116,9 @@ import Testing
         #expect(session.receivedInput.compactMap(\.key).map(\.key) == [.f3, .f3])
         // fn was for the next key only.
         #expect(model.uiState.modifiers.activeModifiers.isEmpty)
-        try tap(model, layout, id: "f5", time: &time)
+        try tap(model, layout, id: "f7", time: &time)
         try await waitUntil { session.receivedInput.compactMap(\.key).count >= 4 }
-        #expect(session.receivedInput.compactMap(\.key).suffix(2).map(\.key) == [.f5, .f5])
+        #expect(session.receivedInput.compactMap(\.key).suffix(2).map(\.key) == [.f7, .f7])
     }
 
     /// A latched modifier goes with the key and is used up by it, as for any other key.

@@ -1128,7 +1128,9 @@ final class SessionFlowTests: XCTestCase {
         if app.element("mac-key-escape").exists {
             XCTAssertEqual(app.element("mac-key-f3").label, "Mission Control")
             XCTAssertEqual(app.element("mac-key-f4").label, "Spotlight")
-            XCTAssertEqual(app.element("mac-key-f5").label, "F5")
+            XCTAssertEqual(app.element("mac-key-f5").label, "Dictation")
+            XCTAssertEqual(app.element("mac-key-f6").label, "Do Not Disturb")
+            XCTAssertEqual(app.element("mac-key-f7").label, "F7")
         }
         app.element("mac-key-a").tap()
         trackpad.tap()

@@ -180,19 +180,22 @@ public struct MacKeyboardLayout: Sendable, Hashable {
     /// place of their F-keys. fn turns each back into its F-key.
     ///
     /// ```
-    /// esc F1 F2 [Mission Control] [Spotlight] F5 … F12
+    /// esc F1 F2 [Mission Control] [Spotlight] [Dictation] [Do Not Disturb] F7 … F12
     /// ```
-    public static let ansiWithSystemRow: MacKeyboardLayout = {
+    public static let ansiWithSystemRow = ansi(systemKeys: Set(MacSystemKey.allCases))
+
+    /// ``ansi`` with these of a MacBook's top-row keys in place of their F-keys.
+    public static func ansi(systemKeys: Set<MacSystemKey>) -> MacKeyboardLayout {
         var layout = ansi
         layout.rows[0].keys = layout.rows[0].keys.map { key in
-            guard let system = MacSystemKey.allCases.first(where: { $0.functionKey == key.key }) else { return key }
+            guard let system = systemKeys.first(where: { $0.functionKey == key.key }) else { return key }
             var replaced = key
             replaced.role = .system(system)
             replaced.accessibilityName = system.title
             return replaced
         }
         return layout
-    }()
+    }
 
     /// ``ansi`` without the function row, for short panes. fn plus the number row still reaches
     /// F1 … F12 through the fn layer.
