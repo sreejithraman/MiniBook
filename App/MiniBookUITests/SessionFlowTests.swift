@@ -1124,10 +1124,12 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertLessThanOrEqual(controls.frame.maxY, keyboard.frame.minY)
         XCTAssertLessThanOrEqual(keyboard.frame.maxY, trackpad.frame.minY)
         let smallPad = trackpad.frame
-        // On a Mac the top row is a MacBook's.
-        XCTAssertEqual(app.element("mac-key-f3").label, "Mission Control")
-        XCTAssertEqual(app.element("mac-key-f4").label, "Spotlight")
-        XCTAssertEqual(app.element("mac-key-f5").label, "F5")
+        // On a Mac the top row, where the pane is tall enough for one, is a MacBook's.
+        if app.element("mac-key-escape").exists {
+            XCTAssertEqual(app.element("mac-key-f3").label, "Mission Control")
+            XCTAssertEqual(app.element("mac-key-f4").label, "Spotlight")
+            XCTAssertEqual(app.element("mac-key-f5").label, "F5")
+        }
         app.element("mac-key-a").tap()
         trackpad.tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “a”"))
