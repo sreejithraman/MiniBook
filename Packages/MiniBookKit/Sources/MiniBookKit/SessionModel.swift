@@ -810,6 +810,9 @@ public final class SessionModel: Identifiable {
                 fileDrags.connected(capabilities.fileDrag.value)
             }
         case .notice(.remoteScreenLocked(let locked)):
+            // Locking is a new request, even with secure input on throughout: a password field
+            // left filled when the Mac locked by itself.
+            if locked, !isRemoteScreenLocked { isPasswordRequestAnswered = false }
             isRemoteScreenLocked = locked
             passwordRequestChanged()
         case .notice(.remoteSecureInput(let isActive)):
@@ -2865,7 +2868,6 @@ public final class SessionModel: Identifiable {
     /// ``pasteLoginPassword()`` answers it. Withdrawn once a password has been typed for it, while
     /// the password field is up, and when the remote machine stops asking or the session drops.
     public var unlockOffer: UnlockOffer? {
-        guard !isPasswordRequestAnswered, loginPasswordsOnTheirWay == 0, !uiState.isPasswordEntryPresented, hasLoginPassword else { return nil }
         let reason: UnlockOffer.Reason
         if isRemoteScreenLocked {
             reason = .lockScreen
@@ -2874,6 +2876,8 @@ public final class SessionModel: Identifiable {
         } else {
             return nil
         }
+        // Last, since it can read the Keychain.
+        guard !isPasswordRequestAnswered, loginPasswordsOnTheirWay == 0, !uiState.isPasswordEntryPresented, hasLoginPassword else { return nil }
         return UnlockOffer(reason: reason, ownerCheck: computer.passwordProtection.requiresUserPresence ? ownerCheck : nil)
     }
 

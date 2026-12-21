@@ -16,10 +16,14 @@ struct ScriptedLockScreen: Sendable {
     func play(on session: SimulatedSession) {
         Task { [weak session, self] in
             try? await Task.sleep(for: delay)
-            guard let locked = session, !locked.state.isDisconnected else { return }
-            locked.simulateNotice(.remoteScreenLocked(true))
-            locked.simulateNotice(.remoteSecureInput(true))
-            var seen = locked.receivedInput.count
+            // The session is held only for a moment at a time, so one let go of ends this too.
+            var seen: Int
+            do {
+                guard let session, !session.state.isDisconnected else { return }
+                session.simulateNotice(.remoteScreenLocked(true))
+                session.simulateNotice(.remoteSecureInput(true))
+                seen = session.receivedInput.count
+            }
             var typed = ""
             while true {
                 try? await Task.sleep(for: .milliseconds(100))

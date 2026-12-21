@@ -91,6 +91,21 @@ import Testing
         model.disconnect()
     }
 
+    /// Secure input stays on when a Mac locks with a password field focused: the lock is asked anew.
+    @Test func aFilledFieldThatTheMacLocksOverIsOfferedTheLockScreen() async throws {
+        let fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        let session = fixture.backend.sessions[0]
+        session.simulateNotice(.remoteSecureInput(true))
+        try await waitUntil { model.unlockOffer?.reason == .passwordField }
+        model.pasteLoginPassword()
+        try await waitUntil { text(sentTo: session) == "demo" }
+        #expect(model.unlockOffer == nil)
+        session.simulateNotice(.remoteScreenLocked(true))
+        try await waitUntil { model.unlockOffer?.reason == .lockScreen }
+        model.disconnect()
+    }
+
     @Test func aPasswordFromTheFieldAnswersTheRequestToo() async throws {
         let fixture = try Fixture()
         let model = try await fixture.connectedModel()
