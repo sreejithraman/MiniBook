@@ -224,6 +224,10 @@ struct RemoteDisplayStage: View {
                     let top = edge == .top ? strip.frame.maxY - safe.top + 8 : 8
                     let unlockOffer = session.unlockOffer
                     VStack(spacing: 8) {
+                        // Above any notice: it is what the person is doing now.
+                        if let dictation = session.dictation {
+                            DictationBar(session: session, state: dictation)
+                        }
                         if let banner = session.banner {
                             SessionBannerView(banner: banner) { session.dismissBanner() }
                         }

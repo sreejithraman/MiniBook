@@ -119,7 +119,10 @@ final class PictureInPictureCoordinator: NSObject {
     @concurrent
     private nonisolated static func prepareAudioSession(activating: Bool) async {
         let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+        // Dictation's category also plays; it goes back to this one when dictation ends.
+        if session.category != .playAndRecord {
+            try? session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+        }
         if activating { try? session.setActive(true) }
     }
 

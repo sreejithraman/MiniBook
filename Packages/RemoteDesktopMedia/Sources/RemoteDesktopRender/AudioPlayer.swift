@@ -507,9 +507,12 @@ private final class Pipeline: @unchecked Sendable {
         guard output == .device else { return true }
         let session = AVAudioSession.sharedInstance()
         // Remote sound is the point of the session, so it plays with the silent switch on, but it
-        // mixes with whatever else is playing instead of taking over.
+        // mixes with whatever else is playing instead of taking over. While the app also records
+        // (dictation), the category it set for that plays too and is left alone.
         do {
-            try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+            if session.category != .playAndRecord {
+                try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+            }
             try session.setActive(true)
         } catch {
             retryStartAfter = .now + .seconds(1)
