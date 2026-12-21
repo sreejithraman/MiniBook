@@ -4,9 +4,10 @@
 public import Foundation
 
 extension ComputerRepository {
-    /// The saved computers as the system sees them, in the library's order.
-    public func directory() -> ComputerDirectory {
-        ComputerDirectory(records().map {
+    /// The saved computers as the system sees them, in the library's order: each by the name the
+    /// library shows, which for a computer without one is its address.
+    public func directory() throws -> ComputerDirectory {
+        try ComputerDirectory(fetchRecords().map {
             ComputerSummary(id: $0.id, name: $0.configuration.displayName, kind: $0.kind, lastConnected: $0.lastConnected)
         })
     }
@@ -32,12 +33,12 @@ public final class ComputerDirectoryPublisher {
     }
 
     /// The directory as last published.
-    public var directory: ComputerDirectory { published ?? repository.directory() }
+    public var directory: ComputerDirectory { published ?? (try? repository.directory()) ?? ComputerDirectory() }
 
-    /// Publishes the library as it is now, if that differs from the last copy.
+    /// Publishes the library as it is now, if that differs from the last copy. A library that could
+    /// not be read keeps the last copy.
     public func update() {
-        let current = repository.directory()
-        guard current != published else { return }
+        guard let current = try? repository.directory(), current != published else { return }
         if let fileURL {
             do {
                 try current.write(to: fileURL)

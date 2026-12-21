@@ -255,8 +255,9 @@ build becomes: the same label updates the same app, and Settings → About shows
 when its work is finished lets another label use the app; the computers saved in it stay.
 
 The archive in `Artifacts/dev` is unsigned. Export it with a development or ad hoc profile that covers
-the device and the app ID it prints, `world.sree.minibook.dev` or `.dev2` to `.dev4`. A wildcard
-profile covers them all. An ad hoc build with MiniBook's own app ID is no substitute: iOS refuses to
+the device and the app ID it prints, `world.sree.minibook.dev` or `.dev2` to `.dev4`, and its widgets'
+ID, the same with `.widgets` after it. A wildcard profile covers them all. A Dev app has no App Group,
+so its widget and control find no computers; Siri and Shortcuts do. An ad hoc build with MiniBook's own app ID is no substitute: iOS refuses to
 install it over a copy from TestFlight.
 
 ## Testing by hand

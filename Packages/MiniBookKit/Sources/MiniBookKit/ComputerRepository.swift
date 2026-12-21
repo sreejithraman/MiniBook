@@ -74,8 +74,12 @@ public final class ComputerRepository {
 
     /// Every saved computer, oldest first, so the grid never reshuffles on its own.
     public func records() -> [ComputerRecord] {
+        (try? fetchRecords()) ?? []
+    }
+
+    func fetchRecords() throws -> [ComputerRecord] {
         let descriptor = FetchDescriptor<SavedComputer>(sortBy: [SortDescriptor(\.createdAt), SortDescriptor(\.name)])
-        return ((try? context.fetch(descriptor)) ?? []).compactMap(\.record)
+        return try context.fetch(descriptor).compactMap(\.record)
     }
 
     public func record(id: UUID) -> ComputerRecord? {
@@ -141,11 +145,12 @@ public final class ComputerRepository {
     public func setThumbnail(_ data: Data?, id: UUID) {
         guard let existing = model(id: id) else { return }
         existing.thumbnail = data
-        saveChanges()
+        // Nothing outside the library shows thumbnails.
+        try? context.save()
     }
 
     private func saveChanges() {
-        try? context.save()
+        guard (try? context.save()) != nil else { return }
         onChange?()
     }
 

@@ -128,6 +128,10 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $bundle_id
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIconDev
+  MiniBookWidgets:
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $bundle_id.widgets
 EOF
 xcodegen generate --quiet --spec "$folder/project.yml" --project . --project-root .
 echo "==> $name ($bundle_id): $label"
@@ -143,6 +147,8 @@ xcodebuild archive -project MiniBookDev.xcodeproj -scheme MiniBook -configuratio
     CURRENT_PROJECT_VERSION="$build" CODE_SIGNING_ALLOWED=NO -quiet
 info="$archive/Products/Applications/MiniBook.app/Info.plist"
 [[ "$(plutil -extract CFBundleIdentifier raw -o - "$info")" == "$bundle_id" ]] || fail "the archive has another app ID."
+widgets="${info%/*}/PlugIns/MiniBookWidgets.appex/Info.plist"
+[[ "$(plutil -extract CFBundleIdentifier raw -o - "$widgets")" == "$bundle_id.widgets" ]] || fail "the archive's widgets have another app ID."
 [[ "$(plutil -extract CFBundleIcons.CFBundlePrimaryIcon.CFBundleIconName raw -o - "$info")" == AppIconDev ]] || fail "the archive has MiniBook's own icon."
 # A translated name wins over the one above.
 for strings in "${info%/*}"/*.lproj/InfoPlist.strings; do

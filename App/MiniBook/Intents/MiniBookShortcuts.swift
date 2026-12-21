@@ -37,7 +37,7 @@ extension ComputerIntentServices {
         ComputerIntentServices(
             directory: { @MainActor in
                 await bootstrap.start()
-                return bootstrap.environment?.repository.directory() ?? ComputerDirectory()
+                return (try? bootstrap.environment?.repository.directory()) ?? ComputerDirectory()
             },
             connect: { @MainActor id in
                 await bootstrap.start()

@@ -82,7 +82,7 @@ import Testing
         #expect(directory.computers.first?.kind == .macStudio)
         #expect(directory.computers.first?.lastConnected == Date(timeIntervalSince1970: 40))
         let text = try String(contentsOf: url, encoding: .utf8)
-        #expect(!text.contains("studio.local") && !text.contains("alex"), "no address or account leaves the app")
+        #expect(!text.contains("studio.local") && !text.contains("alex"), "a named computer's address and its account stay in the app")
 
         repository.setThumbnail(Data([1]), id: studio.id)
         #expect(published.count == 3, "a change the directory does not hold publishes nothing")

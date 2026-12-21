@@ -4,7 +4,8 @@
 public import Foundation
 
 /// A saved computer as Siri, Shortcuts, widgets and controls know it: enough to name it, draw it and
-/// connect to it, and nothing that reaches it (no address, account or password).
+/// connect to it, and no account or password. Its name is the one the library shows, which is the
+/// address for a computer that has no name of its own.
 public struct ComputerSummary: Sendable, Hashable, Codable, Identifiable {
     public var id: UUID
     public var name: String

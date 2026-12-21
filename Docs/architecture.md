@@ -29,7 +29,8 @@ Each layer depends only on the ones below it.
 ## Decisions a reader would not guess
 
 - **Widgets read a copy of the library's names, not the library.** The app writes a
-  `ComputerDirectory` (identifier, name, kind, last connection; no address, account or password)
+  `ComputerDirectory` (identifier, name as the library shows it, kind, last connection; no account
+  or password)
   to the App Group container whenever the library changes (`ComputerDirectoryPublisher`). The
   saved computers and the Keychain stay in the app's own container. Connecting from a widget or
   control runs the app's `ConnectComputerIntent` in the app, which opens it.
