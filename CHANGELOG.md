@@ -6,6 +6,11 @@ made from the section for its version, so write entries as plain text for tester
 
 ## 1.1.0
 
+- On a Mac, the laptop keyboard's top row now works like a MacBook's: Mission Control, Spotlight,
+  the Mac's own Dictation and Do Not Disturb. Need the F-key instead? Tap fn first, or hold it.
+  Where MiniBook can't send Dictation or Do Not Disturb, F5 and F6 stay F-keys. The other keys in
+  the row stay F-keys for now: Screen Sharing doesn't pass on volume or media keys, and brightness
+  hasn't been checked on a MacBook yet.
 - Dictate on the remote computer: choose Dictate in More and speak. Each phrase is typed at the
   cursor as soon as MiniBook is sure of it, and a bar at the top shows what it heard. Tap Stop to
   finish. Speech is recognised on your device, the audio isn't saved, and dictation never presses

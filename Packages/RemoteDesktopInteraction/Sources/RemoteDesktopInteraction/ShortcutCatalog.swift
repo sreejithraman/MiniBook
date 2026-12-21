@@ -84,8 +84,17 @@ public enum ShortcutCatalog {
         }
     }
 
+    /// ⌘Space.
+    public static let spotlight = Shortcut(
+        id: "system.spotlight",
+        title: String(localized: "Spotlight", bundle: #bundle),
+        category: .system,
+        modifiers: .leftCommand,
+        key: .space
+    )
+
     public static let all: [Shortcut] = [
-        Shortcut(id: "system.spotlight", title: String(localized: "Spotlight", bundle: #bundle), category: .system, modifiers: .leftCommand, key: .space),
+        spotlight,
         Shortcut(id: "system.appSwitcher", title: String(localized: "App Switcher", bundle: #bundle), category: .system, modifiers: .leftCommand, key: .tab),
         Shortcut(id: "system.missionControl", title: String(localized: "Mission Control", bundle: #bundle), category: .system, modifiers: .leftControl, key: .upArrow),
         Shortcut(id: "system.appWindows", title: String(localized: "App Windows", bundle: #bundle), category: .system, modifiers: .leftControl, key: .downArrow),

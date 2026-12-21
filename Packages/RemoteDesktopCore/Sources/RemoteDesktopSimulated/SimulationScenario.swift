@@ -64,6 +64,12 @@ public struct SimulationScenario: Sendable {
     public var remoteName = "Demo Mac"
     /// The desktop the session says it shows; `nil` for a Mac's.
     public var desktopEnvironment: DesktopEnvironment?
+    /// The server takes a Mac keyboard's keys, as a Mac's Screen Sharing does; `false` plays a
+    /// plain VNC server in front of a Mac. Never for a desktop that is not a Mac's.
+    public var takesMacKeys = true
+    /// The Mac takes its keyboard's own key codes too, as with sealed input; `false` plays a
+    /// session without it, after a VNC-password login.
+    public var takesMacKeyCodes = true
     /// Draw an interactive practice window instead of the frame counter and input diagnostics.
     public var showsPracticeDesktop = false
     /// Modes the simulated server offers. `automatic` picks the first that the path allows.
@@ -149,6 +155,8 @@ public struct SimulationScenario: Sendable {
     public static var genericVNC: SimulationScenario {
         var scenario = SimulationScenario()
         scenario.remoteName = "Demo Linux"
+        scenario.takesMacKeys = false
+        scenario.takesMacKeyCodes = false
         scenario.offeredModes = [.standard]
         scenario.displays = [Display(name: String(localized: "Screen 0", bundle: #bundle), pixelSize: PixelSize(width: 1920, height: 1080), scale: 1)]
         scenario.maximumVirtualDisplays = 0
