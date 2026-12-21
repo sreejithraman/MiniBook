@@ -491,6 +491,9 @@ public final class SessionModel: Identifiable {
         let progressTask = Task { [weak self] in
             for await step in steps { self?.noteProgress(step, token: token) }
         }
+        // Only when asked to connect: a Mac that stopped answering in a session may have been put to
+        // sleep from it, and reconnecting by itself should not wake it again.
+        let wakesFirst = reconnectAttempt == nil
         let needsPane = configuration.display == .fitToDevice
         let needsScreen = isHDREnabled && configuration.mode != .standard
         connectTask = Task { [weak self] in
@@ -515,7 +518,9 @@ public final class SessionModel: Identifiable {
             // Looked up again for every attempt: the device may have left home since the last one.
             let routes = configuration.routes(nearby: self?.nearbyEndpoint)
             do throws(ConnectionFailure) {
-                let connection = try await connector.connect(over: routes, options: options, isFirstContact: isFirstContact, prompts: broker) { progress.yield($0) }
+                let connection = try await connector.connect(
+                    over: routes, options: options, isFirstContact: isFirstContact, wakesFirst: wakesFirst, prompts: broker
+                ) { progress.yield($0) }
                 guard let self, self.attempt == token, !Task.isCancelled else {
                     if connection.outcome.session.info.mode == .highPerformance { streams.ended(with: computerID, at: clock.uptime) }
                     await connection.outcome.close()
@@ -1112,7 +1117,7 @@ public final class SessionModel: Identifiable {
     /// Asks a saved Mac without a hardware address for its own, once SSH is signed in to it, so
     /// that it can be woken later. A Linux desktop or a VNC server is left to the user.
     private func learnWakeAddress(over shell: any SSHSessionHandle) {
-        guard computer.wakeAddress == nil, !computer.isDemo, computer.backendID == BackendID.appleScreenSharing,
+        guard computer.mayLearnWakeAddress, !computer.isDemo, computer.backendID == BackendID.appleScreenSharing,
               info?.desktopEnvironment != .hyprland, let repository = dependencies.repository,
               repository.record(id: computer.id) != nil
         else { return }

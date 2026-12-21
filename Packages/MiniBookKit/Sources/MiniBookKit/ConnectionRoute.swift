@@ -82,12 +82,15 @@ struct RouteConnector: Sendable {
 
     /// With a single route this is the ladder's own attempt. With several, the first to accept a
     /// TCP connection is used, and one that turns out not to lead to the computer gives way to the rest.
+    /// With `wakesFirst`, a computer that may be asleep on this network is woken first.
     func connect(
-        over routes: [ConnectionRoute], options: SessionOptions, isFirstContact: Bool,
+        over routes: [ConnectionRoute], options: SessionOptions, isFirstContact: Bool, wakesFirst: Bool = false,
         prompts: any PromptHandler & SecretAccessHolder, progress: @escaping @Sendable (ConnectionPhase) -> Void
     ) async throws(ConnectionFailure) -> Connection {
-        await wakeIfAsleep(routes, progress: progress)
-        if Task.isCancelled { throw .cancelled }
+        if wakesFirst {
+            await wakeIfAsleep(routes, progress: progress)
+            if Task.isCancelled { throw .cancelled }
+        }
         var remaining = routes
         var failures: [(route: ConnectionRoute, failure: ConnectionFailure)] = []
         attempts: while let first = remaining.first {

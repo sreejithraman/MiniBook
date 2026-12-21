@@ -68,7 +68,7 @@ private func ip(_ dotted: String) -> UInt32 { WakeOnLAN.ipv4(dotted)! }
         ("studio-mac.local", true), ("Studio-Mac.local.", true), ("nas.lan", true), ("mac.home.arpa", true),
         ("192.168.1.40", true), ("10.0.0.2", true), ("172.20.1.1", true), ("169.254.3.4", true),
         ("fe80::1c2b:3a4d", true), ("fe80::1%en0", true), ("fd00::1", true),
-        ("100.101.102.103", false), ("fd7a:115c:a1e0::1", false), ("studio.tail1234.ts.net", false), ("mini.example.com", false),
+        ("100.101.102.103", false), ("fd7a:115c:a1e0::1", false), ("fd7a:115c:a1e0::1%utun4", false), ("studio.tail1234.ts.net", false), ("mini.example.com", false),
         ("172.32.0.1", false), ("8.8.8.8", false), ("studio", false), ("2001:db8::1", false), ("192.168.1", false),
         ("+10.0.0.1", false), ("fe80:not-ipv6", false),
     ])
@@ -107,6 +107,12 @@ private func ip(_ dotted: String) -> UInt32 { WakeOnLAN.ipv4(dotted)! }
             .init(address: ip("255.255.255.255"), interface: 6, isBroadcast: true),
             .init(address: ip("10.0.255.255"), interface: 6, isBroadcast: true),
         ])
+    }
+
+    /// One known by name too may be anywhere, whatever network its private address is on.
+    @Test func aComputerWithANameAndAnAddressElsewhereMayBeOnAnyNetwork() {
+        #expect(WakeOnLAN.destinations(interfaces: Self.interfaces, hosts: ["studio-mac.local", "172.20.1.1"])
+            == WakeOnLAN.destinations(interfaces: Self.interfaces, hosts: ["studio-mac.local"]))
     }
 
     @Test func goesNowhereTheComputerCannotBe() {
@@ -163,17 +169,17 @@ private func ip(_ dotted: String) -> UInt32 { WakeOnLAN.ipv4(dotted)! }
         try send { $0.isBroadcast ? EHOSTUNREACH : 0 }
     }
 
-    @Test(arguments: [(EHOSTUNREACH, EACCES), (EACCES, EACCES), (EPERM, EPERM)])
+    /// Without Local Network access a device may call even the computer's own address unroutable.
+    @Test(arguments: [(EHOSTUNREACH, EHOSTUNREACH), (EHOSTUNREACH, EACCES), (EACCES, EACCES), (EPERM, EPERM)])
     func saysWhenTheSystemRefusedEverything(broadcast: Int32, direct: Int32) {
         #expect(throws: WakeError.notPermitted) {
             try send { $0.isBroadcast ? broadcast : direct }
         }
     }
 
-    /// Unroutable to the computer itself is not a refusal: its network is gone.
     @Test func saysWhenNothingCouldBeSent() {
-        #expect(throws: WakeError.failed(String(cString: strerror(EHOSTUNREACH)))) {
-            try send { _ in EHOSTUNREACH }
+        #expect(throws: WakeError.failed(String(cString: strerror(ENETDOWN)))) {
+            try send { $0.isBroadcast ? EHOSTUNREACH : ENETDOWN }
         }
         #expect(throws: WakeError.failed(String(cString: strerror(ENETDOWN)))) {
             try send { _ in ENETDOWN }
@@ -291,6 +297,22 @@ private func ip(_ dotted: String) -> UInt32 { WakeOnLAN.ipv4(dotted)! }
         #expect(stored?["wakeOnLAN"] as? String == "from a later version")
     }
 
+    /// One the user took away isn't filled in again over SSH.
+    @Test func anAddressTakenAwayStaysAway() async throws {
+        let (library, repository) = try library()
+        var computer = ComputerConfiguration(name: "Studio", host: "studio-mac.local")
+        computer.wakeAddress = mac
+        repository.save(computer, now: Date())
+        let editor = try #require(library.editor(for: computer.id))
+        editor.wakeAddressText = ""
+        _ = try #require(await editor.save())
+        #expect(repository.record(id: computer.id)?.configuration.wakeAddress == nil)
+        #expect(!repository.learnWakeAddress(mac, id: computer.id))
+        #expect(repository.record(id: computer.id)?.configuration.wakeAddress == nil)
+        let again = try #require(library.editor(for: computer.id))
+        #expect(again.wakeAddressText.isEmpty && !again.hasChanges)
+    }
+
     /// Leaving with part of an address typed asks first, as any other change does.
     @Test func aPartAddressIsAChange() throws {
         let (library, repository) = try library()
@@ -343,6 +365,9 @@ private final class SleepingNetwork: Sendable {
         ))
         self.hangsAt = hangsAt
     }
+
+    /// Asleep from now on, as when it is put to sleep in the middle of a session.
+    func fallAsleep() { state.withLock { $0.isAwake = false } }
 
     var wakes: [(address: HardwareAddress, hosts: [String])] { state.withLock { $0.wakes } }
     var looks: Int { state.withLock { $0.looks } }
@@ -500,6 +525,29 @@ private final class SleepingNetwork: Sendable {
         #expect(network.looks <= 2)
     }
 
+    /// Briefly, however long it is asked to wait, and says how long that was.
+    private final class RecordingClock: AppClock {
+        private let waits = Mutex<[Duration]>([])
+        var now: Date { Date() }
+        var uptime: Double { ProcessInfo.processInfo.systemUptime }
+        var requested: [Duration] { waits.withLock { $0 } }
+        func sleep(for duration: Duration) async throws {
+            waits.withLock { $0.append(duration) }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
+    /// The most connecting can be held up by: a second's look, then three of five seconds.
+    @Test func aMacThatStaysAsleepHoldsConnectingUpSixteenSecondsAtMost() async {
+        let network = SleepingNetwork(wakeAfter: .max)
+        let clock = RecordingClock()
+        let connector = RouteConnector(
+            ladder: ConnectionLadder(registry: BackendRegistry(), transports: SimulatedTransportFactory()), network: network.surroundings, clock: clock
+        )
+        await connector.wakeIfAsleep(makeComputer().routes(nearby: nil)) { _ in }
+        #expect(clock.requested == [.seconds(1), .seconds(5), .seconds(5), .seconds(5)])
+    }
+
     /// One that stays asleep is looked for a while, then connected to as before.
     @Test func aMacThatStaysAsleepIsGivenUpOn() async {
         let network = SleepingNetwork(wakeAfter: .max)
@@ -522,6 +570,23 @@ private final class SleepingNetwork: Sendable {
         let model = try await fixture.connectedModel()
         #expect(network.wakes.map(\.address) == [mac])
         #expect(fixture.backend.attempts >= 1)
+        model.disconnect()
+    }
+
+    /// A Mac that stops answering in a session may have been put to sleep from it: reconnecting
+    /// by itself doesn't wake it again.
+    @Test func reconnectingByItselfDoesNotWake() async throws {
+        let network = SleepingNetwork(isAwake: true)
+        var fixture = try Fixture()
+        fixture.computer.wakeAddress = mac
+        fixture.repository.save(fixture.computer, now: Date(timeIntervalSince1970: 0))
+        fixture.network = network.surroundings
+        let model = try await fixture.connectedModel()
+        let backend = fixture.backend
+        network.fallAsleep()
+        backend.sessions[0].simulateDisconnect(.connectionLost(detail: ""))
+        try await waitUntil { backend.attempts == 2 }
+        #expect(network.wakes.isEmpty)
         model.disconnect()
     }
 

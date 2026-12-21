@@ -70,8 +70,9 @@ enum WakeOnLAN {
         }
         if host.contains(":") {
             // Link-local (fe80::/10) and unique local (fc00::/7) IPv6 addresses, scoped or not.
+            let unscoped = String(host.prefix { $0 != "%" })
             var address = in6_addr()
-            guard inet_pton(AF_INET6, String(host.prefix { $0 != "%" }), &address) == 1 else { return false }
+            guard !TailscaleAddress.isInRange(unscoped), inet_pton(AF_INET6, unscoped, &address) == 1 else { return false }
             let (first, second) = withUnsafeBytes(of: address) { ($0[0], $0[1]) }
             return (first == 0xFE && second & 0xC0 == 0x80) || first & 0xFE == 0xFC
         }
@@ -115,10 +116,12 @@ enum WakeOnLAN {
     /// all-ones one there), and the computer itself at each of its IPv4 addresses on that network.
     /// That last is a plain datagram to one machine, which needs no permission beyond Local
     /// Network, but only arrives while this device still knows the sleeping computer's hardware
-    /// address. A computer saved by an IP address is only on that address's network; one saved by
-    /// name may be on any. Nowhere at all when this device is on none of them.
+    /// address. A computer known only by IP addresses is only on those addresses' networks; one
+    /// with a name too may be on any. Nowhere at all when this device is on none of them.
     static func destinations(interfaces: [Interface], hosts: [String]) -> [Destination] {
-        let addresses = hosts.filter(isOnLocalNetwork).compactMap(ipv4)
+        let local = hosts.filter(isOnLocalNetwork)
+        let addresses = local.compactMap(ipv4)
+        let mayBeAnywhere = addresses.count < local.count
         var destinations: [Destination] = []
         func add(_ destination: Destination) {
             if !destinations.contains(destination) { destinations.append(destination) }
@@ -127,7 +130,7 @@ enum WakeOnLAN {
         // Bluetooth, loopback and the like.
         for interface in interfaces where interface.isUp && interface.name.hasPrefix("en") && interface.mask != 0 {
             let here = addresses.filter(interface.contains)
-            guard !here.isEmpty || addresses.isEmpty else { continue }
+            guard !here.isEmpty || mayBeAnywhere else { continue }
             add(Destination(address: interface.broadcast, interface: interface.index, isBroadcast: true))
             add(Destination(address: .max, interface: interface.index, isBroadcast: true))
             for address in here { add(Destination(address: address, interface: interface.index, isBroadcast: false)) }
@@ -150,7 +153,7 @@ public enum WakeError: Error, Sendable, Hashable {
         case .noLocalNetwork:
             String(localized: "This device isn’t on the computer’s Wi-Fi or Ethernet network.", bundle: #bundle)
         case .notPermitted:
-            String(localized: "MiniBook can’t send a wake to the whole network yet. Save the computer by its IP address to wake it directly, and check that Local Network access is on for MiniBook in Settings.", bundle: #bundle)
+            String(localized: "MiniBook isn’t allowed to send to this network. Check that Local Network access is on for MiniBook in Settings. Until it can wake the whole network, save the computer by its IP address so that it’s woken directly.", bundle: #bundle)
         case .failed(let detail):
             String(localized: "The wake message couldn’t be sent: \(detail)", bundle: #bundle)
         }
@@ -185,8 +188,10 @@ enum WakeOnLANSender {
             if error == 0 {
                 sent += 1
             } else {
-                // Without the multicast entitlement a broadcast may be refused as unroutable.
-                if error == EACCES || error == EPERM || (destination.isBroadcast && error == EHOSTUNREACH) { refused += 1 }
+                // Every destination is on a network this device is on, so one it calls unroutable
+                // it may not send to: without Local Network access, or for a broadcast, without
+                // the multicast entitlement.
+                if error == EACCES || error == EPERM || error == EHOSTUNREACH { refused += 1 }
                 lastError = error
             }
         }

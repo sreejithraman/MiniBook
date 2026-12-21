@@ -289,7 +289,9 @@ public final class ComputerEditorModel: Identifiable {
         }
         result.awayHost = ParsedAddress(awayAddress)?.host ?? ""
         // Left as it was, it stays as stored: one this version can't read is not lost.
-        if wakeAddressText != originalWakeAddressText { result.wakeAddress = HardwareAddress(wakeAddressText) }
+        if wakeAddressText != originalWakeAddressText {
+            if let address = HardwareAddress(wakeAddressText) { result.wakeAddress = address } else { result.removeWakeAddress() }
+        }
         result.name = result.name.trimmingCharacters(in: .whitespaces)
         result.username = result.username.trimmingCharacters(in: .whitespaces)
         result.tunnel.port = UInt16(tunnelPortText) ?? 22
@@ -339,7 +341,7 @@ public final class ComputerEditorModel: Identifiable {
         }
         // A Mac may have given its address over SSH while the form was open, or while it waited
         // for a password above.
-        if wakeAddressText == originalWakeAddressText, result.wakeAddress == nil,
+        if wakeAddressText == originalWakeAddressText, result.mayLearnWakeAddress,
            let learned = repository.record(id: result.id)?.configuration.wakeAddress {
             result.wakeAddress = learned
         }
