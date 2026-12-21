@@ -79,29 +79,28 @@ private extension RemoteSession {
         await session.disconnect()
     }
 
-    /// Do Not Disturb and Dictation have no keysyms. Each goes as the Mac keyboard's own code, with
+    /// These keys have no keysyms a Mac acts on. Each goes as the Mac keyboard's own code, with
     /// Screen Sharing.app's keyboard type and flags `03`, as one tap when pressed.
-    @Test func doNotDisturbAndDictationGoAsTheMacsOwnKeyCodes() async throws {
+    @Test func keysWithoutAKeysymGoAsTheMacsOwnKeyCodes() async throws {
         let (session, mac) = try await connect()
         #expect(session.info.takesMacKeyCodes)
-        session.key(.doNotDisturb, nil, .down)
-        session.key(.doNotDisturb, nil, .up)
-        session.key(.dictation, nil, .down)
-        session.key(.dictation, nil, .up)
+        let codes: [(key: KeyCode, code: UInt8)] = [(.doNotDisturb, 178), (.dictation, 176), (.brightnessDown, 145), (.brightnessUp, 144)]
+        for (key, _) in codes {
+            session.key(key, nil, .down)
+            session.key(key, nil, .up)
+        }
         session.key(.a, "a", .down)
-        await until("the input") { mac.sealedInput.count >= 5 }
+        let taps = codes.count * 2
+        await until("the input") { mac.sealedInput.count >= taps + 1 }
         let sealed = mac.sealedInput
-        try #require(sealed.count == 5)
-        #expect(sealed.map(\.event) == [
-            .key(keysym: 0, isDown: true), .key(keysym: 0, isDown: false),
-            .key(keysym: 0, isDown: true), .key(keysym: 0, isDown: false),
-            .key(keysym: 0x61, isDown: true),
-        ])
-        for (key, code) in zip(sealed.prefix(4), [178, 178, 176, 176] as [UInt8]) {
+        try #require(sealed.count == taps + 1)
+        #expect(sealed.map(\.event) == codes.flatMap { _ in [.key(keysym: 0, isDown: true), .key(keysym: 0, isDown: false)] }
+            + [.key(keysym: 0x61, isDown: true)])
+        for (key, code) in zip(sealed.prefix(taps), codes.flatMap { [$0.code, $0.code] }) {
             #expect(key.flags == 0x03, "use the key code")
             #expect(key.block.suffix(6) == Data([0, 0, 0, 0x5b, 0, code]))
         }
-        #expect(sealed[4].flags == EncryptedInputEvent.plainFlags)
+        #expect(sealed[taps].flags == EncryptedInputEvent.plainFlags)
         await session.disconnect()
     }
 

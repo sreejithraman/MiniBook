@@ -12,13 +12,14 @@ import Testing
 /// Which of a MacBook's top-row keys a Mac acts on when they come through Screen Sharing, and in
 /// which form: Apple's own keysyms, X11's media keysyms, a Mac keyboard's key codes, or a shortcut.
 ///
-/// It changes the test Mac's screen and its volume for a moment, so it runs only when asked:
+/// It changes the test Mac's screen, volume and brightness for a moment, so it runs only when asked:
 ///
 ///     MINIBOOK_SYSTEM_KEY_CHECK=1 Scripts/with-test-host.sh Scripts/test.sh --live --filter LiveSystemKeyCheck
 ///
 /// Each key is sent on its own, from a still screen, and the screen is put back before the next.
-/// A key "acts" when the picture changes, or for the volume keys when the Mac's volume does (read
-/// over SSH, then restored and read back; without a reading, the volume keys are not sent).
+/// A key "acts" when the picture changes, or for the volume and brightness keys when that setting
+/// does (read over SSH, then restored and read back; without a reading, as where a Mac reports no
+/// display brightness, they are not sent). A picture never shows the backlight.
 /// Pictures before and after, and a table, go to `MINIBOOK_SYSTEM_KEY_RESULTS` (a temporary folder
 /// if unset). They show the Mac's screen: keep them private.
 @Suite(.serialized, .timeLimit(.minutes(30)), .enabled(if: LiveHost.isConfigured && LiveHost.environment["MINIBOOK_SYSTEM_KEY_CHECK"] == "1"))
@@ -44,8 +45,8 @@ struct LiveSystemKeyCheck {
     struct Probe {
         var key: String
         var form: Form
-        /// Volume keys are judged by the volume, the others by the picture.
-        var watchesVolume = false
+        /// Volume and brightness keys are judged by the setting, the others by the picture.
+        var watches: Setting?
         /// Sent after the key to close what it opened, before the screen is checked again.
         var undo: [InputEvent] = Self.escape
         /// Pressed again, when it acted, to turn back what it turned on (Show Desktop, Do Not Disturb).
@@ -55,10 +56,10 @@ struct LiveSystemKeyCheck {
         /// It goes as a Mac keyboard's key code, which only sealed input carries.
         var needsKeyCodes = false
 
-        init(key: String, form: Form, watchesVolume: Bool = false, undo: [InputEvent] = Self.escape, toggles: Bool = false, expected: Bool? = nil, needsKeyCodes: Bool = false) {
+        init(key: String, form: Form, watches: Setting? = nil, undo: [InputEvent] = Self.escape, toggles: Bool = false, expected: Bool? = nil, needsKeyCodes: Bool = false) {
             self.key = key
             self.form = form
-            self.watchesVolume = watchesVolume
+            self.watches = watches
             self.undo = undo
             self.toggles = toggles
             self.expected = expected
@@ -78,16 +79,17 @@ struct LiveSystemKeyCheck {
         var peak: Double
         /// For a press sent as a separate down and up: the most it changed after the down alone.
         var changeAfterDown: Double?
-        /// For a volume key: the Mac's volume before and after, `nil` after where it could not be read.
-        var volume: (before: Volume, after: Volume?)?
+        /// For a volume or brightness key: the setting before and after, `nil` after where it could
+        /// not be read.
+        var setting: (before: Reading, after: Reading?)?
         var restored: Bool
         /// Why it was not sent at all, as a key code without sealed input; `nil` when it was.
         var notSent: String?
 
-        /// `nil` where it cannot be told: not sent, or the volume could not be read again.
+        /// `nil` where it cannot be told: not sent, or the setting could not be read again.
         var acted: Bool? {
             guard notSent == nil else { return nil }
-            if let volume { return volume.after.map { $0 != volume.before } }
+            if let setting { return setting.after.map { $0.differs(from: setting.before) } }
             return max(change, peak) > LiveSystemKeyCheck.visibleChange
         }
     }
@@ -135,19 +137,21 @@ struct LiveSystemKeyCheck {
             Probe(key: "Dictation", form: .events("the app's Dictation key", [.key(KeyEvent(key: .dictation, phase: .down)), .key(KeyEvent(key: .dictation, phase: .up))]), expected: true, needsKeyCodes: true),
             Probe(key: "Do Not Disturb", form: .keyCode(178), undo: [], toggles: true),
             Probe(key: "Do Not Disturb", form: .events("the app's Do Not Disturb key", [.key(KeyEvent(key: .doNotDisturb, phase: .down)), .key(KeyEvent(key: .doNotDisturb, phase: .up))]), undo: [], toggles: true, expected: true, needsKeyCodes: true),
-            Probe(key: "Brightness down", form: .keysym(0x1008_ff03), undo: []),
-            Probe(key: "Brightness down", form: .keyCode(145), undo: []),
-            Probe(key: "Brightness up", form: .keysym(0x1008_ff02), undo: []),
-            Probe(key: "Brightness up", form: .keyCode(144), undo: []),
+            Probe(key: "Brightness down", form: .keysym(0x1008_ff03), watches: .brightness, undo: []),
+            Probe(key: "Brightness down", form: .keyCode(145), watches: .brightness, undo: []),
+            Probe(key: "Brightness down", form: .events("the app's Brightness Down key", [.key(KeyEvent(key: .brightnessDown, phase: .down)), .key(KeyEvent(key: .brightnessDown, phase: .up))]), watches: .brightness, undo: [], expected: true, needsKeyCodes: true),
+            Probe(key: "Brightness up", form: .keysym(0x1008_ff02), watches: .brightness, undo: []),
+            Probe(key: "Brightness up", form: .keyCode(144), watches: .brightness, undo: []),
+            Probe(key: "Brightness up", form: .events("the app's Brightness Up key", [.key(KeyEvent(key: .brightnessUp, phase: .down)), .key(KeyEvent(key: .brightnessUp, phase: .up))]), watches: .brightness, undo: [], expected: true, needsKeyCodes: true),
             Probe(key: "Play/Pause", form: .keysym(0x1008_ff14), undo: []),
             Probe(key: "Next track", form: .keysym(0x1008_ff17), undo: []),
             Probe(key: "Previous track", form: .keysym(0x1008_ff16), undo: []),
-            Probe(key: "Mute", form: .keysym(0x1008_ff12), watchesVolume: true, undo: []),
-            Probe(key: "Mute", form: .keyCode(74), watchesVolume: true, undo: []),
-            Probe(key: "Volume down", form: .keysym(0x1008_ff11), watchesVolume: true, undo: []),
-            Probe(key: "Volume down", form: .keyCode(73), watchesVolume: true, undo: []),
-            Probe(key: "Volume up", form: .keysym(0x1008_ff13), watchesVolume: true, undo: []),
-            Probe(key: "Volume up", form: .keyCode(72), watchesVolume: true, undo: []),
+            Probe(key: "Mute", form: .keysym(0x1008_ff12), watches: .volume, undo: []),
+            Probe(key: "Mute", form: .keyCode(74), watches: .volume, undo: []),
+            Probe(key: "Volume down", form: .keysym(0x1008_ff11), watches: .volume, undo: []),
+            Probe(key: "Volume down", form: .keyCode(73), watches: .volume, undo: []),
+            Probe(key: "Volume up", form: .keysym(0x1008_ff13), watches: .volume, undo: []),
+            Probe(key: "Volume up", form: .keyCode(72), watches: .volume, undo: []),
             // Nothing is bound to F3 by default: what a key that does nothing measures.
             Probe(key: "F3 (control)", form: .events("F3", [.key(KeyEvent(key: .f3, phase: .down)), .key(KeyEvent(key: .f3, phase: .up))]), expected: false),
         ]
@@ -168,10 +172,10 @@ struct LiveSystemKeyCheck {
             let core = try #require((session as? ARDSession)?.core)
             let display = try #require(session.layout.displays.first)
             let frames = session.frames(for: display.id)
-            let volumeBefore = probe.watchesVolume ? Self.volume() : nil
+            let original = probe.watches?.read()
             // Say why a key was not sent rather than report one that did nothing.
             let notSent = probe.needsKeyCodes && !session.info.takesMacKeyCodes ? "not sent: no sealed input"
-                : probe.watchesVolume && volumeBefore == nil ? "not sent: the volume cannot be read" : nil
+                : probe.watches != nil && original == nil ? "not sent: the setting cannot be read" : nil
             if let notSent {
                 await session.disconnect()
                 outcomes.append(Result(row: index + 1, probe: probe, change: 0, peak: 0, restored: true, notSent: notSent))
@@ -183,6 +187,9 @@ struct LiveSystemKeyCheck {
             // The first frame is the whole screen; after it, frames come only with changes.
             let first = try #require(await LiveAppleScreenSharingTests.frame(from: frames, within: .seconds(10)))
             let before = await Self.watch(frames, from: first, quiet: .seconds(1), limit: .seconds(10)).last
+            // From half brightness, so that a step either way has room to show.
+            if case .brightness = original { Reading.brightness(0.5).restore() }
+            let settingBefore = probe.watches?.read() ?? original
             var changeAfterDown: Double?
             var peak = 0.0
             var afterDown = before
@@ -200,7 +207,7 @@ struct LiveSystemKeyCheck {
             }
             let (after, upPeak) = await Self.watch(frames, from: before, showing: afterDown, quiet: .milliseconds(2500), limit: .seconds(8))
             peak = max(peak, upPeak)
-            let volumeAfter = probe.watchesVolume ? Self.volume() : nil
+            let settingAfter = probe.watches?.read()
 
             // MINIBOOK_SYSTEM_KEY_UNDO=0 leaves what the keys did, to set a toggle back by hand.
             let undoes = LiveHost.environment["MINIBOOK_SYSTEM_KEY_UNDO"] != "0"
@@ -219,10 +226,10 @@ struct LiveSystemKeyCheck {
                 }
             }
             var restored: Bool
-            if let volumeBefore {
+            if let original {
                 // Only this key's change is put back, and read back to show it was.
-                Self.setVolume(volumeBefore)
-                restored = Self.volume() == volumeBefore
+                original.restore()
+                restored = probe.watches?.read().map { !$0.differs(from: original) } ?? false
             } else {
                 let back = await Self.watch(frames, from: after, quiet: .seconds(1), limit: .seconds(10)).last
                 restored = Self.change(before, back) <= Self.visibleChange
@@ -234,7 +241,7 @@ struct LiveSystemKeyCheck {
                 change: Self.change(before, after),
                 peak: peak,
                 changeAfterDown: changeAfterDown,
-                volume: volumeBefore.map { ($0, volumeAfter) },
+                setting: settingBefore.map { ($0, settingAfter) },
                 restored: restored
             ))
             // After the Mac is put back, so a failed write leaves nothing on. Written as it goes, so
@@ -307,14 +314,61 @@ struct LiveSystemKeyCheck {
         var description: String { "\(level)\(muted ? ", muted" : "")" }
     }
 
-    /// The output volume and mute state, over SSH; `nil` without a shell to the Mac or a reading.
-    static func volume() -> Volume? {
-        shell("osascript -e 'set s to get volume settings' -e 'return (output volume of s as text) & \" \" & (output muted of s as text)'")
-            .flatMap(Volume.init(reading:))
+    /// Something a key changes that no picture of the screen shows, read over SSH.
+    enum Setting {
+        case volume, brightness
+
+        /// `nil` without a shell to the Mac, or where it gives no reading.
+        func read() -> Reading? {
+            switch self {
+            case .volume:
+                shell("osascript -e 'set s to get volume settings' -e 'return (output volume of s as text) & \" \" & (output muted of s as text)'")
+                    .flatMap(Volume.init(reading:)).map(Reading.volume)
+            case .brightness:
+                shell(Self.brightnessScript("var level = Ref(); $.DisplayServicesGetBrightness($.CGMainDisplayID(), level) == 0 ? level[0].toFixed(4) : \"\""))
+                    .flatMap(Double.init).flatMap { (0...1).contains($0) ? Reading.brightness($0) : nil }
+            }
+        }
+
+        /// The main display's brightness has no public command: this is what the Mac's own
+        /// brightness control calls.
+        static func brightnessScript(_ body: String) -> String {
+            "osascript -l JavaScript -e 'ObjC.import(\"CoreGraphics\"); "
+                + "$.NSBundle.bundleWithPath(\"/System/Library/PrivateFrameworks/DisplayServices.framework\").load; "
+                + "ObjC.bindFunction(\"DisplayServicesGetBrightness\", [\"int\", [\"unsigned int\", \"float *\"]]); "
+                + "ObjC.bindFunction(\"DisplayServicesSetBrightness\", [\"int\", [\"unsigned int\", \"float\"]]); \(body)'"
+        }
     }
 
-    static func setVolume(_ volume: Volume) {
-        _ = shell("osascript -e 'set volume output volume \(volume.level)' -e 'set volume output muted \(volume.muted)'")
+    enum Reading: CustomStringConvertible {
+        case volume(Volume)
+        /// 0–1. A press of a brightness key is a sixteenth.
+        case brightness(Double)
+
+        /// Brightness drifts a little by itself where it follows the room's light.
+        func differs(from other: Reading) -> Bool {
+            switch (self, other) {
+            case (.volume(let a), .volume(let b)): a != b
+            case (.brightness(let a), .brightness(let b)): abs(a - b) > 0.03
+            default: true
+            }
+        }
+
+        func restore() {
+            switch self {
+            case .volume(let volume):
+                _ = shell("osascript -e 'set volume output volume \(volume.level)' -e 'set volume output muted \(volume.muted)'")
+            case .brightness(let level):
+                _ = shell(Setting.brightnessScript("$.DisplayServicesSetBrightness($.CGMainDisplayID(), \(level))"))
+            }
+        }
+
+        var description: String {
+            switch self {
+            case .volume(let volume): "\(volume)"
+            case .brightness(let level): String(format: "%.4f", level)
+            }
+        }
     }
 
     private static func shell(_ command: String) -> String? {
@@ -374,19 +428,19 @@ struct LiveSystemKeyCheck {
 
     static func table(_ results: [Result]) -> String {
         var lines = [
-            "| # | Key | Sent as | Acts on the Mac | Screen change, still | Most on the way | After the down alone | Volume before → after | Put back |",
+            "| # | Key | Sent as | Acts on the Mac | Screen change, still | Most on the way | After the down alone | Setting before → after | Put back |",
             "|---|---|---|---|---|---|---|---|---|",
         ]
         for result in results {
             let down = result.changeAfterDown.map { String(format: "%.1f", $0) } ?? "–"
-            let volume = result.volume.map { "\($0.before) → \($0.after.map(String.init(describing:)) ?? "unknown")" } ?? "–"
+            let setting = result.setting.map { "\($0.before) → \($0.after.map(String.init(describing:)) ?? "unknown")" } ?? "–"
             let acted = result.notSent ?? result.acted.map { $0 ? "yes" : "no" } ?? "unknown"
             // A key not sent has nothing measured.
             let measured = result.notSent == nil
             let change = measured ? String(format: "%.1f", result.change) : "–"
             let peak = measured ? String(format: "%.1f", result.peak) : "–"
             let restored = measured ? (result.restored ? "yes" : "no") : "–"
-            lines.append("| \(result.row) | \(result.probe.key) | \(result.probe.form) | \(acted) | \(change) | \(peak) | \(down) | \(volume) | \(restored) |")
+            lines.append("| \(result.row) | \(result.probe.key) | \(result.probe.form) | \(acted) | \(change) | \(peak) | \(down) | \(setting) | \(restored) |")
         }
         return lines.joined(separator: "\n") + "\n"
     }
@@ -418,6 +472,8 @@ struct LiveSystemKeyCheck {
     }
 
     @Test func aKeyNotSentIsInTheTableWithItsReasonAndNothingMeasured() {
+        #expect(LiveSystemKeyCheck.Reading.brightness(0.4375).differs(from: .brightness(0.5)), "one step")
+        #expect(!LiveSystemKeyCheck.Reading.brightness(0.49).differs(from: .brightness(0.5)), "drift")
         let probe = LiveSystemKeyCheck.probes[10]
         #expect(probe.needsKeyCodes, "the app's Dictation key")
         let result = LiveSystemKeyCheck.Result(row: 11, probe: probe, change: 0, peak: 0, restored: true, notSent: "not sent: no sealed input")

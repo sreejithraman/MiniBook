@@ -180,7 +180,7 @@ public struct MacKeyboardLayout: Sendable, Hashable {
     /// place of their F-keys. fn turns each back into its F-key.
     ///
     /// ```
-    /// esc F1 F2 [Mission Control] [Spotlight] [Dictation] [Do Not Disturb] F7 … F12
+    /// esc [Brightness Down] [Brightness Up] [Mission Control] [Spotlight] [Dictation] [Do Not Disturb] F7 … F12
     /// ```
     public static let ansiWithSystemRow = ansi(systemKeys: Set(MacSystemKey.allCases))
 
