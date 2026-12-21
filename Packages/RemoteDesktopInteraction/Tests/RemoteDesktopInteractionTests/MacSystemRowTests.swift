@@ -22,12 +22,14 @@ import Testing
     /// Where a MacBook has them, and only the keys a Mac's Screen Sharing acts on.
     @Test func theSystemKeysSitWhereAMacBookHasThem() {
         let roles = Dictionary(uniqueKeysWithValues: layout.rows[0].keys.map { ($0.id, $0.role) })
+        #expect(roles["f1"] == .system(.brightnessDown))
+        #expect(roles["f2"] == .system(.brightnessUp))
         #expect(roles["f3"] == .system(.missionControl))
         #expect(roles["f4"] == .system(.spotlight))
         #expect(roles["f5"] == .system(.dictation))
         #expect(roles["f6"] == .system(.doNotDisturb))
-        // Volume and the media keys do nothing on a Mac over Screen Sharing; brightness is not known yet.
-        for id in ["f1", "f2", "f7", "f8", "f9", "f10", "f11", "f12"] {
+        // Volume and the media keys do nothing on a Mac over Screen Sharing.
+        for id in ["f7", "f8", "f9", "f10", "f11", "f12"] {
             #expect(roles[id] == .function, "\(id)")
         }
         #expect(roles["escape"] == .editing)
@@ -39,6 +41,8 @@ import Testing
         #expect(missionControl.label == "F3")
         let spotlight = try #require(layout.key(withID: "f4"))
         #expect(spotlight.accessibilityName == "Spotlight")
+        #expect(layout.key(withID: "f1")?.accessibilityName == "Brightness Down")
+        #expect(layout.key(withID: "f2")?.accessibilityName == "Brightness Up")
         #expect(layout.key(withID: "f5")?.accessibilityName == "Dictation")
         #expect(layout.key(withID: "f6")?.accessibilityName == "Do Not Disturb")
         for key in MacSystemKey.allCases {
@@ -67,16 +71,19 @@ import Testing
         ])
         #expect(KeyCode.doNotDisturb.macKeyCode == 178)
         #expect(KeyCode.dictation.macKeyCode == 176)
+        #expect(KeyCode.brightnessUp.macKeyCode == 144)
+        #expect(KeyCode.brightnessDown.macKeyCode == 145)
         #expect(X11Keysym.forEvent(KeyEvent(key: .doNotDisturb, phase: .down), style: .mac) == nil)
     }
 
-    /// Without sealed input a Mac cannot be sent Dictation or Do Not Disturb: F5 and F6 stay.
+    /// Without sealed input a Mac cannot be sent a key code: F1, F2, F5 and F6 stay.
     @Test func doNotDisturbNeedsTheMacsKeyCodes() {
         #expect(MacSystemKey.available(takingMacKeyCodes: true) == Set(MacSystemKey.allCases))
         #expect(MacSystemKey.available(takingMacKeyCodes: false) == [.missionControl, .spotlight])
         let without = MacKeyboardLayout.ansi(systemKeys: MacSystemKey.available(takingMacKeyCodes: false))
-        #expect(without.key(withID: "f5")?.role == .function)
-        #expect(without.key(withID: "f6")?.role == .function)
+        for id in ["f1", "f2", "f5", "f6"] {
+            #expect(without.key(withID: id)?.role == .function, "\(id)")
+        }
         #expect(without.key(withID: "f3")?.role == .system(.missionControl))
     }
 
@@ -86,6 +93,8 @@ import Testing
         #expect(MacSystemKey.spotlight.shortcut.symbols == "⌘Space")
         #expect(MacSystemKey.missionControl.shortcut.key == .missionControl)
         #expect(MacSystemKey.dictation.shortcut.key == .dictation)
+        #expect(MacSystemKey.brightnessDown.shortcut.key == .brightnessDown)
+        #expect(MacSystemKey.brightnessUp.shortcut.key == .brightnessUp)
         for key in MacSystemKey.allCases where key != .spotlight {
             #expect(key.shortcut.modifiers.isEmpty)
         }
@@ -93,6 +102,8 @@ import Testing
 
     /// With fn held, the key is the F-key in its place, as on a MacBook.
     @Test func eachSystemKeyIsAnFKeyBehindFn() {
+        #expect(MacSystemKey.brightnessDown.functionKey == .f1)
+        #expect(MacSystemKey.brightnessUp.functionKey == .f2)
         #expect(MacSystemKey.missionControl.functionKey == .f3)
         #expect(MacSystemKey.spotlight.functionKey == .f4)
         #expect(MacSystemKey.dictation.functionKey == .f5)
