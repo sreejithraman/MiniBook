@@ -42,6 +42,10 @@
 	<string>MiniBook © 2026 MiniBook contributors. Marionette © 2026 Turing Software, LLC.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>MiniBook uses the local network to find computers near you and to connect to them.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>MiniBook listens while you dictate, to type what you say on the computer. The audio isn’t saved.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>MiniBook recognises what you say on this device and types it on the computer you’re connected to.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

@@ -512,6 +512,9 @@ struct SessionMoreMenu: View {
                     .disabled(!session.canPresent(.composeText))
                     .accessibilityIdentifier("compose-text")
             }
+            if session.offersDictation {
+                DictateButton(session: session)
+            }
             if session.offersWindows {
                 Toggle(isOn: Binding(get: { session.showsWindows }, set: { session.setShowsWindows($0) })) {
                     Label {
@@ -645,6 +648,23 @@ struct SessionMoreMenu: View {
                 .pickerStyle(.inline)
                 .accessibilityIdentifier("external-display-mode")
             }
+        }
+    }
+}
+
+/// Starts live dictation, or stops it while it runs.
+struct DictateButton: View {
+    let session: SessionModel
+
+    var body: some View {
+        if session.dictation.map({ !$0.isFailed }) == true {
+            Button("Stop Dictation", systemImage: "mic.slash") { session.stopDictation() }
+                .disabled(session.dictation?.phase == .finishing)
+                .accessibilityIdentifier("dictate")
+        } else {
+            Button("Dictate", systemImage: "mic") { session.startDictation() }
+                .disabled(!session.canStartDictation)
+                .accessibilityIdentifier("dictate")
         }
     }
 }

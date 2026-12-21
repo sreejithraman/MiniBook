@@ -115,7 +115,8 @@ public final class AppEnvironment {
         clock: any AppClock,
         defaults: UserDefaults,
         repository: ComputerRepository,
-        network: NetworkSurroundings = .quiet
+        network: NetworkSurroundings = .quiet,
+        dictation: (any DictationEngine)? = nil
     ) {
         self.options = options
         self.registry = registry
@@ -134,6 +135,7 @@ public final class AppEnvironment {
         let ladder = ConnectionLadder(registry: registry, transports: transports)
         let isUITestMode = options.isUITestMode
         let recentStreams = RecentStreams()
+        let microphone = DictationMicrophone()
         sessions = SessionStore {
             var dependencies = SessionModel.Dependencies(
                 ladder: ladder, secrets: secrets, pasteboard: pasteboard, clock: clock, repository: repository, defaults: defaults
@@ -142,6 +144,8 @@ public final class AppEnvironment {
             dependencies.network = network
             dependencies.recentStreams = recentStreams
             dependencies.nearbyEndpoint = library.nearbyEndpoint(of:)
+            dependencies.dictation = dictation
+            dependencies.dictationMicrophone = microphone
             if isUITestMode {
                 dependencies.mutesAudio = true
                 dependencies.bannerDuration = nil
@@ -200,7 +204,8 @@ public final class AppEnvironment {
             clock: SystemClock(),
             defaults: .standard,
             repository: ComputerRepository(container: container),
-            network: .live
+            network: .live,
+            dictation: SpeechDictation()
         )
     }
 
@@ -263,7 +268,10 @@ public final class AppEnvironment {
             clock: clock,
             defaults: defaults,
             repository: repository,
-            network: .simulated(tailscale: setup.tailscale)
+            network: .simulated(tailscale: setup.tailscale),
+            // Simulated sessions hear a scripted sentence, so dictation can be shown and tested
+            // without a microphone.
+            dictation: ScriptedDictation.demo
         )
     }
 
@@ -289,14 +297,19 @@ private extension SimulationScenario {
 
 extension SessionModel.Dependencies {
     /// A local practice session must never open a connection, request a password, sync a clipboard
-    /// or write to the real library. Only the clock and the source of input settings carry over.
+    /// or write to the real library. Only the clock, the source of input settings and dictation carry
+    /// over.
     @MainActor func forPractice() -> Self {
         var registry = BackendRegistry()
         registry.register(SimulatedBackend(scenario: .demo))
-        return Self(
+        var practice = Self(
             ladder: ConnectionLadder(registry: registry, transports: SimulatedTransportFactory()),
             secrets: InMemorySecretStore(), pasteboard: InMemoryPasteboard(), clock: clock,
             repository: nil, defaults: defaults
         )
+        // Dictating into the demo is a way to try it out; what is heard stays on the device.
+        practice.dictation = dictation
+        practice.dictationMicrophone = dictationMicrophone
+        return practice
     }
 }

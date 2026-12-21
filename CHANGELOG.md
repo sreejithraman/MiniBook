@@ -11,6 +11,10 @@ made from the section for its version, so write entries as plain text for tester
   their icons. Tap one to bring it to the front, or touch and hold it to hide or quit it. It also
   shows the Mac's battery and has a Sleep button. Without SSH, its keys still switch apps, hide or
   quit the app in front, and open Spotlight and Mission Control.
+- Dictate on the remote computer: choose Dictate in More and speak. Each phrase is typed at the
+  cursor as soon as MiniBook is sure of it, and a bar at the top shows what it heard. Tap Stop to
+  finish. Speech is recognised on your device, the audio isn't saved, and dictation never presses
+  Return, so nothing is sent or run until you choose.
 - When your Mac shows its lock screen or asks for a password, MiniBook offers Unlock (or Fill
   Password) at the top of the screen. Tap it to type the Mac's saved password, after Face ID if
   you set the password to need it. MiniBook doesn't press Return for you, so press it yourself to
