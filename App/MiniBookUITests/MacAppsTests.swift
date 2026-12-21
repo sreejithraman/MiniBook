@@ -45,8 +45,10 @@ final class MacAppsTests: XCTestCase {
         XCTAssertTrue(app.buttons["app-com.apple.Safari"].exists)
         confirm.tap()
         XCTAssertTrue(confirm.waitForNonExistence(timeout: 5))
-        // Asleep, the Mac answers nothing.
-        XCTAssertTrue(app.staticTexts["The Mac Didn’t Answer"].waitForExistence(timeout: 20))
+        // The session ends with it, and stays that way until the user connects.
+        XCTAssertTrue(app.staticTexts["Disconnected"].waitForExistence(timeout: 20))
+        app.buttons["Reconnect"].waitToExist().tap()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
     }
 
     /// This Mac has no SSH server: the page says how to turn Remote Login on, and its keys work.

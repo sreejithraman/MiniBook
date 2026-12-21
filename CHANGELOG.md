@@ -9,8 +9,9 @@ made from the section for its version, so write entries as plain text for tester
 - On a Mac, a new Apps page sits beside the keyboard and trackpad. With Remote Login turned on in the
   Mac's Sharing settings, tap Show Apps to sign in over SSH: it lists the Mac's running apps with
   their icons. Tap one to bring it to the front, or touch and hold it to hide or quit it. It also
-  shows the Mac's battery and has a Sleep button. Without SSH, its keys still switch apps, hide or
-  quit the app in front, and open Spotlight and Mission Control.
+  shows the Mac's battery and has a Sleep button, which puts the Mac to sleep and disconnects.
+  Without SSH, its keys still switch apps, hide or quit the app in front, and open Spotlight and
+  Mission Control.
 - On a Mac, the laptop keyboard's top row now works like a MacBook's: display brightness, Mission
   Control, Spotlight, the Mac's own Dictation and Do Not Disturb. Each tap on a brightness key is
   one step. Need the F-key instead? Tap fn first, or hold it. Where MiniBook can't send brightness,

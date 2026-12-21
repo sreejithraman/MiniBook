@@ -308,13 +308,8 @@ public final class MacDesk {
     /// that a ``state`` of `nil` is the Mac's answer and no longer a wait for one.
     public private(set) var hasReplied = false
 
-    /// The Mac was asked to sleep, and has not since shown that it is awake: it is not asked again,
-    /// and a connection it drops is not dialled again, which would wake it. Outlasts the connection
-    /// it was asked on, which goes quiet with the Mac.
+    /// The Mac is being put to sleep. It is asked nothing else meanwhile, which could wake it.
     public private(set) var isGoingToSleep = false
-    @ObservationIgnored private var sleepWait: Task<Void, Never>?
-    /// A Mac still connected this long after it was asked to sleep did not, or was woken.
-    static let sleepLimit: Duration = .seconds(60)
 
     /// Called each time asking what is running shows that the connection may be gone, with whether a
     /// Mac ever answered on it. Asking goes on until there is another, or none.
@@ -400,7 +395,6 @@ public final class MacDesk {
         guard isPaused != paused else { return }
         isPaused = paused
         restart()
-        if isGoingToSleep { waitForSleep() }
     }
 
     /// Brings an app to the front. Shown at once: over a slow connection the answer is too late to
@@ -429,32 +423,16 @@ public final class MacDesk {
         changeSent()
     }
 
-    /// Puts the Mac to sleep. Its screen goes dark and the session ends soon after.
-    func sleep() {
-        guard state != nil, !isGoingToSleep else { return }
+    /// Puts the Mac to sleep, after the changes on their way, and calls `asleep` at once if it was asked
+    /// to. One that gives no answer was: it can fall asleep before it does.
+    func sleep(then asleep: () -> Void) async {
+        guard state != nil, !isGoingToSleep, let line else { return }
         isGoingToSleep = true
-        waitForSleep()
-        // Its answer is nothing, and nothing changes on screen until the session ends.
-        request(.sleep)
-    }
-
-    /// The Mac was not asked after all, is still up, or the user wants it back.
-    func forgetSleep() {
-        sleepWait?.cancel()
-        sleepWait = nil
-        isGoingToSleep = false
-    }
-
-    /// Only time in the foreground counts: in the background nothing notices that the Mac has gone.
-    private func waitForSleep() {
-        sleepWait?.cancel()
-        sleepWait = nil
-        guard !isPaused else { return }
-        let clock = clock
-        sleepWait = Task { [weak self] in
-            try? await clock.sleep(for: Self.sleepLimit)
-            if !Task.isCancelled { self?.forgetSleep() }
-        }
+        defer { isGoingToSleep = false }
+        while let change = line.change { await change.value }
+        guard line === self.line, line.overdue == 0 else { return }
+        if case .refused = await reply(to: .sleep, on: line) { return }
+        asleep()
     }
 
     /// A shortcut that may have changed what is running was sent, or a change was asked for whose
@@ -510,13 +488,7 @@ public final class MacDesk {
 
     /// Asks, and shows the answer unless something has changed since `changes`.
     private func ask(_ command: MacCommand, on line: Line, after changes: Int) async {
-        if command == .sleep {
-            // Without an answer it may have fallen asleep before it could give one.
-            guard line === self.line, line.overdue == 0 else { return forgetSleep() }
-            if case .refused = await reply(to: command, on: line) { forgetSleep() }
-            return
-        }
-        guard line === self.line else { return }
+        guard line === self.line, !isGoingToSleep || command != .look else { return }
         let reply = await reply(to: command, on: line)
         guard line === self.line, line.changes == changes else { return }
         if !hasReplied { hasReplied = true }
@@ -552,7 +524,7 @@ public final class MacDesk {
             for batch in stride(from: 0, to: missing.count, by: MacCommand.iconsPerRequest).map({ Array(missing[$0..<min($0 + MacCommand.iconsPerRequest, missing.count)]) }) {
                 guard let self, line === self.line, !Task.isCancelled else { return }
                 // Not asked while a look is overdue: after the next one that comes.
-                guard line.overdue == 0 else {
+                guard line.overdue == 0, !self.isGoingToSleep else {
                     isComplete = false
                     break
                 }
