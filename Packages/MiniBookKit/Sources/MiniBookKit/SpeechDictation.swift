@@ -31,13 +31,13 @@ public struct SpeechDictation: DictationEngine {
             } catch {
                 continuation.finish(throwing: Task.isCancelled ? CancellationError() : DictationFailure.interrupted)
             }
-            microphone.close()
+            microphone.stop()
         }
         continuation.onTermination = { _ in
-            microphone.close()
+            microphone.stop()
             task.cancel()
         }
-        return DictationRun(events: events) { microphone.finish() }
+        return DictationRun(events: events) { microphone.stop() }
     }
 
     private static func listen(
@@ -55,28 +55,36 @@ public struct SpeechDictation: DictationEngine {
         }
         try await analyzer.prepareToAnalyze(in: format)
         let input = try await microphone.open(convertingTo: format)
-        try await analyzer.start(inputSequence: input)
         continuation.yield(.listening)
         try await withTaskCancellationHandler {
             try await withThrowingTaskGroup(of: Void.self) { group in
                 group.addTask {
                     // However the results end, nothing more is listened for.
-                    defer { microphone.close() }
+                    defer { microphone.stop() }
                     for try await segment in transcriber.results {
                         continuation.yield(.segment(segment))
                     }
                 }
                 group.addTask {
-                    // Stopped, rather than closed or cancelled: the input has ended, so the last
-                    // words are settled and the results end after them.
-                    guard await microphone.waitUntilStopped(), !Task.isCancelled else { return }
-                    try await analyzer.finalizeAndFinishThroughEndOfInput()
+                    // Analyses until the microphone stops. Stopped on Stop or by a call, the last
+                    // words are settled; cancelled, they are dropped. Either way the results end.
+                    let end: CMTime?
+                    do {
+                        end = try await analyzer.analyzeSequence(input)
+                    } catch {
+                        await analyzer.cancelAndFinishNow()
+                        throw error
+                    }
+                    if let end, !Task.isCancelled {
+                        try await analyzer.finalizeAndFinish(through: end)
+                    } else {
+                        await analyzer.cancelAndFinishNow()
+                    }
                 }
                 try await group.waitForAll()
             }
         } onCancel: {
-            microphone.close()
-            Task { await analyzer.cancelAndFinishNow() }
+            microphone.stop()
         }
     }
 
@@ -160,18 +168,14 @@ private extension DictationSegment {
 /// thread-safe.
 private final class Microphone: @unchecked Sendable {
     private let queue = DispatchQueue(label: "world.sree.minibook.dictation.microphone", qos: .userInitiated)
-    /// Called when listening stopped by itself (a call, Siri) rather than on ``finish()``.
+    /// Called when listening stopped by itself (a call, Siri) rather than on ``stop()``.
     private let stoppedByItself: @Sendable () -> Void
     private var engine: AVAudioEngine?
     private var format: AVAudioFormat?
     private var input: AsyncStream<AnalyzerInput>.Continuation?
     private var observers: [any NSObjectProtocol] = []
-    /// Stopped on purpose: what was heard is still settled.
-    private var isFinished = false
-    /// Given up: nothing more is settled or opened.
-    private var isClosed = false
-    /// Waiting in ``waitUntilStopped()``, by ID.
-    private var waiters: [UUID: CheckedContinuation<Bool, Never>] = [:]
+    /// Nothing more is heard or opened. The input stream has ended, which ends the analysis.
+    private var isStopped = false
 
     init(stoppedByItself: @escaping @Sendable () -> Void) {
         self.stoppedByItself = stoppedByItself
@@ -185,47 +189,16 @@ private final class Microphone: @unchecked Sendable {
         }
     }
 
-    /// Stops listening; the analyser settles what it already has.
-    func finish() {
-        queue.async { [self] in finishOnQueue() }
-    }
-
-    /// Stops listening for good, opening and settling nothing more.
-    func close() {
-        queue.async { [self] in
-            isClosed = true
-            stopOnQueue()
-            resumeWaiters(returning: false)
-        }
-    }
-
-    /// True once listening was stopped on purpose; false once it was closed, or the caller cancelled.
-    func waitUntilStopped() async -> Bool {
-        let id = UUID()
-        return await withTaskCancellationHandler {
-            await withCheckedContinuation { (waiter: CheckedContinuation<Bool, Never>) in
-                guard !Task.isCancelled else { return waiter.resume(returning: false) }
-                // Enqueued before any cancellation's removal below, which the queue runs after it.
-                queue.async { [self] in
-                    if isClosed {
-                        waiter.resume(returning: false)
-                    } else if isFinished {
-                        waiter.resume(returning: true)
-                    } else {
-                        waiters[id] = waiter
-                    }
-                }
-            }
-        } onCancel: {
-            queue.async { [self] in waiters.removeValue(forKey: id)?.resume(returning: false) }
-        }
+    /// Stops listening, from any thread, without waiting.
+    func stop() {
+        queue.async { [self] in stopOnQueue() }
     }
 
     // MARK: On the queue
 
     private func openOnQueue(_ format: AVAudioFormat) throws -> AsyncStream<AnalyzerInput> {
-        // Closed, or stopped before it began listening: there is nothing to settle.
-        guard !isClosed, !isFinished else { throw CancellationError() }
+        // Stopped before it began listening: there is nothing to settle.
+        guard !isStopped else { throw CancellationError() }
         try Self.activateAudioSession()
         let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream()
         self.format = format
@@ -283,7 +256,7 @@ private final class Microphone: @unchecked Sendable {
     }
 
     private func restartOnQueue() {
-        guard let old = engine, !isFinished, !isClosed else { return }
+        guard let old = engine, !isStopped else { return }
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
         observers = []
         old.stop()
@@ -298,24 +271,13 @@ private final class Microphone: @unchecked Sendable {
     }
 
     private func stopByItselfOnQueue() {
-        guard !isFinished, !isClosed else { return }
-        finishOnQueue()
+        guard !isStopped else { return }
+        stopOnQueue()
         stoppedByItself()
     }
 
-    private func finishOnQueue() {
-        if !isClosed { isFinished = true }
-        stopOnQueue()
-        resumeWaiters(returning: !isClosed)
-    }
-
-    private func resumeWaiters(returning answer: Bool) {
-        let waiting = waiters.values
-        waiters = [:]
-        for waiter in waiting { waiter.resume(returning: answer) }
-    }
-
     private func stopOnQueue() {
+        isStopped = true
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
         observers = []
         input?.finish()
