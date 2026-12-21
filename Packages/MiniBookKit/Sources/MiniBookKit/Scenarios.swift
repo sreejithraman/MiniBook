@@ -298,6 +298,8 @@ public enum ScenarioCatalog {
             return setup
         case "mac-apps":
             // A Mac with Remote Login on: its running apps on the Apps page, once signed in over SSH.
+            // Screen Sharing's own file transfer sends, but cannot browse.
+            scenario.fileTransferCanBrowse = false
             var setup = ScenarioSetup(scenario)
             setup.providesSSH = true
             setup.mac = ScriptedMac()

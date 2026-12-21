@@ -38,10 +38,15 @@ final class MacAppsTests: XCTestCase {
         app.buttons["apps-show"].waitToExist().tap()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
         app.buttons["mac-sleep"].waitToExist().tap()
-        let confirm = app.buttons["mac-sleep-confirm"].waitToExist()
+        // The sheet's button may be listed twice, once for its popover form.
+        let confirm = app.buttons["mac-sleep-confirm"].firstMatch.waitToExist()
         XCTAssertTrue(app.staticTexts["Put “Studio Mac” to Sleep?"].exists)
+        // Asked, it is still awake.
+        XCTAssertTrue(app.buttons["app-com.apple.Safari"].exists)
         confirm.tap()
         XCTAssertTrue(confirm.waitForNonExistence(timeout: 5))
+        // Asleep, the Mac answers nothing.
+        XCTAssertTrue(app.staticTexts["The Mac Didn’t Answer"].waitForExistence(timeout: 20))
     }
 
     /// This Mac has no SSH server: the page says how to turn Remote Login on, and its keys work.
