@@ -6,6 +6,9 @@ made from the section for its version, so write entries as plain text for tester
 
 ## 1.1.0
 
+- Each computer now shows what it is beside its name: a MacBook, iMac, Mac mini, Mac Studio or Mac
+  Pro, or the Omarchy logo for an Omarchy desktop. Macs on your network say which Mac they are, so
+  even one you haven't connected to yet gets its icon. VoiceOver reads it too.
 - If your connection drops just as an image you copied on the remote computer is arriving, the image
   now reaches your device once MiniBook reconnects.
 - Connected to an Omarchy desktop through WayShare? Fold iPhone Duo like a laptop for a row of its

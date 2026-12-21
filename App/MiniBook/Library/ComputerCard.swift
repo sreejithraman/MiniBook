@@ -16,7 +16,7 @@ struct ComputerCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Thumbnail(data: item.record.thumbnail, symbolName: configuration.tunnel.isEnabled ? "lock.desktopcomputer" : "desktopcomputer")
+            Thumbnail(data: item.record.thumbnail, kind: item.record.kind, isTunnelled: configuration.tunnel.isEnabled)
                 .overlay(alignment: .topTrailing) {
                     if item.isOnline || item.isActive {
                         Image(systemName: item.isActive ? "play.fill" : "wifi")
@@ -30,7 +30,9 @@ struct ComputerCard: View {
                     }
                 }
             VStack(alignment: .leading, spacing: 2) {
-                Text(configuration.displayName)
+                // What the computer is leads its name, set in the text so that it wraps and
+                // scales with it: the picture above is of its screen, not of the machine.
+                Text("\(kindIcon) \(configuration.displayName)", comment: "A saved computer’s name, after a picture of what kind of computer it is.")
                     .font(.headline)
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
                 Text(subtitle)
@@ -43,9 +45,17 @@ struct ComputerCard: View {
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(configuration.displayName)
-        .accessibilityValue(([subtitle] + (item.isOnline ? [String(localized: "On this network")] : [])).joined(separator: ", "))
+        .accessibilityValue(
+            [item.record.kind?.name, subtitle, item.isOnline ? String(localized: "On this network") : nil].compactMap(\.self).joined(separator: ", ")
+        )
         .accessibilityHint("Connects to this computer")
         .accessibilityAddTraits(.isButton)
+    }
+
+    private var kindIcon: Text {
+        Text(Image(kind: item.record.kind))
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.secondary)
     }
 
     private var subtitle: String {
@@ -67,7 +77,7 @@ struct DiscoveredRow: View {
     var body: some View {
         HStack(spacing: 14) {
             if !dynamicTypeSize.isAccessibilitySize {
-                Image(systemName: "desktopcomputer")
+                Image(kind: computer.kind)
                     .font(.title2)
                     .foregroundStyle(.tint)
                     .frame(width: 46, height: 46)
@@ -95,6 +105,7 @@ struct DiscoveredRow: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
+        .accessibilityValue(computer.kind?.name ?? "")
         .accessibilityAddTraits(.isButton)
     }
 }
@@ -102,7 +113,8 @@ struct DiscoveredRow: View {
 /// The last frame of a computer's screen, or a placeholder in the same shape.
 private struct Thumbnail: View {
     let data: Data?
-    let symbolName: String
+    let kind: ComputerKind?
+    let isTunnelled: Bool
 
     var body: some View {
         Color.clear
@@ -116,9 +128,20 @@ private struct Thumbnail: View {
                     ZStack {
                         LinearGradient(colors: [.accentColor.opacity(0.18), .accentColor.opacity(0.06)],
                                        startPoint: .topLeading, endPoint: .bottomTrailing)
-                        Image(systemName: symbolName)
+                        Image(kind: kind)
                             .font(.largeTitle.weight(.medium))
                             .foregroundStyle(.tint)
+                            // As in Apple's own locked computers, the lock of the SSH tunnel.
+                            .overlay(alignment: .bottomTrailing) {
+                                if isTunnelled {
+                                    Image(systemName: "lock.fill")
+                                        .font(.callout.weight(.semibold))
+                                        .foregroundStyle(.tint)
+                                        .padding(3)
+                                        .background(.background, in: .circle)
+                                        .offset(x: 10, y: 6)
+                                }
+                            }
                     }
                 }
             }

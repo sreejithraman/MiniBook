@@ -111,8 +111,10 @@ import Testing
         let record = try #require(repository.record(id: configuration.id))
         #expect(record.configuration == configuration)
         #expect(record.remoteName == nil)
-        repository.recordConnection(id: configuration.id, mode: .standard, remoteName: "Studio Mac", at: Date(timeIntervalSince1970: 20))
+        #expect(record.kind == nil)
+        repository.recordConnection(id: configuration.id, mode: .standard, remoteName: "Studio Mac", kind: .mac, at: Date(timeIntervalSince1970: 20))
         #expect(repository.record(id: configuration.id)?.remoteName == "Studio Mac")
+        #expect(repository.record(id: configuration.id)?.kind == .mac)
     }
 }
 
@@ -514,6 +516,7 @@ private enum StoreBeforeRemoteNames {
         #expect(environment.library.items.map(\.configuration.displayName) == ["Studio Mac", "Mac mini", "Build Server", "jamies-macbook-air.local"])
         #expect(environment.library.items.prefix(3).allSatisfy { $0.record.thumbnail != nil })
         #expect(environment.library.items[0].record.lastMode == .highPerformance)
+        #expect(environment.library.items.map(\.record.kind) == [.macStudio, .macMini, nil, nil])
         #expect(environment.library.now == FixedClock.referenceDate)
         let session = environment.sessions.open(environment.autoConnectComputer)
         #expect(environment.sessions.presented === session)

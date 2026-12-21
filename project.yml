@@ -56,6 +56,7 @@ targets:
         NSBonjourServices:
           - _rfb._tcp
           - _ssh._tcp
+          - _device-info._tcp
         LSApplicationQueriesSchemes:
           - tailscale
         LSApplicationCategoryType: public.app-category.productivity
