@@ -623,3 +623,63 @@ import Testing
         #expect(WorkspaceMapLayout.appsHeight(inDeckOf: 100) == nil)
     }
 }
+
+/// The commands over SSH to a real Mac, signed in as someone whose desktop is on its screen
+/// (`Scripts/with-test-host.sh Scripts/test.sh --live --filter MacLiveTests`). They act only on
+/// Chess, which they open and quit, and never put the Mac to sleep.
+@Suite(.enabled(if: LiveMacShell.path != nil), .serialized) struct MacLiveTests {
+
+    private static let chess = "com.apple.Chess"
+
+    private func run(_ command: MacCommand) throws -> Data {
+        let process = Process(), pipe = Pipe()
+        process.executableURL = URL(filePath: try #require(LiveMacShell.path))
+        process.arguments = [command.commandLine]
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        let output = try pipe.fileHandleForReading.readToEnd() ?? Data()
+        process.waitUntilExit()
+        return output
+    }
+
+    private func look(after command: MacCommand = .look, until isDone: (MacState) -> Bool = { _ in true }) throws -> MacState {
+        var state = try #require(MacCommand.state(from: try run(command)))
+        // Over a slow link the Mac may not have finished by the time it answers.
+        for _ in 0..<10 where !isDone(state) {
+            Thread.sleep(forTimeInterval: 0.5)
+            state = try #require(MacCommand.state(from: try run(.look)))
+        }
+        return state
+    }
+
+    @Test func theScreensAppsAreSeenSwitchedHiddenAndQuit() throws {
+        let before = try look()
+        // In front may be none of them: an app without a place in the Dock, or nothing at all.
+        #expect(before.apps.contains { $0.id == MacCommand.finder })
+        // Somebody's game is left alone.
+        try #require(!before.apps.contains { $0.id == Self.chess })
+
+        let opened = try look(after: .activate(Self.chess)) { $0.frontApp == Self.chess }
+        #expect(opened.frontApp == Self.chess)
+        let hidden = try look(after: .hide(Self.chess)) { $0.apps.first { $0.id == Self.chess }?.isHidden == true }
+        #expect(hidden.apps.first { $0.id == Self.chess }?.isHidden == true)
+        let quit = try look(after: .quit(Self.chess)) { !$0.apps.contains { $0.id == Self.chess } }
+        #expect(!quit.apps.contains { $0.id == Self.chess })
+        if let front = before.frontApp { _ = try run(.activate(front)) }
+    }
+
+    @Test func iconsAreDrawnOverSSH() throws {
+        let ids = [MacCommand.finder, "com.apple.Safari"]
+        let icons = MacCommand.icons(from: try run(.icons(ids)), asked: Set(ids))
+        #expect(icons[MacCommand.finder] != nil)
+    }
+}
+
+/// `Scripts/test-host-shell.sh`, when the tests run against a real Mac.
+enum LiveMacShell {
+    static let path: String? = {
+        let environment = ProcessInfo.processInfo.environment
+        return environment["MINIBOOK_TEST_HOST"] == nil ? nil : environment["MINIBOOK_MAC_SHELL"]
+    }()
+}
