@@ -1,0 +1,590 @@
+// Copyright © 2026 Turing Software, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+import Foundation
+public import RemoteDesktopCore
+public import RemoteDesktopInteraction
+
+/// The desktop a session shows, as far as its commands care.
+public enum DesktopKind: Sendable, Hashable, CaseIterable {
+    case mac
+    /// Omarchy's Hyprland desktop.
+    case omarchy
+    /// Any other VNC server.
+    case other
+
+    init(_ kind: ComputerKind?) {
+        switch kind {
+        case .omarchy: self = .omarchy
+        case let kind? where kind.isMac: self = .mac
+        default: self = .other
+        }
+    }
+}
+
+/// What a session can do at the moment, as its commands need it.
+public struct CommandCapabilities: OptionSet, Sendable, Hashable {
+    public let rawValue: Int
+    public init(rawValue: Int) { self.rawValue = rawValue }
+
+    /// Connected, and not only watching.
+    public static let input = Self(rawValue: 1 << 0)
+    /// The device's clipboard and passwords can be pasted: not in the demo, which echoes text.
+    public static let devicePaste = Self(rawValue: 1 << 1)
+    public static let audio = Self(rawValue: 1 << 2)
+    /// More than one display to choose from, on the computer or on a screen attached here.
+    public static let displayChoice = Self(rawValue: 1 << 3)
+    public static let qualityPresets = Self(rawValue: 1 << 4)
+    /// The desktop's windows can be seen, over SSH.
+    public static let windows = Self(rawValue: 1 << 5)
+    public static let pictureInPicture = Self(rawValue: 1 << 6)
+    /// High Performance, whose displays can be HDR.
+    public static let highPerformance = Self(rawValue: 1 << 7)
+    /// A screen showing the session can show the HDR the session can give.
+    public static let highDynamicRange = Self(rawValue: 1 << 8)
+    /// The computer can hide its own screen.
+    public static let curtain = Self(rawValue: 1 << 9)
+    /// The picture is on this device's own screen, where it can be touched.
+    public static let localPicture = Self(rawValue: 1 << 10)
+    /// Nothing covers the session, so a sheet can open over it.
+    public static let sheets = Self(rawValue: 1 << 11)
+}
+
+/// Where a command is offered, and when it can be used.
+public struct CommandAvailability: Sendable, Hashable {
+    public var desktops: Set<DesktopKind>
+    /// Without these the command is not offered.
+    public var requires: CommandCapabilities
+    /// Without these the command is offered, but disabled.
+    public var enabledBy: CommandCapabilities
+
+    public init(desktops: Set<DesktopKind> = Set(DesktopKind.allCases), requires: CommandCapabilities = [],
+                enabledBy: CommandCapabilities = []) {
+        self.desktops = desktops
+        self.requires = requires
+        self.enabledBy = enabledBy
+    }
+}
+
+/// One thing a person can do in a session, wherever it is offered: on the floating toolbar, in
+/// More, on the row above the laptop keyboard, on the keys row above the iOS keyboard or on the
+/// Omarchy workspace strip. ``SessionCommandCatalog`` decides which of them each surface shows and
+/// in what order; ``SessionModel/run(_:)`` carries one out.
+public enum SessionCommand: Sendable, Hashable {
+    /// Touching the picture directly, or using it as a trackpad.
+    case toggleInputMode
+    /// A menu: the clipboard and passwords.
+    case paste
+    /// Press and slide to zoom; a tap toggles between the whole desktop and the last zoom.
+    case zoom
+    case fullScreen
+    case files
+    case mute
+    /// A menu: zoom, the display shown and external screens.
+    case view
+    /// A menu of the session's quality presets.
+    case quality
+    case composeText
+    case showWindows
+    /// Folds the toolbar into its handle.
+    case collapseControls
+    /// Hides the input panel and the toolbar.
+    case desktopOnly
+    case pictureInPicture
+    case highDynamicRange
+    case remoteAction(RemoteAction)
+    case curtain
+    /// A menu of ``ShortcutCatalog``'s shortcuts.
+    case keyboardShortcuts
+    case gestureGuide
+    case disconnect
+    /// A page of the keys row.
+    case accessoryPage(AccessoryPage)
+    case key(KeyCode)
+    /// A modifier, which latches for the next key.
+    case modifier(ModifierLatch.Modifier)
+    case omarchy(OmarchyShortcut)
+
+    /// Stable across launches and versions, for anything that saves or names a command.
+    public var id: String {
+        switch self {
+        case .toggleInputMode: "inputMode"
+        case .paste: "paste"
+        case .zoom: "zoom"
+        case .fullScreen: "fullScreen"
+        case .files: "files"
+        case .mute: "mute"
+        case .view: "view"
+        case .quality: "quality"
+        case .composeText: "composeText"
+        case .showWindows: "showWindows"
+        case .collapseControls: "collapseControls"
+        case .desktopOnly: "desktopOnly"
+        case .pictureInPicture: "pictureInPicture"
+        case .highDynamicRange: "highDynamicRange"
+        case .remoteAction(let action): "remote.\(action)"
+        case .curtain: "curtain"
+        case .keyboardShortcuts: "keyboardShortcuts"
+        case .gestureGuide: "gestureGuide"
+        case .disconnect: "disconnect"
+        case .accessoryPage(let page): "page.\(page.rawValue)"
+        case .key(let key): "key.\(key.rawValue)"
+        case .modifier(let modifier): "modifier.\(modifier.rawValue)"
+        case .omarchy(let shortcut): shortcut.shortcut.id
+        }
+    }
+
+    /// The name people see, or hear from VoiceOver.
+    public var title: String { title(isOn: false) }
+
+    /// The name while the command's state is on: in full screen, in Picture in Picture.
+    public func title(isOn: Bool) -> String {
+        switch self {
+        case .toggleInputMode: String(localized: "Touch Mode", bundle: #bundle)
+        case .paste: String(localized: "Paste", bundle: #bundle)
+        case .zoom: String(localized: "Zoom", bundle: #bundle)
+        case .fullScreen:
+            isOn ? String(localized: "Exit Full Screen", bundle: #bundle) : String(localized: "Full Screen", bundle: #bundle)
+        case .files: String(localized: "Files…", bundle: #bundle)
+        case .mute: String(localized: "Mute Sound", bundle: #bundle)
+        case .view: String(localized: "View", bundle: #bundle)
+        case .quality: String(localized: "Quality", bundle: #bundle)
+        case .composeText: String(localized: "Compose Text…", bundle: #bundle)
+        case .showWindows: String(localized: "Show Windows", bundle: #bundle)
+        case .collapseControls: String(localized: "Hide Controls", bundle: #bundle)
+        case .desktopOnly: String(localized: "Desktop Only", bundle: #bundle)
+        case .pictureInPicture:
+            isOn ? String(localized: "Stop Picture in Picture", bundle: #bundle) : String(localized: "Picture in Picture", bundle: #bundle)
+        case .highDynamicRange: String(localized: "High Dynamic Range", bundle: #bundle)
+        case .remoteAction(let action): action.title
+        case .curtain: String(localized: "Curtain Mode", bundle: #bundle)
+        case .keyboardShortcuts: String(localized: "Keyboard Shortcuts", bundle: #bundle)
+        case .gestureGuide: String(localized: "Controls and Gestures", bundle: #bundle)
+        case .disconnect: String(localized: "Disconnect", bundle: #bundle)
+        case .accessoryPage(.keys): String(localized: "Modifier Keys", bundle: #bundle)
+        case .accessoryPage(.functionKeys): String(localized: "Function Keys", bundle: #bundle)
+        case .accessoryPage(.moreKeys): String(localized: "More Keys", bundle: #bundle)
+        case .key(let key): Self.keys[key]?.name ?? "\(key.rawValue)"
+        case .modifier(.control): String(localized: "Control", bundle: #bundle)
+        case .modifier(.option): String(localized: "Option", bundle: #bundle)
+        case .modifier(.shift): String(localized: "Shift", bundle: #bundle)
+        case .modifier(.command): String(localized: "Command", bundle: #bundle)
+        case .modifier(.function): String(localized: "Function", bundle: #bundle)
+        case .omarchy(let shortcut): shortcut.shortcut.title
+        }
+    }
+
+    /// The SF Symbol it is drawn with, if it has one. A key without one shows ``keyCap``.
+    public var systemImage: String? {
+        // Mute shows what it does; the toolbar's button shows what the sound is doing.
+        self == .mute ? "speaker.slash" : systemImage(isOn: false)
+    }
+
+    /// The symbol for the command's state: whether the sound is muted, input is direct, the
+    /// session is in full screen or in Picture in Picture.
+    public func systemImage(isOn: Bool) -> String? {
+        switch self {
+        case .toggleInputMode: isOn ? "hand.tap" : "cursorarrow.motionlines"
+        case .paste: "doc.on.clipboard"
+        case .zoom: "magnifyingglass"
+        case .fullScreen: isOn ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"
+        case .files: "folder"
+        case .mute: isOn ? "speaker.slash" : "speaker.wave.2"
+        case .view: "display.2"
+        case .quality: "dial.medium"
+        case .composeText: "square.and.pencil"
+        case .showWindows: "macwindow.on.rectangle"
+        case .collapseControls: "chevron.right.2"
+        case .desktopOnly: "display"
+        case .pictureInPicture: isOn ? "pip.exit" : "pip.enter"
+        case .highDynamicRange: "square.stack.3d.up"
+        case .remoteAction(let action): action.symbolName
+        case .curtain: "lock.display"
+        case .keyboardShortcuts: "command"
+        case .gestureGuide: "questionmark.circle"
+        case .disconnect: "xmark.circle"
+        case .accessoryPage, .modifier: nil
+        case .key(let key): Self.keys[key]?.image
+        case .omarchy(.fullScreen): "arrow.up.left.and.arrow.down.right"
+        case .omarchy(.close): "xmark"
+        case .omarchy(.float): "macwindow"
+        case .omarchy(.terminal): "terminal"
+        // Omarchy's own mark, in the app's assets.
+        case .omarchy(.menu), .omarchy(.apps): nil
+        }
+    }
+
+    /// What a key's cap says when it has no symbol: "esc", "pg up".
+    public var keyCap: String? {
+        guard case .key(let key) = self else { return nil }
+        return Self.keys[key]?.cap
+    }
+
+    /// The accessibility identifier the toolbar, More and the keys row give it, for UI tests.
+    public func identifier(isOn: Bool = false) -> String? {
+        switch self {
+        case .toggleInputMode: "toggle-input-mode"
+        case .fullScreen: isOn ? "exit-full-screen" : "enter-full-screen"
+        case .files: "open-files"
+        case .mute: "mute-sound"
+        case .view: "view-menu"
+        case .quality: "quality-menu"
+        case .composeText: "compose-text"
+        case .showWindows: "show-windows"
+        case .collapseControls: "collapse-from-menu"
+        case .desktopOnly: "desktop-only"
+        case .pictureInPicture: "picture-in-picture"
+        case .highDynamicRange: "high-dynamic-range"
+        case .curtain: "curtain-mode"
+        case .gestureGuide: "guide-in-menu"
+        case .accessoryPage(let page): "accessory-page-\(page.rawValue)"
+        case .key: "key-\(title)"
+        case .modifier(let modifier): "modifier-\(modifier.rawValue)"
+        case .omarchy(let shortcut): "strip-\(shortcut)"
+        // The paste and zoom controls name their own parts.
+        case .paste, .zoom, .remoteAction, .keyboardShortcuts, .disconnect: nil
+        }
+    }
+
+    /// The identifier on the Omarchy workspace strip, which has its own copies of some commands.
+    public var stripIdentifier: String? {
+        switch self {
+        case .key(.escape): "strip-escape"
+        case .showWindows: "strip-show-windows"
+        case .omarchy(let shortcut): "strip-\(shortcut)"
+        default: nil
+        }
+    }
+
+    public var availability: CommandAvailability {
+        switch self {
+        case .toggleInputMode: CommandAvailability(enabledBy: .localPicture)
+        case .paste: CommandAvailability(requires: .devicePaste)
+        case .mute: CommandAvailability(requires: .audio)
+        case .view: CommandAvailability(requires: .displayChoice)
+        case .quality: CommandAvailability(requires: .qualityPresets)
+        case .composeText: CommandAvailability(requires: .input, enabledBy: .sheets)
+        case .showWindows: CommandAvailability(desktops: [.omarchy], requires: .windows)
+        case .pictureInPicture: CommandAvailability(requires: .pictureInPicture)
+        case .highDynamicRange: CommandAvailability(requires: .highPerformance, enabledBy: .highDynamicRange)
+        case .curtain: CommandAvailability(requires: .curtain)
+        case .keyboardShortcuts, .key, .modifier: CommandAvailability(enabledBy: .input)
+        case .gestureGuide: CommandAvailability(enabledBy: .sheets)
+        case .omarchy: CommandAvailability(desktops: [.omarchy])
+        case .zoom, .fullScreen, .files, .collapseControls, .desktopOnly, .remoteAction, .disconnect, .accessoryPage:
+            CommandAvailability()
+        }
+    }
+
+    // MARK: Keys
+
+    private struct KeyLabel {
+        var cap: String
+        var name: String
+        var image: String?
+    }
+
+    static let functionKeys: [KeyCode] = [.f1, .f2, .f3, .f4, .f5, .f6, .f7, .f8, .f9, .f10, .f11, .f12]
+
+    private static let keys: [KeyCode: KeyLabel] = {
+        var keys: [KeyCode: KeyLabel] = [
+            .escape: KeyLabel(cap: String(localized: "esc", bundle: #bundle), name: String(localized: "Escape", bundle: #bundle)),
+            .tab: KeyLabel(cap: String(localized: "tab", bundle: #bundle), name: String(localized: "Tab", bundle: #bundle), image: "arrow.right.to.line"),
+            .leftArrow: KeyLabel(cap: "", name: String(localized: "Left Arrow", bundle: #bundle), image: "arrow.left"),
+            .downArrow: KeyLabel(cap: "", name: String(localized: "Down Arrow", bundle: #bundle), image: "arrow.down"),
+            .upArrow: KeyLabel(cap: "", name: String(localized: "Up Arrow", bundle: #bundle), image: "arrow.up"),
+            .rightArrow: KeyLabel(cap: "", name: String(localized: "Right Arrow", bundle: #bundle), image: "arrow.right"),
+            .deleteForward: KeyLabel(cap: String(localized: "del", bundle: #bundle), name: String(localized: "Forward Delete", bundle: #bundle), image: "delete.forward"),
+            .home: KeyLabel(cap: String(localized: "home", bundle: #bundle), name: String(localized: "Home", bundle: #bundle)),
+            .end: KeyLabel(cap: String(localized: "end", bundle: #bundle), name: String(localized: "End", bundle: #bundle)),
+            .pageUp: KeyLabel(cap: String(localized: "pg up", bundle: #bundle), name: String(localized: "Page Up", bundle: #bundle)),
+            .pageDown: KeyLabel(cap: String(localized: "pg dn", bundle: #bundle), name: String(localized: "Page Down", bundle: #bundle)),
+            .insert: KeyLabel(cap: String(localized: "ins", bundle: #bundle), name: String(localized: "Insert (Help on a Mac)", bundle: #bundle)),
+            .printScreen: KeyLabel(cap: String(localized: "prt sc", bundle: #bundle), name: String(localized: "Print Screen", bundle: #bundle)),
+            .scrollLock: KeyLabel(cap: String(localized: "scr lk", bundle: #bundle), name: String(localized: "Scroll Lock", bundle: #bundle)),
+            .pause: KeyLabel(cap: String(localized: "pause", bundle: #bundle), name: String(localized: "Pause", bundle: #bundle)),
+            .application: KeyLabel(cap: String(localized: "menu", bundle: #bundle), name: String(localized: "Menu", bundle: #bundle)),
+            .capsLock: KeyLabel(cap: String(localized: "caps", bundle: #bundle), name: String(localized: "Caps Lock", bundle: #bundle)),
+            .keypadNumLock: KeyLabel(cap: String(localized: "clear", bundle: #bundle), name: String(localized: "Keypad Clear (Num Lock)", bundle: #bundle)),
+            .keypadEqual: KeyLabel(cap: "=", name: String(localized: "Keypad Equals", bundle: #bundle)),
+            .keypadSlash: KeyLabel(cap: "÷", name: String(localized: "Keypad Divide", bundle: #bundle)),
+            .keypadAsterisk: KeyLabel(cap: "×", name: String(localized: "Keypad Multiply", bundle: #bundle)),
+            .keypadHyphen: KeyLabel(cap: "−", name: String(localized: "Keypad Minus", bundle: #bundle)),
+            .keypadPlus: KeyLabel(cap: "+", name: String(localized: "Keypad Plus", bundle: #bundle)),
+            .keypadPeriod: KeyLabel(cap: ".", name: String(localized: "Keypad Decimal Point", bundle: #bundle)),
+            .keypadEnter: KeyLabel(cap: String(localized: "enter", bundle: #bundle), name: String(localized: "Keypad Enter", bundle: #bundle)),
+        ]
+        let digits: [KeyCode] = [.keypad0, .keypad1, .keypad2, .keypad3, .keypad4, .keypad5, .keypad6, .keypad7, .keypad8, .keypad9]
+        for (number, key) in digits.enumerated() {
+            keys[key] = KeyLabel(cap: "\(number)", name: String(localized: "Keypad \(number)", bundle: #bundle))
+        }
+        let functions = functionKeys + [.f13, .f14, .f15, .f16, .f17, .f18, .f19, .f20]
+        for (index, key) in functions.enumerated() {
+            keys[key] = KeyLabel(cap: "F\(index + 1)", name: "F\(index + 1)")
+        }
+        return keys
+    }()
+}
+
+/// The commands of one part of a menu.
+public struct SessionCommandGroup: Sendable, Hashable {
+    public enum Kind: Sendable, Hashable {
+        /// In the menu itself.
+        case inline
+        /// In a section of its own, with a heading if it has a title.
+        case section(String?)
+    }
+
+    public var kind: Kind
+    public var commands: [SessionCommand]
+}
+
+/// What decides which commands a session's surfaces offer: the session and where its controls are.
+public struct SessionCommandContext: Sendable, Hashable {
+    public var desktop: DesktopKind
+    public var capabilities: CommandCapabilities
+    /// The system functions the computer has, in the order to offer them.
+    public var remoteActions: [RemoteAction]
+    /// In an iPad window smaller than the screen, which is always full screen.
+    public var isWindowed: Bool
+    /// Folded like a laptop, with the input deck on the lower half.
+    public var isDeckDocked: Bool
+    /// The toolbar can fold into its handle from More: a panel is up, and the toolbar floats.
+    public var canCollapseControls: Bool
+    public var accessoryPage: AccessoryPage
+    /// A transfer's progress is on the toolbar, and opens Files.
+    public var isTransferring: Bool
+
+    public init(desktop: DesktopKind = .mac, capabilities: CommandCapabilities = [], remoteActions: [RemoteAction] = [],
+                isWindowed: Bool = false, isDeckDocked: Bool = false, canCollapseControls: Bool = false,
+                accessoryPage: AccessoryPage = .keys, isTransferring: Bool = false) {
+        self.desktop = desktop
+        self.capabilities = capabilities
+        self.remoteActions = remoteActions
+        self.isWindowed = isWindowed
+        self.isDeckDocked = isDeckDocked
+        self.canCollapseControls = canCollapseControls
+        self.accessoryPage = accessoryPage
+        self.isTransferring = isTransferring
+    }
+}
+
+/// Which commands each surface offers, and in what order. No surface keeps a list of its own.
+public enum SessionCommandCatalog {
+    /// Whether the session offers `command` at all.
+    public static func isAvailable(_ command: SessionCommand, in context: SessionCommandContext) -> Bool {
+        if case .remoteAction(let action) = command, !context.remoteActions.contains(action) { return false }
+        let availability = command.availability
+        return availability.desktops.contains(context.desktop) && context.capabilities.isSuperset(of: availability.requires)
+    }
+
+    /// Whether `command`, where offered, can be used now.
+    public static func isEnabled(_ command: SessionCommand, in context: SessionCommandContext) -> Bool {
+        context.capabilities.isSuperset(of: command.availability.enabledBy)
+    }
+
+    /// The commands that move between the toolbar and More as space allows.
+    public static func stripActions(in context: SessionCommandContext) -> Set<ControlStripAction> {
+        Set(ControlStripAction.allCases.filter { isAvailable($0.command, in: context) })
+    }
+
+    // MARK: Toolbar and laptop row
+
+    /// At the start of the floating toolbar and of the row above the laptop keyboard.
+    public static func inputCommands(in context: SessionCommandContext) -> [SessionCommand] {
+        [.toggleInputMode, .paste].filter { isAvailable($0, in: context) }
+    }
+
+    /// After the input commands: zoom where it fits, and full screen on the floating toolbar of a
+    /// session that is not in a window.
+    public static func viewCommands(_ actions: ControlStripActions, floating: Bool,
+                                    in context: SessionCommandContext) -> [SessionCommand] {
+        var commands: [SessionCommand] = actions.inline.contains(.zoom) ? [.zoom] : []
+        if floating, !context.isWindowed { commands.append(.fullScreen) }
+        return commands
+    }
+
+    /// The commands given room on the toolbar, ahead of More, which has the rest.
+    public static func promotedCommands(_ actions: ControlStripActions) -> [SessionCommand] {
+        ControlStripAction.allCases.filter { $0 != .zoom && actions.inline.contains($0) }.map(\.command)
+    }
+
+    // MARK: More
+
+    /// More's commands. `strip` is the toolbar or laptop row it ends, or `nil` on the keys row.
+    public static func moreMenu(_ strip: ControlStripActions?, in context: SessionCommandContext) -> [SessionCommandGroup] {
+        let overflow = moreOverflow(strip, in: context)
+        var main: [SessionCommand] = []
+        if strip == nil {
+            // The keys row has none of the toolbar's own controls.
+            for page in [AccessoryPage.keys, .functionKeys, .moreKeys] where page != context.accessoryPage {
+                main.append(.accessoryPage(page))
+            }
+            main += inputCommands(in: context)
+            if !context.isWindowed { main.append(.fullScreen) }
+        }
+        main += [SessionCommand.composeText, .showWindows].filter { isAvailable($0, in: context) }
+        if strip != nil, context.canCollapseControls { main.append(.collapseControls) }
+        if !context.isDeckDocked { main.append(.desktopOnly) }
+        if !overflow.isDisjoint(with: [.zoom, .displays]) { main.append(.view) }
+        if overflow.contains(.quality) { main.append(.quality) }
+        main += [SessionCommand.pictureInPicture, .highDynamicRange].filter { isAvailable($0, in: context) }
+
+        var groups = [SessionCommandGroup(kind: .inline, commands: main)]
+        let computer = context.remoteActions.map(SessionCommand.remoteAction) + (isAvailable(.curtain, in: context) ? [.curtain] : [])
+        if !computer.isEmpty {
+            groups.append(SessionCommandGroup(kind: .section(String(localized: "On the Computer", bundle: #bundle)), commands: computer))
+        }
+        var tools: [SessionCommand] = [.keyboardShortcuts]
+        if overflow.contains(.files) { tools.append(.files) }
+        if overflow.contains(.mute) { tools.append(.mute) }
+        groups.append(SessionCommandGroup(kind: .inline, commands: tools))
+        groups.append(SessionCommandGroup(kind: .section(nil), commands: [.gestureGuide, .disconnect]))
+        return groups
+    }
+
+    /// The movable commands More has: those not on its toolbar, or all of them on the keys row,
+    /// except Files while a transfer's progress opens it.
+    public static func moreOverflow(_ strip: ControlStripActions?, in context: SessionCommandContext) -> Set<ControlStripAction> {
+        strip?.overflow ?? ControlStripActions.keyboard(available: stripActions(in: context), transferring: context.isTransferring).overflow
+    }
+
+    /// Whether More's View menu starts with the zoom commands.
+    public static func viewMenuIncludesZoom(_ strip: ControlStripActions?, in context: SessionCommandContext) -> Bool {
+        moreOverflow(strip, in: context).contains(.zoom)
+    }
+
+    // MARK: Keys row
+
+    /// The keys on one page of the row above the iOS keyboard, in groups that a wide row separates.
+    /// A compact row, on a phone, has one group, ordered to fit Escape, Tab, Command and the
+    /// arrows on its first screen.
+    public static func keysRow(_ page: AccessoryPage, compact: Bool, in context: SessionCommandContext) -> [[SessionCommand]] {
+        let groups: [[SessionCommand]]
+        switch page {
+        case .keys:
+            let editing: [SessionCommand] = [.key(.escape), .key(.tab)]
+            let others = ModifierLatch.Modifier.allCases.filter { $0 != .command }.map(SessionCommand.modifier)
+            let arrows: [SessionCommand] = [.key(.leftArrow), .key(.downArrow), .key(.upArrow), .key(.rightArrow)]
+            let paste: [SessionCommand] = isAvailable(.paste, in: context) ? [.paste] : []
+            if compact {
+                groups = [editing + [.modifier(.command)] + arrows + paste + others + [.key(.deleteForward)]]
+            } else {
+                groups = [editing + others + [.modifier(.command)] + arrows + paste,
+                          [.key(.deleteForward), .accessoryPage(.functionKeys)]]
+            }
+        case .functionKeys:
+            groups = [[.accessoryPage(.keys)], SessionCommand.functionKeys.map(SessionCommand.key)]
+        case .moreKeys:
+            let keys: [[KeyCode]] = [
+                [.home, .end, .pageUp, .pageDown, .insert],
+                [.f13, .f14, .f15, .f16, .f17, .f18, .f19, .f20],
+                [.printScreen, .scrollLock, .pause, .application, .capsLock],
+                [
+                    .keypadNumLock, .keypadEqual, .keypadSlash, .keypadAsterisk,
+                    .keypad7, .keypad8, .keypad9, .keypadHyphen,
+                    .keypad4, .keypad5, .keypad6, .keypadPlus,
+                    .keypad1, .keypad2, .keypad3,
+                    .keypad0, .keypadPeriod, .keypadEnter,
+                ],
+            ]
+            groups = [[.accessoryPage(.keys)]] + keys.map { $0.map(SessionCommand.key) }
+        }
+        return compact ? [groups.flatMap(\.self)] : groups
+    }
+
+    // MARK: Workspace strip
+
+    /// Before the workspaces on the Omarchy strip.
+    public static func workspaceStripLeading(in context: SessionCommandContext) -> [SessionCommand] {
+        [.key(.escape)]
+    }
+
+    /// After the workspaces: Show Windows until they are shown (`seesWindows`), then the window
+    /// actions. The strip alone follows the windows, so they are not part of the context.
+    public static func workspaceStripActions(in context: SessionCommandContext, seesWindows: Bool = false) -> [SessionCommand] {
+        var commands: [SessionCommand] = []
+        if !seesWindows, isAvailable(.showWindows, in: context) { commands.append(.showWindows) }
+        commands += [OmarchyShortcut.fullScreen, .close, .menu].map(SessionCommand.omarchy).filter { isAvailable($0, in: context) }
+        return commands
+    }
+}
+
+extension ControlStripAction {
+    /// The catalog's command for it.
+    public var command: SessionCommand {
+        switch self {
+        case .zoom: .zoom
+        case .files: .files
+        case .mute: .mute
+        case .displays: .view
+        case .quality: .quality
+        }
+    }
+}
+
+extension SessionModel {
+    /// What this session's surfaces ask the catalog with.
+    public var commandContext: SessionCommandContext {
+        var capabilities: CommandCapabilities = []
+        if acceptsInput { capabilities.insert(.input) }
+        if offersDevicePaste { capabilities.insert(.devicePaste) }
+        if features.audio.isAvailable { capabilities.insert(.audio) }
+        if layout.displays.count > 1 || !availableExternalDisplayModes.isEmpty { capabilities.insert(.displayChoice) }
+        if !features.qualityPresets.isEmpty { capabilities.insert(.qualityPresets) }
+        if offersWindows { capabilities.insert(.windows) }
+        if canTogglePictureInPicture { capabilities.insert(.pictureInPicture) }
+        if offersHDR { capabilities.insert(.highPerformance) }
+        if isHDRAvailable { capabilities.insert(.highDynamicRange) }
+        if features.curtain != .unavailable(.notSupportedByBackend) { capabilities.insert(.curtain) }
+        if externalDisplayMode != .externalOnly { capabilities.insert(.localPicture) }
+        if canPresent(.gestureGuide) { capabilities.insert(.sheets) }
+        return SessionCommandContext(
+            desktop: DesktopKind(kind), capabilities: capabilities, remoteActions: features.remoteActions,
+            isWindowed: uiState.isWindowed, isDeckDocked: uiState.isDeckDocked,
+            canCollapseControls: uiState.canCollapseControls && deckPage != nil,
+            accessoryPage: uiState.accessoryPage, isTransferring: transfers.hasActivity
+        )
+    }
+
+    /// Whether the command's state is on: muted, direct input, full screen and so on.
+    public func isOn(_ command: SessionCommand) -> Bool {
+        switch command {
+        case .toggleInputMode: uiState.inputMode == .touch
+        case .fullScreen: uiState.isFullScreen
+        case .mute: isAudioMuted
+        case .showWindows: showsWindows
+        case .pictureInPicture: isPictureInPictureActive
+        case .highDynamicRange: isHDREnabled && isHDRAvailable
+        case .curtain: features.isCurtained
+        default: false
+        }
+    }
+
+    /// Carries out a command that acts at once. Menus (Paste, View, Quality, Keyboard Shortcuts)
+    /// act through their items instead.
+    public func run(_ command: SessionCommand) {
+        switch command {
+        case .toggleInputMode: toggleInputMode()
+        case .zoom: toggleZoom()
+        case .fullScreen: setFullScreen(!uiState.isFullScreen)
+        case .files: setFilesPresented(true)
+        case .mute: setAudioMuted(!isAudioMuted)
+        case .composeText: setPresentedTool(.composeText)
+        case .showWindows: setShowsWindows(!showsWindows)
+        case .collapseControls: setControlsCollapsed(true)
+        case .desktopOnly: showDesktopOnly()
+        case .pictureInPicture: togglePictureInPicture()
+        case .highDynamicRange: setHDREnabled(!isOn(.highDynamicRange))
+        case .remoteAction(let action): perform(action)
+        case .curtain: setCurtained(!features.isCurtained)
+        case .gestureGuide: setPresentedTool(.gestureGuide)
+        case .disconnect: disconnect()
+        case .accessoryPage(let page): setAccessoryPage(page)
+        case .key(let key): pressKey(key)
+        case .modifier(let modifier): tapModifier(modifier)
+        case .omarchy(let shortcut): perform(shortcut)
+        case .paste, .view, .quality, .keyboardShortcuts: break
+        }
+    }
+}

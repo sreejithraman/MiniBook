@@ -543,6 +543,39 @@ final class ScreenshotTests: XCTestCase {
         }
     }
 
+    /// More as each surface offers it, and the Omarchy strip, which draw on the same commands.
+    @MainActor
+    func testCommandSurfaces() {
+        capture("70-keys-row-more-menu", autoConnect: true) { app in
+            waitForSession(app)
+            app.showInputPanel("System Keyboard")
+            app.element("keyboard-accessory").buttons["more-menu"].waitToExist().tap()
+            app.buttons["Function Keys"].waitToExist()
+        }
+        capture("71-laptop-row-more-menu-simulated-fold", autoConnect: true, extra: ["-MiniBookFoldOverride", "docked"]) { app in
+            waitForSession(app)
+            app.element("laptop-controls").buttons["more-menu"].waitToExist().tap()
+            app.buttons["Disconnect"].waitToExist()
+        }
+        capture("72-omarchy-workspace-strip-simulated-fold", scenario: "omarchy", autoConnect: true,
+                extra: ["-MiniBookFoldOverride", "docked"]) { app in
+            app.element("workspace-strip").waitToExist(30)
+            app.buttons["strip-menu"].waitToExist()
+        }
+        capture("73-omarchy-laptop-more-menu-simulated-fold", scenario: "omarchy", autoConnect: true,
+                extra: ["-MiniBookFoldOverride", "docked"]) { app in
+            app.element("workspace-strip").waitToExist(30)
+            app.element("laptop-controls").buttons["more-menu"].waitToExist().tap()
+            app.buttons["Disconnect"].waitToExist()
+        }
+        capture("74-vnc-more-menu", scenario: "vnc", autoConnect: true, settle: 2) { app in
+            app.remoteDisplay.waitToExist(30)
+            app.showControls()
+            app.buttons["more-menu"].waitToExist().tap()
+            app.buttons["Disconnect"].waitToExist()
+        }
+    }
+
     @MainActor
     func testSessionFullScreen() {
         capture("47-session-full-screen", autoConnect: true, settle: 2.5) { app in
