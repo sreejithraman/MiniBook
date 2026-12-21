@@ -1378,7 +1378,7 @@ public final class SessionModel: Identifiable {
     }
 
     /// Whether the Mac can be put to sleep from here: only over SSH.
-    public var canSleepMac: Bool { acceptsInput && macDesk.state != nil }
+    public var canSleepMac: Bool { acceptsInput && macDesk.state != nil && !macDesk.isGoingToSleep }
 
     /// Puts the Mac to sleep. Its screen goes dark and the session ends soon after.
     public func sleepMac() {
@@ -1387,13 +1387,27 @@ public final class SessionModel: Identifiable {
     }
 
     /// Presses a Mac shortcut. Hide and Quit go over SSH to the app shown in front, where apps are shown.
+    /// Whether ``perform(_:)`` would do anything. While the apps are shown, Hide and
+    /// Quit act on the app in front over SSH, so they need one that can be hidden or quit.
+    public func canPerform(_ shortcut: MacShortcut) -> Bool {
+        guard acceptsInput else { return false }
+        switch shortcut {
+        case .hide, .quit:
+            guard let state = macDesk.state else { return true }
+            guard let front = state.apps.first(where: { $0.id == state.frontApp }) else { return false }
+            return shortcut == .hide ? !front.isHidden : front.canQuit
+        case .appSwitcher, .spotlight, .missionControl:
+            return true
+        }
+    }
+
     public func perform(_ shortcut: MacShortcut) {
-        guard acceptsInput else { return }
+        guard canPerform(shortcut) else { return }
         switch shortcut {
         case .hide, .quit:
             // The keys would act on whichever app the Mac has brought forward since, unseen here.
-            guard let state = macDesk.state else { break }
-            if let front = state.frontApp { shortcut == .hide ? macDesk.hide(front) : macDesk.quit(front) }
+            guard let front = macDesk.state?.frontApp else { break }
+            shortcut == .hide ? macDesk.hide(front) : macDesk.quit(front)
             return
         case .appSwitcher, .spotlight, .missionControl:
             break

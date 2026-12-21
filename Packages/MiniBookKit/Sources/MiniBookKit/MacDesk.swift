@@ -132,7 +132,7 @@ enum MacCommand: Sendable, Hashable {
         osascript -l JavaScript 2>/dev/null <<"END"
         ObjC.import("AppKit");
         var side = \(iconSide), lines = [];
-        [\(list)].forEach(function (id) {
+        [\(list)].forEach(function (id) { try {
             var url = $.NSWorkspace.sharedWorkspace.URLForApplicationWithBundleIdentifier(id);
             if (url.isNil()) return;
             var icon = $.NSWorkspace.sharedWorkspace.iconForFile(url.path);
@@ -143,17 +143,17 @@ enum MacCommand: Sendable, Hashable {
             $.NSGraphicsContext.restoreGraphicsState;
             var png = rep.representationUsingTypeProperties($.NSBitmapImageFileTypePNG, $({}));
             if (!png.isNil()) lines.push(id + "\\t" + png.base64EncodedStringWithOptions(0).js);
-        });
+        } catch (error) {} });
         lines.join("\\n");
         END
         """
     }
 
-    /// What a bundle identifier may be made of: letters, digits, hyphens and full stops. Anything else
-    /// could end the quotes it goes into.
+    /// What a bundle identifier may be made of: letters, digits, hyphens, underscores and full stops.
+    /// Anything else could end the quotes it goes into.
     static func isBundleID(_ text: String) -> Bool {
         (1...255).contains(text.utf8.count) && text.first != "-"
-            && text.unicodeScalars.allSatisfy { $0.isASCII && (CharacterSet.alphanumerics.contains($0) || $0 == "." || $0 == "-") }
+            && text.unicodeScalars.allSatisfy { $0.isASCII && (CharacterSet.alphanumerics.contains($0) || $0 == "." || $0 == "-" || $0 == "_") }
     }
 
     // MARK: Answers
@@ -307,6 +307,9 @@ public final class MacDesk {
     /// that a ``state`` of `nil` is the Mac's answer and no longer a wait for one.
     public private(set) var hasReplied = false
 
+    /// The Mac was asked to sleep on this connection, and is not asked again.
+    public private(set) var isGoingToSleep = false
+
     /// Called each time asking what is running shows that the connection may be gone, with whether a
     /// Mac ever answered on it. Asking goes on until there is another, or none.
     @ObservationIgnored var onConnectionLost: ((Loss, Bool) -> Void)?
@@ -321,6 +324,11 @@ public final class MacDesk {
     static let interval: Duration = .seconds(2)
     /// This long without an answer, a request is given up.
     static let patience: Duration = .seconds(8)
+    /// Drawing icons starts AppKit on the Mac, which a busy one can take a while over.
+    static let iconPatience: Duration = .seconds(20)
+    /// Icons that did not come are asked for this many times on one connection: a Mac whose answer is
+    /// always too big, say, is not asked forever.
+    static let iconAttempts = 3
     /// How long an app takes to come forward, hide or quit after it was asked to.
     static let settleDelay: Duration = .milliseconds(400)
 
@@ -346,6 +354,8 @@ public final class MacDesk {
         /// Icons asked for on this connection, whether or not they came.
         var iconsAsked: Set<MacState.App.ID> = []
         var iconFetch: Task<Void, Never>?
+        /// Requests for icons that got no answer.
+        var iconFailures = 0
 
         init(_ shell: any SSHSessionHandle) { self.shell = shell }
     }
@@ -359,6 +369,7 @@ public final class MacDesk {
         line = shell.map { Line($0) }
         state = nil
         hasReplied = false
+        isGoingToSleep = false
         restart()
     }
 
@@ -414,7 +425,8 @@ public final class MacDesk {
 
     /// Puts the Mac to sleep. Its screen goes dark and the session ends soon after.
     func sleep() {
-        guard state != nil else { return }
+        guard state != nil, !isGoingToSleep else { return }
+        isGoingToSleep = true
         // Its answer is nothing, and nothing changes on screen until the session ends.
         request(.sleep)
     }
@@ -500,15 +512,18 @@ public final class MacDesk {
 
     /// Asks for the icons of the apps that have none yet, a few at a time, one request after another.
     private func fetchIcons(for state: MacState, on line: Line) {
-        guard line.iconFetch == nil else { return }
+        guard line.iconFetch == nil, line.iconFailures < Self.iconAttempts else { return }
         let missing = state.apps.map(\.id).filter { icons[$0] == nil && !line.iconsAsked.contains($0) }
         guard !missing.isEmpty else { return }
         line.iconFetch = Task { [weak self] in
             var isComplete = true
             for batch in stride(from: 0, to: missing.count, by: MacCommand.iconsPerRequest).map({ Array(missing[$0..<min($0 + MacCommand.iconsPerRequest, missing.count)]) }) {
                 guard let self, line === self.line, !Task.isCancelled else { return }
-                // Not answered, they are asked for again after the next look.
-                guard case .output(let output) = await self.reply(to: .icons(batch), on: line), line === self.line else {
+                let reply = await self.reply(to: .icons(batch), on: line)
+                guard line === self.line else { return }
+                guard case .output(let output) = reply else {
+                    // Asked for again after the next look, a few times.
+                    line.iconFailures += 1
                     isComplete = false
                     break
                 }
@@ -529,10 +544,12 @@ public final class MacDesk {
         case none(Loss)
     }
 
-    /// Never waits longer than ``patience``, even for a command that ignores being cancelled.
+    /// Never waits longer than ``patience``, even for a command that ignores being cancelled. Icons,
+    /// slow to draw and asked for one batch at a time, have ``iconPatience`` and hold up nothing else.
     private func reply(to command: MacCommand, on line: Line) async -> Reply {
         // Another would only wait behind it.
         guard line.overdue == 0 else { return .none(.silent) }
+        let isIcons = if case .icons = command { true } else { false }
         let (replies, reply) = AsyncStream<Reply>.makeStream()
         let clock = clock
         let asking = Task {
@@ -545,8 +562,9 @@ public final class MacDesk {
             }
         }
         let waiting = Task {
-            try await clock.sleep(for: Self.patience)
+            try await clock.sleep(for: isIcons ? Self.iconPatience : Self.patience)
             reply.yield(.none(.silent))
+            guard !isIcons else { return }
             line.overdue += 1
             await asking.value
             line.overdue -= 1
@@ -701,5 +719,13 @@ final class ScriptedMac: Sendable {
         guard let destination = CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil) else { return nil }
         CGImageDestinationAddImage(destination, image, nil)
         return CGImageDestinationFinalize(destination) ? data as Data : nil
+    }
+}
+
+extension WorkspaceMapLayout {
+    /// The height of the Apps page's apps above its keys in a deck this tall: the map's, or none
+    /// where only the keys and the trackpad fit. `nil` where not even those do.
+    public static func appsHeight(inDeckOf height: Double) -> Double? {
+        cardsHeight(inDeckOf: height) ?? (height >= actionsHeight + minimumTrackpad + rowSpacing ? 0 : nil)
     }
 }

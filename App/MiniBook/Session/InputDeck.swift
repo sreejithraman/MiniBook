@@ -96,7 +96,9 @@ private struct DeckPanel: View {
         GeometryReader { area in
             let trackpadOnly = surface == .trackpad
             let wantsMap = trackpadOnly && session.trackpadPage.isAboveTrackpad
-            let cardsHeight = wantsMap ? WorkspaceMapLayout.cardsHeight(inDeckOf: area.size.height) : nil
+            let cardsHeight = !wantsMap ? nil
+                : session.trackpadPage == .apps ? WorkspaceMapLayout.appsHeight(inDeckOf: area.size.height)
+                : WorkspaceMapLayout.cardsHeight(inDeckOf: area.size.height)
             // Where the map does not fit, the strip has its place.
             let hasStrip = session.showsWorkspaceStrip && (docked || wantsMap) && cardsHeight == nil
             let hasTools = trackpadOnly && cardsHeight == nil && area.size.height >= 120

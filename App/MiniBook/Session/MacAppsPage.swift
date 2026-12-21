@@ -12,7 +12,8 @@ import UIKit
 /// work either way, on the app in front.
 struct MacAppsPage: View {
     let session: SessionModel
-    /// The same whatever the page shows, so that the keys and the trackpad below stay put.
+    /// The same whatever the page shows, so that the keys and the trackpad below stay put. Zero in a
+    /// deck with room for only the keys.
     let cardsHeight: CGFloat
     private var settings = LaptopKeyboardSettings()
     @State private var presses = 0
@@ -27,17 +28,20 @@ struct MacAppsPage: View {
 
     var body: some View {
         VStack(spacing: Self.spacing) {
-            Group {
-                if let state = session.macDesk.state {
-                    apps(state)
-                } else {
-                    withoutSSH
+            if cardsHeight > 0 {
+                Group {
+                    if let state = session.macDesk.state {
+                        apps(state)
+                    } else {
+                        withoutSSH
+                    }
                 }
+                .frame(height: cardsHeight)
+                .background(Color(uiColor: .tertiarySystemBackground), in: .rect(cornerRadius: 12))
             }
-            .frame(height: cardsHeight)
-            .background(Color(uiColor: .tertiarySystemBackground), in: .rect(cornerRadius: 12))
             actions
         }
+        .frame(maxHeight: .infinity, alignment: .bottom)
         // The tiles cannot grow with the text.
         .dynamicTypeSize(...DynamicTypeSize.xLarge)
         .sensoryFeedback(.impact(weight: .light), trigger: presses) { _, _ in settings.haptics }
@@ -196,6 +200,7 @@ struct MacAppsPage: View {
             .font(.system(size: 15, weight: .medium))
             .padding(.horizontal, 4)
         }
+        .disabled(!session.canPerform(shortcut))
         .accessibilityLabel(shortcut.shortcut.title)
         .accessibilityShowsLargeContentViewer { Label(shortcut.shortcut.title, systemImage: icon) }
         .accessibilityIdentifier("mac-apps-\(shortcut)")

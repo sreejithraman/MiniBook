@@ -101,6 +101,7 @@ import Testing
         let state = try #require(MacCommand.state(from: Data(answer.utf8)))
         #expect(state.apps.map(\.id) == ["com.apple.mail"])
         #expect(!MacCommand.isBundleID(String(repeating: "a", count: 256)) && MacCommand.isBundleID("org.7-zip.7-Zip"))
+        #expect(MacCommand.isBundleID("com.example.my_app"))
     }
 
     /// Two copies of one app are one to `open -b`, and the one in front is never hidden.
@@ -253,6 +254,15 @@ import Testing
         func close() async {}
     }
 
+    /// Gives up on a look at once, and is otherwise a real clock.
+    private struct HastyClock: AppClock {
+        var now: Date { Date() }
+        var uptime: Double { ProcessInfo.processInfo.systemUptime }
+        func sleep(for duration: Duration) async throws {
+            try await Task.sleep(for: duration == MacDesk.patience ? .milliseconds(30) : duration)
+        }
+    }
+
     private func desk(_ scripted: ScriptedMac) -> MacDesk {
         let desk = MacDesk(clock: SystemClock())
         desk.connect(Shell { scripted.run($0) })
@@ -311,7 +321,10 @@ import Testing
         #expect(!scripted.current.isAsleep)
         #expect(await desk.look())
         desk.sleep()
+        #expect(desk.isGoingToSleep)
+        desk.sleep()
         try await waitUntil { scripted.current.isAsleep }
+        #expect(scripted.current.asked.count { $0.contains("pmset sleepnow") } == 1)
         // Asleep, it answers nothing: once may be bad luck, and twice is not.
         #expect(await desk.look() && desk.hasReplied)
         #expect(!(await desk.look()))
@@ -345,6 +358,42 @@ import Testing
         #expect(desk.icons.isEmpty)
         #expect(await desk.look())
         try await waitUntil { desk.icons.count == 7 }
+    }
+
+    /// Not forever, though, and not at the expense of what is running.
+    @Test func iconsThatNeverComeAreAskedForAFewTimesAndHoldUpNothing() async throws {
+        let scripted = ScriptedMac()
+        let requests = Mutex(0)
+        let desk = MacDesk(clock: SystemClock())
+        desk.connect(Shell { command in
+            if command.contains("URLForApplicationWithBundleIdentifier") {
+                requests.withLock { $0 += 1 }
+                throw TransportError.tunnel(detail: "output too long")
+            }
+            return scripted.run(command)
+        })
+        for _ in 0..<6 {
+            #expect(await desk.look())
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(requests.withLock { $0 } == MacDesk.iconAttempts)
+        #expect(desk.icons.isEmpty)
+    }
+
+    /// A Mac slow to draw icons is still asked what is running, and asking does not wait behind them.
+    @Test func slowIconsDoNotHoldUpLooks() async throws {
+        let scripted = ScriptedMac()
+        let desk = MacDesk(clock: HastyClock())
+        desk.connect(Shell { command in
+            // Drawing goes on whether or not anybody still waits for it.
+            if command.contains("URLForApplicationWithBundleIdentifier") { await Task.detached { try? await Task.sleep(for: .seconds(3)) }.value }
+            return scripted.run(command)
+        })
+        #expect(await desk.look())
+        // Past a look's patience, not an icon's.
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(await desk.look())
+        #expect(await desk.look() && desk.icons.isEmpty)
     }
 
     /// A few at a time, once each, and for apps opened later too.
@@ -482,6 +531,7 @@ import Testing
         #expect(keys(fixture.backend.sessions[0]).isEmpty)
         #expect(model.canSleepMac)
         model.sleepMac()
+        #expect(!model.canSleepMac)
         try await waitUntil { scripted.current.isAsleep }
     }
 
@@ -502,8 +552,11 @@ import Testing
         let fixture = try Self.fixture(ssh: scripted)
         let model = try await showingApps(fixture)
         defer { model.disconnect() }
+        #expect(model.canPerform(.hide) && model.canPerform(.quit))
         model.perform(MacShortcut.hide)
         #expect(model.frontAppID == nil)
+        // Nothing in front to act on, so the keys are off.
+        #expect(!model.canPerform(.hide) && !model.canPerform(.quit) && model.canPerform(.appSwitcher))
         model.perform(MacShortcut.quit)
         try await waitUntil { scripted.current.apps[1].isHidden }
         try await Task.sleep(for: .milliseconds(100))
@@ -559,5 +612,14 @@ import Testing
         model.setShowsWindows(true)
         try await waitUntil { model.banner != nil }
         #expect(model.banner?.title == "Apps Aren’t Available" && model.windowSetup == nil)
+    }
+}
+
+@Suite struct AppsPageLayoutTests {
+    /// Where the apps do not fit, the keys still do, above a trackpad.
+    @Test func aShortDeckKeepsTheKeys() {
+        #expect(WorkspaceMapLayout.appsHeight(inDeckOf: 600) == WorkspaceMapLayout.cardsHeight(inDeckOf: 600))
+        #expect(WorkspaceMapLayout.cardsHeight(inDeckOf: 234) == nil && WorkspaceMapLayout.appsHeight(inDeckOf: 234) == 0)
+        #expect(WorkspaceMapLayout.appsHeight(inDeckOf: 100) == nil)
     }
 }
