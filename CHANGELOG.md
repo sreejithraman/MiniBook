@@ -9,6 +9,10 @@ made from the section for its version, so write entries as plain text for tester
 - On a Mac, the laptop keyboard's top row now works like a MacBook's: Mission Control, Spotlight,
   Dictation and Do Not Disturb. Need the F-key instead? Tap fn first, or hold it. The other keys
   in the row stay F-keys, because Screen Sharing doesn't pass on brightness, volume or media keys.
+- When your Mac shows its lock screen or asks for a password, MiniBook offers Unlock (or Fill
+  Password) at the top of the screen. Tap it to type the Mac's saved password, after Face ID if
+  you set the password to need it. MiniBook doesn't press Return for you, so press it yourself to
+  sign in.
 - Each computer now shows what it is beside its name: a MacBook, iMac, Mac mini, Mac Studio or Mac
   Pro, or the Omarchy logo for an Omarchy desktop. Macs on your network say which Mac they are, so
   even one you haven't connected to yet gets its icon. VoiceOver reads it too.

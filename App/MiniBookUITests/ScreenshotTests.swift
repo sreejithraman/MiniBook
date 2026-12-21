@@ -202,6 +202,14 @@ final class ScreenshotTests: XCTestCase {
     }
 
     @MainActor
+    func testSessionUnlockOffer() {
+        capture("58-session-unlock-offer", scenario: "locked", autoConnect: true) { app in
+            waitForSession(app)
+            app.buttons["unlock-offer"].waitToExist()
+        }
+    }
+
+    @MainActor
     func testSessionFallbackBanner() {
         capture("14-session-fallback-banner", scenario: "fallback", autoConnect: true) { app in
             waitForSession(app, mode: "Standard")
@@ -655,6 +663,16 @@ final class ScreenshotTests: XCTestCase {
             waitForSession(app)
             app.element("mac-keyboard").waitToExist()
             app.element("deck-trackpad").waitToExist()
+        }
+    }
+
+    @MainActor
+    func testSimulatedFoldDockedUnlockOffer() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["MINIBOOK_SCREENSHOT_FOLD"] == "1", "only captured on the iPhone Duo")
+        capture("59-session-docked-unlock-simulated-fold", scenario: "locked", autoConnect: true, extra: ["-MiniBookFoldOverride", "docked"]) { app in
+            waitForSession(app)
+            app.element("simulated-fold-label").waitToExist()
+            app.buttons["unlock-offer"].waitToExist()
         }
     }
 
