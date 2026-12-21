@@ -434,6 +434,11 @@ final class VNCSessionCore: Sendable, InputSink {
             case .key(let key):
                 if key.phase == .down {
                     guard var keysym = X11Keysym.forEvent(key, style: shared.keyStyle) else { return nil }
+                    if X11Keysym.isPressOnly(keysym) {
+                        guard !key.isRepeat else { return nil }
+                        actions.append { [keysym] in $0.sendKey(keysym: keysym, isDown: true) }
+                        break
+                    }
                     // A key already down goes down again only as a repeat, and as what it was pressed as.
                     if let code = key.key {
                         if let pressed = shared.keysDown[code] {

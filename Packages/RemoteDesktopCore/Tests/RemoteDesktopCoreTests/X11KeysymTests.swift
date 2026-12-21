@@ -61,5 +61,7 @@ import Testing
         #expect(X11Keysym.forKey(.missionControl, style: .mac) == 0x1008_fd02)
         #expect(X11Keysym.forKey(.missionControl) == nil)
         #expect(X11Keysym.forEvent(KeyEvent(key: .missionControl, modifiers: .leftCommand, phase: .down), style: .mac) == 0x1008_fd02)
+        #expect(X11Keysym.isPressOnly(X11Keysym.appleMissionControl))
+        #expect(!X11Keysym.isPressOnly(0xff13) && !X11Keysym.isPressOnly(0x1008_ff13))
     }
 }

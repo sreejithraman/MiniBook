@@ -790,6 +790,7 @@ actor SimulatedEngine {
             case .end: "End"
             case .pageUp: "Page Up"
             case .pageDown: "Page Down"
+            case .missionControl: "Mission Control"
             default:
                 (KeyCode.f1.rawValue...KeyCode.f12.rawValue).contains(code.rawValue)
                     ? "F\(code.rawValue - KeyCode.f1.rawValue + 1)"

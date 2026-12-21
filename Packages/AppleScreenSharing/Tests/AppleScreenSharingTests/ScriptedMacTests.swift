@@ -1084,6 +1084,26 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
         await session.disconnect()
     }
 
+    /// A Mac acts on Apple's own keysyms at every event, so Mission Control goes once, as a press,
+    /// and is not held: a second press goes too, and letting go of everything sends nothing.
+    @Test func missionControlIsSentAsOnePressEachTime() async throws {
+        let transport = ScriptedMacTransport()
+        let session = try await Self.sendsInputAtOnce.connect(request(transport))
+        let mac = transport.latest
+        for _ in 0..<2 {
+            session.input.send(.key(KeyEvent(key: .missionControl, phase: .down)))
+            session.input.send(.key(KeyEvent(key: .missionControl, phase: .up)))
+        }
+        session.input.send(.releaseAll)
+        session.input.send(.key(KeyEvent(key: .a, characters: "a", charactersIgnoringModifiers: "a", phase: .down)))
+        func keys() -> [ScriptedMac.Received] {
+            mac.record.withLock { $0.messages.filter { if case .key = $0 { true } else { false } } }
+        }
+        await until("the keys") { keys().count >= 3 }
+        #expect(keys() == [.key(keysym: 0x1008_fd02, isDown: true), .key(keysym: 0x1008_fd02, isDown: true), .key(keysym: 0x61, isDown: true)])
+        await session.disconnect()
+    }
+
     /// The Mac says when it takes no input from this viewer (status 10) and when it does again
     /// (status 9); the control capability follows.
     @Test func theMacSayingItTakesNoInputWithdrawsControl() async throws {

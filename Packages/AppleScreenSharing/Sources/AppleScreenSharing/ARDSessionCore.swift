@@ -440,6 +440,10 @@ final class ARDSessionCore: Sendable, InputSink {
                 let identity: KeyIdentity? = key.key.map(KeyIdentity.position)
                 if key.phase == .down {
                     guard let keysym = Keysym.forEvent(key, style: keyStyle) else { return }
+                    if X11Keysym.isPressOnly(keysym) {
+                        if !key.isRepeat { messages.append(keyMessage(keysym: keysym, isDown: true, &shared)) }
+                        return
+                    }
                     let slot = identity ?? .symbol(keysym)
                     // A key already down goes down again only as a repeat (the Mac does not repeat a
                     // key a viewer holds), and as what it was pressed as.

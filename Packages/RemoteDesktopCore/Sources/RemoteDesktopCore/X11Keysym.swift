@@ -39,6 +39,10 @@ public enum X11Keysym {
     /// macOS 27.2 *(static analysis)*.
     public static let appleMissionControl: UInt32 = 0x1008_fd02
 
+    /// Whether a keysym is one of Apple's own. A Mac acts on one at every event, its release as
+    /// much as its press, so it is sent once, as a press, and never held down.
+    public static func isPressOnly(_ keysym: UInt32) -> Bool { keysym & 0xffff_ff00 == 0x1008_fd00 }
+
     /// Which keysyms the Option and Command keys are sent as.
     public enum ModifierStyle: Sendable {
         /// Option is Alt and Command is Super, as X11 servers expect.

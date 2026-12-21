@@ -695,7 +695,8 @@ ScreensharingAgent: `HandleVendorKeysym`, `KeyMapDictionary_ConvertKeysym` and `
   agent never posts the system-defined events that a Mac's own brightness, volume and media keys
   make.
 - MiniBook's laptop keyboard sends Mission Control as `0x1008FD02` and Spotlight as ⌘Space (there is
-  no Spotlight keysym). The other top-row keys stay F-keys. `LiveSystemKeyCheck` tries each key in
+  no Spotlight keysym). Because the handler acts on the release too, both backends send an Apple
+  keysym once, as a press, and never hold it. The other top-row keys stay F-keys. `LiveSystemKeyCheck` tries each key in
   each form against a test Mac and records which act.
 
 ### Pointer
