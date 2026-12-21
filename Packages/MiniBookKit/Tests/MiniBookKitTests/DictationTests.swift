@@ -63,6 +63,9 @@ private func heard(_ text: String, final isFinal: Bool = true, _ start: Double, 
         #expect(transcript.receive(DictationSegment("at noon", isFinal: true, start: 1.4, end: 2.2)) == " at noon")
         #expect(transcript.receive(DictationSegment(".", isFinal: true, start: 2.2, end: 2.3)) == ".")
         #expect(transcript.typed == "Meet me at the café at noon.")
+        // Punctuation settled on its own, with no length, at the end of the last phrase.
+        #expect(transcript.receive(DictationSegment("!", isFinal: true, start: 2.3, end: 2.3)) == "!")
+        #expect(transcript.typed == "Meet me at the café at noon.!")
     }
 
     @Test func lineBreaksAndTabsBecomeSpacesSoNothingIsSubmitted() {
@@ -200,6 +203,43 @@ private func heard(_ text: String, final isFinal: Bool = true, _ start: Double, 
         try await waitUntil { model.inputTally.typed == "quit" }
         #expect(model.uiState.modifiers.isEmpty)
         #expect(session.receivedInput.last == .text("quit"))
+    }
+
+    @Test func aMicrophoneThatClosesByItselfSettlesThenSaysWhy() async throws {
+        let engine = ManualDictation()
+        var fixture = try Fixture()
+        fixture.dictation = engine
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        model.startDictation()
+        engine.send(.listening)
+        engine.send(heard("cut off by a", final: false, 0, 1))
+        engine.send(.finishing)
+        try await waitUntil { model.dictation?.phase == .finishing }
+        engine.send(heard("cut off by a call", 0, 1.2))
+        engine.end()
+        try await waitUntil { model.dictation?.phase == .failed(.interrupted) }
+        #expect(model.inputTally.typed == "cut off by a call")
+        model.stopDictation()
+        #expect(model.dictation == nil)
+    }
+
+    @Test func aHardwareModifierHeldDownIsLetGoBeforeWords() async throws {
+        let engine = ManualDictation()
+        var fixture = try Fixture()
+        fixture.dictation = engine
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        model.startDictation()
+        engine.send(.listening)
+        try await waitUntil { model.dictation?.phase == .listening }
+        model.keyDown(.leftCommand, source: .hardware)
+        engine.send(heard("quit", 0, 1))
+        try await waitUntil { model.inputTally.typed == "quit" }
+        let commandUp = session.receivedInput.lastIndex { $0.key?.key == .leftCommand && $0.key?.phase == .up }
+        let text = session.receivedInput.lastIndex(of: .text("quit"))
+        #expect(commandUp != nil && text != nil && commandUp! < text!)
     }
 
     @Test func aFailureIsShownUntilDismissed() async throws {

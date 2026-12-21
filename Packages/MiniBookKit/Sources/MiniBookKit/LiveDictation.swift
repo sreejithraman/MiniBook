@@ -26,6 +26,9 @@ public enum DictationEvent: Sendable, Hashable {
     /// The microphone is open and the recogniser is ready: speech from now on is heard.
     case listening
     case segment(DictationSegment)
+    /// The microphone closed by itself (a call, Siri): what was heard is being settled, and the run
+    /// ends after it.
+    case finishing
 }
 
 /// Why dictation stopped by itself.
@@ -50,7 +53,7 @@ public enum DictationFailure: Error, Sendable, Hashable {
         case .modelUnavailable:
             String(localized: "The speech model for your language couldn’t be downloaded. Check your connection and try again.", bundle: #bundle)
         case .interrupted:
-            String(localized: "Dictation stopped unexpectedly.", bundle: #bundle)
+            String(localized: "Dictation stopped because something else needed the audio, such as a call.", bundle: #bundle)
         }
     }
 
@@ -101,7 +104,9 @@ public struct DictationTranscript: Sendable, Hashable {
             return nil
         }
         // A final result the recogniser repeats, or one for audio already settled, is typed once.
-        guard segment.end > settledThrough else { return nil }
+        // Punctuation can come as a final of its own with no length, where the last phrase ended.
+        let isPunctuationAtTheEnd = segment.end == settledThrough && segment.start == segment.end
+        guard segment.end > settledThrough || isPunctuationAtTheEnd else { return nil }
         settledThrough = segment.end
         pending = ""
         guard !text.isEmpty else { return nil }
@@ -135,6 +140,8 @@ public struct DictationState: Sendable, Hashable {
 
     public internal(set) var phase: Phase = .starting
     public internal(set) var transcript = DictationTranscript()
+    /// The microphone closed by itself; once settled, the bar says why.
+    var endsUnexpectedly = false
 
     public var isFailed: Bool {
         if case .failed = phase { true } else { false }
@@ -142,7 +149,7 @@ public struct DictationState: Sendable, Hashable {
 
     /// The last words heard, typed or not, for a one-line display.
     public var heard: String {
-        let parts = [transcript.typed, transcript.pending].filter { !$0.isEmpty }
+        let parts = [String(transcript.typed.suffix(160)), transcript.pending].filter { !$0.isEmpty }
         return parts.joined(separator: " ")
     }
 }

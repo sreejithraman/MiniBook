@@ -2763,20 +2763,25 @@ public final class SessionModel: Identifiable {
         guard let state = dictation else { return }
         switch state.phase {
         case .listening:
-            dictation?.phase = .finishing
             dictationRun?.finish()
-            let generation = dictationGeneration
-            let clock = dependencies.clock
-            let timeout = dependencies.dictationFinishTimeout
-            dictationTimeout = Task { [weak self] in
-                try? await clock.sleep(for: timeout)
-                guard !Task.isCancelled, let self, self.dictationGeneration == generation else { return }
-                self.cancelDictation()
-            }
+            settleDictation()
         case .starting, .failed:
             cancelDictation()
         case .finishing:
             break
+        }
+    }
+
+    /// The microphone is closed: the last words are waited for, but not for long.
+    private func settleDictation() {
+        dictation?.phase = .finishing
+        let generation = dictationGeneration
+        let clock = dependencies.clock
+        let timeout = dependencies.dictationFinishTimeout
+        dictationTimeout = Task { [weak self] in
+            try? await clock.sleep(for: timeout)
+            guard !Task.isCancelled, let self, self.dictationGeneration == generation else { return }
+            self.cancelDictation()
         }
     }
 
@@ -2802,12 +2807,18 @@ public final class SessionModel: Identifiable {
         switch event {
         case .listening:
             if dictation?.phase == .starting { dictation?.phase = .listening }
+        case .finishing:
+            guard dictation?.phase == .listening else { return }
+            dictation?.endsUnexpectedly = true
+            settleDictation()
         case .segment(let segment):
             guard let text = dictation?.transcript.receive(segment) else { return }
-            // Dictated words are words: a modifier latched or held meanwhile would turn them into
-            // shortcuts.
+            // Dictated words are words: a modifier latched, held on a hardware keyboard or still down
+            // from a shortcut would turn them into shortcuts (⌘Q).
+            finishShortcut()
             pendingModifiers.removeAll()
             if !uiState.modifiers.isEmpty { send(updateLatch { $0.releaseAll() }) }
+            if !keyboard.hardwareModifiers.subtracting(.capsLock).isEmpty { sendKeyPresses(keyboard.releaseAll()) }
             insertText(text)
         }
     }
@@ -2820,6 +2831,9 @@ public final class SessionModel: Identifiable {
         dictationTimeout = nil
         if let failure {
             dictation?.phase = .failed(failure)
+        } else if dictation?.endsUnexpectedly == true {
+            // Typed what it heard, but did not stop because it was asked to.
+            dictation?.phase = .failed(.interrupted)
         } else {
             dictation = nil
             if dependencies.dictationMicrophone.listener === self { dependencies.dictationMicrophone.listener = nil }

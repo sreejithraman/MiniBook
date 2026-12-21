@@ -5,7 +5,6 @@
 import CoreMedia
 import Foundation
 import Speech
-import Synchronization
 
 /// Dictation with Apple's on-device speech recognition (SpeechAnalyzer). The microphone's audio is
 /// converted and analysed as it arrives, and kept nowhere.
@@ -18,7 +17,8 @@ public struct SpeechDictation: DictationEngine {
 
     public func start() -> DictationRun {
         let (events, continuation) = AsyncThrowingStream<DictationEvent, any Error>.makeStream()
-        let microphone = Microphone()
+        // A call or Siri closed the microphone: the session settles what it has, as on Stop.
+        let microphone = Microphone { continuation.yield(.finishing) }
         let locale = locale
         let task = Task {
             do {
@@ -54,7 +54,7 @@ public struct SpeechDictation: DictationEngine {
             throw DictationFailure.languageUnsupported
         }
         try await analyzer.prepareToAnalyze(in: format)
-        let input = try microphone.open(convertingTo: format)
+        let input = try await microphone.open(convertingTo: format)
         try await analyzer.start(inputSequence: input)
         continuation.yield(.listening)
         try await withTaskCancellationHandler {
@@ -97,7 +97,9 @@ public struct SpeechDictation: DictationEngine {
             transcriber = Transcriber(module: module, results: AsyncThrowingStream { continuation in
                 let task = Task {
                     do {
-                        for try await result in module.results { continuation.yield(DictationSegment(result.text, result.range, isFinal: result.isFinal)) }
+                        for try await result in module.results {
+                            continuation.yield(DictationSegment(result.text, result.range, finalizedAt: result.resultsFinalizationTime, isFinal: result.isFinal))
+                        }
                         continuation.finish()
                     } catch {
                         continuation.finish(throwing: error)
@@ -110,7 +112,9 @@ public struct SpeechDictation: DictationEngine {
             transcriber = Transcriber(module: module, results: AsyncThrowingStream { continuation in
                 let task = Task {
                     do {
-                        for try await result in module.results { continuation.yield(DictationSegment(result.text, result.range, isFinal: result.isFinal)) }
+                        for try await result in module.results {
+                            continuation.yield(DictationSegment(result.text, result.range, finalizedAt: result.resultsFinalizationTime, isFinal: result.isFinal))
+                        }
                         continuation.finish()
                     } catch {
                         continuation.finish(throwing: error)
@@ -138,98 +142,61 @@ public struct SpeechDictation: DictationEngine {
 }
 
 private extension DictationSegment {
-    init(_ text: AttributedString, _ range: CMTimeRange, isFinal: Bool) {
-        let start = range.start.isNumeric ? range.start.seconds : 0
-        let end = range.end.isNumeric ? range.end.seconds : start
+    /// A result without a usable time range is placed where the recogniser had finalised up to,
+    /// which only moves forward.
+    init(_ text: AttributedString, _ range: CMTimeRange, finalizedAt finalized: CMTime, isFinal: Bool) {
+        let fallback = finalized.isNumeric ? finalized.seconds : 0
+        let start = range.start.isNumeric ? range.start.seconds : fallback
+        let end = range.end.isNumeric ? range.end.seconds : max(start, fallback)
         self.init(String(text.characters), isFinal: isFinal, start: start, end: end)
     }
 }
 
 /// The microphone, from opening to closing, feeding converted buffers to the analyser.
 ///
-/// The engine is set up and torn down under `state`'s lock; the tap's block runs on the audio
-/// thread and touches only the converter it was given and the input continuation, which is
+/// Everything it holds is confined to `queue`, where the engine is started, restarted and stopped,
+/// so that callers on the main thread never wait for audio hardware. The tap's block runs on the
+/// audio thread and touches only its own converter and the input continuation, which is
 /// thread-safe.
 private final class Microphone: @unchecked Sendable {
-    private struct State {
-        var engine: AVAudioEngine?
-        var input: AsyncStream<AnalyzerInput>.Continuation?
-        var observers: [any NSObjectProtocol] = []
-        /// Stopped on purpose, by ``finish()`` or an interruption: what was heard is still settled.
-        var isFinished = false
-        /// Given up: nothing more is settled or opened.
-        var isClosed = false
-        /// Waiting in ``waitUntilStopped()``, by ID.
-        var waiters: [UUID: CheckedContinuation<Bool, Never>] = [:]
+    private let queue = DispatchQueue(label: "world.sree.minibook.dictation.microphone", qos: .userInitiated)
+    /// Called when listening stopped by itself (a call, Siri) rather than on ``finish()``.
+    private let stoppedByItself: @Sendable () -> Void
+    private var engine: AVAudioEngine?
+    private var format: AVAudioFormat?
+    private var input: AsyncStream<AnalyzerInput>.Continuation?
+    private var observers: [any NSObjectProtocol] = []
+    /// Stopped on purpose: what was heard is still settled.
+    private var isFinished = false
+    /// Given up: nothing more is settled or opened.
+    private var isClosed = false
+    /// Waiting in ``waitUntilStopped()``, by ID.
+    private var waiters: [UUID: CheckedContinuation<Bool, Never>] = [:]
+
+    init(stoppedByItself: @escaping @Sendable () -> Void) {
+        self.stoppedByItself = stoppedByItself
     }
 
-    private let state = Mutex(State())
-
-    func open(convertingTo format: AVAudioFormat) throws -> AsyncStream<AnalyzerInput> {
-        let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream()
-        try state.withLock { state in
-            // Stopped before it began listening: there is nothing to settle.
-            guard !state.isClosed, !state.isFinished else { throw CancellationError() }
-            try Self.activateAudioSession()
-            let engine = AVAudioEngine()
-            let node = engine.inputNode
-            let natural = node.outputFormat(forBus: 0)
-            guard natural.sampleRate > 0, let converter = AVAudioConverter(from: natural, to: format) else {
-                Self.restoreAudioSession()
-                throw DictationFailure.interrupted
+    func open(convertingTo format: AVAudioFormat) async throws -> AsyncStream<AnalyzerInput> {
+        try await withCheckedThrowingContinuation { done in
+            queue.async { [self] in
+                done.resume(with: Result { try openOnQueue(format) })
             }
-            let tap = Converter(converter: converter, format: format)
-            node.installTap(onBus: 0, bufferSize: 4096, format: natural) { buffer, _ in
-                if let converted = tap.convert(buffer) { continuation.yield(AnalyzerInput(buffer: converted)) }
-            }
-            engine.prepare()
-            do {
-                try engine.start()
-            } catch {
-                node.removeTap(onBus: 0)
-                Self.restoreAudioSession()
-                throw DictationFailure.interrupted
-            }
-            state.engine = engine
-            state.input = continuation
-            state.observers = observe(engine)
         }
-        return stream
-    }
-
-    /// A call, Siri or a new route (AirPods coming or going) stops the input engine; the words
-    /// heard until then are settled rather than left waiting for audio that will not come.
-    private func observe(_ engine: AVAudioEngine) -> [any NSObjectProtocol] {
-        let center = NotificationCenter.default
-        var observers = [center.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { [weak self] _ in
-            self?.finish()
-        }]
-        #if !os(macOS)
-        observers.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: AVAudioSession.sharedInstance(), queue: nil) { [weak self] _ in
-            self?.finish()
-        })
-        #endif
-        return observers
     }
 
     /// Stops listening; the analyser settles what it already has.
     func finish() {
-        let (waiting, settles) = state.withLock { state in
-            if !state.isClosed { state.isFinished = true }
-            stop(&state)
-            return (takeWaiters(&state), !state.isClosed)
-        }
-        for waiter in waiting { waiter.resume(returning: settles) }
+        queue.async { [self] in finishOnQueue() }
     }
 
     /// Stops listening for good, opening and settling nothing more.
     func close() {
-        let waiting = state.withLock { state -> [CheckedContinuation<Bool, Never>] in
-            state.isClosed = true
-            stop(&state)
-            return takeWaiters(&state)
+        queue.async { [self] in
+            isClosed = true
+            stopOnQueue()
+            resumeWaiters(returning: false)
         }
-        for waiter in waiting { waiter.resume(returning: false) }
     }
 
     /// True once listening was stopped on purpose; false once it was closed, or the caller cancelled.
@@ -237,38 +204,126 @@ private final class Microphone: @unchecked Sendable {
         let id = UUID()
         return await withTaskCancellationHandler {
             await withCheckedContinuation { (waiter: CheckedContinuation<Bool, Never>) in
-                let answer: Bool? = state.withLock { state in
-                    if state.isClosed || Task.isCancelled { return false }
-                    if state.isFinished { return true }
-                    state.waiters[id] = waiter
-                    return nil
+                guard !Task.isCancelled else { return waiter.resume(returning: false) }
+                // Enqueued before any cancellation's removal below, which the queue runs after it.
+                queue.async { [self] in
+                    if isClosed {
+                        waiter.resume(returning: false)
+                    } else if isFinished {
+                        waiter.resume(returning: true)
+                    } else {
+                        waiters[id] = waiter
+                    }
                 }
-                if let answer { waiter.resume(returning: answer) }
             }
         } onCancel: {
-            let waiter = state.withLock { $0.waiters.removeValue(forKey: id) }
-            waiter?.resume(returning: false)
+            queue.async { [self] in waiters.removeValue(forKey: id)?.resume(returning: false) }
         }
     }
 
-    private func takeWaiters(_ state: inout State) -> [CheckedContinuation<Bool, Never>] {
-        defer { state.waiters = [:] }
-        return Array(state.waiters.values)
+    // MARK: On the queue
+
+    private func openOnQueue(_ format: AVAudioFormat) throws -> AsyncStream<AnalyzerInput> {
+        // Closed, or stopped before it began listening: there is nothing to settle.
+        guard !isClosed, !isFinished else { throw CancellationError() }
+        try Self.activateAudioSession()
+        let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream()
+        self.format = format
+        input = continuation
+        do {
+            try startEngine()
+        } catch {
+            input = nil
+            continuation.finish()
+            Self.restoreAudioSession()
+            throw DictationFailure.interrupted
+        }
+        observe()
+        return stream
     }
 
-    private func stop(_ state: inout State) {
-        for observer in state.observers { NotificationCenter.default.removeObserver(observer) }
-        state.observers = []
-        guard let engine = state.engine else {
-            state.input?.finish()
-            state.input = nil
-            return
+    private func startEngine() throws {
+        guard let format, let input else { throw DictationFailure.interrupted }
+        let engine = AVAudioEngine()
+        let node = engine.inputNode
+        let natural = node.outputFormat(forBus: 0)
+        guard natural.sampleRate > 0, let converter = AVAudioConverter(from: natural, to: format) else {
+            throw DictationFailure.interrupted
         }
+        let tap = Converter(converter: converter, format: format)
+        node.installTap(onBus: 0, bufferSize: 4096, format: natural) { buffer, _ in
+            if let converted = tap.convert(buffer) { input.yield(AnalyzerInput(buffer: converted)) }
+        }
+        engine.prepare()
+        do {
+            try engine.start()
+        } catch {
+            node.removeTap(onBus: 0)
+            throw error
+        }
+        self.engine = engine
+    }
+
+    /// A new route (AirPods coming or going, a new sample rate) stops the engine and may change the
+    /// microphone's format: listening goes on with a new engine. A call or Siri ends it, and the
+    /// words heard until then are settled.
+    private func observe() {
+        let center = NotificationCenter.default
+        observers.append(center.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { [weak self] _ in
+            guard let self else { return }
+            queue.async { self.restartOnQueue() }
+        })
+        #if !os(macOS)
+        observers.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: AVAudioSession.sharedInstance(), queue: nil) { [weak self] notification in
+            let type = (notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init(rawValue:))
+            guard let self, type == .began else { return }
+            queue.async { self.stopByItselfOnQueue() }
+        })
+        #endif
+    }
+
+    private func restartOnQueue() {
+        guard let old = engine, !isFinished, !isClosed else { return }
+        for observer in observers { NotificationCenter.default.removeObserver(observer) }
+        observers = []
+        old.stop()
+        old.inputNode.removeTap(onBus: 0)
+        engine = nil
+        do {
+            try startEngine()
+            observe()
+        } catch {
+            stopByItselfOnQueue()
+        }
+    }
+
+    private func stopByItselfOnQueue() {
+        guard !isFinished, !isClosed else { return }
+        finishOnQueue()
+        stoppedByItself()
+    }
+
+    private func finishOnQueue() {
+        if !isClosed { isFinished = true }
+        stopOnQueue()
+        resumeWaiters(returning: !isClosed)
+    }
+
+    private func resumeWaiters(returning answer: Bool) {
+        let waiting = waiters.values
+        waiters = [:]
+        for waiter in waiting { waiter.resume(returning: answer) }
+    }
+
+    private func stopOnQueue() {
+        for observer in observers { NotificationCenter.default.removeObserver(observer) }
+        observers = []
+        input?.finish()
+        input = nil
+        guard let engine else { return }
         engine.stop()
         engine.inputNode.removeTap(onBus: 0)
-        state.engine = nil
-        state.input?.finish()
-        state.input = nil
+        self.engine = nil
         Self.restoreAudioSession()
     }
 
@@ -283,6 +338,8 @@ private final class Microphone: @unchecked Sendable {
             try session.setCategory(.playAndRecord, mode: .default, options: [.mixWithOthers, .defaultToSpeaker, .allowBluetoothA2DP])
             try session.setActive(true)
         } catch {
+            // During a call, say: remote sound must not be left in the recording category.
+            restoreAudioSession()
             throw DictationFailure.interrupted
         }
         #endif
