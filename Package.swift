@@ -25,6 +25,7 @@ let package = Package(
     platforms: [.iOS(.v26), .macOS(.v26), .visionOS(.v26)],
     products: [
         .library(name: "MiniBookKit", targets: ["MiniBookKit"]),
+        .library(name: "MiniBookDirectory", targets: ["MiniBookDirectory"]),
         .library(name: "RemoteDesktopCore", targets: ["RemoteDesktopCore"]),
         .library(name: "RemoteDesktopSimulated", targets: ["RemoteDesktopSimulated"]),
         .library(name: "RemoteDesktopConformance", targets: ["RemoteDesktopConformance"]),
@@ -146,10 +147,12 @@ let package = Package(
 
         // MARK: App and command-line tool
 
+        // What the widget extension shares with the app: kept small, since the extension links it alone.
+        .target(name: "MiniBookDirectory", path: "Packages/MiniBookKit/Sources/MiniBookDirectory"),
         .target(
             name: "MiniBookKit",
             dependencies: [
-                "RemoteDesktopCore", "RemoteDesktopSimulated", "RemoteDesktopTransport", "SwiftSSH2",
+                "MiniBookDirectory", "RemoteDesktopCore", "RemoteDesktopSimulated", "RemoteDesktopTransport", "SwiftSSH2",
                 "AppleScreenSharing", "VNCBackend", "RemoteDesktopInteraction", "RemoteDesktopRender",
             ],
             path: "Packages/MiniBookKit/Sources/MiniBookKit",

@@ -57,6 +57,8 @@ public final class SavedComputer {
 public final class ComputerRepository {
     public let container: ModelContainer
     private var context: ModelContext { container.mainContext }
+    /// Called after every change is saved.
+    public var onChange: (() -> Void)?
 
     public init(container: ModelContainer) {
         self.container = container
@@ -92,13 +94,13 @@ public final class ComputerRepository {
         } else {
             context.insert(SavedComputer(configuration: configuration, createdAt: now))
         }
-        try? context.save()
+        saveChanges()
     }
 
     public func delete(id: UUID) {
         guard let existing = model(id: id) else { return }
         context.delete(existing)
-        try? context.save()
+        saveChanges()
     }
 
     /// Notes a successful connection. A blank `remoteName` keeps the one from before, and so does
@@ -113,7 +115,7 @@ public final class ComputerRepository {
         if let kind {
             existing.kindRaw = kind.replacing(existing.kindRaw.flatMap(ComputerKind.init(rawValue:))).rawValue
         }
-        try? context.save()
+        saveChanges()
     }
 
     /// What a Mac nearby says computer `id` is, if the stored record lets it say so; returns what
@@ -133,13 +135,18 @@ public final class ComputerRepository {
     public func setKind(_ kind: ComputerKind?, id: UUID) {
         guard let existing = model(id: id), existing.kindRaw != kind?.rawValue else { return }
         existing.kindRaw = kind?.rawValue
-        try? context.save()
+        saveChanges()
     }
 
     public func setThumbnail(_ data: Data?, id: UUID) {
         guard let existing = model(id: id) else { return }
         existing.thumbnail = data
+        saveChanges()
+    }
+
+    private func saveChanges() {
         try? context.save()
+        onChange?()
     }
 
     private func model(id: UUID) -> SavedComputer? {
