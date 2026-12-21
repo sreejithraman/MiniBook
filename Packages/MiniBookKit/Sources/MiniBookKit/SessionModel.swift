@@ -55,6 +55,10 @@ public final class SessionModel: Identifiable {
         public var recentStreams = RecentStreams()
         /// Where the computer seems to be on this network, by the name it advertises.
         public var nearbyEndpoint: @MainActor (ComputerConfiguration) -> Endpoint? = { _ in nil }
+        /// Recognises speech for live dictation; `nil` where the device cannot.
+        public var dictation: (any DictationEngine)?
+        /// How long the last words may take to settle after dictation is stopped.
+        public var dictationFinishTimeout: Duration = .seconds(3)
 
         public init(
             ladder: ConnectionLadder,
@@ -909,6 +913,8 @@ public final class SessionModel: Identifiable {
         demoProgress = nil
         uiState.isPasswordEntryPresented = false
         uiState.presentedTool = nil
+        // Nothing heard for this connection may be typed into another.
+        cancelDictation()
     }
 
     /// Hands back the tunnel's SSH connection, if any, so it can be closed after the session.
@@ -1441,6 +1447,8 @@ public final class SessionModel: Identifiable {
 
     public func sceneDidEnterBackground() {
         isInBackground = true
+        // The microphone is not left listening for a screen nobody sees.
+        cancelDictation()
         // Not even Picture in Picture shows the windows' names.
         desk.setPaused(true)
         holdWindowSignIn()
@@ -1968,6 +1976,7 @@ public final class SessionModel: Identifiable {
         guard tool != uiState.presentedTool else { return }
         if let tool {
             guard canPresent(tool) else { return }
+            cancelDictation()
             releaseAllInput()
         }
         uiState.presentedTool = tool
@@ -1984,7 +1993,10 @@ public final class SessionModel: Identifiable {
     /// keyboard from the remote display, so whatever is held there is let go of first.
     public func setPasswordEntryPresented(_ presented: Bool) {
         guard presented != uiState.isPasswordEntryPresented, (acceptsInput && uiState.presentedTool == nil) || !presented else { return }
-        if presented { releaseAllInput() }
+        if presented {
+            cancelDictation()
+            releaseAllInput()
+        }
         uiState.isPasswordEntryPresented = presented
         if uiState.deckSurface == nil { setDeckOverlap(0) }
     }
@@ -2689,6 +2701,114 @@ public final class SessionModel: Identifiable {
             if let due = self.deckTouches.nextDeadline, due <= now {
                 self.apply(self.deckTouches.advance(to: now))
             }
+        }
+    }
+
+    // MARK: Dictation
+
+    /// Live dictation while it runs, or after it has failed until the failure is dismissed.
+    public private(set) var dictation: DictationState?
+    @ObservationIgnored private var dictationRun: DictationRun?
+    @ObservationIgnored private var dictationTask: Task<Void, Never>?
+    @ObservationIgnored private var dictationTimeout: Task<Void, Never>?
+    /// Counts runs, so that a late event from an ended run is ignored.
+    @ObservationIgnored private var dictationGeneration = 0
+
+    /// Dictation is possible on this device and this session takes input.
+    public var offersDictation: Bool { dependencies.dictation != nil && acceptsInput }
+
+    /// Nothing else has the keyboard or the screen's attention.
+    public var canStartDictation: Bool {
+        offersDictation && (dictation == nil || dictation?.isFailed == true) && uiState.presentedTool == nil
+            && !uiState.isPasswordEntryPresented && !uiState.isFilesPresented && prompts.pending == nil
+            && windowSetup == nil
+    }
+
+    /// Starts listening. Each phrase is typed at the remote cursor once the recogniser settles it.
+    public func startDictation() {
+        guard canStartDictation, let engine = dependencies.dictation, let session else { return }
+        cancelDictation()
+        releaseAllInput()
+        dictationGeneration += 1
+        let generation = dictationGeneration
+        let connection = ObjectIdentifier(session)
+        let run = engine.start()
+        dictation = DictationState()
+        dictationRun = run
+        dictationTask = Task { [weak self] in
+            do {
+                for try await event in run.events {
+                    guard let self, self.dictationGeneration == generation else { return }
+                    self.dictationReceived(event, from: connection)
+                }
+                self?.dictationEnded(generation, failure: nil)
+            } catch {
+                self?.dictationEnded(generation, failure: error as? DictationFailure ?? .interrupted)
+            }
+        }
+    }
+
+    /// Closes the microphone. Words already heard are typed once they settle, briefly; a failure is
+    /// dismissed.
+    public func stopDictation() {
+        guard let state = dictation else { return }
+        switch state.phase {
+        case .listening:
+            dictation?.phase = .finishing
+            dictationRun?.finish()
+            let generation = dictationGeneration
+            let clock = dependencies.clock
+            let timeout = dependencies.dictationFinishTimeout
+            dictationTimeout = Task { [weak self] in
+                try? await clock.sleep(for: timeout)
+                guard !Task.isCancelled, let self, self.dictationGeneration == generation else { return }
+                self.cancelDictation()
+            }
+        case .starting, .failed:
+            cancelDictation()
+        case .finishing:
+            break
+        }
+    }
+
+    /// Ends dictation at once, typing nothing more.
+    private func cancelDictation() {
+        guard dictation != nil || dictationTask != nil else { return }
+        dictationGeneration += 1
+        dictationTask?.cancel()
+        dictationTask = nil
+        dictationTimeout?.cancel()
+        dictationTimeout = nil
+        dictationRun = nil
+        dictation = nil
+    }
+
+    private func dictationReceived(_ event: DictationEvent, from connection: ObjectIdentifier) {
+        guard acceptsInput, let session, ObjectIdentifier(session) == connection else {
+            cancelDictation()
+            return
+        }
+        switch event {
+        case .listening:
+            if dictation?.phase == .starting { dictation?.phase = .listening }
+        case .segment(let segment):
+            guard let text = dictation?.transcript.receive(segment) else { return }
+            // Dictated words are words: a modifier latched meanwhile would turn them into shortcuts.
+            if !uiState.modifiers.isEmpty { send(updateLatch { $0.releaseAll() }) }
+            insertText(text)
+        }
+    }
+
+    private func dictationEnded(_ generation: Int, failure: DictationFailure?) {
+        guard generation == dictationGeneration else { return }
+        dictationTask = nil
+        dictationRun = nil
+        dictationTimeout?.cancel()
+        dictationTimeout = nil
+        if let failure {
+            dictation?.phase = .failed(failure)
+        } else {
+            dictation = nil
         }
     }
 

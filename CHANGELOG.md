@@ -6,6 +6,10 @@ made from the section for its version, so write entries as plain text for tester
 
 ## 1.1.0
 
+- Dictate on the remote computer: choose Dictate in More and speak. Each phrase is typed at the
+  cursor as soon as MiniBook is sure of it, and a bar at the top shows what it heard. Tap Stop to
+  finish. Speech is recognised on your device, the audio isn't saved, and dictation never presses
+  Return, so nothing is sent or run until you choose.
 - Each computer now shows what it is beside its name: a MacBook, iMac, Mac mini, Mac Studio or Mac
   Pro, or the Omarchy logo for an Omarchy desktop. Macs on your network say which Mac they are, so
   even one you haven't connected to yet gets its icon. VoiceOver reads it too.
