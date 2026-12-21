@@ -18,6 +18,9 @@ public final class ComputerEditorModel: Identifiable {
     /// Another address of the same computer, as typed; empty for none.
     public var awayAddress: String
     public var tunnelPortText: String
+    /// The hardware address for waking the computer, as typed; empty for none.
+    public var wakeAddressText: String
+    private let originalWakeAddressText: String
     public var password: String
     public var tunnelPassword: String
     /// A password is saved that only the device owner can read. The field stays empty, and
@@ -77,6 +80,8 @@ public final class ComputerEditorModel: Identifiable {
         awayAddress = configuration.awayHost
         portText = configuration.port.map(String.init) ?? ""
         tunnelPortText = configuration.tunnel.port == 22 ? "" : String(configuration.tunnel.port)
+        wakeAddressText = configuration.wakeAddress?.description ?? ""
+        originalWakeAddressText = configuration.wakeAddress?.description ?? ""
         secrets.migrateLegacySecrets(of: configuration)
         let (savedPassword, passwordLocked) = Self.load(.remoteDesktopPassword(for: configuration), from: secrets)
         let (savedTunnelPassword, tunnelPasswordLocked) = Self.load(.sshPassword(for: configuration, server: configuration.tunnelServer), from: secrets)
@@ -134,7 +139,9 @@ public final class ComputerEditorModel: Identifiable {
 
     public var isAwayAddressValid: Bool { awayAddressProblem == nil }
 
-    public var canSave: Bool { isAddressValid && isAwayAddressValid && isPortValid && isTunnelPortValid && !isSaving }
+    public var isWakeAddressValid: Bool { wakeAddressProblem == nil }
+
+    public var canSave: Bool { isAddressValid && isAwayAddressValid && isPortValid && isTunnelPortValid && isWakeAddressValid && !isSaving }
 
     /// Whether a password is saved or typed, the remote-desktop one or one for SSH, which the
     /// Password Security options apply to.
@@ -143,7 +150,8 @@ public final class ComputerEditorModel: Identifiable {
     }
 
     public var hasChanges: Bool {
-        resolved() != original || password != originalPassword || tunnelPassword != originalTunnelPassword
+        // Typing in the MAC address field counts, even what isn't an address yet.
+        resolved() != original || wakeAddressText != originalWakeAddressText || password != originalPassword || tunnelPassword != originalTunnelPassword
     }
 
     /// Shown under the address field once something invalid has been typed.
@@ -160,6 +168,13 @@ public final class ComputerEditorModel: Identifiable {
         guard let parsed = ParsedAddress(awayAddress) else { return String(localized: "Enter a host name or IP address.", bundle: #bundle) }
         guard let port = parsed.port, port != resolved().endpoint.port else { return nil }
         return String(localized: "The away address uses the same port as the first one. Enter it without a port.", bundle: #bundle)
+    }
+
+    /// Shown once something that is not a hardware address has been typed for waking the computer.
+    public var wakeAddressProblem: String? {
+        let text = wakeAddressText.trimmingCharacters(in: .whitespaces)
+        guard !text.isEmpty, HardwareAddress(text) == nil else { return nil }
+        return String(localized: "Enter a MAC address, such as 3c:22:fb:5d:9a:10.", bundle: #bundle)
     }
 
     /// The full Tailscale name to offer in place of the address: its short name only works while
@@ -273,6 +288,10 @@ public final class ComputerEditorModel: Identifiable {
             result.port = UInt16(portText)
         }
         result.awayHost = ParsedAddress(awayAddress)?.host ?? ""
+        // Left as it was, it stays as stored: one this version can't read is not lost.
+        if wakeAddressText != originalWakeAddressText {
+            if let address = HardwareAddress(wakeAddressText) { result.wakeAddress = address } else { result.removeWakeAddress() }
+        }
         result.name = result.name.trimmingCharacters(in: .whitespaces)
         result.username = result.username.trimmingCharacters(in: .whitespaces)
         result.tunnel.port = UInt16(tunnelPortText) ?? 22
@@ -319,6 +338,11 @@ public final class ComputerEditorModel: Identifiable {
                 }
                 otherSSHPasswords[key] = saved
             }
+        }
+        // Left as it was, the address is the one saved now: a Mac may have given its own over SSH,
+        // or another window changed it, while the form was open or waited for a password above.
+        if wakeAddressText == originalWakeAddressText, let saved = repository.record(id: result.id)?.configuration {
+            result.takeWakeAddress(from: saved)
         }
         repository.save(result, now: clock.now)
         if isNew, result.remoteDesktopRoute == original.remoteDesktopRoute {
