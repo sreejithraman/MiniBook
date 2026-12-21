@@ -442,7 +442,7 @@ struct LiveAppleScreenSharingTests {
     }
 
     /// The next frame, or `nil` if none comes within `limit`.
-    private static func frame(from mailbox: FrameMailbox, within limit: Duration) async -> DisplayFrame? {
+    static func frame(from mailbox: FrameMailbox, within limit: Duration) async -> DisplayFrame? {
         await withTaskGroup(of: DisplayFrame?.self) { group in
             group.addTask { await mailbox.next() }
             group.addTask {
@@ -470,7 +470,7 @@ struct LiveAppleScreenSharingTests {
     }
 
     /// Blue, green and red of every pixel, without the fourth byte.
-    private static func colours(of frame: DisplayFrame) -> [UInt8] {
+    static func colours(of frame: DisplayFrame) -> [UInt8] {
         frame.surface.withUnsafeBuffer { buffer in
             CVPixelBufferLockBaseAddress(buffer, .readOnly)
             defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
@@ -526,7 +526,7 @@ struct LiveAppleScreenSharingTests {
     }
 
     /// The mean difference of each colour component between two pictures, over a region.
-    private static func difference(_ first: [UInt8], _ second: [UInt8], in region: (x: Range<Int>, y: Range<Int>), width: Int) -> Double {
+    static func difference(_ first: [UInt8], _ second: [UInt8], in region: (x: Range<Int>, y: Range<Int>), width: Int) -> Double {
         var total = 0.0
         var count = 0
         for y in region.y {

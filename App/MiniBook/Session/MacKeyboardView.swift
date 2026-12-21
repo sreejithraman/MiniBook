@@ -87,18 +87,42 @@ struct MacKeyboardView: View {
         } else {
             KeyCap(
                 tone: key.role == .character ? .character : .control,
-                accessibilityName: key.accessibilityName,
+                accessibilityName: session.deckAccessibilityName(for: key),
                 pressed: pressed,
                 onPress: { session.pressDeckKey(key) },
                 hold: .remoteKey { session.keyUp(key.key) }
             ) {
-                Text(session.deckLegend(for: key))
-                    .font(.system(key.role == .character ? .title3 : .footnote, design: .rounded))
-                    .minimumScaleFactor(0.4)
-                    .lineLimit(1)
-                    .padding(.horizontal, 2)
+                if case .system(let system) = key.role {
+                    SystemKeyLegend(systemImage: system.systemImage, functionLabel: key.label)
+                } else {
+                    Text(session.deckLegend(for: key))
+                        .font(.system(key.role == .character ? .title3 : .footnote, design: .rounded))
+                        .minimumScaleFactor(0.4)
+                        .lineLimit(1)
+                        .padding(.horizontal, 2)
+                }
             }
             .accessibilityIdentifier("mac-key-\(key.id)")
         }
+    }
+}
+
+/// A MacBook's top-row key: what it does, with its F-key, which fn gives, small beneath.
+private struct SystemKeyLegend: View {
+    let systemImage: String
+    let functionLabel: String
+
+    var body: some View {
+        VStack(spacing: 1) {
+            Image(systemName: systemImage)
+                .font(.system(.footnote).weight(.medium))
+                .imageScale(.medium)
+            Text(functionLabel)
+                .font(.system(size: 8, weight: .medium, design: .rounded))
+                .foregroundStyle(.secondary)
+        }
+        .minimumScaleFactor(0.5)
+        .lineLimit(1)
+        .padding(.horizontal, 2)
     }
 }

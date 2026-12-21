@@ -79,6 +79,46 @@ private extension RemoteSession {
         await session.disconnect()
     }
 
+    /// Do Not Disturb and Dictation have no keysyms. Each goes as the Mac keyboard's own code, with
+    /// Screen Sharing.app's keyboard type and flags `03`, as one tap when pressed.
+    @Test func doNotDisturbAndDictationGoAsTheMacsOwnKeyCodes() async throws {
+        let (session, mac) = try await connect()
+        #expect(session.info.takesMacKeyCodes)
+        session.key(.doNotDisturb, nil, .down)
+        session.key(.doNotDisturb, nil, .up)
+        session.key(.dictation, nil, .down)
+        session.key(.dictation, nil, .up)
+        session.key(.a, "a", .down)
+        await until("the input") { mac.sealedInput.count >= 5 }
+        let sealed = mac.sealedInput
+        try #require(sealed.count == 5)
+        #expect(sealed.map(\.event) == [
+            .key(keysym: 0, isDown: true), .key(keysym: 0, isDown: false),
+            .key(keysym: 0, isDown: true), .key(keysym: 0, isDown: false),
+            .key(keysym: 0x61, isDown: true),
+        ])
+        for (key, code) in zip(sealed.prefix(4), [178, 178, 176, 176] as [UInt8]) {
+            #expect(key.flags == 0x03, "use the key code")
+            #expect(key.block.suffix(6) == Data([0, 0, 0, 0x5b, 0, code]))
+        }
+        #expect(sealed[4].flags == EncryptedInputEvent.plainFlags)
+        await session.disconnect()
+    }
+
+    /// Plain input has nowhere for a key code, so the key is not sent at all.
+    @Test func withoutSealedInputThereIsNoDoNotDisturb() async throws {
+        var options = ScriptedMac.Options()
+        options.takesEncryptedInput = false
+        let (session, mac) = try await connect(options)
+        #expect(session.info.takesMacKeys && !session.info.takesMacKeyCodes)
+        session.key(.doNotDisturb, nil, .down)
+        session.key(.doNotDisturb, nil, .up)
+        session.key(.a, "a", .down)
+        await until("the input") { !mac.inputTraffic.isEmpty }
+        #expect(mac.inputTraffic == [.key(keysym: 0x61, isDown: true)])
+        await session.disconnect()
+    }
+
     /// Each event says how long ago the one before it was sent, in microseconds. A Mac sent no
     /// click count tells a double click from two clicks by these times.
     @Test func eachEventCarriesTheTimeSinceTheOneBefore() async throws {
