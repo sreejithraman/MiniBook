@@ -6,6 +6,10 @@ made from the section for its version, so write entries as plain text for tester
 
 ## 1.1.0
 
+- On a Mac, the laptop keyboard's top row now works like a MacBook's: tap the Mission Control key
+  to see all your windows, or the Spotlight key to search. Need F3 or F4 instead? Tap fn first, or
+  hold it. The other keys in the row stay F-keys, because Screen Sharing doesn't pass on brightness,
+  volume or media keys.
 - Each computer now shows what it is beside its name: a MacBook, iMac, Mac mini, Mac Studio or Mac
   Pro, or the Omarchy logo for an Omarchy desktop. Macs on your network say which Mac they are, so
   even one you haven't connected to yet gets its icon. VoiceOver reads it too.

@@ -84,6 +84,16 @@ struct MacKeyboardView: View {
             .accessibilityIdentifier("mac-key-omarchy-menu")
         } else if case .modifier(let modifier) = key.role {
             ModifierKeyCap(session: session, modifier: modifier, pressed: pressed, deckKey: key)
+        } else if case .system(let system) = key.role {
+            KeyCap(
+                accessibilityName: key.accessibilityName,
+                pressed: pressed,
+                onPress: { session.pressDeckKey(key) },
+                hold: .remoteKey { session.keyUp(key.key) }
+            ) {
+                SystemKeyLegend(systemImage: system.systemImage, functionLabel: key.label)
+            }
+            .accessibilityIdentifier("mac-key-\(key.id)")
         } else {
             KeyCap(
                 tone: key.role == .character ? .character : .control,
@@ -100,5 +110,25 @@ struct MacKeyboardView: View {
             }
             .accessibilityIdentifier("mac-key-\(key.id)")
         }
+    }
+}
+
+/// A MacBook's top-row key: what it does, with its F-key, which fn gives, small beneath.
+private struct SystemKeyLegend: View {
+    let systemImage: String
+    let functionLabel: String
+
+    var body: some View {
+        VStack(spacing: 1) {
+            Image(systemName: systemImage)
+                .font(.system(.footnote).weight(.medium))
+                .imageScale(.medium)
+            Text(functionLabel)
+                .font(.system(size: 8, weight: .medium, design: .rounded))
+                .foregroundStyle(.secondary)
+        }
+        .minimumScaleFactor(0.5)
+        .lineLimit(1)
+        .padding(.horizontal, 2)
     }
 }

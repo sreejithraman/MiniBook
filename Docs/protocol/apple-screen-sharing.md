@@ -677,6 +677,27 @@ Keys are X11 keysyms in `KeyEvent` (`0x04`) or inside `0x10` blocks.
   "ee", not "é".
 - Typed text with quotes, `&` and non-ASCII letters arrives intact; Return, ⌘N, ⌘Q and ⌘⇧3 act.
 
+### System keys
+
+What a MacBook's top-row keys can do through Screen Sharing *(static analysis of macOS 27.2.1's
+ScreensharingAgent: `HandleVendorKeysym`, `KeyMapDictionary_ConvertKeysym` and `PostKeyEvent`)*:
+
+- **Apple's own keysyms go to the Dock before anything else is looked up:** `0x1008FD00` toggles
+  Launchpad, `0x1008FD01` Show Desktop, `0x1008FD02` Mission Control and `0x1008FD03` the front
+  app's windows. These work whatever the Mac's keyboard shortcuts are. The handler runs for the
+  key's down and its up alike.
+- **The keysym table** covers the modifiers, the editing and arrow keys, the keypad and F1–F20.
+  It has nothing for brightness, volume or the media keys (X11's `XF86` keysyms, `0x1008FFxx`), which
+  the agent logs as "unable to handle keysym".
+- **With flag bit 1 the agent posts the viewer's key code as it is**, as an ordinary keyboard event
+  (except Help, `0x72`, which it ignores). So a Mac keyboard's own codes reach the Mac: Dictation 176,
+  Spotlight 177, Do Not Disturb 178, Mission Control 160, Launchpad 131, volume 72–74. But the
+  agent never posts the system-defined events that a Mac's own brightness, volume and media keys
+  make.
+- MiniBook's laptop keyboard sends Mission Control as `0x1008FD02` and Spotlight as ⌘Space (there is
+  no Spotlight keysym). The other top-row keys stay F-keys. `LiveSystemKeyCheck` tries each key in
+  each form against a test Mac and records which act.
+
 ### Pointer
 
 - Positions are framebuffer pixels in both dialects.

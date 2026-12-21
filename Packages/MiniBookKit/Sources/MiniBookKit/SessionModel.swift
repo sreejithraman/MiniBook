@@ -1010,6 +1010,10 @@ public final class SessionModel: Identifiable {
     /// The desktop's own name for Command is Super, and most of its shortcuts start with it.
     public var callsCommandSuper: Bool { info?.desktopEnvironment == .hyprland }
 
+    /// On a Mac, the laptop keyboard's top row is a MacBook's: the keys the Mac acts on itself, with
+    /// their F-keys behind fn. Omarchy has its workspaces there.
+    public var showsSystemRow: Bool { kind?.isMac == true && !showsWorkspaceStrip }
+
     /// The Omarchy laptop layout has a dedicated menu key to the right of Space.
     public func isOmarchyMenuKey(_ key: MacKeyboardLayout.Key) -> Bool {
         callsCommandSuper && key.key == .rightCommand
@@ -2451,10 +2455,24 @@ public final class SessionModel: Identifiable {
             perform(OmarchyShortcut.menu)
         } else if case .modifier(let modifier) = key.role {
             tapModifier(modifier, side: key.modifierSide)
+        } else if case .system(let system) = key.role, !keyboard.modifiers.contains(.function) {
+            pressSystemKey(system)
         } else {
             guard beginKeyPress(key.key, source: .onScreen) else { return }
         }
         onDeckKey?(key.key)
+    }
+
+    /// What a MacBook's top-row key does without fn, once: it does not repeat while held.
+    public func pressSystemKey(_ key: MacSystemKey) {
+        guard acceptsInput else { return }
+        if let shortcut = key.shortcut {
+            perform(shortcut)
+            return
+        }
+        commitAccessoryModifiers()
+        send(key.events(modifiers: keyboard.modifiers))
+        consumeOneShotModifiers()
     }
 
     private func runTouches(_ samples: [TouchSample], on surface: TouchSurface) {

@@ -178,7 +178,7 @@ import Testing
 /// The on-screen Mac keyboard's geometry and legends.
 @Suite struct MacKeyboardLayoutTests {
     @Test func everyRowHasTheSameWidth() {
-        for layout in [MacKeyboardLayout.ansi, .ansiCompact] {
+        for layout in [MacKeyboardLayout.ansi, .ansiCompact, .ansiWithSystemRow] {
             for row in layout.rows {
                 #expect(approximately(row.keys.reduce(0) { $0 + $1.width }, layout.unitWidth), "row \(row.id)")
             }

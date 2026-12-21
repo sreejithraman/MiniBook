@@ -54,4 +54,12 @@ import Testing
     @Test func pastF24IsNothing() {
         #expect(X11Keysym.forKey(KeyCode(rawValue: 0x74)) == nil)
     }
+
+    /// A Mac's server opens Mission Control itself for Apple's own keysym, whatever its shortcut
+    /// for it is. Other servers have no such key.
+    @Test func missionControlIsApplesOwnKeysymForAMacOnly() {
+        #expect(X11Keysym.forKey(.missionControl, style: .mac) == 0x1008_fd02)
+        #expect(X11Keysym.forKey(.missionControl) == nil)
+        #expect(X11Keysym.forEvent(KeyEvent(key: .missionControl, modifiers: .leftCommand, phase: .down), style: .mac) == 0x1008_fd02)
+    }
 }

@@ -98,6 +98,10 @@ public struct KeyCode: RawRepresentable, Sendable, Hashable, Codable {
     /// The Globe / fn key. Not part of the HID keyboard page; this value is private to MiniBook.
     public static let function = KeyCode(rawValue: 0xFF01)
 
+    /// The Mission Control key of a Mac keyboard (F3 on a MacBook). Not part of the HID keyboard
+    /// page either: a Mac's Screen Sharing takes it as a keysym of Apple's own.
+    public static let missionControl = KeyCode(rawValue: 0xFF10)
+
     /// The modifier flag this key toggles while held, if it is a modifier key.
     public var modifier: KeyModifiers? {
         switch self {

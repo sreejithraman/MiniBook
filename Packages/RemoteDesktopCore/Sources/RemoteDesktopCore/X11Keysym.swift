@@ -33,6 +33,11 @@ public enum X11Keysym {
     public static let altRight: UInt32 = 0xffea
     public static let superLeft: UInt32 = 0xffeb
     public static let superRight: UInt32 = 0xffec
+    /// Apple's own keysym for Mission Control. A Mac's server hands it to the Dock before looking
+    /// anything up, as it does `0x1008FD00` (Launchpad), `0x1008FD01` (Show Desktop) and
+    /// `0x1008FD03` (the front app's windows): ScreensharingAgent's `HandleVendorKeysym` on
+    /// macOS 27.2 *(static analysis)*.
+    public static let appleMissionControl: UInt32 = 0x1008_fd02
 
     /// Which keysyms the Option and Command keys are sent as.
     public enum ModifierStyle: Sendable {
@@ -84,6 +89,7 @@ public enum X11Keysym {
         case .keypadPeriod: return 0xffae
         case .keypadEqual: return 0xffbd
         case .keypadNumLock: return 0xff7f
+        case .missionControl: return style == .mac ? appleMissionControl : nil
         default:
             break
         }

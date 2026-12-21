@@ -130,7 +130,7 @@ private struct DeckPanel: View {
             // The strip takes the function row's place. fn and the digits still reach F1 to F12.
             let layout = cardsHeight.map { cards in
                 DeckLayout(in: whole.size, mapHeight: cards + WorkspaceMapLayout.rowSpacing + WorkspaceMapLayout.actionsHeight)
-            } ?? DeckLayout(in: whole.size, docked: docked, functionRow: !hasStrip)
+            } ?? DeckLayout(in: whole.size, docked: docked, functionRow: !hasStrip, systemRow: session.showsSystemRow)
             let growth = session.uiState.deckTrackpadGrowth
             let showsKeys = surface == .keyboard
             let sharesSurface = showsKeys || cardsHeight != nil
