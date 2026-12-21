@@ -481,7 +481,7 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
         let session = try await Self.sendsInputAtOnce.connect(request(transport))
         let server = transport.latest
         #expect(server.record.withLock { $0.srpLogins.map(\.proofAccepted) } == [true])
-        #expect(session.info.isServerAuthenticated && session.info.isEncrypted)
+        #expect(session.info.isServerAuthenticated && session.info.isEncrypted && !session.info.takesMacKeys)
         let display = try #require(session.layout.displays.first)
         #expect(colours(of: try #require(await session.frames(for: display.id).next())) == expected(width: 64, height: 48))
 
@@ -1090,6 +1090,7 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
         let transport = ScriptedMacTransport()
         let session = try await Self.sendsInputAtOnce.connect(request(transport))
         let mac = transport.latest
+        #expect(session.info.takesMacKeys)
         for _ in 0..<2 {
             session.input.send(.key(KeyEvent(key: .missionControl, phase: .down)))
             session.input.send(.key(KeyEvent(key: .missionControl, phase: .up)))

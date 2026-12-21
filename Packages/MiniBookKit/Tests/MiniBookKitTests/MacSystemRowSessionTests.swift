@@ -30,7 +30,7 @@ import Testing
         model.handleTouches([TouchSample(id: 1, phase: .ended, location: point, timestamp: time)], on: .deck)
     }
 
-    @Test func onlyAMacHasTheSystemRow() async throws {
+    @Test func onlyAMacsOwnServerHasTheSystemRow() async throws {
         let (mac, layout, _) = try await macKeyboard()
         defer { mac.disconnect() }
         #expect(mac.showsSystemRow)
@@ -42,10 +42,19 @@ import Testing
         defer { linux.disconnect() }
         #expect(!linux.showsSystemRow)
 
-        // A plain VNC server says nothing about the machine behind it: its top row stays F-keys.
-        let (unknown, _, _) = try await macKeyboard(kind: nil)
-        defer { unknown.disconnect() }
-        #expect(!unknown.showsSystemRow)
+        // A Mac known as one, but reached through a VNC server that is not its own Screen Sharing,
+        // keeps plain F-keys: that server has no Mission Control key.
+        var plainVNC = fastScenario()
+        plainVNC.takesMacKeys = false
+        let (other, otherLayout, _) = try await macKeyboard(kind: .macBook, scenario: plainVNC)
+        defer { other.disconnect() }
+        #expect(!other.showsSystemRow)
+        #expect(otherLayout.keyboard == .ansi)
+
+        // What makes the row is the Mac's server, not what the computer was saved as.
+        let (unsaved, _, _) = try await macKeyboard(kind: nil)
+        defer { unsaved.disconnect() }
+        #expect(unsaved.showsSystemRow)
     }
 
     @Test func theMissionControlKeyOpensMissionControl() async throws {

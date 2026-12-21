@@ -402,6 +402,7 @@ private func until(_ what: String, timeout: Duration = .seconds(5), _ condition:
             backend.inputSettlingTimeForMacs = .zero
             let session = try await backend.connect(ConnectionRequest(transport: transport, prompts: StaticPromptHandler(username: "", password: "")))
             let server = transport.latest
+            #expect(session.info.takesMacKeys == (version == "RFB 003.889\n"))
             for _ in 0..<2 {
                 session.input.send(.key(KeyEvent(key: .missionControl, phase: .down)))
                 session.input.send(.key(KeyEvent(key: .missionControl, phase: .up)))

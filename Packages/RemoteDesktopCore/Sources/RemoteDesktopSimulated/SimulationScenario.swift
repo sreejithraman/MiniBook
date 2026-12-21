@@ -64,6 +64,9 @@ public struct SimulationScenario: Sendable {
     public var remoteName = "Demo Mac"
     /// The desktop the session says it shows; `nil` for a Mac's.
     public var desktopEnvironment: DesktopEnvironment?
+    /// The server takes a Mac keyboard's keys, as a Mac's Screen Sharing does; `false` plays a
+    /// plain VNC server in front of a Mac. Never for a desktop that is not a Mac's.
+    public var takesMacKeys = true
     /// Draw an interactive practice window instead of the frame counter and input diagnostics.
     public var showsPracticeDesktop = false
     /// Modes the simulated server offers. `automatic` picks the first that the path allows.

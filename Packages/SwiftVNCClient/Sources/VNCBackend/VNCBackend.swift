@@ -612,7 +612,8 @@ public final class VNCSession: RemoteSession {
         self.info = SessionInfo(
             backendID: VNCBackend.backendID, mode: .standard, remoteName: info.name,
             securityDescription: core.isTunnelled ? String(localized: "VNC through a tunnel", bundle: #bundle) : String(localized: "VNC, not encrypted", bundle: #bundle),
-            isTunnelled: core.isTunnelled
+            isTunnelled: core.isTunnelled,
+            takesMacKeys: info.isAppleScreenSharing
         )
         var capabilities = SessionCapabilities()
         capabilities.clipboard = core.options.wantsClipboard

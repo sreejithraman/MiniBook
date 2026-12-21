@@ -419,7 +419,8 @@ final class ARDSessionCore: Sendable, InputSink {
             isEncrypted: isEncrypted,
             isServerAuthenticated: serverAuthenticated,
             // The one other server of Apple's protocol, WayShare, shares Hyprland desktops.
-            desktopEnvironment: isMac ? nil : .hyprland
+            desktopEnvironment: isMac ? nil : .hyprland,
+            takesMacKeys: isMac
         )
         shared.withLock { $0.controlMode = options.controlMode }
         // A Mac sends its cursor's shape when it first changes, which on a still screen may be a

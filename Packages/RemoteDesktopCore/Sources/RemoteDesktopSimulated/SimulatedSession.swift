@@ -215,7 +215,8 @@ final class SimulatedSessionCore: Sendable, InputSink {
             isTunnelled: isTunnelled,
             isEncrypted: scenario.encryptsSession,
             isServerAuthenticated: scenario.provesServerIdentity,
-            desktopEnvironment: scenario.desktopEnvironment
+            desktopEnvironment: scenario.desktopEnvironment,
+            takesMacKeys: scenario.takesMacKeys && scenario.desktopEnvironment == nil
         )
         engine = SimulatedEngine()
     }
