@@ -17,7 +17,7 @@ public struct MacMapLayout: Sendable, Hashable {
     /// The least size of anything to tap.
     public static let target = 44.0
     /// The least that shows which windows are on a Space.
-    static let minimumCard = ViewSize(width: 112, height: 66)
+    public static let minimumCard = ViewSize(width: 112, height: 66)
 
     /// - Parameter aspect: The width of the Mac's display for each point of its height.
     public init(spaces count: Int, aspect: Double, in size: ViewSize) {

@@ -27,9 +27,9 @@ private let mapsEverySpace = MacSpacesScript.source != nil
     private static let spaces = #"[{"display":"D0","current":1,"all":[{"id":1,"kind":0,"windows":[21,17,22,9]},{"id":27,"kind":4,"windows":[31]},{"id":26,"kind":0,"windows":[41]},{"id":30,"kind":0,"windows":[]}]}]"#
 
     private static func answer(
-        displays: String = laptop, windows: String = windows, spaces: String = spaces, pointer: String = "[700,400]", isMoving: Bool = false, canStep: Bool = true
+        displays: String = laptop, windows: String = windows, spaces: String = spaces, isMoving: Bool = false, canStep: Bool = true
     ) -> Data {
-        Data(#"{"displays":[\#(displays)],"spaces":\#(spaces),"windows":[\#(windows)],"pointer":\#(pointer),"isMoving":\#(isMoving),"canStep":\#(canStep),"followsApps":true}"#.utf8)
+        Data(#"{"displays":[\#(displays)],"spaces":\#(spaces),"windows":[\#(windows)],"isMoving":\#(isMoving),"canStep":\#(canStep),"followsApps":true}"#.utf8)
     }
 
     private static func map(_ answer: Data) throws -> MacMap {
@@ -39,7 +39,7 @@ private let mapsEverySpace = MacSpacesScript.source != nil
 
     @Test func everySpaceIsReadInTheMacsOrderWithItsWindowsFrontToBack() throws {
         let map = try Self.map(Self.answer())
-        #expect(map.showsEverySpace && map.canStep && map.displays.map(\.name) == ["Built-in"] && map.pointerDisplay == "D0")
+        #expect(map.showsEverySpace && map.canStep && map.displays.map(\.name) == ["Built-in"])
         let display = try #require(map.displays.first)
         #expect(display.current == 1 && display.size == ViewSize(width: 1512, height: 982))
         // A full-screen app has a Space but no number.
@@ -61,12 +61,11 @@ private let mapsEverySpace = MacSpacesScript.source != nil
         let map = try Self.map(Self.answer(
             displays: Self.laptop + #",{"id":"D1","name":"Studio Display","isBuiltIn":false,"frame":[1512,-200,2560,1440]}"#,
             windows: #"{"id":1,"app":"com.apple.mail","frame":[1612,-100,800,600],"isOnScreen":true},{"id":2,"app":"com.apple.Safari","frame":[10,30,800,600],"isOnScreen":true}"#,
-            spaces: #"[{"display":"D0","current":1,"all":[{"id":1,"kind":0,"windows":[2]},{"id":2,"kind":0,"windows":[]}]},{"display":"D1","current":3,"all":[{"id":3,"kind":0,"windows":[1]}]}]"#,
-            pointer: "[2000,0]"
+            spaces: #"[{"display":"D0","current":1,"all":[{"id":1,"kind":0,"windows":[2]},{"id":2,"kind":0,"windows":[]}]},{"display":"D1","current":3,"all":[{"id":3,"kind":0,"windows":[1]}]}]"#
         ))
         #expect(map.displays.flatMap(\.spaces).map(\.kind) == [.desktop(1), .desktop(2), .desktop(3)])
         #expect(map.displays[1].spaces[0].windows[0].frame == ViewRect(x: 100, y: 100, width: 800, height: 600))
-        #expect(map.pointerDisplay == "D1" && map.isCurrent(1) && map.isCurrent(3) && !map.isCurrent(2))
+        #expect(map.isCurrent(1) && map.isCurrent(3) && !map.isCurrent(2))
     }
 
     /// With “Displays have separate Spaces” off, there is one row for all displays, by another name.
@@ -75,7 +74,7 @@ private let mapsEverySpace = MacSpacesScript.source != nil
             displays: Self.laptop + #",{"id":"D1","name":"Studio Display","isBuiltIn":false,"frame":[-2560,0,2560,1440]}"#,
             spaces: Self.spaces.replacing(#""display":"D0""#, with: #""display":"Main""#)
         ))
-        #expect(map.displays.count == 1 && map.displays[0].size == ViewSize(width: 4072, height: 1440) && map.pointerDisplay == "Main")
+        #expect(map.displays.count == 1 && map.displays[0].size == ViewSize(width: 4072, height: 1440))
         #expect(map.displays[0].spaces[0].windows[0].frame.x == 2620)
     }
 
@@ -99,6 +98,8 @@ private let mapsEverySpace = MacSpacesScript.source != nil
         #"[{"display":"D0","current":9,"all":[{"id":1,"kind":0,"windows":[]}]}]"#,
         #"[{"display":"D0","current":1,"all":[{"id":1,"kind":7,"windows":[]}]}]"#,
         #"[{"display":"D0","current":1,"all":[{"id":1,"kind":0,"windows":[]},{"id":1,"kind":0,"windows":[]}]}]"#,
+        #"[{"display":"D0","current":1,"all":[{"id":1,"kind":0,"windows":[17,21,17]}]}]"#,
+        #"[{"display":"D0","current":1,"all":[{"id":1,"kind":0,"windows":[\#((1000...2000).map(String.init).joined(separator: ","))]}]}]"#,
     ])
     func spacesThatDoNotAddUpLeaveWhatIsOnScreen(spaces: String) throws {
         let map = try Self.map(Self.answer(spaces: spaces))
@@ -108,7 +109,7 @@ private let mapsEverySpace = MacSpacesScript.source != nil
         #expect(map.elsewhere == ["com.apple.Chess", "com.apple.TextEdit"])
     }
 
-    @Test(arguments: ["", "{}", "sh: osascript: command not found", "null", #"{"displays":[],"windows":[],"pointer":[0,0],"isMoving":false,"canStep":true,"followsApps":true}"#])
+    @Test(arguments: ["", "{}", "sh: osascript: command not found", "null", #"{"displays":[],"windows":[],"isMoving":false,"canStep":true,"followsApps":true}"#])
     func anythingElseIsNoUse(output: String) {
         #expect(MacMap.reading(from: Data(output.utf8)) == .unusable)
     }
@@ -124,6 +125,13 @@ private let mapsEverySpace = MacSpacesScript.source != nil
     @Test func windowsOfAppsThatCouldLeaveTheirQuotesAreLeftOut() throws {
         let map = try Self.map(Self.answer(windows: Self.windows.replacing("com.apple.Safari", with: #"x\"; reboot; echo \""#)))
         #expect(map.displays[0].spaces[0].windows.map(\.id) == [17])
+    }
+
+    @Test func aWindowToldOfTwiceIsOne() throws {
+        let twice = Self.windows + #",{"id":17,"app":"com.apple.mail","frame":[0,0,500,400],"isOnScreen":true}"#
+        for spaces in [Self.spaces, "null"] {
+            #expect(try Self.map(Self.answer(windows: twice, spaces: spaces)).displays[0].spaces[0].windows.map(\.id).sorted() == [17, 21])
+        }
     }
 
     @Test func noWindowsIsAnAnswer() throws {
@@ -151,10 +159,10 @@ private let mapsEverySpace = MacSpacesScript.source != nil
     /// With the Mac's shortcuts turned off, an app that is only on a Space still leads there.
     @Test func withoutTheShortcutsAnAppLeadsThereOrNothingDoes() throws {
         var map = try Self.map(Self.answer(canStep: false))
-        #expect(map.route(to: 27) == .app("com.apple.Chess") && map.canGo(to: 26))
-        #expect(map.route(to: 30) == nil && !map.canGo(to: 30) && map.canGo(to: 1))
+        #expect(map.route(to: 27) == .app("com.apple.Chess") && map.route(to: 26) == .app("com.apple.TextEdit"))
+        #expect(map.route(to: 30) == nil && map.route(to: 1) == .here)
         map.followsApps = false
-        #expect(!map.canGo(to: 27))
+        #expect(map.route(to: 27) == nil)
     }
 }
 
@@ -165,6 +173,7 @@ private let mapsEverySpace = MacSpacesScript.source != nil
             #expect(command.commandLine.count { $0 == "'" } == 2)
         }
         #expect(MacCommand.point(ViewRect(x: -1920, y: 0, width: 1920, height: 1080)).commandLine.contains("{ x: -960.0, y: 540.0 }"))
+        #expect(MacCommand.point(ViewRect(x: -1920, y: 0, width: 1920, height: 1080)).commandLine.contains("point.x >= -1920.0 && point.x < 0.0"))
     }
 
     /// What is shown without them must not need them.
@@ -207,11 +216,13 @@ private let mapsEverySpace = MacSpacesScript.source != nil
         func close() async {}
     }
 
-    /// Waits a tenth of the time.
+    /// Waits a tenth of the time, but looks only once unless something is asked for.
     private struct FastClock: AppClock {
         var now: Date { Date() }
         var uptime: Double { ProcessInfo.processInfo.systemUptime }
-        func sleep(for duration: Duration) async throws { try await Task.sleep(for: duration / 10) }
+        func sleep(for duration: Duration) async throws {
+            try await Task.sleep(for: duration == MacDesk.interval ? .seconds(60) : duration / 10)
+        }
     }
 
     /// Four Spaces: Safari and Mail on the first, Music full screen on the second, Xcode and another
@@ -226,11 +237,12 @@ private let mapsEverySpace = MacSpacesScript.source != nil
         return mac
     }
 
-    private func desk(_ scripted: ScriptedMac, answer: (@Sendable (String) async throws -> Data)? = nil) async -> MacDesk {
+    private func desk(_ scripted: ScriptedMac, isWatched: Bool = true, answer: (@Sendable (String) async throws -> Data)? = nil) async -> MacDesk {
         let desk = MacDesk(clock: FastClock())
         desk.connect(Shell(answer: answer ?? { scripted.run($0) }))
         desk.pressArrow = { scripted.press($0) }
         _ = await desk.look()
+        if isWatched { desk.beginWatching() }
         return desk
     }
 
@@ -238,8 +250,8 @@ private let mapsEverySpace = MacSpacesScript.source != nil
 
     @Test func spacesAreAskedForOnlyWhileWatched() async throws {
         let scripted = ScriptedMac(Self.mac())
-        let desk = await desk(scripted)
-        try await Task.sleep(for: .milliseconds(50))
+        let desk = await desk(scripted, isWatched: false)
+        await desk.lookAtMap()
         #expect(!scripted.current.asked.contains(where: Self.isMap) && desk.map == nil && !desk.hasMapReply)
         desk.beginWatching()
         try await waitUntil { desk.map != nil }
@@ -314,6 +326,110 @@ private let mapsEverySpace = MacSpacesScript.source != nil
         desk.go(to: 9)
         try await waitUntil { desk.destination == nil }
         #expect(scripted.current.displays.map(\.current) == [1, 9] && scripted.current.pointer == 1)
+        // Moved back by hand since: found out before the keys are pressed.
+        scripted.change { $0.pointer = 0 }
+        desk.go(to: 8)
+        try await waitUntil { desk.destination == nil }
+        #expect(scripted.current.displays.map(\.current) == [1, 8])
+        // A pointer that will not go leaves every display alone.
+        scripted.change {
+            $0.pointer = 0
+            $0.holdsPointer = true
+        }
+        desk.go(to: 9)
+        try await waitUntil { desk.destination == nil }
+        #expect(scripted.current.displays.map(\.current) == [1, 8])
+    }
+
+    /// The app in front stays behind with its Space, though it may have a window on the next.
+    @Test(.enabled(if: mapsEverySpace)) func theAppInFrontIsForgottenOnTheWay() async throws {
+        let scripted = ScriptedMac(Self.mac())
+        let desk = await desk(scripted)
+        await desk.lookAtMap()
+        #expect(await desk.look() && desk.state?.frontApp == "com.apple.Safari")
+        desk.go(to: 3, bringing: "com.apple.Safari")
+        try await waitUntil { scripted.current.displays[0].current > 1 }
+        #expect(desk.state?.frontApp == nil)
+        try await waitUntil { desk.destination == nil && scripted.current.front == "com.apple.Safari" }
+        #expect(scripted.current.displays[0].current == 3)
+        // In the fallback too, where a step leads is not known.
+        desk.stepped()
+        #expect(desk.state?.frontApp == nil)
+    }
+
+    /// Where the Mac is unsure to be is no place to press more keys from: they would go too far.
+    @Test(.enabled(if: mapsEverySpace), arguments: [true, false]) func anArrivalThatCannotBeSeenIsNotTriedAgain(isMoving: Bool) async throws {
+        let scripted = ScriptedMac(Self.mac()), presses = Mutex(0)
+        let desk = await desk(scripted)
+        await desk.lookAtMap()
+        desk.pressArrow = { step in
+            scripted.press(step)
+            presses.withLock { $0 += 1 }
+            scripted.change { if isMoving { $0.isInMissionControl = true } else { $0.tellsEverySpace = false } }
+        }
+        desk.go(to: 2)
+        try await waitUntil { desk.destination == nil }
+        #expect(presses.withLock { $0 } == 1 && scripted.current.displays[0].current == 2)
+    }
+
+    /// Closed to see the Mac's screen: the way there is finished, and nothing asked.
+    @Test(.enabled(if: mapsEverySpace)) func closingThePageOnTheWayFinishesItWithoutLooking() async throws {
+        let scripted = ScriptedMac(Self.mac())
+        let desk = await desk(scripted)
+        func looks() -> [String] { scripted.current.asked.filter { Self.isMap($0) || $0.contains("lsappinfo list") } }
+        // The page's own first look at both, which would otherwise still be on its way.
+        try await waitUntil { looks().count == 3 }
+        try await waitUntil { desk.map != nil }
+        desk.go(to: 4)
+        try await waitUntil { scripted.current.displays[0].current > 1 }
+        desk.endWatching()
+        try await waitUntil { desk.destination == nil }
+        #expect(scripted.current.displays[0].current == 4)
+        #expect(looks().count == 3)
+    }
+
+    @Test(.enabled(if: mapsEverySpace)) func leavingTheAppOrPuttingTheMacToSleepEndsTheWay() async throws {
+        let scripted = ScriptedMac(Self.mac())
+        let desk = await desk(scripted)
+        await desk.lookAtMap()
+        desk.go(to: 4)
+        desk.setPaused(true)
+        #expect(desk.destination == nil)
+        desk.setPaused(false)
+        try await waitUntil { desk.map != nil }
+        desk.go(to: 4)
+        await desk.sleep {}
+        #expect(desk.destination == nil && scripted.current.isAsleep)
+    }
+
+    /// Nothing of the last connection's Mac is left to tap.
+    @Test func anotherConnectionStartsWithoutAMap() async throws {
+        let scripted = ScriptedMac(Self.mac())
+        let desk = await desk(scripted)
+        await desk.lookAtMap()
+        #expect(desk.map != nil)
+        desk.connect(Shell { Self.isMap($0) ? Data() : scripted.run($0) })
+        #expect(desk.map == nil && !desk.hasMapReply)
+        _ = await desk.look()
+        await desk.lookAtMap()
+        #expect(desk.map == nil && desk.state != nil)
+    }
+
+    /// The Mac's shortcuts are off, and no app leads there.
+    @Test(.enabled(if: mapsEverySpace)) func aSpaceWithoutAWayThereSaysSo() async throws {
+        var mac = Self.mac()
+        mac.canStep = false
+        let scripted = ScriptedMac(mac)
+        let desk = await desk(scripted)
+        await desk.lookAtMap()
+        #expect(!desk.go(to: 4) && desk.go(to: 1) && desk.destination == nil)
+        // Xcode is only there; Safari is here too, and would stay.
+        #expect(desk.go(to: 3))
+        try await waitUntil { desk.destination == nil }
+        #expect(scripted.current.displays[0].current == 3 && scripted.current.front == "com.apple.dt.Xcode")
+        scripted.change { $0.followsApps = false }
+        await desk.lookAtMap()
+        #expect(!desk.go(to: 1, bringing: "com.apple.Safari"))
     }
 
     @Test(.enabled(if: mapsEverySpace)) func aSpaceThatCannotBeReachedIsGivenUp() async throws {
@@ -353,10 +469,12 @@ private let mapsEverySpace = MacSpacesScript.source != nil
             #expect(desk.map?.showsEverySpace == false && desk.state != nil)
         }
         #expect(failures.withLock { $0 } == MacDesk.mapAttempts)
+        desk.endWatching()
         // A new connection finds out again.
         isBroken.withLock { $0 = false }
         desk.connect(Shell(answer: answer))
         _ = await desk.look()
+        desk.beginWatching()
         await desk.lookAtMap()
         #expect(desk.map?.showsEverySpace == true)
     }
@@ -392,7 +510,6 @@ private let mapsEverySpace = MacSpacesScript.source != nil
             return scripted.run(command)
         }
         desk.onConnectionLost = { _, _ in losses.withLock { $0 += 1 } }
-        desk.beginWatching()
         defer { desk.endWatching() }
         try await waitUntil { desk.hasMapReply }
         #expect(await desk.look() && desk.state != nil && desk.map == nil && losses.withLock { $0 } == 0)

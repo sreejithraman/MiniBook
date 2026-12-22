@@ -37,4 +37,5 @@ Scripts/test.sh --filter MacMap
 strings -a <MiniBook.app>/MiniBook | grep -E 'SkyLight|CGSMain|CGSCopy|SLSCopy'
 ```
 
-The second command should find nothing. Leave out the paragraph about the three functions from the notes above.
+The second command should find nothing. UI tests of such an app need
+`TEST_RUNNER_MINIBOOK_WITHOUT_SPACES=1`. Leave out the paragraph about the three functions from the notes above.

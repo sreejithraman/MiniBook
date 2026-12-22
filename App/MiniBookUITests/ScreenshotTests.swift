@@ -793,15 +793,15 @@ final class ScreenshotTests: XCTestCase {
                 app.element("desktop-zone").waitToExist(30).tap()
                 app.buttons["apps-show"].waitToExist().tap()
                 app.buttons["Trust"].firstMatch.waitToExist().tap()
-                app.buttons[scenario == "mac-spaces-backup" ? "space-next" : "space-1"].waitToExist()
+                app.buttons[scenario != "mac-spaces-backup" && MacSpacesTests.hasSpaces ? "space-1" : "space-next"].waitToExist()
             }
         }
+        guard MacSpacesTests.hasSpaces else { return }
         capture("62f-mac-spaces-window-menu", scenario: "mac-spaces-eight", autoConnect: true, settle: 1.5) { app in
             app.element("desktop-zone").waitToExist(30).tap()
             app.buttons["apps-show"].waitToExist().tap()
             app.buttons["Trust"].firstMatch.waitToExist().tap()
-            app.buttons["space-5"].waitToExist()
-            Thread.sleep(forTimeInterval: 1)
+            XCTAssertTrue(app.buttons["space-5"].waitToExist().wait(for: \.isHittable, toEqual: true, timeout: 5))
             app.buttons["space-5"].press(forDuration: 1.2)
             app.buttons["listed-app-com.apple.mail"].waitToExist()
         }

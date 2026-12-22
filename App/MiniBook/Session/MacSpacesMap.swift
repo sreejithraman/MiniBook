@@ -69,16 +69,19 @@ struct MacSpacesMap: View {
     private func onScreen(in size: ViewSize) -> some View {
         let count = Double(map.displays.count)
         let room = size.width - 2 * (MacMapLayout.target + MacMapLayout.spacing) - MacMapLayout.spacing * (count - 1)
+        let card = ViewSize(width: max(MacMapLayout.minimumCard.width, min(room / count, size.height * 1.8)), height: size.height)
         return HStack(spacing: MacMapLayout.spacing) {
             step(.previous, "chevron.left")
-            HStack(spacing: MacMapLayout.spacing) {
-                ForEach(map.displays) { display in
-                    if let space = display.spaces.first {
-                        card(space, on: display, size: ViewSize(width: max(1, min(room / count, size.height * 1.8)), height: size.height))
+            ScrollView(.horizontal) {
+                HStack(spacing: MacMapLayout.spacing) {
+                    ForEach(map.displays) { display in
+                        if let space = display.spaces.first { self.card(space, on: display, size: card) }
                     }
                 }
+                .frame(minWidth: room + MacMapLayout.spacing * (count - 1))
             }
-            .frame(maxWidth: .infinity)
+            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+            .scrollIndicators(.hidden)
             step(.next, "chevron.right")
         }
     }
@@ -104,7 +107,8 @@ struct MacSpacesMap: View {
 
 /// A Space with its windows in place. Where the card has room, each window has a target of its own;
 /// the card's foot is always the Space's. On a smaller card everything goes to the Space. Holding
-/// either lists the apps.
+/// either lists the apps. A window stands for its app: the Mac lets nobody bring just one of an app's
+/// windows forward without a permission this does without.
 private struct SpaceCard: View {
     let space: MacMap.Space
     let display: MacMap.Display
@@ -146,7 +150,7 @@ private struct SpaceCard: View {
                 .buttonStyle(StripButtonStyle())
                 .offset(x: origin.x, y: origin.y)
                 .accessibilityLabel(Text(verbatim: appName(window.app)))
-                .accessibilityHint("Goes to its window on this Space")
+                .accessibilityHint("Goes to this Space and brings it to the front")
                 .accessibilityShowsLargeContentViewer { Text(verbatim: appName(window.app)) }
                 .accessibilityIdentifier("window-\(window.id)")
             }
@@ -163,7 +167,7 @@ private struct SpaceCard: View {
     private var title: Text {
         switch space.kind {
         case .desktop(let number): isOnlySpace ? Text("Desktop") : Text("Desktop \(number)")
-        case .fullScreen: Text(verbatim: space.apps.map(appName).formatted(.list(type: .and, width: .narrow)))
+        case .fullScreen: space.windows.isEmpty ? Text("Full Screen") : Text(verbatim: space.apps.map(appName).formatted(.list(type: .and, width: .narrow)))
         case .shown: Text("On Screen")
         }
     }
@@ -209,7 +213,7 @@ private struct SpaceCard: View {
 
     private func overflow(_ windows: [MacMap.Window], side: CGFloat) -> some View {
         Menu {
-            apps(windows.reduce(into: []) { apps, window in if !apps.contains(window.app) { apps.append(window.app) } })
+            apps(windows.apps)
         } label: {
             Text(verbatim: "+\(windows.count)")
                 .font(.footnote.weight(.semibold).monospacedDigit())

@@ -106,7 +106,7 @@ private struct DeckPanel: View {
                 if hasStrip {
                     WorkspaceStrip(session: session)
                 }
-                touchSurface(cardsHeight: cardsHeight, hasSpaces: spacesHeight(inDeckOf: area.size.height) != nil, hasStrip: hasStrip)
+                touchSurface(cardsHeight: cardsHeight, hasStrip: hasStrip)
                 if hasTools {
                     TrackpadTools(session: session, hasStrip: hasStrip)
                 }
@@ -131,7 +131,7 @@ private struct DeckPanel: View {
         session.showsWindows || session.isOpeningWindows ? MacMapLayout.height(inDeckOf: height) : nil
     }
 
-    private func touchSurface(cardsHeight: Double?, hasSpaces: Bool, hasStrip: Bool) -> some View {
+    private func touchSurface(cardsHeight: Double?, hasStrip: Bool) -> some View {
         GeometryReader { proxy in
             let whole = ViewRect(x: 0, y: 0, width: proxy.size.width, height: proxy.size.height)
             // The strip takes the function row's place. fn and the digits still reach F1 to F12.
@@ -157,7 +157,7 @@ private struct DeckPanel: View {
                     }
                     Group {
                         if let cardsHeight, session.trackpadPage == .apps {
-                            MacAppsPage(session: session, cardsHeight: cardsHeight, isTall: hasSpaces)
+                            MacAppsPage(session: session, cardsHeight: cardsHeight)
                         } else if let cardsHeight {
                             WorkspaceMap(session: session, cardsHeight: cardsHeight)
                         } else {

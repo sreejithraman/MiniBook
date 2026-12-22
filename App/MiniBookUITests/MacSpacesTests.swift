@@ -4,14 +4,20 @@
 import XCTest
 
 /// The map of a Mac's Spaces on the Apps page, and what stands in for it.
+///
+/// `TEST_RUNNER_MINIBOOK_WITHOUT_SPACES=1` is for an app built without the undocumented calls, which
+/// shows what is on screen whatever the Mac tells.
 final class MacSpacesTests: XCTestCase {
+    static let hasSpaces = ProcessInfo.processInfo.environment["MINIBOOK_WITHOUT_SPACES"] != "1"
+
     override func setUp() {
         continueAfterFailure = false
     }
 
     /// The simulated Mac follows Control-Left and Control-Right, so a card is marked only once it did.
     @MainActor
-    func testASpaceIsGoneToAndAWindowIsPicked() {
+    func testASpaceIsGoneToAndAWindowIsPicked() throws {
+        try XCTSkipUnless(Self.hasSpaces)
         let app = openSpaces("mac-apps")
         let first = app.buttons["space-1"], third = app.buttons["space-3"]
         XCTAssertTrue(first.isSelected)
@@ -31,7 +37,8 @@ final class MacSpacesTests: XCTestCase {
     }
 
     @MainActor
-    func testManySpacesScrollAboveTheApps() {
+    func testManySpacesScrollAboveTheApps() throws {
+        try XCTSkipUnless(Self.hasSpaces)
         let app = openSpaces("mac-spaces-eight")
         let last = app.buttons["space-8"].waitToExist(), map = app.scrollViews.containing(.button, identifier: "space-1").firstMatch
         let mail = app.buttons["app-com.apple.mail"].waitToExist()
@@ -45,7 +52,7 @@ final class MacSpacesTests: XCTestCase {
     /// Where the Mac's undocumented calls fail: what is on screen, and steps to the rest.
     @MainActor
     func testWithoutEverySpaceThePageStepsBetweenThem() {
-        let app = openSpaces("mac-spaces-backup", waitingFor: "space-next")
+        let app = openSpaces("mac-spaces-backup")
         XCTAssertTrue(app.buttons["space--1"].isSelected)
         app.buttons["space-next"].tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: " 2 key presses"), "\(app.remoteDisplay.value ?? "")")
@@ -58,7 +65,7 @@ final class MacSpacesTests: XCTestCase {
     @MainActor
     func testEverythingOnThePageIsBigEnoughToTap() {
         for scenario in ["mac-apps", "mac-spaces-one", "mac-spaces-eight", "mac-spaces-displays", "mac-spaces-backup"] {
-            let app = openSpaces(scenario, waitingFor: scenario == "mac-spaces-backup" ? "space-next" : "space-1")
+            let app = openSpaces(scenario)
             let window = app.windows.firstMatch.frame
             for button in app.element("mac-apps").buttons.allElementsBoundByIndex where button.isHittable {
                 let frame = button.frame
@@ -82,14 +89,13 @@ final class MacSpacesTests: XCTestCase {
     // MARK: Steps
 
     @MainActor
-    private func openSpaces(_ scenario: String, waitingFor card: String = "space-1") -> XCUIApplication {
+    private func openSpaces(_ scenario: String) -> XCUIApplication {
         let app = XCUIApplication.minibook(scenario: scenario, autoConnect: true)
         app.element("desktop-zone").waitToExist(30).tap()
         app.buttons["apps-show"].waitToExist().tap()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
-        app.buttons[card].waitToExist()
-        // The page has grown to make room.
-        Thread.sleep(forTimeInterval: 0.8)
+        let card = app.buttons[Self.hasSpaces && scenario != "mac-spaces-backup" ? "space-1" : "space-next"].waitToExist()
+        XCTAssertTrue(card.wait(for: \.isHittable, toEqual: true, timeout: 5))
         return app
     }
 

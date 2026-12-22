@@ -1465,8 +1465,7 @@ public final class SessionModel: Identifiable {
     /// Goes to one of the Mac's Spaces, and brings an app to the front there.
     public func goToSpace(_ space: MacMap.Space.ID, bringing app: MacState.App.ID? = nil) {
         guard acceptsInput else { return }
-        if app == nil, macDesk.map?.canGo(to: space) == false { return explainSteps() }
-        macDesk.go(to: space, bringing: app)
+        if !macDesk.go(to: space, bringing: app) { explainSteps() }
     }
 
     /// Goes to the Space beside the one on screen, on the display with the pointer.
@@ -1474,7 +1473,7 @@ public final class SessionModel: Identifiable {
         guard acceptsInput else { return }
         if macDesk.map?.canStep == false { return explainSteps() }
         perform(step.shortcut)
-        macDesk.changeSent()
+        macDesk.stepped()
     }
 
     /// The Mac's own shortcuts are the only way to a Space without an app to lead there.
@@ -1534,6 +1533,8 @@ public final class SessionModel: Identifiable {
         switch shortcut {
         case .hide, .quit:
             guard let state = macDesk.state else { return true }
+            // On the way to another Space, which has another app in front.
+            guard macDesk.destination == nil else { return false }
             guard let front = state.apps.first(where: { $0.id == state.frontApp }) else { return false }
             return shortcut == .hide ? !front.isHidden : front.canQuit
         case .appSwitcher, .spotlight, .missionControl:

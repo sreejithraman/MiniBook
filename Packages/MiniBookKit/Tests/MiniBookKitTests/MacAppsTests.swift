@@ -953,9 +953,9 @@ import Testing
         if let front = before.frontApp { _ = try run(.activate(front)) }
     }
 
-    /// Needs a build with the undocumented calls. Finding only what is on screen is a failure here, as
-    /// it is how a macOS that changed them would show.
-    @Test func everySpaceIsSeen() throws {
+    /// Finding only what is on screen is a failure here, as it is how a macOS that changed the
+    /// undocumented calls would show.
+    @Test(.enabled(if: MacSpacesScript.source != nil)) func everySpaceIsSeen() throws {
         guard case .map(let map) = MacMap.reading(from: try run(.map(everySpace: true))) else {
             Issue.record("no Spaces, or in motion")
             return

@@ -29,9 +29,7 @@ public struct MacMap: Sendable, Hashable {
         public var windows: [Window]
 
         /// Each app once, in the order of its frontmost window.
-        public var apps: [MacState.App.ID] {
-            windows.reduce(into: []) { apps, window in if !apps.contains(window.app) { apps.append(window.app) } }
-        }
+        public var apps: [MacState.App.ID] { windows.apps }
     }
 
     public struct Display: Sendable, Hashable, Identifiable {
@@ -54,8 +52,6 @@ public struct MacMap: Sendable, Hashable {
     /// The apps with a window that is not on screen, where that is all the Mac tells of other Spaces:
     /// it may be on one of them, or in the Dock. `nil` where every Space is in ``displays``.
     public var elsewhere: [MacState.App.ID]?
-    /// The display with the pointer, which is the one Control-Left and Control-Right act on.
-    var pointerDisplay: Display.ID?
     /// Control-Left and Control-Right move between Spaces. They can be turned off, or be other keys,
     /// in the Mac's settings.
     public var canStep = true
@@ -64,7 +60,7 @@ public struct MacMap: Sendable, Hashable {
 
     public var showsEverySpace: Bool { elsewhere == nil }
 
-    public func isCurrent(_ space: Space.ID) -> Bool { displays.contains { $0.current == space } }
+    func isCurrent(_ space: Space.ID) -> Bool { displays.contains { $0.current == space } }
 
     func display(of space: Space.ID) -> Display? { displays.first { $0.spaces.contains { $0.id == space } } }
 
@@ -88,9 +84,6 @@ public struct MacMap: Sendable, Hashable {
         guard followsApps else { return nil }
         return display.spaces[there].apps.first { isOnly($0, on: space) }.map(Route.app)
     }
-
-    /// Whether a tap on the Space's card would get there.
-    public func canGo(to space: Space.ID) -> Bool { route(to: space) != nil }
 
     private func isOnly(_ app: MacState.App.ID, on space: Space.ID) -> Bool {
         let places = displays.flatMap(\.spaces).filter { $0.windows.contains { $0.app == app } }
@@ -167,7 +160,7 @@ extension MacMap {
         \(everySpace ? MacSpacesScript.source ?? "" : "")
         } catch (error) { spaces = null; }
         $.NSThread.sleepForTimeInterval(0.1);
-        var shown = list(1), pointer = $.CGEventGetLocation($.CGEventCreate(null));
+        var shown = list(1);
         var isCovered = shown.some(function (window) {
             var id = owner(window).id, bounds = place(window);
             return (id === "com.apple.dock" || id === "com.apple.WindowManager") && window.kCGWindowLayer > 0 && window.kCGWindowLayer < 20
@@ -186,8 +179,7 @@ extension MacMap {
             return !key || !!key.enabled && (!parameters || parameters[1] === code && (parameters[2] & 0x1E0000) === 0x40000);
         }
         JSON.stringify({
-            displays: displays, spaces: spaces, windows: windows, pointer: [pointer.x, pointer.y],
-            isMoving: isCovered || before !== places(shown), canStep: isArrow(79, 123) && isArrow(81, 124),
+            displays: displays, spaces: spaces, windows: windows, isMoving: isCovered || before !== places(shown), canStep: isArrow(79, 123) && isArrow(81, 124),
             followsApps: ObjC.unwrap($.NSUserDefaults.standardUserDefaults.objectForKey("AppleSpacesSwitchOnActivate")) !== false
         });
         """
@@ -226,26 +218,13 @@ extension MacMap {
 
         var displays: [Display]
         var windows: [Window]
-        var pointer: [Double]
         var isMoving: Bool
         var canStep: Bool
         var followsApps: Bool
-        /// `nil` also where it is not as it should be, which the rest can still be shown without.
-        var spaces: [Spaces]?
-
-        enum CodingKeys: CodingKey { case displays, windows, pointer, isMoving, canStep, followsApps, spaces }
-
-        init(from decoder: any Decoder) throws {
-            let values = try decoder.container(keyedBy: CodingKeys.self)
-            displays = try values.decode([Display].self, forKey: .displays)
-            windows = try values.decode([Window].self, forKey: .windows)
-            pointer = try values.decode([Double].self, forKey: .pointer)
-            isMoving = try values.decode(Bool.self, forKey: .isMoving)
-            canStep = try values.decode(Bool.self, forKey: .canStep)
-            followsApps = try values.decode(Bool.self, forKey: .followsApps)
-            spaces = try? values.decode([Spaces].self, forKey: .spaces)
-        }
     }
+
+    /// Read apart from the rest, which can still be shown where these are not as they should be.
+    private struct SpacesAnswer: Decodable { var spaces: [Answer.Spaces] }
 
     static func reading(from output: Data) -> Reading {
         guard let answer = try? JSONDecoder().decode(Answer.self, from: output),
@@ -257,12 +236,13 @@ extension MacMap {
             frames[display.id] = frame
         }
         // The Mac names displays and apps, and could be anyone's.
+        var ids: Set<Int> = []
         let windows = answer.windows.prefix(mostWindows).compactMap { window -> (window: Window, isOnScreen: Bool)? in
-            guard MacCommand.isBundleID(window.app), let frame = ViewRect(window.frame), frame.width >= leastWindow, frame.height >= leastWindow else { return nil }
+            guard MacCommand.isBundleID(window.app), let frame = ViewRect(window.frame), frame.width >= leastWindow, frame.height >= leastWindow, ids.insert(window.id).inserted else { return nil }
             return (Window(id: window.id, app: window.app, frame: frame), window.isOnScreen)
         }
         if answer.isMoving { return .moving }
-        if let spaces = answer.spaces, let reading = everySpace(spaces, answer: answer, frames: frames, windows: windows) { return reading }
+        if let spaces = try? JSONDecoder().decode(SpacesAnswer.self, from: output).spaces, let reading = everySpace(spaces, answer: answer, frames: frames, windows: windows) { return reading }
         return .map(onScreen(answer, frames: frames, windows: windows))
     }
 
@@ -271,10 +251,6 @@ extension MacMap {
         self.elsewhere = elsewhere
         canStep = answer.canStep
         followsApps = answer.followsApps
-        if answer.pointer.count == 2 {
-            let pointer = ViewPoint(x: answer.pointer[0], y: answer.pointer[1])
-            pointerDisplay = displays.first { $0.frame.contains(pointer) }?.id
-        }
     }
 
     /// `nil` where the answer does not add up: a Space on no display, or of a kind not known.
@@ -283,7 +259,9 @@ extension MacMap {
     ) -> Reading? {
         let ids = all.flatMap { $0.all.map(\.id) }
         guard !all.isEmpty, all.count <= frames.count, ids.count <= mostSpaces, Set(ids).count == ids.count else { return nil }
-        let byID = Dictionary(windows.map { ($0.window.id, $0) }) { first, _ in first }
+        // Each window once on a Space, though one can be on several.
+        guard all.allSatisfy({ $0.all.allSatisfy { $0.windows.count <= mostWindows && Set($0.windows).count == $0.windows.count } }) else { return nil }
+        let byID = Dictionary(uniqueKeysWithValues: windows.map { ($0.window.id, $0) })
         let shown = Set(all.flatMap { spaces in spaces.all.filter { $0.id == spaces.current }.flatMap(\.windows) })
         var displays: [Display] = [], desktops = 0
         for spaces in all {
@@ -332,6 +310,13 @@ extension MacMap {
             if !found.isOnScreen, !apps.contains(found.window.app) { apps.append(found.window.app) }
         }
         return MacMap(displays: displays, elsewhere: elsewhere, answer: answer)
+    }
+}
+
+extension Sequence<MacMap.Window> {
+    /// Each app once, in the order of its first window.
+    public var apps: [MacState.App.ID] {
+        reduce(into: []) { apps, window in if !apps.contains(window.app) { apps.append(window.app) } }
     }
 }
 

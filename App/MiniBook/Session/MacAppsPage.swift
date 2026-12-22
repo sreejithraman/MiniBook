@@ -15,18 +15,15 @@ struct MacAppsPage: View {
     /// The same whatever the page shows, so that the keys and the trackpad below stay put. Zero in a
     /// deck with room for only the keys.
     let cardsHeight: CGFloat
-    /// The height has room for the Spaces above the apps.
-    let isTall: Bool
     private var settings = LaptopKeyboardSettings()
     @State private var presses = 0
     @State private var images = AppIconImages()
 
     private static let spacing = CGFloat(WorkspaceMapLayout.rowSpacing)
 
-    init(session: SessionModel, cardsHeight: CGFloat, isTall: Bool) {
+    init(session: SessionModel, cardsHeight: CGFloat) {
         self.session = session
         self.cardsHeight = cardsHeight
-        self.isTall = isTall
     }
 
     var body: some View {
@@ -44,7 +41,7 @@ struct MacAppsPage: View {
                 }
                 .frame(height: cardsHeight)
             }
-            if showsMap, session.macDesk.state != nil { statusActions } else { actions }
+            actions
         }
         .frame(maxHeight: .infinity, alignment: .bottom)
         // The tiles cannot grow with the text.
@@ -56,9 +53,10 @@ struct MacAppsPage: View {
         .onDisappear { session.macDesk.endWatching() }
     }
 
-    /// The page has the Spaces, or is about to, and room for them.
+    /// The page has the Spaces, or is about to. Wherever there is room for the Mac's apps while it can
+    /// be asked for them, there is for these.
     private var showsMap: Bool {
-        isTall && (session.macDesk.map != nil || !session.macDesk.hasMapReply)
+        cardsHeight > 0 && (session.macDesk.map != nil || !session.macDesk.hasMapReply)
     }
 
     // MARK: Spaces
@@ -232,32 +230,23 @@ struct MacAppsPage: View {
 
     // MARK: Keys
 
-    /// With the map there is no room for the battery and Sleep above it. The apps are right there
-    /// to switch to.
-    private var statusActions: some View {
-        HStack(spacing: Self.spacing) {
-            if let battery = session.macDesk.state?.battery {
-                MacBattery(battery: battery, showsState: false).padding(.horizontal, 4).fixedSize()
-            }
-            Group {
-                action(.hide, title: "Hide", icon: "eye.slash")
-                action(.quit, title: "Quit", icon: "xmark")
-                action(.spotlight, title: "Spotlight", icon: "magnifyingglass")
-                action(.missionControl, title: "Mission Control", icon: "rectangle.3.group")
-                MacSleepButton(session: session) { keyLabel("Sleep", icon: "moon.zzz") }
-            }
-            .buttonStyle(KeyCapButtonStyle())
-        }
-        .frame(height: WorkspaceMapLayout.actionsHeight)
-    }
-
+    /// Under the map are the battery and Sleep, which are above the apps without it. The apps to switch
+    /// to are right there.
     private var actions: some View {
-        HStack(spacing: Self.spacing) {
-            action(.appSwitcher, title: "Switch", icon: "command")
+        let isUnderMap = showsMap && session.macDesk.state != nil
+        return HStack(spacing: Self.spacing) {
+            if isUnderMap {
+                if let battery = session.macDesk.state?.battery {
+                    MacBattery(battery: battery, showsState: false).padding(.horizontal, 4).fixedSize()
+                }
+            } else {
+                action(.appSwitcher, title: "Switch", icon: "command")
+            }
             action(.hide, title: "Hide", icon: "eye.slash")
             action(.quit, title: "Quit", icon: "xmark")
             action(.spotlight, title: "Spotlight", icon: "magnifyingglass")
             action(.missionControl, title: "Mission Control", icon: "rectangle.3.group")
+            if isUnderMap { MacSleepButton(session: session) { keyLabel("Sleep", icon: "moon.zzz") } }
         }
         .buttonStyle(KeyCapButtonStyle())
         .frame(height: WorkspaceMapLayout.actionsHeight)
