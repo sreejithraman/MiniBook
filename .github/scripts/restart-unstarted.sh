@@ -38,6 +38,15 @@ decide() {
     gh api "$api/runs/$RUN/attempts/$ATTEMPT/jobs?per_page=100" | jq -rf "$here/unstarted.jq"
 }
 decision="$(decide)"
+if [[ "$decision" == "accept "[1-9]* ]]; then
+    # A local pass may have been recorded since that job refused.
+    if IPHONE=cancelled GITHUB_RUN_ID="$RUN" GITHUB_RUN_ATTEMPT="$ATTEMPT" GITHUB_SHA="$HEAD_SHA" GITHUB_STEP_SUMMARY=/dev/null \
+        "$here/check-iphone.sh" > /dev/null; then
+        decision="restart only ${decision#accept }"
+    else
+        decision=restart
+    fi
+fi
 echo "Build attempt $ATTEMPT: $decision" | tee -a "$GITHUB_STEP_SUMMARY"
 case "$decision" in
     restart) which=("$RUN" --failed) ;;

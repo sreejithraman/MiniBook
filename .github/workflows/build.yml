@@ -284,7 +284,7 @@ jobs:
 
   upload:
     name: Sign and upload to TestFlight
-    needs: [archive, test, accept]
+    needs: [archive, test, iphone, accept]
     # A job GitHub gave no Mac counts against success(), so each job that must pass is named.
     if: >-
       !cancelled() && needs.archive.result == 'success' && needs.test.result == 'success' &&
@@ -321,6 +321,14 @@ jobs:
         with:
           name: MiniBook.xcarchive
           path: build
+
+      # The local pass may have been withdrawn while this job waited for a Mac.
+      - name: Check how the iPhone UI tests passed
+        if: steps.source.outputs.current == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IPHONE: ${{ needs.iphone.result }}
+        run: .github/scripts/check-iphone.sh
 
       - name: Verify the unsigned archive from this run
         if: steps.source.outputs.current == 'true'

@@ -34,11 +34,14 @@ and verifies automatic access for MiniBook Internal. Group membership is a separ
 ## When GitHub has no Mac for the iPhone tests
 
 GitHub often cancels a Mac job after 15 minutes without starting it. The repository's owner can run the
-same iPhone tests locally instead, on a commit that is on GitHub:
+same iPhone tests locally instead, on a commit that has been pushed:
 
 ```sh
 Scripts/record-iphone-pass.sh [--phone <simulator udid> [--set <device set>]] [<commit>]
 ```
+
+It runs the commit's own code as you, with your sign-ins in reach, so it takes only the head of a branch
+in this repository. Read a contributor's changes before you put them on one.
 
 It tests a clean checkout of that commit on an iPhone 17 simulator, with the same script as Build. Only
 if every test passes does it put a status, `iPhone UI tests (local)`, on the commit. Build's
@@ -54,12 +57,14 @@ The local pass counts only if:
 - **The source is the same.** The status must be on the commit being built, or on a parent with the
   same Git tree: a pull request that was up to date can be tested before it is merged.
 - **The owner recorded it.** Pushing to this repository is enough to write a status, and a workflow can be
-  given leave to, so only the owner's own account counts. To withdraw a pass, record a newer status
-  with the same context and another state.
+  given leave to, so only the owner's own account counts, and its newest status.
 
-A build that is still waiting for a Mac reads the status once the wait ends. If the build has already given
-up, the script prints the command that goes on from there. Restarts after that repeat only the archive or
-upload job that was lost.
+To withdraw a pass, record a newer status with the same context and another state. The upload job reads it
+again just before it signs.
+
+A build that is still waiting for a Mac reads the status once the wait ends. If it has already looked, the
+restart after it ends starts only the job that looks. When no restarts are left, use the command the script
+prints. With the pass accepted, a restart repeats only the archive or upload job that was lost.
 
 ## What to Test
 

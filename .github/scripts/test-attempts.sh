@@ -9,7 +9,8 @@ cd "$(dirname "$0")/../.."
 scripts="$PWD/.github/scripts"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-export PATH="$work:$PATH" FIXTURES="$scripts/fixtures/attempts.json" RERUNS="$work/reruns"
+export PATH="$work:$PATH" FIXTURES="$scripts/fixtures/attempts.json" RERUNS="$work/reruns" SLEPT="$work/slept"
+: > "$SLEPT"
 
 # The rules go by these names.
 grep -qxF '    name: Sign and upload to TestFlight' .github/workflows/build.yml
@@ -17,10 +18,12 @@ grep -qxF '      - name: Sign and upload the verified archive' .github/workflows
 grep -qxF '    name: iPhone UI tests' .github/workflows/build.yml
 grep -qxF '    name: Accept the iPhone UI tests' .github/workflows/build.yml
 
-# Run 7 of example/app. ATTEMPTS names a recorded answer for each attempt, one a line.
+# Run 7 of example/app. ATTEMPTS names a recorded answer for each attempt, one a line. EDIT and NOTES
+# change those answers: until the first wait only, if LATE is set.
 cat > "$work/gh" <<'FAKE'
 #!/bin/bash
 set -euo pipefail
+if [[ -n "${LATE:-}" && -s "$SLEPT" ]]; then unset EDIT NOTES; fi
 case "$*" in
     "api repos/example/app/actions/runs/7/attempts/"*"/jobs?per_page=100")
         attempt="${2#*attempts/}"
@@ -28,6 +31,7 @@ case "$*" in
         export attempt="${attempt%%/*}"
         case "$answer" in
             outage) echo "HTTP 502" >&2; exit 1 ;;
+            blank) ;;
             "not JSON") echo "<html>" ;;
             "an error") echo '{"message":"Not Found","status":"404"}' ;;
             *) jq -e --arg answer "$answer" "${EDIT:-.} | .[\$answer]" "$FIXTURES" ;;
@@ -58,7 +62,8 @@ case "$*" in
     *) echo "unexpected: gh $*" >&2; exit 1 ;;
 esac
 FAKE
-chmod +x "$work/gh"
+printf '#!/bin/bash\necho "$1" >> "$SLEPT"\n' > "$work/sleep"
+chmod +x "$work/gh" "$work/sleep"
 export GITHUB_REPOSITORY=example/app GITHUB_RUN_ID=7 GITHUB_SHA=abc MAIN=abc
 export GITHUB_OUTPUT="$work/output" GITHUB_STEP_SUMMARY="$work/summary"
 
@@ -134,7 +139,7 @@ doubt "archive never started" ".[].total_count = 101" "list of jobs is incomplet
 # accept <attempt> <expected: here, local or a reason to refuse>, with IPHONE's result and ATTEMPTS
 accept() {
     local actual
-    : > "$GITHUB_STEP_SUMMARY"
+    : > "$GITHUB_STEP_SUMMARY"; : > "$SLEPT"
     if GITHUB_RUN_ATTEMPT="$1" "$scripts/check-iphone.sh" > "$work/log" 2>&1; then
         actual=here
         if [[ -s "$GITHUB_STEP_SUMMARY" ]]; then
@@ -152,11 +157,12 @@ accept() {
         *) [[ "$actual" == *"::error::"*"$2"* ]] || exit 1 ;;
     esac
 }
+waited() { [[ "$(paste -sd ' ' "$SLEPT")" == "$1" ]] || { echo "It waited '$(paste -sd ' ' "$SLEPT")', not '$1'." >&2; exit 1; }; }
 # status <state> [creator id] [creator type] [context]
 status() { jq -nc --arg state "$1" --argjson id "${2:-42}" --arg type "${3:-User}" --arg context "${4:-iPhone UI tests (local)}" \
     '{$context, $state, creator: {$id, $type, login: "someone"}, description: "4 passed on iPhone 17, iOS 27.0, with Xcode 27.3.", created_at: "2026-12-22T17:00:00Z"}'; }
-# on <commit> <status>…, newest first
-on() { jq -sc --arg sha "$1" '{($sha): .}' <<<"${*:2}"; }
+# on <commit> <status>…, newest first. NEWEST is the id of the first.
+on() { jq -sc --arg sha "$1" --argjson newest "${NEWEST:-100}" '{($sha): (to_entries | map(.value + {id: ($newest - .key)}))}' <<<"${*:2}"; }
 export GITHUB_REPOSITORY_OWNER_ID=42 IPHONE=cancelled TREES='{"abc": "tree", "base": "older", "topic": "other"}' STATUSES
 STATUSES="$(on abc "$(status success)")"
 export ATTEMPTS="iPhone tests never started"
@@ -177,20 +183,29 @@ EDIT="($phone | .conclusion) = \"failure\"" accept 1 "ended in failure"
 EDIT="if env.attempt == \"1\" then ($phone) |= (.runner_name = \"r\" | .conclusion = \"failure\") else . end" \
     ATTEMPTS=$'iPhone tests never started\niPhone tests never started again' accept 2 "ended in failure"
 # Cancelled by hand before any Mac took it, now or in an earlier attempt.
-ATTEMPTS="cancelled by hand" accept 1 "does not say that the iPhone job never got a Mac"
-ATTEMPTS=$'cancelled by hand\niPhone tests never started' accept 2 "does not say that the iPhone job never got a Mac"
-NOTES='[]' accept 1 "does not say"
-NOTES='. + [{"message": "The run was canceled by @owner."}]' accept 1 "does not say"
-NOTES='{"message": "Not Found"}' accept 1 "does not say"
-NOTES=outage accept 1 "could not say why"
+ATTEMPTS="cancelled by hand" accept 1 "does not say that no Mac took the job"
+waited ""
+ATTEMPTS=$'cancelled by hand\niPhone tests never started' accept 2 "does not say that no Mac took the job"
+NOTES='. + [{"message": "The run was canceled by @owner."}]' accept 1 "does not say that no Mac took the job"
+NOTES='[]' accept 1 "does not say why the job ended"
+waited "5 10 15 30"
+NOTES='{"message": "Not Found"}' accept 1 "does not say why the job ended"
+NOTES=outage accept 1 "could not say why the job ended"
+# GitHub can take a while to list a new attempt's jobs, and to say why one ended.
+LATE=1 NOTES='[]' accept 1 local
+waited 5
+LATE=1 EDIT="if env.attempt == \"2\" then del($phone) | .[].total_count -= 1 else . end" \
+    ATTEMPTS=$'iPhone tests never started\niPhone tests never started again' accept 2 local
+waited 5
 # A record that can't be read, or leaves room for doubt.
 ATTEMPTS=outage accept 1 "could not say what attempt 1 did"
 ATTEMPTS=$'iPhone tests never started\noutage' accept 2 "could not say what attempt 2 did"
-ATTEMPTS="not JSON" accept 1 "can't stand in"
+ATTEMPTS=$'blank\niPhone tests never started' accept 2 "could not say what attempt 1 did"
+ATTEMPTS="not JSON" accept 1 "could not say what attempt 1 did"
 ATTEMPTS="an error" accept 1 "a list of jobs is incomplete"
 EDIT="del($phone)" accept 1 "a list of jobs is incomplete"
 EDIT="del($phone) | .[].total_count -= 1" accept 1 "lists 0 iPhone jobs"
-EDIT="($phone | .status) = \"queued\"" accept 1 "say it went without a Mac"
+EDIT="($phone | .status) = \"queued\"" accept 1 "the job has not ended"
 for key in runner_name steps id started_at completed_at; do EDIT="del($phone | .$key)" accept 1 "say it went without a Mac"; done
 accept "" "Unknown attempt"
 accept 0 "Unknown attempt"
@@ -211,6 +226,11 @@ GITHUB_REPOSITORY_OWNER_ID="" accept 1 "Unknown repository owner"
 STATUSES="$(on topic "$(status success)")"
 accept 1 "$none"
 TREES='{"abc": "tree", "base": "older", "topic": "tree"}' accept 1 local
+# Withdrawn on one of the two commits after it was recorded on the other, and the reverse.
+both() { TREES='{"abc": "tree", "base": "older", "topic": "tree"}' STATUSES="$(jq -sc add <<<"$1$2")" accept 1 "$3"; }
+both "$(NEWEST=90 on topic "$(status success)")" "$(on abc "$(status failure)")" "$none"
+both "$(on topic "$(status failure)")" "$(NEWEST=90 on abc "$(status success)")" "$none"
+both "$(NEWEST=90 on topic "$(status failure)")" "$(on abc "$(status success)")" local
 TREES='{"abc": "tree", "base": "older", "topic": "outage"}' accept 1 "could not describe a parent"
 TREES='{"abc": "outage"}' accept 1 "could not describe this commit"
 TREES='{"abc": null}' accept 1 "could not be read"
@@ -251,12 +271,19 @@ EDIT='(.[].jobs[] | select(.name == "iPhone UI tests")) |= (.conclusion = "failu
 # Only the iPhone tests were lost, so `test` failed for a reason of its own.
 EDIT='(.[].jobs[] | select(.name == "archive")) |= (.conclusion = "success" | .runner_name = "r" | .steps = [{}])' \
     ATTEMPTS="both Mac jobs never started" restart "a job ran and failed"
-# The job that accepts the iPhone tests only reports a lost one. Without a local pass that is started again,
-# and with one, only what else is missing.
-accepted() { echo ".[] |= (.total_count += 1 | .jobs += [{name: \"Accept the iPhone UI tests\", status: \"completed\", conclusion: \"$1\", runner_name: \"r\", steps: [{}]}])"; }
+# The job that accepts the iPhone tests only reports a lost one. Without a local pass that is started again.
+# With one, only what else is missing is, or if it was recorded too late, the job that accepts it.
+accepted() { echo ".[] |= (.total_count += 1 | .jobs += [{id: 72, name: \"Accept the iPhone UI tests\", status: \"completed\", conclusion: \"$1\", runner_name: \"r\", steps: [{}]}])"; }
 lost() { echo "(.[].jobs[] | select(.name == \"$1\")) |= (.conclusion = \"cancelled\" | .runner_name = \"\" | .steps = [] | .id = $2)"; }
 export ATTEMPTS="iPhone tests never started"
 EDIT="$(accepted failure)" restart ": restart"
+grep -qxF "run rerun 7 --failed -R example/app" "$RERUNS"
+STATUSES="$(on abc "$(status success)")" EDIT="$(accepted failure)" restart ": restart only 72"
+grep -qxF "run rerun --job 72 -R example/app" "$RERUNS"
+STATUSES="$(on abc "$(status success)")" NOTES='[{"message": "The run was canceled by @owner."}]' EDIT="$(accepted failure)" restart ": restart"
+grep -qxF "run rerun 7 --failed -R example/app" "$RERUNS"
+# The archive is missing as well: both are started.
+STATUSES="$(on abc "$(status success)")" EDIT="$(accepted failure) | $(lost archive 71)" restart ": restart"
 grep -qxF "run rerun 7 --failed -R example/app" "$RERUNS"
 EDIT="$(accepted success)" restart "no unstarted jobs"
 EDIT="$(accepted success) | $(lost "Sign and upload to TestFlight" 70)" restart ": restart only 70"

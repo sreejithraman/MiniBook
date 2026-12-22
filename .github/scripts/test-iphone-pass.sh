@@ -24,7 +24,6 @@ git remote add origin https://github.com/example/app.git
 git add -A
 git commit -qm tested
 commit="$(git rev-parse HEAD)"
-tree="$(git rev-parse 'HEAD^{tree}')"
 
 cat > "$work/bin/gh" <<'FAKE'
 #!/bin/bash
@@ -32,7 +31,7 @@ here="$(dirname "$0")"
 case "$*" in
     "api repos/example/app --jq .owner.id") echo 42 ;;
     "api user --jq .id") cat "$here/user" ;;
-    "api repos/example/app/git/commits/"*" --jq .tree.sha") cat "$here/tree" ;;
+    "api repos/example/app/commits/"*"/branches-where-head --jq length") cat "$here/heads" ;;
     "api repos/example/app/statuses/"*) printf '%s\n' "$@" > "$here/recorded" ;;
     "api repos/example/app/actions/workflows/build.yml/runs?"*) ;;
     *) echo "unexpected: gh $*" >&2; exit 1 ;;
@@ -52,6 +51,8 @@ case "$1" in
         printf '%s\n' "$@" > "$here/tested"
         env > "$here/environment"
         if [[ -f "$here/edit" ]]; then echo changed > source; fi
+        if [[ -f "$here/break" ]]; then echo broken > .git/index; fi
+        if [[ -f "$here/move" ]]; then git -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m moved; fi
         exit "$(cat "$here/ends")" ;;
 esac
 FAKE
@@ -72,6 +73,7 @@ unset GITHUB_REPOSITORY
 summary() { jq -nc --argjson passed "$1" --argjson failed "$2" --argjson skipped "$3" --arg model "${4:-iPhone 17}" \
     '{passedTests: $passed, failedTests: $failed, skippedTests: $skipped, totalTestCount: ($passed + $failed + $skipped),
       testFailures: [], devicesAndConfigurations: [{device: {modelName: $model, osVersion: "27.0"}}]}' > "$work/bin/summary"; }
+fail() { echo "$*" >&2; exit 1; }
 # record <expected: recorded, or why not> [argument…]
 record() {
     local actual=recorded
@@ -82,20 +84,20 @@ record() {
     [[ "$([[ -f "$work/bin/recorded" ]] && echo yes || echo no)" == "$([[ "$1" == recorded ]] && echo yes || echo no)" ]] \
         || { echo "What was recorded doesn't match." >&2; exit 1; }
 }
-ready() { echo 42 > "$work/bin/user"; echo "$tree" > "$work/bin/tree"; echo 0 > "$work/bin/ends"; rm -f "$work/bin/edit"; summary 4 0 0; }
+ready() { echo 42 > "$work/bin/user"; echo 1 > "$work/bin/heads"; echo 0 > "$work/bin/ends"; rm -f "$work/bin/"{edit,break,move}; summary 4 0 0; }
 
 ready
 # This checkout's own changes are not what is tested, and its variables reach neither build nor tests.
 echo unsaved > source
 TEST_RUNNER_MINIBOOK=1 XCODE_XCCONFIG_FILE=/dev/null record recorded
-[[ "$(cat "$work/bin/built")" == tested ]]
-if grep -E '^(TEST_RUNNER_|XCODE_XCCONFIG_FILE)' "$work/bin/environment"; then exit 1; fi
+[[ "$(cat "$work/bin/built")" == tested ]] || fail "It built this checkout's own changes."
+if grep -E '^(TEST_RUNNER_|XCODE_XCCONFIG_FILE)' "$work/bin/environment"; then fail "This shell's settings reached the tests."; fi
 grep -qxF "repos/example/app/statuses/$commit" "$work/bin/recorded"
 grep -qxF "state=success" "$work/bin/recorded"
 grep -qxF "context=iPhone UI tests (local)" "$work/bin/recorded"
 grep -qxF "description=4 passed on iPhone 17, iOS 27.0, with Xcode 27.3." "$work/bin/recorded"
 grep -qxF "platform=iOS Simulator,id=NEWEST" "$work/bin/tested"
-[[ "$(grep -c '^-only-testing:MiniBookUITests/' "$work/bin/tested")" == 4 ]]
+[[ "$(grep -c '^-only-testing:MiniBookUITests/' "$work/bin/tested")" == 4 ]] || fail "It didn't ask for four tests."
 record recorded --phone LEASED --set /devices "$commit"
 grep -qxF "platform=iOS Simulator,id=LEASED" "$work/bin/tested"
 grep -qxF -- "-DVTSimulatorSetLocation=/devices" "$work/bin/tested"
@@ -107,8 +109,12 @@ summary 3 0 0; record "3 passed"; ready
 summary 0 0 0; record "0 passed"; ready
 summary 4 0 0 "iPad mini"; record "not on one iPhone 17"; ready
 touch "$work/bin/edit"; record "the checkout changed"; ready
+touch "$work/bin/break"; record "can't be compared"; ready
+touch "$work/bin/move"; record "the checkout moved"; ready
 echo 41 > "$work/bin/user"; record "only the owner"; ready
-[[ ! -f "$work/bin/tested" ]] || { echo "Refused too late." >&2; exit 1; }
-echo other > "$work/bin/tree"; record "is not on GitHub"; ready
+[[ ! -f "$work/bin/tested" ]] || fail "Refused too late."
+# A fork's commit, which GitHub shows here too. Its code must not run.
+echo 0 > "$work/bin/heads"; record "does not head a branch"; ready
+[[ ! -f "$work/bin/tested" ]] || fail "Refused too late."
 record "no such commit" 0123456789
 echo "Local pass checks passed."
