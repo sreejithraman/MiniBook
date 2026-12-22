@@ -152,6 +152,12 @@ public final class ComputerEditorModel: Identifiable {
     public var hasChanges: Bool {
         // Typing in the MAC address field counts, even what isn't an address yet.
         resolved() != original || wakeAddressText != originalWakeAddressText || password != originalPassword || tunnelPassword != originalTunnelPassword
+            || hasUnusableText
+    }
+
+    /// Text ``resolved()`` leaves out, which was never saved like that.
+    private var hasUnusableText: Bool {
+        !isPortValid || !isTunnelPortValid || !isAwayAddressValid
     }
 
     /// Shown under the address field once something invalid has been typed.

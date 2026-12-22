@@ -12,6 +12,8 @@ import MiniBookKit
 struct LibraryView: View {
     let environment: AppEnvironment
 
+    /// This window, for the unsaved work in it.
+    @State private var window = UUID()
     @State private var editor: ComputerEditorModel?
     @State private var helpTopic: HelpTopic?
     @State private var pendingDeletion: LibraryModel.Item?
@@ -84,11 +86,19 @@ struct LibraryView: View {
         .fullScreenCover(item: $sessions.presented) { session in
             SessionScreen(session: session)
                 .environment(\.launchOptions, environment.options)
+                .environment(\.unsavedWorkContext, unsavedWorkContext(in: session.id))
+        }
+        .environment(\.unsavedWorkContext, unsavedWorkContext(in: window))
+        .onChange(of: scenePhase == .active && sessions.canOpenRequest(in: window), initial: true) { _, opens in
+            if opens, let computer = sessions.requested { sessions.open(computer) }
         }
         .onChange(of: sessions.presented == nil) { _, dismissed in
-            guard dismissed else { return }
+            guard dismissed else {
+                makeWayForSession()
+                return
+            }
             library.reload()
-            if let id = sessions.editRequest {
+            if let id = sessions.editRequest, !sessions.holdsUnsavedWork(in: window) {
                 sessions.editRequest = nil
                 editor = library.editor(for: id)
             }
@@ -105,7 +115,7 @@ struct LibraryView: View {
             if showsLibrary { library.resumeDiscovery() }
             CommandTargets.shared.library = showsLibrary ? LibraryActions(
                 newComputer: addComputer,
-                tryDemo: { connect(.demo) },
+                tryDemo: { sessions.request(.demo) },
                 lookAgain: { Task { await library.refreshDiscovery() } },
                 showSettings: { showsSettings = true },
                 showSSHKeys: { showsSSHKeys = true },
@@ -336,6 +346,28 @@ struct LibraryView: View {
         Button("Delete", systemImage: "trash", role: .destructive) { pendingDeletion = item }
     }
 
+    /// Siri, a widget or a control can open a session while the library shows a sheet, which would
+    /// keep the session from the screen. Unsaved work stays: another window opened the session.
+    private func makeWayForSession() {
+        if !sessions.holdsUnsavedWork(in: window) { closeSheets() }
+    }
+
+    private func unsavedWorkContext(in place: UUID) -> UnsavedWorkContext {
+        UnsavedWorkContext(sessions: sessions, place: place) { computer in
+            closeSheets()
+            sessions.open(computer)
+        }
+    }
+
+    private func closeSheets() {
+        editor = nil
+        helpTopic = nil
+        pendingDeletion = nil
+        showsSettings = false
+        showsSSHKeys = false
+        wakeFailure = nil
+    }
+
     private func wake(_ item: LibraryModel.Item) {
         let name = item.configuration.displayName
         Task {
@@ -353,7 +385,6 @@ struct LibraryView: View {
 
     private func connect(_ configuration: ComputerConfiguration, kind: ComputerKind? = nil) {
         sessions.open(configuration, kind: kind)
-        library.activeComputerIDs = sessions.activeComputerIDs
     }
 }
 

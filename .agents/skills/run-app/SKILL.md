@@ -24,7 +24,7 @@ build. Release borrowed devices after use and leave other simulators running.
 
 ## Physical devices
 
-Check local configuration with `Scripts/env.sh check MINIBOOK_DEVELOPMENT_PROFILE MINIBOOK_DEVICE`.
+Check local configuration with `Scripts/env.sh check MINIBOOK_DEVELOPMENT_PROFILE MINIBOOK_WIDGETS_DEVELOPMENT_PROFILE MINIBOOK_DEVICE`.
 On a Mac, [install-on-device.sh](scripts/install-on-device.sh) builds, installs and launches using
 that configuration. For an existing CI archive use the [signing instructions](../../../Docs/testing.md#continuous-integration-and-releases).
 

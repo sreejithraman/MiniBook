@@ -6,6 +6,11 @@ made from the section for its version, so write entries as plain text for tester
 
 ## 1.1.0
 
+- Connect to a computer without opening MiniBook first. Ask Siri to "Connect to Studio Mac in
+  MiniBook", or use the Connect to Computer and Disconnect actions in Shortcuts. Add the Computers
+  widget to your Home Screen for the ones you used last, or a Connect control to Control Center,
+  the Lock Screen or the Action button. Tap one to connect. If you're editing a computer, writing
+  text to send or adding an SSH key at the time, MiniBook asks before it discards that.
 - On a Mac, a new Apps page sits beside the keyboard and trackpad. With Remote Login turned on in the
   Mac's Sharing settings, tap Show Apps to sign in over SSH: it lists the Mac's running apps with
   their icons. Tap one to bring it to the front, or touch and hold it to hide or quit it. It also

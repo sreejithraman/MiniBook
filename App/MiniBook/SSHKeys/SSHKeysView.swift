@@ -205,6 +205,7 @@ struct SSHKeyFormView: View {
             }
         }
         .interactiveDismissDisabled(model.isSaving)
+        .holdsUnsavedWork(model.isSaving || !model.name.isEmpty || !model.text.isEmpty)
     }
 
     private var kind: some View {

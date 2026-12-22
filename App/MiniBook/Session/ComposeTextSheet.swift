@@ -91,6 +91,7 @@ struct ComposeTextSheet: View {
             .onAppear { isEditing = true }
         }
         .interactiveDismissDisabled(!text.isEmpty)
+        .holdsUnsavedWork(!text.isEmpty)
     }
 
     @ViewBuilder

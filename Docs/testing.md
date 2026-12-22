@@ -13,19 +13,22 @@ which git ignores. `.env.example` lists the keys; a variable set in the environm
 | Key | What it is | Used by |
 |---|---|---|
 | `MINIBOOK_DEVELOPMENT_PROFILE` | path to a development profile that covers `world.sree.minibook` and the device | building for a device, `Scripts/sign-archive.sh device` |
+| `MINIBOOK_WIDGETS_DEVELOPMENT_PROFILE` | the same for the widget extension, `world.sree.minibook.widgets` | the same |
 | `MINIBOOK_DEVICE` | the device's UDID | the same |
 | `MINIBOOK_DISTRIBUTION_PROFILE` | path to an App Store profile for `world.sree.minibook` | `Scripts/sign-archive.sh upload` |
+| `MINIBOOK_WIDGETS_DISTRIBUTION_PROFILE` | path to an App Store profile for `world.sree.minibook.widgets` | the same |
 | `MINIBOOK_ASC_KEY`, `MINIBOOK_ASC_ISSUER` | path to an App Store Connect API key (`AuthKey_<key id>.p8`) and its issuer ID; `MINIBOOK_ASC_KEY_ID` when the file name does not give the key ID | the same |
 | `MINIBOOK_TEST_HOST_PROFILE` | the keychain profile `Scripts/with-test-host.sh` uses without `--profile` | live tests |
 
 ```
 Scripts/env.sh set MINIBOOK_DEVELOPMENT_PROFILE ~/Downloads/MiniBook_Development.mobileprovision
 Scripts/env.sh set MINIBOOK_DEVICE --connected [model]    # the iPhone or iPad that is connected
-Scripts/env.sh check MINIBOOK_DEVELOPMENT_PROFILE MINIBOOK_DEVICE
+Scripts/env.sh check MINIBOOK_DEVELOPMENT_PROFILE MINIBOOK_WIDGETS_DEVELOPMENT_PROFILE MINIBOOK_DEVICE
 ```
 
 `Scripts/env.sh` prints no values, so it can be run where its output is shared. A profile's team and
-UUID are read from the profile itself.
+UUID are read from the profile itself. Every profile must allow the App Group
+`group.world.sree.minibook`, which the app shares with its widgets.
 
 ## Unit tests
 
@@ -145,12 +148,30 @@ Screenshots are written to `Artifacts/screenshots/<device>/`.
 The pictures for the App Store are made differently, from real sessions:
 [App Store assets](app-store-assets.md).
 
-The live tests, the manual set-up, the App Store captures, the external display test and the
-pasteboard measurement in the same test target skip themselves unless their environment variables
-are set.
+The live tests, the manual set-up, the App Store captures, the external display test, the system
+surface checks and the pasteboard measurement in the same test target skip themselves unless their
+environment variables are set.
 
 `xcodebuild` passes a variable to the tests only when its name starts with `TEST_RUNNER_`, which it
 strips: `TEST_RUNNER_MINIBOOK_TEST_HOST=… xcodebuild test …`. The scripts do this.
+
+### Siri, Shortcuts, widgets and Control Center
+
+`SystemSurfaceChecks` drives the live app from outside: it adds two computers that cannot be
+reached, runs Connect to Computer and Disconnect from the Shortcuts app, adds the Computers widget
+to the Home Screen and a Connect control to Control Center, and taps each. Its tests run in
+order and save a screenshot of every step:
+
+```
+TEST_RUNNER_MINIBOOK_SYSTEM_SURFACES=Artifacts/screenshots/system xcodebuild test \
+    -project MiniBook.xcodeproj -scheme MiniBook -destination 'id=<simulator udid>' \
+    -only-testing:MiniBookUITests/SystemSurfaceChecks
+```
+
+Use a simulator with widgets, Siri and search turned on, on which MiniBook was uninstalled first,
+since the tests add to its library and leave the widget and the control in place. `xcodebuild
+test-without-building` does not reinstall the app: install it with `simctl install` after a
+change to the widgets.
 
 ### The iPhone Duo simulator
 
@@ -208,7 +229,8 @@ or by hand:
 ```
 xcodebuild build -project MiniBook.xcodeproj -scheme MiniBook -destination 'id=<device udid>' \
     -derivedDataPath DerivedData-device CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=<team id> \
-    CODE_SIGN_IDENTITY="Apple Development" MINIBOOK_PROVISIONING_PROFILE=<profile uuid>
+    CODE_SIGN_IDENTITY="Apple Development" MINIBOOK_PROVISIONING_PROFILE=<profile uuid> \
+    MINIBOOK_WIDGETS_PROVISIONING_PROFILE=<widgets profile uuid>
 xcrun devicectl device install app --device <device udid> DerivedData-device/Build/Products/Debug-iphoneos/MiniBook.app
 xcrun devicectl device process launch --device <device udid> --terminate-existing world.sree.minibook
 ```
@@ -233,8 +255,9 @@ build becomes: the same label updates the same app, and Settings → About shows
 when its work is finished lets another label use the app; the computers saved in it stay.
 
 The archive in `Artifacts/dev` is unsigned. Export it with a development or ad hoc profile that covers
-the device and the app ID it prints, `world.sree.minibook.dev` or `.dev2` to `.dev4`. A wildcard
-profile covers them all. An ad hoc build with MiniBook's own app ID is no substitute: iOS refuses to
+the device and the app ID it prints, `world.sree.minibook.dev` or `.dev2` to `.dev4`, and its widgets'
+ID, the same with `.widgets` after it. A wildcard profile covers them all. A Dev app has no App Group,
+so its widget and control find no computers; Siri and Shortcuts do. An ad hoc build with MiniBook's own app ID is no substitute: iOS refuses to
 install it over a copy from TestFlight.
 
 ## Testing by hand
