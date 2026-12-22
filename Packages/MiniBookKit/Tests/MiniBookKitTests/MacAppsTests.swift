@@ -641,10 +641,11 @@ import Testing
     /// before it closed, nor what was in front before a ⌘Tab.
     @Test func theToolbarNamesNoAppUntilTheMacHasSaidWhichIsInFront() async throws {
         let scripted = ScriptedMac(), isHeldUp = Mutex(false), held = Mutex(0)
-        // A look held up answers with what it saw as it was asked.
+        // A look held up answers with what it saw as it was asked. Icons and Spaces, which may still be
+        // on their way from when the page was open, are not held.
         let (model, _, _) = try await showingApps { command in
             let answer = scripted.run(command)
-            guard isHeldUp.withLock({ $0 }) else { return answer }
+            guard command == MacCommand.look.commandLine, isHeldUp.withLock({ $0 }) else { return answer }
             held.withLock { $0 += 1 }
             while isHeldUp.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(5)) }
             return answer
