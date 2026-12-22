@@ -102,9 +102,37 @@ public struct ComputerConfiguration: Sendable, Hashable, Codable, Identifiable {
     /// Takes the hardware address away so that it stays away: none is filled in over SSH later.
     mutating func removeWakeAddress() { wakeOnLAN = "" }
 
-    /// Gives the computer the hardware address `other` has, whatever that is: one, none, one
-    /// removed, or one this version can't read.
-    mutating func takeWakeAddress(from other: ComputerConfiguration) { wakeOnLAN = other.wakeOnLAN }
+    /// Takes what differs between `opened` and `edited`, and leaves the rest as it is here. A host
+    /// and its port are one setting: from two forms they would make an address nobody entered. Settings
+    /// are compared as they are stored, so that a hardware address removed, or one this version
+    /// can't read, is told from none.
+    mutating func takeChanges(from opened: ComputerConfiguration, to edited: ComputerConfiguration) {
+        func take<Value: Equatable>(_ setting: WritableKeyPath<ComputerConfiguration, Value>) {
+            if edited[keyPath: setting] != opened[keyPath: setting] { self[keyPath: setting] = edited[keyPath: setting] }
+        }
+        take(\.name)
+        if (edited.host, edited.port) != (opened.host, opened.port) { (host, port) = (edited.host, edited.port) }
+        take(\.backendID)
+        take(\.username)
+        take(\.mode)
+        take(\.quality)
+        take(\.display)
+        take(\.tunnel.isEnabled)
+        if (edited.tunnel.host, edited.tunnel.port) != (opened.tunnel.host, opened.tunnel.port) {
+            (tunnel.host, tunnel.port) = (edited.tunnel.host, edited.tunnel.port)
+        }
+        take(\.tunnel.username)
+        take(\.tunnel.keyName)
+        take(\.audioEnabled)
+        take(\.clipboardEnabled)
+        take(\.observeOnly)
+        take(\.retina)
+        take(\.secondDisplay)
+        take(\.passwordProtection.requiresUserPresence)
+        take(\.passwordProtection.includedInBackups)
+        take(\.awayAddress)
+        take(\.wakeOnLAN)
+    }
 
     /// Fit This Device: ask for a Retina (2x) display wherever the Mac makes one for the pane's
     /// shape, the picture then scaled to fit; off, a 1x display of the device's own pixels.
