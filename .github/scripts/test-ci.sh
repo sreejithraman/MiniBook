@@ -77,7 +77,7 @@ jq -n '{jobs:[{name:"archive", status:"completed", conclusion:"cancelled", runne
 # which run on Ubuntu.
 scripts=()
 for script in "$root"/Scripts/*.sh "$root"/.github/scripts/*.sh; do
-    case "${script##*/}" in test-ci.sh|test-delivery.sh) continue ;; esac
+    case "${script##*/}" in test-ci.sh|test-delivery.sh|test-attempts.sh) continue ;; esac
     scripts+=("$script")
 done
 "$root/.github/scripts/bare-tests.sh" "$root/.github/workflows/build.yml" \
