@@ -54,6 +54,7 @@ expect() { actual="$(decide)"; echo "Expected $1, decided $actual"; [[ "$actual"
 { job checks success runner; job archive cancelled; job test failure runner; job iphone skipped; } | expect restart
 { job checks success runner; job archive success runner; job test success runner; job iphone cancelled; } | expect restart
 { job checks cancelled; job archive skipped; job test failure runner; job iphone skipped; } | expect restart
+grep -qxF '    needs: [checks, archive]' "$root/.github/workflows/build.yml"
 # `test` waits for checks and the archive, not for iPhone, so here it failed for a reason of its own.
 { job checks success runner; job archive success runner; job test failure runner; job iphone cancelled; } \
     | expect "a job ran and failed"

@@ -403,9 +403,9 @@ The `test` check verifies that every selected job passed. When GitHub cancels a 
 giving it a machine, [Restart unstarted jobs](../.github/workflows/restart.yml) runs the failed jobs
 again: once for a pull request, and on `main` as
 [TestFlight](testflight.md#resolve-a-blocked-build) describes. It leaves alone any run in which a job
-started and failed, unless that is only `test` reporting a lost job. The archive and the
-package tests share one Mac job, so a pull request waits for one machine. The tests run as
-`Scripts/test.sh` does locally. The archive job keeps the unsigned `MiniBook.xcarchive` zip for 30 days.
+started and failed, unless that is only `test` reporting a lost job. The archive and the package
+tests share one Mac job, so a pull request waits for one machine. The tests run as `Scripts/test.sh`
+does locally. The archive job keeps the unsigned `MiniBook.xcarchive` zip for 30 days.
 
 On `main`, an independent iPhone job compiles the UI tests, starts the simulator and runs them from
 the build's `.xctestrun` file. It reports their results in the workflow summary. A manual run of
