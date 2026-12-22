@@ -94,14 +94,18 @@ extension XCUIApplication {
             buttons.matching(NSPredicate(format: "label == %@ AND NOT identifier BEGINSWITH 'pinned-'", title)).firstMatch
         }
         let item = row(title)
-        let landmarks = ["Full Screen", "Compose Text…", "Desktop Only", "Mission Control", "Lock Screen", "Keyboard Shortcuts"]
+        let landmarks = ["Touch Mode", "Paste", "Full Screen", "Compose Text…", "Desktop Only", "Mission Control", "Lock Screen", "Keyboard Shortcuts"]
         _ = item.waitForExistence(timeout: 3)
         var isUpwards: Bool?
-        for _ in 0..<5 where !(item.exists && item.isHittable) {
+        // At the largest text the menu is several screens long.
+        for _ in 0..<12 where !(item.exists && item.isHittable) {
             let rows = landmarks.map(row).filter { $0.exists && $0.isHittable }
             // Above a toolbar at the bottom, the menu runs upwards from its first item.
             if isUpwards == nil, rows.count > 1 { isUpwards = rows[0].frame.midY > rows[1].frame.midY }
-            guard let isUpwards, let from = rows.last else { break }
+            // Not one at the menu's edge, which can count as hittable while it is clipped.
+            let byHeight = rows.sorted { $0.frame.midY < $1.frame.midY }
+            guard let isUpwards, !byHeight.isEmpty else { break }
+            let from = byHeight[byHeight.count / 2]
             let start = from.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
             start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: isUpwards ? 220 : -220)))
         }

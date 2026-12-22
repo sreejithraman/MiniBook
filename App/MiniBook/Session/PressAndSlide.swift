@@ -15,6 +15,9 @@ struct PressAndSlide: UIGestureRecognizerRepresentable {
     let space: NamedCoordinateSpace
     /// Off, only sliding opens it, and one held still is as good as tapped.
     var opensOnHold = true
+    /// Off, a finger that moves before it opens is left to what is around the control, such as the drag
+    /// that moves the toolbar.
+    var opensOnSlide = true
     @Binding var isPressed: Bool
     let onChange: (Phase, CGPoint) -> Void
 
@@ -25,6 +28,7 @@ struct PressAndSlide: UIGestureRecognizerRepresentable {
     func updateUIGestureRecognizer(_ recognizer: PressAndSlideRecognizer, context: Context) {
         recognizer.onPress = { isPressed = $0 }
         recognizer.opensOnHold = opensOnHold
+        recognizer.opensOnSlide = opensOnSlide
     }
 
     func handleUIGestureRecognizerAction(_ recognizer: PressAndSlideRecognizer, context: Context) {
@@ -60,6 +64,7 @@ final class PressAndSlideRecognizer: UIGestureRecognizer {
 
     var onPress: (Bool) -> Void = { _ in }
     var opensOnHold = true
+    var opensOnSlide = true
     private(set) var isTap = false
     /// From where the finger came down.
     private(set) var travel = CGSize.zero
@@ -88,7 +93,7 @@ final class PressAndSlideRecognizer: UIGestureRecognizer {
             state = .changed
             return
         }
-        if hypot(travel.width, travel.height) > Self.slop { state = .began }
+        if hypot(travel.width, travel.height) > Self.slop { state = opensOnSlide ? .began : .failed }
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {

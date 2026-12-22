@@ -137,7 +137,7 @@ struct DesktopZone: View {
     @Environment(\.dynamicTypeSize) private var textSize
 
     /// Not the zone's own: a transfer's progress can come or go beside it under the finger.
-    private static let space = NamedCoordinateSpace.named("session-stage")
+    fileprivate static let space = NamedCoordinateSpace.named("session-stage")
     private static let symbol: CGFloat = 26
 
     var body: some View {
@@ -388,41 +388,34 @@ struct PinnedKeyFace: View {
     }
 }
 
-/// A button of the Pinned zone. Held, it opens the editor in place of what a tap does, also while a tap
-/// would do nothing. It is a `Button`, not a gesture of its own, so that the toolbar can still be dragged
-/// by it and the buttons beside it keep their touches.
+/// A control of the Pinned zone. Held, it opens the editor in place of what a tap does, also while a tap
+/// would do nothing. A finger that moves takes the toolbar with it.
 private struct PinnedZoneButton<Label: View>: View {
     let session: SessionModel
     let isEnabled: Bool
     let action: () -> Void
     @ViewBuilder let label: Label
 
-    @State private var hold: Task<Void, Never>?
-    @State private var isHeld = false
+    @State private var isPressed = false
+    @State private var holds = 0
     @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
-        Button { if isEnabled, !isHeld { action() } } label: { label }
-            .buttonStyle(StripButtonStyle(isDimmed: !isEnabled, onPress: follow))
-            .sensoryFeedback(.impact, trigger: isHeld) { _, new in new }
-            .onDisappear { hold?.cancel() }
+        label
+            .opacity(isEnabled ? (isPressed ? 0.6 : 1) : 0.35)
+            // The largest text sizes show a control's name large while it is held. More has the editor.
+            .pressAndSlide(PressAndSlide(space: DesktopZone.space, opensOnHold: !textSize.isAccessibilitySize, opensOnSlide: false,
+                                         isPressed: $isPressed) { phase, _ in
+                switch phase {
+                case .tapped: if isEnabled { action() }
+                case .opened: if session.run(.editToolbar) == .done { holds += 1 }
+                case .moved, .lifted, .cancelled: break
+                }
+            })
+            .sensoryFeedback(.impact, trigger: holds)
             // VoiceOver's activation is never a hold, and it says when a tap would do nothing.
             .accessibilityRepresentation { Button(action: action) { label }.disabled(!isEnabled) }
             .accessibilityAction(named: "Edit Toolbar") { session.run(.editToolbar) }
-    }
-
-    private func follow(_ isPressed: Bool) {
-        hold?.cancel()
-        guard isPressed else { return }
-        isHeld = false
-        // The largest text sizes show a control's name large while it is held.
-        guard !textSize.isAccessibilitySize, session.canPresent(.toolbarEditor) else { return }
-        hold = Task {
-            try? await Task.sleep(for: .milliseconds(500))
-            guard !Task.isCancelled else { return }
-            isHeld = true
-            session.run(.editToolbar)
-        }
     }
 }
 

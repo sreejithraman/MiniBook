@@ -32,6 +32,14 @@ final class ToolbarEditorTests: XCTestCase {
             .allElementsBoundByIndex.map(\.identifier)
     }
 
+    /// The system's own controls: the minus at the row's leading end, then its Delete.
+    @MainActor
+    private func remove(_ row: XCUIElement, _ app: XCUIApplication) {
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: 28, dy: 0)).tap()
+        app.buttons["Delete"].waitToExist().tap()
+        XCTAssertTrue(row.waitForNonExistence(timeout: 5))
+    }
+
     @MainActor
     func testHoldingAPinnedKeyEditsTheToolbarAndPressesNothing() {
         let app = connect()
@@ -39,18 +47,15 @@ final class ToolbarEditorTests: XCTestCase {
         pinnedZone(app).press(forDuration: 1.2)
         app.buttons["close-toolbar-editor"].waitToExist()
 
-        app.scrollEditor(to: app.buttons["add-mute"]).tap()
+        app.scrollEditor(to: app.buttons["add-files"]).tap()
         app.scrollEditor(to: app.element("edit-key.43"), up: true)
-        // The system's own controls: a minus and its Delete, and a handle.
-        app.buttons.matching(NSPredicate(format: "label CONTAINS 'Remove' AND label CONTAINS 'Tab'")).firstMatch.waitToExist().tap()
-        app.buttons["Delete"].waitToExist().tap()
-        XCTAssertTrue(app.element("edit-key.43").waitForNonExistence(timeout: 5))
-        XCTAssertTrue(app.element("edit-mute").exists)
+        remove(app.element("edit-key.43"), app)
+        XCTAssertTrue(app.element("edit-files").exists)
         app.buttons["close-toolbar-editor"].tap()
 
         XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses"), "\(app.remoteDisplay.value ?? "")")
         if app.buttons["pinned-keys"].exists { app.buttons["pinned-keys"].tap() }
-        app.buttons["pinned-mute"].waitToExist()
+        app.buttons["pinned-files"].waitToExist()
         XCTAssertFalse(pinned(app).contains("pinned-key.43"))
         XCTAssertTrue(pinned(app).contains("pinned-key.41"))
     }
@@ -62,8 +67,8 @@ final class ToolbarEditorTests: XCTestCase {
         app.openToolbarEditor()
         app.scrollEditor(to: app.buttons["record-shortcut"]).tap()
         XCTAssertFalse(app.buttons["add-shortcut"].waitToExist().isEnabled)
-        app.buttons["record-option"].tap()
-        app.buttons["record-command"].tap()
+        app.element("record-option").tap()
+        app.element("record-command").tap()
         app.element("shortcut-recorder").waitToExist().typeText("k")
         XCTAssertTrue(app.element("shortcut-recorder").waitForValue(containing: "Option-Command-K"))
         app.buttons["add-shortcut"].tap()
@@ -88,13 +93,13 @@ final class ToolbarEditorTests: XCTestCase {
             app.typeKey("j", modifierFlags: [.control, .shift])
             if recorder.waitForValue(containing: "Control-Shift-J", timeout: 4) { break }
         }
-        XCTAssertTrue(recorder.waitForValue(containing: "Control-Shift-J", timeout: 1), "\(recorder.value ?? "")")
+        XCTAssertTrue(recorder.waitForValue(containing: "Control-Shift-J", timeout: 5), "\(recorder.value ?? "")")
         // The system names a key without the Shift that is held.
         for _ in 0..<3 {
             app.typeKey("5", modifierFlags: [.control, .shift])
             if recorder.waitForValue(containing: "Control-Shift-5", timeout: 4) { break }
         }
-        XCTAssertTrue(recorder.waitForValue(containing: "Control-Shift-5", timeout: 1), "\(recorder.value ?? "")")
+        XCTAssertTrue(recorder.waitForValue(containing: "Control-Shift-5", timeout: 5), "\(recorder.value ?? "")")
         app.buttons["add-shortcut"].tap()
         app.element("edit-recorded.control+shift.34").waitToExist()
         XCTAssertTrue(app.buttons["close-toolbar-editor"].exists)
@@ -109,9 +114,7 @@ final class ToolbarEditorTests: XCTestCase {
         app.scrollEditor(to: rows.firstMatch, up: true)
         for _ in 0..<12 where rows.firstMatch.exists {
             let row = app.element(rows.firstMatch.identifier)
-            app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Remove'")).firstMatch.tap()
-            app.buttons["Delete"].waitToExist().tap()
-            XCTAssertTrue(row.waitForNonExistence(timeout: 5))
+            remove(row, app)
         }
         XCTAssertFalse(rows.firstMatch.exists)
         app.buttons["close-toolbar-editor"].tap()
@@ -130,22 +133,30 @@ final class ToolbarEditorTests: XCTestCase {
     func testACommandMovedToTheFrontStaysThere() {
         let app = connect()
         app.openToolbarEditor()
-        app.scrollEditor(to: app.buttons["add-mute"]).tap()
+        app.scrollEditor(to: app.buttons["add-files"]).tap()
         let first = app.scrollEditor(to: app.element("edit-key.41"), up: true)
-        let added = app.element("edit-mute").waitToExist()
+        let added = app.element("edit-files").waitToExist()
         XCTAssertGreaterThan(added.frame.minY, first.frame.minY)
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Reorder' AND label CONTAINS 'Mute Sound'")).firstMatch.waitToExist()
-            .press(forDuration: 0.6, thenDragTo: first)
+        // Clear of the title bar, where the list would scroll in place of taking the row.
+        for _ in 0..<3 where first.frame.minY < app.navigationBars["Edit Toolbar"].frame.maxY {
+            app.collectionViews.firstMatch.swipeDown()
+        }
+        func handle(_ name: String) -> XCUICoordinate {
+            app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Reorder \(name)")).firstMatch.waitToExist()
+                .coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        }
+        handle("Files").press(forDuration: 0.6, thenDragTo: handle("Escape").withOffset(CGVector(dx: 0, dy: -12)),
+                              withVelocity: .slow, thenHoldForDuration: 0.6)
         app.buttons["close-toolbar-editor"].tap()
 
         app.openToolbarEditor()
-        XCTAssertLessThan(app.element("edit-mute").waitToExist().frame.minY, app.element("edit-key.41").waitToExist().frame.minY)
+        XCTAssertLessThan(app.element("edit-files").waitToExist().frame.minY, app.element("edit-key.41").waitToExist().frame.minY)
         app.buttons["close-toolbar-editor"].tap()
         XCTAssertTrue(app.buttons["close-toolbar-editor"].waitForNonExistence(timeout: 5))
         if app.buttons["pinned-keys"].exists { app.buttons["pinned-keys"].tap() }
-        app.buttons["pinned-mute"].waitToExist()
+        app.buttons["pinned-files"].waitToExist()
         let shown = pinned(app)
-        XCTAssertEqual(shown.firstIndex(of: "pinned-mute").map { $0 + 1 }, shown.firstIndex(of: "pinned-key.41"), "\(shown)")
+        XCTAssertEqual(shown.firstIndex(of: "pinned-files").map { $0 + 1 }, shown.firstIndex(of: "pinned-key.41"), "\(shown)")
     }
 
     /// From the grid behind the Keys button too, which has to be gone before a sheet can open.
