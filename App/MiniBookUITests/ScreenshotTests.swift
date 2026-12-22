@@ -579,7 +579,7 @@ final class ScreenshotTests: XCTestCase {
         }
     }
 
-    /// The toolbar's zones: whole, in a phone's landscape, down a side, and with its keys open.
+    /// The toolbar's zones: whole, down a side, with its keys open, at the largest text size, and with a Mac's apps.
     @MainActor
     func testToolbarZones() {
         capture("75-toolbar", autoConnect: true) { app in waitForSession(app) }
@@ -592,15 +592,21 @@ final class ScreenshotTests: XCTestCase {
             app.buttons["collapse-controls"].waitToExist().coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
                 .press(forDuration: 0.15, thenDragTo: left)
         }
-        capture("78-toolbar-landscape", autoConnect: true, settle: 2) { app in
-            waitForSession(app)
-            XCTAssertTrue(app.turnToLandscape())
-        }
-        XCUIDevice.shared.orientation = .portrait
         capture("79-toolbar-keys-open", autoConnect: true) { app in
             waitForSession(app)
             if app.buttons["pinned-keys"].exists { app.buttons["pinned-keys"].tap() }
             app.buttons["pinned-screenshots.selection"].waitToExist()
+        }
+        // The toolbar cannot grow in height, so its names stop short of the accessibility sizes.
+        capture("86-toolbar-largest-text", autoConnect: true, extra: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]) { app in
+            waitForSession(app)
+            if app.buttons["pinned-keys"].exists { app.buttons["pinned-keys"].tap() }
+        }
+        capture("87-toolbar-apps-page", scenario: "mac-apps", autoConnect: true, settle: 2) { app in
+            app.element("desktop-zone").waitToExist(30).tap()
+            app.buttons["apps-show"].waitToExist().tap()
+            app.buttons["Trust"].firstMatch.waitToExist().tap()
+            app.buttons["app-com.apple.mail"].waitToExist()
         }
     }
 
@@ -615,8 +621,17 @@ final class ScreenshotTests: XCTestCase {
                 .press(forDuration: 0.15, thenDragTo: left)
         }
         captureSlide("83-toolbar-app-switch-laptop-simulated-fold", extra: ["-MiniBookFoldOverride", "docked"])
-        captureSlide("84-toolbar-app-switch-landscape", settle: 2) { app in XCTAssertTrue(app.turnToLandscape()) }
-        XCUIDevice.shared.orientation = .portrait
+    }
+
+    @MainActor
+    func testToolbarInLandscape() throws {
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = XCUIApplication.minibook(autoConnect: true)
+        waitForSession(app)
+        try XCTSkipUnless(app.turnToLandscape(), "The simulator must support rotation")
+        app.terminate()
+        capture("78-toolbar-landscape", autoConnect: true, settle: 2) { app in waitForSession(app) }
+        captureSlide("84-toolbar-app-switch-landscape", settle: 2)
     }
 
     @MainActor private var heldName: String?

@@ -83,7 +83,10 @@ final class ToolbarZoneTests: XCTestCase {
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
         let left = app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.5))
         app.buttons["collapse-controls"].coordinate(withNormalizedOffset: centre).press(forDuration: 0.15, thenDragTo: left)
-        let zones = ["more-menu", "desktop-zone", "pinned-key.41", "show-trackpad"].map { app.element($0).waitToExist() }
+        // A phone's side edge has room for the keys themselves, unless the clock is in its way.
+        app.element("show-trackpad").waitToExist()
+        let keys = app.element("pinned-key.41").waitForExistence(timeout: 3) ? "pinned-key.41" : "pinned-keys"
+        let zones = ["more-menu", "desktop-zone", keys, "show-trackpad"].map { app.element($0).waitToExist() }
         for (above, below) in zip(zones, zones.dropFirst()) { XCTAssertLessThan(above.frame.maxY, below.frame.minY) }
         app.buttons["collapse-controls"].tap()
         app.buttons["expand-controls"].waitToExist()
@@ -91,6 +94,21 @@ final class ToolbarZoneTests: XCTestCase {
         app.buttons["expand-controls"].tap()
         for zone in zones { zone.waitToExist() }
         XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses, 0 clicks"))
+    }
+
+    @MainActor
+    func testVoiceOverHasANameForEveryControl() throws {
+        let app = connect()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        let strip = app.element("control-strip")
+        for button in strip.buttons.allElementsBoundByIndex { XCTAssertFalse(button.label.isEmpty, button.identifier) }
+        XCTAssertEqual(app.element("desktop-zone").label, "App Switcher")
+        let frame = strip.frame
+        try app.performAccessibilityAudit(for: [.sufficientElementDescription, .trait]) { issue in
+            // Only the toolbar is this test's.
+            guard let element = issue.element else { return true }
+            return !frame.contains(element.frame)
+        }
     }
 
     /// Between the islands a touch is the desktop's.

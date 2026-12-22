@@ -398,6 +398,7 @@ struct PinnedKeysButton: View {
     let commands: [SessionCommand]
     @State private var isOpen = false
     @ScaledMetric(relativeTo: .caption) private var cell: CGFloat = 76
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
         let keys = SessionCommand.pinnedKeys
@@ -408,33 +409,46 @@ struct PinnedKeysButton: View {
             .accessibilityShowsLargeContentViewer { Label(keys.title, systemImage: keys.systemImage ?? "") }
             .accessibilityIdentifier(keys.identifier() ?? "")
             .popover(isPresented: $isOpen) {
-                let width = min(cell, 104)
-                LazyVGrid(columns: Array(repeating: GridItem(.fixed(width), spacing: 8), count: min(3, commands.count)), spacing: 8) {
-                    ForEach(commands, id: \.self) { command in
-                        Button {
-                            session.run(command)
-                            // A key may be wanted again. A shortcut has changed what is on screen.
-                            if case .key = command {} else { isOpen = false }
-                        } label: {
-                            VStack(spacing: 4) {
-                                PinnedKeyFace(command: command, size: 20)
-                                Text(command.title).font(.caption).lineLimit(2).minimumScaleFactor(0.7).multilineTextAlignment(.center)
-                            }
-                            .padding(4)
-                            .frame(width: width)
-                            // Room for a name on two lines, so that every key is as tall.
-                            .frame(minHeight: cell * 0.9)
-                            .background(.white.opacity(0.12), in: .rect(cornerRadius: 12))
-                            .contentShape(.rect)
+                Group {
+                    // Names this large need a line each.
+                    if textSize.isAccessibilitySize {
+                        ScrollView { VStack(spacing: 8) { ForEach(commands, id: \.self, content: key) } }
+                            .frame(width: 300)
+                            .scrollBounceBehavior(.basedOnSize)
+                    } else {
+                        LazyVGrid(columns: Array(repeating: GridItem(.fixed(cell), spacing: 8), count: min(3, commands.count)), spacing: 8) {
+                            ForEach(commands, id: \.self, content: key)
                         }
-                        .buttonStyle(StripButtonStyle())
-                        .accessibilityLabel(command.title)
-                        .accessibilityIdentifier(command.pinnedIdentifier)
                     }
                 }
                 .padding(12)
                 .presentationCompactAdaptation(.popover)
                 .environment(\.colorScheme, .dark)
             }
+    }
+
+    private func key(_ command: SessionCommand) -> some View {
+        let isLarge = textSize.isAccessibilitySize
+        let layout = isLarge ? AnyLayout(HStackLayout(spacing: 12)) : AnyLayout(VStackLayout(spacing: 4))
+        return Button {
+            session.run(command)
+            // A key may be wanted again. A shortcut has changed what is on screen.
+            if case .key = command {} else { isOpen = false }
+        } label: {
+            layout {
+                PinnedKeyFace(command: command, size: 20).frame(minWidth: isLarge ? 44 : 0)
+                Text(command.title).font(.caption).lineLimit(2).minimumScaleFactor(0.7)
+                    .multilineTextAlignment(isLarge ? .leading : .center)
+            }
+            .padding(isLarge ? 10 : 4)
+            .frame(maxWidth: .infinity, alignment: isLarge ? .leading : .center)
+            // Room for a name on two lines, so that every key is as tall.
+            .frame(minHeight: isLarge ? 44 : cell * 0.9)
+            .background(.white.opacity(0.12), in: .rect(cornerRadius: 12))
+            .contentShape(.rect)
+        }
+        .buttonStyle(StripButtonStyle())
+        .accessibilityLabel(command.title)
+        .accessibilityIdentifier(command.pinnedIdentifier)
     }
 }
