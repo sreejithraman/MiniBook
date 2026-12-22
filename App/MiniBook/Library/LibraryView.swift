@@ -12,6 +12,8 @@ import MiniBookKit
 struct LibraryView: View {
     let environment: AppEnvironment
 
+    /// This window, for the unsaved work in it.
+    @State private var window = UUID()
     @State private var editor: ComputerEditorModel?
     @State private var helpTopic: HelpTopic?
     @State private var pendingDeletion: LibraryModel.Item?
@@ -41,7 +43,6 @@ struct LibraryView: View {
                 editor = nil
                 library.delete(model.configuration.id)
             }
-            .environment(sessions)
         }
         .sheet(item: $helpTopic) { topic in
             HelpSheet(topic: topic)
@@ -55,7 +56,11 @@ struct LibraryView: View {
         .fullScreenCover(item: $sessions.presented) { session in
             SessionScreen(session: session)
                 .environment(\.launchOptions, environment.options)
-                .environment(sessions)
+                .environment(\.unsavedWorkContext, unsavedWorkContext(in: session.id))
+        }
+        .environment(\.unsavedWorkContext, unsavedWorkContext(in: window))
+        .onChange(of: scenePhase == .active && sessions.canOpenRequest(in: window), initial: true) { _, opens in
+            if opens, let computer = sessions.requested { sessions.open(computer) }
         }
         .onChange(of: sessions.presented == nil) { _, dismissed in
             guard dismissed else {
@@ -63,7 +68,7 @@ struct LibraryView: View {
                 return
             }
             library.reload()
-            if let id = sessions.editRequest {
+            if let id = sessions.editRequest, !sessions.holdsUnsavedWork(in: window) {
                 sessions.editRequest = nil
                 editor = library.editor(for: id)
             }
@@ -309,8 +314,19 @@ struct LibraryView: View {
     }
 
     /// Siri, a widget or a control can open a session while the library shows a sheet, which would
-    /// keep the session from the screen. An editor with changes has asked first (``SessionStore/request(_:)``).
+    /// keep the session from the screen. Unsaved work stays: another window opened the session.
     private func makeWayForSession() {
+        if !sessions.holdsUnsavedWork(in: window) { closeSheets() }
+    }
+
+    private func unsavedWorkContext(in place: UUID) -> UnsavedWorkContext {
+        UnsavedWorkContext(sessions: sessions, place: place) { computer in
+            closeSheets()
+            sessions.open(computer)
+        }
+    }
+
+    private func closeSheets() {
         editor = nil
         helpTopic = nil
         pendingDeletion = nil

@@ -19,7 +19,7 @@ import Testing
 
     private func query(_ computers: [ComputerSummary] = Self.computers) -> ComputerQuery {
         ComputerQuery(computers: ComputerIntentServices(
-            directory: { ComputerDirectory(computers) }, connect: { _ in }, disconnect: { _ in [] }
+            directory: { ComputerDirectory(computers) }, connect: { _ in }, disconnect: { _ in nil }
         ))
     }
 

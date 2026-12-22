@@ -36,7 +36,8 @@ Each layer depends only on the ones below it.
   runs the app's `ConnectComputerIntent` in the app, which opens it.
 - **One session at a time.** Siri, a widget or a control can ask for another computer while a session
   is open. `SessionStore` ends that session first: nothing would show it any more, and both would
-  share this device's clipboard. A view with unsaved work (`holdsUnsavedWork`) asks before that.
+  share this device's clipboard. A view with unsaved work (`holdsUnsavedWork`) asks before it is lost.
+  On iPad a window with none opens the session, and the others keep their work.
 - **Apple's protocol is written here, not added to LibVNCClient.** It differs from RFB in the login,
   an encrypted record layer that starts mid-stream, about fifteen messages and a separate media path.
   LibVNCClient serves every other VNC server.

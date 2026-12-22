@@ -223,6 +223,12 @@ private struct SessionWindow: View {
     let window: SessionWindowID?
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dismissWindow) private var dismissWindow
+    @Environment(\.scenePhase) private var scenePhase
+
+    /// Whether someone waits for the library: to show a session, or to ask before it opens one.
+    private var libraryIsNeeded: Bool {
+        environment.options.isUITestMode || environment.sessions.presented != nil || environment.sessions.requested != nil
+    }
 
     var body: some View {
         if let window, environment.sessions.session(id: window.sessionID) != nil {
@@ -230,8 +236,9 @@ private struct SessionWindow: View {
             DisplayWindowContent(controller: .shared)
         } else {
             ContentUnavailableView("Session Ended", systemImage: "display", description: Text("This session is no longer open."))
-                .task(id: environment.sessions.presented?.id) {
-                    if environment.options.isUITestMode || environment.sessions.presented != nil { giveWayToTheLibrary() }
+                // Active, so that it is not taken for the window behind.
+                .onChange(of: scenePhase == .active && libraryIsNeeded, initial: true) { _, givesWay in
+                    if givesWay { giveWayToTheLibrary() }
                 }
         }
     }
@@ -245,7 +252,6 @@ private struct SessionWindow: View {
             $0.session.role == .windowApplication && [.foregroundActive, .foregroundInactive].contains($0.activationState)
         }
         guard onScreen.count < 2 else { return }
-        // Not one on screen: this window's own scene may still be on its way to active.
         let behind = application.openSessions.first { session in
             guard let state = session.scene?.activationState else { return true }
             return state == .background || state == .unattached

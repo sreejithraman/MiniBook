@@ -207,12 +207,16 @@ final class SystemSurfaceChecks: XCTestCase {
         capture("4-asks-first", of: minibook)
         minibook.buttons["Keep Editing"].tap()
         XCTAssertEqual(address.waitToExist().value as? String, "unfinished.invalid", "the editor keeps what was typed")
-        XCUIDevice.shared.press(.home)
-        label("Connect to Workstation", in: springboard).waitToExist().tap()
-        minibook.buttons["Discard and Connect"].waitToExist().tap()
-        assertSession(with: "Workstation", in: minibook, "the widget connects past an open editor", shot: "4-connect-past-editor")
+        // The answer is for the computer asked for last.
+        for computer in ["Workstation", "Studio Mac"] {
+            XCUIDevice.shared.press(.home)
+            label("Connect to \(computer)", in: springboard).waitToExist().tap()
+            minibook.buttons["Discard and Connect"].waitToExist()
+        }
+        minibook.buttons["Discard and Connect"].tap()
+        assertSession(with: "Studio Mac", in: minibook, "the widget connects past an open editor", shot: "4-connect-past-editor")
         minibook.buttons["Disconnect"].firstMatch.waitToExist().tap()
-        minibook.buttons["computer-Workstation"].waitToExist()
+        minibook.buttons["computer-Studio Mac"].waitToExist()
 
         // A sheet with nothing to lose closes by itself.
         minibook.buttons["add-computer"].firstMatch.tap()
@@ -242,6 +246,50 @@ final class SystemSurfaceChecks: XCTestCase {
         minibook.buttons["Discard and Connect"].waitToExist().tap()
         assertSession(with: "Workstation", in: minibook, "the widget replaces a session with a sheet open", shot: "6-connect-past-text")
         minibook.terminate()
+    }
+
+    /// An SSH key being imported is asked about too, from the library and over an editor with changes.
+    @MainActor
+    func test7UnsavedKey() {
+        let minibook = XCUIApplication()
+        minibook.launch()
+        minibook.buttons["More"].firstMatch.waitToExist().tap()
+        minibook.buttons["SSH Keys"].firstMatch.waitToExist().tap()
+        nameImportedKey(in: minibook)
+        widgetLink(to: "Workstation").tap()
+        minibook.buttons["Keep Editing"].waitToExist().tap()
+        XCTAssertEqual(minibook.textFields["ssh-key-name"].waitToExist().value as? String, "Work key")
+        widgetLink(to: "Workstation").tap()
+        minibook.buttons["Discard and Connect"].waitToExist().tap()
+        assertSession(with: "Workstation", in: minibook, "the widget connects past a key", shot: "7-connect-past-key")
+        minibook.buttons["Disconnect"].firstMatch.waitToExist().tap()
+
+        minibook.buttons["add-computer"].firstMatch.waitToExist().tap()
+        minibook.textFields["address"].waitToExist().tap()
+        minibook.textFields["address"].typeText("unfinished.invalid\n")
+        let manage = minibook.buttons["Manage SSH Keys"]
+        for _ in 0..<8 where !(manage.exists && manage.isHittable) {
+            minibook.swipeUp()
+            let ssh = minibook.buttons["SSH"].firstMatch
+            if !manage.exists, ssh.exists, ssh.isHittable { ssh.tap() }
+        }
+        manage.tap()
+        nameImportedKey(in: minibook)
+        widgetLink(to: "Studio Mac").tap()
+        minibook.buttons["Discard and Connect"].waitToExist()
+        capture("7-asks-about-key", of: minibook)
+        minibook.buttons["Discard and Connect"].tap()
+        assertSession(with: "Studio Mac", in: minibook, "one answer covers the key and the editor", shot: "7-connect-past-both")
+        minibook.terminate()
+    }
+
+    @MainActor
+    private func nameImportedKey(in minibook: XCUIApplication) {
+        minibook.buttons["add-ssh-key"].firstMatch.waitToExist().tap()
+        minibook.buttons["Import Existing Key"].firstMatch.waitToExist().tap()
+        let name = minibook.textFields["ssh-key-name"].waitToExist()
+        name.tap()
+        name.typeText("Work key")
     }
 
     /// Adds a Connect control for Studio Mac to Control Center and uses it.

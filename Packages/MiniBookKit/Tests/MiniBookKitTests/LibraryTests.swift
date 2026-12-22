@@ -187,6 +187,13 @@ private enum StoreBeforeRemoteNames {
         let again = try #require(library.editor(for: saved.id))
         #expect(again.password == "secret")
         #expect(!again.hasChanges)
+        again.awayAddress = "office.local:"
+        #expect(again.hasChanges, "not an address yet, but typed")
+        again.awayAddress = ""
+        again.portText = "70000"
+        #expect(again.hasChanges)
+        again.portText = "5901"
+        #expect(!again.hasChanges)
         again.configuration.name = "Studio"
         again.password = ""
         #expect(again.hasChanges)

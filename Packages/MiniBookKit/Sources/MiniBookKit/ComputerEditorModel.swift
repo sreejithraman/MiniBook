@@ -143,7 +143,13 @@ public final class ComputerEditorModel: Identifiable {
     }
 
     public var hasChanges: Bool {
-        resolved() != original || password != originalPassword || tunnelPassword != originalTunnelPassword
+        resolved() != original || password != originalPassword || tunnelPassword != originalTunnelPassword || hasUnusableText
+    }
+
+    /// Text ``resolved()`` leaves out, which was never saved like that.
+    private var hasUnusableText: Bool {
+        !isPortValid || !isTunnelPortValid
+            || !awayAddress.trimmingCharacters(in: .whitespaces).isEmpty && ParsedAddress(awayAddress) == nil
     }
 
     /// Shown under the address field once something invalid has been typed.

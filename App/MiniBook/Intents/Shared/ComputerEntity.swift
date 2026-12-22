@@ -83,14 +83,14 @@ final class ComputerIntentServices: Sendable {
     let directory: @Sendable () async -> ComputerDirectory
     /// Opens a session with a saved computer and shows it.
     let connect: @Sendable (_ id: UUID) async throws -> Void
-    /// Ends the session with a computer, or every session for `nil`; returns the names of the
-    /// computers it disconnected from.
-    let disconnect: @Sendable (_ id: UUID?) async -> [String]
+    /// Ends the session with a computer, or whichever is open for `nil`; returns the name of the
+    /// computer it disconnected from, if any.
+    let disconnect: @Sendable (_ id: UUID?) async -> String?
 
     init(
         directory: @escaping @Sendable () async -> ComputerDirectory,
         connect: @escaping @Sendable (UUID) async throws -> Void,
-        disconnect: @escaping @Sendable (UUID?) async -> [String]
+        disconnect: @escaping @Sendable (UUID?) async -> String?
     ) {
         self.directory = directory
         self.connect = connect

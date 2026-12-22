@@ -47,9 +47,9 @@ extension ComputerIntentServices {
             },
             disconnect: { @MainActor id in
                 await bootstrap.start()
-                guard let environment = bootstrap.environment else { return [] }
+                guard let environment = bootstrap.environment else { return nil }
                 guard let id else { return environment.sessions.disconnect() }
-                guard let record = environment.repository.record(id: id) else { return [] }
+                guard let record = environment.repository.record(id: id) else { return nil }
                 return environment.sessions.disconnect(from: record.configuration)
             }
         )

@@ -13,10 +13,11 @@ public final class SessionStore {
     public private(set) var sessions: [SessionModel] = []
     /// The session shown full screen over the library.
     public var presented: SessionModel?
-    /// Set by a view while it holds work that opening a session would discard.
-    @ObservationIgnored public var holdsUnsavedWork = false
-    /// The computer ``request(_:)`` was for, while the view with the unsaved work asks about it.
+    /// The computer ``request(_:)`` was for, while there is unsaved work to ask about.
     public var requested: ComputerConfiguration?
+    /// The views with work that could be lost, the one on top last, and what each would be lost with:
+    /// a window of the library or a session, by identifier.
+    private var unsavedWork: [(view: UUID, place: UUID)] = []
     /// A computer whose editor should open, set when a failed session asks to edit its connection.
     public var editRequest: UUID?
 
@@ -41,14 +42,35 @@ public final class SessionStore {
         sessions.first { $0.id == id }
     }
 
-    /// Opens a session for someone outside the app's own windows: Siri, a widget or a control. Work
-    /// not saved yet is asked about first, by the view that holds it.
+    /// Opens a session for someone outside the app's own windows: Siri, a widget or a control. With
+    /// unsaved work anywhere it is up to the window in front: one with nothing to lose opens the
+    /// session (``canOpenRequest(in:)``), and otherwise the view with the work asks.
     public func request(_ computer: ComputerConfiguration) {
-        if holdsUnsavedWork, presented == nil || presented?.computer.id != Self.opened(computer).id {
-            requested = computer
-        } else {
+        if unsavedWork.isEmpty || presented?.computer.id == Self.opened(computer).id {
             open(computer)
+        } else {
+            requested = computer
         }
+    }
+
+    public func setUnsavedWork(_ isHeld: Bool, by view: UUID, in place: UUID) {
+        unsavedWork.removeAll { $0.view == view }
+        if isHeld { unsavedWork.append((view, place)) }
+    }
+
+    /// Whether this view asks about ``requested``, for all the work in its place.
+    public func asksAboutRequest(_ view: UUID, in place: UUID) -> Bool {
+        requested != nil && unsavedWork.last { $0.place == place }?.view == view
+    }
+
+    public func holdsUnsavedWork(in place: UUID) -> Bool {
+        unsavedWork.contains { $0.place == place }
+    }
+
+    /// Whether a session opened from this window of the library would discard nothing. Other windows
+    /// keep their unsaved work, but the session on screen ends.
+    public func canOpenRequest(in window: UUID) -> Bool {
+        requested != nil && !holdsUnsavedWork(in: window) && !(presented.map { holdsUnsavedWork(in: $0.id) } ?? false)
     }
 
     /// Opens a session with a computer and presents it; an already open one is brought back instead.
@@ -59,6 +81,7 @@ public final class SessionStore {
     public func open(_ computer: ComputerConfiguration, kind: ComputerKind? = nil) -> SessionModel {
         let computer = Self.opened(computer)
         requested = nil
+        editRequest = nil
         if let existing = sessions.first(where: { $0.computer.id == computer.id }) {
             presented = existing
             return existing
@@ -77,13 +100,13 @@ public final class SessionStore {
         return session
     }
 
-    /// Ends the session with a computer, or every session; returns the names of the computers.
+    /// Ends the session with a computer, or whichever is open; returns the name of its computer.
     @discardableResult
-    public func disconnect(from computer: ComputerConfiguration? = nil) -> [String] {
+    public func disconnect(from computer: ComputerConfiguration? = nil) -> String? {
         let id = computer.map { Self.opened($0).id }
-        let ending = sessions.filter { id == nil || $0.computer.id == id }
-        for session in ending { session.disconnect() }
-        return ending.map(\.computer.displayName)
+        guard let session = sessions.first(where: { id == nil || $0.computer.id == id }) else { return nil }
+        session.disconnect()
+        return session.computer.displayName
     }
 
     /// What a session with `computer` is really with: the original “demo” address keeps working

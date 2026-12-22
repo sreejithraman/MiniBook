@@ -24,6 +24,6 @@ extension ComputerIntentServices {
     static let widgets = ComputerIntentServices(
         directory: { SharedContainer.directory },
         connect: { _ in throw ComputerIntentError.needsApp },
-        disconnect: { _ in [] }
+        disconnect: { _ in nil }
     )
 }

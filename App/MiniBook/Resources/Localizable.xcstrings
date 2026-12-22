@@ -9,6 +9,9 @@
     },
     "%@ declined your request to share the display." : {},
     "%@ is using this computer" : {},
+    "%@ isn’t connected." : {
+      "comment" : "Disconnect found no session with the computer it was asked to end one with."
+    },
     "%@, Invalid" : {},
     "%@, let go to copy" : {},
     "%lld computers" : {
@@ -117,16 +120,13 @@
     "Discard Changes" : {},
     "Discard Draft" : {},
     "Discard this draft?" : {},
-    "Discard your changes and connect to %@?" : {},
+    "Discard your changes and connect?" : {},
     "Discard your changes?" : {},
     "Disconnect" : {},
     "Disconnect ${computer}" : {},
     "Disconnect from ${computer}" : {},
     "Disconnected from %@." : {
       "comment" : "Disconnect ended the session with one computer, named."
-    },
-    "Disconnected from %lld computers." : {
-      "comment" : "Disconnect ended several sessions."
     },
     "Dismiss" : {},
     "Display" : {},
@@ -229,7 +229,7 @@
     "Keypad Plus" : {},
     "Keys" : {},
     "Known Hosts" : {},
-    "Leave empty to end every session." : {
+    "Leave empty to end whichever session is open." : {
       "comment" : "Help for the Disconnect action's computer."
     },
     "Left Arrow" : {},
