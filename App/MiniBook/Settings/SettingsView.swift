@@ -19,7 +19,6 @@ struct SettingsView: View {
 
     private var keyboard = LaptopKeyboardSettings()
     @State private var preferences = SessionPreferences()
-    @State private var icon = AppIcon.current
 
     private var version: String {
         let info = Bundle.main.infoDictionary
@@ -92,7 +91,7 @@ struct SettingsView: View {
                         .accessibilityIdentifier("keyboard-clicks")
                 }
                 if UIApplication.shared.supportsAlternateIcons {
-                    Section("App Icon") { AppIconPicker(selection: $icon) }
+                    Section("App Icon") { AppIconPicker() }
                 }
                 Section("About") {
                     LabeledContent {
@@ -101,7 +100,7 @@ struct SettingsView: View {
                         Label {
                             Text("MiniBook")
                         } icon: {
-                            Image(icon.picture)
+                            Image(AppIconChoice.shared.icon.picture)
                                 .resizable()
                                 .frame(width: 28, height: 28)
                         }

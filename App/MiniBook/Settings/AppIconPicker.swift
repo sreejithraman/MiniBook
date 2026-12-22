@@ -8,12 +8,6 @@ import UIKit
 enum AppIcon: String, CaseIterable {
     case mac, both, omarchy
 
-    /// The icon in use.
-    @MainActor static var current: AppIcon {
-        let name = UIApplication.shared.alternateIconName
-        return allCases.first { $0.alternateName == name } ?? .mac
-    }
-
     /// Its name in the asset catalogue, and none for the app's own icon, which a Dev app replaces.
     var alternateName: String? {
         switch self {
@@ -40,19 +34,45 @@ enum AppIcon: String, CaseIterable {
     }
 }
 
+/// The icon in use, the same in every window.
+@MainActor @Observable final class AppIconChoice {
+    static let shared = AppIconChoice()
+
+    private(set) var icon = AppIconChoice.installed
+    @ObservationIgnored private var isChanging = false
+
+    private static var installed: AppIcon {
+        let name = UIApplication.shared.alternateIconName
+        return AppIcon.allCases.first { $0.alternateName == name } ?? .mac
+    }
+
+    func choose(_ new: AppIcon) async throws {
+        guard new != icon, !isChanging else { return }
+        isChanging = true
+        defer { isChanging = false }
+        // The system answers only once its own alert is closed, so the choice shows first.
+        icon = new
+        do {
+            try await UIApplication.shared.setAlternateIconName(new.alternateName)
+        } catch {
+            icon = Self.installed
+            throw error
+        }
+    }
+}
+
 /// Chooses the app's icon, side by side, or one above another in the largest text sizes.
 struct AppIconPicker: View {
-    @Binding var selection: AppIcon
     @State private var problem: String?
-    @State private var isChanging = false
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
+        let selection = AppIconChoice.shared.icon
         let stacks = dynamicTypeSize.isAccessibilitySize
         let layout = stacks ? AnyLayout(VStackLayout(alignment: .leading, spacing: 16)) : AnyLayout(HStackLayout(spacing: 0))
         layout {
             ForEach(AppIcon.allCases, id: \.self) { icon in
-                Button { choose(icon) } label: { choice(icon, stacks: stacks) }
+                Button { choose(icon) } label: { choice(icon, isSelected: icon == selection, stacks: stacks) }
                     .buttonStyle(.plain)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(icon.title)
@@ -68,7 +88,7 @@ struct AppIconPicker: View {
         }
     }
 
-    private func choice(_ icon: AppIcon, stacks: Bool) -> some View {
+    private func choice(_ icon: AppIcon, isSelected: Bool, stacks: Bool) -> some View {
         let layout = stacks ? AnyLayout(HStackLayout(spacing: 16)) : AnyLayout(VStackLayout(spacing: 8))
         return layout {
             Image(icon.picture)
@@ -77,26 +97,19 @@ struct AppIconPicker: View {
             Text(icon.title)
                 .font(.subheadline)
                 .frame(maxWidth: stacks ? .infinity : nil, alignment: .leading)
-            Image(systemName: icon == selection ? "checkmark.circle.fill" : "circle")
+            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                 .font(.title3)
-                .foregroundStyle(icon == selection ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
+                .foregroundStyle(isSelected ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
         }
         .frame(maxWidth: .infinity)
         .contentShape(.rect)
     }
 
     private func choose(_ icon: AppIcon) {
-        guard icon != selection, !isChanging else { return }
-        let previous = selection
-        // The system answers only once its own alert is closed, so the choice shows first.
-        selection = icon
-        isChanging = true
         Task {
-            defer { isChanging = false }
             do {
-                try await UIApplication.shared.setAlternateIconName(icon.alternateName)
+                try await AppIconChoice.shared.choose(icon)
             } catch {
-                selection = previous
                 problem = error.localizedDescription
             }
         }

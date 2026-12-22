@@ -604,17 +604,16 @@ final class SessionFlowTests: XCTestCase {
             XCTAssertTrue(app.buttons["app-icon-\(icon)"].wait(for: \.isSelected, toEqual: true, timeout: 5))
         }
 
-        let first = openIcons()
+        var app = openIcons()
         // A run that stopped halfway leaves its icon.
-        if !first.buttons["app-icon-mac"].isSelected { choose("mac", in: first) }
-        choose("both", in: first)
-        choose("omarchy", in: first)
-        XCTAssertFalse(first.buttons["app-icon-both"].isSelected)
-        first.terminate()
-
-        let second = openIcons()
-        XCTAssertTrue(second.buttons["app-icon-omarchy"].isSelected)
-        choose("mac", in: second)
+        if !app.buttons["app-icon-mac"].isSelected { choose("mac", in: app) }
+        for icon in ["both", "omarchy", "mac"] {
+            choose(icon, in: app)
+            // A new launch asks the system which icon it has.
+            app.terminate()
+            app = openIcons()
+            XCTAssertTrue(app.buttons["app-icon-\(icon)"].isSelected, "\(icon) was not kept")
+        }
     }
 
     @MainActor
