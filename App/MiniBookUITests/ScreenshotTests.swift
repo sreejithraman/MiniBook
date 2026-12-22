@@ -41,6 +41,13 @@ final class ScreenshotTests: XCTestCase {
         prepare(app)
         // Let the last layout pass and a fresh remote frame reach the screen.
         Thread.sleep(forTimeInterval: settle)
+        save(name)
+        app.terminate()
+    }
+
+    /// Saves what is showing.
+    @MainActor
+    private func save(_ name: String) {
         let screenshot = XCUIScreen.main.screenshot()
         let file = outputDirectory.appending(path: "\(name)-\(appearance).png")
         do {
@@ -52,7 +59,6 @@ final class ScreenshotTests: XCTestCase {
         attachment.name = "\(name)-\(appearance)"
         attachment.lifetime = .keepAlways
         add(attachment)
-        app.terminate()
     }
 
     @MainActor
@@ -596,6 +602,41 @@ final class ScreenshotTests: XCTestCase {
             if app.buttons["pinned-keys"].exists { app.buttons["pinned-keys"].tap() }
             app.buttons["pinned-screenshots.selection"].waitToExist()
         }
+    }
+
+    /// What a finger held on the Desktop zone sees, which is gone by the time it lifts.
+    @MainActor
+    func testDesktopZoneSlides() {
+        captureSlide("80-toolbar-app-switch")
+        captureSlide("81-toolbar-workspace-slide", scenario: "omarchy")
+        captureSlide("82-toolbar-app-switch-down-the-side", settle: 1) { app in
+            let left = app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.5))
+            app.buttons["collapse-controls"].waitToExist().coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                .press(forDuration: 0.15, thenDragTo: left)
+        }
+        captureSlide("83-toolbar-app-switch-laptop-simulated-fold", extra: ["-MiniBookFoldOverride", "docked"])
+        captureSlide("84-toolbar-app-switch-landscape", settle: 2) { app in XCTAssertTrue(app.turnToLandscape()) }
+        XCUIDevice.shared.orientation = .portrait
+    }
+
+    @MainActor
+    private func captureSlide(_ name: String, scenario: String? = nil, extra: [String] = [], settle: TimeInterval = 0,
+                              prepare: (XCUIApplication) -> Void = { _ in }) {
+        let app = XCUIApplication.minibook(scenario: scenario, autoConnect: true, extra: extra)
+        let zone = app.element("desktop-zone").waitToExist(30)
+        prepare(app)
+        Thread.sleep(forTimeInterval: settle)
+        let start = zone.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let isDownTheSide = app.element("control-strip").exists && app.element("control-strip").frame.height > app.element("control-strip").frame.width
+        // The press spins the main run loop until the finger lifts.
+        let shot = Timer.scheduledTimer(withTimeInterval: 2.5, repeats: false) { _ in
+            MainActor.assumeIsolated { self.save(name) }
+        }
+        start.press(forDuration: 0.6, thenDragTo: start.withOffset(isDownTheSide ? CGVector(dx: 0, dy: 45) : CGVector(dx: 45, dy: 0)),
+                    withVelocity: .default, thenHoldForDuration: 4)
+        XCTAssertFalse(shot.isValid, "the picture must be taken while the finger is down")
+        shot.invalidate()
+        app.terminate()
     }
 
     @MainActor
