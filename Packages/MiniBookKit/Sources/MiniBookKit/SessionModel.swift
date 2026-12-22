@@ -124,7 +124,7 @@ public final class SessionModel: Identifiable {
     private var isPasswordRequestAnswered = false
     private var loginPasswordsOnTheirWay = 0
     /// The check the device owner passes for protected secrets on this device; nil without one.
-    @ObservationIgnored private var ownerCheck: OwnerCheck?
+    private var ownerCheck: OwnerCheck?
     /// The remote screen has been black for a while, most likely asleep. ``wakeRemoteScreen()`` wakes it.
     public private(set) var isRemoteScreenAsleep = false
     @ObservationIgnored private var sleepingScreen = SleepingScreen()
