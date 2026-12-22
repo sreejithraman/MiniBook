@@ -24,13 +24,8 @@ extension Image {
     /// not known. All are symbols, so they take the font and baseline of the text around them.
     init(kind: ComputerKind?) {
         switch kind {
-        case .macBook: self.init(systemName: "macbook")
-        case .macMini: self.init(systemName: "macmini")
-        case .macStudio: self.init(systemName: "macstudio")
-        case .macPro: self.init(systemName: "macpro.gen3")
-        case .iMac, .mac: self.init(systemName: "desktopcomputer")
         case .omarchy: self.init(.omarchyLogo)
-        case nil: self.init(systemName: "display")
+        default: self.init(systemName: kind.symbolName)
         }
     }
 }

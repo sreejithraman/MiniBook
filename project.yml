@@ -105,6 +105,7 @@ targets:
       # The intents its widgets and controls offer, which the system runs in the app.
       - path: App/MiniBook/Intents/Shared
       - path: App/MiniBook/Library/ComputerKindImage.swift
+      - path: App/MiniBook/Resources/Shared.xcassets
     dependencies:
       # Not MiniBookKit, which would bring every back end into the extension.
       - package: MiniBookLibraries
