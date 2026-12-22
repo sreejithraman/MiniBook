@@ -627,6 +627,7 @@ public final class ARDSession: RemoteSession {
             // Settled by the first layout.
             shared.capabilities.curtain = core.curtainCapability(for: shared)
             shared.capabilities.touch = core.touchCapability(for: shared)
+            shared.capabilities.remoteActions = core.remoteActionsCapability(for: shared)
         }
         await engine.start()
         let task = Task { [engine] in await engine.run() }
@@ -749,7 +750,6 @@ public final class ARDSession: RemoteSession {
         } else {
             capabilities.fileDrag = .available(core.fileDrags)
         }
-        capabilities.remoteActions = .unavailable(.notSupportedByBackend)
         return capabilities
     }
 }
@@ -831,6 +831,30 @@ final class ARDControl: SessionControl {
     func setControlMode(_ mode: ControlMode) async throws {
         guard let core else { throw ARDError.closedByPeer }
         core.setControlMode(mode)
+    }
+}
+
+/// What a Mac's Dock does for a keysym of Apple's own, whatever the Mac's keyboard shortcuts are.
+/// Launchpad is left out: its keysym opens the Applications panel that replaced it in macOS 26.
+final class ARDActions: RemoteActions {
+    private weak let core: ARDSessionCore?
+
+    init(core: ARDSessionCore) {
+        self.core = core
+    }
+
+    static let keysyms: [RemoteAction: UInt32] = [
+        .missionControl: X11Keysym.appleMissionControl,
+        .appExpose: X11Keysym.appleAppExpose,
+        .showDesktop: X11Keysym.appleShowDesktop,
+    ]
+
+    var supportedActions: Set<RemoteAction> { Set(Self.keysyms.keys) }
+
+    func perform(_ action: RemoteAction) async throws {
+        guard let core, !core.shared.withLock({ $0.state.isDisconnected }) else { throw ARDError.closedByPeer }
+        guard let keysym = Self.keysyms[action] else { throw ARDError.unsupported("\(action)") }
+        core.press(keysym)
     }
 }
 

@@ -712,7 +712,10 @@ way, by the brightness level the Mac itself reports:
   the system-defined events a Mac's own volume and media keys make.
 - MiniBook's laptop keyboard sends Mission Control as `0x1008FD02`, once as a press and never held
   (both backends treat every `0x1008FDxx` keysym so), and Spotlight as ⌘Space, which needs no sealed
-  input. Brightness, Dictation and Do Not Disturb go as their key codes, each as one tap when
+  input. More's Mission Control, App Exposé and Show Desktop go as `0x1008FD02`, `FD03` and `FD01`,
+  also once as a press. Launchpad isn't offered: macOS 26 replaced it with the Applications panel
+  that `0x1008FD00` opens. All three act in High Performance too, on its virtual display *(live,
+  2026-12-22)*. Brightness, Dictation and Do Not Disturb go as their key codes, each as one tap when
   pressed, and only where input is sealed (`SessionInfo.takesMacKeyCodes`); elsewhere F1, F2, F5 and
   F6 stay F-keys. The row appears only through a Mac's own Screen Sharing
   (`SessionInfo.takesMacKeys`).

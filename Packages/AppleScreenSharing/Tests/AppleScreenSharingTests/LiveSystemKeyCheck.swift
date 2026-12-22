@@ -11,6 +11,7 @@ import Testing
 
 /// Which of a MacBook's top-row keys a Mac acts on when they come through Screen Sharing, and in
 /// which form: Apple's own keysyms, X11's media keysyms, a Mac keyboard's key codes, or a shortcut.
+/// The More menu's actions, performed as the app performs them, come last.
 ///
 /// It changes the test Mac's screen, volume and brightness for a moment, so it runs only when asked:
 ///
@@ -32,12 +33,15 @@ struct LiveSystemKeyCheck {
         case keyCode(UInt16)
         /// Events as the app sends them, named.
         case events(String, [InputEvent])
+        /// An action of the More menu, as the app performs it.
+        case action(RemoteAction)
 
         var description: String {
             switch self {
             case .keysym(let keysym): String(format: "keysym 0x%08X", keysym)
             case .keyCode(let code): "key code \(code)"
             case .events(let name, _): name
+            case .action: "the app's action"
             }
         }
     }
@@ -55,6 +59,9 @@ struct LiveSystemKeyCheck {
         var expected: Bool?
         /// It goes as a Mac keyboard's key code, which only sealed input carries.
         var needsKeyCodes = false
+        /// It shows only in the menu bar. For the other keys the bar isn't judged: Screen Sharing's
+        /// own icons there change for a while after a login.
+        var showsInMenuBar: Bool { key == "Do Not Disturb" }
 
         init(key: String, form: Form, watches: Setting? = nil, undo: [InputEvent] = Self.escape, toggles: Bool = false, expected: Bool? = nil, needsKeyCodes: Bool = false) {
             self.key = key
@@ -96,21 +103,25 @@ struct LiveSystemKeyCheck {
 
     /// What the screen did after a key: its last frame once still for `quiet` (or `limit` passed),
     /// and the most any frame on the way differed from `reference`. A Mac sends no frame while
-    /// nothing changes, so a screen that stays still is `showing`, the frame last seen.
-    static func watch(_ frames: FrameMailbox, from reference: DisplayFrame, showing: DisplayFrame? = nil, quiet: Duration, limit: Duration) async -> (last: DisplayFrame, peak: Double) {
+    /// nothing changes, so a screen that stays still is `showing`, the frame last seen. After a
+    /// key, `expectsChange` waits out the limit for the first frame: a busy Mac's can come seconds
+    /// late, and would pass for a key that did nothing.
+    static func watch(_ frames: FrameMailbox, from reference: DisplayFrame, showing: DisplayFrame? = nil, expectsChange: Bool = false, menuBar: Bool = false, quiet: Duration, limit: Duration) async -> (last: DisplayFrame, peak: Double) {
         let deadline = ContinuousClock.now + limit
         var last = showing ?? reference, peak = 0.0
+        var wait = expectsChange ? limit : quiet
         var measured = ContinuousClock.now - .seconds(1)
         while ContinuousClock.now < deadline {
-            guard let next = await LiveAppleScreenSharingTests.frame(from: frames, within: quiet) else { break }
+            guard let next = await LiveAppleScreenSharingTests.frame(from: frames, within: wait) else { break }
             last = next
+            wait = quiet
             // A few looks a second are enough to catch something drawn; every frame is too slow.
             if ContinuousClock.now - measured >= .milliseconds(150) {
-                peak = max(peak, change(reference, next))
+                peak = max(peak, change(reference, next, menuBar: menuBar))
                 measured = .now
             }
         }
-        return (last, max(peak, change(reference, last)))
+        return (last, max(peak, change(reference, last, menuBar: menuBar)))
     }
 
     /// A change above this is something drawn: Mission Control, a panel or a HUD. On a macOS 27.3
@@ -154,6 +165,10 @@ struct LiveSystemKeyCheck {
             Probe(key: "Volume up", form: .keyCode(72), watches: .volume, undo: []),
             // Nothing is bound to F3 by default: what a key that does nothing measures.
             Probe(key: "F3 (control)", form: .events("F3", [.key(KeyEvent(key: .f3, phase: .down)), .key(KeyEvent(key: .f3, phase: .up))]), expected: false),
+            // More's actions. App Exposé and Show Desktop need a window open on the Mac.
+            Probe(key: "Mission Control", form: .action(.missionControl), expected: true),
+            Probe(key: "App Exposé", form: .action(.appExpose), expected: true),
+            Probe(key: "Show Desktop", form: .action(.showDesktop), undo: [], toggles: true, expected: true),
         ]
     }()
 
@@ -162,13 +177,18 @@ struct LiveSystemKeyCheck {
             ?? FileManager.default.temporaryDirectory.appending(path: "minibook-system-keys-\(UUID().uuidString)").path)
         // MINIBOOK_SYSTEM_KEYS ("1,3") checks only those rows of the table.
         let rows = try #require(Self.rows(LiveHost.environment["MINIBOOK_SYSTEM_KEYS"]), "MINIBOOK_SYSTEM_KEYS lists rows 1–\(Self.probes.count), such as 1,3")
+        // MINIBOOK_SYSTEM_KEY_MODE=high-performance checks them on a virtual display instead.
+        let isHighPerformance = LiveHost.environment["MINIBOOK_SYSTEM_KEY_MODE"] == "high-performance"
+        let request = isHighPerformance
+            ? LiveHost.request(.require(.highPerformance), displays: LiveHost.smallDisplay)
+            : LiveHost.request(.require(.standard))
         try FileManager.default.createDirectory(at: results, withIntermediateDirectories: true)
 
         var outcomes: [Result] = []
         for (index, probe) in Self.probes.enumerated() where rows.contains(index + 1) {
             // Each key in a session of its own: in one long session what a key left open, and the
             // pictures of a busy host, run on into the next key's.
-            let session = try await AppleScreenSharingBackend().connect(LiveHost.request(.require(.standard)))
+            let session = try await Self.connect(request, retries: isHighPerformance && index + 1 != rows.min() ? 5 : 0)
             let core = try #require((session as? ARDSession)?.core)
             let display = try #require(session.layout.displays.first)
             let frames = session.frames(for: display.id)
@@ -212,16 +232,18 @@ struct LiveSystemKeyCheck {
             switch probe.form {
             case .events(_, let events):
                 for event in events { session.input.send(event) }
+            case .action(let action):
+                try await #require(session.capabilities.remoteActions.value).perform(action)
             case .keysym, .keyCode:
                 core.deliverRawInput([Self.message(probe.form, isDown: true, core: core)].compactMap { $0 })
                 // Down alone first: a Mac that acts on the down and again on the up shows it here.
-                let down = await Self.watch(frames, from: before, quiet: .milliseconds(1500), limit: .seconds(5))
+                let down = await Self.watch(frames, from: before, menuBar: probe.showsInMenuBar, quiet: .milliseconds(1500), limit: .seconds(5))
                 changeAfterDown = down.peak
                 peak = down.peak
                 afterDown = down.last
                 core.deliverRawInput([Self.message(probe.form, isDown: false, core: core)].compactMap { $0 })
             }
-            let (after, upPeak) = await Self.watch(frames, from: before, showing: afterDown, quiet: .milliseconds(2500), limit: .seconds(8))
+            let (after, upPeak) = await Self.watch(frames, from: before, showing: afterDown, expectsChange: true, menuBar: probe.showsInMenuBar, quiet: .milliseconds(2500), limit: .seconds(8))
             peak = max(peak, upPeak)
             let settingAfter = probe.watches?.read()
 
@@ -234,9 +256,11 @@ struct LiveSystemKeyCheck {
                     if case .key(let key) = event, key.phase == .up { try await Task.sleep(for: .milliseconds(700)) }
                 }
             }
-            if undoes, probe.toggles, Self.change(before, after) > Self.visibleChange {
+            if undoes, probe.toggles, Self.change(before, after, menuBar: probe.showsInMenuBar) > Self.visibleChange {
                 if case .events(_, let events) = probe.form {
                     for event in events { session.input.send(event) }
+                } else if case .action(let action) = probe.form {
+                    try await session.capabilities.remoteActions.value?.perform(action)
                 } else {
                     core.deliverRawInput([Self.message(probe.form, isDown: true, core: core), Self.message(probe.form, isDown: false, core: core)].compactMap { $0 })
                 }
@@ -246,14 +270,14 @@ struct LiveSystemKeyCheck {
                 // Only this key's change is put back, and read back to show it was.
                 restored = Self.settle(original, read: watches.read, write: { $0.write() }) != nil
             } else {
-                let back = await Self.watch(frames, from: after, quiet: .seconds(1), limit: .seconds(10)).last
-                restored = Self.change(before, back) <= Self.visibleChange
+                let back = await Self.watch(frames, from: after, expectsChange: true, quiet: .seconds(1), limit: .seconds(10)).last
+                restored = Self.change(before, back, menuBar: probe.showsInMenuBar) <= Self.visibleChange
             }
             await session.disconnect()
             outcomes.append(Result(
                 row: index + 1,
                 probe: probe,
-                change: Self.change(before, after),
+                change: Self.change(before, after, menuBar: probe.showsInMenuBar),
                 peak: peak,
                 changeAfterDown: changeAfterDown,
                 setting: settingBefore.map { ($0, settingAfter) },
@@ -273,8 +297,17 @@ struct LiveSystemKeyCheck {
             guard let expected = outcome.probe.expected, let acted = outcome.acted else { continue }
             #expect(acted == expected, "row \(outcome.row): \(outcome.probe.key), \(outcome.probe.form)")
         }
-        // For a picture, "put back" is in the table, not expected: a window that becomes active, or the pointer
-        // over a menu bar item, counts as left changed. The pictures show what stayed.
+        // For a picture, "put back" is in the table, not expected: a window that becomes active, or a
+        // closing animation still on its way, counts as left changed. The pictures show what stayed.
+    }
+
+    /// A Mac refuses a High Performance session for a while after the one before it ended.
+    static func connect(_ request: ConnectionRequest, retries: Int) async throws -> any RemoteSession {
+        for _ in 0..<retries {
+            if let session = try? await AppleScreenSharingBackend().connect(request) { return session }
+            try await Task.sleep(for: .seconds(10))
+        }
+        return try await AppleScreenSharingBackend().connect(request)
     }
 
     /// The rows `MINIBOOK_SYSTEM_KEYS` asks for, all of them when it is unset or empty; `nil` when it
@@ -299,7 +332,7 @@ struct LiveSystemKeyCheck {
         switch form {
         case .keysym(let value): keysym = value
         case .keyCode(let code): keysym = 0; keyCode = code
-        case .events: return nil
+        case .events, .action: return nil
         }
         guard let cipher = core.inputCipher else {
             // Without encrypted input there is no key code on the wire.
@@ -437,7 +470,8 @@ struct LiveSystemKeyCheck {
 
     /// The mean change of each colour component in the tile of a 16 × 12 grid that changed most,
     /// below the menu bar, whose clock ticks: a HUD fills a tile where it is a speck of the screen.
-    static func change(_ first: DisplayFrame, _ second: DisplayFrame) -> Double {
+    /// `menuBar` looks there too.
+    static func change(_ first: DisplayFrame, _ second: DisplayFrame, menuBar: Bool) -> Double {
         let width = first.pixelSize.width, height = first.pixelSize.height
         guard second.pixelSize == first.pixelSize else { return .infinity }
         let a = LiveAppleScreenSharingTests.colours(of: first), b = LiveAppleScreenSharingTests.colours(of: second)
@@ -447,7 +481,7 @@ struct LiveSystemKeyCheck {
         // The menu bar in smaller tiles, for a status item such as Do Not Disturb's moon, but not
         // the clock at its right end.
         let barTile = max(1, width / 32)
-        for x in stride(from: 0, to: width * 92 / 100 - barTile, by: barTile) {
+        for x in stride(from: 0, to: menuBar ? width * 92 / 100 - barTile : 0, by: barTile) {
             most = max(most, LiveAppleScreenSharingTests.difference(a, b, in: (x: x..<x + barTile, y: 0..<top), width: width))
         }
         for row in 0..<12 {

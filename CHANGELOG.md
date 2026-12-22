@@ -6,6 +6,7 @@ made from the section for its version, so write entries as plain text for tester
 
 ## 1.1.0
 
+- On a Mac, More now has Mission Control, App Exposé and Show Desktop, under On the Computer.
 - Connect to a computer without opening MiniBook first. Ask Siri to "Connect to Studio Mac in
   MiniBook", or use the Connect to Computer and Disconnect actions in Shortcuts. Add the Computers
   widget to your Home Screen for the ones you used last, or a Connect control to Control Center,

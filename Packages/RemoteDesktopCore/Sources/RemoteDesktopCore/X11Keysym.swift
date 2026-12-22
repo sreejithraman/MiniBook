@@ -33,11 +33,13 @@ public enum X11Keysym {
     public static let altRight: UInt32 = 0xffea
     public static let superLeft: UInt32 = 0xffeb
     public static let superRight: UInt32 = 0xffec
-    /// Apple's own keysym for Mission Control. A Mac's server hands it to the Dock before looking
-    /// anything up, as it does `0x1008FD00` (Launchpad), `0x1008FD01` (Show Desktop) and
-    /// `0x1008FD03` (the front app's windows): ScreensharingAgent's `HandleVendorKeysym` on
-    /// macOS 27.2 *(static analysis)*.
+    /// Apple's own keysyms for Mission Control, Show Desktop and App Exposé (the front app's
+    /// windows). A Mac's server hands them to the Dock before looking anything up:
+    /// ScreensharingAgent's `HandleVendorKeysym` on macOS 27.2 *(static analysis)*. `0x1008FD00`
+    /// is Launchpad's, which macOS 26 replaced with an Applications panel.
     public static let appleMissionControl: UInt32 = 0x1008_fd02
+    public static let appleShowDesktop: UInt32 = 0x1008_fd01
+    public static let appleAppExpose: UInt32 = 0x1008_fd03
 
     /// Whether a keysym is one of Apple's own. A Mac acts on one at every event, its release as
     /// much as its press, so it is sent once, as a press, and never held down.
