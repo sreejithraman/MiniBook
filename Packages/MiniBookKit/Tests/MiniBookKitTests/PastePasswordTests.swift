@@ -165,7 +165,7 @@ import Testing
         #expect(await model.prompts.loginPassword() == nil)
         #expect(owner.asked == 3)
 
-        // Turned off in another window, which asks nobody.
+        // The library no longer asks for them, as when a form opened earlier saves a deleted computer again.
         fixture.repository.save(fixture.computer, now: Date())
         #expect(model.prompts.requiresOwner)
         #expect(await model.prompts.loginPassword() == nil)

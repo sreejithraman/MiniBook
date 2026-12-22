@@ -7,9 +7,8 @@ made from the section for its version, so write entries as plain text for tester
 ## 1.2.0
 
 - When you turn on Require Face ID for a computer's password, sessions that are already open now follow
-  it too, not only the next one: Login Password and Unlock ask you first. Turning the setting off now
-  always asks you too, also when you type a new password at the same time. On some devices the setting
-  is Require Touch ID or Require Passcode.
+  it too, not only the next one: Login Password and Unlock ask you first. Turning the setting off asks
+  you first, too. On some devices the setting is Require Touch ID or Require Passcode.
 - Fixed: on an iPad with MiniBook in two windows, saving a computer's settings in one could remove a
   password you had just saved in the other, or undo a change made there. Saving now changes only what
   you edited. To try it: rename a computer in one window, but don't save yet. In the other window,

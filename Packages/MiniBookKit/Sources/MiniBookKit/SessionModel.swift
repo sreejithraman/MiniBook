@@ -124,7 +124,7 @@ public final class SessionModel: Identifiable {
     private var isPasswordRequestAnswered = false
     private var loginPasswordsOnTheirWay = 0
     /// The check the device owner passes for protected secrets on this device; nil without one.
-    @ObservationIgnored private let ownerCheck: OwnerCheck?
+    @ObservationIgnored private var ownerCheck: OwnerCheck?
     /// The remote screen has been black for a while, most likely asleep. ``wakeRemoteScreen()`` wakes it.
     public private(set) var isRemoteScreenAsleep = false
     @ObservationIgnored private var sleepingScreen = SleepingScreen()
@@ -366,8 +366,7 @@ public final class SessionModel: Identifiable {
         deckTrackpad = TrackpadInterpreter(configuration: padGestures, zoomAnchor: .pointer)
         pointerInterpreter = PointerInterpreter(configuration: gestures)
         prompts = PromptBroker(computer: computer, secrets: dependencies.secrets, access: dependencies.owner.makeAccess())
-        let check = dependencies.owner.check()
-        ownerCheck = check == .unavailable ? nil : check
+        ownerCheck = dependencies.owner.availableCheck
         clipboard = ClipboardBridge(
             mode: preferences.clipboardMode,
             pasteboard: dependencies.pasteboard,
@@ -449,7 +448,7 @@ public final class SessionModel: Identifiable {
             }
             // One that was saved and can't be found now. Without a passcode, which can be set at any
             // time, there is nobody to ask.
-            return self.prompts.isComputerSaved && self.dependencies.owner.check() != .unavailable
+            return self.prompts.isComputerSaved && self.dependencies.owner.availableCheck != nil
         }
     }
 
@@ -1777,6 +1776,8 @@ public final class SessionModel: Identifiable {
     public func sceneWillEnterForeground() {
         let wasInBackground = isInBackground
         isInBackground = false
+        // A passcode may have been set or removed in Settings.
+        ownerCheck = dependencies.owner.availableCheck
         isDeviceLocked = false
         if wasInBackground {
             sleepingScreen.userArrived(at: dependencies.clock.uptime)

@@ -305,8 +305,8 @@ public final class ComputerEditorModel: Identifiable {
     /// Stores what was edited. Everything else stays as it is saved now: another window, or a session
     /// opened from there, by Siri or from a widget, may have changed it while the form was open. A
     /// computer deleted meanwhile is saved again, without the passwords that went with it. Returns
-    /// the saved configuration, or `nil` when it is invalid or the owner didn't agree to the new
-    /// Password Security (``problem`` says so). Password Security applies to all of the
+    /// the saved configuration, or `nil` when it is invalid, the owner didn't agree to the new
+    /// Password Security, or a password it applies to couldn't be read (``problem`` says so). Password Security applies to all of the
     /// computer's passwords.
     @discardableResult
     public func save() async -> ComputerConfiguration? {
@@ -353,7 +353,7 @@ public final class ComputerEditorModel: Identifiable {
     }
 
     /// The changes to what is saved now, after asking the owner if a password must be read for them or
-    /// Password Security no longer asks for the owner. `nil` if they don't agree.
+    /// Password Security no longer asks for the owner. `nil` if they don't agree, or it can't be read.
     private func changes() async -> Changes? {
         let access = owner.makeAccess()
         do {
@@ -380,10 +380,10 @@ public final class ComputerEditorModel: Identifiable {
         }
         result = Self.withoutAbsentKey(result, secrets: secrets)
         // Nothing can be required on a device without a passcode.
-        let canAskOwner = owner.check() != .unavailable
-        if !canAskOwner { result.passwordProtection.requiresUserPresence = false }
-        // Only the owner may stop being asked for, also when new passwords leave none to unlock.
-        if canAskOwner, before.passwordProtection.requiresUserPresence, !result.passwordProtection.requiresUserPresence, !access.isGranted {
+        if owner.check() == .unavailable {
+            result.passwordProtection.requiresUserPresence = false
+        } else if before.passwordProtection.requiresUserPresence, !result.passwordProtection.requiresUserPresence, !access.isGranted {
+            // Only the owner may turn it off, whether or not a password has to be read for it.
             throw SecretStoreError.authenticationRequired
         }
 

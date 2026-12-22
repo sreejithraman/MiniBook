@@ -65,14 +65,25 @@ import Testing
 
     /// Another window may change the computer's Password Security while the session is open.
     @Test func itSaysHowTheOwnerIsAskedOnceTheComputerRequiresThem() async throws {
-        let fixture = try Fixture()
+        let owner = CountingOwner(check: .unavailable)
+        var fixture = try Fixture()
+        fixture.owner = owner.authentication
         let model = try await fixture.connectedModel()
-        fixture.backend.sessions[0].simulateNotice(.remoteScreenLocked(true))
-        try await waitUntil { model.unlockOffer?.ownerCheck == nil && model.unlockOffer != nil }
+        let session = fixture.backend.sessions[0]
+        session.simulateNotice(.remoteScreenLocked(true))
+        try await waitUntil { model.unlockOffer == UnlockOffer(reason: .lockScreen, ownerCheck: nil) }
+        // A passcode is set in Settings meanwhile.
+        var states = session.events().compactMap { if case .stateChanged(let state) = $0 { state } else { nil } }.makeAsyncIterator()
+        model.sceneDidEnterBackground()
+        owner.check = .passcode
+        model.sceneWillEnterForeground()
+        #expect(await states.next() == .suspended)
+        #expect(await states.next() == .connected)
+        try await waitUntil { model.unlockOffer == UnlockOffer(reason: .lockScreen, ownerCheck: nil) }
         var edited = fixture.computer
         edited.passwordProtection.requiresUserPresence = true
         fixture.repository.save(edited, now: Date())
-        #expect(model.unlockOffer == UnlockOffer(reason: .lockScreen, ownerCheck: fixture.owner.check()))
+        #expect(model.unlockOffer == UnlockOffer(reason: .lockScreen, ownerCheck: .passcode))
         model.disconnect()
     }
 

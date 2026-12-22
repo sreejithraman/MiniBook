@@ -224,6 +224,12 @@ public struct OwnerAuthentication: Sendable {
         self.makeAccess = makeAccess
     }
 
+    /// ``check``, or `nil` where the owner can't be asked.
+    var availableCheck: OwnerCheck? {
+        let check = check()
+        return check == .unavailable ? nil : check
+    }
+
     public static let live = OwnerAuthentication(
         check: {
             let context = LAContext()
