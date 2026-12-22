@@ -13,7 +13,8 @@ struct PressAndSlide: UIGestureRecognizerRepresentable {
     enum Phase { case tapped, opened, moved, lifted, cancelled }
 
     let space: NamedCoordinateSpace
-    /// Off, only sliding opens it, and one held still is as good as tapped.
+    /// Off, only sliding opens it, and one held still is as good as tapped. With ``opensOnSlide`` off
+    /// too, a hold is nothing: it may be someone reading the control's name.
     var opensOnHold = true
     /// Off, a finger that moves before it opens is left to what is around the control, such as the drag
     /// that moves the toolbar.
@@ -80,8 +81,8 @@ final class PressAndSlideRecognizer: UIGestureRecognizer {
         onPress(true)
         timer = Task { [weak self] in
             try? await Task.sleep(for: Self.hold)
-            guard let self, !Task.isCancelled, self.opensOnHold, self.state == .possible else { return }
-            self.state = .began
+            guard let self, !Task.isCancelled, self.state == .possible else { return }
+            if self.opensOnHold { self.state = .began } else if !self.opensOnSlide { self.state = .failed }
         }
     }
 

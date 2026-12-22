@@ -183,6 +183,21 @@ final class ToolbarEditorTests: XCTestCase {
         app.buttons["close-toolbar-editor"].waitToExist()
     }
 
+    /// At the largest text sizes iOS shows a held control's name large. Reading it must send nothing.
+    @MainActor
+    func testReadingAPinnedKeysNameAtTheLargestTextPressesNothing() {
+        let app = connect(extra: ["-toolbar.pinned.mac", "(\"key.40\")",
+                                  "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "has keyboard focus"))
+        let key = app.buttons["pinned-key.40"].waitToExist()
+        key.press(forDuration: 1.2)
+        XCTAssertFalse(app.buttons["close-toolbar-editor"].waitForExistence(timeout: 2))
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses"), "\(app.remoteDisplay.value ?? "")")
+        // A key sent late by the hold would make it two.
+        key.tap()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 1 key press"), "\(app.remoteDisplay.value ?? "")")
+    }
+
     /// A finger that moves takes the toolbar with it.
     @MainActor
     func testDraggingByAPinnedKeyStillMovesTheToolbar() {
