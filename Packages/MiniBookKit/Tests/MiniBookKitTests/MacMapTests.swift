@@ -391,22 +391,31 @@ private let mapsEverySpace = MacSpacesScript.source != nil
         try await waitUntil { desk.state?.frontApp == "com.apple.Safari" }
     }
 
+    /// Moves only when it is told to.
+    private final class StillClock: AppClock {
+        let seconds = Mutex(100.0)
+        var now: Date { Date() }
+        var uptime: Double { seconds.withLock { $0 } }
+        func sleep(for duration: Duration) async throws { try await Task.sleep(for: .seconds(600)) }
+    }
+
     /// What the Mac saw during a slide is no newer for coming after it.
     @Test func anAnswerFromDuringASlideNamesNoAppInFront() async throws {
-        let scripted = ScriptedMac(Self.mac()), isHeldUp = Mutex(true)
-        let desk = await desk(scripted, isWatched: false)
+        let scripted = ScriptedMac(Self.mac()), clock = StillClock(), isHeldUp = Mutex(true), wasAsked = Mutex(false)
+        let desk = MacDesk(clock: clock)
         desk.connect(Shell { command in
-            let answer = scripted.run(command)
+            wasAsked.withLock { $0 = true }
             while isHeldUp.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(5)) }
-            return answer
+            return scripted.run(command)
         })
-        // Long enough for the look to begin before they end, on a busy computer too.
-        for _ in 0..<8 { desk.stepped() }
+        desk.stepped()
         desk.beginWatching()
         let look = Task { await desk.look() }
-        try await Task.sleep(for: MacDesk.slideDelay / 10 * 9)
+        try await waitUntil(timeout: .seconds(30)) { wasAsked.withLock { $0 } }
+        clock.seconds.withLock { $0 += 2 * (MacDesk.slideDelay / .seconds(1)) }
         isHeldUp.withLock { $0 = false }
-        #expect(await look.value && desk.state?.frontApp == nil)
+        #expect(await look.value && desk.state?.apps.isEmpty == false && desk.state?.frontApp == nil)
+        #expect(await desk.look() && desk.state?.frontApp == "com.apple.Safari")
     }
 
     /// A slow Mac still has the old app in front once the slides should be over.
