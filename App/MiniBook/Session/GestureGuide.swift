@@ -22,19 +22,28 @@ struct GestureGuide: View {
                     if session.externalDisplayMode == .externalOnly {
                         instruction("display", "External Display", "Choose Mirror This Device to see the desktop on this screen too.")
                     } else if session.acceptsInput {
-                        instruction("plus.magnifyingglass", "Zoom", "Pinch the desktop, or press and slide the magnifying glass to zoom at the pointer. Tap it to see the whole desktop.")
-                        instruction("hand.tap", "Touch Mode", "Tap the hand to use the desktop as a trackpad. Tap the pointer to switch back to direct touch.")
+                        instruction("plus.magnifyingglass", "Zoom", "Pinch the desktop, or press and slide the magnifying glass on the toolbar to zoom at the pointer. Tap it to see the whole desktop. Where the toolbar has no room for it, choose View in More.")
+                        instruction("hand.tap", "Touch Mode", "Tap the hand to use the desktop as a trackpad. Tap the pointer to switch back to direct touch. Where the toolbar has no room for them, choose Touch Mode in More.")
                     } else {
                         instruction("plus.magnifyingglass", "Zoom", "Pinch the desktop to zoom. Choose Scale to Fit to see the whole desktop.")
                     }
                     if !session.uiState.isDeckDocked {
-                        instruction("arrow.up.and.down.and.arrow.left.and.right", "Move the Toolbar", "Drag the toolbar to any edge. Tap the double chevron to collapse or reopen it.")
+                        instruction("arrow.up.and.down.and.arrow.left.and.right", "Move the Toolbar", "Drag the double chevron to another edge and the toolbar follows. Tap it to collapse or reopen the toolbar.")
+                    }
+                    if session.acceptsInput, session.showsWorkspaceStrip {
+                        instruction("rectangle.split.3x1", "Change Workspace", "Press the workspace in the toolbar, slide along to another and lift. Tap it to see them all.")
+                    } else if session.acceptsInput, session.commandContext.desktop == .mac {
+                        if session.desktopPage == nil {
+                            instruction("rectangle.on.rectangle", "Switch Apps", "Press the apps button in the toolbar and slide to hold ⌘Tab, then lift on the app you want. Tap it to go to the last app.")
+                        } else {
+                            instruction("rectangle.on.rectangle", "Switch Apps", "Press the apps button in the toolbar and slide to hold ⌘Tab, then lift on the app you want. Tap it to see the Mac’s apps.")
+                        }
                     }
                 }
                 if session.acceptsInput {
                     Section("Typing") {
                         if session.uiState.isDeckDocked {
-                            instruction("keyboard", "Mac Keyboard", "Use the switch on the right to choose the Mac keyboard or a larger trackpad.")
+                            instruction("keyboard", "Mac Keyboard", "Use the switch at the end of the toolbar to choose the Mac keyboard or a larger trackpad.")
                         } else {
                             instruction("keyboard", "Keyboard and Trackpad", "Tap a panel in the toolbar, or press and slide across them. Swipe along the row above the keyboard for more keys. Tap the keyboard with a down arrow to hide the panel.")
                         }
@@ -44,7 +53,7 @@ struct GestureGuide: View {
                         instruction("command", "Modifier Keys", "Tap once for the next key, twice to lock, and again to release.")
                         instruction("square.and.pencil", "Compose Text", "Type or dictate on this device, then tap Send to type the finished text on the computer.")
                         if !session.computer.isDemo {
-                            instruction("doc.on.clipboard", "Paste", "Tap the clipboard to paste from this device. Tap ⌘V below the trackpad to paste from the computer’s clipboard.")
+                            instruction("doc.on.clipboard", "Paste", "Choose Paste in More to paste from this device, or tap the clipboard above the keyboard as you type. Tap ⌘V below the trackpad to paste from the computer’s clipboard.")
                         }
                     }
                 }

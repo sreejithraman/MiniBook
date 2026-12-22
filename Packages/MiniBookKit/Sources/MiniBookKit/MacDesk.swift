@@ -300,6 +300,10 @@ public final class MacDesk {
     /// stop making sense.
     public private(set) var state: MacState?
 
+    /// How often the front app in ``state`` has stopped being known: with a ⌘Tab, and as the apps go off
+    /// screen or come back. A look that began before says nothing of the time after.
+    @ObservationIgnored private var lapses = 0
+
     /// The apps' icons as PNG files, by bundle identifier. Kept across connections: an app's icon
     /// rarely changes while it runs.
     public private(set) var icons: [MacState.App.ID: Data] = [:]
@@ -382,18 +386,23 @@ public final class MacDesk {
     /// A view that shows the apps appeared. Balance with ``endWatching()``.
     public func beginWatching() {
         watchers += 1
-        if watchers == 1 { restart() }
+        if watchers == 1 { watchingChanged() }
     }
 
     public func endWatching() {
         watchers -= 1
-        if watchers == 0 { restart() }
+        if watchers == 0 { watchingChanged() }
     }
 
     /// Nothing is asked while the app is in the background.
     func setPaused(_ paused: Bool) {
         guard isPaused != paused else { return }
         isPaused = paused
+        watchingChanged()
+    }
+
+    private func watchingChanged() {
+        lapse()
         restart()
     }
 
@@ -439,6 +448,17 @@ public final class MacDesk {
     /// effect takes a moment.
     func changeSent() {
         restart(after: Self.settleDelay)
+    }
+
+    /// ⌘Tab was sent, and only the Mac knows which app that brought to the front.
+    func switchedApps() {
+        lapse()
+        changeSent()
+    }
+
+    private func lapse() {
+        state?.frontApp = nil
+        lapses += 1
     }
 
     /// Looks once, or waits for the look under way, and says whether there is a Mac to see.
@@ -489,12 +509,14 @@ public final class MacDesk {
     /// Asks, and shows the answer unless something has changed since `changes`.
     private func ask(_ command: MacCommand, on line: Line, after changes: Int) async {
         guard line === self.line, !isGoingToSleep || command != .look else { return }
+        let lapses = lapses
         let reply = await reply(to: command, on: line)
         guard line === self.line, line.changes == changes else { return }
         if !hasReplied { hasReplied = true }
         switch reply {
         case .output(let output):
-            if let found = MacCommand.state(from: output) {
+            if var found = MacCommand.state(from: output) {
+                if !isWatched || lapses != self.lapses { found.frontApp = nil }
                 line.hasAnswered = true
                 line.isDoubtful = false
                 line.isSuspect = false

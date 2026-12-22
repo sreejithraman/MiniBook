@@ -3,17 +3,20 @@
 // Modified 2026-12-13 for MiniBook.
 
 import Foundation
+import RemoteDesktopInteraction
 import Testing
 @testable import MiniBookKit
 
 @Suite struct ControlStripLayoutTests {
     private let bounds = CGRect(x: 18, y: 80, width: 560, height: 320)
+    private let phone = CGRect(x: 8, y: 8, width: 386, height: 800)
+    /// Six pinned keys, as on a Mac.
+    private let mac = ToolbarContents(computerLength: 150, desktopLength: 118, pinnedCount: 6)
 
-    private func layout(_ edge: DisplayEdge, in area: CGRect, collapsed: Bool = false,
-                        transferring: Bool = false, available: Set<ControlStripAction> = [.zoom, .files],
-                        pages: Int = 2) -> ControlStripLayout {
-        ControlStripLayout(bounds: area, position: ControlStripPosition(edge: edge), collapsed: collapsed,
-                           acceptsInput: true, windowed: false, transferring: transferring, availableActions: available, pages: pages)
+    private func layout(_ edge: DisplayEdge, in area: CGRect, fraction: Double = 0.5, collapsed: Bool = false,
+                        contents: ToolbarContents? = nil) -> ControlStripLayout {
+        ControlStripLayout(bounds: area, position: ControlStripPosition(edge: edge, fraction: fraction), collapsed: collapsed,
+                           contents: contents ?? mac)
     }
 
     @Test(arguments: DisplayEdge.allCases)
@@ -21,130 +24,123 @@ import Testing
         let strip = layout(edge, in: bounds)
         let point = CGPoint(x: strip.frame.midX, y: strip.frame.midY)
         let other = layout(strip.vertical ? .bottom : .left, in: bounds)
-        #expect(other.drop(at: point, translation: .zero) == ControlStripPosition(edge: edge))
+        let travel = CGSize(width: point.x - other.frame.midX, height: point.y - other.frame.midY)
+        #expect(other.drop(at: point, translation: travel) == ControlStripPosition(edge: edge))
         #expect(bounds.contains(strip.frame))
         #expect(strip.vertical == (edge == .left || edge == .right))
-        #expect(strip.actions.inline.contains(.zoom))
+        #expect(strip.isSplit)
     }
 
-    @Test func promotesEachAvailableCommandOnceAtItsExactFit() {
-        let all = Set(ControlStripAction.allCases)
-        let steps: [(CGFloat, ControlStripAction)] = [
-            (404, .files), (448, .mute), (492, .displays), (536, .quality),
-        ]
-        var expected: Set<ControlStripAction> = [.zoom]
-        for (width, action) in steps {
-            let smaller = CGRect(x: 0, y: 0, width: width - 1, height: 600)
-            #expect(layout(.top, in: smaller, available: all).actions.inline == expected)
-            expected.insert(action)
-            let area = CGRect(x: 0, y: 0, width: width, height: width)
-            for edge in DisplayEdge.allCases {
-                let strip = layout(edge, in: area, available: all)
-                #expect(strip.actions.inline == expected)
-                #expect(strip.actions.overflow == all.subtracting(expected))
-                #expect(strip.actions.groupSpacing == 0)
-                #expect((strip.vertical ? strip.frame.height : strip.frame.width) == width)
+    @Test(arguments: DisplayEdge.allCases)
+    func islandsSpanTheirEdge(_ edge: DisplayEdge) {
+        let area = CGRect(x: 8, y: 8, width: 900, height: 900)
+        let strip = layout(edge, in: area, fraction: 0.2)
+        #expect(strip.isSplit)
+        #expect((strip.vertical ? strip.frame.height : strip.frame.width) == 900)
+        let handle = layout(edge, in: area, collapsed: true)
+        #expect(!handle.isSplit)
+        #expect((handle.vertical ? handle.frame.height : handle.frame.width) == 88)
+        #expect(handle.frame.midX == area.midX || handle.frame.midY == area.midY)
+    }
+
+    @Test func rowsKeepAMarginThatColumnsDoNot() {
+        for edge in DisplayEdge.allCases {
+            let strip = ControlStripLayout(bounds: CGRect(x: 8, y: 8, width: 736, height: 736), position: .init(edge: edge),
+                                           collapsed: false, contents: mac, rowMargin: 4)
+            #expect(strip.vertical ? strip.frame.minY == 8 && strip.frame.maxY == 744 : strip.frame.minX == 12 && strip.frame.maxX == 740)
+        }
+    }
+
+    @Test func aBarAndTheHandleAreOnlyAsLongAsTheirButtonsAndCanBePlacedAlongTheEdge() {
+        #expect(layout(.bottom, in: phone).isSplit && layout(.bottom, in: phone).frame.width == phone.width)
+        let bar = layout(.bottom, in: CGRect(x: 0, y: 0, width: 260, height: 260))
+        #expect(!bar.isSplit && bar.frame.width == 254 && bar.frame.midX == 130)
+        let handle = layout(.bottom, in: phone, collapsed: true)
+        #expect(layout(.bottom, in: phone, fraction: 0, collapsed: true).frame.minX == phone.minX)
+        #expect(handle.drop(at: CGPoint(x: 60, y: 780), translation: CGSize(width: -200, height: 0)) == .init(edge: .bottom, fraction: 0))
+    }
+
+    /// A button at the end of an island is as near the next edge as its own.
+    @Test func aSmallMoveInACornerKeepsIslandsOnTheirEdge() {
+        let area = CGRect(x: 8, y: 8, width: 1000, height: 700)
+        let strip = layout(.bottom, in: area)
+        let corner = CGPoint(x: area.maxX - 10, y: area.maxY - 30)
+        #expect(strip.drop(at: corner, translation: CGSize(width: 9, height: -9)) == .init(edge: .bottom))
+        #expect(strip.drop(at: CGPoint(x: corner.x, y: area.maxY - 122), translation: CGSize(width: 0, height: -100)) == .init(edge: .right))
+        // Straight across is the edge across, though the finger is as near the side all the way.
+        #expect(strip.drop(at: CGPoint(x: corner.x, y: area.minY + 100), translation: CGSize(width: 0, height: -570)) == .init(edge: .top))
+        #expect(strip.drop(at: CGPoint(x: area.minX + 40, y: area.minY + 100), translation: CGSize(width: -900, height: -570)) == .init(edge: .left))
+        // Not even a long way along the edge leaves it.
+        #expect(strip.drop(at: CGPoint(x: area.minX + 5, y: area.maxY - 22), translation: CGSize(width: -900, height: 0)) == .init(edge: .bottom))
+    }
+
+    @Test func islandsFollowTheFingerAcrossTheStage() {
+        let strip = layout(.bottom, in: CGRect(x: 8, y: 8, width: 1000, height: 700))
+        #expect(strip.centre(translation: CGSize(width: -40, height: -300)) == CGPoint(x: strip.frame.midX, y: strip.frame.midY - 300))
+    }
+
+    /// The iPhone Duo's clock and signal stand down one side, outside the safe area. No edge, drag or
+    /// panel puts any of the toolbar there, whichever side it is.
+    @Test(arguments: DisplayEdge.allCases, [
+        ViewInsets(top: 20, bottom: 21, right: 76), ViewInsets(top: 20, left: 76, bottom: 21),
+        ViewInsets(top: 62, bottom: 34), ViewInsets(left: 62, bottom: 21, right: 62),
+    ])
+    func nothingCrossesTheSafeArea(_ edge: DisplayEdge, safe: ViewInsets) {
+        let folded = CGSize(width: 458, height: 678), unfolded = CGSize(width: 951, height: 678), phone = CGSize(width: 402, height: 874)
+        for size in [folded, CGSize(width: folded.height, height: folded.width), unfolded, phone] {
+            let area = CGRect(x: safe.left, y: safe.top, width: size.width - safe.left - safe.right, height: size.height - safe.top - safe.bottom)
+            for (collapsed, fraction) in [(false, 0.5), (true, 0), (true, 0.5), (true, 1)] {
+                for rowStart in [nil, size.width / 2 + 14] {
+                    let strip = ControlStripLayout(
+                        bounds: ControlStripLayout.bounds(in: size, safe: safe), position: .init(edge: edge, fraction: fraction),
+                        collapsed: collapsed, contents: mac, rowStart: rowStart, rowMargin: 4
+                    )
+                    #expect(area.contains(strip.frame))
+                    // The buttons keep their size, so they have to fit.
+                    #expect(collapsed || strip.plan.length(of: mac) <= (strip.vertical ? strip.frame.height : strip.frame.width))
+                    for (x, y) in [(-900.0, 0.0), (900, 0), (0, -900), (0, 900), (900, -900), (-60, 60)] {
+                        let centre = strip.centre(translation: CGSize(width: x, height: y))
+                        #expect(area.contains(strip.frame.offsetBy(dx: centre.x - strip.frame.midX, dy: centre.y - strip.frame.midY)))
+                    }
+                    let panel = CGSize(width: 200, height: 80)
+                    let centre = strip.panelCentre(beside: strip.frame, size: panel)
+                    #expect(area.contains(CGRect(x: centre.x - 100, y: centre.y - 40, width: 200, height: 80)))
+                }
             }
         }
     }
 
-    @Test(arguments: DisplayEdge.allCases)
-    func groupGapsShrinkBeforeButtonsMoveIntoMore(_ edge: DisplayEdge) {
-        for (length, gap) in [(404, 0), (414, 5), (420, 8), (456, 8)] {
-            let area = CGRect(x: 0, y: 0, width: length, height: length)
-            let strip = layout(edge, in: area)
-            #expect(strip.actions.inline == [.zoom, .files])
-            #expect(strip.actions.groupSpacing == CGFloat(gap))
-            #expect(strip.lengthWithoutSpacing == 404)
-            #expect((strip.vertical ? strip.frame.height : strip.frame.width) == CGFloat(404 + 2 * gap))
+    /// A phone with its display zoomed. With a transfer's progress even one bar is too long for the row,
+    /// so the toolbar goes down the side.
+    @Test func onTheNarrowestPhoneTheButtonsStillFit() {
+        var contents = mac
+        for (isTransferring, edge) in [(false, DisplayEdge.bottom), (true, .right)] {
+            contents.isTransferring = isTransferring
+            let strip = ControlStripLayout(bounds: ControlStripLayout.bounds(in: CGSize(width: 320, height: 693), safe: ViewInsets(top: 47, bottom: 34)),
+                                           position: .init(edge: .bottom), collapsed: false, contents: contents, rowMargin: 4)
+            #expect(strip.edge == edge)
+            #expect(strip.plan.length(of: contents) <= (strip.vertical ? strip.frame.height : strip.frame.width))
         }
     }
 
-    /// The buttons narrow to 36 points for it, also with the map of workspaces in the switch.
-    @Test(arguments: [(295, 2), (296, 2), (331, 3), (332, 3), (359, 3), (386, 3)])
-    func zoomStaysOnAPhonesToolbar(_ length: Int, pages: Int) {
-        let area = CGRect(x: 0, y: 0, width: length, height: length)
-        let strip = layout(.bottom, in: area, pages: pages)
-        #expect(strip.actions.inline.contains(.zoom) == (length >= 224 + 36 * pages))
-        #expect(strip.actions.overflow.contains(.zoom) == (length < 224 + 36 * pages))
-        #expect(area.contains(strip.frame))
-    }
-
-    @Test func aPracticeSessionGetsFilesInTheSpaceOfThePasteControl() {
-        let area = CGRect(x: 8, y: 10, width: 360, height: 524)
-        let strip = ControlStripLayout(bounds: area, position: .init(edge: .bottom), collapsed: false,
-                                       acceptsInput: true, windowed: false, transferring: false,
-                                       availableActions: [.zoom, .files], allowsPaste: false)
-        #expect(strip.actions.inline == [.zoom, .files])
-        #expect(area.contains(strip.frame))
-        #expect(layout(.bottom, in: area).actions.overflow == [.files])
-    }
-
-    @Test func noEmptyViewGroupInACompactWindow() {
-        let strip = ControlStripLayout(bounds: CGRect(x: 0, y: 0, width: 300, height: 600),
-                                       position: ControlStripPosition(edge: .bottom), collapsed: false,
-                                       acceptsInput: true, windowed: true, transferring: false,
-                                       availableActions: [.files])
-        #expect(!strip.actions.hasViewControls)
-        #expect(strip.frame.width == strip.lengthWithoutSpacing + 8)
-    }
-
-    @Test func unavailableCommandsTakeNoSpaceAndProgressReplacesFiles() {
-        let area = CGRect(x: 0, y: 0, width: 448, height: 500)
-        let available: Set<ControlStripAction> = [.zoom, .files, .quality]
-        let regular = layout(.bottom, in: area, available: available)
-        #expect(regular.actions.inline == available)
-        let active = layout(.bottom, in: area, transferring: true, available: available)
-        #expect(active.actions.inline == [.zoom, .quality])
-        #expect(active.actions.overflow.isEmpty)
-        #expect(active.frame == regular.frame)
-        let collapsed = layout(.bottom, in: area, collapsed: true, transferring: true, available: available)
-        #expect(collapsed.actions.inline.isEmpty)
-        #expect(collapsed.frame.width == 132)
-    }
-
-    @Test func laptopReservesTheConnectionAndInputSwitches() {
-        let available: Set<ControlStripAction> = [.zoom, .files, .displays]
-        let compact = ControlStripActions.laptop(width: 539, available: available, acceptsInput: true, transferring: false)
-        #expect(compact.inline == [.zoom])
-        let snug = ControlStripActions.laptop(width: 594, available: available, acceptsInput: true, transferring: false)
-        #expect(snug.inline == available)
-        #expect(snug.groupSpacing == 4)
-        let wide = ControlStripActions.laptop(width: 614, available: available, acceptsInput: true, transferring: false)
-        #expect(wide.inline == available)
-        #expect(wide.groupSpacing == 8)
-        // A third page in the switch takes 48 points more.
-        for (width, expected) in [(587.0, compact), (642, snug), (662, wide)] {
-            let paged = ControlStripActions.laptop(width: width, available: available, acceptsInput: true, transferring: false, pages: 3)
-            #expect(paged.inline == expected.inline && paged.groupSpacing == expected.groupSpacing)
-        }
-        let active = ControlStripActions.laptop(width: 614, available: available, acceptsInput: true, transferring: true)
-        #expect(active.inline == [.zoom])
-        #expect(active.overflow == [.displays])
+    @Test func aTransferTakesAButtonInTheHandle() {
+        var contents = mac
+        contents.isTransferring = true
+        #expect(layout(.bottom, in: bounds, collapsed: true, contents: contents).frame.width == 132)
+        #expect(layout(.bottom, in: phone, contents: contents).plan.showsKeys)
     }
 
     @Test func aFoldLimitsTheRestingRowButIsNeverASnapEdge() {
         let stage = CGRect(x: 8, y: 8, width: 784, height: 584)
         for collapsed in [true, false] {
             let strip = ControlStripLayout(bounds: stage, position: ControlStripPosition(edge: .bottom), collapsed: collapsed,
-                                           acceptsInput: true, windowed: false, transferring: false, availableActions: [.zoom],
-                                           rowStart: 414)
+                                           contents: mac, rowStart: 414, rowMargin: 4)
             #expect(strip.frame.minX >= 414)
             let drag = CGSize(width: 300 - strip.frame.midX, height: -550)
             #expect(strip.centre(translation: drag).x == 300)
             let drop = strip.drop(at: CGPoint(x: 300, y: 18), translation: drag)
-            #expect(drop == ControlStripPosition(edge: .top, fraction: 0))
+            #expect(drop == ControlStripPosition(edge: .top, fraction: collapsed ? 0 : 0.5))
         }
-    }
-
-    @Test func aShortSystemColumnDoesNotMoveTheTopSnapEdge() {
-        let column = CGRect(x: 0, y: 140, width: 44, height: 200)
-        let strip = ControlStripLayout(bounds: bounds, position: ControlStripPosition(edge: .left), collapsed: true,
-                                       acceptsInput: true, windowed: false, transferring: false, availableActions: [],
-                                       systemColumn: column)
-        #expect(column.contains(strip.frame))
-        let drop = strip.drop(at: CGPoint(x: 22, y: 120), translation: CGSize(width: 0, height: -120))
-        #expect(drop == ControlStripPosition(edge: .left, fraction: 0))
     }
 
     @Test func invalidFractionsCentreTheStrip() {
@@ -152,12 +148,12 @@ import Testing
     }
 
     @Test func draggingPastACornerStopsAtTheSafeArea() {
-        let strip = layout(.bottom, in: bounds)
+        let strip = layout(.bottom, in: phone, collapsed: true)
         let translation = CGSize(width: -700, height: 500)
         let centre = strip.centre(translation: translation)
-        #expect(centre.x == bounds.minX + strip.frame.width / 2)
-        #expect(centre.y == bounds.maxY - strip.frame.height / 2)
-        #expect(strip.drop(at: CGPoint(x: 50, y: 400), translation: translation).fraction == 0)
+        #expect(centre.x == phone.minX + strip.frame.width / 2)
+        #expect(centre.y == phone.maxY - strip.frame.height / 2)
+        #expect(strip.drop(at: CGPoint(x: 20, y: 800), translation: translation).fraction == 0)
     }
 
     @Test func aShortKeyboardGapFitsTheHandleButTurnsTheOpenStrip() {
@@ -167,23 +163,25 @@ import Testing
         #expect(gap.contains(strip.frame))
         let handle = layout(.right, in: gap, collapsed: true)
         #expect(handle.edge == .right)
-        #expect(handle.actions.groupSpacing == 0)
         #expect(handle.frame.size == CGSize(width: 44, height: 88))
     }
 
     @Test(arguments: [true, false])
     func collapseLeavesAKeyboardOnlyWhenInputIsAllowed(_ acceptsInput: Bool) {
-        let strip = ControlStripLayout(bounds: bounds, position: .init(edge: .bottom), collapsed: true,
-                                       acceptsInput: acceptsInput, windowed: false, transferring: false,
-                                       availableActions: [.zoom, .files])
-        #expect(strip.frame.width == (acceptsInput ? 88 : 44))
-        #expect(strip.collapseLabelWidth == 0)
+        let contents = ToolbarContents(computerLength: 150, pageCount: acceptsInput ? 2 : 0)
+        #expect(layout(.bottom, in: bounds, collapsed: true, contents: contents).frame.width == (acceptsInput ? 88 : 44))
     }
 
-    @Test func collapseLabelOnlyUsesSpareHorizontalSpace() {
-        #expect(layout(.bottom, in: bounds).collapseLabelWidth == 60)
-        #expect(layout(.right, in: bounds).collapseLabelWidth == 0)
-        let phone = CGRect(x: 8, y: 8, width: 386, height: 800)
-        #expect(layout(.top, in: phone).collapseLabelWidth == 0)
+    @Test func aPanelOpensOnThePicturesSideAndStaysOnScreen() {
+        let area = CGRect(x: 8, y: 8, width: 600, height: 600)
+        let size = CGSize(width: 200, height: 80)
+        func centre(_ edge: DisplayEdge, _ anchor: CGRect) -> CGPoint { layout(edge, in: area).panelCentre(beside: anchor, size: size) }
+        #expect(centre(.bottom, CGRect(x: 280, y: 564, width: 52, height: 44)) == CGPoint(x: 306, y: 514))
+        #expect(centre(.top, CGRect(x: 280, y: 8, width: 52, height: 44)) == CGPoint(x: 306, y: 102))
+        // On a side edge it is beside the zone, not over the title.
+        #expect(centre(.right, CGRect(x: 564, y: 280, width: 44, height: 52)) == CGPoint(x: 454, y: 306))
+        #expect(centre(.left, CGRect(x: 8, y: 280, width: 44, height: 52)) == CGPoint(x: 162, y: 306))
+        #expect(centre(.bottom, CGRect(x: 20, y: 564, width: 52, height: 44)).x == 108)
+        #expect(centre(.right, CGRect(x: 564, y: 10, width: 44, height: 52)).y == 48)
     }
 }

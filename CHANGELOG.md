@@ -6,6 +6,23 @@ made from the section for its version, so write entries as plain text for tester
 
 ## 1.1.0
 
+- The toolbar is now in groups: your computer, zoom and More, then your apps or workspaces, then the
+  keys you use most, then the keyboard and trackpad. Each group floats on its own, so more of the
+  desktop shows between them. Where there's less room, some buttons move into More. Drag the double
+  chevron to move them all to another edge.
+- On an iPhone Duo folded shut, the toolbar is along the bottom and stays clear of the clock and
+  signal, wherever you move it.
+- Switch apps on a Mac from the toolbar: press the apps button, slide and lift. MiniBook holds ⌘Tab
+  while you slide, so you see the Mac's own switcher. Tap the button for the Mac's Apps page. On an
+  Omarchy desktop it shows your workspace instead: slide to another, or tap for the Workspaces page.
+- Escape, Tab, Return, Spotlight, Mission Control and Screenshot are now on the toolbar, or behind its
+  ⌘ button when space is short. Omarchy desktops get the launcher, terminal, full screen and close
+  window.
+- Fixed: on an iPad, a tap on the middle or right of the toolbar's Apps button hid the toolbar in place
+  of opening the page. Omarchy's Workspaces button had the same problem.
+- Full Screen, Paste, Files and Mute Sound have moved into More, where they're always in the same
+  place. A dot on More means you've copied something on this device that you haven't pasted there yet.
+  Disconnect is further up in More, so you can reach it on an iPhone without scrolling.
 - On a Mac, More now has Mission Control, App Exposé and Show Desktop, under On the Computer.
 - Connect to a computer without opening MiniBook first. Ask Siri to "Connect to Studio Mac in
   MiniBook", or use the Connect to Computer and Disconnect actions in Shortcuts. Add the Computers

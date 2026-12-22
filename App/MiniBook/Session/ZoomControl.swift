@@ -16,7 +16,8 @@ struct ZoomControl: View {
     var vertical = false
     @Binding var slider: ZoomSlider?
     @Binding var isPressed: Bool
-    /// The side of the tip its arrow is on, as for Paste.
+    /// The side of the tip its arrow is on: the toolbar's side, seen from the tip. `nil` in the laptop
+    /// row, which has no tip.
     var tipArrowEdge: Edge?
 
     @State private var detents = 0
@@ -27,18 +28,20 @@ struct ZoomControl: View {
         ZoomGlyph(session: session)
             .opacity(isEnabled ? (isPressed ? 0.6 : 1) : 0.35)
             .contentShape(.rect)
-            .gesture(PressAndSlide(space: space, isPressed: $isPressed, onChange: follow))
+            .pressAndSlide(PressAndSlide(space: space, isPressed: $isPressed, onChange: follow))
             .disabled(!isEnabled)
             .allowsHitTesting(isEnabled)
             .sensoryFeedback(.selection, trigger: detents)
             .overlay(alignment: tipAlignment) {
                 if let tipArrowEdge {
-                    TipView(ZoomTip(), arrowEdge: tipArrowEdge)
+                    // Across the screen the control is near the edge, too near for a tip with its
+                    // arrow in the middle.
+                    TipView(ZoomTip(), arrowEdge: isAcross ? nil : tipArrowEdge)
                         .frame(width: 230)
                         .fixedSize(horizontal: false, vertical: true)
                         .alignmentGuide(.top) { $0.height + 4 }
                         .alignmentGuide(.bottom) { _ in -4 }
-                        .alignmentGuide(HorizontalAlignment.leading) { $0.width + 4 }
+                        .alignmentGuide(HorizontalAlignment.leading) { [isAcross] in isAcross ? 0 : $0.width + 4 }
                         .alignmentGuide(HorizontalAlignment.trailing) { _ in -4 }
                 }
             }
@@ -50,12 +53,14 @@ struct ZoomControl: View {
 
     private var isEnabled: Bool { session.externalDisplayMode != .externalOnly }
 
+    private var isAcross: Bool { tipArrowEdge == .top || tipArrowEdge == .bottom }
+
     private var tipAlignment: Alignment {
         switch tipArrowEdge {
         case .leading: .trailing
         case .trailing: .leading
-        case .top: .bottom
-        case .bottom, nil: .top
+        case .top: .bottomLeading
+        case .bottom, nil: .topLeading
         }
     }
 

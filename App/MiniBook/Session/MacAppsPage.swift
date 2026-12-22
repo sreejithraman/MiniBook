@@ -280,7 +280,7 @@ private struct MacStatusLine: View {
 }
 
 /// The icons as images, made once from the PNG files the Mac sent.
-@MainActor private final class AppIconImages {
+@MainActor final class AppIconImages {
     private var images: [MacState.App.ID: (data: Data, image: UIImage)] = [:]
 
     func image(for app: MacState.App.ID, data: Data?) -> UIImage? {

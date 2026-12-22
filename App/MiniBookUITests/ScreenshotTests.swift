@@ -41,6 +41,13 @@ final class ScreenshotTests: XCTestCase {
         prepare(app)
         // Let the last layout pass and a fresh remote frame reach the screen.
         Thread.sleep(forTimeInterval: settle)
+        save(name)
+        app.terminate()
+    }
+
+    /// Saves what is showing.
+    @MainActor
+    private func save(_ name: String) {
         let screenshot = XCUIScreen.main.screenshot()
         let file = outputDirectory.appending(path: "\(name)-\(appearance).png")
         do {
@@ -52,7 +59,6 @@ final class ScreenshotTests: XCTestCase {
         attachment.name = "\(name)-\(appearance)"
         attachment.lifetime = .keepAlways
         add(attachment)
-        app.terminate()
     }
 
     @MainActor
@@ -293,17 +299,6 @@ final class ScreenshotTests: XCTestCase {
             app.openPasteMenu()
             app.pasteMenuItem("Password…").waitToExist().tap()
             app.secureTextFields["password-entry-field"].waitToExist()
-        }
-        // Pressing the glyph reads the clipboard, which XCUITest cannot do before iOS 27.
-        guard #available(iOS 27, *) else { return }
-        // Emptied, so that what the app pastes is its own: the simulated Mac's copy.
-        UIPasteboard.general.items = []
-        capture("28d-session-paste-tip", autoConnect: true) { app in
-            waitForSession(app)
-            app.waitForTheMacsCopy()
-            app.showControls()
-            app.buttons["toolbar-paste"].waitToExist().tap()
-            app.staticTexts["Paste Passwords"].waitToExist()
         }
     }
 
@@ -584,10 +579,94 @@ final class ScreenshotTests: XCTestCase {
         }
     }
 
+    /// The toolbar's zones: whole, down a side, with its keys open, at the largest text size, and with a Mac's apps.
+    @MainActor
+    func testToolbarZones() {
+        capture("75-toolbar", autoConnect: true) { app in waitForSession(app) }
+        capture("76-toolbar-omarchy", scenario: "omarchy", autoConnect: true) { app in
+            app.element("desktop-zone").waitToExist(30)
+        }
+        // The iPhone Duo has its clock and signal down one of them.
+        for (name, x) in [("77-toolbar-down-the-side", 0.06), ("88-toolbar-down-the-other-side", 0.94)] {
+            capture(name, autoConnect: true) { app in
+                waitForSession(app)
+                let side = app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.5))
+                app.buttons["collapse-controls"].waitToExist().coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                    .press(forDuration: 0.15, thenDragTo: side)
+            }
+        }
+        capture("79-toolbar-keys-open", autoConnect: true) { app in
+            waitForSession(app)
+            if app.buttons["pinned-keys"].exists { app.buttons["pinned-keys"].tap() }
+            app.buttons["pinned-screenshots.selection"].waitToExist()
+        }
+        // The toolbar cannot grow in height, so its names stop short of the accessibility sizes.
+        capture("86-toolbar-largest-text", autoConnect: true, extra: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]) { app in
+            waitForSession(app)
+            if app.buttons["pinned-keys"].exists { app.buttons["pinned-keys"].tap() }
+        }
+        capture("87-toolbar-apps-page", scenario: "mac-apps", autoConnect: true, settle: 2) { app in
+            app.element("desktop-zone").waitToExist(30).tap()
+            app.buttons["apps-show"].waitToExist().tap()
+            app.buttons["Trust"].firstMatch.waitToExist().tap()
+            app.buttons["app-com.apple.mail"].waitToExist()
+        }
+    }
+
+    /// What a finger held on the Desktop zone sees, which is gone by the time it lifts.
+    @MainActor
+    func testDesktopZoneSlides() {
+        captureSlide("80-toolbar-app-switch")
+        captureSlide("81-toolbar-workspace-slide", scenario: "omarchy")
+        captureSlide("82-toolbar-app-switch-down-the-side", settle: 1) { app in
+            let left = app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.5))
+            app.buttons["collapse-controls"].waitToExist().coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                .press(forDuration: 0.15, thenDragTo: left)
+        }
+        captureSlide("83-toolbar-app-switch-laptop-simulated-fold", extra: ["-MiniBookFoldOverride", "docked"])
+    }
+
+    @MainActor
+    func testToolbarInLandscape() throws {
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = XCUIApplication.minibook(autoConnect: true)
+        waitForSession(app)
+        try XCTSkipUnless(app.turnToLandscape(), "The simulator must support rotation")
+        app.terminate()
+        capture("78-toolbar-landscape", autoConnect: true, settle: 2) { app in waitForSession(app) }
+        captureSlide("84-toolbar-app-switch-landscape", settle: 2)
+    }
+
+    @MainActor private var heldName: String?
+
+    @MainActor @objc private func saveHeld() {
+        guard let name = heldName else { return }
+        heldName = nil
+        save(name)
+    }
+
+    @MainActor
+    private func captureSlide(_ name: String, scenario: String? = nil, extra: [String] = [], settle: TimeInterval = 0,
+                              prepare: (XCUIApplication) -> Void = { _ in }) {
+        let app = XCUIApplication.minibook(scenario: scenario, autoConnect: true, extra: extra)
+        let zone = app.element("desktop-zone").waitToExist(30)
+        prepare(app)
+        Thread.sleep(forTimeInterval: settle)
+        let start = zone.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let isDownTheSide = app.element("control-strip").exists && app.element("control-strip").frame.height > app.element("control-strip").frame.width
+        // The press spins the main run loop until the finger lifts.
+        heldName = name
+        perform(#selector(saveHeld), with: nil, afterDelay: 4)
+        start.press(forDuration: 0.6, thenDragTo: start.withOffset(isDownTheSide ? CGVector(dx: 0, dy: 45) : CGVector(dx: 45, dy: 0)),
+                    withVelocity: .default, thenHoldForDuration: 6)
+        XCTAssertNil(heldName, "the picture must be taken while the finger is down")
+        app.terminate()
+    }
+
     /// Nothing can be sent to a computer that is only watched, so its actions are dimmed.
     @MainActor
     func testViewOnlyMoreMenu() {
-        capture("75-view-only-more-menu") { app in
+        capture("85-view-only-more-menu") { app in
             let card = app.buttons["computer-Studio Mac"].waitToExist()
             card.press(forDuration: 1.0)
             app.buttons["Edit"].waitToExist().tap()
@@ -595,8 +674,9 @@ final class ScreenshotTests: XCTestCase {
             let connection = app.staticTexts["Connection"]
             for _ in 0..<4 where !connection.isHittable { app.swipeUp() }
             connection.waitToExist().tap()
-            let viewOnly = app.switches["View Only"].waitToExist()
-            for _ in 0..<4 where !viewOnly.isHittable { app.swipeUp() }
+            // On an iPad's short sheet the form has not made it until it is near.
+            let viewOnly = app.switches["View Only"]
+            for _ in 0..<4 where !viewOnly.waitForExistence(timeout: 1) || !viewOnly.isHittable { app.swipeUp() }
             viewOnly.switches.firstMatch.tap()
             XCTAssertEqual(viewOnly.value as? String, "1")
             app.buttons["Save"].tap()
@@ -678,7 +758,7 @@ final class ScreenshotTests: XCTestCase {
     @MainActor
     func testWorkspaceMap() {
         capture("52-session-workspace-map", scenario: "omarchy", autoConnect: true) { app in
-            app.buttons["show-workspaces"].waitToExist(30).tap()
+            app.element("desktop-zone").waitToExist(30).tap()
             app.buttons["map-show-windows"].waitToExist().tap()
             app.buttons["Trust"].firstMatch.waitToExist().tap()
             app.buttons["window-0xc1"].waitToExist()
@@ -688,13 +768,13 @@ final class ScreenshotTests: XCTestCase {
     @MainActor
     func testMacApps() {
         capture("60-session-mac-apps", scenario: "mac-apps", autoConnect: true) { app in
-            app.buttons["show-apps"].waitToExist(30).tap()
+            app.element("desktop-zone").waitToExist(30).tap()
             app.buttons["apps-show"].waitToExist().tap()
             app.buttons["Trust"].firstMatch.waitToExist().tap()
             app.buttons["app-com.apple.mail"].waitToExist()
         }
         capture("60b-session-mac-apps-more-menu", scenario: "mac-apps", autoConnect: true) { app in
-            app.buttons["show-apps"].waitToExist(30).tap()
+            app.element("desktop-zone").waitToExist(30).tap()
             app.buttons["apps-show"].waitToExist()
             app.showControls()
             app.buttons["more-menu"].waitToExist().tap()
@@ -705,7 +785,7 @@ final class ScreenshotTests: XCTestCase {
     @MainActor
     func testMacAppsWithoutSSH() {
         capture("61-session-mac-apps-without-ssh", autoConnect: true) { app in
-            app.buttons["show-apps"].waitToExist(30).tap()
+            app.element("desktop-zone").waitToExist(30).tap()
             app.element("mac-apps-without-ssh").waitToExist()
         }
     }

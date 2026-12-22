@@ -299,6 +299,9 @@ public final class HyprlandDesk {
     /// the answers stop making sense.
     public private(set) var state: HyprlandState?
 
+    /// The workspaces to offer: Omarchy's first five until it is known what there is.
+    public var shownWorkspaces: [Int] { state?.shownWorkspaces ?? Array(1...5) }
+
     /// Called each time asking for what is on screen shows that the connection may be gone, with
     /// whether a desktop ever answered on it. Asking goes on until there is another, or none.
     @ObservationIgnored var onConnectionLost: ((Loss, Bool) -> Void)?

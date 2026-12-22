@@ -5,14 +5,17 @@ import MiniBookKit
 import SwiftUI
 
 /// The keyboard, the trackpad and, on an Omarchy desktop, the map of its workspaces or, on a Mac, its
-/// apps, always in this order. A tap shows one and, again, hides it. A finger that slides along the switch takes the one
-/// it lifts from.
+/// apps, always in this order. A tap shows one and, again, hides it. A finger that slides along the
+/// switch takes the one it lifts from.
 struct PanelSwitch: View {
     let session: SessionModel
+    /// Without the desktop's own where the Desktop zone has to do for it.
+    let pages: [DeckPage]
     var vertical = false
     @Binding var isPressed: Bool
-    /// Told before a choice moves the toolbar from under the finger.
-    var willChange: () -> Void = {}
+    /// Told which page before a choice moves the toolbar from under the finger, and whether by a tap, and
+    /// says whether it may.
+    let willChange: (DeckPage, Bool) -> Bool
 
     @State private var target: DeckPage?
     @State private var size = CGSize.zero
@@ -21,21 +24,21 @@ struct PanelSwitch: View {
     private static let space = NamedCoordinateSpace.named("panel-switch")
 
     var body: some View {
-        PanelSwitchFace(session: session, target: target, vertical: vertical, choose: choose)
+        PanelSwitchFace(session: session, pages: pages, target: target, vertical: vertical, choose: choose)
             .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
             .coordinateSpace(Self.space)
-            .gesture(PressAndSlide(space: Self.space, isPressed: $isPressed) { phase, location in
+            .pressAndSlide(PressAndSlide(space: Self.space, isPressed: $isPressed) { phase, location in
                 let page = PanelSwitchFace.page(
-                    at: location, in: size, of: session.deckPages, vertical: vertical, isReversed: layoutDirection == .rightToLeft
+                    at: location, in: size, of: pages, vertical: vertical, isReversed: layoutDirection == .rightToLeft
                 )
                 switch phase {
                 case .tapped:
-                    if let page { choose(page) }
+                    if let page, willChange(page, true) { choose(page) }
                 case .opened, .moved:
                     target = page
                 case .lifted:
                     target = nil
-                    if let page, page != session.deckPage { choose(page) }
+                    if let page, page != session.deckPage, willChange(page, false) { choose(page) }
                 case .cancelled:
                     target = nil
                 }
@@ -45,7 +48,6 @@ struct PanelSwitch: View {
     }
 
     private func choose(_ page: DeckPage) {
-        willChange()
         if page == session.deckPage { session.setInputPanel(.hidden) } else { session.setDeckPage(page) }
     }
 }
@@ -53,6 +55,7 @@ struct PanelSwitch: View {
 /// What the switch looks like, also while it is open over the row of keys.
 struct PanelSwitchFace: View {
     let session: SessionModel
+    let pages: [DeckPage]
     /// The one under a sliding finger.
     var target: DeckPage?
     var vertical = false
@@ -63,8 +66,10 @@ struct PanelSwitchFace: View {
     var body: some View {
         let layout = vertical ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
         let shown = session.deckPage
+        // Folded like a laptop one of them always shows.
+        let isDocked = session.uiState.isDeckDocked
         layout {
-            ForEach(session.deckPages, id: \.self) { page in
+            ForEach(pages, id: \.self) { page in
                 let isShown = page == shown
                 page.glyph
                     .foregroundStyle(page == target ? Color.black : .primary)
@@ -77,11 +82,11 @@ struct PanelSwitchFace: View {
                     }
                     .accessibilityElement(children: .ignore)
                     .accessibilityAddTraits(isShown ? [.isButton, .isSelected] : .isButton)
-                    .accessibilityLabel(page.title)
-                    .accessibilityHint(isShown ? "Hides this panel" : "Shows this panel")
+                    .accessibilityLabel(page.title(isDocked: isDocked))
+                    .accessibilityHint(!isShown ? Text("Shows this panel") : isDocked ? Text(verbatim: "") : Text("Hides this panel"))
                     .accessibilityAction { choose(page) }
-                    .accessibilityShowsLargeContentViewer { Label { Text(page.title) } icon: { page.glyph } }
-                    .accessibilityIdentifier(page.controlIdentifier)
+                    .accessibilityShowsLargeContentViewer { Label { Text(page.title(isDocked: isDocked)) } icon: { page.glyph } }
+                    .accessibilityIdentifier(isDocked ? page.dockedIdentifier : page.controlIdentifier)
             }
         }
         .background(.black.opacity(0.22), in: .capsule)
@@ -117,7 +122,7 @@ struct PanelButton: View {
             .opacity(isPressed && !isOpen ? 0.6 : 1)
             .contentShape(.rect)
             .coordinateSpace(Self.space)
-            .gesture(PressAndSlide(space: Self.space, isPressed: $isPressed, onChange: follow))
+            .pressAndSlide(PressAndSlide(space: Self.space, isPressed: $isPressed, onChange: follow))
             .sensoryFeedback(.selection, trigger: target) { _, new in new != nil }
             .accessibilityElement(children: .ignore)
             .accessibilityAddTraits(.isButton)
@@ -133,7 +138,7 @@ struct PanelButton: View {
             .accessibilityIdentifier(page.controlIdentifier)
             .overlay(alignment: .trailing) {
                 if isOpen {
-                    PanelSwitchFace(session: session, target: target) { _ in }
+                    PanelSwitchFace(session: session, pages: session.deckPages, target: target) { _ in }
                         .background(Color(white: 0.17), in: .capsule)
                         .overlay { Capsule().strokeBorder(.white.opacity(0.18)) }
                         .environment(\.colorScheme, .dark)
@@ -182,6 +187,9 @@ struct PanelButton: View {
         }
     }
 
+    /// Folded like a laptop the keyboard is a Mac's.
+    func title(isDocked: Bool) -> String { isDocked && self == .keyboard ? InputPanel.deckKeyboard.title : title }
+
     @ViewBuilder var glyph: some View {
         switch self {
         case .keyboard: ControlStripGlyph(systemImage: "keyboard")
@@ -197,6 +205,13 @@ struct PanelButton: View {
         case .trackpad: "show-trackpad"
         case .workspaces: "show-workspaces"
         case .apps: "show-apps"
+        }
+    }
+    var dockedIdentifier: String {
+        switch self {
+        case .keyboard: "show-mac-keyboard"
+        case .trackpad: "expand-trackpad"
+        case .workspaces, .apps: controlIdentifier
         }
     }
 }
