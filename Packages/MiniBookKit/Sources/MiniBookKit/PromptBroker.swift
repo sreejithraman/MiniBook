@@ -78,6 +78,9 @@ public final class PromptBroker: PromptHandler, FallbackPromptHandler, SecretAcc
     /// How a password the user asked to remember is to be kept, asked when it is stored: the
     /// computer may have been edited since. `nil` when it is no longer to be kept.
     @ObservationIgnored var protectionForRemembering: ((SecretKey) -> SecretProtection?)?
+    /// The computer's Password Security as it is now, which another window may have changed. Without
+    /// it, ``computer``'s own applies.
+    @ObservationIgnored var currentProtection: (() -> SecretProtection)?
     /// The computer is in the library. When it is not (connected straight from the network), the
     /// sign-in sheet offers to save it instead of only its password.
     public var isComputerSaved = true
@@ -95,6 +98,8 @@ public final class PromptBroker: PromptHandler, FallbackPromptHandler, SecretAcc
     private var unlockReason: String {
         String(localized: "Sign in to “\(computer.displayName)”.", bundle: #bundle)
     }
+
+    private var requiresOwner: Bool { (currentProtection?() ?? computer.passwordProtection).requiresUserPresence }
 
     // MARK: PromptHandler
 
@@ -281,7 +286,7 @@ public final class PromptBroker: PromptHandler, FallbackPromptHandler, SecretAcc
         let reason = String(localized: "Paste the password for “\(computer.displayName)”.", bundle: #bundle)
         if let known = sessionCredentials[key] {
             guard !known.password.isEmpty else { return nil }
-            if computer.passwordProtection.requiresUserPresence, !(await secretAccess.authenticate(reason: reason)) { return nil }
+            if requiresOwner, !(await secretAccess.authenticate(reason: reason)) { return nil }
             return known.password
         }
         guard !staleSaved.contains(key) else { return nil }
@@ -328,7 +333,7 @@ public final class PromptBroker: PromptHandler, FallbackPromptHandler, SecretAcc
     /// user typed is kept. Called when the app leaves the screen.
     public func lockProtectedSecrets() {
         secretAccess.invalidate()
-        if computer.passwordProtection.requiresUserPresence {
+        if requiresOwner {
             for key in sentSaved { sessionCredentials[key] = nil }
             sentSaved.removeAll()
         }

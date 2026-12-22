@@ -64,6 +64,19 @@ import Testing
         model.disconnect()
     }
 
+    /// Another window may change the computer's Password Security while the session is open.
+    @Test func itSaysHowTheOwnerIsAskedOnceTheComputerRequiresThem() async throws {
+        let fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        fixture.backend.sessions[0].simulateNotice(.remoteScreenLocked(true))
+        try await waitUntil { model.unlockOffer?.ownerCheck == nil && model.unlockOffer != nil }
+        var edited = fixture.computer
+        edited.passwordProtection.requiresUserPresence = true
+        fixture.repository.save(edited, now: Date())
+        #expect(model.unlockOffer == UnlockOffer(reason: .lockScreen, ownerCheck: fixture.owner.check()))
+        model.disconnect()
+    }
+
     @Test func usingItTypesThePasswordWithoutReturnAndItWaitsForTheNextRequest() async throws {
         let fixture = try Fixture()
         let model = try await fixture.connectedModel()
@@ -172,6 +185,7 @@ import Testing
     @Test func aProtectedPasswordIsOfferedWithTheOwnerCheckAndComesBackWhenTheOwnerDeclines() async throws {
         var fixture = try Fixture(savePassword: false)
         fixture.computer.passwordProtection.requiresUserPresence = true
+        fixture.repository.save(fixture.computer, now: Date())
         try fixture.secrets.setSecret("demo", for: .remoteDesktopPassword(for: fixture.computer), protection: fixture.computer.passwordProtection)
         let owner = Mutex((asked: 0, agrees: true))
         fixture.owner = OwnerAuthentication(check: { .faceID }, makeAccess: {
