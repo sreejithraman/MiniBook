@@ -171,29 +171,32 @@ struct Fixture {
 
 struct TimedOut: Error {}
 
-/// Polls a main-actor condition until it holds.
+private let pollInterval: Duration = .milliseconds(2)
+
+/// Polls a main-actor condition until it holds. The limit is the number of tries that fit in `timeout`,
+/// not the time: on a busy Mac the app gets fewer turns in a second, and so does this.
 @MainActor
 func waitUntil(timeout: Duration = .seconds(5), _ condition: @MainActor () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async throws {
-    let deadline = ContinuousClock.now + timeout
-    while !condition() {
-        if ContinuousClock.now > deadline {
-            Issue.record("condition not met within \(timeout)", sourceLocation: sourceLocation)
-            throw TimedOut()
-        }
-        try await Task.sleep(for: .milliseconds(2))
+    for _ in 0..<Int(timeout / pollInterval) {
+        if condition() { return }
+        try await Task.sleep(for: pollInterval)
+    }
+    guard condition() else {
+        Issue.record("condition not met in the turns of \(timeout)", sourceLocation: sourceLocation)
+        throw TimedOut()
     }
 }
 
-/// Polls an asynchronous main-actor condition until it holds.
+/// Polls an asynchronous main-actor condition until it holds, with the same limit.
 @MainActor
 func waitUntil(timeout: Duration = .seconds(5), _ condition: @MainActor () async -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async throws {
-    let deadline = ContinuousClock.now + timeout
-    while !(await condition()) {
-        if ContinuousClock.now > deadline {
-            Issue.record("condition not met within \(timeout)", sourceLocation: sourceLocation)
-            throw TimedOut()
-        }
-        try await Task.sleep(for: .milliseconds(2))
+    for _ in 0..<Int(timeout / pollInterval) {
+        if await condition() { return }
+        try await Task.sleep(for: pollInterval)
+    }
+    guard await condition() else {
+        Issue.record("condition not met in the turns of \(timeout)", sourceLocation: sourceLocation)
+        throw TimedOut()
     }
 }
 
