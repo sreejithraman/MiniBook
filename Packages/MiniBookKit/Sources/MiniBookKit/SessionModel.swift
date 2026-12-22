@@ -3159,7 +3159,18 @@ public final class SessionModel: Identifiable {
 
     /// Sends a shortcut, holding its modifiers for ``Shortcut/holdDuration``: apps that read the
     /// live modifier state miss a chord sent in one burst.
-    public func perform(_ shortcut: Shortcut) { perform(shortcut, isFollowed: false) }
+    ///
+    /// False for one that hides or quits an app on the way to another Space of a Mac: it is meant for
+    /// the app in front there.
+    @discardableResult
+    public func perform(_ shortcut: Shortcut) -> Bool {
+        guard acceptsInput else { return false }
+        if macDesk.destination != nil, [MacShortcut.hide, .quit].map(\.shortcut).contains(where: { $0.key == shortcut.key && $0.modifiers == shortcut.modifiers }) {
+            return false
+        }
+        perform(shortcut, isFollowed: false)
+        return true
+    }
 
     /// - Parameter isFollowed: The same is to be pressed again at once, and its modifiers stay down
     ///   until then. Let go of and pressed again that soon, Control starts Dictation on a Mac. Anything

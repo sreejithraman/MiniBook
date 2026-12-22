@@ -747,6 +747,33 @@ import Testing
         #expect(!scripted.current.asked.contains { $0.contains("terminate") })
     }
 
+    /// Quit and Hide on the toolbar, or recorded for it, are for the app at the end of the way.
+    @Test(.enabled(if: MacSpacesScript.source != nil)) func theToolbarQuitsNothingOnTheWayToASpace() async throws {
+        let scripted = ScriptedMac(.fourSpaces), isHeldUp = Mutex(false)
+        let (model, fixture, _) = try await showingApps { command in
+            while isHeldUp.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(5)) }
+            return scripted.run(command)
+        }
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        scripted.play(on: session)
+        model.macDesk.beginWatching()
+        defer { model.macDesk.endWatching() }
+        try await waitUntil { model.macDesk.map != nil }
+        let recorded = try #require(RecordedShortcut(.q, modifiers: .rightCommand))
+        let pins: [SessionCommand] = [.shortcut(MacShortcut.quit.shortcut), .shortcut(MacShortcut.hide.shortcut), recorded.command]
+        isHeldUp.withLock { $0 = true }
+        model.goToSpace(2)
+        for pin in pins { #expect(model.run(pin) == .disabled) }
+        #expect(session.receivedInput.compactMap(\.key).isEmpty)
+        #expect(try model.run(.shortcut(#require(ShortcutCatalog.shortcut(withID: "system.spotlight")))) == .done)
+        isHeldUp.withLock { $0 = false }
+        try await waitUntil { model.macDesk.destination == nil }
+        #expect(scripted.current.displays[0].current == 2 && !keys(session).contains(.q) && !keys(session).contains(.h))
+        for pin in pins { #expect(model.run(pin) == .done) }
+        #expect(keys(session).contains(.q) && keys(session).contains(.h))
+    }
+
     /// Control-arrow goes to another Space from any keyboard or button, with another app in front there.
     @Test func goingToAnotherSpaceForgetsTheAppInFront() async throws {
         let isBroken = Mutex(false), scripted = ScriptedMac(.fourSpaces)
