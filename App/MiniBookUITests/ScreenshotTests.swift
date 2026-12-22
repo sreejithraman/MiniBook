@@ -781,6 +781,32 @@ final class ScreenshotTests: XCTestCase {
         }
     }
 
+    /// A Mac's Spaces: one, eight, on two displays, and only what is on screen.
+    @MainActor
+    func testMacSpaces() {
+        for (name, scenario, extra) in [
+            ("62-mac-spaces-one", "mac-spaces-one", []), ("62b-mac-spaces-eight", "mac-spaces-eight", []),
+            ("62c-mac-spaces-displays", "mac-spaces-displays", []), ("62d-mac-spaces-backup", "mac-spaces-backup", []),
+            ("62e-mac-spaces-largest-text", "mac-apps", ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]),
+        ] {
+            capture(name, scenario: scenario, autoConnect: true, extra: extra, settle: 2) { app in
+                app.element("desktop-zone").waitToExist(30).tap()
+                app.buttons["apps-show"].waitToExist().tap()
+                app.buttons["Trust"].firstMatch.waitToExist().tap()
+                app.buttons[scenario == "mac-spaces-backup" ? "space-next" : "space-1"].waitToExist()
+            }
+        }
+        capture("62f-mac-spaces-window-menu", scenario: "mac-spaces-eight", autoConnect: true, settle: 1.5) { app in
+            app.element("desktop-zone").waitToExist(30).tap()
+            app.buttons["apps-show"].waitToExist().tap()
+            app.buttons["Trust"].firstMatch.waitToExist().tap()
+            app.buttons["space-5"].waitToExist()
+            Thread.sleep(forTimeInterval: 1)
+            app.buttons["space-5"].press(forDuration: 1.2)
+            app.buttons["listed-app-com.apple.mail"].waitToExist()
+        }
+    }
+
     @MainActor
     func testMacAppsWithoutSSH() {
         capture("61-session-mac-apps-without-ssh", autoConnect: true) { app in

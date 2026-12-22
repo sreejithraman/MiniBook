@@ -1,0 +1,106 @@
+// Copyright © 2026 MiniBook contributors
+// SPDX-License-Identifier: Apache-2.0
+
+public import RemoteDesktopInteraction
+
+/// How the cards of a Mac's Spaces share the map on the Apps page, and where on a card its windows
+/// can be tapped.
+///
+/// All of them are in view while they are big enough to read. Beyond that the map scrolls.
+public struct MacMapLayout: Sendable, Hashable {
+    public var columns: Int
+    public var card: ViewSize
+    public var scrolls: Bool
+
+    public static let spacing = WorkspaceMapLayout.spacing
+    public static let rowSpacing = WorkspaceMapLayout.rowSpacing
+    /// The least size of anything to tap.
+    public static let target = 44.0
+    /// The least that shows which windows are on a Space.
+    static let minimumCard = ViewSize(width: 112, height: 66)
+
+    /// - Parameter aspect: The width of the Mac's display for each point of its height.
+    public init(spaces count: Int, aspect: Double, in size: ViewSize) {
+        let count = max(1, count)
+        // A display on its side, or a very wide one, still gets a card among the others.
+        let aspect = min(max(aspect, 1.3), 1.8)
+        func width(_ columns: Int) -> Double { max(1, (size.width - Self.spacing * Double(columns - 1)) / Double(columns)) }
+        let best = (1...count).map { columns in
+            let rows = (count + columns - 1) / columns
+            let height = max(1, (size.height - Self.rowSpacing * Double(rows - 1)) / Double(rows))
+            return (columns: columns, card: ViewSize(width: min(width(columns), height * 1.8), height: min(height, width(columns) / 1.1)))
+        }
+        .max { min($0.card.width, $0.card.height * aspect) < min($1.card.width, $1.card.height * aspect) }!
+        if count == 1 || best.card.width >= Self.minimumCard.width && best.card.height >= Self.minimumCard.height {
+            (columns, card, scrolls) = (best.columns, best.card, false)
+            return
+        }
+        columns = min(count, max(1, Int((size.width + Self.spacing) / (Self.minimumCard.width + Self.spacing))))
+        card = ViewSize(width: width(columns), height: max(Self.minimumCard.height, min(width(columns) / aspect, size.height)))
+        scrolls = true
+    }
+
+    /// The height of the map and the apps under it, above the page's keys, in a deck this tall. `nil`
+    /// where there is no room for both with a trackpad.
+    public static func height(inDeckOf deck: Double) -> Double? {
+        let below = WorkspaceMapLayout.actionsHeight + rowSpacing
+        let page = min(deck - WorkspaceMapLayout.minimumTrackpad - rowSpacing, max(leastPage, deck * 0.62))
+        return page >= shortestPage ? page - below : nil
+    }
+
+    private static let leastPage = 264.0, shortestPage = 180.0
+
+    /// Of that height, what the apps have: a few rows with names where there is room, otherwise one
+    /// row of icons.
+    public static func appsHeight(of height: Double) -> Double { height > 300 ? 156 : 50 }
+
+    /// Where a card's windows can be tapped, as squares ``target`` points wide.
+    public struct Targets: Sendable, Hashable {
+        /// The top left of one for each of the first windows, in order.
+        public var origins: [ViewPoint] = []
+        /// That of the button for the rest.
+        public var more: ViewPoint?
+
+        public init() {}
+    }
+
+    /// As near the middle of their windows as they can be without touching. None on a card too small
+    /// for them, where the whole card is the Space's. The foot of a card always is.
+    public static func targets(for windows: [ViewRect], on display: ViewSize, in card: ViewSize) -> Targets {
+        let columns = Int(card.width / target), rows = Int((card.height - target) / target)
+        guard columns > 0, rows > 0, !windows.isEmpty, display.width > 0, display.height > 0 else { return Targets() }
+        let cell = ViewSize(width: card.width / Double(columns), height: (card.height - target) / Double(rows))
+        var spots = (0..<(columns * rows)).map { ViewPoint(x: Double($0 % columns) * cell.width, y: Double($0 / columns) * cell.height) }
+        let more = windows.count > spots.count ? spots.removeLast() : nil
+        let centres = windows.prefix(spots.count).map { ViewPoint(x: $0.midX / display.width * card.width, y: $0.midY / display.height * card.height) }
+        func distance(_ index: Int, _ spot: ViewPoint) -> Double {
+            let x = spot.x + cell.width / 2 - centres[index].x, y = spot.y + cell.height / 2 - centres[index].y
+            return x * x + y * y
+        }
+        // Any of them, then swapped for as long as that brings targets nearer. Each swap does, so it ends.
+        var isNearer = true
+        while isNearer {
+            isNearer = false
+            for a in centres.indices {
+                for b in spots.indices where b != a {
+                    let other = b < centres.count
+                    let now = distance(a, spots[a]) + (other ? distance(b, spots[b]) : 0)
+                    if distance(a, spots[b]) + (other ? distance(b, spots[a]) : 0) < now - 0.01 {
+                        spots.swapAt(a, b)
+                        isNearer = true
+                    }
+                }
+            }
+        }
+        var targets = Targets()
+        targets.more = more
+        targets.origins = centres.indices.map { index in
+            let spot = spots[index], centre = centres[index]
+            return ViewPoint(
+                x: min(max(centre.x - target / 2, spot.x), spot.x + cell.width - target),
+                y: min(max(centre.y - target / 2, spot.y), spot.y + cell.height - target)
+            )
+        }
+        return targets
+    }
+}

@@ -38,6 +38,8 @@ public struct MacMap: Sendable, Hashable {
         public var id: String
         /// As System Settings names it.
         public var name: String
+        /// A MacBook's own, or an iMac's.
+        public var isBuiltIn: Bool
         /// In the Mac's own coordinates.
         var frame: ViewRect
         /// In points.
@@ -156,7 +158,7 @@ extension MacMap {
             // A display just connected or removed has none, and asking for its text would crash.
             if (ObjC.castRefToObject(id).isNil()) continue;
             displays.push({
-                id: ObjC.castRefToObject($.CFUUIDCreateString(null, id)).js, name: screen.localizedName.js,
+                id: ObjC.castRefToObject($.CFUUIDCreateString(null, id)).js, name: screen.localizedName.js, isBuiltIn: !!$.CGDisplayIsBuiltin(number),
                 frame: [bounds.origin.x, bounds.origin.y, bounds.size.width, bounds.size.height]
             });
         }
@@ -199,6 +201,7 @@ extension MacMap {
         struct Display: Decodable {
             var id: String
             var name: String
+            var isBuiltIn: Bool
             var frame: [Double]
         }
 
@@ -288,8 +291,9 @@ extension MacMap {
             let isShared = all.count == 1 && frames[spaces.display] == nil
             guard let frame = isShared ? frames.values.reduce(nil, { ViewRect.union($0, $1) }) : frames[spaces.display],
                   spaces.all.contains(where: { $0.id == spaces.current }) else { return nil }
+            let found = answer.displays.first { $0.id == spaces.display }
             var display = Display(
-                id: spaces.display, name: answer.displays.first { $0.id == spaces.display }?.name ?? "", frame: frame, spaces: [], current: spaces.current
+                id: spaces.display, name: found?.name ?? "", isBuiltIn: found?.isBuiltIn ?? false, frame: frame, spaces: [], current: spaces.current
             )
             for space in spaces.all {
                 let kind: Space.Kind
@@ -315,7 +319,10 @@ extension MacMap {
     /// What there is without the Spaces: the windows on screen, on the display each is mostly on.
     private static func onScreen(_ answer: Answer, frames: [Display.ID: ViewRect], windows: [(window: Window, isOnScreen: Bool)]) -> MacMap {
         var displays = answer.displays.enumerated().map { index, display in
-            Display(id: display.id, name: display.name, frame: frames[display.id] ?? .zero, spaces: [Space(id: -1 - index, kind: .shown, windows: [])], current: -1 - index)
+            Display(
+                id: display.id, name: display.name, isBuiltIn: display.isBuiltIn, frame: frames[display.id] ?? .zero,
+                spaces: [Space(id: -1 - index, kind: .shown, windows: [])], current: -1 - index
+            )
         }
         for (window, isOnScreen) in windows where isOnScreen {
             guard let index = displays.indices.max(by: { displays[$0].frame.overlap(with: window.frame) < displays[$1].frame.overlap(with: window.frame) }) else { continue }

@@ -97,7 +97,7 @@ private struct DeckPanel: View {
             let trackpadOnly = surface == .trackpad
             let wantsMap = trackpadOnly && session.trackpadPage.isAboveTrackpad
             let cardsHeight = !wantsMap ? nil
-                : session.trackpadPage == .apps ? WorkspaceMapLayout.appsHeight(inDeckOf: area.size.height)
+                : session.trackpadPage == .apps ? spacesHeight(inDeckOf: area.size.height) ?? WorkspaceMapLayout.appsHeight(inDeckOf: area.size.height)
                 : WorkspaceMapLayout.cardsHeight(inDeckOf: area.size.height)
             // Where the map does not fit, the strip has its place.
             let hasStrip = session.showsWorkspaceStrip && (docked || wantsMap) && cardsHeight == nil
@@ -106,7 +106,7 @@ private struct DeckPanel: View {
                 if hasStrip {
                     WorkspaceStrip(session: session)
                 }
-                touchSurface(cardsHeight: cardsHeight, hasStrip: hasStrip)
+                touchSurface(cardsHeight: cardsHeight, hasSpaces: spacesHeight(inDeckOf: area.size.height) != nil, hasStrip: hasStrip)
                 if hasTools {
                     TrackpadTools(session: session, hasStrip: hasStrip)
                 }
@@ -126,7 +126,12 @@ private struct DeckPanel: View {
         }
     }
 
-    private func touchSurface(cardsHeight: Double?, hasStrip: Bool) -> some View {
+    /// The Apps page is taller while it has the Mac's Spaces, or is signing in to ask for them.
+    private func spacesHeight(inDeckOf height: Double) -> Double? {
+        session.showsWindows || session.isOpeningWindows ? MacMapLayout.height(inDeckOf: height) : nil
+    }
+
+    private func touchSurface(cardsHeight: Double?, hasSpaces: Bool, hasStrip: Bool) -> some View {
         GeometryReader { proxy in
             let whole = ViewRect(x: 0, y: 0, width: proxy.size.width, height: proxy.size.height)
             // The strip takes the function row's place. fn and the digits still reach F1 to F12.
@@ -152,7 +157,7 @@ private struct DeckPanel: View {
                     }
                     Group {
                         if let cardsHeight, session.trackpadPage == .apps {
-                            MacAppsPage(session: session, cardsHeight: cardsHeight)
+                            MacAppsPage(session: session, cardsHeight: cardsHeight, isTall: hasSpaces)
                         } else if let cardsHeight {
                             WorkspaceMap(session: session, cardsHeight: cardsHeight)
                         } else {

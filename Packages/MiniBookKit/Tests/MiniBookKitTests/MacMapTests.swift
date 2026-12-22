@@ -15,7 +15,7 @@ private let mapsEverySpace = MacSpacesScript.source != nil
 
 @Suite struct MacMapReadingTests {
     /// Two desktops with a full-screen app between them, shaped as macOS 27.3 answered.
-    private static let laptop = #"{"id":"D0","name":"Built-in","frame":[0,0,1512,982]}"#
+    private static let laptop = #"{"id":"D0","name":"Built-in","isBuiltIn":false,"frame":[0,0,1512,982]}"#
     private static let windows = """
     {"id":17,"app":"com.apple.finder","frame":[564,243,920,436],"isOnScreen":true},\
     {"id":21,"app":"com.apple.Safari","frame":[60,70,980.5,760],"isOnScreen":true},\
@@ -59,7 +59,7 @@ private let mapsEverySpace = MacSpacesScript.source != nil
     /// where it is on its own display.
     @Test func displaysHaveTheirOwnSpaces() throws {
         let map = try Self.map(Self.answer(
-            displays: Self.laptop + #",{"id":"D1","name":"Studio Display","frame":[1512,-200,2560,1440]}"#,
+            displays: Self.laptop + #",{"id":"D1","name":"Studio Display","isBuiltIn":false,"frame":[1512,-200,2560,1440]}"#,
             windows: #"{"id":1,"app":"com.apple.mail","frame":[1612,-100,800,600],"isOnScreen":true},{"id":2,"app":"com.apple.Safari","frame":[10,30,800,600],"isOnScreen":true}"#,
             spaces: #"[{"display":"D0","current":1,"all":[{"id":1,"kind":0,"windows":[2]},{"id":2,"kind":0,"windows":[]}]},{"display":"D1","current":3,"all":[{"id":3,"kind":0,"windows":[1]}]}]"#,
             pointer: "[2000,0]"
@@ -72,7 +72,7 @@ private let mapsEverySpace = MacSpacesScript.source != nil
     /// With “Displays have separate Spaces” off, there is one row for all displays, by another name.
     @Test func displaysThatShareTheirSpacesAreOne() throws {
         let map = try Self.map(Self.answer(
-            displays: Self.laptop + #",{"id":"D1","name":"Studio Display","frame":[-2560,0,2560,1440]}"#,
+            displays: Self.laptop + #",{"id":"D1","name":"Studio Display","isBuiltIn":false,"frame":[-2560,0,2560,1440]}"#,
             spaces: Self.spaces.replacing(#""display":"D0""#, with: #""display":"Main""#)
         ))
         #expect(map.displays.count == 1 && map.displays[0].size == ViewSize(width: 4072, height: 1440) && map.pointerDisplay == "Main")
@@ -114,9 +114,9 @@ private let mapsEverySpace = MacSpacesScript.source != nil
     }
 
     @Test func framesNoDesktopHasAreNoUse() {
-        #expect(MacMap.reading(from: Self.answer(displays: #"{"id":"D0","name":"","frame":[0,0,0,982]}"#)) == .unusable)
-        #expect(MacMap.reading(from: Self.answer(displays: #"{"id":"D0","name":"","frame":[0,0,1512]}"#)) == .unusable)
-        #expect(MacMap.reading(from: Self.answer(displays: #"{"id":"D0","name":"","frame":[0,0,1e12,982]}"#)) == .unusable)
+        #expect(MacMap.reading(from: Self.answer(displays: #"{"id":"D0","name":"","isBuiltIn":false,"frame":[0,0,0,982]}"#)) == .unusable)
+        #expect(MacMap.reading(from: Self.answer(displays: #"{"id":"D0","name":"","isBuiltIn":false,"frame":[0,0,1512]}"#)) == .unusable)
+        #expect(MacMap.reading(from: Self.answer(displays: #"{"id":"D0","name":"","isBuiltIn":false,"frame":[0,0,1e12,982]}"#)) == .unusable)
         #expect(MacMap.reading(from: Self.answer(displays: "\(Self.laptop),\(Self.laptop)")) == .unusable)
     }
 

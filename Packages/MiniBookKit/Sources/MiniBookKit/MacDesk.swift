@@ -686,6 +686,12 @@ public final class MacDesk {
         trip = Task { [weak self] in await self?.travel(on: line) }
     }
 
+    /// Whether a Space is on its display's screen, or will be when the way there ends.
+    public func isShown(_ space: MacMap.Space.ID, on display: MacMap.Display) -> Bool {
+        guard let destination, display.spaces.contains(where: { $0.id == destination }) else { return display.current == space }
+        return space == destination
+    }
+
     private func travel(on line: Line) async {
         while line === self.line, !Task.isCancelled, let space = destination, let route = map?.route(to: space, for: passenger) {
             if route == .here || tripsLeft == 0 { break }
@@ -1006,7 +1012,7 @@ final class ScriptedMac: Sendable {
         }
         let pointer = mac.displays.indices.contains(mac.pointer) ? mac.displays[mac.pointer].frame : (0, 0, 0, 0)
         let answer: [String: Any] = [
-            "displays": mac.displays.map { ["id": $0.id, "name": $0.name, "frame": [$0.frame.x, $0.frame.y, $0.frame.width, $0.frame.height]] },
+            "displays": mac.displays.map { ["id": $0.id, "name": $0.name, "isBuiltIn": $0.id == "D0", "frame": [$0.frame.x, $0.frame.y, $0.frame.width, $0.frame.height]] },
             "windows": windows, "spaces": everySpace ? spaces : NSNull(), "pointer": [pointer.0 + pointer.2 / 2, pointer.1 + pointer.3 / 2],
             "isMoving": mac.isInMissionControl, "canStep": mac.canStep, "followsApps": mac.followsApps,
         ]

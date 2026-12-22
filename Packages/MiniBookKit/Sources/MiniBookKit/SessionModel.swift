@@ -1465,17 +1465,24 @@ public final class SessionModel: Identifiable {
     /// Goes to one of the Mac's Spaces, and brings an app to the front there.
     public func goToSpace(_ space: MacMap.Space.ID, bringing app: MacState.App.ID? = nil) {
         guard acceptsInput else { return }
+        if app == nil, macDesk.map?.canGo(to: space) == false { return explainSteps() }
         macDesk.go(to: space, bringing: app)
     }
 
-    /// Whether ``step(_:)`` would do anything. Assumed to where the Mac cannot be asked.
-    public var canStepSpaces: Bool { acceptsInput && macDesk.map?.canStep != false }
-
     /// Goes to the Space beside the one on screen, on the display with the pointer.
     public func step(_ step: MacSpaceStep) {
-        guard canStepSpaces else { return }
+        guard acceptsInput else { return }
+        if macDesk.map?.canStep == false { return explainSteps() }
         perform(step.shortcut)
         macDesk.changeSent()
+    }
+
+    /// The Mac's own shortcuts are the only way to a Space without an app to lead there.
+    private func explainSteps() {
+        show(SessionBanner(
+            kind: .information, title: String(localized: "Space Shortcuts Are Off", bundle: #bundle),
+            message: String(localized: "To go between Spaces from here, turn on “Move left a space” and “Move right a space” on the Mac, with their usual keys. They’re in System Settings › Keyboard › Keyboard Shortcuts › Mission Control.", bundle: #bundle)
+        ))
     }
 
     /// Whether the Mac can be put to sleep from here: only over SSH.
