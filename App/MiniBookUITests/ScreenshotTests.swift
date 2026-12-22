@@ -802,6 +802,31 @@ final class ScreenshotTests: XCTestCase {
     }
 
     @MainActor
+    func testHeldWorkspaces() {
+        for (name, scenario, held, listed) in [
+            ("63-workspace-held", "omarchy-crowded", "workspace-1", "listed-window-0xa7"), ("63b-workspace-held-on-a-tile", "omarchy-crowded", "window-0xc1", "listed-window-0xc1"),
+            ("63c-workspace-held-empty", "omarchy-crowded", "workspace-4", ""),
+        ] {
+            capture(name, scenario: scenario, autoConnect: true, settle: 1.5) { app in
+                app.element("desktop-zone").waitToExist(30).tap()
+                app.buttons["map-show-windows"].waitToExist().tap()
+                app.buttons["Trust"].firstMatch.waitToExist().tap()
+                app.buttons["window-0xc1"].waitToExist()
+                app.buttons[held].coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.12)).press(forDuration: 1.2)
+                if !listed.isEmpty { app.buttons[listed].waitToExist() }
+            }
+        }
+        capture("63d-workspace-more-windows", scenario: "omarchy-crowded", autoConnect: true, settle: 1.5) { app in
+            app.element("desktop-zone").waitToExist(30).tap()
+            app.buttons["map-show-windows"].waitToExist().tap()
+            app.buttons["Trust"].firstMatch.waitToExist().tap()
+            // The current one has room for all of them on a big iPad.
+            app.buttons["more-windows-2"].waitToExist().tap()
+            app.buttons["listed-window-0xb3"].waitToExist()
+        }
+    }
+
+    @MainActor
     func testMacApps() {
         capture("60-session-mac-apps", scenario: "mac-apps", autoConnect: true) { app in
             app.element("desktop-zone").waitToExist(30).tap()

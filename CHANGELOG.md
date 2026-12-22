@@ -38,6 +38,8 @@ made from the section for its version, so write entries as plain text for tester
   Space, tap an icon to go to that window's app, or touch and hold a card to pick one of its apps.
   With many Spaces, swipe sideways for the rest; your apps stay below. If the Mac can't list its
   Spaces, you see the one on screen with buttons for the previous and next.
+- On an Omarchy desktop, touch and hold a workspace on the Workspaces page to list its windows by
+  their whole titles, then tap one to go to it. Dragging a window to another workspace works as before.
 - On a Mac, More now has Mission Control, App Exposé and Show Desktop, under On the Computer.
 - Connect to a computer without opening MiniBook first. Ask Siri to "Connect to Studio Mac in
   MiniBook", or use the Connect to Computer and Disconnect actions in Shortcuts. Add the Computers

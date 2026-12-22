@@ -40,6 +40,15 @@ import Testing
         #expect(state.windows[1]?.map(\.label) == ["~/app", "~/notes", "ChatGPT"])
     }
 
+    /// In a list of titles, each says whose it is, but not twice.
+    @Test func aTitleComesWithItsAppUnlessItIsTheSame() throws {
+        let state = try #require(state(clients: [
+            client("0xa", "spotify", "Night Drive"), client("0xb", "signal", "Signal", x: 1), client("0xc", "foot", "", x: 2),
+        ].joined(separator: ",")))
+        #expect(state.windows[1]?.map(\.title) == ["Night Drive", "Signal", "Foot"])
+        #expect(state.windows[1]?.map(\.app) == ["Spotify", nil, nil])
+    }
+
     /// Omarchy gives each monitor ten workspaces and numbers them 1 to 10 in its bar.
     @Test func workspacesAreNumberedAsTheMonitorsOwnBarDoes() throws {
         let json = """
