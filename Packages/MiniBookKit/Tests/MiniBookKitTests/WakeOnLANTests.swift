@@ -531,11 +531,15 @@ private final class SleepingNetwork: Sendable {
     @Test func cancellingFirstSendsNothing() async throws {
         let network = SleepingNetwork(hangsAt: ["studio-mac.local"])
         let routes = makeComputer().routes(nearby: nil)
-        let wait = Task { await connector(network, clock: StuckClock()).wakeIfAsleep(routes) { _ in } }
+        let isOver = Mutex(false)
+        let wait = Task {
+            await connector(network, clock: StuckClock()).wakeIfAsleep(routes) { _ in }
+            isOver.withLock { $0 = true }
+        }
         defer { wait.cancel() }
         try await waitUntil { network.looks == 1 }
         wait.cancel()
-        await wait.value
+        try await waitUntil { isOver.withLock { $0 } }
         #expect(network.wakes.isEmpty)
         #expect(network.looks == 1)
     }
@@ -543,12 +547,17 @@ private final class SleepingNetwork: Sendable {
     @Test func cancellingStopsTheWait() async throws {
         let network = SleepingNetwork(wakeAfter: .max)
         let routes = makeComputer().routes(nearby: nil)
-        let wait = Task { await connector(network, clock: WokenClock()).wakeIfAsleep(routes) { _ in } }
+        let isOver = Mutex(false)
+        let wait = Task {
+            await connector(network, clock: WokenClock()).wakeIfAsleep(routes) { _ in }
+            isOver.withLock { $0 = true }
+        }
         defer { wait.cancel() }
-        try await waitUntil { !network.wakes.isEmpty }
+        // The first look after the wake, which would last as long as the clock does.
+        try await waitUntil { network.looks == 2 }
         wait.cancel()
-        await wait.value
-        #expect(network.looks <= 2, "not the whole wait")
+        try await waitUntil { isOver.withLock { $0 } }
+        #expect(network.wakes.count == 1 && network.looks == 2, "not the whole wait")
     }
 
     /// Briefly, however long it is asked to wait, and says how long that was.

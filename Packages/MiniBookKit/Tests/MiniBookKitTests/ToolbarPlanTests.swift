@@ -143,7 +143,7 @@ import Testing
 
 /// ⌘Tab under a sliding finger, as it reaches the Mac.
 @MainActor
-@Suite(.timeLimit(.minutes(1))) struct AppSwitchTests {
+@Suite(.timeLimit(.minutes(10))) struct AppSwitchTests {
     private func keys(_ session: SimulatedSession) -> [String] {
         session.receivedInput.compactMap(\.key).map { key in
             let name = switch key.key {

@@ -287,7 +287,7 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
     /// For logins with SRP: a starved Mac can take longer over its key agreement than the app allows a login.
     private static let unhurried: AppleScreenSharingBackend = {
         var backend = AppleScreenSharingBackend()
-        backend.handshakeTimeout = .seconds(600)
+        backend.handshakeTimeout = .seconds(120)
         return backend
     }()
 
@@ -452,7 +452,7 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
         var options = ScriptedMac.Options()
         options.securityTypes = [30, 2]
         let transport = ScriptedMacTransport(options: options)
-        let session = try await Self.unhurried.connect(request(transport))
+        let session = try await AppleScreenSharingBackend().connect(request(transport))
         #expect(transport.latest.record.withLock { $0.vncPasswordLogins.isEmpty && $0.isEncrypted })
         await session.disconnect()
 
@@ -1061,19 +1061,8 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
         options.heartbeatInterval = nil
         backend.sessionTiming.controlSilenceLimit = .seconds(1)
         let quiet = try await backend.connect(request(ScriptedMacTransport(options: options)))
-        let events = quiet.events()
-        var reason: DisconnectReason?
-        for await event in events {
-            if case .stateChanged(.disconnected(let why)) = event {
-                reason = why
-                break
-            }
-        }
-        guard case .connectionLost(let detail) = reason else {
-            Issue.record("ended as \(String(describing: reason))")
-            return
-        }
-        #expect(detail == "The remote computer stopped responding.")
+        await until("the session to be given up") { quiet.state.isDisconnected }
+        #expect(quiet.state == .disconnected(.connectionLost(detail: "The remote computer stopped responding.")))
     }
 
     /// Switching to observing lets go of what the viewer holds: an observer's input, releases

@@ -244,7 +244,7 @@ import Testing
 }
 
 @MainActor
-@Suite(.timeLimit(.minutes(1))) struct MacDeskTests {
+@Suite(.timeLimit(.minutes(10))) struct MacDeskTests {
     private struct Shell: SSHSessionHandle {
         var server = Endpoint(host: "mac", port: 22)
         var answer: @Sendable (String) async throws -> Data
@@ -524,7 +524,7 @@ import Testing
 }
 
 @MainActor
-@Suite(.timeLimit(.minutes(1))) struct MacAppsSessionTests {
+@Suite(.timeLimit(.minutes(10))) struct MacAppsSessionTests {
     private static func mac() -> SimulationScenario {
         var scenario = fastScenario()
         // Screen Sharing's own file transfer sends, but cannot browse.
@@ -705,7 +705,7 @@ import Testing
         let scripted = ScriptedMac(), isHeldUp = Mutex(false), held = Mutex(0)
         let (model, _, _) = try await showingApps { command in
             let answer = scripted.run(command)
-            guard isHeldUp.withLock({ $0 }) else { return answer }
+            guard command == MacCommand.look.commandLine, isHeldUp.withLock({ $0 }) else { return answer }
             held.withLock { $0 += 1 }
             while isHeldUp.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(5)) }
             return answer

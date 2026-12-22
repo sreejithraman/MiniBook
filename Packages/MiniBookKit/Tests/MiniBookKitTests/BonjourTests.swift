@@ -163,10 +163,8 @@ private final class ScriptedBrowser: BonjourBrowsing {
         "Build Server": BonjourAddress(host: "build.local", port: 5901),
     ]
 
-    private func eventually(_ condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async {
-        let deadline = ContinuousClock.now + .seconds(5)
-        while !condition(), ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(2)) }
-        #expect(condition(), sourceLocation: sourceLocation)
+    private func eventually(_ condition: @Sendable () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async {
+        try? await waitUntil(condition, sourceLocation: sourceLocation)
     }
 
     @Test func nothingIsBrowsedUntilTheStreamIsIterated() async throws {

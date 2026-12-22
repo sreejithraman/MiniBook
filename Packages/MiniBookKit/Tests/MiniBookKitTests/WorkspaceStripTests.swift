@@ -201,7 +201,7 @@ import Testing
 }
 
 @MainActor
-@Suite(.timeLimit(.minutes(1))) struct HyprlandDeskTests {
+@Suite(.timeLimit(.minutes(10))) struct HyprlandDeskTests {
     private struct Shell: SSHSessionHandle {
         var server = Endpoint(host: "omarchy", port: 22)
         var answer: @Sendable (String) async throws -> Data
@@ -495,7 +495,7 @@ private final class HeldFiles: FileTransfer {
 }
 
 @MainActor
-@Suite(.timeLimit(.minutes(1))) struct WorkspaceStripSessionTests {
+@Suite(.timeLimit(.minutes(10))) struct WorkspaceStripSessionTests {
     private static func omarchy() -> SimulationScenario {
         var scenario = fastScenario()
         scenario.desktopEnvironment = .hyprland

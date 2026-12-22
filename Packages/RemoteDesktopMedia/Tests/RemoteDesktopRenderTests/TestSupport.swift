@@ -131,10 +131,9 @@ func makeCursor(
     return CursorImage(id: id, pixelSize: PixelSize(width: side, height: side), bgraPixels: pixels, hotspot: hotspot, scale: scale)
 }
 
-/// Polls until `condition` holds or the time runs out; returns whether it held.
+/// Polls until `condition` holds, as many times as fit in `timeout`; returns whether it held.
 func eventually(within timeout: Duration = .seconds(5), _ condition: @Sendable () -> Bool) async -> Bool {
-    let deadline = ContinuousClock.now + timeout
-    while ContinuousClock.now < deadline {
+    for _ in 0..<Int(timeout / .milliseconds(5)) {
         if condition() { return true }
         try? await Task.sleep(for: .milliseconds(5))
     }
