@@ -58,9 +58,15 @@ public final class SessionStore {
         if isHeld { unsavedWork.append((view, place)) }
     }
 
-    /// Whether this view asks about ``requested``, for all the work in its place.
+    /// Whether this view asks about ``requested``, for all the work in its place. Work in the session
+    /// on screen comes first: whichever window opened another would end it.
     public func asksAboutRequest(_ view: UUID, in place: UUID) -> Bool {
-        requested != nil && unsavedWork.last { $0.place == place }?.view == view
+        requested != nil && (place == presented?.id || !sessionHoldsUnsavedWork)
+            && unsavedWork.last { $0.place == place }?.view == view
+    }
+
+    private var sessionHoldsUnsavedWork: Bool {
+        presented.map { holdsUnsavedWork(in: $0.id) } ?? false
     }
 
     public func holdsUnsavedWork(in place: UUID) -> Bool {
@@ -70,7 +76,7 @@ public final class SessionStore {
     /// Whether a session opened from this window of the library would discard nothing. Other windows
     /// keep their unsaved work, but the session on screen ends.
     public func canOpenRequest(in window: UUID) -> Bool {
-        requested != nil && !holdsUnsavedWork(in: window) && !(presented.map { holdsUnsavedWork(in: $0.id) } ?? false)
+        requested != nil && !holdsUnsavedWork(in: window) && !sessionHoldsUnsavedWork
     }
 
     /// Opens a session with a computer and presents it; an already open one is brought back instead.

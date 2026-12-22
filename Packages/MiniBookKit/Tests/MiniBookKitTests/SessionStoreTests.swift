@@ -71,6 +71,15 @@ import Testing
         sessions.setUnsavedWork(false, by: form, in: first)
         #expect(sessions.asksAboutRequest(editor, in: first))
         #expect(sessions.holdsUnsavedWork(in: first), "the editor under the form still has changes")
+
+        let session = sessions.open(ComputerConfiguration(name: "Studio Mac", host: "studio.local"))
+        defer { sessions.disconnect() }
+        let draft = UUID()
+        sessions.setUnsavedWork(true, by: draft, in: session.id)
+        sessions.request(ComputerConfiguration(name: "Workstation", host: "workstation.local"))
+        #expect(sessions.asksAboutRequest(draft, in: session.id) && !sessions.asksAboutRequest(editor, in: first), "its answer would end the session")
+        sessions.setUnsavedWork(false, by: draft, in: session.id)
+        #expect(sessions.asksAboutRequest(editor, in: first))
     }
 
     @Test func disconnectsFromOneComputerOrAll() throws {
