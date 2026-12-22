@@ -421,7 +421,7 @@ public final class MacDesk {
         /// The look at the Spaces under way, with what came of it: `nil` where something was asked of
         /// the Mac meanwhile.
         var mapLook: Task<MacMap.Reading?, Never>?
-        /// How often something was asked for that can move windows.
+        /// How often something was asked for that can move windows, or must not go by an earlier look.
         var moves = 0
         /// The ``AppClock/uptime`` by which the slides that keys have started are over.
         var slidesEnd = 0.0
@@ -712,6 +712,8 @@ public final class MacDesk {
         destination = space
         passenger = app
         isFindingWay = true
+        // A look already on its way may have seen the Mac somewhere else.
+        line.moves += 1
         guard trip == nil else { return }
         trip = Task { [weak self] in await self?.travel(on: line) }
     }
@@ -776,6 +778,8 @@ public final class MacDesk {
             switch await lookAtMap() {
             case .map(let found): return found.showsEverySpace ? found : nil
             case .unusable: return nil
+            // Keys pressed much later, with the page gone, would come as a surprise.
+            case .moving where !isWatched: return nil
             case .moving, nil: try? await clock.sleep(for: Self.movingDelay)
             }
         }

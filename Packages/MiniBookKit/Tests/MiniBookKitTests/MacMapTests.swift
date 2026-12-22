@@ -400,10 +400,11 @@ private let mapsEverySpace = MacSpacesScript.source != nil
             while isHeldUp.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(5)) }
             return answer
         })
-        desk.stepped()
+        // Long enough for the look to begin before they end, on a busy computer too.
+        for _ in 0..<8 { desk.stepped() }
         desk.beginWatching()
         let look = Task { await desk.look() }
-        try await Task.sleep(for: MacDesk.slideDelay / 10 * 2)
+        try await Task.sleep(for: MacDesk.slideDelay / 10 * 9)
         isHeldUp.withLock { $0 = false }
         #expect(await look.value && desk.state?.frontApp == nil)
     }
@@ -517,6 +518,42 @@ private let mapsEverySpace = MacSpacesScript.source != nil
         desk.pressArrow?(.next)
         desk.go(to: 3)
         desk.endWatching()
+        try await waitUntil { desk.destination == nil }
+        #expect(scripted.current.displays[0].current == 3)
+    }
+
+    /// With Mission Control open there is nowhere to start from, and nobody to wait for it.
+    @Test(.enabled(if: mapsEverySpace)) func aClosedPageAsksAMovingMacOnlyOnce() async throws {
+        let scripted = ScriptedMac(Self.mac())
+        let desk = await desk(scripted)
+        await desk.lookAtMap()
+        try await waitUntil { scripted.current.asked.count(where: Self.isMap) == 2 }
+        scripted.change { $0.isInMissionControl = true }
+        desk.go(to: 3)
+        desk.endWatching()
+        try await waitUntil { desk.destination == nil }
+        #expect(scripted.current.asked.count(where: Self.isMap) == 3 && scripted.current.displays[0].current == 1)
+    }
+
+    /// Someone at the Mac goes to another Space while an answer from before is still on its way.
+    @Test(.enabled(if: mapsEverySpace)) func aTapDoesNotGoByAnEarlierLook() async throws {
+        let scripted = ScriptedMac(Self.mac()), isHeldUp = Mutex(false), held = Mutex(0)
+        let desk = await desk(scripted) { command in
+            let answer = scripted.run(command)
+            if Self.isMap(command), isHeldUp.withLock({ $0 }) {
+                held.withLock { $0 += 1 }
+                while isHeldUp.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(5)) }
+            }
+            return answer
+        }
+        await desk.lookAtMap()
+        isHeldUp.withLock { $0 = true }
+        let early = Task { await desk.lookAtMap() }
+        try await waitUntil { held.withLock { $0 } > 0 }
+        scripted.change { $0.displays[0].current = 2 }
+        desk.go(to: 3)
+        isHeldUp.withLock { $0 = false }
+        _ = await early.value
         try await waitUntil { desk.destination == nil }
         #expect(scripted.current.displays[0].current == 3)
     }
