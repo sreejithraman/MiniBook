@@ -4,8 +4,8 @@
 import MiniBookKit
 import SwiftUI
 
-/// The keyboard, the trackpad and, on an Omarchy desktop, the map of its workspaces, always in this
-/// order. A tap shows one and, again, hides it. A finger that slides along the switch takes the one
+/// The keyboard, the trackpad and, on an Omarchy desktop, the map of its workspaces or, on a Mac, its
+/// apps, always in this order. A tap shows one and, again, hides it. A finger that slides along the switch takes the one
 /// it lifts from.
 struct PanelSwitch: View {
     let session: SessionModel
@@ -180,6 +180,7 @@ struct PanelButton: View {
         case .keyboard: InputPanel.systemKeyboard.title
         case .trackpad: InputPanel.trackpad.title
         case .workspaces: String(localized: "Workspaces")
+        case .apps: String(localized: "Apps")
         }
     }
 
@@ -191,6 +192,7 @@ struct PanelButton: View {
         case .keyboard: ControlStripGlyph(systemImage: "keyboard")
         case .trackpad: Image(.trackpad).controlStripTarget()
         case .workspaces: ControlStripGlyph(systemImage: "rectangle.split.3x1")
+        case .apps: ControlStripGlyph(systemImage: "square.grid.2x2")
         }
     }
 
@@ -199,13 +201,14 @@ struct PanelButton: View {
         case .keyboard: "show-system-keyboard"
         case .trackpad: "show-trackpad"
         case .workspaces: "show-workspaces"
+        case .apps: "show-apps"
         }
     }
     var dockedIdentifier: String {
         switch self {
         case .keyboard: "show-mac-keyboard"
         case .trackpad: "expand-trackpad"
-        case .workspaces: controlIdentifier
+        case .workspaces, .apps: controlIdentifier
         }
     }
 }

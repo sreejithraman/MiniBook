@@ -47,7 +47,7 @@ choose **More → Disconnect**.
   sending line breaks, which can run commands or send messages. It adds no Return at the end.
   If the connection drops, MiniBook discards the draft so it cannot reach a new session.
 - **Switch apps or workspaces.** On a Mac, press the apps button on the toolbar and slide: MiniBook
-  holds ⌘Tab, and lifting switches to the app you're on. Tap it to go back to the last app. On an
+  holds ⌘Tab, and lifting switches to the app you're on. Tap it for the Mac's Apps page. On an
   Omarchy desktop the button shows the workspace you're on: slide to another, or tap to see them all.
 - **Reach the keys you use most.** Escape, Tab, Return, Spotlight, Mission Control and Screenshot are
   on the toolbar where there's room, and behind the ⌘ button where there isn't. An Omarchy desktop

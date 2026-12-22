@@ -638,9 +638,9 @@ final class ScreenshotTests: XCTestCase {
         let isDownTheSide = app.element("control-strip").exists && app.element("control-strip").frame.height > app.element("control-strip").frame.width
         // The press spins the main run loop until the finger lifts.
         heldName = name
-        perform(#selector(saveHeld), with: nil, afterDelay: 2.5)
+        perform(#selector(saveHeld), with: nil, afterDelay: 4)
         start.press(forDuration: 0.6, thenDragTo: start.withOffset(isDownTheSide ? CGVector(dx: 0, dy: 45) : CGVector(dx: 45, dy: 0)),
-                    withVelocity: .default, thenHoldForDuration: 4)
+                    withVelocity: .default, thenHoldForDuration: 6)
         XCTAssertNil(heldName, "the picture must be taken while the finger is down")
         app.terminate()
     }
@@ -743,6 +743,31 @@ final class ScreenshotTests: XCTestCase {
             app.buttons["map-show-windows"].waitToExist().tap()
             app.buttons["Trust"].firstMatch.waitToExist().tap()
             app.buttons["window-0xc1"].waitToExist()
+        }
+    }
+
+    @MainActor
+    func testMacApps() {
+        capture("60-session-mac-apps", scenario: "mac-apps", autoConnect: true) { app in
+            app.buttons["show-apps"].waitToExist(30).tap()
+            app.buttons["apps-show"].waitToExist().tap()
+            app.buttons["Trust"].firstMatch.waitToExist().tap()
+            app.buttons["app-com.apple.mail"].waitToExist()
+        }
+        capture("60b-session-mac-apps-more-menu", scenario: "mac-apps", autoConnect: true) { app in
+            app.buttons["show-apps"].waitToExist(30).tap()
+            app.buttons["apps-show"].waitToExist()
+            app.showControls()
+            app.buttons["more-menu"].waitToExist().tap()
+            XCTAssertTrue(app.element("show-windows").waitToExist().label.hasPrefix("Show Apps"))
+        }
+    }
+
+    @MainActor
+    func testMacAppsWithoutSSH() {
+        capture("61-session-mac-apps-without-ssh", autoConnect: true) { app in
+            app.buttons["show-apps"].waitToExist(30).tap()
+            app.element("mac-apps-without-ssh").waitToExist()
         }
     }
 

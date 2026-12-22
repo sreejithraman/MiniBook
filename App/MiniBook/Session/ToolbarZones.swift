@@ -119,7 +119,7 @@ struct WorkspaceSlide: Equatable {
     var selected: Int?
 }
 
-/// On a Mac, press and slide for ⌘Tab. On an Omarchy desktop, the workspace on screen, with a slide
+/// On a Mac, press and slide for ⌘Tab, with the app in front while the Apps page keeps it known. On an Omarchy desktop, the workspace on screen, with a slide
 /// to another. A tap shows the desktop's own page of the deck.
 struct DesktopZone: View {
     let session: SessionModel
@@ -134,6 +134,7 @@ struct DesktopZone: View {
     var willChange: () -> Void = {}
 
     @State private var start = CGPoint.zero
+    @State private var icons = AppIconImages()
 
     private static let space = NamedCoordinateSpace.named("desktop-zone")
     private static let symbol: CGFloat = 26
@@ -175,6 +176,8 @@ struct DesktopZone: View {
                 .font(.system(size: 15, weight: .bold, design: .rounded))
                 .frame(minWidth: 24, minHeight: 24)
                 .background(.white.opacity(0.22), in: .rect(cornerRadius: 6))
+        } else if let app = session.shownFrontApp, let icon = icons.image(for: app.id, data: session.macDesk.icons[app.id]) {
+            Image(uiImage: icon).resizable().interpolation(.high).scaledToFit().frame(width: Self.symbol, height: Self.symbol)
         } else {
             Image(systemName: Self.systemImage(for: session)).font(.system(size: 17, weight: .medium))
         }
@@ -186,7 +189,7 @@ struct DesktopZone: View {
     }
 
     private static func name(of session: SessionModel) -> String {
-        guard session.showsWorkspaceStrip else { return String(localized: "Apps") }
+        guard session.showsWorkspaceStrip else { return session.shownFrontApp?.name ?? String(localized: "Apps") }
         return session.desk.state?.currentWorkspace == nil ? String(localized: "Workspaces") : String(localized: "Workspace")
     }
 
@@ -195,7 +198,7 @@ struct DesktopZone: View {
     }
 
     static func length(of session: SessionModel, textSize: DynamicTypeSize) -> CGFloat {
-        symbol + 7 + ToolbarName.width(name(of: session), textSize: textSize) + 24
+        min(symbol + 7 + ToolbarName.width(name(of: session), textSize: textSize) + 24, ToolbarName.scaled(150, textSize: textSize))
     }
 
     private func follow(_ phase: PressAndSlide.Phase, _ location: CGPoint) {
@@ -271,7 +274,7 @@ private struct DesktopZoneAccessibility: ViewModifier {
                     session.goToWorkspace(number)
                 }
         } else {
-            element.accessibilityHint(session.desktopPage == nil
+            element.accessibilityValue(session.shownFrontApp?.name ?? "").accessibilityHint(session.desktopPage == nil
                 ? Text("Switches to the app used before. Press and slide for the others.")
                 : Text("Shows the apps. Press and slide to switch."))
                 .accessibilityAction(named: "Switch to Last App") { session.switchToPreviousApp() }

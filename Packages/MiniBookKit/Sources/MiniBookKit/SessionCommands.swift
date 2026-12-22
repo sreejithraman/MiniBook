@@ -56,9 +56,11 @@ public struct CommandCapabilities: OptionSet, Sendable, Hashable {
     public static let dictationControl = Self(rawValue: 1 << 13)
     /// The computer's screen can be hidden now: in Standard mode, unlocked, and allowed.
     public static let curtainControl = Self(rawValue: 1 << 14)
+    /// A Mac's running apps can be seen, over SSH, and their page is shown.
+    public static let apps = Self(rawValue: 1 << 15)
     /// Not only watching. Unlike ``input``, it holds while a dropped connection comes back, so that the
     /// toolbar keeps its shape.
-    public static let controls = Self(rawValue: 1 << 15)
+    public static let controls = Self(rawValue: 1 << 16)
 }
 
 /// Where a command is offered, and when it can be used.
@@ -99,6 +101,8 @@ public enum SessionCommand: Sendable, Hashable {
     /// Starts live dictation, or stops it while it runs.
     case dictate
     case showWindows
+    /// A Mac's running apps, on their own page.
+    case showApps
     /// Folds the toolbar into its handle.
     case collapseControls
     /// Hides the input panel and the toolbar.
@@ -135,6 +139,7 @@ public enum SessionCommand: Sendable, Hashable {
         case .composeText: "composeText"
         case .dictate: "dictate"
         case .showWindows: "showWindows"
+        case .showApps: "showApps"
         case .collapseControls: "collapseControls"
         case .desktopOnly: "desktopOnly"
         case .pictureInPicture: "pictureInPicture"
@@ -171,6 +176,7 @@ public enum SessionCommand: Sendable, Hashable {
         case .composeText: String(localized: "Compose Text…", bundle: #bundle)
         case .dictate: isOn ? String(localized: "Stop Dictation", bundle: #bundle) : String(localized: "Dictate", bundle: #bundle)
         case .showWindows: String(localized: "Show Windows", bundle: #bundle)
+        case .showApps: String(localized: "Show Apps", bundle: #bundle)
         case .collapseControls: String(localized: "Hide Controls", bundle: #bundle)
         case .desktopOnly: String(localized: "Desktop Only", bundle: #bundle)
         case .pictureInPicture:
@@ -220,6 +226,7 @@ public enum SessionCommand: Sendable, Hashable {
         case .composeText: "square.and.pencil"
         case .dictate: isOn ? "mic.slash" : "mic"
         case .showWindows: "macwindow.on.rectangle"
+        case .showApps: "square.grid.2x2"
         case .collapseControls: "chevron.right.2"
         case .desktopOnly: "display"
         case .pictureInPicture: isOn ? "pip.exit" : "pip.enter"
@@ -267,7 +274,7 @@ public enum SessionCommand: Sendable, Hashable {
         case .quality: "quality-menu"
         case .composeText: "compose-text"
         case .dictate: "dictate"
-        case .showWindows: "show-windows"
+        case .showWindows, .showApps: "show-windows"
         case .collapseControls: "collapse-from-menu"
         case .desktopOnly: "desktop-only"
         case .pictureInPicture: "picture-in-picture"
@@ -303,6 +310,7 @@ public enum SessionCommand: Sendable, Hashable {
         case .composeText: CommandAvailability(requires: .input, enabledBy: .sheets)
         case .dictate: CommandAvailability(requires: .dictation, enabledBy: .dictationControl)
         case .showWindows: CommandAvailability(desktops: [.omarchy], requires: .windows)
+        case .showApps: CommandAvailability(requires: .apps)
         case .pictureInPicture: CommandAvailability(requires: .pictureInPicture)
         case .highDynamicRange: CommandAvailability(requires: .highPerformance, enabledBy: .highDynamicRange)
         case .curtain: CommandAvailability(requires: .curtain, enabledBy: .curtainControl)
@@ -474,7 +482,7 @@ public enum SessionCommandCatalog {
         main.append(.paste)
         // A window is always full screen, and so is the upper pane.
         if !context.isWindowed, !context.isDeckDocked { main.append(.fullScreen) }
-        main += [.composeText, .dictate, .showWindows]
+        main += [.composeText, .dictate, .showWindows, .showApps]
         if plan != nil, context.canCollapseControls { main.append(.collapseControls) }
         if !context.isDeckDocked { main.append(.desktopOnly) }
         // The zoom commands are for any session, whatever else View has to choose from.
@@ -571,12 +579,13 @@ extension SessionModel {
         if features.audio.isAvailable { capabilities.insert(.audio) }
         if layout.displays.count > 1 || !availableExternalDisplayModes.isEmpty { capabilities.insert(.displayChoice) }
         if !features.qualityPresets.isEmpty { capabilities.insert(.qualityPresets) }
-        if offersWindows { capabilities.insert(.windows) }
+        if offersWindows { capabilities.insert(showsAppsPage ? .apps : .windows) }
         if canTogglePictureInPicture { capabilities.insert(.pictureInPicture) }
         if offersHDR { capabilities.insert(.highPerformance) }
         if isHDRAvailable { capabilities.insert(.highDynamicRange) }
         if features.curtain != .unavailable(.notSupportedByBackend) { capabilities.insert(.curtain) }
-        if features.curtain.isAvailable { capabilities.insert(.curtainControl) }
+        // The features outlive the connection, to keep the controls in place while it is made again.
+        if phase == .connected, features.curtain.isAvailable { capabilities.insert(.curtainControl) }
         if externalDisplayMode != .externalOnly { capabilities.insert(.localPicture) }
         if canPresent(.gestureGuide) { capabilities.insert(.sheets) }
         if offersDictation { capabilities.insert(.dictation) }
@@ -596,7 +605,7 @@ extension SessionModel {
         case .toggleInputMode: uiState.inputMode == .touch
         case .fullScreen: uiState.isFullScreen
         case .mute: isAudioMuted
-        case .showWindows: showsWindows
+        case .showWindows, .showApps: showsWindows
         case .pictureInPicture: isPictureInPictureActive
         case .dictate: isDictating
         case .highDynamicRange: isHDREnabled && isHDRAvailable
@@ -616,7 +625,7 @@ extension SessionModel {
         case .mute: setAudioMuted(!isAudioMuted)
         case .composeText: setPresentedTool(.composeText)
         case .dictate: if isDictating { stopDictation() } else { startDictation() }
-        case .showWindows: setShowsWindows(!showsWindows)
+        case .showWindows, .showApps: setShowsWindows(!showsWindows)
         case .collapseControls: setControlsCollapsed(true)
         case .desktopOnly: showDesktopOnly()
         case .pictureInPicture: togglePictureInPicture()

@@ -102,7 +102,7 @@ import Testing
 
     @Test func idsAreUniqueAndStable() {
         let commands: [SessionCommand] = [
-            .toggleInputMode, .paste, .zoom, .fullScreen, .files, .mute, .view, .quality, .composeText, .dictate, .showWindows,
+            .toggleInputMode, .paste, .zoom, .fullScreen, .files, .mute, .view, .quality, .composeText, .dictate, .showWindows, .showApps,
             .collapseControls, .desktopOnly, .pictureInPicture, .highDynamicRange, .curtain, .keyboardShortcuts,
             .gestureGuide, .disconnect, .pinnedKeys,
         ] + ShortcutCatalog.all.map(SessionCommand.shortcut) + RemoteAction.allCases.map(SessionCommand.remoteAction)
@@ -261,6 +261,15 @@ import Testing
         #expect(!Catalog.isAvailable(.dictate, in: vnc))
     }
 
+    @Test func moreOnAMacsAppsPageHasShowAppsInPlaceOfShowWindows() {
+        var apps = vnc
+        apps.desktop = .mac
+        apps.capabilities.insert(.apps)
+        let groups = Catalog.moreMenu(wide, in: apps)
+        #expect(flat(groups) == [.paste, .fullScreen, .composeText, .showApps, .desktopOnly, .keyboardShortcuts, .files, .gestureGuide, .disconnect])
+        #expect(Catalog.workspaceStripActions(in: apps).isEmpty)
+    }
+
     @Test func moreOnOmarchyFoldedLikeALaptop() {
         #expect(flat(Catalog.moreMenu(wide, in: omarchy)) == [
             .paste, .composeText, .showWindows, .keyboardShortcuts, .files, .gestureGuide, .disconnect,
@@ -348,6 +357,9 @@ import Testing
         #expect(SessionCommand.files.title == "Files…" && SessionCommand.composeText.title == "Compose Text…")
         #expect(SessionCommand.dictate.title(isOn: false) == "Dictate" && SessionCommand.dictate.systemImage(isOn: false) == "mic")
         #expect(SessionCommand.dictate.title(isOn: true) == "Stop Dictation" && SessionCommand.dictate.systemImage(isOn: true) == "mic.slash")
+        #expect(SessionCommand.showWindows.title == "Show Windows" && SessionCommand.showWindows.systemImage == "macwindow.on.rectangle")
+        #expect(SessionCommand.showApps.title == "Show Apps" && SessionCommand.showApps.systemImage == "square.grid.2x2")
+        #expect(SessionCommand.showApps.identifier() == "show-windows")
         #expect(SessionCommand.collapseControls.title == "Hide Controls" && SessionCommand.collapseControls.systemImage == "chevron.right.2")
     }
 
@@ -395,8 +407,11 @@ import Testing
         var scenario = fastScenario(.standard)
         scenario.offeredModes = [.standard]
         let standard = try await Fixture([scenario], claimedModes: [.standard]).connectedModel()
-        defer { standard.disconnect() }
         #expect(SessionCommandCatalog.isEnabled(.curtain, in: standard.commandContext))
+        standard.disconnect()
+        #expect(standard.phase != .connected)
+        #expect(SessionCommandCatalog.isAvailable(.curtain, in: standard.commandContext))
+        #expect(!SessionCommandCatalog.isEnabled(.curtain, in: standard.commandContext))
     }
 
     @Test func aViewOnlySessionShowsTheComputersActionsDisabled() async throws {
@@ -491,6 +506,27 @@ import Testing
         #expect(redraws.withLock { $0 } == 0)
         model.run(.dictate)
         #expect(redraws.withLock { $0 } == 1)
+    }
+
+    @Test func aMacsAppsAreOfferedOnTheirPage() async throws {
+        var scenario = fastScenario()
+        // Screen Sharing's own file transfer sends, but cannot browse, so SSH is offered.
+        scenario.fileTransferCanBrowse = false
+        var fixture = try Fixture([scenario])
+        fixture.repository.setKind(.macStudio, id: fixture.computer.id)
+        fixture.ssh = SSHServices(connector: ScriptedSSHConnector(ScriptedSSHConnector.Server()), hostKeys: InMemoryKnownHostsStore(),
+                                  keys: SSHKeyStore(secrets: fixture.secrets))
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        func more() -> [SessionCommand] { SessionCommandCatalog.moreMenu(nil, in: model.commandContext).flatMap(\.commands) }
+        #expect(!more().contains(.showApps))
+        model.setDeckPage(.apps)
+        #expect(model.offersWindows && more().contains(.showApps) && !more().contains(.showWindows))
+        #expect(!model.isOn(.showApps))
+        model.run(.showApps)
+        #expect(model.isOn(.showApps))
+        model.run(.showApps)
+        #expect(!model.isOn(.showApps))
     }
 
     @Test func aSessionWithoutDictationDoesNotOfferIt() async throws {

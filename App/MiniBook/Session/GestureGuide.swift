@@ -33,7 +33,11 @@ struct GestureGuide: View {
                     if session.acceptsInput, session.showsWorkspaceStrip {
                         instruction("rectangle.split.3x1", "Change Workspace", "Press the workspace in the toolbar, slide along to another and lift. Tap it to see them all.")
                     } else if session.acceptsInput, session.commandContext.desktop == .mac {
-                        instruction("rectangle.on.rectangle", "Switch Apps", "Press the apps button in the toolbar and slide to hold ⌘Tab, then lift on the app you want. Tap it to go to the last app.")
+                        if session.desktopPage == nil {
+                            instruction("rectangle.on.rectangle", "Switch Apps", "Press the apps button in the toolbar and slide to hold ⌘Tab, then lift on the app you want. Tap it to go to the last app.")
+                        } else {
+                            instruction("rectangle.on.rectangle", "Switch Apps", "Press the apps button in the toolbar and slide to hold ⌘Tab, then lift on the app you want. Tap it to see the Mac’s apps.")
+                        }
                     }
                 }
                 if session.acceptsInput {

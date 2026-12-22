@@ -51,7 +51,7 @@ import Testing
         #expect(!plan(302).showsZoom && plan(302).showsKeys && plan(267).showsKeys)
         #expect(!plan(266).showsZoom && !plan(266).showsKeys)
         #expect(plan(100) == plan(266))
-        // An Omarchy desktop has a third page. A phone upright still has Zoom.
+        // Workspaces and a Mac's apps are a third page. A phone upright still has Zoom.
         let omarchy = ToolbarContents(computerLength: 150, desktopLength: 124, pinnedCount: 6, pageCount: 3)
         #expect(plan(378, omarchy).showsZoom && plan(378, omarchy).showsKeys)
     }

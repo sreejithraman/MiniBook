@@ -162,6 +162,8 @@ public final class SessionModel: Identifiable {
     public let fileDrags: FileDragModel
     /// The windows of a Hyprland desktop, while there is SSH to see them with.
     public let desk: HyprlandDesk
+    /// The apps running on a Mac, while there is SSH to see them with.
+    public let macDesk: MacDesk
     /// The remote folder being looked at, while file access is ready. Kept here so that closing and
     /// reopening the Files sheet returns to the same place.
     public private(set) var fileBrowser: RemoteFileBrowserModel?
@@ -369,6 +371,7 @@ public final class SessionModel: Identifiable {
         files = FileAccessModel(ssh: dependencies.ladder.ssh, broker: prompts)
         fileDrags = FileDragModel(transfers: transfers)
         desk = HyprlandDesk(clock: dependencies.clock)
+        macDesk = MacDesk(clock: dependencies.clock)
         fileDrags.host = self
         foldsToWorkspaceMap = savedDefaults?.bool(forKey: workspaceMapKey) ?? false
         if let chosen = savedDefaults?.object(forKey: usesWorkspaceMapKey) as? Bool {
@@ -390,6 +393,9 @@ public final class SessionModel: Identifiable {
             if let shell { self?.learnWakeAddress(over: shell) }
         }
         desk.onConnectionLost = { [weak self] loss, worked in self?.windowConnectionLost(loss, worked: worked) }
+        macDesk.onConnectionLost = { [weak self] loss, worked in
+            self?.windowConnectionLost(loss == .closed ? .closed : .silent, worked: worked)
+        }
         wantsWindows = savedDefaults?.bool(forKey: wantsWindowsKey) ?? false
         transfers.destinationDirectory = dependencies.downloadsDirectory
         prompts.isComputerSaved = computer.isDemo || dependencies.repository?.record(id: computer.id) != nil
@@ -794,7 +800,10 @@ public final class SessionModel: Identifiable {
         let fileComputer = route?.kind == .away ? route?.configuration : nil
         let nearbyHost = route?.kind == .nearby ? route?.configuration.host : nil
         files.sessionConnected(computer: fileComputer ?? computer, nearbyHost: nearbyHost, tunnel: tunnel, builtIn: capabilities.fileTransfer.value)
-        if files.isSignedIn { desk.suspectConnection() }
+        if files.isSignedIn {
+            desk.suspectConnection()
+            macDesk.suspectConnection()
+        }
         mayReopenWindows = true
         windowSignIn = nil
         reopenWindows()
@@ -1087,23 +1096,31 @@ public final class SessionModel: Identifiable {
         }
     }
 
-    /// The trackpad or the map: whichever was used last with this computer.
-    public var trackpadPage: DeckPage { showsWorkspaceStrip && uiState.isWorkspaceMapChosen ? .workspaces : .trackpad }
+    /// The trackpad or the page above it: whichever was used last with this computer.
+    public var trackpadPage: DeckPage { uiState.isWorkspaceMapChosen ? pageAboveTrackpad ?? .trackpad : .trackpad }
 
-    public var deckPages: [DeckPage] { showsWorkspaceStrip ? [.keyboard, .trackpad, .workspaces] : [.keyboard, .trackpad] }
+    public var deckPages: [DeckPage] { [.keyboard, .trackpad] + (pageAboveTrackpad.map { [$0] } ?? []) }
+
+    /// The page that shares the deck with a trackpad: an Omarchy desktop's workspaces, or a Mac's apps.
+    private var pageAboveTrackpad: DeckPage? { showsWorkspaceStrip ? .workspaces : showsAppsPage ? .apps : nil }
+
+    /// The page above the trackpad is the one shown.
+    private var showsPageAboveTrackpad: Bool { deckPage?.isAboveTrackpad == true }
 
     public func setDeckPage(_ page: DeckPage) {
         guard deckPages.contains(page), page != deckPage else { return }
         // The trackpad moves down to make room for the map, and back.
         cancelGestures()
         // Leaving for the keyboard, the trackpad's page stays as it was for the way back.
-        if page != .keyboard, uiState.isWorkspaceMapChosen != (page == .workspaces) {
+        if page != .keyboard, uiState.isWorkspaceMapChosen != page.isAboveTrackpad {
             uiState.isWorkspaceMapChosen.toggle()
             savedDefaults?.set(uiState.isWorkspaceMapChosen, forKey: usesWorkspaceMapKey)
         }
         if uiState.isDeckDocked {
             uiState.inputPanel = page == .keyboard ? .deckKeyboard : .trackpad
             saveDeckPage()
+            // A Mac's apps, unlike Omarchy's windows, have only their page to be shown on.
+            reopenWindows()
         } else {
             let panel: InputPanel = page == .keyboard ? .systemKeyboard : .trackpad
             if panel != uiState.inputPanel { setInputPanel(panel) } else { reopenWindows() }
@@ -1113,14 +1130,14 @@ public final class SessionModel: Identifiable {
     /// The keyboard or the trackpad is kept for every computer, and the map, which few have, for
     /// this one.
     private func saveDeckPage() {
-        if foldsToWorkspaceMap != (deckPage == .workspaces) {
+        if foldsToWorkspaceMap != showsPageAboveTrackpad {
             foldsToWorkspaceMap.toggle()
             savedDefaults?.set(foldsToWorkspaceMap, forKey: workspaceMapKey)
         }
-        savePreferences(dockedInputPanel: deckPage == .workspaces ? nil : uiState.inputPanel)
+        savePreferences(dockedInputPanel: showsPageAboveTrackpad ? nil : uiState.inputPanel)
     }
 
-    /// The map was the last page chosen for this computer folded like a laptop.
+    /// The map or the apps were the last page chosen for this computer folded like a laptop.
     @ObservationIgnored private var foldsToWorkspaceMap = false
 
     private var workspaceMapKey: String { "session.workspaceMap.\(computer.id.uuidString)" }
@@ -1128,22 +1145,25 @@ public final class SessionModel: Identifiable {
     /// The map was used after the trackpad alone, folded or not.
     private var usesWorkspaceMapKey: String { "session.usesWorkspaceMap.\(computer.id.uuidString)" }
 
-    /// Whether seeing the windows is the user's to turn on and off, with a strip or a map to show
-    /// them. Through a tunnel to the computer itself they are always there.
+    /// Whether seeing the windows, or a Mac's apps, is the user's to turn on and off, with a strip or a
+    /// page to show them. Through a tunnel to the computer itself they are always there.
     public var offersWindows: Bool {
-        showsWorkspaceStrip && (uiState.isDeckDocked || deckPage == .workspaces) && phase == .connected && (files.canSignIn || files.isSigningIn || files.isSignedIn)
+        let shown = showsWorkspaceStrip && (uiState.isDeckDocked || deckPage == .workspaces) || showsAppsPage && deckPage == .apps
+        return shown && phase == .connected && (files.canSignIn || files.isSigningIn || files.isSignedIn)
     }
 
-    /// Whether there is a connection to see the windows with, or one on its way. The tunnel's is
-    /// always used. The one Files uses is only borrowed, once the user has asked for windows.
+    /// Whether there is a connection to see the windows or apps with, or one on its way. The tunnel's
+    /// is always used. The one Files uses is only borrowed, once the user has asked for them.
     public var showsWindows: Bool { windowSignIn != nil || desktopShell != nil }
 
     private var desktopShell: (any SSHSessionHandle)? {
-        info?.desktopEnvironment == .hyprland && (wantsWindows || !files.isSignedIn) ? files.shell : nil
+        (info?.desktopEnvironment == .hyprland || showsAppsPage) && (wantsWindows || !files.isSignedIn) ? files.shell : nil
     }
 
     private func connectDesk() {
-        desk.connect(desktopShell)
+        let shell = desktopShell
+        desk.connect(showsAppsPage ? nil : shell)
+        macDesk.connect(showsAppsPage ? shell : nil)
     }
 
     /// Asks a saved Mac without a hardware address for its own, once SSH is signed in to it, so
@@ -1164,7 +1184,7 @@ public final class SessionModel: Identifiable {
         }
     }
 
-    /// Shows the windows, now and in later sessions with this computer, or stops. Signs in over SSH
+    /// Shows the windows or apps, now and in later sessions with this computer, or stops. Signs in over SSH
     /// if nobody has. Stopping leaves the connection to Files, which may be using it.
     public func setShowsWindows(_ shows: Bool) {
         if shows {
@@ -1225,7 +1245,7 @@ public final class SessionModel: Identifiable {
             }
             await self?.files.waitUntilSettled()
             guard let self, self.attempt == token, !Task.isCancelled else { return }
-            let works = await self.desk.look()
+            let works = self.showsAppsPage ? await self.macDesk.look() : await self.desk.look()
             guard self.attempt == token, !Task.isCancelled else { return }
             self.windowSignIn = nil
             if works {
@@ -1236,15 +1256,19 @@ public final class SessionModel: Identifiable {
             self.wantsWindows = wantedBefore && !self.files.wasTurnedDown
             // A server that could not be reached may be back by the time the app is, or the strip.
             self.mayReopenWindows = self.wantsWindows && self.files.shell == nil
-            let message = self.files.signInFailure ?? (self.files.shell == nil ? nil
+            let isMac = self.showsAppsPage
+            let message = self.files.signInFailure ?? (self.files.shell == nil ? nil : isMac
+                ? String(localized: "MiniBook signed in, but couldn’t ask the Mac for its apps.", bundle: #bundle)
                 : String(localized: "MiniBook signed in, but couldn’t ask Hyprland for its windows.", bundle: #bundle))
             if !self.wantsWindows { self.connectDesk() }
             // Behind another sheet it would wait unseen.
-            if isRequested, self.files.wasRefused, self.files.usesChosenKey, self.canPresent(.composeText) {
+            // Only Omarchy has a terminal a shortcut opens, to add the key in.
+            if isRequested, !isMac, self.files.wasRefused, self.files.usesChosenKey, self.canPresent(.composeText) {
                 self.windowSetup = WindowSetup(problem: delay == nil ? nil
                     : String(localized: "“\(self.title)” still didn’t accept this iPhone. If its screen was locked, unlock it and try again. Otherwise check in the terminal that the command ran without an error, and as the user you sign in as.", bundle: #bundle))
             } else if isRequested, let message {
-                self.show(SessionBanner(kind: .information, title: String(localized: "Windows Aren’t Available", bundle: #bundle), message: message))
+                let title = isMac ? String(localized: "Apps Aren’t Available", bundle: #bundle) : String(localized: "Windows Aren’t Available", bundle: #bundle)
+                self.show(SessionBanner(kind: .information, title: title, message: message))
             }
         }
     }
@@ -1406,6 +1430,110 @@ public final class SessionModel: Identifiable {
         }
     }
 
+    // MARK: Apps
+
+    /// A Mac's running apps have a page of the deck. They are asked for over SSH, and without it the
+    /// page has the keys that do the same to the app in front. Not for the practice desktop.
+    public var showsAppsPage: Bool {
+        info != nil && info?.desktopEnvironment != .hyprland && kind?.isMac == true && !computer.observeOnly && !computer.isDemo
+    }
+
+    /// The bundle identifier of the app in front on a Mac, as last seen over SSH. Kept up to date only
+    /// while the Apps page is on screen.
+    public var frontAppID: MacState.App.ID? { macDesk.state?.frontApp }
+
+    /// The app in front on a Mac, only while it is known to be: with the Apps page on screen.
+    public var shownFrontApp: MacState.App? { deckPage == .apps ? macDesk.state?.front : nil }
+
+    /// Brings an app of the Mac to the front, showing it again if it was hidden.
+    public func switchToApp(_ app: MacState.App.ID) {
+        guard acceptsInput else { return }
+        macDesk.activate(app)
+    }
+
+    public func hideApp(_ app: MacState.App.ID) {
+        guard acceptsInput else { return }
+        macDesk.hide(app)
+    }
+
+    /// Asks an app to quit, as its Quit command would: one with unsaved work asks about it on the Mac.
+    public func quitApp(_ app: MacState.App.ID) {
+        guard acceptsInput else { return }
+        macDesk.quit(app)
+    }
+
+    /// Whether the Mac can be put to sleep from here: only over SSH.
+    public var canSleepMac: Bool { acceptsInput && macDesk.state != nil && !macDesk.isGoingToSleep }
+
+    /// Puts the Mac to sleep and ends the session. Any connection wakes a sleeping Mac, so nothing is
+    /// left open or dialled again until the user connects.
+    public func sleepMac() {
+        guard canSleepMac, let session else { return }
+        Task { [weak self] in
+            await self?.macDesk.sleep { self?.endAsleep(session) }
+        }
+    }
+
+    /// The Mac that `asleep` was a session with has been put to sleep. The session may have been lost
+    /// meanwhile, and be on its way back.
+    private func endAsleep(_ asleep: any RemoteSession) {
+        switch phase {
+        case .connected where session === asleep: break
+        case .reconnecting: break
+        default: return
+        }
+        connectTask?.cancel()
+        connectTask = nil
+        attempt += 1
+        heldReconnect = nil
+        endResuming()
+        prompts.cancelPending()
+        // First, so that Files does not go on to list what is on a connection of its own.
+        files.signOut()
+        let ending = session
+        if ending != nil {
+            releaseAllInput(notifyingRemote: true)
+            captureThumbnail()
+            tearDownSession()
+        }
+        let ssh = takeTunnel()
+        phase = .ended(.userInitiated)
+        Task {
+            await ending?.disconnect()
+            await ssh?.close()
+        }
+    }
+
+    /// Whether ``perform(_:)`` would do anything. While the apps are shown, Hide and
+    /// Quit act on the app in front over SSH, so they need one that can be hidden or quit.
+    public func canPerform(_ shortcut: MacShortcut) -> Bool {
+        guard acceptsInput else { return false }
+        switch shortcut {
+        case .hide, .quit:
+            guard let state = macDesk.state else { return true }
+            guard let front = state.apps.first(where: { $0.id == state.frontApp }) else { return false }
+            return shortcut == .hide ? !front.isHidden : front.canQuit
+        case .appSwitcher, .spotlight, .missionControl:
+            return true
+        }
+    }
+
+    /// Presses a Mac shortcut. Hide and Quit go over SSH to the app shown in front, where apps are shown.
+    public func perform(_ shortcut: MacShortcut) {
+        guard canPerform(shortcut) else { return }
+        switch shortcut {
+        case .hide, .quit:
+            // The keys would act on whichever app the Mac has brought forward since, unseen here.
+            guard let front = macDesk.state?.frontApp else { break }
+            shortcut == .hide ? macDesk.hide(front) : macDesk.quit(front)
+            return
+        case .appSwitcher, .spotlight, .missionControl:
+            break
+        }
+        perform(shortcut.shortcut)
+        macDesk.changeSent()
+    }
+
     // MARK: User intents — session
 
     /// Stops a connection attempt, or disconnects, and closes the session.
@@ -1533,6 +1661,7 @@ public final class SessionModel: Identifiable {
         cancelDictation()
         // Not even Picture in Picture shows the windows' names.
         desk.setPaused(true)
+        macDesk.setPaused(true)
         holdWindowSignIn()
         updateDormancy()
         settlePictureInPicture()
@@ -1583,6 +1712,8 @@ public final class SessionModel: Identifiable {
         dialHeldReconnect()
         desk.suspectConnection()
         desk.setPaused(false)
+        macDesk.suspectConnection()
+        macDesk.setPaused(false)
         reopenWindows()
         // The user may have been away to turn on Tailscale, or Wi-Fi.
         if wasInBackground, hasFailedToReachHost { startOver(asked: false) }
@@ -3044,7 +3175,7 @@ public final class SessionModel: Identifiable {
     }
 
     /// The page about the desktop itself, which a tap on the Desktop zone shows and hides.
-    public var desktopPage: DeckPage? { deckPages.first { $0 == .workspaces } }
+    public var desktopPage: DeckPage? { deckPages.first(where: \.isAboveTrackpad) }
 
     /// End a chord before another input can inherit its modifiers or reuse one of its keys.
     private func finishShortcut(notifyingRemote: Bool = true) {

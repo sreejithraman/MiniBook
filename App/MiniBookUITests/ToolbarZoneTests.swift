@@ -39,10 +39,14 @@ final class ToolbarZoneTests: XCTestCase {
         XCTAssertEqual(app.element("control-strip").frame, strip, "the toolbar must not move with the finger")
         // ⌘ is up again: a key types.
         app.typeFirstHardwareKey()
-        // Without a page of the Mac's apps, a tap is one quick ⌘Tab.
-        let before = 5
-        app.element("desktop-zone").tap()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: " \(before + 2) key presses"), "\(app.remoteDisplay.value ?? "")")
+        let zone = app.element("desktop-zone")
+        zone.tap()
+        let apps = app.element("mac-apps").waitToExist()
+        // The toolbar moves up with the panel, out from under the finger.
+        Thread.sleep(forTimeInterval: 0.8)
+        zone.tap()
+        XCTAssertTrue(apps.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 5 key presses, 0 clicks"), "\(app.remoteDisplay.value ?? "")")
     }
 
     @MainActor

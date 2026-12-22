@@ -552,7 +552,7 @@ private struct SessionMenuItem: View {
             Button(title, systemImage: symbol) { session.run(command) }
                 .disabled(!enabled)
                 .accessibilityIdentifier(command.identifier() ?? "")
-        case .showWindows:
+        case .showWindows, .showApps:
             Toggle(isOn: binding(isOn)) {
                 Label {
                     Text(title)

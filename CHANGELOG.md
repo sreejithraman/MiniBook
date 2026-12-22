@@ -11,13 +11,19 @@ made from the section for its version, so write entries as plain text for tester
   more of the desktop shows between them. On a phone held upright they join into one bar. Drag any
   part to move them all to another edge.
 - Switch apps on a Mac from the toolbar: press the apps button, slide and lift. MiniBook holds ⌘Tab
-  while you slide, so you see the Mac's own switcher. Tap the button to go back to the last app. On an
+  while you slide, so you see the Mac's own switcher. Tap the button for the Mac's Apps page. On an
   Omarchy desktop it shows your workspace instead: slide to another, or tap for the Workspaces page.
 - Escape, Tab, Return, Spotlight, Mission Control and Screenshot are now on the toolbar, or behind its
   ⌘ button when space is short. Omarchy desktops get the launcher, terminal, full screen and close
   window.
 - Full Screen, Paste, Files and Mute Sound have moved into More, where they're always in the same
   place. A dot on More means you've copied something on this device that you haven't pasted there yet.
+- On a Mac, a new Apps page sits beside the keyboard and trackpad. With Remote Login turned on in the
+  Mac's Sharing settings, tap Show Apps to sign in over SSH: it lists the Mac's running apps with
+  their icons. Tap one to bring it to the front, or touch and hold it to hide or quit it. It also
+  shows the Mac's battery and has a Sleep button, which puts the Mac to sleep and disconnects.
+  Without SSH, its keys still switch apps, hide or quit the app in front, and open Spotlight and
+  Mission Control.
 - On a Mac, the laptop keyboard's top row now works like a MacBook's: display brightness, Mission
   Control, Spotlight, the Mac's own Dictation and Do Not Disturb. Each tap on a brightness key is
   one step. Need the F-key instead? Tap fn first, or hold it. Where MiniBook can't send brightness,
