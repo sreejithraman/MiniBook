@@ -6,14 +6,14 @@ made from the section for its version, so write entries as plain text for tester
 
 ## 1.2.0
 
+- When you turn on Require Face ID for a computer's password, sessions that are already open now follow
+  it too, not only the next one: Login Password and Unlock ask you first. On some devices the setting
+  is Require Touch ID or Require Passcode.
 - Fixed: on an iPad with MiniBook in two windows, saving a computer's settings in one could remove a
   password you had just saved in the other, or undo a change made there. Saving now changes only what
   you edited. To try it: rename a computer in one window, but don't save yet. In the other window,
   connect to it and save its password. Then save the new name in the first. Next time, MiniBook
   shouldn't ask for the password.
-- A change to a computer's Password Security now takes effect in sessions that are already open, not
-  just in the next one. Login Password and Unlock ask for Face ID, Touch ID or your passcode as soon
-  as the computer requires it.
 - The toolbar is now in groups: your computer, zoom and More, then your apps or workspaces, then the
   keys you use most, then the keyboard and trackpad. Each group floats on its own, so more of the
   desktop shows between them. Where there's less room, some buttons move into More. Drag the double

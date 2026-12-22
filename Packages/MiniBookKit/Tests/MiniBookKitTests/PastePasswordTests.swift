@@ -81,21 +81,14 @@ import Testing
         fixture.computer.passwordProtection.requiresUserPresence = true
         fixture.repository.save(fixture.computer, now: Date())
         try fixture.secrets.setSecret("demo", for: .remoteDesktopPassword(for: fixture.computer), protection: fixture.computer.passwordProtection)
-        let owner = Mutex((asked: 0, agrees: true))
-        fixture.owner = OwnerAuthentication(check: { .faceID }, makeAccess: {
-            SecretAccess { _ in
-                owner.withLock { state in
-                    state.asked += 1
-                    return state.agrees
-                }
-            }
-        })
+        let owner = CountingOwner()
+        fixture.owner = owner.authentication
         let model = try await fixture.connectedModel()
         let session = fixture.backend.sessions[0]
-        #expect(owner.withLock { $0.asked } == 1)
+        #expect(owner.asked == 1)
         model.pasteLoginPassword()
         try await waitUntil { text(sentTo: session) == "demo" }
-        #expect(owner.withLock { $0.asked } == 1, "unlocked when signing in")
+        #expect(owner.asked == 1, "unlocked when signing in")
 
         // Back once the session has been suspended and resumed: it takes no input in between.
         var states = session.events().compactMap { if case .stateChanged(let state) = $0 { state } else { nil } }.makeAsyncIterator()
@@ -104,12 +97,12 @@ import Testing
         #expect(await states.next() == .suspended)
         #expect(await states.next() == .connected)
         #expect(model.hasLoginPassword, "known to be there without asking")
-        owner.withLock { $0.agrees = false }
+        owner.agrees = false
         model.pasteLoginPassword()
-        try await waitUntil { owner.withLock { $0.asked } == 2 }
-        owner.withLock { $0.agrees = true }
+        try await waitUntil { owner.asked == 2 }
+        owner.agrees = true
         model.pasteLoginPassword()
-        try await waitUntil { owner.withLock { $0.asked } == 3 }
+        try await waitUntil { owner.asked == 3 }
         // Twice in all: the paste the owner refused typed nothing.
         try await waitUntil { fixture.backend.sessions.map { text(sentTo: $0) }.joined() == "demodemo" }
         model.disconnect()
@@ -140,23 +133,7 @@ import Testing
         #expect(await broker.loginPassword() == "typed")
     }
 
-    /// Counts how often the owner is asked.
-    private final class Owner: Sendable {
-        let state = Mutex((asked: 0, agrees: true))
-        var asked: Int { state.withLock { $0.asked } }
-        var authentication: OwnerAuthentication {
-            OwnerAuthentication(check: { .faceID }, makeAccess: {
-                SecretAccess { _ in
-                    self.state.withLock { state in
-                        state.asked += 1
-                        return state.agrees
-                    }
-                }
-            })
-        }
-    }
-
-    /// Another window changes the computer's Password Security, or deletes it, while a session is open.
+    /// Another window turns on the computer's Password Security, or deletes it, while a session is open.
     @Test(arguments: [
         { fixture in
             var edited = fixture.computer
@@ -166,31 +143,41 @@ import Testing
         { fixture in fixture.repository.delete(id: fixture.computer.id) },
     ] as [@MainActor @Sendable (Fixture) -> Void])
     func anOpenSessionAsksTheOwnerOnceTheComputerRequiresIt(meanwhile: @MainActor @Sendable (Fixture) -> Void) async throws {
-        let owner = Owner()
+        let owner = CountingOwner()
         var fixture = try Fixture()
         fixture.owner = owner.authentication
         let model = try await fixture.connectedModel()
-        let session = fixture.backend.sessions[0]
-        model.pasteLoginPassword()
-        try await waitUntil { text(sentTo: session) == "demo" }
+        #expect(await model.prompts.loginPassword() == "demo")
         #expect(owner.asked == 0)
 
         meanwhile(fixture)
-        owner.state.withLock { $0.agrees = false }
+        owner.agrees = false
+        #expect(await model.prompts.loginPassword() == nil)
+        #expect(owner.asked == 1)
+        owner.agrees = true
         model.pasteLoginPassword()
-        try await waitUntil { owner.asked == 1 }
-        owner.state.withLock { $0.agrees = true }
-        model.pasteLoginPassword()
-        try await waitUntil { text(sentTo: session) == "demodemo" }
+        try await waitUntil { text(sentTo: fixture.backend.sessions[0]) == "demo" }
         #expect(owner.asked == 2)
 
+        // The saved password itself is still kept without the check, as after a failure to store it again.
         model.sceneDidEnterBackground()
         #expect(model.prompts.knownCredentials(for: .remoteDesktop(host: "")) == nil, "a saved password is read again")
+        owner.agrees = false
+        #expect(await model.prompts.loginPassword() == nil)
+        #expect(owner.asked == 3)
+
+        // Turned off in another window, which asks nobody.
+        fixture.repository.save(fixture.computer, now: Date())
+        #expect(model.prompts.requiresOwner)
+        #expect(await model.prompts.loginPassword() == nil)
+        owner.agrees = true
+        #expect(await model.prompts.loginPassword() == "demo")
+        #expect(owner.asked == 5)
         model.disconnect()
     }
 
-    @Test func anOpenSessionStopsAskingOnceTheComputerNoLongerRequiresIt() async throws {
-        let owner = Owner()
+    @Test func aSessionThatBeganWithTheOwnerCheckKeepsIt() async throws {
+        let owner = CountingOwner()
         var fixture = try Fixture()
         fixture.owner = owner.authentication
         let before = fixture.computer
@@ -198,15 +185,28 @@ import Testing
         fixture.repository.save(fixture.computer, now: Date())
         let model = try await fixture.connectedModel()
         fixture.repository.save(before, now: Date())
-        model.pasteLoginPassword()
-        try await waitUntil { text(sentTo: fixture.backend.sessions[0]) == "demo" }
+        owner.agrees = false
+        #expect(await model.prompts.loginPassword() == nil)
+        #expect(owner.asked == 1)
+        model.disconnect()
+    }
+
+    /// Without a passcode nobody can be asked, and the password would be out of reach.
+    @Test func aDeletedComputersSessionAsksNobodyOnADeviceWithoutAPasscode() async throws {
+        let owner = CountingOwner(check: .unavailable)
+        owner.agrees = false
+        var fixture = try Fixture()
+        fixture.owner = owner.authentication
+        let model = try await fixture.connectedModel()
+        fixture.repository.delete(id: fixture.computer.id)
+        #expect(await model.prompts.loginPassword() == "demo")
         #expect(owner.asked == 0)
         model.disconnect()
     }
 
     /// Connected straight from the network, so nothing says how its password is kept but itself.
     @Test func aComputerThatWasNeverSavedKeepsItsOwnPasswordSecurity() async throws {
-        let owner = Owner()
+        let owner = CountingOwner()
         var fixture = try Fixture(savePassword: false)
         fixture.owner = owner.authentication
         fixture.repository.delete(id: fixture.computer.id)

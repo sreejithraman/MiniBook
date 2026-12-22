@@ -441,7 +441,15 @@ public final class SessionModel: Identifiable {
             // One that was saved and isn't now was deleted in another window.
             return self.prompts.isComputerSaved ? nil : self.computer.passwordProtection
         }
-        prompts.currentProtection = { [weak self] in self?.passwordProtection ?? SecretProtection(requiresUserPresence: true) }
+        prompts.ownerIsRequiredNow = { [weak self] in
+            guard let self else { return true }
+            guard !self.computer.isDemo else { return false }
+            if let saved = self.dependencies.repository?.record(id: self.computer.id)?.configuration {
+                return saved.passwordProtection.requiresUserPresence
+            }
+            // One that was saved and can't be found now. Without a passcode there is nobody to ask.
+            return self.prompts.isComputerSaved && self.ownerCheck != nil
+        }
     }
 
     // MARK: Derived
@@ -456,15 +464,6 @@ public final class SessionModel: Identifiable {
               saved.passwordKeys.contains(.remoteDesktopPassword(for: computer))
         else { return nil }
         return saved
-    }
-
-    /// The computer's Password Security as it is saved now. One that was saved and can't be found asks
-    /// for the device owner.
-    private var passwordProtection: SecretProtection {
-        if let saved = dependencies.repository?.record(id: computer.id)?.configuration { return saved.passwordProtection }
-        var protection = computer.passwordProtection
-        if prompts.isComputerSaved, !computer.isDemo { protection.requiresUserPresence = true }
-        return protection
     }
 
     /// The display being shown, if the layout has it.
@@ -1818,7 +1817,7 @@ public final class SessionModel: Identifiable {
     private var mustNotDial: Bool { isDormant || mayNeedOwnerInForeground }
 
     private var mayNeedOwnerInForeground: Bool {
-        isInBackground && (passwordProtection.requiresUserPresence || computer.tunnel.isEnabled)
+        isInBackground && (prompts.requiresOwner || computer.tunnel.isEnabled)
     }
 
     /// Stops an automatic reconnect under way and leaves it for the return to the app.
@@ -3467,7 +3466,7 @@ public final class SessionModel: Identifiable {
         }
         // Last, since it can read the Keychain.
         guard !isPasswordRequestAnswered, loginPasswordsOnTheirWay == 0, !uiState.isPasswordEntryPresented, hasLoginPassword else { return nil }
-        return UnlockOffer(reason: reason, ownerCheck: passwordProtection.requiresUserPresence ? ownerCheck : nil)
+        return UnlockOffer(reason: reason, ownerCheck: prompts.requiresOwner ? ownerCheck : nil)
     }
 
     private func remoteSecureInputChanged(_ isActive: Bool) {

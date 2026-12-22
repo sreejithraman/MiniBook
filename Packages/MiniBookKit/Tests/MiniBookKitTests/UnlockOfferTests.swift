@@ -4,7 +4,6 @@
 import Foundation
 import RemoteDesktopCore
 import RemoteDesktopSimulated
-import Synchronization
 import Testing
 @testable import MiniBookKit
 
@@ -187,15 +186,8 @@ import Testing
         fixture.computer.passwordProtection.requiresUserPresence = true
         fixture.repository.save(fixture.computer, now: Date())
         try fixture.secrets.setSecret("demo", for: .remoteDesktopPassword(for: fixture.computer), protection: fixture.computer.passwordProtection)
-        let owner = Mutex((asked: 0, agrees: true))
-        fixture.owner = OwnerAuthentication(check: { .faceID }, makeAccess: {
-            SecretAccess { _ in
-                owner.withLock { state in
-                    state.asked += 1
-                    return state.agrees
-                }
-            }
-        })
+        let owner = CountingOwner()
+        fixture.owner = owner.authentication
         let model = try await fixture.connectedModel()
         let session = fixture.backend.sessions[0]
         session.simulateNotice(.remoteScreenLocked(true))
@@ -209,10 +201,10 @@ import Testing
         model.sceneWillEnterForeground()
         #expect(await states.next() == .suspended)
         #expect(await states.next() == .connected)
-        let asked = owner.withLock { $0.asked }
-        owner.withLock { $0.agrees = false }
+        let asked = owner.asked
+        owner.agrees = false
         model.pasteLoginPassword()
-        try await waitUntil { owner.withLock { $0.asked } == asked + 1 }
+        try await waitUntil { owner.asked == asked + 1 }
         try await waitUntil { model.unlockOffer != nil }
         #expect(text(sentTo: session).isEmpty)
         model.disconnect()
