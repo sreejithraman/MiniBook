@@ -50,6 +50,11 @@ A new marketing version needs its own `## <version>` section at the top of the c
 1. Register the explicit iOS app ID `world.sree.minibook`. Create an iOS record for
    **MiniBook: Remote Desktop** with primary language English (US) and SKU `minibook-ios`.
    [Check the identifiers before uploading](https://developer.apple.com/help/app-store-connect/reference/app-information/app-information/).
+   Register the App Group `group.world.sree.minibook` and the explicit app ID
+   `world.sree.minibook.widgets` for the widget extension, and enable the App Group capability with
+   that group on both app IDs. The app shares its saved computers' names with its widgets there.
+   Make an App Store profile for each app ID with the distribution certificate, after the group is
+   enabled; a profile made before lacks it, and signing stops with an explanation.
 2. In TestFlight, create **MiniBook Internal** as an
    [internal group](https://developer.apple.com/help/app-store-connect/test-a-beta-version/add-internal-testers/)
    with automatic distribution and feedback enabled. Membership is managed in App Store Connect.
@@ -72,6 +77,7 @@ A new marketing version needs its own `## <version>` section at the top of the c
 | `IOS_DISTRIBUTION_CERTIFICATE_BASE64` | Base64 of a password-protected Apple Distribution .p12 including the private key |
 | `IOS_DISTRIBUTION_CERTIFICATE_PASSWORD` | Password for that .p12 |
 | `IOS_APP_STORE_PROFILE_BASE64` | Base64 of the App Store profile for this app and certificate |
+| `IOS_WIDGETS_APP_STORE_PROFILE_BASE64` | Base64 of the App Store profile for `world.sree.minibook.widgets` and the same certificate |
 
 5. Run Build once without delivery. After the checks pass, set the **repository variable**
    `MINIBOOK_BETA_DELIVERY_ENABLED` to `true`. Dispatch the first beta. Set the variable to

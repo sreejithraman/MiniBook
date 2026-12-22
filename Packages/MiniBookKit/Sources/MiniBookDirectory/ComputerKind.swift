@@ -1,8 +1,6 @@
 // Copyright © 2026 Turing Software, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-import RemoteDesktopCore
-
 /// What a computer is, as far as MiniBook can tell: which kind of Mac, or the Linux desktop that
 /// WayShare shares. Unknown (`nil` where it is optional) for plain VNC servers, which say nothing
 /// about the machine behind them.
@@ -17,7 +15,7 @@ public enum ComputerKind: String, Sendable, Hashable {
     /// Omarchy's Hyprland desktop, shared by WayShare.
     case omarchy
 
-    var isMac: Bool { self != .omarchy }
+    package var isMac: Bool { self != .omarchy }
 
     /// The kind behind a hardware model identifier, as a Mac advertises it nearby
     /// (`model=MacBookAir10,1` in its `_device-info._tcp` record). ``mac`` for a Mac newer than
@@ -60,16 +58,9 @@ public enum ComputerKind: String, Sendable, Hashable {
         return Dictionary(uniqueKeysWithValues: kinds.flatMap { kind, codes in codes.map { ($0, kind) } })
     }()
 
-    /// What a session showed the computer to be, if anything. Apple's protocol is spoken by Macs and
-    /// by WayShare; plain VNC reaching a Mac says nothing about it.
-    static func shown(by info: SessionInfo, over backendID: String) -> ComputerKind? {
-        if info.desktopEnvironment == .hyprland { return .omarchy }
-        return backendID == BackendID.appleScreenSharing ? .mac : nil
-    }
-
     /// What to remember on learning this about a computer known as `known`: learning only that it
     /// is a Mac keeps which Mac it was.
-    func replacing(_ known: ComputerKind?) -> ComputerKind {
+    package func replacing(_ known: ComputerKind?) -> ComputerKind {
         if self == .mac, let known, known.isMac { return known }
         return self
     }
