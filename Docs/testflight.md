@@ -2,7 +2,8 @@
 
 On `main`, [Build](../.github/workflows/build.yml) creates one unsigned iOS archive for iPhone and
 iPad, runs the package tests and checks the laptop controls, Desktop Only and About in an iPhone
-simulator. These steps run without Apple credentials.
+simulator. These steps run without Apple credentials. If GitHub never gives the iPhone checks a Mac,
+[a pass on the owner's Mac](#when-github-has-no-mac-for-the-iphone-tests) can stand in for them.
 [Pull request checks](testing.md#continuous-integration-and-releases) depend on the files changed.
 Tags and pull requests cannot start delivery.
 
@@ -29,6 +30,36 @@ checks the bundle ID, team, version, build number and entitlements before upload
 The notes job waits for that exact iOS build to finish processing and reads back its en-US notes.
 It checks [Apple's internal testing state](https://developer.apple.com/documentation/appstoreconnectapi/internalbetastate)
 and verifies automatic access for MiniBook Internal. Group membership is a separate step.
+
+## When GitHub has no Mac for the iPhone tests
+
+GitHub often cancels a Mac job after 15 minutes without starting it. The repository's owner can run the
+same iPhone tests locally instead, on a commit that is on GitHub:
+
+```sh
+Scripts/record-iphone-pass.sh [--phone <simulator udid> [--set <device set>]] [<commit>]
+```
+
+It tests a clean checkout of that commit on an iPhone 17 simulator, with the same script as Build. Only
+if every test passes does it put a status, `iPhone UI tests (local)`, on the commit. Build's
+**Accept the iPhone UI tests** job reads it when its own iPhone job was lost. The upload then goes
+ahead, and the run's summary says that it relies on a local run. Everything else must still pass on
+GitHub. Because of the lost job, the run is marked as failed or cancelled even after a good upload.
+
+The local pass counts only if:
+
+- **No Mac ever took the job.** GitHub's note on the job must say so for every attempt of the run. If it
+  started and failed, was cancelled by someone, or GitHub can't tell, fix the cause and dispatch a
+  fresh build.
+- **The source is the same.** The status must be on the commit being built, or on a parent with the
+  same Git tree: a pull request that was up to date can be tested before it is merged.
+- **The owner recorded it.** Pushing to this repository is enough to write a status, and a workflow can be
+  given leave to, so only the owner's own account counts. To withdraw a pass, record a newer status
+  with the same context and another state.
+
+A build that is still waiting for a Mac reads the status once the wait ends. If the build has already given
+up, the script prints the command that goes on from there. Restarts after that repeat only the archive or
+upload job that was lost.
 
 ## What to Test
 
@@ -91,9 +122,10 @@ A new marketing version needs its own `## <version>` section at the top of the c
 - **A job that never got a machine.** GitHub cancels it after about 15 minutes, with no runner and
   no steps. [Restart unstarted jobs](../.github/workflows/restart.yml) runs the failed jobs again
   under the same build number, up to five times, while the build is the newest on `main`, its commit
-  is still the head and no job ran and failed, apart from `test` reporting a lost job. It leaves
-  alone a build someone cancelled. To do the same by hand, choose **Re-run failed jobs**. Not **Re-run
-  all jobs**, which archives again.
+  is still the head and no job ran and failed, apart from `test` or **Accept the iPhone UI tests**
+  reporting a lost job. It leaves alone a build someone cancelled. To do the same by hand, choose
+  **Re-run failed jobs**. Not **Re-run all jobs**, which archives again. For the iPhone tests, see
+  [the local pass](#when-github-has-no-mac-for-the-iphone-tests).
 - **Failed tests.** Fix the reported cause, then dispatch a fresh build.
 - **Failed signing or upload.** If the upload job says an earlier attempt may have used the build
   number, or can't tell, dispatch a fresh build. A signing runner without the archive's Xcode, which

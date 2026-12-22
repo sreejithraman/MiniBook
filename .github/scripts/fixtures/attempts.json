@@ -60,5 +60,29 @@
     {"name": "archive", "status": "completed", "conclusion": "success", "runner_name": "GitHub Actions 1000026632", "steps": [{"name": "Set up job", "status": "completed", "conclusion": "success"}]},
     {"name": "contents-only", "status": "completed", "conclusion": "success", "runner_name": "GitHub Actions 1000026638", "steps": [{"name": "Set up job", "status": "completed", "conclusion": "success"}]},
     {"name": "iPhone UI tests", "status": "completed", "conclusion": "success", "runner_name": "GitHub Actions 1000026636", "steps": [{"name": "Set up job", "status": "completed", "conclusion": "success"}]}
-  ]}
+  ]},
+  "iPhone tests never started": {"run": 51084748318, "attempt": 6, "total_count": 6, "jobs": [
+    {"id": 157806922028, "name": "iPhone UI tests", "status": "completed", "conclusion": "cancelled", "started_at": "2026-12-22T16:04:11Z", "completed_at": "2026-12-22T16:19:12Z", "runner_name": "", "steps": []},
+    {"id": 157806927423, "name": "checks", "status": "completed", "conclusion": "success", "started_at": "2026-12-22T14:38:54Z", "completed_at": "2026-12-22T14:39:07Z", "runner_name": "GitHub Actions 1000026699", "steps": [{"name": "Set up job", "status": "completed", "conclusion": "success"}]},
+    {"id": 157806928838, "name": "archive", "status": "completed", "conclusion": "success", "started_at": "2026-12-22T15:04:49Z", "completed_at": "2026-12-22T15:17:32Z", "runner_name": "GitHub Actions 1000026721", "steps": [{"name": "Set up job", "status": "completed", "conclusion": "success"}]},
+    {"id": 157806931461, "name": "test", "status": "completed", "conclusion": "success", "started_at": "2026-12-22T15:17:34Z", "completed_at": "2026-12-22T15:17:38Z", "runner_name": "GitHub Actions 1000026722", "steps": [{"name": "Set up job", "status": "completed", "conclusion": "success"}]},
+    {"id": 157819209726, "name": "Sign and upload to TestFlight", "status": "completed", "conclusion": "skipped", "started_at": "2026-12-22T16:19:13Z", "completed_at": "2026-12-22T16:19:13Z", "runner_name": null, "steps": []},
+    {"id": 157819217047, "name": "Verify Apple processing and What to Test", "status": "completed", "conclusion": "skipped", "started_at": "2026-12-22T16:19:14Z", "completed_at": "2026-12-22T16:19:14Z", "runner_name": null, "steps": []}
+  ], "notes": {"157806922028": [{"message": "The job was not acquired by Runner of type hosted even after multiple attempts"}]}},
+  "iPhone tests never started again": {"run": 51084748318, "attempt": 7, "total_count": 6, "jobs": [
+    {"id": 157823104947, "name": "iPhone UI tests", "status": "completed", "conclusion": "cancelled", "started_at": "2026-12-22T16:24:03Z", "completed_at": "2026-12-22T16:39:04Z", "runner_name": "", "steps": []},
+    {"id": 157823108179, "name": "checks", "status": "completed", "conclusion": "success", "started_at": "2026-12-22T14:38:54Z", "completed_at": "2026-12-22T14:39:07Z", "runner_name": "GitHub Actions 1000026699", "steps": [{"name": "Set up job", "status": "completed", "conclusion": "success"}]},
+    {"id": 157823111112, "name": "archive", "status": "completed", "conclusion": "success", "started_at": "2026-12-22T15:04:49Z", "completed_at": "2026-12-22T15:17:32Z", "runner_name": "GitHub Actions 1000026721", "steps": [{"name": "Set up job", "status": "completed", "conclusion": "success"}]},
+    {"id": 157823111678, "name": "test", "status": "completed", "conclusion": "success", "started_at": "2026-12-22T15:17:34Z", "completed_at": "2026-12-22T15:17:38Z", "runner_name": "GitHub Actions 1000026722", "steps": [{"name": "Set up job", "status": "completed", "conclusion": "success"}]},
+    {"id": 157835145001, "name": "Sign and upload to TestFlight", "status": "completed", "conclusion": "skipped", "started_at": "2026-12-22T16:39:05Z", "completed_at": "2026-12-22T16:39:05Z", "runner_name": null, "steps": []},
+    {"id": 157835146547, "name": "Verify Apple processing and What to Test", "status": "completed", "conclusion": "skipped", "started_at": "2026-12-22T16:39:05Z", "completed_at": "2026-12-22T16:39:05Z", "runner_name": null, "steps": []}
+  ], "notes": {"157823104947": [{"message": "The job was not acquired by Runner of type hosted even after multiple attempts"}]}},
+  "cancelled by hand": {"run": 51083475890, "attempt": 1, "total_count": 6, "jobs": [
+    {"id": 157734395334, "name": "iPhone UI tests", "status": "completed", "conclusion": "cancelled", "started_at": "2026-12-22T14:33:09Z", "completed_at": "2026-12-22T14:39:14Z", "runner_name": "", "steps": []},
+    {"id": 157734396141, "name": "checks", "status": "completed", "conclusion": "success", "started_at": "2026-12-22T14:33:12Z", "completed_at": "2026-12-22T14:33:21Z", "runner_name": "GitHub Actions 1000026692", "steps": [{"name": "Set up job", "status": "completed", "conclusion": "success"}]},
+    {"id": 157734554264, "name": "archive", "status": "completed", "conclusion": "cancelled", "started_at": "2026-12-22T14:33:22Z", "completed_at": "2026-12-22T14:39:14Z", "runner_name": "", "steps": []},
+    {"id": 157739157407, "name": "test", "status": "completed", "conclusion": "cancelled", "started_at": "2026-12-22T14:39:15Z", "completed_at": "2026-12-22T14:39:14Z", "runner_name": null, "steps": []},
+    {"id": 157739158689, "name": "Sign and upload to TestFlight", "status": "completed", "conclusion": "cancelled", "started_at": "2026-12-22T14:39:15Z", "completed_at": "2026-12-22T14:39:14Z", "runner_name": null, "steps": []},
+    {"id": 157739159744, "name": "Verify Apple processing and What to Test", "status": "completed", "conclusion": "cancelled", "started_at": "2026-12-22T14:39:15Z", "completed_at": "2026-12-22T14:39:14Z", "runner_name": null, "steps": []}
+  ], "notes": {"157734395334": [{"message": "The run was canceled by @owner."}]}}
 }

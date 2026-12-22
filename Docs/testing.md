@@ -412,7 +412,8 @@ the build's `.xctestrun` file. It reports their results in the workflow summary.
 Build on a branch also runs this job, so a change to it can be measured before it reaches `main`;
 only `main` can sign. The simulator's first boot slows the whole runner for several minutes, so it
 starts after the build. The archive and iPhone jobs each keep an Xcode compilation cache, saved only
-from `main`. It is keyed on content and carries over to a fresh checkout.
+from `main`. It is keyed on content and carries over to a fresh checkout. If GitHub never starts the
+iPhone job, [a local pass](testflight.md#when-github-has-no-mac-for-the-iphone-tests) can stand in for it.
 
 `Scripts/sign-archive.sh` signs such an archive, or the zip of one, with the settings above:
 

@@ -39,10 +39,14 @@ decide() {
 }
 decision="$(decide)"
 echo "Build attempt $ATTEMPT: $decision" | tee -a "$GITHUB_STEP_SUMMARY"
-[[ "$decision" == restart ]] || exit 0
+case "$decision" in
+    restart) which=("$RUN" --failed) ;;
+    "restart only "[1-9]*) which=(--job "${decision#restart only }") ;;
+    *) exit 0 ;;
+esac
 
 # Someone may have re-run the jobs by hand since the check above; that is what we wanted.
-if ! failure="$(gh run rerun "$RUN" --failed -R "$GITHUB_REPOSITORY" 2>&1)"; then
+if ! failure="$(gh run rerun "${which[@]}" -R "$GITHUB_REPOSITORY" 2>&1)"; then
     if [[ "$failure" == *"already running"* ]]; then
         echo "Attempt $((ATTEMPT + 1)) was already started." | tee -a "$GITHUB_STEP_SUMMARY"
         exit 0
