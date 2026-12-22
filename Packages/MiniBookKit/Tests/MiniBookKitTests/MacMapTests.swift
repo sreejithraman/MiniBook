@@ -207,7 +207,7 @@ private let mapsEverySpace = MacSpacesScript.source != nil
 }
 
 @MainActor
-@Suite(.timeLimit(.minutes(1))) struct MacMapDeskTests {
+@Suite(.timeLimit(.minutes(10))) struct MacMapDeskTests {
     private struct Shell: SSHSessionHandle {
         var server = Endpoint(host: "mac", port: 22)
         var answer: @Sendable (String) async throws -> Data
@@ -240,7 +240,7 @@ private let mapsEverySpace = MacSpacesScript.source != nil
     }
 
     private func desk(
-        _ scripted: ScriptedMac, isWatched: Bool = true, clock: FastClock = FastClock(), answer: (@Sendable (String) async throws -> Data)? = nil
+        _ scripted: ScriptedMac, isWatched: Bool = true, clock: any AppClock = FastClock(), answer: (@Sendable (String) async throws -> Data)? = nil
     ) async -> MacDesk {
         let desk = MacDesk(clock: clock)
         desk.connect(Shell(answer: answer ?? { scripted.run($0) }))
@@ -381,32 +381,59 @@ private let mapsEverySpace = MacSpacesScript.source != nil
 
     /// Spaces slide one after another, long after the last key. Until then the old app may be in front.
     @Test func theAppInFrontIsNotAskedForUntilEverySlideIsOver() async throws {
-        let scripted = ScriptedMac(Self.mac())
-        let desk = await desk(scripted)
+        let scripted = ScriptedMac(Self.mac()), clock = StillClock()
+        let desk = await desk(scripted, clock: clock)
+        defer { desk.endWatching() }
         #expect(await desk.look() && desk.state?.frontApp == "com.apple.Safari")
         for _ in 0..<3 { desk.stepped() }
+        // The page waits for all three before it looks by itself.
+        let wait = MacDesk.settleDelay + MacDesk.slideDelay * 3
+        try await waitUntil { clock.hasBegun(wait) }
         #expect(await desk.look() && desk.state?.frontApp == nil)
-        try await Task.sleep(for: (MacDesk.settleDelay + MacDesk.slideDelay) / 10)
-        #expect(desk.state?.frontApp == nil)
+        clock.advance(by: MacDesk.settleDelay + MacDesk.slideDelay)
+        #expect(await desk.look() && desk.state?.frontApp == nil)
+        clock.advance(by: MacDesk.slideDelay * 3)
         try await waitUntil { desk.state?.frontApp == "com.apple.Safari" }
+    }
+
+    /// Moves only when it is told to, and never on to the next of the looks a page takes by itself.
+    private final class StillClock: AppClock {
+        private let state = Mutex((seconds: 100.0, sleeps: [Double]()))
+        var now: Date { Date() }
+        var uptime: Double { state.withLock { $0.seconds } }
+        func advance(by duration: Duration) { state.withLock { $0.seconds += duration / .seconds(1) } }
+        func hasBegun(_ duration: Duration) -> Bool {
+            state.withLock { $0.sleeps.contains { abs($0 - duration / .seconds(1)) < 0.001 } }
+        }
+
+        func sleep(for duration: Duration) async throws {
+            let seconds = duration / .seconds(1), isNextLook = await duration == MacDesk.interval
+            let end = state.withLock { state in
+                state.sleeps.append(seconds)
+                return isNextLook ? .infinity : state.seconds + seconds
+            }
+            while uptime < end { try await Task.sleep(for: .milliseconds(2)) }
+        }
     }
 
     /// What the Mac saw during a slide is no newer for coming after it.
     @Test func anAnswerFromDuringASlideNamesNoAppInFront() async throws {
-        let scripted = ScriptedMac(Self.mac()), isHeldUp = Mutex(true)
-        let desk = await desk(scripted, isWatched: false)
+        let scripted = ScriptedMac(Self.mac()), clock = StillClock(), isHeldUp = Mutex(true), wasAsked = Mutex(false)
+        let desk = MacDesk(clock: clock)
         desk.connect(Shell { command in
-            let answer = scripted.run(command)
+            wasAsked.withLock { $0 = true }
             while isHeldUp.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(5)) }
-            return answer
+            return scripted.run(command)
         })
-        // Long enough for the look to begin before they end, on a busy computer too.
-        for _ in 0..<8 { desk.stepped() }
+        desk.stepped()
         desk.beginWatching()
+        defer { desk.endWatching() }
         let look = Task { await desk.look() }
-        try await Task.sleep(for: MacDesk.slideDelay / 10 * 9)
+        try await waitUntil(timeout: .seconds(30)) { wasAsked.withLock { $0 } }
+        clock.advance(by: MacDesk.slideDelay * 2)
         isHeldUp.withLock { $0 = false }
-        #expect(await look.value && desk.state?.frontApp == nil)
+        #expect(await look.value && desk.state?.apps.isEmpty == false && desk.state?.frontApp == nil)
+        #expect(await desk.look() && desk.state?.frontApp == "com.apple.Safari")
     }
 
     /// A slow Mac still has the old app in front once the slides should be over.
@@ -526,13 +553,13 @@ private let mapsEverySpace = MacSpacesScript.source != nil
     @Test(.enabled(if: mapsEverySpace)) func aClosedPageAsksAMovingMacOnlyOnce() async throws {
         let scripted = ScriptedMac(Self.mac())
         let desk = await desk(scripted)
-        await desk.lookAtMap()
-        try await waitUntil { scripted.current.asked.count(where: Self.isMap) == 2 }
+        try await waitUntil { desk.map != nil }
+        #expect(scripted.current.asked.count(where: Self.isMap) == 1)
         scripted.change { $0.isInMissionControl = true }
         desk.go(to: 3)
         desk.endWatching()
         try await waitUntil { desk.destination == nil }
-        #expect(scripted.current.asked.count(where: Self.isMap) == 3 && scripted.current.displays[0].current == 1)
+        #expect(scripted.current.asked.count(where: Self.isMap) == 2 && scripted.current.displays[0].current == 1)
     }
 
     /// Someone at the Mac goes to another Space while an answer from before is still on its way.

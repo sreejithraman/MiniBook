@@ -399,19 +399,21 @@ pull request, the workflow compares the proposed merge with the base branch to s
 | Only `App/` and any of the files above | Release archive |
 | Any other file, or a run outside a pull request | Release archive, then all package tests |
 
-The `test` check verifies that every selected job passed. When GitHub cancels a pull request's Mac
-job without giving it a machine, [Restart unstarted jobs](../.github/workflows/restart.yml) runs the
-failed jobs once more. It leaves alone any run in which a job started and failed, and runs on
-`main`, where a second attempt cannot sign a beta. The archive and the package tests share one Mac
-job, so a pull request waits for one machine. The tests run as `Scripts/test.sh` does locally.
-The archive job keeps the unsigned `MiniBook.xcarchive` zip for 30 days.
+The `test` check verifies that every selected job passed. When GitHub cancels a Mac job without
+giving it a machine, [Restart unstarted jobs](../.github/workflows/restart.yml) runs the failed jobs
+again: once for a pull request, and on `main` as
+[TestFlight](testflight.md#resolve-a-blocked-build) describes. It leaves alone any run in which a job
+started and failed, unless that is only a job that reports a lost one. The archive and the package
+tests share one Mac job, so a pull request waits for one machine. The tests run as `Scripts/test.sh`
+does locally. The archive job keeps the unsigned `MiniBook.xcarchive` zip for 30 days.
 
 On `main`, an independent iPhone job compiles the UI tests, starts the simulator and runs them from
 the build's `.xctestrun` file. It reports their results in the workflow summary. A manual run of
 Build on a branch also runs this job, so a change to it can be measured before it reaches `main`;
 only `main` can sign. The simulator's first boot slows the whole runner for several minutes, so it
 starts after the build. The archive and iPhone jobs each keep an Xcode compilation cache, saved only
-from `main`. It is keyed on content and carries over to a fresh checkout.
+from `main`. It is keyed on content and carries over to a fresh checkout. If GitHub never starts the
+iPhone job, [a local pass](testflight.md#when-github-has-no-mac-for-the-iphone-tests) can stand in for it.
 
 `Scripts/sign-archive.sh` signs such an archive, or the zip of one, with the settings above:
 
@@ -428,5 +430,6 @@ The script refuses a profile that has expired, is for another app or is of the w
 the signed app's entitlements before installing or uploading it.
 
 For [internal TestFlight delivery](testflight.md), GitHub chooses the build number and signs the
-tested archive in the `apple-release` environment. Check the run before attempting a local upload
-to avoid submitting the same build twice. Agents follow the [release skill](../.agents/skills/release/SKILL.md).
+tested archive in the `apple-release` environment. GitHub's record of a run doesn't show a local
+upload, so make one only from a run that can't upload by itself: a Build of `main` dispatched without
+`testflight`. Agents follow the [release skill](../.agents/skills/release/SKILL.md).

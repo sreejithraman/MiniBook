@@ -86,6 +86,12 @@ public final class SessionModel: Identifiable {
 
     public nonisolated let id: UUID
     public private(set) var computer: ComputerConfiguration
+    /// The marks a saved computer has earned in this session, and whether it has connected. They hold for
+    /// its reconnects even if what is saved goes, as when another window moves or deletes the computer.
+    @ObservationIgnored private var heldMarks: Set<SecretKey> = []
+    @ObservationIgnored private var hasConnected = false
+    /// Asks a Mac for its hardware address.
+    @ObservationIgnored private(set) var wakeAddressLookup: Task<Void, Never>?
     public private(set) var phase: SessionPhase = .connecting(nil) {
         didSet {
             switch phase {
@@ -118,7 +124,7 @@ public final class SessionModel: Identifiable {
     private var isPasswordRequestAnswered = false
     private var loginPasswordsOnTheirWay = 0
     /// The check the device owner passes for protected secrets on this device; nil without one.
-    @ObservationIgnored private let ownerCheck: OwnerCheck?
+    private var ownerCheck: OwnerCheck?
     /// The remote screen has been black for a while, most likely asleep. ``wakeRemoteScreen()`` wakes it.
     public private(set) var isRemoteScreenAsleep = false
     @ObservationIgnored private var sleepingScreen = SleepingScreen()
@@ -360,8 +366,7 @@ public final class SessionModel: Identifiable {
         deckTrackpad = TrackpadInterpreter(configuration: padGestures, zoomAnchor: .pointer)
         pointerInterpreter = PointerInterpreter(configuration: gestures)
         prompts = PromptBroker(computer: computer, secrets: dependencies.secrets, access: dependencies.owner.makeAccess())
-        let check = dependencies.owner.check()
-        ownerCheck = check == .unavailable ? nil : check
+        ownerCheck = dependencies.owner.availableCheck
         clipboard = ClipboardBridge(
             mode: preferences.clipboardMode,
             pasteboard: dependencies.pasteboard,
@@ -426,11 +431,40 @@ public final class SessionModel: Identifiable {
                 self.prompts.isComputerSaved = true
             }
         }
+        prompts.protectionForRemembering = { [weak self] key in
+            guard let self else { return nil }
+            if let saved = self.dependencies.repository?.record(id: self.computer.id)?.configuration {
+                // Another window may have changed the address the password is for.
+                return saved.passwordKeys.contains(key) ? saved.passwordProtection : nil
+            }
+            // One that was saved and isn't now was deleted in another window.
+            return self.prompts.isComputerSaved ? nil : self.computer.passwordProtection
+        }
+        prompts.ownerIsRequiredNow = { [weak self] in
+            guard let self else { return true }
+            guard !self.computer.isDemo else { return false }
+            if let saved = self.dependencies.repository?.record(id: self.computer.id)?.configuration {
+                return saved.passwordProtection.requiresUserPresence
+            }
+            // One that was saved and can't be found now. Without a passcode, which can be set at any
+            // time, there is nobody to ask.
+            return self.prompts.isComputerSaved && self.dependencies.owner.availableCheck != nil
+        }
     }
 
     // MARK: Derived
 
     public var title: String { computer.displayName }
+
+    /// The computer as it is saved now, for what the session has learned about it: another window may
+    /// have edited it since the session took ``computer``. `nil` when it isn't saved, or no longer has
+    /// the address the session uses, as another may be another machine.
+    private var savedComputer: ComputerConfiguration? {
+        guard let saved = dependencies.repository?.record(id: computer.id)?.configuration,
+              saved.passwordKeys.contains(.remoteDesktopPassword(for: computer))
+        else { return nil }
+        return saved
+    }
 
     /// The display being shown, if the layout has it.
     public var selectedDisplay: RemoteDisplay? {
@@ -598,7 +632,11 @@ public final class SessionModel: Identifiable {
     /// without encryption again: something on the network could otherwise talk it down to a session
     /// in clear. There is no way around this but adding the computer again, or a new address.
     private var requiresEncryption: Bool {
-        ((try? dependencies.secrets.secret(for: .encryptedBefore(for: computer))) ?? nil) != nil
+        holdsMark(.encryptedBefore(for: computer))
+    }
+
+    private func holdsMark(_ mark: SecretKey) -> Bool {
+        heldMarks.contains(mark) || ((try? dependencies.secrets.secret(for: mark)) ?? nil) != nil
     }
 
     /// Where this computer seems to be on this network. Used for one saved under its Tailscale
@@ -613,7 +651,7 @@ public final class SessionModel: Identifiable {
 
     /// Never connected to before: nothing has shown this computer to be a Mac yet.
     private var isFirstContact: Bool {
-        dependencies.repository?.record(id: computer.id)?.lastConnected == nil
+        !hasConnected && dependencies.repository?.record(id: computer.id)?.lastConnected == nil
     }
 
     /// Remembers what the computer turned out to speak, so that the editor shows only what applies
@@ -626,10 +664,11 @@ public final class SessionModel: Identifiable {
         switch outcome.step.backendID {
         case BackendID.vnc where foundOtherProtocol && isFirstContact && route?.kind != .away,
              BackendID.appleScreenSharing:
-            computer.backendID = outcome.step.backendID
-            if dependencies.repository?.record(id: computer.id) != nil {
-                dependencies.repository?.save(computer, now: dependencies.clock.now)
+            if var saved = savedComputer, saved.backendID == computer.backendID {
+                saved.backendID = outcome.step.backendID
+                dependencies.repository?.save(saved, now: dependencies.clock.now)
             }
+            computer.backendID = outcome.step.backendID
         default:
             break
         }
@@ -639,7 +678,7 @@ public final class SessionModel: Identifiable {
     /// agreed otherwise for this session: anything else answering there is presumed an impostor.
     private var requiresProvenIdentity: Bool {
         guard computer.backendID == BackendID.appleScreenSharing, !allowsUnverifiedIdentity else { return false }
-        return ((try? dependencies.secrets.secret(for: .provenIdentity(for: computer))) ?? nil) != nil
+        return holdsMark(.provenIdentity(for: computer))
     }
 
     /// Whether nothing on the network can read the session: the protocol encrypts, or a tunnel does.
@@ -728,17 +767,22 @@ public final class SessionModel: Identifiable {
         // reaching a Mac says nothing about which Mac it is.
         let shownKind = ComputerKind.shown(by: session.info, over: outcome.step.backendID)
         if let shownKind { kind = shownKind.replacing(kind) }
-        dependencies.repository?.recordConnection(
-            id: computer.id, mode: session.info.mode,
-            remoteName: outcome.step.backendID == BackendID.vnc ? nil : session.info.remoteName,
-            kind: shownKind, at: dependencies.clock.now
-        )
-        if session.info.isServerAuthenticated, computer.backendID == BackendID.appleScreenSharing,
-           dependencies.repository?.record(id: computer.id) != nil {
-            try? dependencies.secrets.setSecret("1", for: .provenIdentity(for: computer), protection: computer.passwordProtection.withoutUserPresence)
+        var marks: [SecretKey] = []
+        if session.info.isServerAuthenticated, computer.backendID == BackendID.appleScreenSharing { marks.append(.provenIdentity(for: computer)) }
+        if session.info.isEncrypted { marks.append(.encryptedBefore(for: computer)) }
+        if prompts.isComputerSaved {
+            hasConnected = true
+            heldMarks.formUnion(marks)
         }
-        if session.info.isEncrypted, dependencies.repository?.record(id: computer.id) != nil {
-            try? dependencies.secrets.setSecret("1", for: .encryptedBefore(for: computer), protection: computer.passwordProtection.withoutUserPresence)
+        if let saved = savedComputer {
+            dependencies.repository?.recordConnection(
+                id: computer.id, mode: session.info.mode,
+                remoteName: outcome.step.backendID == BackendID.vnc ? nil : session.info.remoteName,
+                kind: shownKind, at: dependencies.clock.now
+            )
+            for mark in marks {
+                try? dependencies.secrets.setSecret("1", for: mark, protection: saved.passwordProtection.withoutUserPresence)
+            }
         }
         if isDormant {
             // Reconnected while the app is away: nothing may draw or play until it is back.
@@ -1177,15 +1221,14 @@ public final class SessionModel: Identifiable {
     /// that it can be woken later. A Linux desktop or a VNC server is left to the user.
     private func learnWakeAddress(over shell: any SSHSessionHandle) {
         guard computer.mayLearnWakeAddress, !computer.isDemo, computer.backendID == BackendID.appleScreenSharing,
-              info?.desktopEnvironment != .hyprland, let repository = dependencies.repository,
-              repository.record(id: computer.id) != nil
+              info?.desktopEnvironment != .hyprland, let repository = dependencies.repository, savedComputer != nil
         else { return }
         // Not tied to the connection attempt: the shell belongs to Files, and the computer is the same.
         let host = computer.host
-        Task { [weak self] in
+        wakeAddressLookup = Task { [weak self] in
             guard let output = try? await shell.run(MacHardwareAddressQuery.command),
                   let address = MacHardwareAddressQuery.address(in: String(decoding: output, as: UTF8.self), savedAt: host),
-                  let self, repository.learnWakeAddress(address, id: self.computer.id)
+                  let self, self.savedComputer != nil, repository.learnWakeAddress(address, id: self.computer.id)
             else { return }
             self.computer.wakeAddress = address
         }
@@ -1349,13 +1392,15 @@ public final class SessionModel: Identifiable {
     private func takeWindowSetupCommand() -> String? {
         guard let setup = windowSetup, let command = setup.command, let name = setup.key else { return nil }
         windowSetup = nil
-        computer.tunnel.keyName = name
-        prompts.computer = computer
-        files.chooseKey(named: name)
-        if !computer.isDemo, let repository = dependencies.repository, var saved = repository.record(id: computer.id)?.configuration {
+        // Another window may have chosen another key, or another server that this one isn't for.
+        if !computer.isDemo, let repository = dependencies.repository, var saved = savedComputer,
+           saved.tunnelServer == computer.tunnelServer, saved.tunnel.keyName == computer.tunnel.keyName {
             saved.tunnel.keyName = name
             repository.save(saved, now: dependencies.clock.now)
         }
+        computer.tunnel.keyName = name
+        prompts.computer = computer
+        files.chooseKey(named: name)
         return command
     }
 
@@ -1731,6 +1776,8 @@ public final class SessionModel: Identifiable {
     public func sceneWillEnterForeground() {
         let wasInBackground = isInBackground
         isInBackground = false
+        // A passcode may have been set or removed in Settings.
+        ownerCheck = dependencies.owner.availableCheck
         isDeviceLocked = false
         if wasInBackground {
             sleepingScreen.userArrived(at: dependencies.clock.uptime)
@@ -1772,7 +1819,7 @@ public final class SessionModel: Identifiable {
     private var mustNotDial: Bool { isDormant || mayNeedOwnerInForeground }
 
     private var mayNeedOwnerInForeground: Bool {
-        isInBackground && (computer.passwordProtection.requiresUserPresence || computer.tunnel.isEnabled)
+        isInBackground && (prompts.requiresOwner || computer.tunnel.isEnabled)
     }
 
     /// Stops an automatic reconnect under way and leaves it for the return to the app.
@@ -3421,7 +3468,9 @@ public final class SessionModel: Identifiable {
         }
         // Last, since it can read the Keychain.
         guard !isPasswordRequestAnswered, loginPasswordsOnTheirWay == 0, !uiState.isPasswordEntryPresented, hasLoginPassword else { return nil }
-        return UnlockOffer(reason: reason, ownerCheck: computer.passwordProtection.requiresUserPresence ? ownerCheck : nil)
+        // Read even if it isn't needed yet: a passcode set later can make it so.
+        let ownerCheck = ownerCheck
+        return UnlockOffer(reason: reason, ownerCheck: prompts.requiresOwner ? ownerCheck : nil)
     }
 
     private func remoteSecureInputChanged(_ isActive: Bool) {

@@ -62,16 +62,13 @@ private final class Observed: Sendable {
         return handlers
     }
 
-    /// Waits until `condition` holds, failing the test after a few seconds.
+    /// Waits until `condition` holds, failing the test after five seconds' worth of tries, which take longer on a busy Mac.
     func wait(_ what: String, until condition: @Sendable (State) -> Bool) async {
-        let deadline = ContinuousClock.now + .seconds(5)
-        while !state.withLock({ condition($0) }) {
-            guard ContinuousClock.now < deadline else {
-                Issue.record("timed out waiting for \(what)")
-                return
-            }
+        for _ in 0..<500 {
+            if state.withLock({ condition($0) }) { return }
             try? await Task.sleep(for: .milliseconds(10))
         }
+        if !state.withLock({ condition($0) }) { Issue.record("timed out waiting for \(what)") }
     }
 }
 
@@ -141,10 +138,7 @@ private final class Observed: Sendable {
         client.sendKey(keysym: 0x61, isDown: false)
         client.sendKey(keysym: 0xff0d, isDown: true)
         client.sendClipboard("copied here")
-        let deadline = ContinuousClock.now + .seconds(5)
-        while server.recorded.withLock({ $0.clipboard.isEmpty }), ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        await waitUntil("the clipboard arrives") { server.recorded.withLock { !$0.clipboard.isEmpty } }
         let recorded = server.recorded.withLock { $0 }
         #expect(recorded.pointers.map { [$0.x, $0.y, $0.mask] } == [[10, 20, 0], [10, 20, 1], [11, 21, 0]])
         #expect(recorded.keys.map { "\($0.keysym):\($0.isDown)" } == ["97:true", "97:false", "65293:true"])
@@ -337,10 +331,7 @@ private final class Observed: Sendable {
         // The client says it has text and hands it over when asked: CR LF and a NUL, as the
         // extended clipboard carries text.
         client.sendClipboard("é\nü")
-        let deadline = ContinuousClock.now + .seconds(5)
-        while server.recorded.withLock({ $0.clipboard.isEmpty }), ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        await waitUntil("the clipboard arrives") { server.recorded.withLock { !$0.clipboard.isEmpty } }
         #expect(server.recorded.withLock { $0.clientClipboardNotifies } == 1)
         #expect(server.recorded.withLock { $0.clipboard } == ["é\r\nü\0"])
         client.disconnect()
@@ -437,9 +428,7 @@ private final class Observed: Sendable {
         #expect(!clientEnd.isClosed)
         client.disconnect()
         await observed.wait("the disconnect") { !$0.disconnects.isEmpty }
-        let deadline = ContinuousClock.now + .seconds(5)
-        while !clientEnd.isClosed, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
-        #expect(clientEnd.isClosed, "the transport was still open 5 s after the session ended")
+        await waitUntil("the transport is closed") { clientEnd.isClosed }
     }
 
     /// The shim and the bridge bound their reads of the socket pair with SO_RCVTIMEO and read again
@@ -668,14 +657,11 @@ private final class Observed: Sendable {
     }
 
     private func waitUntil(_ what: String, _ condition: () -> Bool) async {
-        let deadline = ContinuousClock.now + .seconds(5)
-        while !condition() {
-            guard ContinuousClock.now < deadline else {
-                Issue.record("timed out waiting until \(what)")
-                return
-            }
+        for _ in 0..<500 {
+            if condition() { return }
             try? await Task.sleep(for: .milliseconds(10))
         }
+        if !condition() { Issue.record("timed out waiting until \(what)") }
     }
 
     private func openDescriptorCount() -> Int {

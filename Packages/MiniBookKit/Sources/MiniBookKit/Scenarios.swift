@@ -110,7 +110,7 @@ public enum ScenarioCatalog {
         "host-key", "host-key-changed", "session-select", "keyboard-interactive", "unreachable",
         "unreachable-tailscale", "hp-unavailable",
         "fallback", "unreliable-network", "fit-to-device", "busy", "tunnel-failed", "local-network-denied", "drop",
-        "remote-closed", "files-send-only", "file-drag", "remote-drag", "omarchy", "omarchy-new", "omarchy-asleep", "showcase",
+        "remote-closed", "files-send-only", "file-drag", "remote-drag", "omarchy", "omarchy-crowded", "omarchy-new", "omarchy-asleep", "showcase",
         "mac-apps", "mac-spaces-one", "mac-spaces-eight", "mac-spaces-displays", "mac-spaces-backup",
         "locked",
     ]
@@ -294,9 +294,10 @@ public enum ScenarioCatalog {
                 scenario.fileDrags?.automaticDrag = (.seconds(1), [movie, "/Users/demo/Documents/Readme.txt"])
             }
             return ScenarioSetup(scenario)
-        case "omarchy", "omarchy-new", "omarchy-asleep":
+        case "omarchy", "omarchy-crowded", "omarchy-new", "omarchy-asleep":
             // A Linux desktop shared by WayShare: workspaces and windows on the laptop deck. "omarchy-new"
             // does not know this device's SSH key yet, and "omarchy-asleep" is locked: its screen goes black.
+            // "omarchy-crowded" has more windows on its workspaces than their cards have room for.
             if name == "omarchy-asleep" { scenario.displaysSleepAfter = .seconds(8) }
             scenario.desktopEnvironment = .hyprland
             scenario.remoteName = "Omarchy"
@@ -310,6 +311,17 @@ public enum ScenarioCatalog {
                 .init(address: "0xd2", app: "hyprland-dialog", title: "", workspace: 3, isOffScreen: true),
                 .init(address: "0xd3", app: "org.gnome.Calculator", title: "Calculator", workspace: 2, isOffScreen: true),
             ]
+            if name == "omarchy-crowded" {
+                desk.clients += [
+                    .init(address: "0xa3", app: "foot", title: "~/app — htop", workspace: 1),
+                    .init(address: "0xa4", app: "chromium", title: "Pull requests", workspace: 1),
+                    .init(address: "0xa5", app: "foot", title: "~/notes — nvim Ideas for the spring release.md", workspace: 1),
+                    .init(address: "0xa6", app: "org.gnome.Nautilus", title: "Downloads", workspace: 1),
+                    .init(address: "0xa7", app: "obsidian", title: "Reading list", workspace: 1),
+                    .init(address: "0xb3", app: "chromium", title: "Weather", workspace: 2),
+                    .init(address: "0xb4", app: "foot", title: "~", workspace: 2),
+                ]
+            }
             setup.hyprland = ScriptedHyprland(desk)
             return setup
         case "mac-apps", "mac-spaces-one", "mac-spaces-eight", "mac-spaces-displays", "mac-spaces-backup":

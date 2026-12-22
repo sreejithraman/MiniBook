@@ -84,6 +84,12 @@ jobs:
       - name: Check TestFlight scripts without credentials
         run: .github/scripts/test-delivery.sh
 
+      - name: Check when a build may upload, and when it is restarted
+        run: .github/scripts/test-attempts.sh
+
+      - name: Check when a local pass of the iPhone tests is recorded
+        run: .github/scripts/test-iphone-pass.sh
+
       - name: Check which app a Dev build becomes
         run: .github/scripts/test-dev-build.sh
 
@@ -130,7 +136,7 @@ jobs:
         id: archive
         shell: bash
         run: |
-          # The last upstream build was 3. Dispatching a new run always issues a new number.
+          # The last upstream build was 3. A new run always issues a new number; its later attempts keep it.
           build=$((GITHUB_RUN_NUMBER + 3))
           xcodegen generate --quiet
           cas="$RUNNER_TEMP/compilation-cache"
@@ -224,13 +230,10 @@ jobs:
         shell: bash
         run: |
           brew install xcodegen
-          xcodegen generate --quiet
           # A debug build for the simulator shares little with the archive, so it has a cache of its own.
           cas="$RUNNER_TEMP/compilation-cache"
           if [[ -d "$cas" && "$(du -sm "$cas" | cut -f1)" -gt "$COMPILATION_CACHE_LIMIT_MB" ]]; then rm -rf "$cas"; fi
-          xcodebuild build-for-testing -project MiniBook.xcodeproj -scheme MiniBook \
-            -destination 'generic/platform=iOS Simulator' -derivedDataPath DerivedData \
-            CODE_SIGNING_ALLOWED=NO COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH="$cas" -quiet
+          .github/scripts/iphone-tests.sh build COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH="$cas"
 
       - name: Save the compilation cache
         if: env.SAVE_CACHES == 'true'
@@ -253,37 +256,39 @@ jobs:
       - name: Test the session controls and About screen on iPhone
         id: iphone
         shell: bash
-        run: |
-          # The test run file the build wrote. Unlike the project, it needs no package resolution.
-          runs=(DerivedData/Build/Products/*.xctestrun)
-          [[ ${#runs[@]} == 1 && -f "${runs[0]}" ]] || { echo "::error::Expected one .xctestrun, found: ${runs[*]}"; exit 1; }
-          xcodebuild test-without-building -xctestrun "${runs[0]}" \
-            -destination "platform=iOS Simulator,id=$TEST_PHONE" \
-            -test-timeouts-enabled YES -default-test-execution-time-allowance 600 \
-            -resultBundlePath "$RUNNER_TEMP/MiniBook.xcresult" \
-            -parallel-testing-enabled NO -collect-test-diagnostics never \
-            -only-testing:MiniBookUITests/SessionFlowTests/testAboutShowsMiniBookVersionAndUpstreamCredit \
-            -only-testing:MiniBookUITests/SessionFlowTests/testFoldedLikeALaptopTheKeysAndTrackpadShareTheLowerPane \
-            -only-testing:MiniBookUITests/SessionFlowTests/testDesktopOnlyClearsTheInputDeckAndRestoresControlsOnDemand \
-            -only-testing:MiniBookUITests/SessionFlowTests/testTheTrackpadBesideTheMacKeyboardGrowsOverTheKeysWhileAFingerCrossesThem \
-            2>&1 | Scripts/redact.sh
+        run: .github/scripts/iphone-tests.sh test "$TEST_PHONE" "$RUNNER_TEMP/MiniBook.xcresult"
 
       - name: Verify iPhone test results
         if: always() && (steps.iphone.outcome == 'success' || steps.iphone.outcome == 'failure')
         shell: bash
-        run: |
-          report="$RUNNER_TEMP/iphone-tests.json"
-          xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/MiniBook.xcresult" > "$report"
-          jq -r '"iPhone tests — \(.passedTests) passed, \(.failedTests) failed, \(.skippedTests) skipped."' "$report" \
-            | tee -a "$GITHUB_STEP_SUMMARY"
-          jq -r '.testFailures[]? | .testName + " — " + .failureText' "$report" | Scripts/redact.sh
-          jq -e '.totalTestCount >= 4 and .passedTests == .totalTestCount' "$report" >/dev/null
+        run: .github/scripts/iphone-tests.sh verify "$RUNNER_TEMP/MiniBook.xcresult" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # GitHub often gives the iPhone job no Mac. The same tests passed on the owner's Mac then count.
+  accept:
+    name: Accept the iPhone UI tests
+    needs: iphone
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+
+      - name: Check how the iPhone UI tests passed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IPHONE: ${{ needs.iphone.result }}
+        run: .github/scripts/check-iphone.sh
 
   upload:
     name: Sign and upload to TestFlight
-    needs: [archive, test, iphone]
+    needs: [archive, test, iphone, accept]
+    # A job GitHub gave no Mac counts against success(), so each job that must pass is named.
     if: >-
-      github.ref == 'refs/heads/main' && vars.MINIBOOK_BETA_DELIVERY_ENABLED == 'true' &&
+      !cancelled() && needs.archive.result == 'success' && needs.test.result == 'success' &&
+      needs.accept.result == 'success' && github.ref == 'refs/heads/main' && vars.MINIBOOK_BETA_DELIVERY_ENABLED == 'true' &&
       (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.testflight))
     environment: apple-release
     concurrency:
@@ -299,21 +304,11 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Check current main
+      - name: Check that main is current and the build number unused
         id: source
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          if [[ "$GITHUB_RUN_ATTEMPT" != 1 ]]; then
-            echo "::error::Dispatch a new Build to get a fresh number. To retry just the notes, rerun the failed notes job."
-            exit 1
-          fi
-          head="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
-          if [[ "$GITHUB_SHA" == "$head" ]]; then
-            echo "current=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "Skipped a build superseded on main." >> "$GITHUB_STEP_SUMMARY"
-          fi
+        run: .github/scripts/check-upload.sh
 
       - uses: ./.github/actions/xcode
         id: xcode
@@ -326,6 +321,14 @@ jobs:
         with:
           name: MiniBook.xcarchive
           path: build
+
+      # The local pass may have been withdrawn while this job waited for a Mac.
+      - name: Check how the iPhone UI tests passed
+        if: steps.source.outputs.current == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IPHONE: ${{ needs.iphone.result }}
+        run: .github/scripts/check-iphone.sh
 
       - name: Verify the unsigned archive from this run
         if: steps.source.outputs.current == 'true'
@@ -362,7 +365,9 @@ jobs:
   notes:
     name: Verify Apple processing and What to Test
     needs: [archive, upload]
-    if: needs.upload.outputs.uploaded == 'true' && vars.MINIBOOK_BETA_DELIVERY_ENABLED == 'true'
+    if: >-
+      !cancelled() && needs.upload.result == 'success' && needs.upload.outputs.uploaded == 'true' &&
+      vars.MINIBOOK_BETA_DELIVERY_ENABLED == 'true'
     # One at a time, so that each build knows whether the one before it reached testers.
     concurrency:
       group: testflight-notes

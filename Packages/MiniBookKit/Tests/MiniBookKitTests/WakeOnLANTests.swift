@@ -428,10 +428,10 @@ private final class SleepingNetwork: Sendable {
 }
 
 @Suite struct WakeOnConnectTests {
-    private func connector(_ network: SleepingNetwork) -> RouteConnector {
+    private func connector(_ network: SleepingNetwork, clock: any AppClock = BriefClock()) -> RouteConnector {
         RouteConnector(
             ladder: ConnectionLadder(registry: BackendRegistry(), transports: SimulatedTransportFactory()),
-            network: network.surroundings, clock: BriefClock()
+            network: network.surroundings, clock: clock
         )
     }
 
@@ -518,22 +518,28 @@ private final class SleepingNetwork: Sendable {
         #expect(network.looks == 2, "the first look after the wake")
     }
 
-    private func realTimeConnector(_ network: SleepingNetwork) -> RouteConnector {
-        RouteConnector(
-            ladder: ConnectionLadder(registry: BackendRegistry(), transports: SimulatedTransportFactory()),
-            network: network.surroundings, clock: SystemClock()
-        )
+    /// Spends no time on the first look, and all the rest on the wait after the wake.
+    private struct WokenClock: AppClock {
+        var now: Date { Date() }
+        var uptime: Double { ProcessInfo.processInfo.systemUptime }
+        func sleep(for duration: Duration) async throws {
+            if duration != RouteConnector.wakeGrace { try await StuckClock().sleep(for: duration) }
+        }
     }
 
     /// Given up on before it could answer, it isn't woken either.
     @Test func cancellingFirstSendsNothing() async throws {
         let network = SleepingNetwork(hangsAt: ["studio-mac.local"])
         let routes = makeComputer().routes(nearby: nil)
-        let wait = Task { await realTimeConnector(network).wakeIfAsleep(routes) { _ in } }
+        let isOver = Mutex(false)
+        let wait = Task {
+            await connector(network, clock: StuckClock()).wakeIfAsleep(routes) { _ in }
+            isOver.withLock { $0 = true }
+        }
         defer { wait.cancel() }
         try await waitUntil { network.looks == 1 }
         wait.cancel()
-        await wait.value
+        try await waitUntil { isOver.withLock { $0 } }
         #expect(network.wakes.isEmpty)
         #expect(network.looks == 1)
     }
@@ -541,14 +547,17 @@ private final class SleepingNetwork: Sendable {
     @Test func cancellingStopsTheWait() async throws {
         let network = SleepingNetwork(wakeAfter: .max)
         let routes = makeComputer().routes(nearby: nil)
-        let started = ContinuousClock.now
-        let wait = Task { await realTimeConnector(network).wakeIfAsleep(routes) { _ in } }
+        let isOver = Mutex(false)
+        let wait = Task {
+            await connector(network, clock: WokenClock()).wakeIfAsleep(routes) { _ in }
+            isOver.withLock { $0 = true }
+        }
         defer { wait.cancel() }
-        try await waitUntil { !network.wakes.isEmpty }
+        // The first look after the wake, which would last as long as the clock does.
+        try await waitUntil { network.looks == 2 }
         wait.cancel()
-        await wait.value
-        #expect(ContinuousClock.now - started < .seconds(3), "not the whole wait")
-        #expect(network.looks <= 2)
+        try await waitUntil { isOver.withLock { $0 } }
+        #expect(network.wakes.count == 1 && network.looks == 2, "not the whole wait")
     }
 
     /// Briefly, however long it is asked to wait, and says how long that was.
@@ -704,12 +713,15 @@ private final class SleepingNetwork: Sendable {
         func append(_ command: String) { run.withLock { $0.append(command) } }
     }
 
-    private func signedInModel(_ fixture: inout Fixture, shell: String, commands: Commands = Commands()) async throws -> SessionModel {
+    private func signedInModel(
+        _ fixture: inout Fixture, shell: String, commands: Commands = Commands(), whileAsked: @escaping @MainActor () -> Void = {}
+    ) async throws -> SessionModel {
         var server = ScriptedSSHConnector.Server()
         server.password = "demo"
         server.shell = { command in
             commands.append(command)
             #expect(command == MacHardwareAddressQuery.command)
+            await whileAsked()
             return Data(shell.utf8)
         }
         let hostKeys = InMemoryKnownHostsStore()
@@ -731,6 +743,18 @@ private final class SleepingNetwork: Sendable {
         let model = try await signedInModel(&fixture, shell: Self.macOutput)
         try await waitUntil { model.computer.wakeAddress == mac }
         #expect(fixture.repository.record(id: fixture.computer.id)?.configuration.wakeAddress == mac)
+        model.disconnect()
+    }
+
+    /// It is the address of the Mac at the address the session is with.
+    @Test func aComputerMovedWhileItsMacIsAskedDoesNotGetTheAddress() async throws {
+        var fixture = try Fixture()
+        var moved = fixture.computer
+        moved.host = "moved.local"
+        let (repository, elsewhere) = (fixture.repository, moved)
+        let model = try await signedInModel(&fixture, shell: Self.macOutput) { repository.save(elsewhere, now: Date()) }
+        await model.wakeAddressLookup?.value
+        #expect(repository.record(id: moved.id)?.configuration == moved)
         model.disconnect()
     }
 

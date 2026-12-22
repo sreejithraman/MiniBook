@@ -6,6 +6,14 @@ made from the section for its version, so write entries as plain text for tester
 
 ## 1.2.0
 
+- When you turn on Require Face ID for a computer's password, sessions that are already open now follow
+  it too, not only the next one: Login Password and Unlock ask you first. Turning the setting off asks
+  you first, too. On some devices the setting is Require Touch ID or Require Passcode.
+- Fixed: on an iPad with MiniBook in two windows, saving a computer's settings in one could remove a
+  password you had just saved in the other, or undo a change made there. Saving now changes only what
+  you edited. To try it: rename a computer in one window, but don't save yet. In the other window,
+  connect to it and save its password. Then save the new name in the first. Next time, MiniBook
+  shouldn't ask for the password.
 - The toolbar is now in groups: your computer, zoom and More, then your apps or workspaces, then the
   keys you use most, then the keyboard and trackpad. Each group floats on its own, so more of the
   desktop shows between them. Where there's less room, some buttons move into More. Drag the double
@@ -33,6 +41,8 @@ made from the section for its version, so write entries as plain text for tester
   Space, tap an icon to go to that window's app, or touch and hold a card to pick one of its apps.
   With many Spaces, swipe sideways for the rest; your apps stay below. If the Mac can't list its
   Spaces, you see the one on screen with buttons for the previous and next.
+- On an Omarchy desktop, touch and hold a workspace on the Workspaces page to list its windows by
+  their whole titles, then tap one to go to it. Dragging a window to another workspace works as before.
 - On a Mac, More now has Mission Control, App Exposé and Show Desktop, under On the Computer.
 - Connect to a computer without opening MiniBook first. Ask Siri to "Connect to Studio Mac in
   MiniBook", or use the Connect to Computer and Disconnect actions in Shortcuts. Add the Computers

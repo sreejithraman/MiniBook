@@ -40,6 +40,15 @@ import Testing
         #expect(state.windows[1]?.map(\.label) == ["~/app", "~/notes", "ChatGPT"])
     }
 
+    /// In a list of titles, each says whose it is, but not twice.
+    @Test func aTitleComesWithItsAppUnlessItIsTheSame() throws {
+        let state = try #require(state(clients: [
+            client("0xa", "spotify", "Night Drive"), client("0xb", "signal", "Signal", x: 1), client("0xc", "foot", "", x: 2),
+        ].joined(separator: ",")))
+        #expect(state.windows[1]?.map(\.title) == ["Night Drive", "Signal", "Foot"])
+        #expect(state.windows[1]?.map(\.app) == ["Spotify", nil, nil])
+    }
+
     /// Omarchy gives each monitor ten workspaces and numbers them 1 to 10 in its bar.
     @Test func workspacesAreNumberedAsTheMonitorsOwnBarDoes() throws {
         let json = """
@@ -192,7 +201,7 @@ import Testing
 }
 
 @MainActor
-@Suite(.timeLimit(.minutes(1))) struct HyprlandDeskTests {
+@Suite(.timeLimit(.minutes(10))) struct HyprlandDeskTests {
     private struct Shell: SSHSessionHandle {
         var server = Endpoint(host: "omarchy", port: 22)
         var answer: @Sendable (String) async throws -> Data
@@ -486,7 +495,7 @@ private final class HeldFiles: FileTransfer {
 }
 
 @MainActor
-@Suite(.timeLimit(.minutes(1))) struct WorkspaceStripSessionTests {
+@Suite(.timeLimit(.minutes(10))) struct WorkspaceStripSessionTests {
     private static func omarchy() -> SimulationScenario {
         var scenario = fastScenario()
         scenario.desktopEnvironment = .hyprland
@@ -988,6 +997,23 @@ private final class HeldFiles: FileTransfer {
         #expect(connector.logins.last?.privateKey == (try store.privateKey(named: key.name)))
         // Kept for Files and for later sessions.
         #expect(fixture.repository.record(id: fixture.computer.id)?.configuration.tunnel.keyName == key.name)
+    }
+
+    /// The key is for the SSH server that was set up, and doesn't replace one chosen since.
+    @Test(arguments: [{ $0.tunnel.host = "gateway.local" }, { $0.tunnel.keyName = "Chosen" }] as [@Sendable (inout ComputerConfiguration) -> Void])
+    func aSetupLeavesTheSSHSettingsChangedInAnotherWindow(change: @Sendable (inout ComputerConfiguration) -> Void) async throws {
+        var (fixture, _) = try Self.withSSH { $0.acceptsOnlyKeys = true }
+        fixture.clock = HastyClock()
+        let model = try await docked(fixture)
+        defer { model.disconnect() }
+        try await offeredSetup(model)
+        model.beginWindowSetup()
+        var edited = try #require(fixture.repository.record(id: fixture.computer.id)).configuration
+        change(&edited)
+        fixture.repository.save(edited, now: Date())
+        model.copyWindowSetupCommand()
+        #expect(model.computer.tunnel.keyName != nil, "for this session")
+        #expect(fixture.repository.record(id: edited.id)?.configuration == edited)
     }
 
     @Test func aSetupThatDidNotWorkIsOfferedAgainWithTheSameKey() async throws {

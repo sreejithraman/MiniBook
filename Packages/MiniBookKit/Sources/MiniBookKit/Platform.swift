@@ -139,6 +139,24 @@ extension ComputerConfiguration {
         return tunnel.isEnabled ? "\(direct) via \(Self.route(to: tunnelServer))" : direct
     }
 
+    /// The computer as it connects: as set, and directly when its tunnel can't be used.
+    private var connected: [ComputerConfiguration] {
+        guard tunnel.isEnabled else { return [self] }
+        var direct = self
+        direct.tunnel.isEnabled = false
+        return [self, direct]
+    }
+
+    /// Where every password of the computer is filed: for its desktop and for its SSH servers.
+    var passwordKeys: Set<SecretKey> {
+        Set(connected.map { .remoteDesktopPassword(for: $0) } + sshServers.map { .sshPassword(for: self, server: $0) })
+    }
+
+    /// Where it is filed what the computer has shown: that it proved its identity, and encrypted its sessions.
+    var markKeys: Set<SecretKey> {
+        Set(connected.flatMap { [.provenIdentity(for: $0), .encryptedBefore(for: $0)] })
+    }
+
     static func route(to endpoint: Endpoint) -> String {
         "\(endpoint.host.lowercased()):\(endpoint.port)"
     }
@@ -214,18 +232,7 @@ extension SecretStore {
         for kind in [SecretKey.Kind.remoteDesktopPassword, .tunnelPassword, .keyPassphrase] {
             try? removeSecret(for: SecretKey(computerID: computer.id, kind: kind))
         }
-        removeAddressedSecrets(of: computer)
-    }
-
-    /// Removes the remote-desktop and SSH passwords filed for the computer's current address, and
-    /// the marks that it proved its identity and encrypted its sessions there.
-    func removeAddressedSecrets(of computer: ComputerConfiguration) {
-        try? removeSecret(for: .remoteDesktopPassword(for: computer))
-        try? removeSecret(for: .provenIdentity(for: computer))
-        try? removeSecret(for: .encryptedBefore(for: computer))
-        for server in computer.sshServers {
-            try? removeSecret(for: .sshPassword(for: computer, server: server))
-        }
+        for key in computer.passwordKeys.union(computer.markKeys) { try? removeSecret(for: key) }
     }
 
     /// Files a computer's passwords saved before passwords were filed by address under its current

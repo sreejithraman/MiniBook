@@ -19,11 +19,11 @@ concurrency:
 
 jobs:
   restart:
-    # Main is left alone: a second attempt cannot sign a TestFlight build. One restart per run.
+    # A Build stopped by hand ends as cancelled and is left alone. How often a run is restarted, and
+    # whether main's may still sign, is for the script.
     if: >-
-      github.event.workflow_run.event == 'pull_request' &&
       github.event.workflow_run.conclusion == 'failure' &&
-      github.event.workflow_run.run_attempt == 1
+      (github.event.workflow_run.event == 'pull_request' || github.event.workflow_run.head_branch == 'main')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -35,34 +35,10 @@ jobs:
       - name: Start the jobs again if GitHub never ran them
         env:
           GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
           RUN: ${{ github.event.workflow_run.id }}
           ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          EVENT: ${{ github.event.workflow_run.event }}
           BRANCH: ${{ github.event.workflow_run.head_branch }}
           HEAD_REPOSITORY: ${{ github.event.workflow_run.head_repository.full_name }}
-        run: |
-          # A rerun acts on the run's latest attempt and cancels newer runs for the pull request, so
-          # act only while this attempt is the newest Build of the branch.
-          current="$(gh api -X GET "repos/$REPO/actions/workflows/build.yml/runs" \
-            -f event=pull_request -f branch="$BRANCH" -f per_page=50 \
-            | jq -r --arg head "$HEAD_REPOSITORY" \
-              '[.workflow_runs[] | select(.head_repository.full_name == $head)][0]
-               | "\(.id) \(.run_attempt) \(.status)"')"
-          decision="superseded by $current"
-          if [[ "$current" == "$RUN $ATTEMPT completed" ]]; then
-            decision="$(gh api "repos/$REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs?per_page=100" \
-              | jq -rf .github/scripts/unstarted.jq)"
-          fi
-          echo "Build attempt $ATTEMPT: $decision" | tee -a "$GITHUB_STEP_SUMMARY"
-          if [[ "$decision" == restart ]]; then
-            # Someone may have re-run the jobs by hand since the check above; that is what we wanted.
-            if ! failure="$(gh run rerun "$RUN" --failed -R "$REPO" 2>&1)"; then
-              if [[ "$failure" == *"already running"* ]]; then
-                echo "Attempt $((ATTEMPT + 1)) was already started." | tee -a "$GITHUB_STEP_SUMMARY"
-                exit 0
-              fi
-              echo "$failure" >&2
-              exit 1
-            fi
-            echo "Started the unstarted jobs again as attempt $((ATTEMPT + 1))." >> "$GITHUB_STEP_SUMMARY"
-          fi
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: .github/scripts/restart-unstarted.sh

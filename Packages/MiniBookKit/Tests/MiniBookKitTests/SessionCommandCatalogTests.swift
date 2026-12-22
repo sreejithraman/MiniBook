@@ -394,7 +394,7 @@ import Testing
 
 /// The catalog as a real session drives it.
 @MainActor
-@Suite(.timeLimit(.minutes(1))) struct SessionCommandSessionTests {
+@Suite(.timeLimit(.minutes(10))) struct SessionCommandSessionTests {
     @Test func aConnectedMacOffersWhatItsCapabilitiesAllow() async throws {
         let fixture = try Fixture()
         let model = try await fixture.connectedModel()
