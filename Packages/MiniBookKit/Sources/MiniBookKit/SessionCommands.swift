@@ -420,8 +420,7 @@ public enum SessionCommand: Sendable, Hashable {
         for (number, key) in digits.enumerated() {
             keys[key] = KeyLabel(cap: "\(number)", name: String(localized: "Keypad \(number)", bundle: #bundle))
         }
-        let functions = functionKeys + [.f13, .f14, .f15, .f16, .f17, .f18, .f19, .f20]
-        for (index, key) in functions.enumerated() {
+        for (index, key) in SessionCommandCatalog.functionKeys.enumerated() {
             keys[key] = KeyLabel(cap: "F\(index + 1)", name: "F\(index + 1)")
         }
         return keys
@@ -461,6 +460,8 @@ public struct SessionCommandGroup: Sendable, Hashable, Identifiable {
 public struct SessionCommandContext: Sendable, Hashable {
     public var desktop: DesktopKind
     public var capabilities: CommandCapabilities
+    /// What it can do besides once a dropped connection is back. The toolbar keeps room for it meanwhile.
+    public var whenConnected: CommandCapabilities
     /// The system functions the computer has, in the order to offer them.
     public var remoteActions: [RemoteAction]
     /// In an iPad window smaller than the screen, which is always full screen.
@@ -477,12 +478,14 @@ public struct SessionCommandContext: Sendable, Hashable {
     /// What the person pinned to this kind of desktop's toolbar. `nil` until they choose.
     public var pinned: [SessionCommand]?
 
-    public init(desktop: DesktopKind = .mac, capabilities: CommandCapabilities = [], remoteActions: [RemoteAction] = [],
+    public init(desktop: DesktopKind = .mac, capabilities: CommandCapabilities = [], whenConnected: CommandCapabilities = [],
+                remoteActions: [RemoteAction] = [],
                 isWindowed: Bool = false, isDeckDocked: Bool = false, canCollapseControls: Bool = false,
                 accessoryPage: AccessoryPage = .keys, isTransferring: Bool = false, desktopPage: DeckPage? = nil,
                 pinned: [SessionCommand]? = nil) {
         self.desktop = desktop
         self.capabilities = capabilities
+        self.whenConnected = whenConnected
         self.remoteActions = remoteActions
         self.isWindowed = isWindowed
         self.isDeckDocked = isDeckDocked
@@ -498,10 +501,6 @@ public struct SessionCommandContext: Sendable, Hashable {
 public enum SessionCommandCatalog {
     /// Whether the session offers `command` at all.
     public static func isAvailable(_ command: SessionCommand, in context: SessionCommandContext) -> Bool {
-        isAvailable(command, in: context, with: context.capabilities)
-    }
-
-    private static func isAvailable(_ command: SessionCommand, in context: SessionCommandContext, with capabilities: CommandCapabilities) -> Bool {
         let fits = switch command {
         case .remoteAction(let action): context.remoteActions.contains(action)
         case .key(let key): SessionCommand.hasName(key)
@@ -513,7 +512,7 @@ public enum SessionCommandCatalog {
         default: true
         }
         let availability = command.availability
-        return fits && availability.desktops.contains(context.desktop) && capabilities.isSuperset(of: availability.requires)
+        return fits && availability.desktops.contains(context.desktop) && context.capabilities.isSuperset(of: availability.requires)
     }
 
     /// Whether `command` can be used now.
@@ -544,9 +543,9 @@ public enum SessionCommandCatalog {
     public static func pinnedCommands(in context: SessionCommandContext) -> [SessionCommand] {
         guard context.capabilities.contains(.controls) else { return [] }
         // While a dropped connection comes back, what needs one is only disabled: the toolbar keeps its shape.
-        var capabilities = context.capabilities
-        if !capabilities.contains(.input) { capabilities.formUnion([.input, .devicePaste, .dictation]) }
-        return (context.pinned ?? defaultPins(for: context.desktop)).filter { isAvailable($0, in: context, with: capabilities) }
+        var context = context
+        context.capabilities.formUnion(context.whenConnected)
+        return (context.pinned ?? defaultPins(for: context.desktop)).filter { isAvailable($0, in: context) }
     }
 
     /// Those behind the Keys button.
@@ -696,8 +695,15 @@ extension SessionModel {
         if canPresent(.gestureGuide) { capabilities.insert(.sheets) }
         if offersDictation { capabilities.insert(.dictation) }
         if isDictating ? dictationPhase != .finishing : canStartDictation { capabilities.insert(.dictationControl) }
+        var whenConnected: CommandCapabilities = []
+        if offersInput {
+            whenConnected.insert(.input)
+            if !computer.isDemo { whenConnected.insert(.devicePaste) }
+            if hearsSpeech { whenConnected.insert(.dictation) }
+        }
+        if isPictureInPictureAvailable { whenConnected.insert(.pictureInPicture) }
         return SessionCommandContext(
-            desktop: desktopKind, capabilities: capabilities, remoteActions: features.remoteActions,
+            desktop: desktopKind, capabilities: capabilities, whenConnected: whenConnected, remoteActions: features.remoteActions,
             isWindowed: uiState.isWindowed, isDeckDocked: uiState.isDeckDocked,
             canCollapseControls: uiState.canCollapseControls && deckPage != nil,
             accessoryPage: uiState.accessoryPage, isTransferring: transfers.hasActivity, desktopPage: desktopPage,
@@ -719,6 +725,13 @@ extension SessionModel {
         case .desktopPage(let page): deckPage == page
         default: false
         }
+    }
+
+    /// Carries out what a button said it would: for a command that turns something on and off, nothing
+    /// where that has happened by itself since the button showed `isShownOn`.
+    @discardableResult
+    public func run(_ command: SessionCommand, shownOn isShownOn: Bool) -> CommandResult {
+        isOn(command) == isShownOn ? run(command) : .done
     }
 
     /// Carries out a command that acts at once, if the session can at this moment, whatever a button
@@ -754,7 +767,7 @@ extension SessionModel {
         case .accessoryPage(let page): setAccessoryPage(page)
         case .key(let key): pressKey(key)
         case .modifier(let modifier): tapModifier(modifier)
-        case .omarchy(let shortcut): perform(shortcut)
+        case .omarchy(let shortcut): if !perform(shortcut) { return .disabled }
         case .shortcut(let shortcut): perform(shortcut)
         case .recorded(let recorded): perform(recorded.shortcut)
         case .desktopPage(let page):

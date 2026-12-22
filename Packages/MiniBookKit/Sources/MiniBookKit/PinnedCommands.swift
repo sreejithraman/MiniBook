@@ -13,10 +13,8 @@ public struct RecordedShortcut: Sendable, Hashable {
     public let modifiers: KeyModifiers
     public let key: KeyCode
 
-    private static let kinds: [(name: String, side: KeyModifiers, either: KeyModifiers)] = [
-        ("control", .leftControl, .control), ("option", .leftOption, .option),
-        ("shift", .leftShift, .shift), ("command", .leftCommand, .command),
-    ]
+    /// The modifiers a combination can have, in the order it is written.
+    public static let modifierKeys: [ModifierLatch.Modifier] = [.control, .option, .shift, .command]
 
     /// `nil` for a key without a name, a modifier among them.
     public init?(_ key: KeyCode, modifiers: KeyModifiers) {
@@ -25,25 +23,28 @@ public struct RecordedShortcut: Sendable, Hashable {
         self.modifiers = Self.leftHand(modifiers)
     }
 
-    /// From ``savedForm``, exactly as this version writes it.
+    /// From ``savedForm``. A key alone is saved as that key.
     init?(savedForm: Substring) {
         let parts = savedForm.split(separator: ".", omittingEmptySubsequences: false)
         guard parts.count == 2, let raw = UInt16(parts[1]) else { return nil }
         let names = parts[0].split(separator: "+")
-        let modifiers = Self.kinds.filter { names.contains(Substring($0.name)) }.reduce(into: KeyModifiers()) { $0.formUnion($1.side) }
-        self.init(KeyCode(rawValue: raw), modifiers: modifiers)
-        // A key alone is saved as that key.
-        guard !modifiers.isEmpty, self.savedForm == savedForm else { return nil }
+        let held = Self.modifierKeys.filter { names.contains(Substring($0.rawValue)) }
+        guard !held.isEmpty else { return nil }
+        self.init(KeyCode(rawValue: raw), modifiers: held.reduce(into: []) { $0.formUnion($1.keyModifier) })
     }
 
     /// "option+command.14": stable across launches and versions.
     var savedForm: String {
-        Self.kinds.filter { modifiers.contains($0.side) }.map(\.name).joined(separator: "+") + ".\(key.rawValue)"
+        held.map(\.rawValue).joined(separator: "+") + ".\(key.rawValue)"
     }
 
     static func leftHand(_ modifiers: KeyModifiers) -> KeyModifiers {
-        kinds.reduce(into: []) { if !modifiers.isDisjoint(with: $1.either) { $0.formUnion($1.side) } }
+        modifierKeys.reduce(into: []) {
+            if !modifiers.isDisjoint(with: [$1.keyModifier(on: .left), $1.keyModifier(on: .right)]) { $0.formUnion($1.keyModifier) }
+        }
     }
+
+    private var held: [ModifierLatch.Modifier] { Self.modifierKeys.filter { modifiers.contains($0.keyModifier) } }
 
     /// As Mac menus print it: "⌥⌘K".
     public var symbols: String { modifiers.shortcutSymbols + keySymbol }
@@ -55,9 +56,11 @@ public struct RecordedShortcut: Sendable, Hashable {
 
     /// `callsCommandSuper` as an Omarchy desktop does (``SessionModel/callsCommandSuper``).
     public func name(callsCommandSuper: Bool) -> String {
-        let held = ModifierLatch.Modifier.allCases.filter { modifiers.contains($0.keyModifier) }
-        let names = held.map { $0 == .command && callsCommandSuper ? String(localized: "Super", bundle: #bundle) : SessionCommand.modifier($0).title }
-        return (names + [SessionCommand.key(key).title]).joined(separator: "-")
+        (held.map { Self.name(of: $0, callsCommandSuper: callsCommandSuper) } + [SessionCommand.key(key).title]).joined(separator: "-")
+    }
+
+    static func name(of modifier: ModifierLatch.Modifier, callsCommandSuper: Bool) -> String {
+        modifier == .command && callsCommandSuper ? String(localized: "Super", bundle: #bundle) : SessionCommand.modifier(modifier).title
     }
 
     var shortcut: Shortcut {
@@ -114,10 +117,15 @@ public struct ShortcutRecorder: Sendable, Hashable {
         // A combination is sent as the characters of a US keyboard, so on another layout the character on
         // the key counts and not its place. Keys that type nothing, and the keypad's, have only a place.
         if !SessionCommand.hasOwnName(key), let characters, characters.count == 1 {
-            // Caps Lock makes a capital too.
-            if let typed = KeyTranslator.key(for: Character(characters.lowercased())) {
+            let character = Character(characters)
+            // Caps Lock makes a capital too, so a letter has Shift only if that is held. Anything else has
+            // it if a US keyboard needs it, whatever this one does.
+            if let typed = KeyTranslator.key(for: character.isLetter ? Character(character.lowercased()) : character) {
                 key = typed.key
-                if typed.needsShift { held.formUnion(.leftShift) }
+                if !character.isLetter {
+                    held.subtract(.leftShift)
+                    if typed.needsShift { held.formUnion(.leftShift) }
+                }
             }
         }
         record(key, with: held)
@@ -144,11 +152,7 @@ struct PinnedCommands: Sendable, Hashable {
 
     private var entries: [Entry]
 
-    init(_ commands: [SessionCommand]) {
-        self.init(ids: commands.map(\.id))
-    }
-
-    private init(ids: [String]) {
+    init(ids: [String] = []) {
         var seen: Set<String> = []
         entries = ids.filter { seen.insert($0).inserted }.map { Entry(id: $0, command: SessionCommand(pinnedID: $0)) }
     }
@@ -185,6 +189,16 @@ extension SessionCommand {
         case .omarchy(let omarchy): RecordedShortcut(omarchy.shortcut.key, modifiers: omarchy.shortcut.modifiers)
         case .recorded(let shortcut): shortcut
         default: nil
+        }
+    }
+
+    /// The name among the pinned commands, where what this app does and what the computer does with the
+    /// same name can be side by side.
+    func pinnedTitle(isOn: Bool) -> String {
+        switch self {
+        case .paste: String(localized: "Paste from This Device", bundle: #bundle)
+        case .fullScreen where !isOn: String(localized: "MiniBook Full Screen", bundle: #bundle)
+        default: title(isOn: isOn)
         }
     }
 
@@ -238,9 +252,8 @@ extension SessionCommandCatalog {
                 groups.append(group(.shortcuts(category), category.title, ShortcutCatalog.shortcuts(in: category).map(SessionCommand.shortcut)))
             }
         }
-        // One name, one row: a Mac has both a shortcut and an action for Mission Control.
-        let names = Set(groups.flatMap(\.commands).map(\.title))
-        let actions = remoteActions.map(SessionCommand.remoteAction).filter { !names.contains($0.title) }
+        // These have a shortcut above that does the same.
+        let actions = remoteActions.filter { $0 != .missionControl && $0 != .lockScreen }.map(SessionCommand.remoteAction)
         groups.append(group(.computer, String(localized: "On the Computer", bundle: #bundle), actions + [.curtain]))
         groups.append(group(.session, String(localized: "Session", bundle: #bundle), [
             .paste, .composeText, .dictate, .files, .mute, .fullScreen, .desktopOnly, .pictureInPicture,
@@ -255,10 +268,16 @@ extension SessionCommandCatalog {
         return Dictionary(commands.map { ($0.id, $0) }) { first, _ in first }
     }()
 
-    /// The command that presses a recorded combination: one the tray has under a name, if it has it.
+    /// The command that presses a recorded combination: one the tray has under a name, if that is what
+    /// the keys do on this desktop and pressing them is all it does.
     public static func command(for recorded: RecordedShortcut, in context: SessionCommandContext) -> SessionCommand {
         if recorded.modifiers.isEmpty { return .key(recorded.key) }
-        return tray(in: context).flatMap(\.commands).first { $0.combination == recorded } ?? .recorded(recorded)
+        guard context.desktop != .other else { return .recorded(recorded) }
+        let named = tray(in: context).flatMap(\.commands).first { command in
+            if case .omarchy(let shortcut) = command, shortcut.windowAction != nil { return false }
+            return command.combination == recorded
+        }
+        return named ?? .recorded(recorded)
     }
 }
 
@@ -271,9 +290,12 @@ extension SessionModel {
     /// The person has chosen what is pinned, for this kind of desktop.
     public var hasChosenPins: Bool { uiState.pinned[desktopKind] != nil }
 
-    /// The command's name on this computer, where ⌘ can be Super.
+    /// A pinned command's name, or a modifier's, on this computer, where ⌘ can be Super.
     public func title(of command: SessionCommand) -> String {
-        if case .recorded(let shortcut) = command { return shortcut.name(callsCommandSuper: callsCommandSuper) }
-        return command.title(isOn: isOn(command))
+        switch command {
+        case .recorded(let shortcut): shortcut.name(callsCommandSuper: callsCommandSuper)
+        case .modifier(let modifier): RecordedShortcut.name(of: modifier, callsCommandSuper: callsCommandSuper)
+        default: command.pinnedTitle(isOn: isOn(command))
+        }
     }
 }

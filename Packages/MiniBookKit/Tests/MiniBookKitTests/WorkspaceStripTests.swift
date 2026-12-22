@@ -575,6 +575,28 @@ private final class HeldFiles: FileTransfer {
         last.disconnect()
     }
 
+    /// The combination was asked for, not what Omarchy does with it.
+    @Test func aRecordedCombinationIsPressedEvenWhereAWindowActionHasItsKeys() async throws {
+        let (fixture, _) = try Self.withSSH()
+        let model = try await docked(fixture)
+        defer { model.disconnect() }
+        model.setShowsWindows(true)
+        try await trust(model)
+        let recorded = try #require(RecordedShortcut(.t, modifiers: .leftCommand))
+        model.setPinnedCommands([SessionCommandCatalog.command(for: recorded, in: model.commandContext), .omarchy(.float)])
+        #expect(model.pinnedCommands == [.recorded(recorded), .omarchy(.float)])
+        // No window has the focus until the workspace's answer.
+        model.goToWorkspace(3)
+        #expect(model.run(.omarchy(.float)) == .disabled)
+        #expect(keys(fixture.backend.sessions[0]).isEmpty)
+        #expect(model.run(.recorded(recorded)) == .done)
+        try await waitUntil { keys(fixture.backend.sessions[0]) == [.leftCommand, .t] }
+        try await waitUntil { model.desk.state?.focusedWindow != nil }
+        #expect(model.run(.omarchy(.float)) == .done)
+        #expect(await model.desk.look())
+        #expect(keys(fixture.backend.sessions[0]) == [.leftCommand, .t], "over SSH")
+    }
+
     /// Shortcuts travel faster than commands and answers, and must not close another window.
     @Test func closingAWindowClosesNoOtherHoweverOftenItIsTapped() async throws {
         let isHeld = Mutex(true)

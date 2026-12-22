@@ -1424,15 +1424,15 @@ public final class SessionModel: Identifiable {
         desk.closeOffScreen(windows)
     }
 
-    /// Presses an Omarchy shortcut. One for a window is asked for over SSH where windows are shown.
-    public func perform(_ shortcut: OmarchyShortcut) {
-        guard acceptsInput else { return }
-        if desk.state != nil, let action = shortcut.windowAction {
-            desk.perform(action)
-        } else {
-            perform(shortcut.shortcut)
-            desk.shortcutSent()
-        }
+    /// Presses an Omarchy shortcut. One for a window is asked for over SSH where windows are shown, and
+    /// false where none is known to have the focus.
+    @discardableResult
+    public func perform(_ shortcut: OmarchyShortcut) -> Bool {
+        guard acceptsInput else { return false }
+        if desk.state != nil, let action = shortcut.windowAction { return desk.perform(action) }
+        perform(shortcut.shortcut)
+        desk.shortcutSent()
+        return true
     }
 
     // MARK: Apps
@@ -2233,8 +2233,7 @@ public final class SessionModel: Identifiable {
 
     /// Pins these, in this order, to the toolbar of every computer with this kind of desktop.
     public func setPinnedCommands(_ commands: [SessionCommand]) {
-        // Start from what is stored: another window may have changed it.
-        var pinned = savedDefaults.flatMap { PinnedCommands(savedFor: desktopKind, in: $0) } ?? PinnedCommands([])
+        var pinned = uiState.pinned[desktopKind] ?? PinnedCommands()
         pinned.replaceCommands(with: commands)
         choosePins(pinned)
     }
@@ -2959,7 +2958,10 @@ public final class SessionModel: Identifiable {
     @ObservationIgnored private var dictationGeneration = 0
 
     /// Dictation is possible on this device and this session takes input.
-    public var offersDictation: Bool { dependencies.dictation != nil && acceptsInput }
+    public var offersDictation: Bool { hearsSpeech && acceptsInput }
+
+    /// This device can take dictation, whatever the connection does.
+    var hearsSpeech: Bool { dependencies.dictation != nil }
 
     /// Dictation runs, from starting until its last words settle.
     public var isDictating: Bool {
@@ -3303,6 +3305,15 @@ public final class SessionModel: Identifiable {
             return
         }
         bringClipboardOver(text, changeCount: changeCount)
+    }
+
+    /// Pastes what `read` finds on this device's clipboard, if there is text. It is asked only when the
+    /// session can take it, since reading can make iOS ask "Allow Paste?".
+    @discardableResult
+    public func paste(_ read: () -> (text: String, changeCount: Int?)?) -> CommandResult {
+        guard offersDevicePaste, let copied = read(), !copied.text.isEmpty else { return .disabled }
+        paste(copied.text, changeCount: copied.changeCount)
+        return .done
     }
 
     /// Types a password at the remote machine as key presses. It goes on neither clipboard and is

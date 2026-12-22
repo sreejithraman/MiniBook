@@ -102,9 +102,10 @@ final class ToolbarEditorTests: XCTestCase {
         XCTAssertFalse(app.scrollEditor(to: app.buttons["reset-toolbar"]).isEnabled)
         app.scrollEditor(to: rows.firstMatch, up: true)
         for _ in 0..<12 where rows.firstMatch.exists {
+            let row = app.element(rows.firstMatch.identifier)
             app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Remove'")).firstMatch.tap()
             app.buttons["Delete"].waitToExist().tap()
-            Thread.sleep(forTimeInterval: 0.5)
+            XCTAssertTrue(row.waitForNonExistence(timeout: 5))
         }
         XCTAssertFalse(rows.firstMatch.exists)
         app.buttons["close-toolbar-editor"].tap()
@@ -117,6 +118,52 @@ final class ToolbarEditorTests: XCTestCase {
         app.scrollEditor(to: app.element("edit-key.41"), up: true)
         app.buttons["close-toolbar-editor"].tap()
         pinnedZone(app).waitToExist()
+    }
+
+    @MainActor
+    func testACommandMovedToTheFrontStaysThere() {
+        let app = connect()
+        app.openToolbarEditor()
+        app.scrollEditor(to: app.buttons["add-mute"]).tap()
+        let first = app.scrollEditor(to: app.element("edit-key.41"), up: true)
+        let added = app.element("edit-mute").waitToExist()
+        XCTAssertGreaterThan(added.frame.minY, first.frame.minY)
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Reorder' AND label CONTAINS 'Mute Sound'")).firstMatch.waitToExist()
+            .press(forDuration: 0.6, thenDragTo: first)
+        app.buttons["close-toolbar-editor"].tap()
+
+        app.openToolbarEditor()
+        XCTAssertLessThan(app.element("edit-mute").waitToExist().frame.minY, app.element("edit-key.41").waitToExist().frame.minY)
+        app.buttons["close-toolbar-editor"].tap()
+        XCTAssertTrue(app.buttons["close-toolbar-editor"].waitForNonExistence(timeout: 5))
+        if app.buttons["pinned-keys"].exists { app.buttons["pinned-keys"].tap() }
+        app.buttons["pinned-mute"].waitToExist()
+        let shown = pinned(app)
+        XCTAssertEqual(shown.firstIndex(of: "pinned-mute").map { $0 + 1 }, shown.firstIndex(of: "pinned-key.41"), "\(shown)")
+    }
+
+    /// From the grid behind the Keys button too, which has to be gone before a sheet can open.
+    @MainActor
+    func testAPinnedSheetOpensAndGivesTheKeyboardBack() {
+        let app = connect(extra: ["-toolbar.pinned.mac", "(\"key.41\", \"key.43\", \"key.40\", \"key.42\", \"key.44\", \"composeText\")"])
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "has keyboard focus"))
+        app.tapPinnedKey("composeText")
+        app.element("text-draft").waitToExist()
+        app.buttons["cancel-text"].tap()
+        XCTAssertTrue(app.element("text-draft").waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "has keyboard focus"))
+        XCTAssertFalse(app.element("text-draft").exists, "once is enough")
+    }
+
+    /// In High Performance the computer's screen cannot be hidden, and that is all there is to hold.
+    @MainActor
+    func testAKeyThatCannotBeUsedCanStillBeHeld() {
+        let app = connect(extra: ["-toolbar.pinned.mac", "(\"curtain\")"])
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        let curtain = app.buttons["pinned-curtain"].waitToExist()
+        XCTAssertFalse(curtain.isEnabled, "VoiceOver says it is dimmed")
+        curtain.press(forDuration: 1.2)
+        app.buttons["close-toolbar-editor"].waitToExist()
     }
 
     /// A finger that moves takes the toolbar with it.
@@ -142,7 +189,7 @@ final class ToolbarEditorTests: XCTestCase {
         app.element("shortcut-recorder").waitToExist()
         try app.performAccessibilityAudit(for: [.sufficientElementDescription, .trait]) { issue in
             // The system's keyboard is not this test's.
-            issue.element.map { $0.frame.minY > app.frame.height * 0.6 } ?? true
+            issue.element.map { app.keyboards.firstMatch.frame.contains($0.frame) } ?? false
         }
     }
 }

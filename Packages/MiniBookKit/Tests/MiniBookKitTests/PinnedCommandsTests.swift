@@ -105,6 +105,28 @@ import Testing
         #expect(model.run(try recorded(.k, .leftCommand)) == .disabled)
     }
 
+    @Test func aButtonDoesOnlyWhatItSaid() async throws {
+        let fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        #expect(model.run(.fullScreen, shownOn: false) == .done && model.uiState.isFullScreen)
+        #expect(model.run(.fullScreen, shownOn: false) == .done && model.uiState.isFullScreen, "it was on already")
+        #expect(model.run(.fullScreen, shownOn: true) == .done && !model.uiState.isFullScreen)
+    }
+
+    @Test func theClipboardIsReadOnlyForASessionThatCanTakeIt() async throws {
+        let fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        var reads = 0
+        func paste(_ text: String?) -> CommandResult {
+            model.paste { reads += 1; return text.map { ($0, nil) } }
+        }
+        #expect(paste("hello") == .done && reads == 1)
+        #expect(paste(nil) == .disabled && paste("") == .disabled && reads == 3, "nothing to paste")
+        model.disconnect()
+        #expect(paste("hello") == .disabled && reads == 3)
+    }
+
     // MARK: The toolbar
 
     @Test func theToolbarShowsTheChosenCommandsInOrder() throws {
@@ -129,12 +151,34 @@ import Testing
     @Test func theToolbarKeepsItsShapeWhileAConnectionComesBack() {
         var context = mac
         context.capabilities.formUnion([.dictation, .dictationControl])
+        context.whenConnected = [.input, .devicePaste, .dictation]
         context.pinned = [.paste, .composeText, .dictate, .key(.tab), .mute]
         let before = Catalog.pinnedCommands(in: context)
         #expect(before == context.pinned)
         context.capabilities.subtract([.input, .devicePaste, .dictation, .dictationControl])
         #expect(Catalog.pinnedCommands(in: context) == before)
         #expect(before.filter { Catalog.isEnabled($0, in: context) } == [.mute])
+        #expect(!Catalog.isAvailable(.composeText, in: context), "only the toolbar's shape is kept")
+    }
+
+    @Test func aDroppedConnectionNeitherTakesAPinNorAddsOne() async throws {
+        var fixture = try Fixture([fastScenario(), fastScenario()])
+        fixture.reconnection.initialDelay = .seconds(2)
+        fixture.reconnection.maximumDelay = .seconds(2)
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        model.setPictureInPictureAvailable(true)
+        try await waitUntil { model.canTogglePictureInPicture }
+        // Nothing here can hear speech.
+        model.setPinnedCommands([.pictureInPicture, .dictate, .key(.escape)])
+        let shown: [SessionCommand] = [.pictureInPicture, .key(.escape)]
+        #expect(toolbar(model) == shown)
+        fixture.backend.sessions[0].simulateDisconnect(.connectionLost(detail: ""))
+        try await waitUntil { if case .reconnecting = model.phase { true } else { false } }
+        #expect(toolbar(model) == shown)
+        #expect(shown.allSatisfy { !Catalog.isEnabled($0, in: model.commandContext) })
+        try await waitUntil { model.phase == .connected }
+        #expect(toolbar(model) == shown)
     }
 
     @Test func oneKeyIsNotFoldedIntoAButtonOfTheSameSize() {
@@ -154,10 +198,12 @@ import Testing
     // MARK: The tray
 
     @Test func theTrayHasEachDesktopsOwnCommands() {
+        var mac = mac
+        mac.remoteActions = RemoteAction.allCases
         func ids(_ context: SessionCommandContext) -> Set<String> { Set(Catalog.tray(in: context).flatMap(\.commands).map(\.id)) }
         #expect(ids(mac).isSuperset(of: ["key.41", "system.spotlight", "editing.copy", "remote.showDesktop", "paste", "fullScreen", "files"]))
         #expect(!ids(mac).contains("omarchy.close"))
-        #expect(!ids(mac).contains("remote.missionControl"), "its shortcut is there under the same name")
+        #expect(ids(mac).isDisjoint(with: ["remote.missionControl", "remote.lockScreen"]), "their shortcuts are there under the same names")
         #expect(ids(omarchy).isSuperset(of: ["key.41", "omarchy.menu", "omarchy.float", "editing.copy", "editing.paste"]))
         #expect(!ids(omarchy).contains("system.spotlight"))
         #expect(!ids(vnc).contains { $0.hasPrefix("remote.") || $0.hasPrefix("omarchy.") })
@@ -166,6 +212,7 @@ import Testing
             #expect(Set(commands).count == commands.count)
             #expect(commands.allSatisfy { Catalog.isAvailable($0, in: context) })
             #expect(Set(commands).isSuperset(of: Catalog.defaultPins(for: context.desktop)), "a default taken off can be put back")
+            #expect(Set(commands.map { $0.pinnedTitle(isOn: false) }).count == commands.count, "no two sound the same")
         }
     }
 
@@ -195,6 +242,16 @@ import Testing
         linux.setPinnedCommands([])
         #expect(toolbar(linux).isEmpty && linux.hasChosenPins)
         linux.disconnect()
+
+        var plain = fastScenario()
+        plain.takesMacKeys = false
+        var third = try Fixture([plain])
+        third.defaults = fixture.defaults
+        let vnc = try await third.connectedModel()
+        #expect(toolbar(vnc) == Catalog.defaultPins(for: .other))
+        vnc.setPinnedCommands([.key(.f5)])
+        vnc.disconnect()
+        #expect(fixture.defaults.stringArray(forKey: "toolbar.pinned.other") == ["key.62"])
 
         let again = try await fixture.connectedModel()
         defer { again.disconnect() }
@@ -307,6 +364,11 @@ import Testing
         #expect(recorder.shortcut?.key == .a)
         recorder.press(.k, characters: "л", modifiers: .command)
         #expect(recorder.shortcut?.key == .k, "a character no US key types leaves the key's place")
+        // On a German keyboard Shift-7 is a slash, which a US keyboard types without Shift.
+        recorder.press(.digit7, characters: "/", modifiers: [.shift, .command])
+        #expect(recorder.shortcut?.symbols == "⌘/")
+        recorder.press(.k, characters: "K", modifiers: [.shift, .command])
+        #expect(recorder.shortcut?.symbols == "⇧⌘K")
     }
 
     @Test func withoutAKeyboardModifiersAreChosenAndAKeyTyped() {
@@ -341,6 +403,12 @@ import Testing
         #expect(try command(.space, .leftCommand, in: mac).id == "system.spotlight")
         #expect(try command(.space, .leftCommand, in: omarchy) == .omarchy(.menu))
         #expect(try command(.f5, [], in: mac) == .key(.f5))
+        // Over SSH these act on a window, without the keys.
+        #expect(try command(.t, .leftCommand, in: omarchy) == recorded(.t, .leftCommand))
+        #expect(try command(.f, .leftCommand, in: omarchy) == recorded(.f, .leftCommand))
+        // Any other computer has its own idea of what the keys do.
+        #expect(try command(.q, [.leftControl, .leftCommand], in: mac).id == "system.lockScreen")
+        #expect(try command(.q, [.leftControl, .leftCommand], in: vnc) == recorded(.q, [.leftControl, .leftCommand]))
         #expect(try command(.k, [.leftOption, .leftCommand], in: mac) == recorded(.k, [.leftOption, .leftCommand]))
     }
 

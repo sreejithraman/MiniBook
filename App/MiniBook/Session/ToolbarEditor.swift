@@ -13,7 +13,6 @@ struct ToolbarEditor: View {
     let session: SessionModel
     @State private var isRecording = false
     @State private var confirmsReset = false
-    @State private var changes = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -68,7 +67,7 @@ struct ToolbarEditor: View {
             }
             .buttonStyle(.borderless)
             .environment(\.editMode, .constant(.active))
-            .sensoryFeedback(.selection, trigger: changes)
+            .sensoryFeedback(.selection, trigger: pinned)
             .navigationTitle("Edit Toolbar")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -130,7 +129,6 @@ struct ToolbarEditor: View {
 
     private func change(_ body: () -> Void) {
         withAnimation(reduceMotion ? nil : .default, body)
-        changes += 1
     }
 }
 
@@ -158,7 +156,6 @@ private struct PinnedRow: View {
 
     private var detail: String? {
         if !isAvailable { return String(localized: "Not available on this computer") }
-        if command == .paste { return String(localized: "From this device’s clipboard") }
         return command.combination?.symbols
     }
 }
@@ -177,6 +174,7 @@ private struct ShortcutRecorderScreen: View {
         recorder.shortcut.map { SessionCommandCatalog.command(for: $0, in: session.commandContext) }
     }
     private var isPinned: Bool { command.map(session.pinnedCommands.contains) ?? false }
+    private var canAdd: Bool { command != nil && !isPinned }
 
     var body: some View {
         Form {
@@ -203,12 +201,14 @@ private struct ShortcutRecorderScreen: View {
             }
         }
         .scrollDismissesKeyboard(.never)
+        .interactiveDismissDisabled(canAdd)
+        .holdsUnsavedWork(canAdd)
         .navigationTitle("Record Shortcut")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 Button("Add") { if let command { add(command) } }
-                    .disabled(command == nil || isPinned)
+                    .disabled(!canAdd)
                     .accessibilityIdentifier("add-shortcut")
             }
         }
@@ -248,9 +248,9 @@ private struct ShortcutRecorderScreen: View {
     private var modifiers: some View {
         let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
         return layout {
-            ForEach([ModifierLatch.Modifier.control, .option, .shift, .command], id: \.self) { modifier in
+            ForEach(RecordedShortcut.modifierKeys, id: \.self) { modifier in
                 let isOn = recorder.modifiers.contains(modifier.keyModifier)
-                let name = modifier == .command && session.callsCommandSuper ? String(localized: "Super") : SessionCommand.modifier(modifier).title
+                let name = session.title(of: .modifier(modifier))
                 Button { recorder.toggle(modifier) } label: {
                     VStack(spacing: 2) {
                         Text(verbatim: modifier.symbol).font(.title3.weight(.medium))

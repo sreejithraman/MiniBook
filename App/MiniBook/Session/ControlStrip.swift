@@ -230,12 +230,11 @@ struct ControlStrip: View {
     private func pinnedKeys(_ plan: ToolbarPlan) -> some View {
         let context = session.commandContext
         ForEach(SessionCommandCatalog.pinnedCommands(in: context).prefix(plan.pinnedCount), id: \.self) { command in
-            PinnedKeyButton(session: session, command: command)
-                .disabled(!SessionCommandCatalog.isEnabled(command, in: context))
+            PinnedKeyButton(session: session, command: command, isEnabled: SessionCommandCatalog.isEnabled(command, in: context))
         }
         if plan.showsKeys {
-            PinnedKeysButton(session: session, commands: SessionCommandCatalog.foldedCommands(plan, in: context))
-                .disabled(!SessionCommandCatalog.isEnabled(.pinnedKeys, in: context))
+            PinnedKeysButton(session: session, commands: SessionCommandCatalog.foldedCommands(plan, in: context),
+                             isEnabled: SessionCommandCatalog.isEnabled(.pinnedKeys, in: context))
         }
     }
 
@@ -725,7 +724,7 @@ struct DictateButton: View {
         let isOn = session.isOn(command)
         Button(command.title(isOn: isOn), systemImage: command.systemImage(isOn: isOn) ?? "") {
             // Dictation can end by itself as Stop is tapped, which must not open the microphone again.
-            if isOn { session.stopDictation() } else { session.startDictation() }
+            session.run(command, shownOn: isOn)
         }
         .disabled(!SessionCommandCatalog.isEnabled(command, in: session.commandContext))
         .accessibilityIdentifier(command.identifier() ?? "")
@@ -734,13 +733,15 @@ struct DictateButton: View {
 
 /// A plain glyph button that dims while it cannot be used, as the system's bar buttons do.
 struct StripButtonStyle: ButtonStyle {
+    /// Looks as if it could not be used, but still follows a press.
+    var isDimmed = false
     /// Told as a finger comes down, and as it lifts or something else takes it.
     var onPress: ((Bool) -> Void)?
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .opacity(isEnabled ? (configuration.isPressed ? 0.6 : 1) : 0.35)
+            .opacity(isEnabled && !isDimmed ? (configuration.isPressed ? 0.6 : 1) : 0.35)
             .onChange(of: configuration.isPressed) { _, isPressed in onPress?(isPressed) }
     }
 }

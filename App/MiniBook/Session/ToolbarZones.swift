@@ -388,11 +388,12 @@ struct PinnedKeyFace: View {
     }
 }
 
-/// A button of the Pinned zone. Held, it opens the editor in place of what a tap does. It is a
-/// `Button`, not a gesture of its own, so that the toolbar can still be dragged by it and the buttons
-/// beside it keep their touches.
+/// A button of the Pinned zone. Held, it opens the editor in place of what a tap does, also while a tap
+/// would do nothing. It is a `Button`, not a gesture of its own, so that the toolbar can still be dragged
+/// by it and the buttons beside it keep their touches.
 private struct PinnedZoneButton<Label: View>: View {
     let session: SessionModel
+    let isEnabled: Bool
     let action: () -> Void
     @ViewBuilder let label: Label
 
@@ -401,12 +402,12 @@ private struct PinnedZoneButton<Label: View>: View {
     @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
-        Button { if !isHeld { action() } } label: { label }
-            .buttonStyle(StripButtonStyle(onPress: follow))
+        Button { if isEnabled, !isHeld { action() } } label: { label }
+            .buttonStyle(StripButtonStyle(isDimmed: !isEnabled, onPress: follow))
             .sensoryFeedback(.impact, trigger: isHeld) { _, new in new }
             .onDisappear { hold?.cancel() }
-            // VoiceOver's activation is never a hold.
-            .accessibilityAction { action() }
+            // VoiceOver's activation is never a hold, and it says when a tap would do nothing.
+            .accessibilityRepresentation { Button(action: action) { label }.disabled(!isEnabled) }
             .accessibilityAction(named: "Edit Toolbar") { session.run(.editToolbar) }
     }
 
@@ -426,15 +427,14 @@ private struct PinnedZoneButton<Label: View>: View {
 }
 
 private extension SessionModel {
-    /// A tap on a pinned command. One that could not act by the time it was tapped says so.
-    func press(_ command: SessionCommand) {
-        let result: CommandResult
-        if command == .paste {
-            // A menu elsewhere, with passwords in it. Here it is only the clipboard.
-            result = offersDevicePaste ? .done : .disabled
-            pasteDeviceClipboard()
-        } else {
-            result = run(command)
+    /// A tap on a pinned command that showed its state as `isOn`. One that could not act by the time it
+    /// was tapped says so.
+    func press(_ command: SessionCommand, shownOn isOn: Bool) {
+        let result = switch command {
+        // A menu elsewhere, with passwords in it. Here it is only the clipboard.
+        case .paste: pasteDeviceClipboard()
+        case .fullScreen: withAnimation(UIAccessibility.isReduceMotionEnabled ? nil : .smooth) { run(command, shownOn: isOn) }
+        default: run(command, shownOn: isOn)
         }
         guard result != .done else { return }
         AccessibilityNotification.Announcement(String(localized: "\(title(of: command)) isn’t available right now.")).post()
@@ -444,18 +444,12 @@ private extension SessionModel {
 struct PinnedKeyButton: View {
     let session: SessionModel
     let command: SessionCommand
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let isEnabled: Bool
 
     var body: some View {
         let isOn = session.isOn(command)
         let title = session.title(of: command)
-        PinnedZoneButton(session: session) {
-            if command == .fullScreen {
-                withAnimation(reduceMotion ? nil : .smooth) { session.press(command) }
-            } else {
-                session.press(command)
-            }
-        } label: {
+        PinnedZoneButton(session: session, isEnabled: isEnabled) { session.press(command, shownOn: isOn) } label: {
             PinnedKeyFace(command: command, isOn: isOn)
                 .foregroundStyle(.primary)
                 .controlStripTarget()
@@ -479,9 +473,10 @@ struct PinnedMenuItem: View {
     let command: SessionCommand
 
     var body: some View {
+        let isOn = session.isOn(command)
         let title = session.title(of: command)
-        Button { session.press(command) } label: {
-            if let symbol = command.systemImage(isOn: session.isOn(command)) { Label(title, systemImage: symbol) } else { Text(title) }
+        Button { session.press(command, shownOn: isOn) } label: {
+            if let symbol = command.systemImage(isOn: isOn) { Label(title, systemImage: symbol) } else { Text(title) }
         }
         .disabled(!SessionCommandCatalog.isEnabled(command, in: session.commandContext))
     }
@@ -491,9 +486,10 @@ struct PinnedMenuItem: View {
 struct PinnedKeysButton: View {
     let session: SessionModel
     let commands: [SessionCommand]
+    let isEnabled: Bool
     @State private var isOpen = false
-    /// Waits for the grid to go: a sheet cannot open over it.
-    @State private var chosen: SessionCommand?
+    /// Waits for the grid to go, since a sheet cannot open over it, with the state it showed.
+    @State private var chosen: (command: SessionCommand, isOn: Bool)?
     @ScaledMetric(relativeTo: .caption) private var scaledCell: CGFloat = 76
     @Environment(\.dynamicTypeSize) private var textSize
 
@@ -504,16 +500,16 @@ struct PinnedKeysButton: View {
 
     var body: some View {
         let keys = SessionCommand.pinnedKeys
-        PinnedZoneButton(session: session) { isOpen = true } label: { ControlStripGlyph(systemImage: keys.systemImage ?? "") }
+        PinnedZoneButton(session: session, isEnabled: isEnabled) { isOpen = true } label: { ControlStripGlyph(systemImage: keys.systemImage ?? "") }
             .accessibilityLabel(keys.title)
             .accessibilityHint("Shows the keys there is no room for")
             .accessibilityShowsLargeContentViewer { Label(keys.title, systemImage: keys.systemImage ?? "") }
             .accessibilityIdentifier(keys.identifier() ?? "")
             .popover(isPresented: $isOpen) {
                 panel.onDisappear {
-                    guard let command = chosen else { return }
+                    guard let (command, isOn) = chosen else { return }
                     chosen = nil
-                    session.press(command)
+                    session.press(command, shownOn: isOn)
                 }
             }
     }
@@ -524,7 +520,7 @@ struct PinnedKeysButton: View {
         let columns = isLarge ? 1 : min(3, commands.count)
         let width = isLarge ? 280 : CGFloat(columns) * (cell + Self.spacing) - Self.spacing
         return ScrollIfNeeded {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Self.spacing), count: max(1, columns)), spacing: Self.spacing) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Self.spacing), count: columns), spacing: Self.spacing) {
                 ForEach(commands, id: \.self, content: key)
             }
             .frame(width: width)
@@ -542,9 +538,9 @@ struct PinnedKeysButton: View {
         return Button {
             // A key may be wanted again. Anything else has changed what is on screen.
             if case .key = command {
-                session.press(command)
+                session.press(command, shownOn: isOn)
             } else {
-                chosen = command
+                chosen = (command, isOn)
                 isOpen = false
             }
         } label: {
