@@ -704,8 +704,9 @@ final class ScreenshotTests: XCTestCase {
             let connection = app.staticTexts["Connection"]
             for _ in 0..<4 where !connection.isHittable { app.swipeUp() }
             connection.waitToExist().tap()
-            let viewOnly = app.switches["View Only"].waitToExist()
-            for _ in 0..<4 where !viewOnly.isHittable { app.swipeUp() }
+            // On an iPad's short sheet the form has not made it until it is near.
+            let viewOnly = app.switches["View Only"]
+            for _ in 0..<4 where !viewOnly.waitForExistence(timeout: 1) || !viewOnly.isHittable { app.swipeUp() }
             viewOnly.switches.firstMatch.tap()
             XCTAssertEqual(viewOnly.value as? String, "1")
             app.buttons["Save"].tap()
