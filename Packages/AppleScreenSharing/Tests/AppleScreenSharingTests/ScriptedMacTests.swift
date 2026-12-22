@@ -284,11 +284,18 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
         return options
     }()
 
+    /// For logins with SRP: a starved Mac can take longer over its key agreement than the app allows a login.
+    private static let unhurried: AppleScreenSharingBackend = {
+        var backend = AppleScreenSharingBackend()
+        backend.handshakeTimeout = .seconds(120)
+        return backend
+    }()
+
     /// Where a Mac offers SRP it is used, and the whole session runs on the key it agrees: the
     /// rekey is wrapped under SHA-256 of SRP's session key.
     @Test func srpIsChosenWhereOfferedAndCarriesTheSession() async throws {
         let transport = ScriptedMacTransport(options: Self.offersSRP)
-        let session = try await AppleScreenSharingBackend().connect(request(transport))
+        let session = try await Self.unhurried.connect(request(transport))
         let mac = transport.latest
         #expect(mac.record.withLock { $0.srpLogins.map(\.proofAccepted) } == [true])
         #expect(mac.record.withLock { $0.srpLogins.map(\.username) } == ["tester"])
@@ -306,7 +313,7 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
         var options = Self.offersSRP
         options.loopsOnAMisreadFirstMessage = true
         let transport = ScriptedMacTransport(options: options)
-        let session = try await AppleScreenSharingBackend().connect(request(transport))
+        let session = try await Self.unhurried.connect(request(transport))
         let mac = transport.latest
         #expect(!mac.record.withLock { $0.misreadFirstMessage })
         #expect(mac.record.withLock { $0.srpLogins.map(\.proofAccepted) } == [true])
@@ -374,7 +381,7 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
     @Test func aWrongPasswordOverSRPIsAskedForAgain() async throws {
         let transport = ScriptedMacTransport(options: Self.offersSRP)
         let prompts = PasswordList(["wrong", "s3cret"])
-        let session = try await AppleScreenSharingBackend().connect(request(transport, prompts: prompts))
+        let session = try await Self.unhurried.connect(request(transport, prompts: prompts))
         #expect(prompts.asked.withLock { $0.map(\.attempt) } == [1, 2])
         let results = transport.macs.withLock { $0.flatMap { $0.record.withLock { $0.srpLogins.map(\.proofAccepted) } } }
         #expect(results == [false, true])
@@ -388,7 +395,7 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
         options.forgesSRPProof = true
         let transport = ScriptedMacTransport(options: options)
         do {
-            _ = try await AppleScreenSharingBackend().connect(request(transport))
+            _ = try await Self.unhurried.connect(request(transport))
             Issue.record("connected to something that could not prove it is the Mac")
         } catch {
             #expect(error == .serverNotAuthenticated(detail: ARDError.serverNotAuthenticatedExplanation))
@@ -453,7 +460,7 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
         options.forgesSRPProof = true
         let impostor = ScriptedMacTransport(options: options)
         await #expect(throws: ConnectionFailure.serverNotAuthenticated(detail: ARDError.serverNotAuthenticatedExplanation)) {
-            _ = try await AppleScreenSharingBackend().connect(request(impostor))
+            _ = try await Self.unhurried.connect(request(impostor))
         }
         #expect(impostor.macs.withLock { $0.allSatisfy { $0.record.withLock { $0.vncPasswordLogins.isEmpty && $0.logins.isEmpty } } })
     }
@@ -1038,34 +1045,24 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
     /// open (it lost power, the path went away) ends the session as lost, so it can reconnect.
     @Test func aMacThatGoesQuietEndsTheSessionAsLost() async throws {
         var options = ScriptedMac.Options()
-        options.heartbeatInterval = .milliseconds(100)
+        let heartbeat: Duration = .milliseconds(100)
+        options.heartbeatInterval = heartbeat
         var backend = AppleScreenSharingBackend()
-        // Twenty heartbeats' worth: a busy machine can hold one back for a second and more.
-        backend.sessionTiming.controlSilenceLimit = .seconds(2)
         let alive = try await backend.connect(request(ScriptedMacTransport(options: options)))
-        // Long enough for the session's once-a-second check to look more than once.
-        try await Task.sleep(for: .milliseconds(2500))
-        // And one look now, by the clock: that check may last have looked under 2 s in.
-        try #require((alive as? ARDSession)?.core).checkControlHealth()
+        let core = try #require((alive as? ARDSession)?.core)
+        // Past whatever else a Mac sends at first.
+        let later = ContinuousClock.now + heartbeat * 3
+        await until("a heartbeat") { core.connection.lastReceivedAt > later }
+        // When a Mac silent since then would be given up.
+        core.checkControlHealth(at: later + backend.sessionTiming.controlSilenceLimit)
         #expect(!alive.state.isDisconnected, "a Mac that keeps sending its heartbeat was given up")
         await alive.disconnect()
 
         options.heartbeatInterval = nil
         backend.sessionTiming.controlSilenceLimit = .seconds(1)
         let quiet = try await backend.connect(request(ScriptedMacTransport(options: options)))
-        let events = quiet.events()
-        var reason: DisconnectReason?
-        for await event in events {
-            if case .stateChanged(.disconnected(let why)) = event {
-                reason = why
-                break
-            }
-        }
-        guard case .connectionLost(let detail) = reason else {
-            Issue.record("ended as \(String(describing: reason))")
-            return
-        }
-        #expect(detail == "The remote computer stopped responding.")
+        await until("the session to be given up") { quiet.state.isDisconnected }
+        #expect(quiet.state == .disconnected(.connectionLost(detail: "The remote computer stopped responding.")))
     }
 
     /// Switching to observing lets go of what the viewer holds: an observer's input, releases

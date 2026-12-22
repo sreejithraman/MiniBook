@@ -464,10 +464,3 @@ private func unreachable() -> SimulationScenario {
         model.disconnect()
     }
 }
-
-/// Sleeps until cancelled.
-private struct StuckClock: AppClock {
-    var now: Date { Date() }
-    var uptime: Double { ProcessInfo.processInfo.systemUptime }
-    func sleep(for duration: Duration) async throws { try await Task.sleep(for: .seconds(600)) }
-}

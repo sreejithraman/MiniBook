@@ -71,15 +71,13 @@ private final class ScriptedPrompts: PromptHandler {
     }
 }
 
+/// Gives up after as many tries as fit in `timeout`: on a busy Mac those take longer, as everything waited for does.
 private func until(_ what: String, timeout: Duration = .seconds(5), _ condition: () -> Bool) async {
-    let deadline = ContinuousClock.now + timeout
-    while !condition() {
-        guard ContinuousClock.now < deadline else {
-            Issue.record("timed out waiting for \(what)")
-            return
-        }
+    for _ in 0..<Int(timeout / .milliseconds(10)) {
+        if condition() { return }
         try? await Task.sleep(for: .milliseconds(10))
     }
+    if !condition() { Issue.record("timed out waiting for \(what)") }
 }
 
 @Suite struct VNCBackendTests {
@@ -449,19 +447,19 @@ private func until(_ what: String, timeout: Duration = .seconds(5), _ condition:
         let transport = ScriptedTransport { end, _ in ScriptedServer(end: end, version: "RFB 003.889\n") }
         var backend = VNCBackend()
         backend.inputSettlingTimeForMacs = .milliseconds(400)
+        let started = ContinuousClock.now
         let session = try await backend.connect(ConnectionRequest(transport: transport, prompts: StaticPromptHandler(username: "", password: "")))
-        let connected = ContinuousClock.now
         let server = transport.latest
         session.input.send(.text("ab"))
-        try await Task.sleep(for: .milliseconds(200))
-        #expect(server.recorded.withLock { $0.keys.isEmpty })
         await until("the held keys") { server.recorded.withLock { $0.keys.count >= 4 } }
-        #expect(ContinuousClock.now - connected >= .milliseconds(350))
+        #expect(ContinuousClock.now - started >= .milliseconds(400))
         #expect(server.recorded.withLock { $0.keys }.map(\.keysym) == [0x61, 0x61, 0x62, 0x62])
+        // Any other server gets it at once: held, this would never arrive.
+        backend.inputSettlingTimeForMacs = .seconds(600)
         let plain = ScriptedTransport()
-        let other = try await connect(plain)
+        let other = try await backend.connect(ConnectionRequest(transport: plain, prompts: StaticPromptHandler(username: "", password: "")))
         other.input.send(.text("c"))
-        await until("the key", timeout: .milliseconds(300)) { plain.latest.recorded.withLock { $0.keys.count >= 2 } }
+        await until("the key") { plain.latest.recorded.withLock { $0.keys.count >= 2 } }
         await other.disconnect()
         await session.disconnect()
     }

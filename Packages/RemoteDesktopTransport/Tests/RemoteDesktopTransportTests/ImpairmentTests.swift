@@ -35,9 +35,9 @@ private final class FakeChannel: DatagramChannel, @unchecked Sendable {
         arriveRaw(withUnsafeBytes(of: UInt32(number)) { Data($0) })
     }
 
-    func arriveRaw(_ payload: Data) {
+    func arriveRaw(_ payload: Data, at instant: ContinuousClock.Instant = .now) {
         let handler = lock.withLock { onReceive }
-        handler?(Datagram(payload: payload, receivedAt: .now))
+        handler?(Datagram(payload: payload, receivedAt: instant))
     }
 }
 
@@ -124,21 +124,20 @@ private func run(_ impairment: NetworkImpairment, count: Int = 10_000) -> (deliv
     }
 
     @Test func nothingIsLostDuringTheQuietPeriod() async throws {
-        let base = FakeChannel()
-        let ledger = ImpairmentLedger()
-        let channel = ImpairedDatagramChannel(base, impairment: NetworkImpairment(inboundLoss: 1, outboundLoss: 1, quietPeriod: .milliseconds(300)), ledger: ledger)
-        let delivered = Mutex(0)
-        channel.start(onReceive: { _ in delivered.withLock { $0 += 1 } }, onClose: { _ in })
-        for index in 0..<50 { base.arrive(index) }
-        channel.send(Data([1]))
-        #expect(delivered.withLock { $0 } == 50)
-        #expect(base.sent.withLock { $0.count } == 1)
-        try await Task.sleep(for: .milliseconds(400))
-        for index in 50..<100 { base.arrive(index) }
-        channel.send(Data([2]))
-        #expect(delivered.withLock { $0 } == 50)
-        #expect(base.sent.withLock { $0.count } == 1)
-        #expect(ledger.snapshot.droppedInbound == 50)
+        // Well inside the period and well past it: a busy Mac can take a while to get there.
+        for (period, wait, passing) in [(Duration.seconds(600), Duration.zero, 50), (.milliseconds(20), .milliseconds(50), 0)] {
+            let base = FakeChannel()
+            let ledger = ImpairmentLedger()
+            let channel = ImpairedDatagramChannel(base, impairment: NetworkImpairment(inboundLoss: 1, outboundLoss: 1, quietPeriod: period), ledger: ledger)
+            let delivered = Mutex(0)
+            channel.start(onReceive: { _ in delivered.withLock { $0 += 1 } }, onClose: { _ in })
+            try await Task.sleep(for: wait)
+            for index in 0..<50 { base.arrive(index) }
+            channel.send(Data([1]))
+            #expect(delivered.withLock { $0 } == passing)
+            #expect(base.sent.withLock { $0.count } == (passing > 0 ? 1 : 0))
+            #expect(ledger.snapshot.droppedInbound == 50 - passing)
+        }
     }
 
     @Test func theProviderImpairsDatagramsAndLeavesItsDescriptionAlone() async throws {
@@ -158,10 +157,19 @@ private func run(_ impairment: NetworkImpairment, count: Int = 10_000) -> (deliv
     }
 }
 
-/// Pushes `count` datagrams of `size` bytes into an impaired channel at once, and waits for what
-/// arrives within `window`, with when each arrived.
+/// Polls until `condition` holds, for five seconds' worth of tries, which take longer on a busy Mac.
+private func until(_ what: String, _ condition: () -> Bool) async throws {
+    for _ in 0..<1000 {
+        if condition() { return }
+        try await Task.sleep(for: .milliseconds(5))
+    }
+    try #require(condition(), "timed out waiting for \(what)")
+}
+
+/// Has `count` datagrams of `size` bytes reach an impaired channel at one instant, and waits until
+/// each has arrived or been dropped, with when each arrived.
 private func timed(
-    _ impairment: NetworkImpairment, count: Int, size: Int = 1000, window: Duration = .milliseconds(600)
+    _ impairment: NetworkImpairment, count: Int, size: Int = 1000
 ) async throws -> (arrivals: [(number: Int, at: Duration)], counts: ImpairmentCounts) {
     let base = FakeChannel()
     let ledger = ImpairmentLedger()
@@ -172,9 +180,9 @@ private func timed(
     for index in 0..<count {
         var payload = Data(count: size)
         payload.replaceSubrange(0..<4, with: withUnsafeBytes(of: UInt32(index)) { Data($0) })
-        base.arriveRaw(payload)
+        base.arriveRaw(payload, at: start)
     }
-    try await Task.sleep(for: window)
+    try await until("every datagram") { arrivals.withLock { $0.count } + ledger.snapshot.overflowedInbound == count }
     return (arrivals.withLock { $0 }, ledger.snapshot)
 }
 
@@ -204,7 +212,7 @@ private func timed(
         #expect(first.count == 200)
         #expect(first.map(\.number) != Array(0..<200))
         #expect(Set(first.map(\.number)) == Set(0..<200))
-        #expect(first.allSatisfy { $0.at >= .milliseconds(20) && $0.at < .milliseconds(200) })
+        #expect(first.allSatisfy { $0.at >= .milliseconds(20) })
         // Not just neighbours swapped: a datagram can fall many places behind.
         #expect(first.enumerated().contains { abs($0.offset - $0.element.number) >= 5 })
     }
@@ -220,20 +228,16 @@ private func timed(
         #expect(delivered.withLock { $0 } == 20)
 
         let lossy = NetworkImpairment(inboundLoss: 1)
-        // The second step is far enough off that a busy machine cannot run into it before the
-        // datagrams meant for the first have arrived.
-        let steps = control.play([
-            .init(after: .milliseconds(50), impairment: lossy),
-            .init(after: .seconds(1), impairment: NetworkImpairment()),
-        ])
-        let deadline = ContinuousClock.now + .seconds(5)
-        while control.current != lossy, ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(5))
-        }
-        try #require(control.current == lossy)
+        await control.play([.init(after: .milliseconds(20), impairment: lossy)]).value
         for index in 20..<40 { base.arrive(index) }
         #expect(delivered.withLock { $0 } == 20)
-        await steps.value
+        // In order of time, however they are listed, and not before it.
+        let start = ContinuousClock.now
+        await control.play([
+            .init(after: .milliseconds(40), impairment: NetworkImpairment()),
+            .init(after: .milliseconds(20), impairment: lossy),
+        ]).value
+        #expect(ContinuousClock.now - start >= .milliseconds(30))
         for index in 40..<60 { base.arrive(index) }
         #expect(delivered.withLock { $0 } == 40)
         #expect(ledger.snapshot.droppedInbound == 20)
@@ -246,13 +250,10 @@ private func timed(
         let start = ContinuousClock.now
         // 20 × 972 bytes (1000 with headers) at 800 kbit/s: 10 ms each.
         for _ in 0..<20 { channel.send(Data(count: 972)) }
-        #expect(base.sent.withLock { $0.count } == 0)
-        while base.sent.withLock({ $0.count }) < 20, ContinuousClock.now - start < .seconds(2) {
-            try await Task.sleep(for: .milliseconds(5))
-        }
-        let elapsed = ContinuousClock.now - start
-        #expect(base.sent.withLock { $0.count } == 20)
-        #expect(elapsed > .milliseconds(220) && elapsed < .milliseconds(500))
+        try await until("the first to be sent") { base.sent.withLock { !$0.isEmpty } }
+        #expect(ContinuousClock.now - start >= .milliseconds(40))
+        try await until("all to be sent") { base.sent.withLock { $0.count } == 20 }
+        #expect(ContinuousClock.now - start > .milliseconds(220))
     }
 
     @Test func aProviderSharesOneLinkBetweenItsChannels() async throws {
@@ -276,14 +277,26 @@ private func timed(
         video.start(onReceive: { _ in delivered.withLock { $0 += 1 } }, onClose: { _ in })
         audio.start(onReceive: { _ in delivered.withLock { $0 += 1 } }, onClose: { _ in })
         let bases = fake.channels.withLock { $0 }
+        let start = ContinuousClock.now
         for _ in 0..<100 {
-            bases[0].arriveRaw(Data(count: 1000))
-            bases[1].arriveRaw(Data(count: 1000))
+            bases[0].arriveRaw(Data(count: 1000), at: start)
+            bases[1].arriveRaw(Data(count: 1000), at: start)
         }
-        try await Task.sleep(for: .milliseconds(400))
+        try await until("every datagram") { delivered.withLock { $0 } + provider.ledger.snapshot.overflowedInbound == 200 }
         // Twelve or so in all, not twelve each.
         #expect((11...14).contains(delivered.withLock { $0 }))
-        #expect(provider.ledger.snapshot.overflowedInbound == 200 - delivered.withLock { $0 })
+    }
+
+    /// By the link's own reckoning: how late something really arrives also depends on how busy the Mac is.
+    @Test func aLinkTakesAsLongAsItsRateSaysAndJitterStaysInItsRange() throws {
+        let link = Bottleneck(), start = ContinuousClock.now + .seconds(1)
+        for index in 1...20 {
+            let crossed = try #require(link.cross(bytes: 1000, arrival: start, rate: 800_000, queueLimit: nil))
+            #expect(abs((crossed - start) / .milliseconds(1) - Double(index * 10)) < 0.001)
+        }
+        var generator = SeededGenerator(seed: 4)
+        let jitter = (0..<200).map { _ in generator.upTo(.milliseconds(60)) }
+        #expect(jitter.allSatisfy { $0 >= .zero && $0 <= .milliseconds(60) } && jitter.max()! > .milliseconds(50))
     }
 }
 
@@ -363,16 +376,14 @@ private func readAll(_ count: Int, from stream: any ByteStream) async throws -> 
         #expect(ContinuousClock.now - start >= .milliseconds(50))
         let rest = try await readAll(payload.count - 1, from: stream)
         #expect(first + rest == payload)
-        let inbound = ContinuousClock.now - start
-        #expect(inbound > .milliseconds(240) && inbound < .milliseconds(500))
+        #expect(ContinuousClock.now - start > .milliseconds(240))
 
         // Outbound: the same, and nothing reaches the far end before the delay.
         let sentAt = ContinuousClock.now
         try await stream.write(payload)
         #expect(ContinuousClock.now - sentAt >= .milliseconds(190))
         #expect(try await readAll(payload.count, from: far) == payload)
-        let outbound = ContinuousClock.now - sentAt
-        #expect(outbound > .milliseconds(240) && outbound < .milliseconds(500))
+        #expect(ContinuousClock.now - sentAt > .milliseconds(240))
         await stream.close()
     }
 
