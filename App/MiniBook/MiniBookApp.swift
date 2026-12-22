@@ -1,6 +1,7 @@
 // Copyright © 2026 Turing Software, LLC
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import AppIntents
 import SwiftUI
 import TipKit
 import UIKit
@@ -8,7 +9,15 @@ import MiniBookKit
 
 @main
 struct MiniBookApp: App {
-    @State private var bootstrap = Bootstrap()
+    @State private var bootstrap: Bootstrap
+
+    init() {
+        let bootstrap = Bootstrap()
+        _bootstrap = State(initialValue: bootstrap)
+        // Before any intent runs: Siri and Shortcuts may launch the app only to perform one.
+        let services = ComputerIntentServices.app(bootstrap)
+        AppDependencyManager.shared.add(dependency: services)
+    }
 
     var body: some Scene {
         WindowGroup(id: "library") {
@@ -32,12 +41,19 @@ struct MiniBookApp: App {
 @Observable
 final class Bootstrap {
     private(set) var environment: AppEnvironment?
-    private var isStarted = false
+    private var starting: Task<Void, Never>?
     private var lifecycle: SessionLifecycle?
+    /// Shares the saved computers with the widgets, controls and Siri.
+    private var directory: ComputerDirectoryPublisher?
 
+    /// Makes the environment, once; a later call waits for the first to finish. The first window
+    /// calls it, or an intent the app was launched for.
     func start() async {
-        guard !isStarted else { return }
-        isStarted = true
+        if starting == nil { starting = Task { await makeEnvironment() } }
+        await starting?.value
+    }
+
+    private func makeEnvironment() async {
         LegacyExternalDisplayHost.shared.start()
         let environment = await AppEnvironment.make(arguments: ProcessInfo.processInfo.arguments, pasteboard: SystemPasteboard())
         if environment.options.isUITestMode {
@@ -49,6 +65,10 @@ final class Bootstrap {
         ExternalDisplayController.shared.preferredModeOverride = environment.options.externalDisplayMode
         lifecycle = SessionLifecycle(sessions: environment.sessions)
         PictureInPictureCoordinator.shared.sessions = environment.sessions
+        // Not a simulated library, nor the empty one that stands in for one that could not be opened.
+        if environment.repository.isPersistent {
+            directory = .app(repository: environment.repository)
+        }
         self.environment = environment
         if environment.options.autoConnect {
             environment.sessions.open(environment.autoConnectComputer)
@@ -203,6 +223,12 @@ private struct SessionWindow: View {
     let window: SessionWindowID?
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dismissWindow) private var dismissWindow
+    @Environment(\.scenePhase) private var scenePhase
+
+    /// Whether someone waits for the library: to show a session, or to ask before it opens one.
+    private var libraryIsNeeded: Bool {
+        environment.options.isUITestMode || environment.sessions.presented != nil || environment.sessions.requested != nil
+    }
 
     var body: some View {
         if let window, environment.sessions.session(id: window.sessionID) != nil {
@@ -210,15 +236,22 @@ private struct SessionWindow: View {
             DisplayWindowContent(controller: .shared)
         } else {
             ContentUnavailableView("Session Ended", systemImage: "display", description: Text("This session is no longer open."))
-                .task { if environment.options.isUITestMode { giveWayToTheLibrary() } }
+                // Active, so that it is not taken for the window behind.
+                .onChange(of: scenePhase == .active && libraryIsNeeded, initial: true) { _, givesWay in
+                    if givesWay { giveWayToTheLibrary() }
+                }
         }
     }
 
-    /// Each UI test starts from a first launch, but the system restores a display window an earlier
-    /// test opened, in front, with the library's window hidden behind it.
+    /// The library shows sessions, and this window may be the only one on screen: when Siri, a widget
+    /// or a control opens a session, or in a UI test, which starts from a first launch although the
+    /// system restores a display window an earlier test opened, in front of the library's.
     private func giveWayToTheLibrary() {
         let application = UIApplication.shared
-        // Not one on screen: this window's own scene may still be on its way to active.
+        let onScreen = application.connectedScenes.filter {
+            $0.session.role == .windowApplication && [.foregroundActive, .foregroundInactive].contains($0.activationState)
+        }
+        guard onScreen.count < 2 else { return }
         let behind = application.openSessions.first { session in
             guard let state = session.scene?.activationState else { return true }
             return state == .background || state == .unattached

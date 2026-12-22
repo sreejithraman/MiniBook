@@ -1,0 +1,61 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "%@" : {},
+    "%lld computers" : {
+      "comment" : "A number of saved computers, in Shortcuts."
+    },
+    "Add one in MiniBook." : {
+      "comment" : "What to do when the Computers widget has nothing to show."
+    },
+    "Choose Computer" : {
+      "comment" : "Setting up a Connect control."
+    },
+    "Computer" : {
+      "comment" : "What a saved computer is called in Shortcuts and Siri."
+    },
+    "Computers" : {
+      "comment" : "The name of the widget that lists saved computers."
+    },
+    "Connect" : {
+      "comment" : "A Connect control that has no computer chosen yet."
+    },
+    "Connect to %@" : {
+      "comment" : "A computer's button in the Computers widget, for VoiceOver."
+    },
+    "Connect to a computer you used recently." : {
+      "comment" : "What the Computers widget does, in the widget gallery."
+    },
+    "Connect to Computer" : {
+      "comment" : "The Shortcuts action that connects to a saved computer."
+    },
+    "Mac mini" : {
+      "comment" : "A sample computer name in the widget gallery."
+    },
+    "MacBook Pro" : {
+      "comment" : "A sample computer name in the widget gallery."
+    },
+    "No Computers Yet" : {
+      "comment" : "The Computers widget before any computer is saved."
+    },
+    "Open MiniBook to do this." : {
+      "comment" : "An action that only the app itself can carry out."
+    },
+    "Opens MiniBook and connects to a saved computer." : {
+      "comment" : "What the Connect to Computer action does, in Shortcuts."
+    },
+    "Opens MiniBook and connects to the computer you choose." : {
+      "comment" : "What the Connect control does, in the controls gallery."
+    },
+    "Studio Mac" : {
+      "comment" : "A sample computer name in the widget gallery."
+    },
+    "That computer is no longer in MiniBook." : {
+      "comment" : "Siri or Shortcuts asked to connect to a computer that was deleted."
+    },
+    "Workstation" : {
+      "comment" : "A sample computer name in the widget gallery."
+    }
+  },
+  "version" : "1.0"
+}

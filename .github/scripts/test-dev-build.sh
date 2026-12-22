@@ -28,6 +28,7 @@ refused() { ! "$@" >/dev/null 2>&1 || { echo "Expected a refusal: $*" >&2; exit 
 expect "$(build feat/a)" "==> MiniBook Dev (world.sree.minibook.dev): feat/a"
 expect "$(build feat/b)" "==> MiniBook Dev 2 (world.sree.minibook.dev2): feat/b"
 grep -q 'PRODUCT_BUNDLE_IDENTIFIER: world.sree.minibook.dev2$' Artifacts/dev/project.yml
+grep -q 'PRODUCT_BUNDLE_IDENTIFIER: world.sree.minibook.dev2.widgets$' Artifacts/dev/project.yml
 expect "$(jq -c '[."fill-specializations"[] | [.appearance, .value."linear-gradient"[0]]]' Artifacts/dev/AppIconDev.icon/icon.json)" \
     '[[null,"srgb:0.72000,0.36000,0.05000,1.00000"],["dark","srgb:0.72000,0.36000,0.05000,1.00000"]]'
 # The same work updates the same app.

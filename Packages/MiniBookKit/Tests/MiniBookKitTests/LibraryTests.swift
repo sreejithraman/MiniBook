@@ -187,11 +187,23 @@ private enum StoreBeforeRemoteNames {
         let again = try #require(library.editor(for: saved.id))
         #expect(again.password == "secret")
         #expect(!again.hasChanges)
+        again.awayAddress = "office.local:"
+        #expect(again.hasChanges, "not an address yet, but typed")
+        again.awayAddress = ""
+        again.portText = "70000"
+        #expect(again.hasChanges)
+        again.portText = "5901"
+        #expect(!again.hasChanges)
         again.configuration.name = "Studio"
         again.password = ""
         #expect(again.hasChanges)
+        again.awayAddress = "office.local"
         await again.save()
         #expect(library.items.first?.configuration.displayName == "Studio")
+        let withAway = try #require(library.editor(for: saved.id))
+        #expect(!withAway.hasChanges)
+        withAway.awayAddress = "office.local:5999"
+        #expect(!withAway.canSave && withAway.hasChanges, "a port that is refused was still typed")
         #expect(try secrets.secret(for: .remoteDesktopPassword(for: saved)) == nil)
 
         // A new address is maybe another machine: the password shown for the old one is not

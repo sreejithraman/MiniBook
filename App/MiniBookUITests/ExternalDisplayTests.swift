@@ -50,4 +50,21 @@ final class ExternalDisplayTests: XCTestCase {
         app.openDisplayWindow()
         app.element("display-window").waitToExist(20)
     }
+
+    /// iPad: the system can bring back only the other display's window, which shows no new session.
+    @MainActor
+    func testASessionOpensPastARestoredDisplayWindowOnIPad() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "windows of their own are an iPad feature")
+        let app = XCUIApplication.minibook(autoConnect: true, extra: ["-MiniBookScenario", "two-displays"])
+        app.remoteDisplay.waitToExist()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        app.openDisplayWindow()
+        app.element("display-window").waitToExist(20)
+        app.terminate()
+        // Not in UI-test mode, which gives way to the library by itself.
+        app.launchArguments = ["-MiniBookScenario", "two-displays", "-MiniBookAutoConnect", "-MiniBookDiagnostics"]
+        app.launch()
+        app.remoteDisplay.waitToExist(30)
+        XCTAssertTrue(app.remoteDisplay.isHittable, "the session is on screen")
+    }
 }

@@ -57,23 +57,33 @@ public final class SavedComputer {
 public final class ComputerRepository {
     public let container: ModelContainer
     private var context: ModelContext { container.mainContext }
+    /// Called after a change to the list of computers is saved, but not one to a picture or MAC address alone.
+    public var onChange: (() -> Void)?
 
     public init(container: ModelContainer) {
         self.container = container
     }
 
-    /// A container holding saved computers, on disk or in memory.
+    /// A container holding saved computers, on disk or in memory. On disk it stays in the app's own
+    /// container: left to choose, SwiftData moves to the App Group the widgets share.
     public static func makeContainer(inMemory: Bool) throws -> ModelContainer {
         try ModelContainer(
             for: SavedComputer.self,
-            configurations: ModelConfiguration(isStoredInMemoryOnly: inMemory)
+            configurations: ModelConfiguration(isStoredInMemoryOnly: inMemory, groupContainer: .none)
         )
     }
 
+    /// Whether the computers are saved. Not in a simulated environment, or when the store on disk
+    /// could not be opened and a temporary one stands in for it.
+    public var isPersistent: Bool { !container.configurations.contains(where: \.isStoredInMemoryOnly) }
+
     /// Every saved computer, oldest first, so the grid never reshuffles on its own.
     public func records() -> [ComputerRecord] {
-        let descriptor = FetchDescriptor<SavedComputer>(sortBy: [SortDescriptor(\.createdAt), SortDescriptor(\.name)])
-        return ((try? context.fetch(descriptor)) ?? []).compactMap(\.record)
+        ((try? fetchAll()) ?? []).compactMap(\.record)
+    }
+
+    func fetchAll() throws -> [SavedComputer] {
+        try context.fetch(FetchDescriptor<SavedComputer>(sortBy: [SortDescriptor(\.createdAt), SortDescriptor(\.name)]))
     }
 
     public func record(id: UUID) -> ComputerRecord? {
@@ -92,13 +102,13 @@ public final class ComputerRepository {
         } else {
             context.insert(SavedComputer(configuration: configuration, createdAt: now))
         }
-        try? context.save()
+        saveChanges()
     }
 
     public func delete(id: UUID) {
         guard let existing = model(id: id) else { return }
         context.delete(existing)
-        try? context.save()
+        saveChanges()
     }
 
     /// Notes a successful connection. A blank `remoteName` keeps the one from before, and so does
@@ -113,7 +123,7 @@ public final class ComputerRepository {
         if let kind {
             existing.kindRaw = kind.replacing(existing.kindRaw.flatMap(ComputerKind.init(rawValue:))).rawValue
         }
-        try? context.save()
+        saveChanges()
     }
 
     /// What a Mac nearby says computer `id` is, if the stored record lets it say so; returns what
@@ -133,7 +143,7 @@ public final class ComputerRepository {
     public func setKind(_ kind: ComputerKind?, id: UUID) {
         guard let existing = model(id: id), existing.kindRaw != kind?.rawValue else { return }
         existing.kindRaw = kind?.rawValue
-        try? context.save()
+        saveChanges()
     }
 
     /// Saves the hardware address a Mac gave for itself, unless the computer has had one: one the
@@ -150,7 +160,13 @@ public final class ComputerRepository {
     public func setThumbnail(_ data: Data?, id: UUID) {
         guard let existing = model(id: id) else { return }
         existing.thumbnail = data
+        // Nothing outside the library shows thumbnails.
         try? context.save()
+    }
+
+    private func saveChanges() {
+        guard (try? context.save()) != nil else { return }
+        onChange?()
     }
 
     private func model(id: UUID) -> SavedComputer? {

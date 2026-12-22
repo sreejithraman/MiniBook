@@ -117,8 +117,10 @@ Run `Scripts/test.sh` for all unit tests or `Scripts/test.sh --filter SwiftSRTPT
 Both work before generating the app project.
 
 Run `Scripts/bootstrap.sh` again after changes to `project.yml` or the app's file list.
-To run on your own device, choose your team under Signing & Capabilities. For command-line
-signing, pass `MINIBOOK_PROVISIONING_PROFILE=<uuid>` to `xcodebuild` in place of `PROVISIONING_PROFILE`.
+To run on your own device, choose your team under Signing & Capabilities for the app and its widget
+extension, and give both the App Group `group.world.sree.minibook`. For command-line signing, pass
+`MINIBOOK_PROVISIONING_PROFILE=<uuid>` and `MINIBOOK_WIDGETS_PROVISIONING_PROFILE=<uuid>` to
+`xcodebuild` in place of `PROVISIONING_PROFILE`.
 
 On the Mac you connect to, turn on **Screen Sharing** (System Settings › General › Sharing). Turn on
 **Remote Login** as well to use SSH tunnels and file browsing.

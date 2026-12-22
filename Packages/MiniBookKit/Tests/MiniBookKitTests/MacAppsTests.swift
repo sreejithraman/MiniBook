@@ -602,12 +602,16 @@ import Testing
     /// A session showing the Mac's apps, signed in over SSH.
     private func showingApps(_ fixture: Fixture) async throws -> SessionModel {
         let model = try await fixture.connectedModel()
+        try await showApps(in: model)
+        return model
+    }
+
+    private func showApps(in model: SessionModel) async throws {
         model.setDeckPage(.apps)
         model.setShowsWindows(true)
         try await waitUntil { model.prompts.pending != nil }
         model.prompts.reply(.trustHostKey(remember: true))
         try await waitUntil { model.macDesk.state != nil && !model.isOpeningWindows }
-        return model
     }
 
     /// Hide and Quit go to the app shown in front, and never as keys to one the Mac brought forward meanwhile.
@@ -669,6 +673,26 @@ import Testing
         #expect(fixture.backend.attempts == 2)
         fixture.backend.sessions[1].simulateDisconnect(.connectionLost(detail: ""))
         try await waitUntil { fixture.backend.attempts == 3 && model.phase == .connected }
+    }
+
+    /// Siri, a widget or a control: the session that says Disconnected is still the Mac's.
+    @Test func askingToConnectAfterSleepConnectsAgain() async throws {
+        let fixture = try Self.fixture()
+        let sessions = SessionStore {
+            .init(
+                ladder: fixture.ladder, secrets: fixture.secrets, pasteboard: fixture.pasteboard,
+                clock: fixture.clock, repository: fixture.repository, defaults: fixture.defaults
+            )
+        }
+        let model = sessions.open(fixture.computer)
+        defer { model.disconnect() }
+        try await waitUntil { model.phase == .connected }
+        try await showApps(in: model)
+        model.sleepMac()
+        try await waitUntil { model.phase == .ended(.userInitiated) }
+        sessions.request(fixture.computer)
+        try await waitUntil { model.phase == .connected }
+        #expect(sessions.presented === model && fixture.backend.attempts == 2)
     }
 
     /// The session can be lost to the Mac falling asleep before the answer that it was told to.

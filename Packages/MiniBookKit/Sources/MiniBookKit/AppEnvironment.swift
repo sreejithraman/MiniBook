@@ -154,6 +154,9 @@ public final class AppEnvironment {
             }
             return dependencies
         }
+        sessions.onSessionOpened = { [weak library, weak sessions] in
+            library?.activeComputerIDs = sessions?.activeComputerIDs ?? []
+        }
         sessions.onSessionClosed = { [weak library, weak sessions] in
             library?.activeComputerIDs = sessions?.activeComputerIDs ?? []
             library?.reload()
