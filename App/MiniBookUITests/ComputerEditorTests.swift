@@ -17,8 +17,7 @@ final class ComputerEditorTests: XCTestCase {
         let identifier = saved.identifier
         let name = app.textFields["name"]
         func edit() {
-            app.buttons[identifier].press(forDuration: 1.0)
-            app.buttons["Edit"].waitToExist().tap()
+            app.buttons[identifier].press(until: app.buttons["Edit"]).tap()
             name.waitToExist()
         }
 
@@ -63,18 +62,19 @@ final class ComputerEditorTests: XCTestCase {
             try XCTUnwrap(front(app.descendants(matching: .any).matching(identifier: identifier)), identifier)
         }
         func edit(_ identifier: String) throws {
-            try XCTUnwrap(front(app.buttons.matching(identifier: identifier)), identifier).press(forDuration: 1.0)
-            app.buttons["Edit"].waitToExist().tap()
+            try XCTUnwrap(front(app.buttons.matching(identifier: identifier)), identifier).press(until: app.buttons["Edit"]).tap()
         }
         func type(_ text: String, in identifier: String) throws {
-            try field(identifier).tap()
+            for _ in 0 ..< 3 {
+                try field(identifier).tap()
+                if app.keyboards.firstMatch.waitForExistence(timeout: 3) { break }
+            }
             try field(identifier).typeText(text)
         }
         func save() throws { try XCTUnwrap(front(app.buttons.matching(identifier: "Save"))).tap() }
         func chooseInDock(_ title: String) {
             XCUIDevice.shared.press(.home)
-            springboard.icons["MiniBook"].firstMatch.waitToExist().press(forDuration: 1.5)
-            springboard.buttons[title].waitToExist().tap()
+            springboard.icons["MiniBook"].firstMatch.waitToExist().press(until: springboard.buttons[title]).tap()
         }
 
         try edit(identifier)
@@ -88,6 +88,7 @@ final class ComputerEditorTests: XCTestCase {
         let password = try field("password").value as? String
         XCTAssertNotEqual(password, noPassword, "the computer had none")
         try save()
+        app.answerSavePasswordPrompt()
 
         // Windows left by earlier runs come back too: the one wanted has the editor open. The cards change
         // places as windows come to the front, so each is found by its name.
@@ -96,8 +97,11 @@ final class ComputerEditorTests: XCTestCase {
         cards.firstMatch.waitToExist()
         for (index, card) in cards.allElementsBoundByIndex.map(\.identifier).enumerated() {
             if index > 0 { chooseInDock("Show All Windows") }
-            springboard.otherElements[card].firstMatch.waitToExist().tap()
-            _ = app.wait(for: .runningForeground, timeout: 10)
+            let wanted = springboard.otherElements[card].firstMatch.waitToExist()
+            for _ in 0 ..< 3 where wanted.exists {
+                wanted.tap()
+                if wanted.waitForNonExistence(timeout: 5) { break }
+            }
             if front(app.buttons.matching(identifier: "Save"), within: 5) != nil { break }
         }
         try type(" Renamed", in: "name")
@@ -106,5 +110,17 @@ final class ComputerEditorTests: XCTestCase {
         let renamed = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'computer-' AND identifier CONTAINS 'Renamed'")).firstMatch.waitToExist()
         try edit(renamed.identifier)
         XCTAssertEqual([try field("username").value as? String, try field("password").value as? String], [username, password])
+    }
+}
+
+private extension XCUIElement {
+    /// Holds this element until `item` of its menu appears: a busy simulator loses some of the holds.
+    func press(until item: XCUIElement) -> XCUIElement {
+        for _ in 0 ..< 2 {
+            press(forDuration: 1.5)
+            if item.waitForExistence(timeout: 5) { return item }
+        }
+        press(forDuration: 1.5)
+        return item.waitToExist()
     }
 }
