@@ -79,7 +79,8 @@ public final class SessionStore {
         requested != nil && !holdsUnsavedWork(in: window) && !sessionHoldsUnsavedWork
     }
 
-    /// Opens a session with a computer and presents it; an already open one is brought back instead.
+    /// Opens a session with a computer and presents it; an already open one is brought back instead,
+    /// and connects again if it failed or ended, as when the Mac was put to sleep from it.
     /// One with another computer ends: nothing would show it any more, and it would go on sharing
     /// the clipboard.
     /// `kind` is what an unsaved computer was seen to be nearby; a saved one's is remembered.
@@ -90,6 +91,10 @@ public final class SessionStore {
         editRequest = nil
         if let existing = sessions.first(where: { $0.computer.id == computer.id }) {
             presented = existing
+            switch existing.phase {
+            case .failed, .ended: existing.reconnect()
+            default: break
+            }
             return existing
         }
         for other in sessions { other.disconnect() }

@@ -57,7 +57,7 @@ public final class SavedComputer {
 public final class ComputerRepository {
     public let container: ModelContainer
     private var context: ModelContext { container.mainContext }
-    /// Called after every change is saved.
+    /// Called after a change to the list of computers is saved, but not one to a picture or MAC address alone.
     public var onChange: (() -> Void)?
 
     public init(container: ModelContainer) {

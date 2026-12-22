@@ -82,6 +82,24 @@ import Testing
         #expect(sessions.asksAboutRequest(editor, in: first))
     }
 
+    /// The session stays on screen after the computer ends it, saying so.
+    @Test func connectingAgainReconnectsASessionThatEnded() async throws {
+        let fixture = try Fixture()
+        let sessions = store(fixture)
+        let session = sessions.open(fixture.computer)
+        defer { session.disconnect() }
+        try await waitUntil { session.phase == .connected }
+        sessions.request(fixture.computer)
+        #expect(session.phase == .connected && fixture.backend.attempts == 1, "a live one is only brought back")
+
+        fixture.backend.sessions[0].simulateDisconnect(.remoteClosed(detail: nil))
+        try await waitUntil { session.phase == .ended(.remoteClosed(detail: nil)) }
+        sessions.request(fixture.computer)
+        #expect(sessions.presented === session)
+        try await waitUntil { session.phase == .connected }
+        #expect(fixture.backend.attempts == 2)
+    }
+
     @Test func disconnectsFromOneComputerOrAll() throws {
         let sessions = store(try Fixture())
         let studio = ComputerConfiguration(name: "Studio Mac", host: "studio.local")
