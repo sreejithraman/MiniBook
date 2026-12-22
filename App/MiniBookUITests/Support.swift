@@ -49,7 +49,7 @@ extension XCUIApplication {
         }
     }
 
-    /// A session command can be on the strip or inside More, depending on the available space.
+    /// A session command can be on the toolbar or inside More, depending on the available space.
     func tapSessionControl(_ identifier: String) {
         showControls()
         if identifier == "open-files", buttons["transfer-indicator"].exists {
@@ -75,7 +75,7 @@ extension XCUIApplication {
     /// Opens the control strip if it is folded into its handle.
     func showControls() {
         // With a panel up its Hide button is where the handle is otherwise.
-        if buttons["connection-menu"].exists || buttons["accessory-dismiss"].exists || buttons["hide-panel"].exists { return }
+        if element("laptop-controls").exists || buttons["accessory-dismiss"].exists || buttons["hide-panel"].exists { return }
         if buttons["collapse-controls"].waitForExistence(timeout: 2) { return }
         buttons["expand-controls"].waitToExist().tap()
         buttons["collapse-controls"].waitToExist()
@@ -84,13 +84,29 @@ extension XCUIApplication {
     func disconnectSession() {
         showControls()
         buttons["more-menu"].waitToExist().tap()
-        // On a phone More can be taller than the screen. Above a toolbar at the bottom it runs
-        // upwards, with Disconnect at its far end.
-        let disconnect = buttons["Disconnect"]
-        if !disconnect.waitForExistence(timeout: 3), buttons["Keyboard Shortcuts"].exists {
-            buttons["Keyboard Shortcuts"].swipeDown()
+        menuItem("Disconnect").tap()
+    }
+
+    /// An item of the open More menu, scrolled into view: a phone is too short for the whole menu.
+    func menuItem(_ title: String, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+        // A key pinned to the toolbar can have the same name.
+        func row(_ title: String) -> XCUIElement {
+            buttons.matching(NSPredicate(format: "label == %@ AND NOT identifier BEGINSWITH 'pinned-'", title)).firstMatch
         }
-        disconnect.waitToExist().tap()
+        let item = row(title)
+        let landmarks = ["Full Screen", "Compose Text…", "Desktop Only", "Mission Control", "Lock Screen", "Keyboard Shortcuts"]
+        _ = item.waitForExistence(timeout: 3)
+        var isUpwards: Bool?
+        for _ in 0..<5 where !(item.exists && item.isHittable) {
+            let rows = landmarks.map(row).filter { $0.exists && $0.isHittable }
+            // Above a toolbar at the bottom, the menu runs upwards from its first item.
+            if isUpwards == nil, rows.count > 1 { isUpwards = rows[0].frame.midY > rows[1].frame.midY }
+            guard let isUpwards, let from = rows.last else { break }
+            let start = from.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: isUpwards ? 220 : -220)))
+        }
+        XCTAssertTrue(item.exists && item.isHittable, "“\(title)” is not in the menu", file: file, line: line)
+        return item
     }
 
     /// The selected button switches its panel off. Its neighbour switches directly to the other one.
@@ -149,13 +165,14 @@ extension XCUIApplication {
         XCTAssertEqual(XCTWaiter().wait(for: [landed], timeout: 15), .completed, "nothing reached the clipboard", file: file, line: line)
     }
 
-    /// Opens the paste control's menu (press and hold).
+    /// Opens More's menu of passwords to paste.
     func openPasteMenu() {
         showControls()
-        buttons["toolbar-paste"].waitToExist().press(forDuration: 1.0)
+        buttons["more-menu"].waitToExist().tap()
+        buttons["Paste Password"].waitToExist().tap()
     }
 
-    /// An item of the paste control's menu: "From Clipboard", "Password…" or "Login Password". Found
+    /// An item of that menu: "Password…" or "Login Password". Found
     /// by its title, as the keyboard control's are: in a menu's section the items lose their
     /// accessibility identifiers (iOS 27.0 iPad simulator).
     func pasteMenuItem(_ title: String) -> XCUIElement {
@@ -210,18 +227,48 @@ extension XCUIApplication {
         Thread.sleep(forTimeInterval: 0.8)
     }
 
-    /// Enters full screen from the control strip.
-    func enterFullScreen() {
+    /// Enters full screen from More, which hides the title bar. A session in a window has none of its
+    /// own: `ifOffered` leaves it as it is, and the answer says so.
+    @discardableResult
+    func enterFullScreen(ifOffered: Bool = false) -> Bool {
         showControls()
-        buttons["enter-full-screen"].waitToExist().tap()
-        XCTAssertTrue(buttons["enter-full-screen"].waitForNonExistence(timeout: 5))
+        buttons["more-menu"].waitToExist().tap()
+        let enter = buttons["enter-full-screen"]
+        if ifOffered, !enter.waitForExistence(timeout: 5) {
+            closeMore()
+            return false
+        }
+        enter.waitToExist().tap()
+        XCTAssertTrue(sessionTitle.waitForNonExistence(timeout: 5))
+        // A real computer has another title, so More says too.
+        buttons["more-menu"].waitToExist().tap()
+        buttons["exit-full-screen"].waitToExist()
+        closeMore()
+        return true
     }
 
-    /// Leaves full screen from the control strip.
+    /// A tap beside the open menu closes it, and does nothing else.
+    func closeMore() {
+        coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.5)).tap()
+        XCTAssertTrue(buttons["Compose Text…"].firstMatch.waitForNonExistence(timeout: 5))
+    }
+
+    /// Leaves full screen from More.
     func exitFullScreen() {
-        showControls()
-        buttons["exit-full-screen"].waitToExist().tap()
-        buttons["enter-full-screen"].waitToExist()
+        tapSessionControl("exit-full-screen")
+        navigationBars.firstMatch.waitToExist()
+    }
+
+    // A hidden navigation bar can still be in the hierarchy. Its title is a button or static text.
+    var sessionTitle: XCUIElement {
+        navigationBars.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Studio Mac")).firstMatch
+    }
+
+    /// Presses one of the toolbar's pinned keys, on the toolbar itself or behind Keys.
+    func tapPinnedKey(_ id: String) {
+        let key = buttons["pinned-\(id)"]
+        if !key.exists { buttons["pinned-keys"].waitToExist().tap() }
+        key.waitToExist().tap()
     }
 
     /// Waits until the remote display reports the given text in its accessibility value.

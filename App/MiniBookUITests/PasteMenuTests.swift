@@ -25,8 +25,7 @@ final class PasteMenuTests: XCTestCase {
     func testTheLoginPasswordIsTypedAndNotSentAsAClipboard() {
         let app = connect()
         app.openPasteMenu()
-        XCTAssertTrue(app.pasteMenuItem("From Clipboard").waitToExist().exists)
-        XCTAssertTrue(app.pasteMenuItem("Password…").isEnabled)
+        XCTAssertTrue(app.pasteMenuItem("Password…").waitToExist().isEnabled)
         app.pasteMenuItem("Login Password").tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 passwords"), "\(app.remoteDisplay.value ?? "")")
         // The session's own tally does not spell a password out.
@@ -42,7 +41,7 @@ final class PasteMenuTests: XCTestCase {
         app.pasteMenuItem("Password…").waitToExist().tap()
         let field = app.secureTextFields["password-entry-field"].waitToExist()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "no keyboard focus"))
-        XCTAssertFalse(app.buttons["toolbar-paste"].exists, "the field stands in the strip's place")
+        XCTAssertFalse(app.buttons["more-menu"].exists, "the field stands in the strip's place")
         field.typeText("hunter2\n")
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 passwords"), "\(app.remoteDisplay.value ?? "")")
         XCTAssertTrue(field.waitForNonExistence(timeout: 5))
@@ -53,31 +52,21 @@ final class PasteMenuTests: XCTestCase {
         app.pasteMenuItem("Password…").waitToExist().tap()
         app.buttons["password-entry-cancel"].waitToExist().tap()
         XCTAssertTrue(field.waitForNonExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["toolbar-paste"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["more-menu"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "has keyboard focus"))
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 passwords"))
     }
 
-    /// The glyph reads the clipboard in the press. On iOS 26.1 such a read, triggered by XCUITest,
-    /// can block the app's main thread until the test times out.
+    /// Paste reads the clipboard in the press. On iOS 26.1 such a read, triggered by XCUITest, can
+    /// block the app's main thread until the test times out.
     @MainActor
-    func testATipPointsAtTheMenuOnceTheGlyphHasPasted() throws {
-        guard #available(iOS 27, *) else { throw XCTSkip("the paste glyph cannot be pressed by XCUITest before iOS 27") }
+    func testPasteInMoreSendsTheClipboard() throws {
+        guard #available(iOS 27, *) else { throw XCTSkip("Paste cannot be pressed by XCUITest before iOS 27") }
         UIPasteboard.general.items = []
         let app = connect()
         app.waitForTheMacsCopy()
-        app.showControls()
-        let tip = app.staticTexts["Paste Passwords"]
-        XCTAssertFalse(tip.exists)
-        app.buttons["toolbar-paste"].waitToExist().tap()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 clipboard sends"), "the paste itself still happens")
-        XCTAssertTrue(tip.waitForExistence(timeout: 10))
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "has keyboard focus"), "the tip leaves the keyboard with the remote display")
-
-        // Using the menu is what the tip asks for: it does not come back.
-        app.openPasteMenu()
-        app.pasteMenuItem("Login Password").waitToExist().tap()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 passwords"))
-        XCTAssertTrue(tip.waitForNonExistence(timeout: 5))
+        app.tapSessionControl("paste-clipboard")
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 clipboard sends"))
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "has keyboard focus"))
     }
 }

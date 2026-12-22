@@ -1,0 +1,279 @@
+// Copyright © 2026 Sree Raman
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import XCTest
+
+/// The toolbar's zones as a finger uses them. What each shows at a given length is `ToolbarPlanTests`'.
+final class ToolbarZoneTests: XCTestCase {
+    private let centre = CGVector(dx: 0.5, dy: 0.5)
+
+    override func setUp() {
+        continueAfterFailure = false
+    }
+
+    @MainActor
+    private func connect(scenario: String? = nil, extra: [String] = []) -> XCUIApplication {
+        let app = XCUIApplication.minibook(scenario: scenario, autoConnect: true, extra: extra)
+        app.element("desktop-zone").waitToExist(30)
+        return app
+    }
+
+    /// The islands' buttons, in order. A menu has a button of the system's inside it, which only the outer
+    /// one speaks for.
+    @MainActor
+    private func controls(of strip: XCUIElement) -> [XCUIElement] {
+        strip.children(matching: .other).allElementsBoundByIndex.flatMap { $0.children(matching: .button).allElementsBoundByIndex }
+    }
+
+    /// Slides `distance` points along the toolbar from the middle of the Desktop zone.
+    @MainActor
+    private func slide(_ app: XCUIApplication, by distance: CGFloat, afterHolding hold: TimeInterval = 0.6) {
+        let strip = app.element("control-strip").frame
+        let offset = strip.width > strip.height ? CGVector(dx: distance, dy: 0) : CGVector(dx: 0, dy: distance)
+        let start = app.element("desktop-zone").coordinate(withNormalizedOffset: centre)
+        start.press(forDuration: hold, thenDragTo: start.withOffset(offset))
+    }
+
+    @MainActor
+    func testOnAMacTheDesktopZoneSwitchesApps() {
+        let app = connect()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        let strip = app.element("control-strip").frame
+        // ⌘, a Tab as the zone opens and one for each of two steps.
+        slide(app, by: 75)
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 4 key presses, 0 clicks"), "\(app.remoteDisplay.value ?? "")")
+        XCTAssertTrue(app.element("desktop-slide").waitForNonExistence(timeout: 5))
+        XCTAssertEqual(app.element("control-strip").frame, strip, "the toolbar must not move with the finger")
+        // At once, the slide counts from where the finger came down.
+        slide(app, by: 63, afterHolding: 0.05)
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 8 key presses, 0 clicks"), "\(app.remoteDisplay.value ?? "")")
+        // ⌘ is up again: a key types.
+        app.typeFirstHardwareKey()
+        let zone = app.element("desktop-zone")
+        zone.tap()
+        let apps = app.element("mac-apps").waitToExist()
+        // The toolbar moves up with the panel, out from under the finger.
+        Thread.sleep(forTimeInterval: 0.8)
+        zone.tap()
+        XCTAssertTrue(apps.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 9 key presses, 0 clicks"), "\(app.remoteDisplay.value ?? "")")
+    }
+
+    @MainActor
+    func testOnOmarchyTheDesktopZoneChangesWorkspaceAndATapShowsThem() {
+        let app = connect(scenario: "omarchy")
+        slide(app, by: 45)
+        // Nobody is signed in to say which workspace is current, so the slide starts at the first.
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 2 key presses, 0 clicks"), "\(app.remoteDisplay.value ?? "")")
+        let zone = app.element("desktop-zone")
+        zone.tap()
+        let map = app.element("workspace-map").waitToExist()
+        // The toolbar moves up with the panel, out from under the finger.
+        Thread.sleep(forTimeInterval: 0.8)
+        zone.tap()
+        XCTAssertTrue(map.waitForNonExistence(timeout: 5))
+    }
+
+    /// On every device, a phone held upright included.
+    @MainActor
+    func testTheToolbarIsThreeIslandsWithFullSizeButtons() {
+        let app = connect()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        let strip = app.element("control-strip")
+        let controls = controls(of: strip).map(\.frame)
+        for frame in controls {
+            XCTAssertTrue(strip.frame.insetBy(dx: -0.5, dy: -0.5).contains(frame), "\(frame)")
+            XCTAssertTrue(frame.width >= 43.5 && frame.height >= 43.5, "\(frame)")
+        }
+        let isAcross = strip.frame.width > strip.frame.height
+        let gaps = zip(controls, controls.dropFirst()).map { isAcross ? $1.minX - $0.maxX : $1.minY - $0.maxY }
+        // At least 12 points between two islands, and the padding of each. Within an island, a divider is 9.
+        XCTAssertEqual(gaps.count { $0 >= 19.5 }, 2, "\(gaps)")
+        XCTAssertTrue(gaps.allSatisfy { $0 >= -0.5 }, "\(gaps)")
+    }
+
+    @MainActor
+    func testPinnedKeysAreOnTheToolbarOrBehindKeys() {
+        let app = connect()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        app.tapPinnedKey("key.41")
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 1 key presses"))
+        // Behind Keys, a key can be pressed again. A shortcut closes them.
+        app.tapPinnedKey("key.43")
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 2 key presses"))
+        app.tapPinnedKey("system.spotlight")
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 4 key presses, 0 clicks"))
+    }
+
+    /// From one end of a button to the other. SwiftUI gives a `Button`, which Collapse is, the touches just
+    /// beside it.
+    @MainActor
+    func testAllOfAnInputButtonIsItsOwn() {
+        for (scenario, page, panel) in [(nil, "show-apps", "mac-apps"), ("omarchy", "show-workspaces", "workspace-map")] {
+            let app = connect(scenario: scenario)
+            defer { XCUIDevice.shared.orientation = .portrait }
+            for isLandscape in [false, true] {
+                if isLandscape, !app.turnToLandscape() { break }
+                for across in [0.2, 0.5, 0.8] {
+                    func tap(_ id: String) {
+                        app.buttons[id].waitToExist().coordinate(withNormalizedOffset: CGVector(dx: across, dy: 0.5)).tap()
+                    }
+                    let place = "\(across) across, landscape: \(isLandscape)"
+                    // A phone has the desktop's page in More where the toolbar has no room for its button.
+                    for (button, shown) in [("show-trackpad", "deck-trackpad"), (page, panel), ("desktop-zone", panel)] where app.buttons[button].exists {
+                        tap(button)
+                        XCTAssertTrue(app.element(shown).waitForExistence(timeout: 5), "\(button) at \(place)")
+                        tap("hide-panel")
+                        XCTAssertTrue(app.element(shown).waitForNonExistence(timeout: 5), "hide-panel at \(place)")
+                        settle()
+                    }
+                    // The rest of the island is the same whatever the computer and the edge's length.
+                    if scenario != nil || isLandscape { continue }
+                    tap("show-system-keyboard")
+                    XCTAssertTrue(app.buttons["accessory-dismiss"].waitForExistence(timeout: 5), "show-system-keyboard at \(place)")
+                    app.buttons["accessory-dismiss"].tap()
+                    let mode = app.buttons["toggle-input-mode"]
+                    if app.buttons["collapse-controls"].waitToExist().isHittable, mode.exists {
+                        settle()
+                        let value = mode.value as? String
+                        tap("toggle-input-mode")
+                        XCTAssertNotEqual(mode.value as? String, value, "toggle-input-mode at \(place)")
+                    }
+                    settle()
+                    tap("collapse-controls")
+                    XCTAssertTrue(app.buttons["expand-controls"].waitForExistence(timeout: 5), "collapse-controls at \(place)")
+                    settle()
+                    app.buttons["expand-controls"].tap()
+                    app.buttons["collapse-controls"].waitToExist()
+                    settle()
+                }
+            }
+            app.terminate()
+        }
+    }
+
+    /// A control that moves the toolbar takes the next touch where it was, for 400 milliseconds.
+    private func settle() { Thread.sleep(forTimeInterval: 0.8) }
+
+    /// With the largest text short of the accessibility sizes the keys are at their widest. From any edge
+    /// they open where the toolbar along the bottom may be: beyond it, folded, is an iPhone Duo's clock.
+    @MainActor
+    func testTheKeysOpenInsideTheSafeArea() throws {
+        let app = connect(extra: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXXL"])
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        let strip = app.element("control-strip"), button = app.buttons["pinned-keys"]
+        func keys() -> [String: CGRect] {
+            let keys = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'pinned-' AND identifier != 'pinned-keys'"))
+            return Dictionary(keys.allElementsBoundByIndex.map { ($0.identifier, $0.frame) }) { first, _ in first }
+        }
+        let bottom = strip.frame
+        // The toolbar and the panel's edge are 8 and 12 points outside what they hold.
+        let safe = CGRect(x: bottom.minX - 8, y: app.frame.minY, width: bottom.width + 16, height: bottom.maxY + 8 - app.frame.minY)
+        var opened: [String] = []
+        for edge in ["bottom", "left", "right"] {
+            if edge != "bottom" {
+                app.buttons["collapse-controls"].waitToExist().coordinate(withNormalizedOffset: centre)
+                    .press(forDuration: 0.15, thenDragTo: app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: edge == "left" ? 0.06 : 0.94, dy: 0.5)))
+                XCTAssertGreaterThan(strip.frame.height, strip.frame.width)
+                settle()
+            }
+            guard button.exists else { continue }
+            let onToolbar = keys()
+            button.tap()
+            app.buttons["pinned-screenshots.selection"].waitToExist()
+            settle()
+            let folded = keys().filter { onToolbar[$0.key] == nil }
+            XCTAssertEqual(folded.count + onToolbar.count, 6, "\(edge): \(folded.keys) \(onToolbar.keys)")
+            for (key, frame) in folded {
+                XCTAssertTrue(safe.contains(frame.insetBy(dx: -12, dy: -12)), "\(key) at the \(edge): \(frame) outside \(safe)")
+                XCTAssertFalse(frame.intersects(strip.frame), "\(key) at the \(edge): \(frame) over \(strip.frame)")
+            }
+            opened.append(edge)
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap()
+            for key in folded.keys { XCTAssertTrue(app.buttons[key].waitForNonExistence(timeout: 5), key) }
+        }
+        try XCTSkipIf(opened.isEmpty, "The toolbar has room for every key at every edge")
+    }
+
+    @MainActor
+    func testEveryIslandFoldsIntoOneHandleAndMovesWithTheOthers() {
+        let app = connect()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        let left = app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.5))
+        app.buttons["collapse-controls"].coordinate(withNormalizedOffset: centre).press(forDuration: 0.15, thenDragTo: left)
+        // A phone's side edge has room for the keys themselves, unless the clock is in its way.
+        app.element("show-trackpad").waitToExist()
+        let keys = app.element("pinned-key.41").waitForExistence(timeout: 3) ? "pinned-key.41" : "pinned-keys"
+        let zones = ["more-menu", "desktop-zone", keys, "show-trackpad"].map { app.element($0).waitToExist() }
+        for (above, below) in zip(zones, zones.dropFirst()) { XCTAssertLessThan(above.frame.maxY, below.frame.minY) }
+        app.buttons["collapse-controls"].tap()
+        app.buttons["expand-controls"].waitToExist()
+        for zone in zones { XCTAssertTrue(zone.waitForNonExistence(timeout: 5)) }
+        app.buttons["expand-controls"].tap()
+        for zone in zones { zone.waitToExist() }
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses, 0 clicks"))
+    }
+
+    @MainActor
+    func testVoiceOverHasANameForEveryControl() throws {
+        let app = connect()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        let strip = app.element("control-strip")
+        let controls = controls(of: strip)
+        XCTAssertGreaterThan(controls.count, 5)
+        XCTAssertTrue(controls.allSatisfy { !$0.label.isEmpty }, strip.debugDescription)
+        XCTAssertEqual(app.element("desktop-zone").label, "App Switcher")
+        let frame = strip.frame
+        try app.performAccessibilityAudit(for: [.sufficientElementDescription, .trait]) { issue in
+            // Only the toolbar is this test's.
+            guard let element = issue.element else { return true }
+            return !frame.contains(element.frame)
+        }
+    }
+
+    /// Between the islands a touch is the desktop's.
+    @MainActor
+    func testATapBetweenIslandsReachesTheDesktop() throws {
+        let app = connect(scenario: "fit-to-device")
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        app.enterFullScreen()
+        let (key, page) = (app.buttons["pinned-key.41"], app.buttons["show-system-keyboard"].waitToExist())
+        try XCTSkipUnless(key.exists && app.frame.width > 900, "Only a wide screen has a gap wide enough to aim at")
+        let last = app.element("desktop-zone").frame.maxX
+        let gap = (last + key.frame.minX) / 2
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: gap, dy: page.frame.midY)).tap()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 1 clicks"), "\(app.remoteDisplay.value ?? "")")
+    }
+
+    @MainActor
+    func testTheLaptopRowKeepsTheComputerMenu() {
+        let app = connect(scenario: "controls", extra: ["-MiniBookFoldOverride", "docked"])
+        let menu = app.buttons["connection-menu"].waitToExist()
+        let row = app.element("laptop-controls").frame
+        for id in ["connection-menu", "more-menu", "desktop-zone", "show-mac-keyboard", "expand-trackpad"] {
+            XCTAssertTrue(row.insetBy(dx: -1, dy: -1).contains(app.element(id).frame), id)
+        }
+        XCTAssertFalse(app.buttons["hide-panel"].exists, "the lower pane always shows a panel")
+        // The row does not move, so the second of two quick taps counts.
+        app.element("desktop-zone").doubleTap()
+        app.element("mac-keyboard").waitToExist()
+        XCTAssertTrue(app.element("mac-apps").waitForNonExistence(timeout: 5))
+        menu.tap()
+        app.buttons["Disconnect"].waitToExist()
+    }
+
+    /// Where the toolbar has no room for the computer, More says how the session is connected.
+    @MainActor
+    func testMoreSaysHowTheSessionIsConnectedWhereTheToolbarHasNoRoom() throws {
+        let app = connect()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        app.enterFullScreen()
+        try XCTSkipIf(app.element("control-strip").buttons["connection-menu"].exists, "This toolbar has room for the computer")
+        app.buttons["more-menu"].tap()
+        // On screen as the menu opens, although a phone has no room for all of it.
+        XCTAssertTrue(app.buttons["Disconnect"].waitToExist().isHittable)
+        app.menuItem("Connection").tap()
+        let mode = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "High Performance"))
+        XCTAssertTrue(mode.firstMatch.waitForExistence(timeout: 5))
+    }
+}

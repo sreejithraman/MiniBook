@@ -53,7 +53,7 @@ struct WorkspaceStrip: View {
     private var workspaces: some View {
         GeometryReader { proxy in
             let state = session.desk.state
-            let numbers = state?.shownWorkspaces ?? Array(1...5)
+            let numbers = session.desk.shownWorkspaces
             let gaps = Self.spacing * CGFloat(numbers.count - 1)
             let others = Self.button * CGFloat(numbers.count - 1)
             let current = max(Self.minimumCurrent, proxy.size.width - others - gaps)

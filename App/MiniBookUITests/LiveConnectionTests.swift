@@ -126,7 +126,7 @@ final class LiveConnectionTests: XCTestCase {
                 app.showControls()
                 let before = app.element("remote-picture").screenshot()
                 app.buttons["more-menu"].waitToExist().tap()
-                let item = app.buttons[action].waitToExist()
+                let item = app.menuItem(action)
                 XCTAssertTrue(item.isEnabled)
                 XCTAssertFalse(app.buttons["Launchpad"].exists, "macOS 26 replaced it")
                 XCTAssertFalse(app.buttons["Lock Screen"].exists, "not offered over Screen Sharing")
@@ -266,7 +266,7 @@ final class LiveConnectionTests: XCTestCase {
         // Device → Mac with the paste control.
         UIPasteboard.general.string = "minibook-device-\(nonce)"
         app.element("clipboard-changed").waitToExist(15)
-        app.buttons["toolbar-paste"].waitToExist().tap()
+        app.tapSessionControl("paste-clipboard")
         app.allowPasteIfAsked()
         XCTAssertTrue(app.element("clipboard-changed").waitForNonExistence(timeout: 10))
         mark("pasted")
@@ -451,8 +451,7 @@ final class LiveConnectionTests: XCTestCase {
         Thread.sleep(forTimeInterval: 2)
         // Filled, a window may still sit under the system's menu bar: smaller than the screen, it
         // shows the session without bars already and offers no full screen of its own.
-        let ownFullScreen = app.buttons["enter-full-screen"].waitForExistence(timeout: 3)
-        if ownFullScreen { app.enterFullScreen() }
+        let ownFullScreen = app.enterFullScreen(ifOffered: true)
         print("LIVE DROP FULL SCREEN: \(ownFullScreen ? "the app's own" : "a filled window under the menu bar"), window \(app.windows.firstMatch.frame)")
         files.activate()
         windowControls("com.apple.DocumentsApp").waitToExist().press(forDuration: 1.2)

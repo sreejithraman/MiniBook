@@ -178,6 +178,16 @@ struct SessionConnectionMenu: View {
     let session: SessionModel
 
     var body: some View {
+        SessionConnectionDetails(session: session)
+        Button("Disconnect", systemImage: "xmark.circle", role: .destructive) { session.disconnect() }
+    }
+}
+
+/// How the session is connected, and what it cannot do.
+struct SessionConnectionDetails: View {
+    let session: SessionModel
+
+    var body: some View {
         if session.computer.isDemo {
             Label("This demo runs entirely on your device.", systemImage: "hand.tap")
         } else if let info = session.info {
@@ -209,6 +219,5 @@ struct SessionConnectionMenu: View {
                 }
             }
         }
-        Button("Disconnect", systemImage: "xmark.circle", role: .destructive) { session.disconnect() }
     }
 }

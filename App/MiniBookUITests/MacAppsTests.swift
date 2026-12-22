@@ -13,15 +13,18 @@ final class MacAppsTests: XCTestCase {
     @MainActor
     func testAppsAreSwitchedToAndQuitOverSSH() {
         let app = XCUIApplication.minibook(scenario: "mac-apps", autoConnect: true)
-        app.buttons["show-apps"].waitToExist(30).tap()
+        app.element("desktop-zone").waitToExist(30).tap()
         app.buttons["apps-show"].waitToExist().tap()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
         let mail = app.buttons["app-com.apple.mail"].waitToExist()
         XCTAssertEqual(app.buttons["app-com.apple.Safari"].value as? String, "In front")
         XCTAssertEqual(app.buttons["app-com.apple.Notes"].value as? String, "Hidden")
         XCTAssertTrue(app.element("mac-battery").exists)
+        let zone = app.element("desktop-zone").waitToExist()
+        XCTAssertEqual(zone.value as? String, "Safari")
         mail.tap()
         XCTAssertTrue(mail.waitForValue(containing: "In front", timeout: 10), "got “\(mail.value as? String ?? "")”")
+        XCTAssertTrue(zone.waitForValue(containing: "Mail", timeout: 5), "got “\(zone.value as? String ?? "")”")
 
         let music = app.buttons["app-com.apple.Music"].waitToExist()
         music.press(forDuration: 1.2)
@@ -34,7 +37,7 @@ final class MacAppsTests: XCTestCase {
     @MainActor
     func testTheMacIsPutToSleepOnlyOnceConfirmed() {
         let app = XCUIApplication.minibook(scenario: "mac-apps", autoConnect: true)
-        app.buttons["show-apps"].waitToExist(30).tap()
+        app.element("desktop-zone").waitToExist(30).tap()
         app.buttons["apps-show"].waitToExist().tap()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
         app.buttons["mac-sleep"].waitToExist().tap()
@@ -55,7 +58,7 @@ final class MacAppsTests: XCTestCase {
     @MainActor
     func testWithoutSSHThePageExplainsRemoteLoginAndPressesKeys() {
         let app = XCUIApplication.minibook(autoConnect: true)
-        app.buttons["show-apps"].waitToExist(30).tap()
+        app.element("desktop-zone").waitToExist(30).tap()
         app.element("mac-apps-without-ssh").waitToExist()
         XCTAssertFalse(app.buttons["apps-show"].exists)
         app.buttons["mac-apps-appSwitcher"].waitToExist().tap()

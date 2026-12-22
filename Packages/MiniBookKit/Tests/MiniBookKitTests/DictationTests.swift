@@ -113,6 +113,28 @@ private func heard(_ text: String, final isFinal: Bool = true, _ start: Double, 
         #expect(session.receivedInput.filter { if case .text = $0 { true } else { false } } == [.text("Meet me at the café"), .text(" at noon.")])
     }
 
+    /// ⌘ comes up for the words, so the switch is over: back in the app they were said to.
+    @Test func aPhraseDuringAnAppSwitchEndsItWithoutSwitching() async throws {
+        let engine = ManualDictation()
+        var fixture = try Fixture()
+        fixture.dictation = engine
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        model.startDictation()
+        engine.send(.listening)
+        try await waitUntil { model.dictation?.phase == .listening }
+        model.beginAppSwitch()
+        engine.send(heard("Hello", 0, 0.6))
+        try await waitUntil { model.inputTally.typed == "Hello" }
+        #expect(model.appSwitchOffset == nil && !model.hasHeldKeys)
+        model.moveAppSwitch(to: 2)
+        model.finishAppSwitch()
+        let input = fixture.backend.sessions[0].receivedInput
+        #expect(input.last == .text("Hello"))
+        let tabs = input.compactMap(\.key).filter { $0.key == .tab && $0.phase == .down }
+        #expect(tabs.map(\.modifiers.hasShift) == [false, true] && tabs.allSatisfy { $0.modifiers.hasCommand })
+    }
+
     @Test func dictationNeverPressesReturnOrTab() async throws {
         let engine = ManualDictation()
         var fixture = try Fixture()

@@ -5,7 +5,8 @@
 ///
 /// It opens with its thumb where the finger is, whatever the zoom, so nothing jumps. Each side of
 /// the finger then has its own share of the range: from there to one end of the toolbar is all the
-/// way out, and to the other all the way in.
+/// way out, and to the other all the way in. A finger too near an end to slide that way has the thumb
+/// further along, and moves it from there.
 ///
 /// Positions are along the toolbar, in points. `fitEnd` is past `limitEnd` on an upright toolbar,
 /// where up zooms in.
@@ -14,10 +15,20 @@ public struct ZoomSlider: Sendable, Hashable {
     private let startFraction: Double
     private let fitEnd: Double
     private let limitEnd: Double
+    /// From the finger to the thumb.
+    private let shift: Double
+
+    /// The least travel in a direction with any zoom left in it.
+    private static let leastRoom: Double = 72
 
     public init(pressedAt position: Double, fraction: Double, fitEnd: Double, limitEnd: Double) {
-        start = min(max(position, min(fitEnd, limitEnd)), max(fitEnd, limitEnd))
         startFraction = min(max(fraction, 0), 1)
+        let (low, high) = (min(fitEnd, limitEnd), max(fitEnd, limitEnd))
+        let least = min(Self.leastRoom, (high - low) / 2)
+        let (fitRoom, limitRoom) = (startFraction > 0 ? least : 0, startFraction < 1 ? least : 0)
+        let (lowRoom, highRoom) = fitEnd <= limitEnd ? (fitRoom, limitRoom) : (limitRoom, fitRoom)
+        start = min(max(position, low + lowRoom), high - highRoom)
+        shift = start - position
         // With nothing further out or in, the track ends at the finger.
         self.fitEnd = startFraction == 0 ? start : fitEnd
         self.limitEnd = startFraction == 1 ? start : limitEnd
@@ -36,7 +47,7 @@ public struct ZoomSlider: Sendable, Hashable {
     public func fraction(at position: Double) -> Double {
         // Both measured towards the limit, whichever way that is.
         let direction: Double = fitEnd <= limitEnd ? 1 : -1
-        let travel = (position - start) * direction
+        let travel = (position + shift - start) * direction
         let room = abs((travel < 0 ? fitEnd : limitEnd) - start)
         guard room > 0 else { return startFraction }
         let share = min(abs(travel) / room, 1)

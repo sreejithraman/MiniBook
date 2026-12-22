@@ -33,4 +33,17 @@ import Testing
         let limit = ZoomSlider(pressedAt: 110, fraction: 1, fitEnd: 24, limitEnd: 362)
         #expect(limit.position(of: 1) == 110 && limit.fraction(at: 300) == 1 && limit.fraction(at: 24) == 0)
     }
+
+    /// The first control on an upright bar, sliding up from the whole desktop, and on one across the
+    /// screen, sliding back from a zoom.
+    @Test func aFingerAtTheEndOfTheToolbarStillHasRoomToSlideThatWay() {
+        let up = ZoomSlider(pressedAt: 26, fraction: 0, fitEnd: 354, limitEnd: 24)
+        #expect(up.fraction(at: 26) == 0 && up.position(of: 0) == 96)
+        #expect(abs(up.fraction(at: -10) - 0.5) < 0.0001 && up.fraction(at: -46) == 1)
+        let back = ZoomSlider(pressedAt: 20, fraction: 0.5, fitEnd: 24, limitEnd: 354)
+        #expect(back.fraction(at: 20) == 0.5 && abs(back.fraction(at: -16) - 0.25) < 0.0001 && back.fraction(at: -52) == 0)
+        #expect(back.fraction(at: 278) == 1)
+        // With no zoom that way there is no need for room.
+        #expect(ZoomSlider(pressedAt: 26, fraction: 0, fitEnd: 24, limitEnd: 354).position(of: 0) == 26)
+    }
 }

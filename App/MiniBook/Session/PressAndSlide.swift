@@ -8,11 +8,13 @@ import UIKit
 /// lifting the finger closes it again. The zoom control and the switch between the keyboard, the
 /// trackpad and the map work this way, so that one habit does for all of them.
 ///
-/// Locations are in `space`. The control says what it is to VoiceOver itself.
+/// It opens where the finger came down. Locations are in `space`. The control says what it is to VoiceOver itself.
 struct PressAndSlide: UIGestureRecognizerRepresentable {
     enum Phase { case tapped, opened, moved, lifted, cancelled }
 
     let space: NamedCoordinateSpace
+    /// Off, only sliding opens it, and one held still is as good as tapped.
+    var opensOnHold = true
     @Binding var isPressed: Bool
     let onChange: (Phase, CGPoint) -> Void
 
@@ -22,17 +24,31 @@ struct PressAndSlide: UIGestureRecognizerRepresentable {
 
     func updateUIGestureRecognizer(_ recognizer: PressAndSlideRecognizer, context: Context) {
         recognizer.onPress = { isPressed = $0 }
+        recognizer.opensOnHold = opensOnHold
     }
 
     func handleUIGestureRecognizerAction(_ recognizer: PressAndSlideRecognizer, context: Context) {
         let location = context.converter.location(in: space)
         switch recognizer.state {
-        case .began: onChange(.opened, location)
+        case .began:
+            let travel = recognizer.travel
+            onChange(.opened, CGPoint(x: location.x - travel.width, y: location.y - travel.height))
+            if travel != .zero { onChange(.moved, location) }
         case .changed: onChange(.moved, location)
         case .ended: onChange(recognizer.isTap ? .tapped : .lifted, location)
         case .cancelled: onChange(.cancelled, location)
         default: break
         }
+    }
+}
+
+extension View {
+    /// Adds the gesture, over a button that does nothing. SwiftUI gives a `Button` the touches just
+    /// outside it, as far as 14 points into a neighbour that is not one, and the control has to keep its own.
+    func pressAndSlide(_ gesture: PressAndSlide) -> some View {
+        background { Button {} label: { Color.clear.contentShape(.rect) }.buttonStyle(.plain)
+                .accessibilityElement(children: .ignore).accessibilityHidden(true) }
+            .gesture(gesture)
     }
 }
 
@@ -43,7 +59,10 @@ final class PressAndSlideRecognizer: UIGestureRecognizer {
     static let slop: CGFloat = 6
 
     var onPress: (Bool) -> Void = { _ in }
+    var opensOnHold = true
     private(set) var isTap = false
+    /// From where the finger came down.
+    private(set) var travel = CGSize.zero
     private var start = CGPoint.zero
     private var timer: Task<Void, Never>?
 
@@ -56,19 +75,20 @@ final class PressAndSlideRecognizer: UIGestureRecognizer {
         onPress(true)
         timer = Task { [weak self] in
             try? await Task.sleep(for: Self.hold)
-            guard let self, !Task.isCancelled, self.state == .possible else { return }
+            guard let self, !Task.isCancelled, self.opensOnHold, self.state == .possible else { return }
             self.state = .began
         }
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
         guard let touch = touches.first else { return }
+        let point = touch.location(in: nil)
+        travel = CGSize(width: point.x - start.x, height: point.y - start.y)
         guard state == .possible else {
             state = .changed
             return
         }
-        let point = touch.location(in: nil)
-        if hypot(point.x - start.x, point.y - start.y) > Self.slop { state = .began }
+        if hypot(travel.width, travel.height) > Self.slop { state = .began }
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
@@ -85,9 +105,10 @@ final class PressAndSlideRecognizer: UIGestureRecognizer {
         timer?.cancel()
         timer = nil
         isTap = false
+        travel = .zero
         onPress(false)
     }
 
-    // Open, it has the finger until it lifts.
-    override func canBePrevented(by recognizer: UIGestureRecognizer) -> Bool { state == .possible }
+    // The button under it takes the same tap, and once open it has the finger until it lifts.
+    override func canBePrevented(by recognizer: UIGestureRecognizer) -> Bool { false }
 }

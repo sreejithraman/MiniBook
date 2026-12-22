@@ -1,0 +1,161 @@
+// Copyright © 2026 Sree Raman
+// SPDX-License-Identifier: Apache-2.0
+
+public import Foundation
+
+/// What a session's toolbar has to show, and the room its two names take. The names are measured
+/// by the view, since they depend on the text size and language.
+public struct ToolbarContents: Sendable, Hashable {
+    /// The computer menu's length with its name.
+    public var computerLength: CGFloat
+    /// The Desktop zone's length with its name. `nil` where there is no Desktop zone.
+    public var desktopLength: CGFloat?
+    /// More than one display to choose from.
+    public var hasDisplays: Bool
+    public var pinnedCount: Int
+    /// In the switch between the keyboard, the trackpad and so on. None while only watching.
+    public var pageCount: Int
+    /// One of them is the desktop's own, which a tap on the Desktop zone shows too.
+    public var hasDesktopPage: Bool
+    /// A transfer's progress stands beside More.
+    public var isTransferring: Bool
+    /// The fixed row above the laptop keyboard: without Hide, and with the computer menu at any width,
+    /// as there is no title bar to have it instead.
+    public var isLaptopRow: Bool
+    /// The laptop row's switch for the preview of a pressed key.
+    public var hasKeyPreviewToggle: Bool
+
+    public init(computerLength: CGFloat = ToolbarPlan.button, desktopLength: CGFloat? = nil, hasDisplays: Bool = false,
+                pinnedCount: Int = 0, pageCount: Int = 2, hasDesktopPage: Bool = false, isTransferring: Bool = false,
+                isLaptopRow: Bool = false, hasKeyPreviewToggle: Bool = false) {
+        self.computerLength = computerLength
+        self.desktopLength = desktopLength
+        self.hasDisplays = hasDisplays
+        self.pinnedCount = pinnedCount
+        self.pageCount = pageCount
+        self.hasDesktopPage = hasDesktopPage
+        self.isTransferring = isTransferring
+        self.isLaptopRow = isLaptopRow
+        self.hasKeyPreviewToggle = hasKeyPreviewToggle
+    }
+}
+
+/// How the toolbar's four zones (Session, Desktop, Pinned and Input) are shown at one length: the
+/// first rung of ``ladder(for:vertical:)`` that fits. What a rung leaves out is in Keys or More.
+///
+/// There are three islands for as long as the buttons that are elsewhere too can make room for them:
+/// Session and Desktop, Pinned, and Input. Then Pinned's Keys button goes to the end of the first, and
+/// one bar is for where not even two fit. No button is ever smaller than ``button``.
+public struct ToolbarPlan: Sendable, Hashable {
+    /// The computer's and the desktop's names are beside their symbols.
+    public var showsNames = true
+    public var showsComputer = true
+    public var showsDisplays = false
+    public var showsZoom = true
+    /// How many of the pinned keys have a button of their own, from the start of the list.
+    public var pinnedCount = 0
+    /// The Keys button, with the pinned keys that have none.
+    public var showsKeys = false
+    /// Keys is at the end of the first island, not on one of its own.
+    public var isKeysFolded = false
+    public var showsTouchMode = true
+    /// The desktop's own page is in the switch, beside the Desktop zone that opens it too.
+    public var showsDesktopPage = true
+    public var isJoined = false
+
+    public static let button: CGFloat = 44
+    /// The Desktop zone with only its symbol.
+    public static let desktopSymbol: CGFloat = 52
+    public static let divider: CGFloat = 9
+    /// At both ends of an island together.
+    public static let padding: CGFloat = 8
+    /// The least room between two islands.
+    public static let islandGap: CGFloat = 12
+    /// Fewer pinned keys than this are not worth their room beside a Keys button.
+    static let fewestPinned = 3
+
+    /// Every way to show `contents`, from the longest to the shortest.
+    static func ladder(for contents: ToolbarContents, vertical: Bool) -> [ToolbarPlan] {
+        let pinned = contents.pinnedCount
+        var plan = ToolbarPlan(showsNames: !vertical, showsDisplays: contents.hasDisplays, pinnedCount: pinned)
+        var ladder = [plan]
+        func rung(_ change: (inout ToolbarPlan) -> Void) {
+            change(&plan)
+            if plan != ladder[ladder.count - 1] { ladder.append(plan) }
+        }
+        // The Keys button takes the first trimmed key's room, so two go at first.
+        for count in stride(from: pinned - 2, through: fewestPinned, by: -1) {
+            rung { ($0.pinnedCount, $0.showsKeys) = (count, true) }
+        }
+        rung { $0.showsNames = false }
+        if pinned > 0 { rung { ($0.pinnedCount, $0.showsKeys) = (0, true) } }
+        rung { $0.showsTouchMode = false }
+        rung {
+            $0.showsDisplays = false
+            if !contents.isLaptopRow { $0.showsComputer = false }
+        }
+        rung { $0.showsZoom = false }
+        if contents.hasDesktopPage { rung { $0.showsDesktopPage = false } }
+        if pinned > 0 {
+            rung { $0.isKeysFolded = true }
+            rung { ($0.showsKeys, $0.isKeysFolded) = (false, false) }
+        }
+        rung { $0.isJoined = true }
+        return ladder
+    }
+
+    public static func fitting(_ length: CGFloat, contents: ToolbarContents, vertical: Bool = false) -> ToolbarPlan {
+        let ladder = ladder(for: contents, vertical: vertical)
+        return ladder.first { $0.length(of: contents) <= length } ?? ladder[ladder.count - 1]
+    }
+
+    /// The least room in which the toolbar works at all.
+    static func leastLength(for contents: ToolbarContents) -> CGFloat {
+        let ladder = ladder(for: contents, vertical: true)
+        return ladder[ladder.count - 1].length(of: contents)
+    }
+
+    /// The length of all the islands and the least gaps between them, or of the bar.
+    public func length(of contents: ToolbarContents) -> CGFloat {
+        let sessionButtons = [showsDisplays, showsZoom, contents.isTransferring, true].count { $0 }
+        var session = CGFloat(sessionButtons) * Self.button
+        if showsComputer { session += showsNames ? contents.computerLength : Self.button }
+        let desktop = contents.desktopLength.map { showsNames ? $0 : Self.desktopSymbol }
+        let pinned = CGFloat(pinnedCount + (showsKeys ? 1 : 0)) * Self.button
+        let pages = contents.pageCount - (contents.hasDesktopPage && !showsDesktopPage ? 1 : 0)
+        // Touch Mode, the preview switch and Hide or Collapse, around the pages.
+        let input = CGFloat(pages + [showsTouchMode, contents.hasKeyPreviewToggle, !contents.isLaptopRow].count { $0 }) * Self.button
+
+        let first = [session, desktop, isKeysFolded ? pinned : nil].compactMap(\.self)
+        let islands = [first, isKeysFolded || pinned == 0 ? [] : [pinned], [input]].filter { !$0.isEmpty }
+        let zones = islands.flatMap(\.self)
+        let capsules = isJoined ? 1 : islands.count
+        return zones.reduce(0, +) + CGFloat(zones.count - capsules) * Self.divider + CGFloat(capsules) * Self.padding
+            + CGFloat(capsules - 1) * Self.islandGap
+    }
+}
+
+/// A finger sliding along the Desktop zone: what it is on, `steps` along from where it began.
+public enum DesktopSlide {
+    /// Points of travel from one app or workspace to the next.
+    public static let step: CGFloat = 30
+
+    /// Whole steps, either way.
+    public static func steps(_ travel: CGFloat) -> Int { Int((travel / step).rounded(.towardZero)) }
+
+    /// The workspace `steps` along from the current one, stopping at the ends. Where nobody knows
+    /// which is current, the first step takes the first.
+    public static func workspace(_ steps: Int, along numbers: [Int], from current: Int?) -> Int? {
+        guard !numbers.isEmpty, let start = current.flatMap(numbers.firstIndex(of:)) ?? (steps > 0 ? -1 : nil) else { return nil }
+        return numbers[min(max(start + steps, 0), numbers.count - 1)]
+    }
+
+    /// The `count` workspaces to show where there is no room for them all, with the selected one in the
+    /// middle as far as the ends allow.
+    public static func window(of numbers: [Int], around selected: Int?, count: Int) -> [Int] {
+        guard count > 0, numbers.count > count else { return numbers }
+        let middle = selected.flatMap(numbers.firstIndex(of:)) ?? 0
+        let start = min(max(middle - count / 2, 0), numbers.count - count)
+        return Array(numbers[start..<start + count])
+    }
+}
