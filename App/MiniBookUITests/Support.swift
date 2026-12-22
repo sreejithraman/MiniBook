@@ -96,18 +96,21 @@ extension XCUIApplication {
         let item = row(title)
         let landmarks = ["Touch Mode", "Paste", "Full Screen", "Compose Text…", "Desktop Only", "Mission Control", "Lock Screen", "Keyboard Shortcuts"]
         _ = item.waitForExistence(timeout: 3)
-        var isUpwards: Bool?
+        // The open menu stays where it is, so every drag starts from the middle row it opened with. One
+        // from a row at its edge, which counts as hittable while it is clipped, can miss and close it.
+        var drag: (from: CGPoint, by: CGFloat)?
         // At the largest text the menu is several screens long.
-        for _ in 0..<12 where !(item.exists && item.isHittable) {
-            let rows = landmarks.map(row).filter { $0.exists && $0.isHittable }
-            // Above a toolbar at the bottom, the menu runs upwards from its first item.
-            if isUpwards == nil, rows.count > 1 { isUpwards = rows[0].frame.midY > rows[1].frame.midY }
-            // Not one at the menu's edge, which can count as hittable while it is clipped.
-            let byHeight = rows.sorted { $0.frame.midY < $1.frame.midY }
-            guard let isUpwards, !byHeight.isEmpty else { break }
-            let from = byHeight[byHeight.count / 2]
-            let start = from.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: isUpwards ? 220 : -220)))
+        for _ in 0..<20 where !(item.exists && item.isHittable) {
+            if drag == nil {
+                let rows = landmarks.map(row).filter { $0.exists && $0.isHittable }.map(\.frame)
+                guard rows.count > 1 else { break }
+                let middle = rows.sorted { $0.midY < $1.midY }[rows.count / 2]
+                // Above a toolbar at the bottom, the menu runs upwards from its first item.
+                drag = (CGPoint(x: middle.midX, y: middle.midY), rows[0].midY > rows[1].midY ? 220 : -220)
+            }
+            guard let drag else { break }
+            let start = coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: drag.from.x, dy: drag.from.y))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: drag.by)))
         }
         XCTAssertTrue(item.exists && item.isHittable, "“\(title)” is not in the menu", file: file, line: line)
         return item
