@@ -46,14 +46,20 @@ enum AppIcon: String, CaseIterable {
         return AppIcon.allCases.first { $0.alternateName == name } ?? .mac
     }
 
+    /// Shows the choice at once. The system takes one change at a time and answers only after its own
+    /// alert has closed, so a choice made before then follows, and the last one stays.
     func choose(_ new: AppIcon) async throws {
-        guard new != icon, !isChanging else { return }
+        var installed = icon
+        icon = new
+        guard !isChanging else { return }
         isChanging = true
         defer { isChanging = false }
-        // The system answers only once its own alert is closed, so the choice shows first.
-        icon = new
         do {
-            try await UIApplication.shared.setAlternateIconName(new.alternateName)
+            while installed != icon {
+                let next = icon
+                try await UIApplication.shared.setAlternateIconName(next.alternateName)
+                installed = next
+            }
         } catch {
             icon = Self.installed
             throw error
