@@ -112,12 +112,10 @@ public struct ToolbarPlan: Sendable, Hashable {
             ?? ladder[ladder.count - 1]
     }
 
-    /// The least room in which the toolbar works at all, and in which it still has Zoom.
-    static func leastLengths(for contents: ToolbarContents) -> (any: CGFloat, withZoom: CGFloat) {
+    /// The least room in which the toolbar works at all.
+    static func leastLength(for contents: ToolbarContents) -> CGFloat {
         let ladder = ladder(for: contents, vertical: true)
-        let shortest = ladder[ladder.count - 1]
-        let zoomed = ladder.last { $0.showsZoom } ?? shortest
-        return (shortest.length(of: contents, button: narrowButton), zoomed.length(of: contents, button: narrowButton))
+        return ladder[ladder.count - 1].length(of: contents, button: narrowButton)
     }
 
     /// The length of all the islands and the least gaps between them, or of the bar.
@@ -158,12 +156,13 @@ public enum DesktopSlide {
         guard !numbers.isEmpty, let start = current.flatMap(numbers.firstIndex(of:)) ?? (steps > 0 ? -1 : nil) else { return nil }
         return numbers[min(max(start + steps, 0), numbers.count - 1)]
     }
-}
 
-/// ⌘Tab on the Mac with ⌘ held, while a finger slides along the Desktop zone.
-public struct AppSwitch: Sendable, Hashable {
-    /// How many apps along from the one in front the Mac's own switcher is: 1 is the app used before.
-    public internal(set) var offset = 0
-    /// ⌘ was down already, and is not this switch's to let go of.
-    var borrowsCommand: Bool
+    /// The `count` workspaces to show where there is no room for them all, with the selected one in the
+    /// middle as far as the ends allow.
+    public static func window(of numbers: [Int], around selected: Int?, count: Int) -> [Int] {
+        guard count > 0, numbers.count > count else { return numbers }
+        let middle = selected.flatMap(numbers.firstIndex(of:)) ?? 0
+        let start = min(max(middle - count / 2, 0), numbers.count - count)
+        return Array(numbers[start..<start + count])
+    }
 }

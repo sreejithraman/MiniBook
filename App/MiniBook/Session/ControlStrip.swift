@@ -75,7 +75,7 @@ struct ControlStrip: View {
             if collapsed {
                 stack(vertical: vertical) {
                     if session.offersInput { keyboardButton.disabled(!session.acceptsInput) }
-                    if session.transfers.hasActivity { StripTransferIndicator(session: session, compact: true) }
+                    if session.transfers.hasActivity { StripTransferIndicator(session: session) }
                     end(placement)
                 }
                 .toolbarGlass()
@@ -125,16 +125,16 @@ struct ControlStrip: View {
     /// Touches between them reach the desktop.
     private func islands(_ placement: ControlStripLayout) -> some View {
         let (plan, contents, vertical) = (placement.plan, placement.contents, placement.vertical)
-        return stack(vertical: vertical, spacing: ToolbarPlan.islandGap) {
+        return stack(vertical: vertical) {
             island(vertical: vertical) {
                 sessionZone(plan, contents: contents, placement: placement)
                 desktopZone(plan, contents: contents, vertical: vertical)
                 if plan.pinnedCount == 0 { pinnedZone(plan, vertical: vertical) }
             }
-            Spacer(minLength: 0)
+            Spacer(minLength: ToolbarPlan.islandGap)
             if plan.pinnedCount > 0 {
                 island(vertical: vertical) { pinnedKeys(plan) }
-                Spacer(minLength: 0)
+                Spacer(minLength: ToolbarPlan.islandGap)
             }
             island(vertical: vertical) {
                 inputZone(plan, vertical: vertical)
@@ -151,8 +151,8 @@ struct ControlStrip: View {
             .toolbarGlass()
     }
 
-    private func stack(vertical: Bool, spacing: CGFloat = 0, @ViewBuilder _ content: () -> some View) -> some View {
-        let layout = vertical ? AnyLayout(VStackLayout(spacing: spacing)) : AnyLayout(HStackLayout(spacing: spacing))
+    private func stack(vertical: Bool, @ViewBuilder _ content: () -> some View) -> some View {
+        let layout = vertical ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
         return layout { content() }
     }
 
@@ -207,24 +207,24 @@ struct ControlStrip: View {
     @ViewBuilder
     private func sessionZone(_ plan: ToolbarPlan, contents: ToolbarContents, placement: ControlStripLayout? = nil,
                              length: CGFloat = 0) -> some View {
-        if plan.showsComputer { ComputerMenu(session: session, contents: contents, plan: plan) }
+        // Something is always before Zoom, for a finger on it to have room to slide that way.
+        if plan.showsComputer {
+            ComputerMenu(session: session, contents: contents, plan: plan)
+        } else {
+            SessionMoreMenu(session: session, plan: plan)
+        }
         if plan.showsDisplays {
             let view = SessionCommand.view
             StripMenu(title: view.title, systemImage: view.systemImage ?? "") { SessionViewMenu(session: session, includesZoom: false) }
                 .accessibilityIdentifier(view.identifier() ?? "")
         }
         if plan.showsZoom {
-            if let placement {
-                ZoomControl(session: session, space: Self.space,
-                            length: placement.vertical ? placement.frame.height : placement.frame.width,
-                            vertical: placement.vertical, slider: $zoomSlider, isPressed: $isZoomPressed,
-                            tipArrowEdge: tipEdge(placement.edge))
-            } else {
-                ZoomControl(session: session, space: Self.space, length: length, slider: $zoomSlider, isPressed: $isZoomPressed)
-            }
+            let length = placement.map { $0.vertical ? $0.frame.height : $0.frame.width } ?? length
+            ZoomControl(session: session, space: Self.space, length: length, vertical: placement?.vertical == true,
+                        slider: $zoomSlider, isPressed: $isZoomPressed, tipArrowEdge: placement.map { tipEdge($0.edge) })
         }
-        if contents.isTransferring { StripTransferIndicator(session: session, compact: true) }
-        SessionMoreMenu(session: session, plan: plan)
+        if contents.isTransferring { StripTransferIndicator(session: session) }
+        if plan.showsComputer { SessionMoreMenu(session: session, plan: plan) }
     }
 
     @ViewBuilder
@@ -253,11 +253,12 @@ struct ControlStrip: View {
     private func pinnedKeys(_ plan: ToolbarPlan) -> some View {
         let context = session.commandContext
         ForEach(SessionCommandCatalog.pinnedCommands(in: context).prefix(plan.pinnedCount), id: \.self) { command in
-            PinnedKeyButton(session: session, command: command).disabled(!session.acceptsInput)
+            PinnedKeyButton(session: session, command: command)
+                .disabled(!SessionCommandCatalog.isEnabled(command, in: context))
         }
         if plan.showsKeys {
             PinnedKeysButton(session: session, commands: SessionCommandCatalog.foldedCommands(plan, in: context))
-                .disabled(!session.acceptsInput)
+                .disabled(!SessionCommandCatalog.isEnabled(.pinnedKeys, in: context))
         }
     }
 
@@ -308,7 +309,7 @@ struct ControlStrip: View {
 
     /// What a slide along the Desktop zone is on. `centre` places it once its size is known.
     private func slidePanel(room: CGFloat, centre: @escaping (CGSize) -> CGPoint) -> some View {
-        let isOpen = session.appSwitch != nil || workspaces != nil
+        let isOpen = session.appSwitchOffset != nil || workspaces != nil
         return ZStack {
             if isOpen {
                 DesktopSlidePanel(session: session, workspaces: workspaces, room: room)
@@ -543,6 +544,9 @@ private struct SessionMenuItem: View {
                 .disabled(!enabled)
                 .accessibilityIdentifier(command.identifier() ?? "")
             }
+        case .connection:
+            Menu(title, systemImage: symbol) { SessionConnectionDetails(session: session) }
+                .accessibilityIdentifier(command.identifier() ?? "")
         case .pictureInPicture, .collapseControls, .desktopOnly, .files:
             Button(title, systemImage: symbol) { session.run(command) }
                 .accessibilityIdentifier(command.identifier(isOn: isOn) ?? "")
@@ -729,11 +733,10 @@ struct StripButtonStyle: ButtonStyle {
 /// the strip and its menus.
 struct StripTransferIndicator: View {
     let session: SessionModel
-    var compact = false
 
     var body: some View {
         if let activity = session.transfers.activity {
-            TransferIndicator(activity: activity, compact: compact) { session.setFilesPresented(true) }
+            TransferIndicator(activity: activity) { session.setFilesPresented(true) }
         }
     }
 }

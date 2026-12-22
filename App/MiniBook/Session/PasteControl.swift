@@ -7,7 +7,7 @@ import MiniBookKit
 
 /// Sends this device's clipboard to the remote computer and pastes it there, in one press, from the
 /// bar above the keyboard. It is the system's control, which gets the clipboard without iOS asking
-/// "Allow Paste?". On the toolbar Paste is in More.
+/// "Allow Paste?". With clipboard sharing off it types the text instead. On the toolbar Paste is in More.
 struct SessionPasteControl: View {
     let session: SessionModel
 
@@ -72,12 +72,9 @@ struct PastePasswordActions: View {
 extension SessionModel {
     /// Pastes this device's clipboard, read here and now: a press is the moment iOS may ask "Allow
     /// Paste?". A clipboard without text is not read, since the question would be for nothing.
-    /// Returns whether anything was pasted.
-    @discardableResult
-    func pasteDeviceClipboard() -> Bool {
+    func pasteDeviceClipboard() {
         let count = UIPasteboard.general.changeCount
-        guard UIPasteboard.general.hasStrings, let text = UIPasteboard.general.string, !text.isEmpty else { return false }
+        guard UIPasteboard.general.hasStrings, let text = UIPasteboard.general.string, !text.isEmpty else { return }
         paste(text, changeCount: UIPasteboard.general.changeCount == count ? count : nil)
-        return true
     }
 }

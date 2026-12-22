@@ -252,6 +252,12 @@ final class SessionFlowTests: XCTestCase {
         app.buttons["try-demo"].waitToExist().tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "On this device"))
         XCTAssertFalse(app.secureTextFields["prompt-password"].exists)
+        // The demo shows what is typed, so it takes neither the clipboard nor a password.
+        app.showControls()
+        app.buttons["more-menu"].waitToExist().tap()
+        app.buttons["Compose Text…"].firstMatch.waitToExist()
+        XCTAssertFalse(app.buttons["paste-clipboard"].exists || app.buttons["paste-password-menu"].exists)
+        app.closeMore()
         app.buttons["gesture-guide"].waitToExist().tap()
         app.buttons["close-guide"].waitToExist().tap()
         app.buttons["quick-compose"].waitToExist()
@@ -299,6 +305,11 @@ final class SessionFlowTests: XCTestCase {
         let further = strip.width > strip.height ? CGVector(dx: 80, dy: 0) : CGVector(dx: 0, dy: -80)
         let centre = zoom.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         // Begin sliding before the hold timer opens the track.
+        centre.press(forDuration: 0.05, thenDragTo: centre.withOffset(further))
+        XCTAssertTrue(waitForRemoteDisplayValue(app) { !$0.contains(fitted) })
+        // And all the way back, near as the toolbar's end is.
+        centre.press(forDuration: 0.05, thenDragTo: centre.withOffset(CGVector(dx: -further.dx, dy: -further.dy)))
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: fitted))
         centre.press(forDuration: 0.05, thenDragTo: centre.withOffset(further))
         XCTAssertTrue(waitForRemoteDisplayValue(app) { !$0.contains(fitted) })
         let chosen = try zoomValue(app)
@@ -738,6 +749,17 @@ final class SessionFlowTests: XCTestCase {
     }
 
     @MainActor
+    func testQualityIsChosenFromMore() {
+        let app = XCUIApplication.minibook(scenario: "standard", autoConnect: true)
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "Standard"))
+        app.tapSessionControl("quality-menu")
+        XCTAssertTrue(app.buttons["Adaptive Quality"].waitToExist().isSelected)
+        app.buttons["Full Quality"].tap()
+        app.tapSessionControl("quality-menu")
+        XCTAssertTrue(app.buttons["Full Quality"].waitToExist().isSelected)
+    }
+
+    @MainActor
     func testFilesBrowseAndDownload() {
         let app = XCUIApplication.minibook(autoConnect: true)
         app.remoteDisplay.waitToExist()
@@ -924,8 +946,9 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
         app.buttons["show-trackpad"].waitToExist().tap()
         let pad = app.element("deck-trackpad").waitToExist()
-        let picture = app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.2))
-        let trackpad = pad.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.95))
+        // More opens at the toolbar's leading end.
+        let picture = app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.2))
+        let trackpad = pad.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.95))
         for outside in [picture, trackpad] {
             app.buttons["more-menu"].waitToExist().tap()
             let item = app.buttons["Compose Text…"].firstMatch.waitToExist()

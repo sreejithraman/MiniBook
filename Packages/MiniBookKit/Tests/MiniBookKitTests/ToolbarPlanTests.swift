@@ -118,6 +118,15 @@ import Testing
         #expect(DesktopSlide.workspace(1, along: numbers, from: nil) == 1)
         #expect(DesktopSlide.workspace(2, along: [], from: 3) == nil)
     }
+
+    @Test func moreWorkspacesThanFitShowThoseAroundTheFinger() {
+        let numbers = Array(1...10)
+        #expect(DesktopSlide.window(of: numbers, around: 6, count: 10) == numbers)
+        #expect(DesktopSlide.window(of: numbers, around: 1, count: 5) == [1, 2, 3, 4, 5])
+        #expect(DesktopSlide.window(of: numbers, around: 6, count: 5) == [4, 5, 6, 7, 8])
+        #expect(DesktopSlide.window(of: numbers, around: 10, count: 5) == [6, 7, 8, 9, 10])
+        #expect(DesktopSlide.window(of: numbers, around: nil, count: 5) == [1, 2, 3, 4, 5])
+    }
 }
 
 /// ⌘Tab under a sliding finger, as it reaches the Mac.
@@ -145,7 +154,7 @@ import Testing
         let (model, session) = try await connected()
         defer { model.disconnect() }
         model.beginAppSwitch()
-        #expect(model.appSwitch?.offset == 1)
+        #expect(model.appSwitchOffset == 1)
         #expect(keys(session) == ["⌘↓", "⇥↓", "⇥↑"])
         model.moveAppSwitch(to: 3)
         model.moveAppSwitch(to: 3)
@@ -158,7 +167,7 @@ import Testing
         #expect(tabs.map(\.modifiers.hasShift) == [false, false, false, false, false, false, true, true])
         model.finishAppSwitch()
         #expect(keys(session).last == "⌘↑" && keys(session).count { $0 == "⌘↑" } == 1)
-        #expect(model.appSwitch == nil && !model.hasHeldKeys)
+        #expect(model.appSwitchOffset == nil && !model.hasHeldKeys)
     }
 
     @Test func aCancelledSlideGoesBackToTheAppInFrontFirst() async throws {
@@ -168,7 +177,7 @@ import Testing
         model.moveAppSwitch(to: 2)
         model.cancelAppSwitch()
         #expect(keys(session).suffix(7) == ["⇧↓", "⇥↓", "⇥↑", "⇥↓", "⇥↑", "⇧↑", "⌘↑"])
-        #expect(model.appSwitch == nil && !model.hasHeldKeys)
+        #expect(model.appSwitchOffset == nil && !model.hasHeldKeys)
         let count = keys(session).count
         model.cancelAppSwitch()
         model.finishAppSwitch()
@@ -181,7 +190,7 @@ import Testing
         model.beginAppSwitch()
         model.releaseAllInput()
         #expect(keys(session) == ["⌘↓", "⇥↓", "⇥↑", "⇧↓", "⇥↓", "⇥↑", "⇧↑", "⌘↑"])
-        #expect(model.appSwitch == nil)
+        #expect(model.appSwitchOffset == nil)
     }
 
     @Test func aLatchedShiftDoesNotTurnTheSlideAround() async throws {
@@ -194,15 +203,36 @@ import Testing
         model.finishAppSwitch()
     }
 
-    @Test func aCommandKeyHeldOnAKeyboardStaysHeld() async throws {
+    /// A slide holds a ⌘ of its own, whatever a keyboard holds, and in whichever order they come up.
+    @Test func keysHeldOnAKeyboardNeitherTurnTheSlideAroundNorEndIt() async throws {
         let (model, session) = try await connected()
         defer { model.disconnect() }
+        model.keyDown(.leftShift, source: .hardware)
         model.keyDown(.leftCommand, source: .hardware)
         model.beginAppSwitch()
-        model.finishAppSwitch()
-        #expect(keys(session) == ["⌘↓", "⇥↓", "⇥↑"])
+        #expect(keys(session) == ["⇧↓", "⌘↓", "⌘↑", "⇧↑", "⌘↓", "⇥↓", "⇥↑"])
         model.keyUp(.leftCommand, source: .hardware)
-        #expect(keys(session).last == "⌘↑")
+        model.synchronizeHardwareModifiers([])
+        model.moveAppSwitch(to: 2)
+        #expect(model.appSwitchOffset == 2)
+        let tabs = session.receivedInput.compactMap(\.key).filter { $0.key == .tab }
+        #expect(tabs.allSatisfy { $0.modifiers.hasCommand && !$0.modifiers.hasShift })
+        model.finishAppSwitch()
+        #expect(keys(session).last == "⌘↑" && !model.hasHeldKeys)
+    }
+
+    /// The Mac takes any ⌘ coming up as the end of it. A Tab after that would be typed.
+    @Test func aCommandKeyPressedMeanwhileEndsTheSlideAsItComesUp() async throws {
+        let (model, session) = try await connected()
+        defer { model.disconnect() }
+        model.beginAppSwitch()
+        model.keyDown(.rightCommand, source: .hardware)
+        model.keyUp(.rightCommand, source: .hardware)
+        #expect(model.appSwitchOffset == nil && !model.hasHeldKeys)
+        let count = keys(session).count
+        model.moveAppSwitch(to: 3)
+        model.cancelAppSwitch()
+        #expect(keys(session).count == count)
     }
 
     @Test func nothingSwitchesWhileOnlyWatching() async throws {
@@ -210,6 +240,6 @@ import Testing
         model.disconnect()
         let count = keys(session).count
         model.beginAppSwitch()
-        #expect(model.appSwitch == nil && keys(session).count == count)
+        #expect(model.appSwitchOffset == nil && keys(session).count == count)
     }
 }

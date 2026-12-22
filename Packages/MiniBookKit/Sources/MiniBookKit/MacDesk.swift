@@ -300,6 +300,12 @@ public final class MacDesk {
     /// stop making sense.
     public private(set) var state: MacState?
 
+    /// Whether the front app in ``state`` is the one now: seen since the apps came on screen, and since
+    /// the last ⌘Tab.
+    public private(set) var isFrontCurrent = false
+    /// How often that has stopped being so. A look that began before says nothing of the time after.
+    @ObservationIgnored private var lapses = 0
+
     /// The apps' icons as PNG files, by bundle identifier. Kept across connections: an app's icon
     /// rarely changes while it runs.
     public private(set) var icons: [MacState.App.ID: Data] = [:]
@@ -441,6 +447,17 @@ public final class MacDesk {
         restart(after: Self.settleDelay)
     }
 
+    /// ⌘Tab was sent, and only the Mac knows which app that brought to the front.
+    func switchedApps() {
+        lapse()
+        changeSent()
+    }
+
+    private func lapse() {
+        isFrontCurrent = false
+        lapses += 1
+    }
+
     /// Looks once, or waits for the look under way, and says whether there is a Mac to see.
     func look() async -> Bool {
         guard let line else { return false }
@@ -459,7 +476,10 @@ public final class MacDesk {
     private func restart(after delay: Duration? = nil) {
         watch?.cancel()
         watch = nil
-        guard line != nil, isWatched else { return }
+        guard line != nil, isWatched else {
+            lapse()
+            return
+        }
         let clock = clock
         watch = Task { [weak self] in
             if let delay {
@@ -489,6 +509,7 @@ public final class MacDesk {
     /// Asks, and shows the answer unless something has changed since `changes`.
     private func ask(_ command: MacCommand, on line: Line, after changes: Int) async {
         guard line === self.line, !isGoingToSleep || command != .look else { return }
+        let lapses = lapses
         let reply = await reply(to: command, on: line)
         guard line === self.line, line.changes == changes else { return }
         if !hasReplied { hasReplied = true }
@@ -499,6 +520,7 @@ public final class MacDesk {
                 line.isDoubtful = false
                 line.isSuspect = false
                 if state != found { state = found }
+                if isWatched, lapses == self.lapses { isFrontCurrent = true }
                 fetchIcons(for: found, on: line)
             } else {
                 if line.isDoubtful { state = nil }

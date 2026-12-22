@@ -583,12 +583,7 @@ import Testing
         try await waitUntil { model.macDesk.state != nil }
         model.macDesk.beginWatching()
         defer { model.macDesk.endWatching() }
-        #expect(model.frontAppID == "com.apple.Safari")
-        // The toolbar names it only while the page keeps it current.
-        #expect(model.desktopPage == .apps && model.shownFrontApp?.name == "Safari")
-        model.setDeckPage(.trackpad)
-        #expect(model.shownFrontApp == nil && model.frontAppID != nil)
-        model.setDeckPage(.apps)
+        #expect(model.frontAppID == "com.apple.Safari" && model.desktopPage == .apps)
 
         model.switchToApp("com.apple.mail")
         #expect(model.frontAppID == "com.apple.mail")
@@ -613,6 +608,39 @@ import Testing
         model.prompts.reply(.trustHostKey(remember: true))
         try await waitUntil { model.macDesk.state != nil && !model.isOpeningWindows }
         return model
+    }
+
+    /// The toolbar names the app in front only while it is known to be: not what the page last saw
+    /// before it closed, nor what was in front before a ⌘Tab.
+    @Test func theToolbarNamesNoAppUntilTheMacHasSaidWhichIsInFront() async throws {
+        let scripted = ScriptedMac(), isHeldUp = Mutex(false)
+        let (model, _, _) = try await showingApps { command in
+            while isHeldUp.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(5)) }
+            return scripted.run(command)
+        }
+        defer { model.disconnect() }
+        #expect(model.shownFrontApp == nil && model.frontAppID != nil, "nothing is watching yet")
+        model.macDesk.beginWatching()
+        try await waitUntil { model.shownFrontApp?.name == "Safari" }
+        model.macDesk.endWatching()
+        #expect(model.shownFrontApp == nil)
+
+        _ = scripted.run(#"open -b "com.apple.mail""#)
+        isHeldUp.withLock { $0 = true }
+        model.macDesk.beginWatching()
+        defer { model.macDesk.endWatching() }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(model.shownFrontApp == nil && model.frontAppID == "com.apple.Safari")
+        isHeldUp.withLock { $0 = false }
+        try await waitUntil { model.shownFrontApp?.name == "Mail" }
+
+        model.beginAppSwitch()
+        model.finishAppSwitch()
+        #expect(model.shownFrontApp == nil)
+        _ = scripted.run(#"open -b "com.apple.Music""#)
+        try await waitUntil { model.shownFrontApp?.name == "Music" }
+        model.switchToPreviousApp()
+        #expect(model.shownFrontApp == nil)
     }
 
     /// Hide and Quit go to the app shown in front, and never as keys to one the Mac brought forward meanwhile.

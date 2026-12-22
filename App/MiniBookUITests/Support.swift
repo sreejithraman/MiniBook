@@ -215,10 +215,30 @@ extension XCUIApplication {
         Thread.sleep(forTimeInterval: 0.8)
     }
 
-    /// Enters full screen from More, which hides the title bar.
-    func enterFullScreen() {
-        tapSessionControl("enter-full-screen")
+    /// Enters full screen from More, which hides the title bar. A session in a window has none of its
+    /// own: `ifOffered` leaves it as it is, and the answer says so.
+    @discardableResult
+    func enterFullScreen(ifOffered: Bool = false) -> Bool {
+        showControls()
+        buttons["more-menu"].waitToExist().tap()
+        let enter = buttons["enter-full-screen"]
+        if ifOffered, !enter.waitForExistence(timeout: 5) {
+            closeMore()
+            return false
+        }
+        enter.waitToExist().tap()
         XCTAssertTrue(sessionTitle.waitForNonExistence(timeout: 5))
+        // A real computer has another title, so More says too.
+        buttons["more-menu"].waitToExist().tap()
+        buttons["exit-full-screen"].waitToExist()
+        closeMore()
+        return true
+    }
+
+    /// A tap beside the open menu closes it, and does nothing else.
+    func closeMore() {
+        coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.5)).tap()
+        XCTAssertTrue(buttons["Compose Text…"].firstMatch.waitForNonExistence(timeout: 5))
     }
 
     /// Leaves full screen from More.

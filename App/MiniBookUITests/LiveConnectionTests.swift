@@ -422,8 +422,7 @@ final class LiveConnectionTests: XCTestCase {
         Thread.sleep(forTimeInterval: 2)
         // Filled, a window may still sit under the system's menu bar: smaller than the screen, it
         // shows the session without bars already and offers no full screen of its own.
-        let ownFullScreen = app.navigationBars.firstMatch.waitForExistence(timeout: 3)
-        if ownFullScreen { app.enterFullScreen() }
+        let ownFullScreen = app.enterFullScreen(ifOffered: true)
         print("LIVE DROP FULL SCREEN: \(ownFullScreen ? "the app's own" : "a filled window under the menu bar"), window \(app.windows.firstMatch.frame)")
         files.activate()
         windowControls("com.apple.DocumentsApp").waitToExist().press(forDuration: 1.2)

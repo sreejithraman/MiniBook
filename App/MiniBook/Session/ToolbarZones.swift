@@ -12,21 +12,18 @@ extension SessionModel {
     /// What the toolbar has to show of this session, with its names measured at this text size.
     func toolbarContents(textSize: DynamicTypeSize, isLaptopRow: Bool = false, hasKeyPreviewToggle: Bool = false) -> ToolbarContents {
         let computer = ComputerMenu.length(of: ComputerMenu.name(of: self, isLaptopRow: isLaptopRow), textSize: textSize)
+        let context = commandContext
         return ToolbarContents(
             computerLength: computer,
-            desktopLength: hasDesktopZone ? DesktopZone.length(of: self, textSize: textSize) : nil,
+            // A Mac's apps, or an Omarchy desktop's workspaces. Other desktops have neither.
+            desktopLength: offersInput && context.desktop != .other ? DesktopZone.length(of: self, textSize: textSize) : nil,
             hasDisplays: layout.displays.count > 1,
-            pinnedCount: SessionCommandCatalog.pinnedCommands(in: commandContext).count,
+            pinnedCount: SessionCommandCatalog.pinnedCommands(in: context).count,
             pageCount: offersInput ? deckPages.count : 0,
             isTransferring: transfers.hasActivity,
             isLaptopRow: isLaptopRow,
             hasKeyPreviewToggle: hasKeyPreviewToggle
         )
-    }
-
-    /// A Mac's apps, or an Omarchy desktop's workspaces. Other desktops have neither.
-    fileprivate var hasDesktopZone: Bool {
-        offersInput && (showsWorkspaceStrip || commandContext.desktop == .mac)
     }
 }
 
@@ -119,8 +116,9 @@ struct WorkspaceSlide: Equatable {
     var selected: Int?
 }
 
-/// On a Mac, press and slide for ⌘Tab, with the app in front while the Apps page keeps it known. On an Omarchy desktop, the workspace on screen, with a slide
-/// to another. A tap shows the desktop's own page of the deck.
+/// On a Mac, press and slide for ⌘Tab, with the app in front while the Apps page keeps it known. On an
+/// Omarchy desktop, the workspace on screen, with a slide to another. A tap shows the desktop's own
+/// page of the deck.
 struct DesktopZone: View {
     let session: SessionModel
     let contents: ToolbarContents
@@ -135,14 +133,14 @@ struct DesktopZone: View {
 
     @State private var start = CGPoint.zero
     @State private var icons = AppIconImages()
-    @State private var taps = SecondTap<DeckPage>()
+    @State private var taps = SecondTap()
 
     private static let space = NamedCoordinateSpace.named("desktop-zone")
     private static let symbol: CGFloat = 26
 
     var body: some View {
         let length = plan.showsNames ? contents.desktopLength ?? ToolbarPlan.desktopSymbol : ToolbarPlan.desktopSymbol
-        let isOpen = session.appSwitch != nil || workspaces != nil
+        let isOpen = session.appSwitchOffset != nil || workspaces != nil
         HStack(spacing: 7) {
             symbol.frame(minWidth: Self.symbol)
             if plan.showsNames {
@@ -158,7 +156,7 @@ struct DesktopZone: View {
         .contentShape(.rect)
         .coordinateSpace(Self.space)
         .gesture(PressAndSlide(space: Self.space, isPressed: $isPressed, onChange: follow))
-        .sensoryFeedback(.selection, trigger: session.appSwitch?.offset) { _, new in new != nil }
+        .sensoryFeedback(.selection, trigger: session.appSwitchOffset) { _, new in new != nil }
         .sensoryFeedback(.selection, trigger: workspaces?.selected) { _, new in new != nil }
         // The number on it is as fresh as the map's.
         .onAppear { session.desk.beginWatching() }
@@ -206,14 +204,14 @@ struct DesktopZone: View {
         let steps = DesktopSlide.steps(vertical ? location.y - start.y : location.x - start.x)
         switch phase {
         case .tapped:
+            if let page = session.desktopPage, taps.undoesTheFirst(on: page, in: session) { return }
             tap()
         case .opened:
             start = location
             willSlide()
             if session.showsWorkspaceStrip {
-                let state = session.desk.state
-                workspaces = WorkspaceSlide(numbers: state?.shownWorkspaces ?? Array(1...5), current: state?.currentWorkspace,
-                                            selected: state?.currentWorkspace)
+                let current = session.desk.state?.currentWorkspace
+                workspaces = WorkspaceSlide(numbers: session.desk.shownWorkspaces, current: current, selected: current)
             } else {
                 session.beginAppSwitch()
             }
@@ -225,6 +223,7 @@ struct DesktopZone: View {
                 session.moveAppSwitch(to: 1 + steps)
             }
         case .lifted:
+            follow(.moved, location)
             if let slide = workspaces, let number = slide.selected, number != slide.current { session.goToWorkspace(number) }
             workspaces = nil
             session.finishAppSwitch()
@@ -239,7 +238,6 @@ struct DesktopZone: View {
             session.switchToPreviousApp()
             return
         }
-        guard !taps.isSecond(on: page) else { return }
         willChange()
         if page != session.deckPage {
             session.setDeckPage(page)
@@ -265,20 +263,27 @@ private struct DesktopZoneAccessibility: ViewModifier {
             .accessibilityAction { tap() }
             .accessibilityShowsLargeContentViewer { Label(title, systemImage: DesktopZone.systemImage(for: session)) }
             .accessibilityIdentifier("desktop-zone")
+        let isShown = session.desktopPage != nil && session.desktopPage == session.deckPage
         if session.showsWorkspaceStrip {
-            element
-                .accessibilityHint("Shows the workspaces. Swipe up or down to go to another one.")
-                .accessibilityAdjustableAction { direction in
-                    let state = session.desk.state
+            let hinted = element.accessibilityHint(isShown ? "Hides the workspaces" : "Shows the workspaces")
+            if let current = session.desk.state?.currentWorkspace {
+                hinted.accessibilityAdjustableAction { direction in
                     let step = direction == .increment ? 1 : -1
-                    guard let number = DesktopSlide.workspace(step, along: state?.shownWorkspaces ?? Array(1...5), from: state?.currentWorkspace),
-                          number != state?.currentWorkspace else { return }
+                    guard let number = DesktopSlide.workspace(step, along: session.desk.shownWorkspaces, from: current),
+                          number != current else { return }
                     session.goToWorkspace(number)
                 }
+            } else {
+                // Without SSH nobody knows which one the next is from.
+                hinted.accessibilityActions {
+                    ForEach(session.desk.shownWorkspaces, id: \.self) { number in
+                        Button("Workspace \(number)") { session.goToWorkspace(number) }
+                    }
+                }
+            }
         } else {
-            element.accessibilityValue(session.shownFrontApp?.name ?? "").accessibilityHint(session.desktopPage == nil
-                ? Text("Switches to the app used before. Press and slide for the others.")
-                : Text("Shows the apps. Press and slide to switch."))
+            element.accessibilityValue(session.shownFrontApp?.name ?? "")
+                .accessibilityHint(session.desktopPage == nil ? "Switches to the app used before" : isShown ? "Hides the apps" : "Shows the apps")
                 .accessibilityAction(named: "Switch to Last App") { session.switchToPreviousApp() }
         }
     }
@@ -297,7 +302,7 @@ struct DesktopSlidePanel: View {
             if let workspaces {
                 numbers(workspaces)
                 Text(workspaces.selected.map { String(localized: "Workspace \($0)") } ?? String(localized: "Slide to choose a workspace"))
-            } else if let offset = session.appSwitch?.offset {
+            } else if let offset = session.appSwitchOffset {
                 HStack(spacing: 8) {
                     Image(systemName: "chevron.backward").foregroundStyle(offset < 1 ? .primary : .tertiary)
                     cap("command", isHeld: true)
@@ -318,17 +323,18 @@ struct DesktopSlidePanel: View {
         // Workspaces and the Mac's switcher both run from left to right, as the finger does.
         .environment(\.layoutDirection, .leftToRight)
         .dynamicTypeSize(...ToolbarName.largest)
-        .allowsHitTesting(false)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("desktop-slide")
     }
 
     private func numbers(_ slide: WorkspaceSlide) -> some View {
-        // As big as the Mac's switcher has its icons, unless there are too many for the screen.
-        let spacing: CGFloat = 8
-        let size = min(44, max(24, (room - 24) / CGFloat(max(1, slide.numbers.count)) - spacing))
+        // As big as the Mac's switcher has its icons, unless there are too many for the screen. The
+        // smallest leave out those furthest from the finger.
+        let spacing: CGFloat = 8, least: CGFloat = 24, width = room - 24 + spacing
+        let numbers = DesktopSlide.window(of: slide.numbers, around: slide.selected, count: max(1, Int(width / (least + spacing))))
+        let size = min(44, max(least, width / CGFloat(max(1, numbers.count)) - spacing))
         return HStack(spacing: spacing) {
-            ForEach(slide.numbers, id: \.self) { number in
+            ForEach(numbers, id: \.self) { number in
                 let isSelected = number == slide.selected
                 Text(verbatim: "\(number)")
                     .font(.system(size: size * 0.45, weight: .bold, design: .rounded))

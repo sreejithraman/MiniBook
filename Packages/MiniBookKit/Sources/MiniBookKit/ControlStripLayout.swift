@@ -53,7 +53,7 @@ public struct ControlStripLayout: Sendable {
         column = systemColumn ?? bounds
         // The keyboard and the way back, beside a transfer's progress.
         let handle = CGFloat((contents.pageCount > 0 ? 2 : 1) + (contents.isTransferring ? 1 : 0)) * ToolbarPlan.button
-        let least = collapsed ? handle : ToolbarPlan.leastLengths(for: contents).any
+        let least = collapsed ? handle : ToolbarPlan.leastLength(for: contents)
         let side = position.edge.isVertical
         if side && column.height < least && row.width > column.height {
             edge = .bottom
@@ -78,7 +78,7 @@ public struct ControlStripLayout: Sendable {
 
     /// Whether a column this long can hold the toolbar without giving up Zoom.
     public func fits(columnOf height: CGFloat) -> Bool {
-        height >= (isCollapsed ? frame.height : ToolbarPlan.leastLengths(for: contents).withZoom)
+        isCollapsed ? height >= frame.height : ToolbarPlan.fitting(height, contents: contents, vertical: true).showsZoom
     }
 
     /// While dragging the toolbar follows the finger without rotating under it.

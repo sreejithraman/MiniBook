@@ -104,7 +104,7 @@ import Testing
         let commands: [SessionCommand] = [
             .toggleInputMode, .paste, .zoom, .fullScreen, .files, .mute, .view, .quality, .composeText, .dictate, .showWindows, .showApps,
             .collapseControls, .desktopOnly, .pictureInPicture, .highDynamicRange, .curtain, .keyboardShortcuts,
-            .gestureGuide, .disconnect, .pinnedKeys,
+            .gestureGuide, .disconnect, .pinnedKeys, .connection,
         ] + ShortcutCatalog.all.map(SessionCommand.shortcut) + RemoteAction.allCases.map(SessionCommand.remoteAction)
             + [AccessoryPage.keys, .functionKeys, .moreKeys].map(SessionCommand.accessoryPage)
             + ModifierLatch.Modifier.allCases.map(SessionCommand.modifier)
@@ -170,7 +170,7 @@ import Testing
             .pictureInPicture, .highDynamicRange,
             .remoteAction(.missionControl), .remoteAction(.lockScreen), .curtain,
             .pinnedKeys, .keyboardShortcuts, .files, .mute,
-            .gestureGuide, .disconnect,
+            .gestureGuide, .connection, .disconnect,
         ])
         #expect(Catalog.viewMenuIncludesZoom(shortest) && !Catalog.viewMenuIncludesZoom(wide))
         // With Zoom on the toolbar, View is only for choosing displays.
@@ -189,6 +189,7 @@ import Testing
             contents.isLaptopRow = isLaptopRow
             for plan in ToolbarPlan.ladder(for: contents, vertical: false) {
                 let more = flat(Catalog.moreMenu(plan, in: mac))
+                #expect(plan.showsComputer != more.contains(.connection))
                 #expect(plan.showsTouchMode != more.contains(.toggleInputMode))
                 #expect(plan.showsZoom != Catalog.viewMenuIncludesZoom(plan))
                 #expect((plan.showsZoom && plan.showsDisplays) != more.contains(.view))
@@ -196,6 +197,13 @@ import Testing
                 #expect(Set(more).count == more.count)
             }
         }
+    }
+
+    /// It echoes what it is sent on the screen, passwords too.
+    @Test func theDemoHasNoPasteInMore() {
+        var demo = mac
+        demo.capabilities.remove(.devicePaste)
+        for plan in [nil, wide, shortest] { #expect(!flat(Catalog.moreMenu(plan, in: demo)).contains(.paste)) }
     }
 
     @Test func aTransfersProgressOpensFilesInPlaceOfMore() {

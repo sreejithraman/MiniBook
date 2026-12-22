@@ -16,7 +16,7 @@ struct PanelSwitch: View {
 
     @State private var target: DeckPage?
     @State private var size = CGSize.zero
-    @State private var taps = SecondTap<DeckPage>()
+    @State private var taps = SecondTap()
     @Environment(\.layoutDirection) private var layoutDirection
 
     private static let space = NamedCoordinateSpace.named("panel-switch")
@@ -31,7 +31,7 @@ struct PanelSwitch: View {
                 )
                 switch phase {
                 case .tapped:
-                    if let page { choose(page) }
+                    if let page, !taps.undoesTheFirst(on: page, in: session) { choose(page) }
                 case .opened, .moved:
                     target = page
                 case .lifted:
@@ -46,21 +46,22 @@ struct PanelSwitch: View {
     }
 
     private func choose(_ page: DeckPage) {
-        guard !taps.isSecond(on: page) else { return }
         willChange()
         if page == session.deckPage { session.setInputPanel(.hidden) } else { session.setDeckPage(page) }
     }
 }
 
-/// Tells the second of two quick taps on a control that moves the toolbar. It can land before the
-/// toolbar has moved, and would undo what the first one did.
-struct SecondTap<Target: Equatable> {
-    private var last: (target: Target, time: ContinuousClock.Instant)?
+/// Tells the second of two quick taps on a control that shows or hides a panel, which moves the
+/// toolbar. It can land before the toolbar has moved, and would undo what the first one did.
+struct SecondTap {
+    private var last: (page: DeckPage, shows: Bool, time: ContinuousClock.Instant)?
 
-    mutating func isSecond(on target: Target) -> Bool {
-        let now = ContinuousClock.now
-        if let last, last.target == target, now - last.time < .milliseconds(400) { return true }
-        last = (target, now)
+    @MainActor mutating func undoesTheFirst(on page: DeckPage, in session: SessionModel) -> Bool {
+        // The laptop row stays where it is.
+        guard !session.uiState.isDeckDocked else { return false }
+        let now = ContinuousClock.now, shows = page != session.deckPage
+        if let last, last.page == page, last.shows != shows, now - last.time < .milliseconds(400) { return true }
+        last = (page, shows, now)
         return false
     }
 }

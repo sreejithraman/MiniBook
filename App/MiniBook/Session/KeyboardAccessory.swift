@@ -36,7 +36,7 @@ struct KeyboardAccessoryBar: View {
                     .id(session.uiState.accessoryPage)
 
                 if transferring {
-                    StripTransferIndicator(session: session, compact: true)
+                    StripTransferIndicator(session: session)
                         .frame(width: 44)
                 }
                 SessionMoreMenu(session: session)
@@ -131,7 +131,7 @@ struct KeyboardAccessoryBar: View {
             ModifierKeyCap(session: session, modifier: modifier)
                 .frame(width: compact ? nil : 40)
         case .paste:
-            pasteButton
+            SessionPasteControl(session: session)
         case .accessoryPage(.keys):
             modifierPageButton(compact: compact)
         case .accessoryPage(let target):
@@ -177,12 +177,6 @@ struct KeyboardAccessoryBar: View {
         .buttonStyle(KeyCapButtonStyle())
         .accessibilityLabel(name)
         .accessibilityIdentifier("accessory-page-\(target.rawValue)")
-    }
-
-    /// The system paste control: hands over the clipboard without the "Allow Paste" prompt. Shown
-    /// in every clipboard mode; with sharing off it types the text instead.
-    private var pasteButton: some View {
-        SessionPasteControl(session: session)
     }
 }
 

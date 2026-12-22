@@ -28,7 +28,7 @@ struct GestureGuide: View {
                         instruction("plus.magnifyingglass", "Zoom", "Pinch the desktop to zoom. Choose Scale to Fit to see the whole desktop.")
                     }
                     if !session.uiState.isDeckDocked {
-                        instruction("arrow.up.and.down.and.arrow.left.and.right", "Move the Toolbar", "Drag any part of the toolbar to another edge. Tap the double chevron to collapse or reopen it.")
+                        instruction("arrow.up.and.down.and.arrow.left.and.right", "Move the Toolbar", "Drag the double chevron to another edge and the toolbar follows. Tap it to collapse or reopen the toolbar.")
                     }
                     if session.acceptsInput, session.showsWorkspaceStrip {
                         instruction("rectangle.split.3x1", "Change Workspace", "Press the workspace in the toolbar, slide along to another and lift. Tap it to see them all.")
@@ -53,7 +53,7 @@ struct GestureGuide: View {
                         instruction("command", "Modifier Keys", "Tap once for the next key, twice to lock, and again to release.")
                         instruction("square.and.pencil", "Compose Text", "Type or dictate on this device, then tap Send to type the finished text on the computer.")
                         if !session.computer.isDemo {
-                            instruction("doc.on.clipboard", "Paste", "Choose Paste in More to paste from this device. Tap ⌘V below the trackpad to paste from the computer’s clipboard.")
+                            instruction("doc.on.clipboard", "Paste", "Choose Paste in More to paste from this device, or tap the clipboard above the keyboard as you type. Tap ⌘V below the trackpad to paste from the computer’s clipboard.")
                         }
                     }
                 }

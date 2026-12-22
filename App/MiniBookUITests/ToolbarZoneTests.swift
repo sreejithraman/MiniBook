@@ -20,11 +20,11 @@ final class ToolbarZoneTests: XCTestCase {
 
     /// Slides `distance` points along the toolbar from the middle of the Desktop zone.
     @MainActor
-    private func slide(_ app: XCUIApplication, by distance: CGFloat) {
+    private func slide(_ app: XCUIApplication, by distance: CGFloat, afterHolding hold: TimeInterval = 0.6) {
         let strip = app.element("control-strip").frame
         let offset = strip.width > strip.height ? CGVector(dx: distance, dy: 0) : CGVector(dx: 0, dy: distance)
         let start = app.element("desktop-zone").coordinate(withNormalizedOffset: centre)
-        start.press(forDuration: 0.6, thenDragTo: start.withOffset(offset))
+        start.press(forDuration: hold, thenDragTo: start.withOffset(offset))
     }
 
     @MainActor
@@ -37,6 +37,9 @@ final class ToolbarZoneTests: XCTestCase {
         XCTAssertTrue(app.waitForRemoteDisplay(containing: " 4 key presses, 0 clicks"), "\(app.remoteDisplay.value ?? "")")
         XCTAssertTrue(app.element("desktop-slide").waitForNonExistence(timeout: 5))
         XCTAssertEqual(app.element("control-strip").frame, strip, "the toolbar must not move with the finger")
+        // At once, the slide counts from where the finger came down.
+        slide(app, by: 63, afterHolding: 0.05)
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 8 key presses, 0 clicks"), "\(app.remoteDisplay.value ?? "")")
         // ⌘ is up again: a key types.
         app.typeFirstHardwareKey()
         let zone = app.element("desktop-zone")
@@ -46,7 +49,7 @@ final class ToolbarZoneTests: XCTestCase {
         Thread.sleep(forTimeInterval: 0.8)
         zone.tap()
         XCTAssertTrue(apps.waitForNonExistence(timeout: 5))
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 5 key presses, 0 clicks"), "\(app.remoteDisplay.value ?? "")")
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 9 key presses, 0 clicks"), "\(app.remoteDisplay.value ?? "")")
     }
 
     @MainActor
@@ -101,7 +104,10 @@ final class ToolbarZoneTests: XCTestCase {
         let app = connect()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
         let strip = app.element("control-strip")
-        for button in strip.buttons.allElementsBoundByIndex { XCTAssertFalse(button.label.isEmpty, button.identifier) }
+        // A menu has a button of the system's inside it, which only the outer one speaks for.
+        let controls = strip.children(matching: .button).allElementsBoundByIndex
+        XCTAssertGreaterThan(controls.count, 5)
+        XCTAssertTrue(controls.allSatisfy { !$0.label.isEmpty }, strip.debugDescription)
         XCTAssertEqual(app.element("desktop-zone").label, "App Switcher")
         let frame = strip.frame
         try app.performAccessibilityAudit(for: [.sufficientElementDescription, .trait]) { issue in
@@ -134,7 +140,24 @@ final class ToolbarZoneTests: XCTestCase {
             XCTAssertTrue(row.insetBy(dx: -1, dy: -1).contains(app.element(id).frame), id)
         }
         XCTAssertFalse(app.buttons["hide-panel"].exists, "the lower pane always shows a panel")
+        // The row does not move, so the second of two quick taps counts.
+        app.element("desktop-zone").doubleTap()
+        app.element("mac-keyboard").waitToExist()
+        XCTAssertTrue(app.element("mac-apps").waitForNonExistence(timeout: 5))
         menu.tap()
         app.buttons["Disconnect"].waitToExist()
+    }
+
+    /// Where the toolbar has no room for the computer, More says how the session is connected.
+    @MainActor
+    func testMoreSaysHowTheSessionIsConnectedWhereTheToolbarHasNoRoom() throws {
+        let app = connect()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        app.enterFullScreen()
+        try XCTSkipIf(app.element("control-strip").buttons["connection-menu"].exists, "This toolbar has room for the computer")
+        app.buttons["more-menu"].tap()
+        app.menuItem("Connection").tap()
+        let mode = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "High Performance"))
+        XCTAssertTrue(mode.firstMatch.waitForExistence(timeout: 5))
     }
 }

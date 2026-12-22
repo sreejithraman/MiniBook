@@ -8,7 +8,7 @@ import UIKit
 /// lifting the finger closes it again. The zoom control and the switch between the keyboard, the
 /// trackpad and the map work this way, so that one habit does for all of them.
 ///
-/// Locations are in `space`. The control says what it is to VoiceOver itself.
+/// It opens where the finger came down. Locations are in `space`. The control says what it is to VoiceOver itself.
 struct PressAndSlide: UIGestureRecognizerRepresentable {
     enum Phase { case tapped, opened, moved, lifted, cancelled }
 
@@ -27,7 +27,10 @@ struct PressAndSlide: UIGestureRecognizerRepresentable {
     func handleUIGestureRecognizerAction(_ recognizer: PressAndSlideRecognizer, context: Context) {
         let location = context.converter.location(in: space)
         switch recognizer.state {
-        case .began: onChange(.opened, location)
+        case .began:
+            let travel = recognizer.travel
+            onChange(.opened, CGPoint(x: location.x - travel.width, y: location.y - travel.height))
+            if travel != .zero { onChange(.moved, location) }
         case .changed: onChange(.moved, location)
         case .ended: onChange(recognizer.isTap ? .tapped : .lifted, location)
         case .cancelled: onChange(.cancelled, location)
@@ -44,6 +47,8 @@ final class PressAndSlideRecognizer: UIGestureRecognizer {
 
     var onPress: (Bool) -> Void = { _ in }
     private(set) var isTap = false
+    /// From where the finger came down.
+    private(set) var travel = CGSize.zero
     private var start = CGPoint.zero
     private var timer: Task<Void, Never>?
 
@@ -63,12 +68,13 @@ final class PressAndSlideRecognizer: UIGestureRecognizer {
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
         guard let touch = touches.first else { return }
+        let point = touch.location(in: nil)
+        travel = CGSize(width: point.x - start.x, height: point.y - start.y)
         guard state == .possible else {
             state = .changed
             return
         }
-        let point = touch.location(in: nil)
-        if hypot(point.x - start.x, point.y - start.y) > Self.slop { state = .began }
+        if hypot(travel.width, travel.height) > Self.slop { state = .began }
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
@@ -85,6 +91,7 @@ final class PressAndSlideRecognizer: UIGestureRecognizer {
         timer?.cancel()
         timer = nil
         isTap = false
+        travel = .zero
         onPress(false)
     }
 

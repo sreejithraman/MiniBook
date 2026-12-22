@@ -124,6 +124,8 @@ public enum SessionCommand: Sendable, Hashable {
     case shortcut(Shortcut)
     /// A menu of the pinned commands, where the toolbar has no room for even one button for them.
     case pinnedKeys
+    /// A menu of how the session is connected, where the toolbar has no room for the computer's own.
+    case connection
 
     /// Stable across launches and versions, for anything that saves or names a command.
     public var id: String {
@@ -155,6 +157,7 @@ public enum SessionCommand: Sendable, Hashable {
         case .omarchy(let shortcut): shortcut.shortcut.id
         case .shortcut(let shortcut): shortcut.id
         case .pinnedKeys: "pinnedKeys"
+        case .connection: "connection"
         }
     }
 
@@ -202,6 +205,7 @@ public enum SessionCommand: Sendable, Hashable {
         case .shortcut(let shortcut) where shortcut.id == "screenshots.selection": String(localized: "Screenshot", bundle: #bundle)
         case .shortcut(let shortcut): shortcut.title
         case .pinnedKeys: String(localized: "Keys", bundle: #bundle)
+        case .connection: String(localized: "Connection", bundle: #bundle)
         }
     }
 
@@ -247,6 +251,7 @@ public enum SessionCommand: Sendable, Hashable {
         case .omarchy(.menu): nil
         case .shortcut(let shortcut): Self.shortcutSymbols[shortcut.id]
         case .pinnedKeys: "command"
+        case .connection: "info.circle"
         }
     }
 
@@ -282,6 +287,7 @@ public enum SessionCommand: Sendable, Hashable {
         case .curtain: "curtain-mode"
         case .gestureGuide: "guide-in-menu"
         case .pinnedKeys: "pinned-keys"
+        case .connection: "connection-details"
         // The paste and zoom controls, the pinned keys, the keys row and the workspace strip name their
         // own parts.
         case .paste, .zoom, .remoteAction, .keyboardShortcuts, .disconnect, .accessoryPage, .key, .modifier, .omarchy, .shortcut: nil
@@ -319,7 +325,8 @@ public enum SessionCommand: Sendable, Hashable {
         case .remoteAction: CommandAvailability(enabledBy: .input)
         case .omarchy: CommandAvailability(desktops: [.omarchy], enabledBy: .input)
         // View always has the zoom commands to hold, whether or not there are displays to choose from.
-        case .view, .fullScreen, .files, .collapseControls, .desktopOnly, .disconnect, .accessoryPage:
+        case .view, .fullScreen, .files, .collapseControls, .desktopOnly, .disconnect, .accessoryPage,
+             .connection:
             CommandAvailability()
         }
     }
@@ -504,7 +511,8 @@ public enum SessionCommandCatalog {
         if !context.isTransferring { tools.append(.files) }
         if isAvailable(.mute, in: context) { tools.append(.mute) }
         groups.append(SessionCommandGroup(id: .tools, kind: .inline, commands: tools))
-        groups.append(SessionCommandGroup(id: .session, kind: .section(nil), commands: [.gestureGuide, .disconnect]))
+        let connection: [SessionCommand] = plan?.showsComputer == false ? [.connection] : []
+        groups.append(SessionCommandGroup(id: .session, kind: .section(nil), commands: [.gestureGuide] + connection + [.disconnect]))
         return groups
     }
 
@@ -598,7 +606,6 @@ extension SessionModel {
         )
     }
 
-
     /// Whether the command's state is on: muted, direct input, full screen and so on.
     public func isOn(_ command: SessionCommand) -> Bool {
         switch command {
@@ -614,7 +621,7 @@ extension SessionModel {
         }
     }
 
-    /// Carries out a command that acts at once. Menus (Paste, View, Quality, Keyboard Shortcuts, Keys)
+    /// Carries out a command that acts at once. Menus (Paste, View, Quality, Keyboard Shortcuts, Keys, Connection)
     /// act through their items instead.
     public func run(_ command: SessionCommand) {
         switch command {
@@ -640,7 +647,7 @@ extension SessionModel {
         // On another desktop the shortcut would still be typed: Close is Command-W on a Mac.
         case .omarchy(let shortcut): if desktopKind == .omarchy { perform(shortcut) }
         case .shortcut(let shortcut): perform(shortcut)
-        case .paste, .view, .quality, .keyboardShortcuts, .pinnedKeys: break
+        case .paste, .view, .quality, .keyboardShortcuts, .pinnedKeys, .connection: break
         }
     }
 }

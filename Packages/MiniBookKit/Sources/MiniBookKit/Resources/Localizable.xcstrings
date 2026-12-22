@@ -44,6 +44,7 @@
     "Connected" : {},
     "Connected in %@ Mode" : {},
     "Connecting…" : {},
+    "Connection" : {},
     "Connection Lost" : {},
     "Connection Timed Out" : {},
     "Connection Wouldn’t Be Encrypted" : {},
