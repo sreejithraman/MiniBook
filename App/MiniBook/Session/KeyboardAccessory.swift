@@ -15,49 +15,6 @@ import MiniBookKit
 struct KeyboardAccessoryBar: View {
     let session: SessionModel
 
-    private static let editingKeys: [(key: KeyCode, title: String, name: String, image: String?)] = [
-        (.escape, String(localized: "esc"), String(localized: "Escape"), nil),
-        (.tab, String(localized: "tab"), String(localized: "Tab"), "arrow.right.to.line"),
-    ]
-
-    private static let arrowKeys: [(key: KeyCode, name: String, image: String)] = [
-        (.leftArrow, String(localized: "Left Arrow"), "arrow.left"),
-        (.downArrow, String(localized: "Down Arrow"), "arrow.down"),
-        (.upArrow, String(localized: "Up Arrow"), "arrow.up"),
-        (.rightArrow, String(localized: "Right Arrow"), "arrow.right"),
-    ]
-
-    private static let functionKeys: [KeyCode] = [.f1, .f2, .f3, .f4, .f5, .f6, .f7, .f8, .f9, .f10, .f11, .f12]
-
-    /// The "More Keys" page, in groups: every key with a meaning on the wire (an X11 keysym) that
-    /// neither the system keyboard nor the other pages have.
-    private static let moreKeyGroups: [[(key: KeyCode, title: String, name: String)]] = [
-        [
-            (.home, String(localized: "home"), String(localized: "Home")), (.end, String(localized: "end"), String(localized: "End")),
-            (.pageUp, String(localized: "pg up"), String(localized: "Page Up")), (.pageDown, String(localized: "pg dn"), String(localized: "Page Down")),
-            (.insert, String(localized: "ins"), String(localized: "Insert (Help on a Mac)")),
-        ],
-        [
-            (.f13, "F13", "F13"), (.f14, "F14", "F14"), (.f15, "F15", "F15"), (.f16, "F16", "F16"),
-            (.f17, "F17", "F17"), (.f18, "F18", "F18"), (.f19, "F19", "F19"), (.f20, "F20", "F20"),
-        ],
-        [
-            (.printScreen, String(localized: "prt sc"), String(localized: "Print Screen")), (.scrollLock, String(localized: "scr lk"), String(localized: "Scroll Lock")),
-            (.pause, String(localized: "pause"), String(localized: "Pause")), (.application, String(localized: "menu"), String(localized: "Menu")), (.capsLock, String(localized: "caps"), String(localized: "Caps Lock")),
-        ],
-        [
-            (.keypadNumLock, String(localized: "clear"), String(localized: "Keypad Clear (Num Lock)")), (.keypadEqual, "=", String(localized: "Keypad Equals")),
-            (.keypadSlash, "÷", String(localized: "Keypad Divide")), (.keypadAsterisk, "×", String(localized: "Keypad Multiply")),
-            (.keypad7, "7", String(localized: "Keypad 7")), (.keypad8, "8", String(localized: "Keypad 8")), (.keypad9, "9", String(localized: "Keypad 9")),
-            (.keypadHyphen, "−", String(localized: "Keypad Minus")),
-            (.keypad4, "4", String(localized: "Keypad 4")), (.keypad5, "5", String(localized: "Keypad 5")), (.keypad6, "6", String(localized: "Keypad 6")),
-            (.keypadPlus, "+", String(localized: "Keypad Plus")),
-            (.keypad1, "1", String(localized: "Keypad 1")), (.keypad2, "2", String(localized: "Keypad 2")), (.keypad3, "3", String(localized: "Keypad 3")),
-            (.keypad0, "0", String(localized: "Keypad 0")), (.keypadPeriod, ".", String(localized: "Keypad Decimal Point")),
-            (.keypadEnter, String(localized: "enter"), String(localized: "Keypad Enter")),
-        ],
-    ]
-
     var body: some View {
         GeometryReader { proxy in
             let transferring = session.transfers.hasActivity
@@ -145,73 +102,53 @@ struct KeyboardAccessoryBar: View {
 
     @ViewBuilder
     private func keyContent(compact: Bool) -> some View {
-        switch session.uiState.accessoryPage {
-        case .keys: keysPage(compact: compact)
-        case .functionKeys: functionPage(compact: compact)
-        case .moreKeys: moreKeysPage(compact: compact)
-        }
-    }
-
-    @ViewBuilder
-    private func keysPage(compact: Bool) -> some View {
-        // On a portrait phone, fit Escape, Tab, Command and all four arrows first.
-        let keyWidth: CGFloat? = compact ? nil : 40
-        ForEach(Self.editingKeys, id: \.name) { entry in
-            SessionKeyCap(session: session, key: entry.key, title: entry.title, name: entry.name, systemImage: entry.image)
-                .frame(width: keyWidth)
-        }
-        if !compact { otherModifiers(width: keyWidth) }
-        ModifierKeyCap(session: session, modifier: .command)
-            .frame(width: keyWidth)
-        ForEach(Self.arrowKeys, id: \.name) { entry in
-            SessionKeyCap(session: session, key: entry.key, title: "", name: entry.name, systemImage: entry.image)
-                .frame(width: keyWidth)
-        }
-        if session.offersDevicePaste { pasteButton }
-        if compact { otherModifiers(width: keyWidth) } else { separator }
-        SessionKeyCap(session: session, key: .deleteForward, title: String(localized: "del"),
-                      name: String(localized: "Forward Delete"), systemImage: "delete.forward")
-            .frame(width: compact ? nil : 42)
-        if !compact {
-            pageButton(name: String(localized: "Function Keys"), target: .functionKeys) {
-                Text("F1–F12")
-            }
-            .fixedSize(horizontal: true, vertical: false)
-        }
-    }
-
-    private func otherModifiers(width: CGFloat?) -> some View {
-        ForEach(ModifierLatch.Modifier.allCases.filter { $0 != .command }, id: \.self) { modifier in
-            ModifierKeyCap(session: session, modifier: modifier)
-                .frame(width: width)
-        }
-    }
-
-    @ViewBuilder
-    private func functionPage(compact: Bool) -> some View {
-        modifierPageButton(compact: compact)
-        if !compact { separator }
-        ForEach(Array(Self.functionKeys.enumerated()), id: \.offset) { index, key in
-            SessionKeyCap(session: session, key: key, title: "F\(index + 1)", name: "F\(index + 1)")
-                .frame(width: compact ? nil : 42)
-        }
-    }
-
-    @ViewBuilder
-    private func moreKeysPage(compact: Bool) -> some View {
-        modifierPageButton(compact: compact)
-        ForEach(Array(Self.moreKeyGroups.enumerated()), id: \.offset) { index, group in
-            if !compact { separator }
-            if !compact, index == Self.moreKeyGroups.count - 1 {
+        let page = session.uiState.accessoryPage
+        let groups = SessionCommandCatalog.keysRow(page, compact: compact, in: session.commandContext)
+        ForEach(groups.indices, id: \.self) { index in
+            if index > 0 { separator }
+            if page == .moreKeys, !compact, index == groups.count - 1 {
                 Text("keypad")
                     .font(.caption2.weight(.medium))
                     .fixedSize()
                     .accessibilityHidden(true)
             }
-            ForEach(group, id: \.name) { entry in
-                SessionKeyCap(session: session, key: entry.key, title: entry.title, name: entry.name)
-                    .frame(width: compact ? nil : (entry.title.count > 3 ? 50 : 40))
+            ForEach(groups[index], id: \.self) { command in
+                key(command, on: page, compact: compact)
             }
+        }
+    }
+
+    /// One of the catalog's commands as a key. A phone's paged row sizes its keys itself; a wider
+    /// row gives them their natural widths.
+    @ViewBuilder
+    private func key(_ command: SessionCommand, on page: AccessoryPage, compact: Bool) -> some View {
+        switch command {
+        case .key(let key):
+            SessionKeyCap(session: session, key: key, title: command.keyCap ?? "", name: command.title,
+                          systemImage: command.systemImage)
+                .frame(width: compact ? nil : width(of: command, on: page))
+        case .modifier(let modifier):
+            ModifierKeyCap(session: session, modifier: modifier)
+                .frame(width: compact ? nil : 40)
+        case .paste:
+            pasteButton
+        case .accessoryPage(.keys):
+            modifierPageButton(compact: compact)
+        case .accessoryPage(let target):
+            pageButton(name: command.title, target: target) {
+                Text("F1–F12")
+            }
+            .fixedSize(horizontal: true, vertical: false)
+        default:
+            EmptyView()
+        }
+    }
+
+    private func width(of command: SessionCommand, on page: AccessoryPage) -> CGFloat {
+        switch page {
+        case .keys: command == .key(.deleteForward) ? 42 : 40
+        case .functionKeys: 42
+        case .moreKeys: (command.keyCap?.count ?? 0) > 3 ? 50 : 40
         }
     }
 
@@ -220,7 +157,7 @@ struct KeyboardAccessoryBar: View {
     }
 
     private func modifierPageButton(compact: Bool) -> some View {
-        pageButton(name: String(localized: "Modifier Keys"), target: .keys) {
+        pageButton(name: SessionCommand.accessoryPage(.keys).title, target: .keys) {
             if compact {
                 Image(systemName: "chevron.backward")
             } else {

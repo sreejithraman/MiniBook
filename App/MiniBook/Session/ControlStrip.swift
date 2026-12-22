@@ -65,32 +65,18 @@ struct ControlStrip: View {
         let ui = session.uiState
         let collapsed = ui.areControlsCollapsed
         let vertical = placement.vertical
+        let context = session.commandContext
         let layout = vertical ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
         return layout {
             if collapsed {
                 if session.acceptsInput { keyboardButton }
             } else {
-                InputModeButton(session: session, inMenu: false)
-                if session.offersDevicePaste {
-                    SessionPasteControl(session: session, tipArrowEdge: tipEdge(placement.edge))
+                ForEach(SessionCommandCatalog.inputCommands(in: context), id: \.self) { command in
+                    control(command, placement: placement)
                 }
                 groupDivider(spacing: placement.actions.groupSpacing, vertical: vertical)
-                if placement.actions.inline.contains(.zoom) {
-                    ZoomControl(session: session, space: Self.space, length: vertical ? placement.frame.height : placement.frame.width,
-                                vertical: vertical, slider: $zoomSlider, isPressed: $isZoomPressed,
-                                tipArrowEdge: tipEdge(placement.edge))
-                }
-                if !ui.isWindowed {
-                    Group {
-                        if ui.isFullScreen {
-                            item("Exit Full Screen", systemImage: "arrow.down.right.and.arrow.up.left") { setFullScreen(false) }
-                                .accessibilityIdentifier("exit-full-screen")
-                        } else {
-                            item("Full Screen", systemImage: "arrow.up.left.and.arrow.down.right") { setFullScreen(true) }
-                                .accessibilityIdentifier("enter-full-screen")
-                        }
-                    }
-                    .trackTarget($fullScreenFrame)
+                ForEach(SessionCommandCatalog.viewCommands(placement.actions, floating: true, in: context), id: \.self) { command in
+                    control(command, placement: placement)
                 }
                 if placement.actions.hasViewControls {
                     groupDivider(spacing: placement.actions.groupSpacing, vertical: vertical)
@@ -156,8 +142,9 @@ struct ControlStrip: View {
     private var laptopControls: some View {
         GeometryReader { proxy in
             let showsPreviewToggle = session.uiState.deckSurface == .keyboard && proxy.size.width >= 600
+            let context = session.commandContext
             let actions = ControlStripActions.laptop(
-                width: proxy.size.width - (showsPreviewToggle ? 46 : 0), available: session.controlStripActions,
+                width: proxy.size.width - (showsPreviewToggle ? 46 : 0), available: SessionCommandCatalog.stripActions(in: context),
                 acceptsInput: session.acceptsInput, transferring: session.transfers.hasActivity,
                 allowsPaste: session.offersDevicePaste, pages: session.deckPages.count
             )
@@ -166,12 +153,12 @@ struct ControlStrip: View {
             HStack(spacing: 2) {
                 connectionMenu
                 Spacer(minLength: 0)
-                InputModeButton(session: session, inMenu: false)
-                if session.offersDevicePaste { SessionPasteControl(session: session) }
+                ForEach(SessionCommandCatalog.inputCommands(in: context), id: \.self) { command in
+                    control(command, placement: nil)
+                }
                 groupDivider(spacing: gap)
-                if actions.inline.contains(.zoom) {
-                    ZoomControl(session: session, space: Self.space, length: proxy.size.width, slider: $zoomSlider,
-                                isPressed: $isZoomPressed)
+                ForEach(SessionCommandCatalog.viewCommands(actions, floating: false, in: context), id: \.self) { command in
+                    control(command, placement: nil, length: proxy.size.width)
                     groupDivider(spacing: gap)
                 }
                 if session.transfers.hasActivity {
@@ -339,7 +326,7 @@ struct ControlStrip: View {
     }
 
     /// The strip cannot grow with the text size, so each glyph offers the Large Content Viewer.
-    private func item(_ title: LocalizedStringKey, systemImage: String, action: @escaping () -> Void) -> some View {
+    private func item(_ title: String, systemImage: String, action: @escaping () -> Void) -> some View {
         Button(action: action) { glyph(systemImage) }
             .buttonStyle(StripButtonStyle())
             .accessibilityLabel(title)
@@ -398,21 +385,61 @@ struct ControlStrip: View {
 
     // MARK: Adaptive controls
 
+    /// The commands given room on the toolbar, then More with the rest.
     @ViewBuilder
     private func additionalControls(_ actions: ControlStripActions) -> some View {
-        if actions.inline.contains(.files) {
-            item("Files…", systemImage: "folder") { session.setFilesPresented(true) }
-                .accessibilityIdentifier("open-files")
-        }
-        if actions.inline.contains(.mute) {
-            let muted = session.isAudioMuted
-            item("Mute Sound", systemImage: muted ? "speaker.slash" : "speaker.wave.2") {
-                session.setAudioMuted(!muted)
-            }
-            .accessibilityAddTraits(muted ? .isSelected : [])
-            .accessibilityIdentifier("mute-sound")
+        ForEach(SessionCommandCatalog.promotedCommands(actions), id: \.self) { command in
+            control(command, placement: nil)
         }
         SessionMoreMenu(session: session, strip: actions)
+    }
+
+    /// One of the catalog's commands on the toolbar (`placement`) or the laptop row. `length` is
+    /// the laptop row's, which the zoom control's slide spans.
+    @ViewBuilder
+    private func control(_ command: SessionCommand, placement: ControlStripLayout?, length: CGFloat = 0) -> some View {
+        let isOn = session.isOn(command)
+        switch command {
+        case .toggleInputMode:
+            InputModeButton(session: session, inMenu: false)
+        case .paste:
+            if let placement {
+                SessionPasteControl(session: session, tipArrowEdge: tipEdge(placement.edge))
+            } else {
+                SessionPasteControl(session: session)
+            }
+        case .zoom:
+            if let placement {
+                ZoomControl(session: session, space: Self.space,
+                            length: placement.vertical ? placement.frame.height : placement.frame.width,
+                            vertical: placement.vertical, slider: $zoomSlider, isPressed: $isZoomPressed,
+                            tipArrowEdge: tipEdge(placement.edge))
+            } else {
+                ZoomControl(session: session, space: Self.space, length: length, slider: $zoomSlider,
+                            isPressed: $isZoomPressed)
+            }
+        case .fullScreen:
+            item(command.title(isOn: isOn), systemImage: command.systemImage(isOn: isOn) ?? "") { setFullScreen(!isOn) }
+                .accessibilityIdentifier(command.identifier(isOn: isOn) ?? "")
+                // Entering and leaving are two buttons, as VoiceOver and the transition expect.
+                .id(isOn)
+                .trackTarget($fullScreenFrame)
+        case .files:
+            item(command.title, systemImage: command.systemImage ?? "") { session.run(command) }
+                .accessibilityIdentifier(command.identifier() ?? "")
+        case .mute:
+            item(command.title, systemImage: command.systemImage(isOn: isOn) ?? "") { session.run(command) }
+                .accessibilityAddTraits(isOn ? .isSelected : [])
+                .accessibilityIdentifier(command.identifier() ?? "")
+        case .view:
+            StripMenu(title: command.title, systemImage: command.systemImage ?? "") { SessionViewMenu(session: session, includesZoom: false) }
+                .accessibilityIdentifier(command.identifier() ?? "")
+        case .quality:
+            StripMenu(title: command.title, systemImage: command.systemImage ?? "") { QualityPicker(session: session).pickerStyle(.inline) }
+                .accessibilityIdentifier(command.identifier() ?? "")
+        default:
+            EmptyView()
+        }
     }
 }
 
@@ -420,151 +447,121 @@ private struct InputModeButton: View {
     let session: SessionModel
     let inMenu: Bool
 
+    private let command = SessionCommand.toggleInputMode
+
     var body: some View {
-        let direct = session.uiState.inputMode == .touch
-        let symbol = direct ? "hand.tap" : "cursorarrow.motionlines"
+        let direct = session.isOn(command)
+        let symbol = command.systemImage(isOn: direct) ?? ""
         Group {
             if inMenu {
-                Button("Touch Mode", systemImage: symbol) { session.toggleInputMode() }
+                Button(command.title, systemImage: symbol) { session.run(command) }
             } else {
-                Button { session.toggleInputMode() } label: { ControlStripGlyph(systemImage: symbol) }
+                Button { session.run(command) } label: { ControlStripGlyph(systemImage: symbol) }
                     .buttonStyle(StripButtonStyle())
-                    .accessibilityLabel("Touch Mode")
-                    .accessibilityShowsLargeContentViewer { Label("Touch Mode", systemImage: symbol) }
+                    .accessibilityLabel(command.title)
+                    .accessibilityShowsLargeContentViewer { Label(command.title, systemImage: symbol) }
             }
         }
         .accessibilityValue(direct ? "Direct Input" : "Trackpad")
         .accessibilityHint("Switches between touching the screen directly and using it as a trackpad")
-        .accessibilityIdentifier("toggle-input-mode")
-        .disabled(session.externalDisplayMode == .externalOnly)
+        .accessibilityIdentifier(command.identifier() ?? "")
+        .disabled(!SessionCommandCatalog.isEnabled(command, in: session.commandContext))
     }
 }
 
-/// Shared by the floating strip, the laptop deck and the bar attached to the iOS keyboard.
+/// More, shared by the floating strip, the laptop deck and the bar attached to the iOS keyboard.
+/// What it holds comes from ``SessionCommandCatalog/moreMenu(_:in:)``.
 struct SessionMoreMenu: View {
     let session: SessionModel
     var strip: ControlStripActions?
 
-    private var overflow: Set<ControlStripAction> {
-        strip?.overflow ?? ControlStripActions.keyboard(available: session.controlStripActions,
-                                                        transferring: session.transfers.hasActivity).overflow
+    var body: some View {
+        let context = session.commandContext
+        StripMenu(title: String(localized: "More"), systemImage: "ellipsis") {
+            ForEach(SessionCommandCatalog.moreMenu(strip, in: context)) { group in
+                switch group.kind {
+                case .inline:
+                    items(group.commands, in: context)
+                case .section(let title?):
+                    Section(title) { items(group.commands, in: context) }
+                case .section(nil):
+                    Section { items(group.commands, in: context) }
+                }
+            }
+        }
+        .accessibilityIdentifier("more-menu")
     }
 
-    @Environment(\.openWindow) private var openWindow
+    private func items(_ commands: [SessionCommand], in context: SessionCommandContext) -> some View {
+        ForEach(commands, id: \.self) { command in
+            SessionMenuItem(session: session, command: command, context: context,
+                            viewIncludesZoom: SessionCommandCatalog.viewMenuIncludesZoom(strip, in: context))
+        }
+    }
+}
+
+/// One of the catalog's commands as an item of More.
+private struct SessionMenuItem: View {
+    let session: SessionModel
+    let command: SessionCommand
+    let context: SessionCommandContext
+    let viewIncludesZoom: Bool
 
     var body: some View {
-        if strip?.inline.contains(.displays) == true {
-            stripMenu("View", symbol: "display.2") { viewMenuContent(includesZoom: false) }
-                .accessibilityIdentifier("view-menu")
-        }
-        if strip?.inline.contains(.quality) == true {
-            stripMenu("Quality", symbol: "dial.medium") { qualityPicker.pickerStyle(.inline) }
-                .accessibilityIdentifier("quality-menu")
-        }
-        moreMenu
-    }
-
-    private func stripMenu(_ title: LocalizedStringKey, symbol: String, @ViewBuilder content: () -> some View) -> some View {
-        Menu(content: content) { ControlStripGlyph(systemImage: symbol) }
-            .tint(.primary)
-            .accessibilityLabel(title)
-            .accessibilityShowsLargeContentViewer { Label(title, systemImage: symbol) }
-    }
-
-    private var qualityPicker: some View {
-        Picker("Quality", systemImage: "dial.medium", selection: Binding(get: { session.quality }, set: { session.setQuality($0) })) {
-            ForEach(session.features.qualityPresets, id: \.self) { preset in
-                Text(preset == .adaptive ? "Adaptive Quality" : "Full Quality").tag(preset)
+        let isOn = session.isOn(command)
+        let enabled = SessionCommandCatalog.isEnabled(command, in: context)
+        let title = command.title(isOn: isOn)
+        let symbol = command.systemImage(isOn: isOn) ?? ""
+        switch command {
+        case .accessoryPage:
+            Button(title) { session.run(command) }
+        case .toggleInputMode:
+            InputModeButton(session: session, inMenu: true)
+        case .paste:
+            Menu(title, systemImage: symbol) {
+                PastePasswordActions(session: session)
             }
-        }
-    }
-
-    private var moreMenu: some View {
-        stripMenu("More", symbol: "ellipsis") {
-            if strip == nil {
-                if session.uiState.accessoryPage != .keys {
-                    Button("Modifier Keys") { session.setAccessoryPage(.keys) }
-                }
-                if session.uiState.accessoryPage != .functionKeys {
-                    Button("Function Keys") { session.setAccessoryPage(.functionKeys) }
-                }
-                if session.uiState.accessoryPage != .moreKeys {
-                    Button("More Keys") { session.setAccessoryPage(.moreKeys) }
-                }
-                InputModeButton(session: session, inMenu: true)
-                if session.offersDevicePaste {
-                    Menu("Paste", systemImage: "doc.on.clipboard") {
-                        PastePasswordActions(session: session)
-                    }
-                }
-                if !session.uiState.isWindowed {
-                    if session.uiState.isFullScreen {
-                        Button("Exit Full Screen", systemImage: "arrow.down.right.and.arrow.up.left") { session.setFullScreen(false) }
-                            .accessibilityIdentifier("exit-full-screen")
-                    } else {
-                        Button("Full Screen", systemImage: "arrow.up.left.and.arrow.down.right") { session.setFullScreen(true) }
-                            .accessibilityIdentifier("enter-full-screen")
-                    }
+        case .fullScreen, .pictureInPicture, .collapseControls, .desktopOnly, .files:
+            Button(title, systemImage: symbol) { session.run(command) }
+                .accessibilityIdentifier(command.identifier(isOn: isOn) ?? "")
+        case .dictate:
+            DictateButton(session: session)
+        case .composeText, .gestureGuide:
+            Button(title, systemImage: symbol) { session.run(command) }
+                .disabled(!enabled)
+                .accessibilityIdentifier(command.identifier() ?? "")
+        case .showWindows, .showApps:
+            Toggle(isOn: binding(isOn)) {
+                Label {
+                    Text(title)
+                    Text("Uses SSH")
+                } icon: {
+                    Image(systemName: symbol)
                 }
             }
-            if session.acceptsInput {
-                Button("Compose Text…", systemImage: "square.and.pencil") { session.setPresentedTool(.composeText) }
-                    .disabled(!session.canPresent(.composeText))
-                    .accessibilityIdentifier("compose-text")
-            }
-            if session.offersDictation {
-                DictateButton(session: session)
-            }
-            if session.offersWindows {
-                Toggle(isOn: Binding(get: { session.showsWindows }, set: { session.setShowsWindows($0) })) {
-                    Label {
-                        Text(session.showsAppsPage ? "Show Apps" : "Show Windows")
-                        Text("Uses SSH")
-                    } icon: {
-                        Image(systemName: session.showsAppsPage ? "square.grid.2x2" : "macwindow.on.rectangle")
-                    }
-                }
-                .accessibilityIdentifier("show-windows")
-            }
-            if strip != nil, session.uiState.canCollapseControls, session.deckPage != nil {
-                Button("Hide Controls", systemImage: "chevron.right.2") { session.setControlsCollapsed(true) }
-                    .accessibilityIdentifier("collapse-from-menu")
-            }
-            if !session.uiState.isDeckDocked {
-                Button("Desktop Only", systemImage: "display") { session.showDesktopOnly() }
-                    .accessibilityIdentifier("desktop-only")
-            }
-            if overflow.contains(.zoom) || overflow.contains(.displays) {
-                Menu("View", systemImage: "display.2") { viewMenuContent(includesZoom: overflow.contains(.zoom)) }
-                    .accessibilityIdentifier("view-menu")
-            }
-            if overflow.contains(.quality) {
-                qualityPicker.pickerStyle(.menu)
-                    .accessibilityIdentifier("quality-menu")
-            }
-            if session.canTogglePictureInPicture {
-                let isActive = session.isPictureInPictureActive
-                Button(isActive ? "Stop Picture in Picture" : "Picture in Picture", systemImage: isActive ? "pip.exit" : "pip.enter") {
-                    session.togglePictureInPicture()
-                }
-                .accessibilityIdentifier("picture-in-picture")
-            }
-            if session.offersHDR {
-                // Screen Sharing's symbol for the same setting. Off and disabled where HDR cannot
-                // happen; the choice itself is kept for when it can.
-                Toggle("High Dynamic Range", systemImage: "square.stack.3d.up", isOn: Binding(get: { session.isHDREnabled && session.isHDRAvailable }, set: { session.setHDREnabled($0) }))
-                    .disabled(!session.isHDRAvailable)
-                    .accessibilityIdentifier("high-dynamic-range")
-            }
-            if !session.features.remoteActions.isEmpty || session.features.curtain != .unavailable(.notSupportedByBackend) {
-                Section("On the Computer") {
-                    ForEach(session.features.remoteActions, id: \.self) { action in
-                        Button(action.title, systemImage: action.symbolName) { session.perform(action) }
-                    }
-                    curtainControl
-                }
-            }
-            Menu("Keyboard Shortcuts", systemImage: "command") {
+            .accessibilityIdentifier(command.identifier() ?? "")
+        case .view:
+            Menu(title, systemImage: symbol) { SessionViewMenu(session: session, includesZoom: viewIncludesZoom) }
+                .accessibilityIdentifier(command.identifier() ?? "")
+        case .quality:
+            QualityPicker(session: session).pickerStyle(.menu)
+                .accessibilityIdentifier(command.identifier() ?? "")
+        case .highDynamicRange:
+            // Screen Sharing's symbol for the same setting. Off and disabled where HDR cannot
+            // happen; the choice itself is kept for when it can.
+            Toggle(title, systemImage: symbol, isOn: binding(isOn))
+                .disabled(!enabled)
+                .accessibilityIdentifier(command.identifier() ?? "")
+        case .mute:
+            Toggle(title, systemImage: command.systemImage ?? "", isOn: binding(isOn))
+                .accessibilityIdentifier(command.identifier() ?? "")
+        case .remoteAction:
+            Button(title, systemImage: symbol) { session.run(command) }
+                .disabled(!enabled)
+        case .curtain:
+            curtainControl
+        case .keyboardShortcuts:
+            Menu(title, systemImage: symbol) {
                 ForEach(ShortcutCatalog.Category.allCases, id: \.self) { category in
                     Section(category.title) {
                         ForEach(ShortcutCatalog.shortcuts(in: category)) { shortcut in
@@ -573,23 +570,17 @@ struct SessionMoreMenu: View {
                     }
                 }
             }
-            .disabled(!session.acceptsInput)
-            if overflow.contains(.files) {
-                Button("Files…", systemImage: "folder") { session.setFilesPresented(true) }
-                    .accessibilityIdentifier("open-files")
-            }
-            if overflow.contains(.mute) {
-                Toggle("Mute Sound", systemImage: "speaker.slash", isOn: Binding(get: { session.isAudioMuted }, set: { session.setAudioMuted($0) }))
-                    .accessibilityIdentifier("mute-sound")
-            }
-            Section {
-                Button("Controls and Gestures", systemImage: "questionmark.circle") { session.setPresentedTool(.gestureGuide) }
-                    .disabled(!session.canPresent(.gestureGuide))
-                    .accessibilityIdentifier("guide-in-menu")
-                Button("Disconnect", systemImage: "xmark.circle", role: .destructive) { session.disconnect() }
-            }
+            .disabled(!enabled)
+        case .disconnect:
+            Button(title, systemImage: symbol, role: .destructive) { session.run(command) }
+        case .zoom, .key, .modifier, .omarchy:
+            EmptyView()
         }
-        .accessibilityIdentifier("more-menu")
+    }
+
+    /// A toggle's state, which running the command turns over.
+    private func binding(_ isOn: Bool) -> Binding<Bool> {
+        Binding(get: { isOn }, set: { if $0 != session.isOn(command) { session.run(command) } })
     }
 
     /// Curtain mode hides the computer's own screen.
@@ -597,26 +588,60 @@ struct SessionMoreMenu: View {
     private var curtainControl: some View {
         switch session.features.curtain {
         case .available:
-            Toggle("Curtain Mode", systemImage: "lock.display", isOn: Binding(get: { session.features.isCurtained }, set: { session.setCurtained($0) }))
-                .accessibilityIdentifier("curtain-mode")
+            Toggle(command.title, systemImage: command.systemImage ?? "", isOn: binding(session.isOn(command)))
+                .accessibilityIdentifier(command.identifier() ?? "")
         case .unavailable(.notSupportedByBackend):
             EmptyView()
         case .unavailable(let reason):
             // A menu shows the second text as a subtitle, which wraps.
             Button {} label: {
                 Label {
-                    Text("Curtain Mode")
+                    Text(command.title)
                     Text(reason.explanation)
                 } icon: {
-                    Image(systemName: "lock.display")
+                    Image(systemName: command.systemImage ?? "")
                 }
             }
             .disabled(true)
         }
     }
+}
 
-    @ViewBuilder
-    private func viewMenuContent(includesZoom: Bool) -> some View {
+/// A menu on the strip, drawn as one of its glyphs.
+struct StripMenu<Content: View>: View {
+    let title: String
+    let systemImage: String
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        Menu(content: content) { ControlStripGlyph(systemImage: systemImage) }
+            .tint(.primary)
+            .accessibilityLabel(title)
+            .accessibilityShowsLargeContentViewer { Label(title, systemImage: systemImage) }
+    }
+}
+
+struct QualityPicker: View {
+    let session: SessionModel
+
+    var body: some View {
+        let command = SessionCommand.quality
+        Picker(command.title, systemImage: command.systemImage ?? "", selection: Binding(get: { session.quality }, set: { session.setQuality($0) })) {
+            ForEach(session.features.qualityPresets, id: \.self) { preset in
+                Text(preset == .adaptive ? "Adaptive Quality" : "Full Quality").tag(preset)
+            }
+        }
+    }
+}
+
+/// Zoom, the display shown and external screens.
+struct SessionViewMenu: View {
+    let session: SessionModel
+    let includesZoom: Bool
+
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
         if includesZoom {
             Button("Scale to Fit", systemImage: "arrow.up.left.and.down.right.magnifyingglass") { session.setScaleToFit(true) }
                 .disabled(session.uiState.zoomMode == .fit)
@@ -657,15 +682,14 @@ struct DictateButton: View {
     let session: SessionModel
 
     var body: some View {
-        if session.dictation.map({ !$0.isFailed }) == true {
-            Button("Stop Dictation", systemImage: "mic.slash") { session.stopDictation() }
-                .disabled(session.dictation?.phase == .finishing)
-                .accessibilityIdentifier("dictate")
-        } else {
-            Button("Dictate", systemImage: "mic") { session.startDictation() }
-                .disabled(!session.canStartDictation)
-                .accessibilityIdentifier("dictate")
+        let command = SessionCommand.dictate
+        let isOn = session.isOn(command)
+        Button(command.title(isOn: isOn), systemImage: command.systemImage(isOn: isOn) ?? "") {
+            // Dictation can end by itself as Stop is tapped, which must not open the microphone again.
+            if isOn { session.stopDictation() } else { session.startDictation() }
         }
+        .disabled(!SessionCommandCatalog.isEnabled(command, in: session.commandContext))
+        .accessibilityIdentifier(command.identifier() ?? "")
     }
 }
 

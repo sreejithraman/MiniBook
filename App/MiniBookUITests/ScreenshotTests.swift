@@ -551,6 +551,65 @@ final class ScreenshotTests: XCTestCase {
         }
     }
 
+    /// More as each surface offers it, and the Omarchy strip, which draw on the same commands.
+    @MainActor
+    func testCommandSurfaces() {
+        capture("70-keys-row-more-menu", autoConnect: true) { app in
+            waitForSession(app)
+            app.showInputPanel("System Keyboard")
+            app.element("keyboard-accessory").buttons["more-menu"].waitToExist().tap()
+            app.buttons["Function Keys"].waitToExist()
+        }
+        capture("71-laptop-row-more-menu-simulated-fold", autoConnect: true, extra: ["-MiniBookFoldOverride", "docked"]) { app in
+            waitForSession(app)
+            app.element("laptop-controls").buttons["more-menu"].waitToExist().tap()
+            app.buttons["Disconnect"].waitToExist()
+        }
+        capture("72-omarchy-workspace-strip-simulated-fold", scenario: "omarchy", autoConnect: true,
+                extra: ["-MiniBookFoldOverride", "docked"]) { app in
+            app.element("workspace-strip").waitToExist(30)
+            app.buttons["strip-menu"].waitToExist()
+        }
+        capture("73-omarchy-laptop-more-menu-simulated-fold", scenario: "omarchy", autoConnect: true,
+                extra: ["-MiniBookFoldOverride", "docked"]) { app in
+            app.element("workspace-strip").waitToExist(30)
+            app.element("laptop-controls").buttons["more-menu"].waitToExist().tap()
+            app.buttons["Disconnect"].waitToExist()
+        }
+        capture("74-vnc-more-menu", scenario: "vnc", autoConnect: true, settle: 2) { app in
+            app.remoteDisplay.waitToExist(30)
+            app.showControls()
+            app.buttons["more-menu"].waitToExist().tap()
+            app.buttons["Disconnect"].waitToExist()
+        }
+    }
+
+    /// Nothing can be sent to a computer that is only watched, so its actions are dimmed.
+    @MainActor
+    func testViewOnlyMoreMenu() {
+        capture("75-view-only-more-menu") { app in
+            let card = app.buttons["computer-Studio Mac"].waitToExist()
+            card.press(forDuration: 1.0)
+            app.buttons["Edit"].waitToExist().tap()
+            app.element("address").waitToExist()
+            let connection = app.staticTexts["Connection"]
+            for _ in 0..<4 where !connection.isHittable { app.swipeUp() }
+            connection.waitToExist().tap()
+            let viewOnly = app.switches["View Only"].waitToExist()
+            for _ in 0..<4 where !viewOnly.isHittable { app.swipeUp() }
+            viewOnly.switches.firstMatch.tap()
+            XCTAssertEqual(viewOnly.value as? String, "1")
+            app.buttons["Save"].tap()
+            XCTAssertTrue(app.buttons["Save"].waitForNonExistence(timeout: 5))
+            card.tap()
+            waitForSession(app)
+            app.showControls()
+            app.buttons["more-menu"].waitToExist().tap()
+            XCTAssertFalse(app.buttons["Lock Screen"].waitToExist().isEnabled)
+            XCTAssertTrue(app.buttons["Disconnect"].exists)
+        }
+    }
+
     @MainActor
     func testSessionFullScreen() {
         capture("47-session-full-screen", autoConnect: true, settle: 2.5) { app in
@@ -633,6 +692,13 @@ final class ScreenshotTests: XCTestCase {
             app.buttons["apps-show"].waitToExist().tap()
             app.buttons["Trust"].firstMatch.waitToExist().tap()
             app.buttons["app-com.apple.mail"].waitToExist()
+        }
+        capture("60b-session-mac-apps-more-menu", scenario: "mac-apps", autoConnect: true) { app in
+            app.buttons["show-apps"].waitToExist(30).tap()
+            app.buttons["apps-show"].waitToExist()
+            app.showControls()
+            app.buttons["more-menu"].waitToExist().tap()
+            XCTAssertTrue(app.element("show-windows").waitToExist().label.hasPrefix("Show Apps"))
         }
     }
 
