@@ -89,8 +89,14 @@ final class ToolbarEditorTests: XCTestCase {
             if recorder.waitForValue(containing: "Control-Shift-J", timeout: 4) { break }
         }
         XCTAssertTrue(recorder.waitForValue(containing: "Control-Shift-J", timeout: 1), "\(recorder.value ?? "")")
+        // The system names a key without the Shift that is held.
+        for _ in 0..<3 {
+            app.typeKey("5", modifierFlags: [.control, .shift])
+            if recorder.waitForValue(containing: "Control-Shift-5", timeout: 4) { break }
+        }
+        XCTAssertTrue(recorder.waitForValue(containing: "Control-Shift-5", timeout: 1), "\(recorder.value ?? "")")
         app.buttons["add-shortcut"].tap()
-        app.element("edit-recorded.control+shift.13").waitToExist()
+        app.element("edit-recorded.control+shift.34").waitToExist()
         XCTAssertTrue(app.buttons["close-toolbar-editor"].exists)
     }
 

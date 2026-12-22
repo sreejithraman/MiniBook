@@ -156,7 +156,8 @@ private struct PinnedRow: View {
 
     private var detail: String? {
         if !isAvailable { return String(localized: "Not available on this computer") }
-        return command.combination?.symbols
+        // Where the name does not have them.
+        return command.combination.map(\.symbols).flatMap { session.title(of: command).contains($0) ? nil : $0 }
     }
 }
 

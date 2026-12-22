@@ -214,6 +214,7 @@ import Testing
             #expect(Set(commands).isSuperset(of: Catalog.defaultPins(for: context.desktop)), "a default taken off can be put back")
             #expect(Set(commands.map { $0.pinnedTitle(isOn: false) }).count == commands.count, "no two sound the same")
         }
+        #expect(SessionCommand.fullScreen.pinnedImage(isOn: false) != SessionCommand.omarchy(.fullScreen).pinnedImage(isOn: false))
     }
 
     @Test func editToolbarIsInMoreWhereThereIsAToolbarToEdit() {
@@ -250,6 +251,9 @@ import Testing
         let vnc = try await third.connectedModel()
         #expect(toolbar(vnc) == Catalog.defaultPins(for: .other))
         vnc.setPinnedCommands([.key(.f5)])
+        let lock = try #require(SessionCommand(pinnedID: "system.lockScreen"))
+        #expect(vnc.title(of: lock) == "Lock Screen (⌃⌘Q)", "only the keys are sure to arrive")
+        #expect(model.title(of: lock) == "Lock Screen")
         vnc.disconnect()
         #expect(fixture.defaults.stringArray(forKey: "toolbar.pinned.other") == ["key.62"])
 
@@ -259,7 +263,13 @@ import Testing
         again.resetPinnedCommands()
         #expect(!again.hasChosenPins && toolbar(again) == Catalog.defaultPins(for: .mac))
         #expect(fixture.defaults.object(forKey: "toolbar.pinned.mac") == nil)
-        #expect(fixture.defaults.array(forKey: "toolbar.pinned.omarchy")?.isEmpty == true)
+        // The others come back as they were left.
+        let linuxAgain = try await other.connectedModel()
+        #expect(linuxAgain.hasChosenPins && toolbar(linuxAgain).isEmpty)
+        linuxAgain.disconnect()
+        let vncAgain = try await third.connectedModel()
+        #expect(vncAgain.hasChosenPins && toolbar(vncAgain) == [.key(.f5)])
+        vncAgain.disconnect()
     }
 
     @Test func aCommandThisComputerCannotRunStaysSaved() async throws {
@@ -348,8 +358,10 @@ import Testing
         // The next press is another combination, not more of this one.
         recorder.press(.f5, characters: nil, modifiers: [])
         #expect(recorder.shortcut?.symbols == "F5")
-        recorder.press(.slash, characters: "?", modifiers: [.shift, .command])
+        recorder.press(.slash, characters: "/", modifiers: [.shift, .command])
         #expect(recorder.shortcut?.symbols == "⇧⌘/")
+        recorder.press(.digit5, characters: "5", modifiers: [.shift, .command])
+        #expect(recorder.shortcut?.symbols == "⇧⌘5")
         recorder.press(.keypad1, characters: "1", modifiers: .control)
         #expect(recorder.shortcut?.key == .keypad1)
         // With Caps Lock on the system says "K", but Shift is not held.
@@ -364,11 +376,12 @@ import Testing
         #expect(recorder.shortcut?.key == .a)
         recorder.press(.k, characters: "л", modifiers: .command)
         #expect(recorder.shortcut?.key == .k, "a character no US key types leaves the key's place")
-        // On a German keyboard Shift-7 is a slash, which a US keyboard types without Shift.
-        recorder.press(.digit7, characters: "/", modifiers: [.shift, .command])
-        #expect(recorder.shortcut?.symbols == "⌘/")
-        recorder.press(.k, characters: "K", modifiers: [.shift, .command])
-        #expect(recorder.shortcut?.symbols == "⇧⌘K")
+        // A French keyboard's 1 types "&" without Shift.
+        recorder.press(.digit1, characters: "&", modifiers: .command)
+        #expect(recorder.shortcut?.symbols == "⌘1")
+        // A German keyboard has the hyphen where a US one has the slash. Shift is the person's own.
+        recorder.press(.slash, characters: "-", modifiers: [.shift, .command])
+        #expect(recorder.shortcut?.symbols == "⇧⌘-")
     }
 
     @Test func withoutAKeyboardModifiersAreChosenAndAKeyTyped() {

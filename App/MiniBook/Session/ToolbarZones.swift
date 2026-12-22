@@ -369,7 +369,7 @@ struct PinnedKeyFace: View {
     var body: some View {
         if case .omarchy(.menu) = command {
             Image(.omarchy).font(.system(size: size, weight: .medium))
-        } else if let symbol = isOn.map({ command.systemImage(isOn: $0) }) ?? command.systemImage {
+        } else if let symbol = command.pinnedImage(isOn: isOn) {
             Image(systemName: symbol).font(.system(size: size, weight: .medium))
         } else if let keys = command.combination, keys.symbols.count > 3 {
             // Too long for one line of a toolbar button.
@@ -455,7 +455,7 @@ struct PinnedKeyButton: View {
                 .controlStripTarget()
                 .background {
                     // Where the symbol does not say so.
-                    if isOn, command.systemImage(isOn: true) == command.systemImage(isOn: false) {
+                    if isOn, command.pinnedImage(isOn: true) == command.pinnedImage(isOn: false) {
                         Circle().fill(.white.opacity(0.22)).padding(4)
                     }
                 }
@@ -476,7 +476,7 @@ struct PinnedMenuItem: View {
         let isOn = session.isOn(command)
         let title = session.title(of: command)
         Button { session.press(command, shownOn: isOn) } label: {
-            if let symbol = command.systemImage(isOn: isOn) { Label(title, systemImage: symbol) } else { Text(title) }
+            if let symbol = command.pinnedImage(isOn: isOn) { Label(title, systemImage: symbol) } else { Text(title) }
         }
         .disabled(!SessionCommandCatalog.isEnabled(command, in: session.commandContext))
     }

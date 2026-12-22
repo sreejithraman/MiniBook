@@ -108,27 +108,19 @@ public struct ShortcutRecorder: Sendable, Hashable {
         record(key, with: needsShift ? .leftShift : [])
     }
 
-    /// A key went down on a hardware keyboard. `characters` are what it types with no modifier but
-    /// Shift, and `modifiers` need not tell left from right.
+    /// A key went down on a hardware keyboard. `characters` are what it types with no modifier, not
+    /// even Shift, and `modifiers` need not tell left from right.
     public mutating func press(_ key: KeyCode, characters: String?, modifiers: KeyModifiers) {
         // The start of a combination, not one.
         guard key.modifier == nil, key != .capsLock else { return }
-        var (key, held) = (key, RecordedShortcut.leftHand(modifiers))
+        var key = key
         // A combination is sent as the characters of a US keyboard, so on another layout the character on
         // the key counts and not its place. Keys that type nothing, and the keypad's, have only a place.
         if !SessionCommand.hasOwnName(key), let characters, characters.count == 1 {
-            let character = Character(characters)
-            // Caps Lock makes a capital too, so a letter has Shift only if that is held. Anything else has
-            // it if a US keyboard needs it, whatever this one does.
-            if let typed = KeyTranslator.key(for: character.isLetter ? Character(character.lowercased()) : character) {
-                key = typed.key
-                if !character.isLetter {
-                    held.subtract(.leftShift)
-                    if typed.needsShift { held.formUnion(.leftShift) }
-                }
-            }
+            // Where a US keyboard needs Shift for it, as for the "&" on a French 1, the place counts after all.
+            if let typed = KeyTranslator.key(for: Character(characters.lowercased())), !typed.needsShift { key = typed.key }
         }
-        record(key, with: held)
+        record(key, with: RecordedShortcut.leftHand(modifiers))
     }
 
     private mutating func record(_ key: KeyCode, with held: KeyModifiers) {
@@ -200,6 +192,14 @@ extension SessionCommand {
         case .fullScreen where !isOn: String(localized: "MiniBook Full Screen", bundle: #bundle)
         default: title(isOn: isOn)
         }
+    }
+
+    /// The symbol among the pinned commands, for the same reason. Without a state it is the plain one.
+    public func pinnedImage(isOn: Bool?) -> String? {
+        if self == .fullScreen {
+            return isOn == true ? "arrow.down.right.and.arrow.up.left.rectangle" : "arrow.up.left.and.arrow.down.right.rectangle"
+        }
+        return isOn.map(systemImage(isOn:)) ?? systemImage
     }
 
     /// The command with this ``id``, if it is one that can be pinned.
@@ -294,6 +294,8 @@ extension SessionModel {
     public func title(of command: SessionCommand) -> String {
         switch command {
         case .recorded(let shortcut): shortcut.name(callsCommandSuper: callsCommandSuper)
+        // The keys are a Mac's, and only they are sure to arrive: another desktop may not lock its screen.
+        case .shortcut(let shortcut) where desktopKind == .other: "\(command.title) (\(shortcut.symbols))"
         case .modifier(let modifier): RecordedShortcut.name(of: modifier, callsCommandSuper: callsCommandSuper)
         default: command.pinnedTitle(isOn: isOn(command))
         }
