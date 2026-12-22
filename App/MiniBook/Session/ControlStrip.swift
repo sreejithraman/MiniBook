@@ -18,9 +18,7 @@ struct ControlStrip: View {
 
     @State private var collapseFeedback = false
     private var keyboard = LaptopKeyboardSettings()
-    @State private var gripFrame = CGRect.zero
-    @State private var keyboardFrame = CGRect.zero
-    @State private var switchFrame = CGRect.zero
+    /// Where the Desktop zone was as a finger began to slide along it.
     @State private var desktopFrame = CGRect.zero
     @State private var isPanelSwitchPressed = false
     @State private var isZoomPressed = false
@@ -76,7 +74,7 @@ struct ControlStrip: View {
         return Group {
             if collapsed {
                 stack(vertical: vertical) {
-                    if session.acceptsInput { keyboardButton }
+                    if session.offersInput { keyboardButton.disabled(!session.acceptsInput) }
                     if session.transfers.hasActivity { StripTransferIndicator(session: session, compact: true) }
                     end(placement)
                 }
@@ -177,7 +175,6 @@ struct ControlStrip: View {
                 Spacer(minLength: 0)
                 ZoneDivider()
                 inputZone(plan, contents: contents)
-                    .disabled(!session.acceptsInput)
             }
             .padding(.horizontal, ToolbarPlan.padding / 2)
             .frame(width: length, height: ToolbarPlan.button)
@@ -212,7 +209,9 @@ struct ControlStrip: View {
                              length: CGFloat = 0) -> some View {
         if plan.showsComputer { ComputerMenu(session: session, contents: contents, plan: plan) }
         if plan.showsDisplays {
-            StripMenu(command: .view) { SessionViewMenu(session: session, includesZoom: false) }
+            let view = SessionCommand.view
+            StripMenu(title: view.title, systemImage: view.systemImage ?? "") { SessionViewMenu(session: session, includesZoom: false) }
+                .accessibilityIdentifier(view.identifier() ?? "")
         }
         if plan.showsZoom {
             if let placement {
@@ -232,9 +231,13 @@ struct ControlStrip: View {
     private func desktopZone(_ plan: ToolbarPlan, contents: ToolbarContents, vertical: Bool = false) -> some View {
         if contents.desktopLength != nil {
             ZoneDivider(vertical: vertical)
-            DesktopZone(session: session, contents: contents, plan: plan, vertical: vertical, isPressed: $isDesktopPressed,
-                        workspaces: $workspaces) { previousTarget = placement == nil ? nil : desktopFrame }
-                .trackTarget($desktopFrame)
+            Tracked { frame in
+                DesktopZone(session: session, contents: contents, plan: plan, vertical: vertical, isPressed: $isDesktopPressed,
+                            workspaces: $workspaces, willSlide: { desktopFrame = frame.wrappedValue }) {
+                    previousTarget = placement == nil ? nil : frame.wrappedValue
+                }
+            }
+            .takesInput(of: session)
         }
     }
 
@@ -250,10 +253,11 @@ struct ControlStrip: View {
     private func pinnedKeys(_ plan: ToolbarPlan) -> some View {
         let context = session.commandContext
         ForEach(SessionCommandCatalog.pinnedCommands(in: context).prefix(plan.pinnedCount), id: \.self) { command in
-            PinnedKeyButton(session: session, command: command)
+            PinnedKeyButton(session: session, command: command).disabled(!session.acceptsInput)
         }
         if plan.showsKeys {
             PinnedKeysButton(session: session, commands: SessionCommandCatalog.foldedCommands(plan, in: context))
+                .disabled(!session.acceptsInput)
         }
     }
 
@@ -261,11 +265,13 @@ struct ControlStrip: View {
     private func inputZone(_ plan: ToolbarPlan, contents: ToolbarContents? = nil, vertical: Bool = false) -> some View {
         if plan.showsTouchMode { InputModeButton(session: session, inMenu: false) }
         if contents?.hasKeyPreviewToggle == true { keyPreviewToggle }
-        if session.acceptsInput {
-            PanelSwitch(session: session, vertical: vertical, isPressed: $isPanelSwitchPressed) {
-                previousTarget = placement == nil ? nil : switchFrame
+        if session.offersInput {
+            Tracked { frame in
+                PanelSwitch(session: session, vertical: vertical, isPressed: $isPanelSwitchPressed) {
+                    previousTarget = placement == nil ? nil : frame.wrappedValue
+                }
             }
-            .trackTarget($switchFrame)
+            .takesInput(of: session)
         }
     }
 
@@ -284,11 +290,11 @@ struct ControlStrip: View {
 
     /// Hide while a panel is up, and otherwise the handle that folds every island together.
     private func end(_ placement: ControlStripLayout) -> some View {
-        Group {
-            if !placement.isCollapsed, session.acceptsInput, session.deckPage != nil {
-                hideButton
+        Tracked { frame in
+            if !placement.isCollapsed, session.offersInput, session.deckPage != nil {
+                hideButton(frame)
             } else {
-                grip(placement)
+                grip(placement, frame: frame)
             }
         }
         .accessibilityHint("Drag to move the controls to another edge.")
@@ -296,7 +302,6 @@ struct ControlStrip: View {
         .accessibilityAction(named: "Move Right") { session.moveControls(to: ControlStripPosition(edge: .right)) }
         .accessibilityAction(named: "Move Up") { session.moveControls(to: ControlStripPosition(edge: .top)) }
         .accessibilityAction(named: "Move Down") { session.moveControls(to: ControlStripPosition(edge: .bottom)) }
-        .trackTarget($gripFrame)
     }
 
     // MARK: Pieces
@@ -317,12 +322,12 @@ struct ControlStrip: View {
         .allowsHitTesting(false)
     }
 
-    private func grip(_ placement: ControlStripLayout) -> some View {
+    private func grip(_ placement: ControlStripLayout, frame: Binding<CGRect>) -> some View {
         let collapsed = placement.isCollapsed
         let title: LocalizedStringKey = collapsed ? "Show Controls" : "Hide Controls"
         let chevrons = placement.vertical ? "chevron.up.2" : "chevron.backward.2"
         return Button {
-            previousTarget = gripFrame
+            previousTarget = frame.wrappedValue
             session.setControlsCollapsed(!collapsed)
             collapseFeedback.toggle()
         } label: {
@@ -363,28 +368,29 @@ struct ControlStrip: View {
     /// Collapsed, the keyboard stays in reach. It is where a tap on the handle leaves the finger.
     private var keyboardButton: some View {
         let isShown = session.deckPage == .keyboard
-        return Button {
-            previousTarget = keyboardFrame
-            session.setInputPanel(isShown ? .hidden : .systemKeyboard)
-        } label: {
-            DeckPage.keyboard.glyph
-                .background {
-                    if isShown { Circle().fill(Color.prominentFill).padding(4) }
-                }
+        return Tracked { frame in
+            Button {
+                previousTarget = frame.wrappedValue
+                session.setInputPanel(isShown ? .hidden : .systemKeyboard)
+            } label: {
+                DeckPage.keyboard.glyph
+                    .background {
+                        if isShown { Circle().fill(Color.prominentFill).padding(4) }
+                    }
+            }
         }
         .buttonStyle(StripButtonStyle())
         .accessibilityLabel(DeckPage.keyboard.title)
         .accessibilityAddTraits(isShown ? .isSelected : [])
         .accessibilityHint(isShown ? "Hides this panel" : "Shows this panel")
         .accessibilityIdentifier(DeckPage.keyboard.controlIdentifier)
-        .trackTarget($keyboardFrame)
     }
 
     /// In the handle's place while a panel is up, as at the end of the row above the keyboard. The
     /// toolbar can still be moved by this button, and collapsed from More.
-    private var hideButton: some View {
+    private func hideButton(_ frame: Binding<CGRect>) -> some View {
         Button {
-            previousTarget = gripFrame
+            previousTarget = frame.wrappedValue
             session.setInputPanel(.hidden)
         } label: {
             ControlStripGlyph(systemImage: "keyboard.chevron.compact.down")
@@ -393,6 +399,28 @@ struct ControlStrip: View {
         .accessibilityLabel("Hide Panel")
         .accessibilityShowsLargeContentViewer { Label("Hide Panel", systemImage: "keyboard.chevron.compact.down") }
         .accessibilityIdentifier("hide-panel")
+    }
+}
+
+private extension View {
+    /// Dims a control with a gesture of its own, and passes it no touches, while the session takes no
+    /// input.
+    func takesInput(of session: SessionModel) -> some View {
+        disabled(!session.acceptsInput)
+            .allowsHitTesting(session.acceptsInput)
+            .opacity(session.acceptsInput ? 1 : 0.35)
+    }
+}
+
+/// Knows where its content is on the stage. The islands, the joined bar and the folded handle each draw
+/// their own controls, and one on its way out must not give its place for the new one's.
+private struct Tracked<Content: View>: View {
+    @ViewBuilder let content: (Binding<CGRect>) -> Content
+    @State private var frame = CGRect.zero
+
+    var body: some View {
+        content($frame)
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("session-stage")) } action: { frame = $0 }
     }
 }
 
@@ -445,7 +473,7 @@ struct SessionMoreMenu: View {
     var body: some View {
         let context = session.commandContext
         StripMenu(title: String(localized: "More"), systemImage: "ellipsis") {
-            ForEach(SessionCommandCatalog.moreMenu(plan, in: context), id: \.self) { group in
+            ForEach(SessionCommandCatalog.moreMenu(plan, in: context)) { group in
                 switch group.kind {
                 case .inline:
                     items(group.commands, in: context)
@@ -551,6 +579,7 @@ private struct SessionMenuItem: View {
                 .accessibilityIdentifier(command.identifier() ?? "")
         case .remoteAction:
             Button(title, systemImage: symbol) { session.run(command) }
+                .disabled(!enabled)
         case .curtain:
             curtainControl
         case .keyboardShortcuts:
@@ -606,29 +635,11 @@ struct StripMenu<Content: View>: View {
     let systemImage: String
     @ViewBuilder let content: () -> Content
 
-    init(title: String, systemImage: String, @ViewBuilder content: @escaping () -> Content) {
-        self.title = title
-        self.systemImage = systemImage
-        self.content = content
-    }
-
-    init(command: SessionCommand, @ViewBuilder content: @escaping () -> Content) {
-        self.init(title: command.title, systemImage: command.systemImage ?? "", content: content)
-        identifier = command.identifier()
-    }
-
-    private var identifier: String?
-
     var body: some View {
-        let menu = Menu(content: content) { ControlStripGlyph(systemImage: systemImage) }
+        Menu(content: content) { ControlStripGlyph(systemImage: systemImage) }
             .tint(.primary)
             .accessibilityLabel(title)
             .accessibilityShowsLargeContentViewer { Label(title, systemImage: systemImage) }
-        if let identifier {
-            menu.accessibilityIdentifier(identifier)
-        } else {
-            menu
-        }
     }
 }
 
@@ -695,9 +706,12 @@ struct DictateButton: View {
     var body: some View {
         let command = SessionCommand.dictate
         let isOn = session.isOn(command)
-        Button(command.title(isOn: isOn), systemImage: command.systemImage(isOn: isOn) ?? "") { session.run(command) }
-            .disabled(!SessionCommandCatalog.isEnabled(command, in: session.commandContext))
-            .accessibilityIdentifier(command.identifier() ?? "")
+        Button(command.title(isOn: isOn), systemImage: command.systemImage(isOn: isOn) ?? "") {
+            // Dictation can end by itself as Stop is tapped, which must not open the microphone again.
+            if isOn { session.stopDictation() } else { session.startDictation() }
+        }
+        .disabled(!SessionCommandCatalog.isEnabled(command, in: session.commandContext))
+        .accessibilityIdentifier(command.identifier() ?? "")
     }
 }
 
@@ -744,10 +758,6 @@ extension View {
     }
 
     /// Preserve the hit area of controls that move the strip when tapped.
-    fileprivate func trackTarget(_ target: Binding<CGRect>) -> some View {
-        onGeometryChange(for: CGRect.self) { $0.frame(in: .named("session-stage")) } action: { target.wrappedValue = $0 }
-    }
-
     /// Shrink only on the narrowest phones, where the strip would run past the screen's edges.
     func controlStripTarget() -> some View {
         frame(minWidth: 36, idealWidth: 44, maxWidth: 44, minHeight: 36, idealHeight: 44, maxHeight: 44)

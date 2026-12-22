@@ -396,18 +396,7 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
         XCTAssertFalse(app.buttons["gesture-guide"].exists, "only the demo has a button for the guide")
         app.buttons["more-menu"].waitToExist().tap()
-        let guide = app.buttons["Controls and Gestures"].firstMatch.waitToExist()
-        // On the Duo's outer screen More opens upwards. XCTest can find the guide
-        // above the visible menu but fail to scroll it into view before tapping.
-        if !guide.isHittable {
-            let row = app.buttons["Show Desktop"].firstMatch.waitToExist()
-            // A swipe confined to one row can select it. Drag through several rows instead.
-            let start = row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            let distance = row.frame.height * (guide.frame.midY < row.frame.midY ? 5 : -5)
-            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: distance)))
-        }
-        XCTAssertTrue(guide.wait(for: \.isHittable, toEqual: true, timeout: 5))
-        guide.tap()
+        app.menuItem("Controls and Gestures").tap()
         app.buttons["close-guide"].waitToExist().tap()
         app.buttons["show-trackpad"].waitToExist().tap()
         app.element("deck-trackpad").waitToExist()
@@ -1076,6 +1065,8 @@ final class SessionFlowTests: XCTestCase {
         let smallPad = trackpad.frame
         // On a Mac the top row, where the pane is tall enough for one, is a MacBook's.
         if app.element("mac-key-escape").exists {
+            XCTAssertEqual(app.element("mac-key-f1").label, "Brightness Down")
+            XCTAssertEqual(app.element("mac-key-f2").label, "Brightness Up")
             XCTAssertEqual(app.element("mac-key-f3").label, "Mission Control")
             XCTAssertEqual(app.element("mac-key-f4").label, "Spotlight")
             XCTAssertEqual(app.element("mac-key-f5").label, "Dictation")

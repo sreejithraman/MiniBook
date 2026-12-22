@@ -17,7 +17,7 @@ extension SessionModel {
             desktopLength: hasDesktopZone ? DesktopZone.length(of: self, textSize: textSize) : nil,
             hasDisplays: layout.displays.count > 1,
             pinnedCount: SessionCommandCatalog.pinnedCommands(in: commandContext).count,
-            pageCount: acceptsInput ? deckPages.count : 0,
+            pageCount: offersInput ? deckPages.count : 0,
             isTransferring: transfers.hasActivity,
             isLaptopRow: isLaptopRow,
             hasKeyPreviewToggle: hasKeyPreviewToggle
@@ -26,7 +26,7 @@ extension SessionModel {
 
     /// A Mac's apps, or an Omarchy desktop's workspaces. Other desktops have neither.
     fileprivate var hasDesktopZone: Bool {
-        acceptsInput && (showsWorkspaceStrip || commandContext.desktop == .mac)
+        offersInput && (showsWorkspaceStrip || commandContext.desktop == .mac)
     }
 }
 
@@ -128,6 +128,8 @@ struct DesktopZone: View {
     let vertical: Bool
     @Binding var isPressed: Bool
     @Binding var workspaces: WorkspaceSlide?
+    /// Told before the panel opens beside the zone.
+    var willSlide: () -> Void = {}
     /// Told before a tap moves the toolbar from under the finger.
     var willChange: () -> Void = {}
 
@@ -203,6 +205,7 @@ struct DesktopZone: View {
             tap()
         case .opened:
             start = location
+            willSlide()
             if session.showsWorkspaceStrip {
                 let state = session.desk.state
                 workspaces = WorkspaceSlide(numbers: state?.shownWorkspaces ?? Array(1...5), current: state?.currentWorkspace,

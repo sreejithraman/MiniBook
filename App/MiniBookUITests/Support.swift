@@ -84,7 +84,24 @@ extension XCUIApplication {
     func disconnectSession() {
         showControls()
         buttons["more-menu"].waitToExist().tap()
-        buttons["Disconnect"].waitToExist().tap()
+        menuItem("Disconnect").tap()
+    }
+
+    /// An item of the open More menu, scrolled into view: a phone is too short for the whole menu.
+    func menuItem(_ title: String, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+        let item = buttons[title].firstMatch
+        let (first, second) = (buttons["Full Screen"].firstMatch, buttons["Compose Text…"].firstMatch)
+        _ = item.waitForExistence(timeout: 3)
+        for _ in 0..<5 where !(item.exists && item.isHittable) {
+            let rows = [first, second, buttons["Desktop Only"].firstMatch, buttons["Mission Control"].firstMatch].filter { $0.exists && $0.isHittable }
+            guard rows.count > 1, let from = rows.last else { break }
+            // Above a toolbar at the bottom, the menu runs upwards from its first item.
+            let isUpwards = rows[0].frame.midY > rows[1].frame.midY
+            let start = from.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: isUpwards ? 220 : -220)))
+        }
+        XCTAssertTrue(item.exists && item.isHittable, "“\(title)” is not in the menu", file: file, line: line)
+        return item
     }
 
     /// The selected button switches its panel off. Its neighbour switches directly to the other one.

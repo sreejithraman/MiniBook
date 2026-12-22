@@ -619,6 +619,14 @@ final class ScreenshotTests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
     }
 
+    @MainActor private var heldName: String?
+
+    @MainActor @objc private func saveHeld() {
+        guard let name = heldName else { return }
+        heldName = nil
+        save(name)
+    }
+
     @MainActor
     private func captureSlide(_ name: String, scenario: String? = nil, extra: [String] = [], settle: TimeInterval = 0,
                               prepare: (XCUIApplication) -> Void = { _ in }) {
@@ -629,14 +637,38 @@ final class ScreenshotTests: XCTestCase {
         let start = zone.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         let isDownTheSide = app.element("control-strip").exists && app.element("control-strip").frame.height > app.element("control-strip").frame.width
         // The press spins the main run loop until the finger lifts.
-        let shot = Timer.scheduledTimer(withTimeInterval: 2.5, repeats: false) { _ in
-            MainActor.assumeIsolated { self.save(name) }
-        }
+        heldName = name
+        perform(#selector(saveHeld), with: nil, afterDelay: 2.5)
         start.press(forDuration: 0.6, thenDragTo: start.withOffset(isDownTheSide ? CGVector(dx: 0, dy: 45) : CGVector(dx: 45, dy: 0)),
                     withVelocity: .default, thenHoldForDuration: 4)
-        XCTAssertFalse(shot.isValid, "the picture must be taken while the finger is down")
-        shot.invalidate()
+        XCTAssertNil(heldName, "the picture must be taken while the finger is down")
         app.terminate()
+    }
+
+    /// Nothing can be sent to a computer that is only watched, so its actions are dimmed.
+    @MainActor
+    func testViewOnlyMoreMenu() {
+        capture("85-view-only-more-menu") { app in
+            let card = app.buttons["computer-Studio Mac"].waitToExist()
+            card.press(forDuration: 1.0)
+            app.buttons["Edit"].waitToExist().tap()
+            app.element("address").waitToExist()
+            let connection = app.staticTexts["Connection"]
+            for _ in 0..<4 where !connection.isHittable { app.swipeUp() }
+            connection.waitToExist().tap()
+            let viewOnly = app.switches["View Only"].waitToExist()
+            for _ in 0..<4 where !viewOnly.isHittable { app.swipeUp() }
+            viewOnly.switches.firstMatch.tap()
+            XCTAssertEqual(viewOnly.value as? String, "1")
+            app.buttons["Save"].tap()
+            XCTAssertTrue(app.buttons["Save"].waitForNonExistence(timeout: 5))
+            card.tap()
+            waitForSession(app)
+            app.showControls()
+            app.buttons["more-menu"].waitToExist().tap()
+            XCTAssertFalse(app.buttons["Lock Screen"].waitToExist().isEnabled)
+            XCTAssertTrue(app.buttons["Disconnect"].exists)
+        }
     }
 
     @MainActor

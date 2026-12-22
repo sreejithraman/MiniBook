@@ -441,7 +441,8 @@ final class ARDSessionCore: Sendable, InputSink {
             case .key(let key):
                 if let code = key.key?.macKeyCode {
                     // A key a Mac takes only as its own key code goes sealed, as one tap when
-                    // pressed: what it does (Do Not Disturb) is a toggle, never held.
+                    // pressed: what it does is a toggle (Do Not Disturb) or one step (brightness),
+                    // never held.
                     guard isMac, let inputCipher, key.phase == .down, !key.isRepeat else { return }
                     for isDown in [true, false] {
                         let block = EncryptedInputEvent.keyBlock(keysym: 0, isDown: isDown, elapsedMicroseconds: Self.elapsedMicroseconds(&shared), keyCode: code)

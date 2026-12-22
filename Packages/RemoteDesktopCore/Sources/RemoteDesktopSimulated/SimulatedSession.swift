@@ -795,6 +795,8 @@ actor SimulatedEngine {
             case .missionControl: "Mission Control"
             case .dictation: "Dictation"
             case .doNotDisturb: "Do Not Disturb"
+            case .brightnessDown: "Brightness Down"
+            case .brightnessUp: "Brightness Up"
             default:
                 (KeyCode.f1.rawValue...KeyCode.f12.rawValue).contains(code.rawValue)
                     ? "F\(code.rawValue - KeyCode.f1.rawValue + 1)"

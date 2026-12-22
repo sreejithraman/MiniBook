@@ -108,7 +108,7 @@ struct WorkspaceStrip: View {
     private var showWindows: some View {
         let command = SessionCommand.showWindows
         let symbol = command.systemImage ?? ""
-        return Button { session.run(command) } label: {
+        return Button { session.setShowsWindows(true) } label: {
             if session.isOpeningWindows {
                 ProgressView()
             } else {

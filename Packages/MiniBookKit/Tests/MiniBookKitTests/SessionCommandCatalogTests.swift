@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import Foundation
+import Observation
 import RemoteDesktopCore
 import RemoteDesktopInteraction
 import RemoteDesktopSimulated
+import Synchronization
 import Testing
 @testable import MiniBookKit
 
@@ -17,17 +19,17 @@ import Testing
     /// Picture in Picture, an HDR screen, remote actions and the curtain.
     private let mac = SessionCommandContext(
         desktop: .mac,
-        capabilities: [.input, .devicePaste, .audio, .displayChoice, .qualityPresets, .pictureInPicture,
-                       .highPerformance, .highDynamicRange, .curtain, .localPicture, .sheets],
+        capabilities: [.input, .controls, .devicePaste, .audio, .displayChoice, .qualityPresets, .pictureInPicture,
+                       .highPerformance, .highDynamicRange, .curtain, .curtainControl, .localPicture, .sheets],
         remoteActions: [.missionControl, .lockScreen],
         canCollapseControls: true
     )
 
     /// A plain VNC server that offers only the picture and the keyboard.
-    private let vnc = SessionCommandContext(desktop: .other, capabilities: [.input, .devicePaste, .localPicture, .sheets])
+    private let vnc = SessionCommandContext(desktop: .other, capabilities: [.input, .controls, .devicePaste, .localPicture, .sheets])
 
     private let omarchy = SessionCommandContext(
-        desktop: .omarchy, capabilities: [.input, .devicePaste, .windows, .localPicture, .sheets], isDeckDocked: true
+        desktop: .omarchy, capabilities: [.input, .controls, .devicePaste, .windows, .localPicture, .sheets], isDeckDocked: true
     )
 
     /// A toolbar with room for everything, for a Mac's display picker and six pinned keys.
@@ -36,6 +38,16 @@ import Testing
     private let shortest = ToolbarPlan(showsNames: false, showsComputer: false, showsZoom: false, showsTouchMode: false, isJoined: true)
 
     // MARK: Availability
+
+    @Test func theSessionSaysWhichDesktopItIs() {
+        func info(_ environment: DesktopEnvironment? = nil, macKeys: Bool = false) -> SessionInfo {
+            SessionInfo(backendID: BackendID.vnc, mode: .standard, remoteName: "", securityDescription: "", isTunnelled: false,
+                        desktopEnvironment: environment, takesMacKeys: macKeys)
+        }
+        #expect(DesktopKind(info(.hyprland)) == .omarchy)
+        #expect(DesktopKind(info(macKeys: true)) == .mac)
+        #expect(DesktopKind(info()) == .other && DesktopKind(nil) == .other)
+    }
 
     @Test func omarchyCommandsAreOnlyOfferedOnOmarchy() {
         for desktop in [DesktopKind.mac, .other] {
@@ -58,12 +70,34 @@ import Testing
         #expect(!Catalog.isAvailable(.composeText, in: watching) && !Catalog.isAvailable(.paste, in: watching))
         #expect(Catalog.isAvailable(.keyboardShortcuts, in: watching) && !Catalog.isEnabled(.keyboardShortcuts, in: watching))
         #expect(!Catalog.isEnabled(.key(.escape), in: watching))
+        #expect(Catalog.isAvailable(.remoteAction(.lockScreen), in: watching) && !Catalog.isEnabled(.remoteAction(.lockScreen), in: watching))
+        #expect(Catalog.isEnabled(.remoteAction(.lockScreen), in: mac) && Catalog.isEnabled(.omarchy(.close), in: omarchy))
+        var watchingOmarchy = omarchy
+        watchingOmarchy.capabilities.remove(.input)
+        #expect(!Catalog.isEnabled(.omarchy(.close), in: watchingOmarchy))
         var external = mac
         external.capabilities.remove(.localPicture)
-        #expect(!Catalog.isEnabled(.toggleInputMode, in: external))
+        #expect(!Catalog.isEnabled(.toggleInputMode, in: external) && !Catalog.isEnabled(.zoom, in: external))
+        #expect(Catalog.isEnabled(.zoom, in: mac) && Catalog.isEnabled(.curtain, in: mac))
+        var uncurtained = mac
+        uncurtained.capabilities.remove(.curtainControl)
+        #expect(Catalog.isAvailable(.curtain, in: uncurtained) && !Catalog.isEnabled(.curtain, in: uncurtained))
+        #expect(!Catalog.isAvailable(.curtain, in: vnc))
         var sdr = mac
         sdr.capabilities.remove(.highDynamicRange)
         #expect(Catalog.isAvailable(.highDynamicRange, in: sdr) && !Catalog.isEnabled(.highDynamicRange, in: sdr))
+    }
+
+    @Test func everyCommandASurfaceShowsIsAvailable() {
+        for context in [mac, vnc, omarchy] {
+            let pinned = Catalog.pinnedCommands(in: context)
+            let contents = ToolbarContents(computerLength: 120, desktopLength: 90, pinnedCount: pinned.count, pageCount: 2)
+            let plans = [nil] + [250, 400, 1000].map { ToolbarPlan.fitting($0, contents: contents) }
+            var shown = plans.flatMap { Catalog.moreMenu($0, in: context).flatMap(\.commands) }
+            shown += pinned + Catalog.workspaceStripActions(in: context)
+            shown += [AccessoryPage.keys, .functionKeys, .moreKeys].flatMap { Catalog.keysRow($0, compact: true, in: context) }.flatMap(\.self)
+            for command in shown { #expect(Catalog.isAvailable(command, in: context), "\(command.id)") }
+        }
     }
 
     @Test func idsAreUniqueAndStable() {
@@ -100,8 +134,12 @@ import Testing
             #expect(commands.allSatisfy { $0.systemImage != nil || $0.keyCap?.isEmpty == false })
             #expect(Set(commands.map(\.pinnedIdentifier)).count == commands.count)
             var watching = context
-            watching.capabilities.remove(.input)
+            watching.capabilities.subtract([.input, .controls])
             #expect(Catalog.pinnedCommands(in: watching).isEmpty)
+            var reconnecting = context
+            reconnecting.capabilities.remove(.input)
+            #expect(Catalog.pinnedCommands(in: reconnecting) == commands, "the toolbar keeps its shape")
+            #expect(commands.allSatisfy { !Catalog.isEnabled($0, in: reconnecting) })
         }
     }
 
@@ -197,6 +235,15 @@ import Testing
         #expect(Catalog.viewMenuIncludesZoom(nil))
     }
 
+    @Test func groupsKeepTheirIdentityAsCommandsComeAndGo() {
+        var transferring = mac
+        transferring.isTransferring = true
+        let before = Catalog.moreMenu(nil, in: transferring), after = Catalog.moreMenu(nil, in: mac)
+        #expect(before != after && before.map(\.id) == after.map(\.id))
+        #expect(after.map(\.id) == [.main, .computer, .tools, .session])
+        #expect(Catalog.moreMenu(nil, in: vnc).map(\.id) == [.main, .tools, .session])
+    }
+
     @Test func moreOnAPlainVNCServerHasNoComputerSection() {
         let groups = Catalog.moreMenu(wide, in: vnc)
         #expect(groups.map(\.kind) == [.inline, .inline, .section(nil)])
@@ -238,32 +285,45 @@ import Testing
     }
 
     @Test func theOtherPagesStartWithTheWayBack() {
-        let functions = SessionCommand.functionKeys.map(SessionCommand.key)
+        let functions: [SessionCommand] = [
+            .key(.f1), .key(.f2), .key(.f3), .key(.f4), .key(.f5), .key(.f6),
+            .key(.f7), .key(.f8), .key(.f9), .key(.f10), .key(.f11), .key(.f12),
+        ]
         #expect(Catalog.keysRow(.functionKeys, compact: false, in: mac) == [[.accessoryPage(.keys)], functions])
         #expect(Catalog.keysRow(.functionKeys, compact: true, in: mac) == [[.accessoryPage(.keys)] + functions])
         let more = Catalog.keysRow(.moreKeys, compact: false, in: mac)
-        #expect(more.map(\.count) == [1, 5, 8, 5, 18])
-        #expect(more[0] == [.accessoryPage(.keys)])
-        #expect(more[1] == [.key(.home), .key(.end), .key(.pageUp), .key(.pageDown), .key(.insert)])
-        #expect(more[4].first == .key(.keypadNumLock) && more[4].last == .key(.keypadEnter))
+        #expect(more == [
+            [.accessoryPage(.keys)],
+            [.key(.home), .key(.end), .key(.pageUp), .key(.pageDown), .key(.insert)],
+            [.key(.f13), .key(.f14), .key(.f15), .key(.f16), .key(.f17), .key(.f18), .key(.f19), .key(.f20)],
+            [.key(.printScreen), .key(.scrollLock), .key(.pause), .key(.application), .key(.capsLock)],
+            [
+                .key(.keypadNumLock), .key(.keypadEqual), .key(.keypadSlash), .key(.keypadAsterisk),
+                .key(.keypad7), .key(.keypad8), .key(.keypad9), .key(.keypadHyphen),
+                .key(.keypad4), .key(.keypad5), .key(.keypad6), .key(.keypadPlus),
+                .key(.keypad1), .key(.keypad2), .key(.keypad3),
+                .key(.keypad0), .key(.keypadPeriod), .key(.keypadEnter),
+            ],
+        ])
         #expect(Catalog.keysRow(.moreKeys, compact: true, in: mac) == [more.flatMap(\.self)])
     }
 
     @Test func keysKeepTheirCapsNamesAndIdentifiers() {
         let escape = SessionCommand.key(.escape)
-        #expect(escape.keyCap == "esc" && escape.title == "Escape" && escape.identifier() == "key-Escape")
+        #expect(escape.keyCap == "esc" && escape.title == "Escape")
         #expect(escape.stripIdentifier == "strip-escape")
         let tab = SessionCommand.key(.tab)
         #expect(tab.keyCap == "tab" && tab.systemImage == "arrow.right.to.line")
         #expect(SessionCommand.key(.leftArrow).keyCap == "" && SessionCommand.key(.leftArrow).title == "Left Arrow")
-        #expect(SessionCommand.key(.f5).identifier() == "key-F5")
         #expect(SessionCommand.key(.f13).keyCap == "F13")
         #expect(SessionCommand.key(.keypad7).title == "Keypad 7" && SessionCommand.key(.keypad7).keyCap == "7")
         #expect(SessionCommand.key(.printScreen).keyCap == "prt sc")
         #expect(SessionCommand.key(.insert).title == "Insert (Help on a Mac)")
-        #expect(SessionCommand.modifier(.shift).identifier() == "modifier-shift")
-        #expect(SessionCommand.accessoryPage(.functionKeys).identifier() == "accessory-page-functionKeys")
-        #expect(SessionCommand.accessoryPage(.functionKeys).title == "Function Keys")
+        let modifiers: [ModifierLatch.Modifier: String] = [
+            .control: "Control", .option: "Option", .shift: "Shift", .command: "Command", .function: "Function",
+        ]
+        #expect(modifiers.count == ModifierLatch.Modifier.allCases.count)
+        for (modifier, title) in modifiers { #expect(SessionCommand.modifier(modifier).title == title) }
     }
 
     @Test func commandsKeepTheirTitlesSymbolsAndIdentifiers() {
@@ -318,12 +378,47 @@ import Testing
         #expect(context.capabilities.isSuperset(of: [.input, .devicePaste, .highPerformance, .curtain, .localPicture, .sheets]))
         #expect(context.capabilities.contains(.audio) == model.features.audio.isAvailable)
         #expect(!context.capabilities.contains(.windows))
-        #expect(context.remoteActions == model.features.remoteActions)
-        #expect(context.desktop != .omarchy)
+        #expect(context.remoteActions == [.missionControl, .appExpose, .launchpad, .showDesktop, .lockScreen])
+        #expect(context.desktop == .mac)
 
         model.setPresentedTool(.gestureGuide)
         #expect(!model.commandContext.capabilities.contains(.sheets))
         model.setPresentedTool(nil)
+    }
+
+    @Test func theCurtainIsOfferedInHighPerformanceButUsedInStandard() async throws {
+        let highPerformance = try await Fixture().connectedModel()
+        defer { highPerformance.disconnect() }
+        #expect(SessionCommandCatalog.isAvailable(.curtain, in: highPerformance.commandContext))
+        #expect(!SessionCommandCatalog.isEnabled(.curtain, in: highPerformance.commandContext))
+
+        var scenario = fastScenario(.standard)
+        scenario.offeredModes = [.standard]
+        let standard = try await Fixture([scenario], claimedModes: [.standard]).connectedModel()
+        defer { standard.disconnect() }
+        #expect(SessionCommandCatalog.isEnabled(.curtain, in: standard.commandContext))
+    }
+
+    @Test func aViewOnlySessionShowsTheComputersActionsDisabled() async throws {
+        var fixture = try Fixture()
+        fixture.computer.observeOnly = true
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        let action = SessionCommand.remoteAction(try #require(model.features.remoteActions.first))
+        #expect(SessionCommandCatalog.moreMenu(nil, in: model.commandContext).flatMap(\.commands).contains(action))
+        #expect(!SessionCommandCatalog.isEnabled(action, in: model.commandContext))
+    }
+
+    /// Omarchy's Close would arrive at a Mac as Command-W.
+    @Test func anOmarchyCommandTypesNothingOnAMac() async throws {
+        let fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        let session = try #require(fixture.backend.sessions.first)
+        model.run(.omarchy(.close))
+        model.run(.key(.escape))
+        try await waitUntil { session.receivedInput.contains { $0.key?.key == .escape && $0.key?.phase == .up } }
+        #expect(!session.receivedInput.contains { $0.key.map { $0.key != .escape } ?? false })
     }
 
     @Test func runningACommandDoesWhatItsControlDid() async throws {
@@ -376,6 +471,28 @@ import Testing
         #expect(model.isOn(.dictate) && !model.commandContext.capabilities.contains(.dictationControl))
     }
 
+    @Test func wordsHeardDoNotRedrawTheControls() async throws {
+        let engine = ManualDictation()
+        var fixture = try Fixture()
+        fixture.dictation = engine
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        model.run(.dictate)
+        engine.send(.listening)
+        try await waitUntil { model.dictation?.phase == .listening }
+        let redraws = Mutex(0)
+        withObservationTracking {
+            _ = (model.commandContext, model.isOn(.dictate))
+        } onChange: {
+            redraws.withLock { $0 += 1 }
+        }
+        engine.send(.segment(DictationSegment("Meet me", isFinal: false, start: 0, end: 0.6)))
+        try await waitUntil { model.dictation?.heard == "Meet me" }
+        #expect(redraws.withLock { $0 } == 0)
+        model.run(.dictate)
+        #expect(redraws.withLock { $0 } == 1)
+    }
+
     @Test func aSessionWithoutDictationDoesNotOfferIt() async throws {
         let model = try await Fixture().connectedModel()
         defer { model.disconnect() }
@@ -386,11 +503,16 @@ import Testing
     @Test func anOmarchyDesktopIsOmarchys() async throws {
         var scenario = fastScenario()
         scenario.desktopEnvironment = .hyprland
-        let model = try await Fixture([scenario]).connectedModel()
+        let fixture = try Fixture([scenario])
+        let model = try await fixture.connectedModel()
         defer { model.disconnect() }
         model.setDeckDocked(true)
         let context = model.commandContext
         #expect(context.desktop == .omarchy && context.isDeckDocked)
         #expect(SessionCommandCatalog.workspaceStripActions(in: context).contains(.omarchy(.menu)))
+
+        let session = try #require(fixture.backend.sessions.first)
+        model.run(.omarchy(.close))
+        try await waitUntil { session.receivedInput.contains { $0.key?.key == .w && $0.key?.phase == .down } }
     }
 }

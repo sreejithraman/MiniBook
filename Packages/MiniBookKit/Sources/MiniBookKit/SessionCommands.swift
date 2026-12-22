@@ -10,14 +10,16 @@ public enum DesktopKind: Sendable, Hashable, CaseIterable {
     case mac
     /// Omarchy's Hyprland desktop.
     case omarchy
-    /// Any other VNC server.
+    /// Any other VNC server, a Mac's included if it is not the Mac's own Screen Sharing.
     case other
 
-    init(_ kind: ComputerKind?) {
-        switch kind {
-        case .omarchy: self = .omarchy
-        case let kind? where kind.isMac: self = .mac
-        default: self = .other
+    /// The session alone says, not what is remembered of the computer: another machine may answer
+    /// at its address. ``other`` until it has connected.
+    init(_ info: SessionInfo?) {
+        if info?.desktopEnvironment == .hyprland {
+            self = .omarchy
+        } else {
+            self = info?.takesMacKeys == true ? .mac : .other
         }
     }
 }
@@ -42,7 +44,7 @@ public struct CommandCapabilities: OptionSet, Sendable, Hashable {
     public static let highPerformance = Self(rawValue: 1 << 7)
     /// A screen showing the session can show the HDR the session can give.
     public static let highDynamicRange = Self(rawValue: 1 << 8)
-    /// The computer can hide its own screen.
+    /// The computer is of a kind that can hide its own screen, though perhaps not now.
     public static let curtain = Self(rawValue: 1 << 9)
     /// The picture is on this device's own screen, where it can be touched.
     public static let localPicture = Self(rawValue: 1 << 10)
@@ -52,6 +54,11 @@ public struct CommandCapabilities: OptionSet, Sendable, Hashable {
     public static let dictation = Self(rawValue: 1 << 12)
     /// Dictation can start, or, while it runs, stop: not while it finishes.
     public static let dictationControl = Self(rawValue: 1 << 13)
+    /// The computer's screen can be hidden now: in Standard mode, unlocked, and allowed.
+    public static let curtainControl = Self(rawValue: 1 << 14)
+    /// Not only watching. Unlike ``input``, it holds while a dropped connection comes back, so that the
+    /// toolbar keeps its shape.
+    public static let controls = Self(rawValue: 1 << 15)
 }
 
 /// Where a command is offered, and when it can be used.
@@ -249,7 +256,7 @@ public enum SessionCommand: Sendable, Hashable {
         return Self.keys[key]?.cap
     }
 
-    /// The accessibility identifier the toolbar, More and the keys row give it, for UI tests.
+    /// The accessibility identifier the toolbar and More give it, for UI tests.
     public func identifier(isOn: Bool = false) -> String? {
         switch self {
         case .toggleInputMode: "toggle-input-mode"
@@ -267,14 +274,10 @@ public enum SessionCommand: Sendable, Hashable {
         case .highDynamicRange: "high-dynamic-range"
         case .curtain: "curtain-mode"
         case .gestureGuide: "guide-in-menu"
-        case .accessoryPage(let page): "accessory-page-\(page.rawValue)"
-        case .key: "key-\(title)"
-        case .modifier(let modifier): "modifier-\(modifier.rawValue)"
-        case .omarchy(let shortcut): "strip-\(shortcut)"
         case .pinnedKeys: "pinned-keys"
-        case .shortcut(let shortcut): "shortcut-\(shortcut.id)"
-        // The paste and zoom controls name their own parts.
-        case .paste, .zoom, .remoteAction, .keyboardShortcuts, .disconnect: nil
+        // The paste and zoom controls, the pinned keys, the keys row and the workspace strip name their
+        // own parts.
+        case .paste, .zoom, .remoteAction, .keyboardShortcuts, .disconnect, .accessoryPage, .key, .modifier, .omarchy, .shortcut: nil
         }
     }
 
@@ -293,21 +296,22 @@ public enum SessionCommand: Sendable, Hashable {
 
     public var availability: CommandAvailability {
         switch self {
-        case .toggleInputMode: CommandAvailability(enabledBy: .localPicture)
+        case .toggleInputMode, .zoom: CommandAvailability(enabledBy: .localPicture)
         case .paste: CommandAvailability(requires: .devicePaste)
         case .mute: CommandAvailability(requires: .audio)
-        case .view: CommandAvailability(requires: .displayChoice)
         case .quality: CommandAvailability(requires: .qualityPresets)
         case .composeText: CommandAvailability(requires: .input, enabledBy: .sheets)
         case .dictate: CommandAvailability(requires: .dictation, enabledBy: .dictationControl)
         case .showWindows: CommandAvailability(desktops: [.omarchy], requires: .windows)
         case .pictureInPicture: CommandAvailability(requires: .pictureInPicture)
         case .highDynamicRange: CommandAvailability(requires: .highPerformance, enabledBy: .highDynamicRange)
-        case .curtain: CommandAvailability(requires: .curtain)
+        case .curtain: CommandAvailability(requires: .curtain, enabledBy: .curtainControl)
         case .keyboardShortcuts, .key, .modifier, .shortcut, .pinnedKeys: CommandAvailability(enabledBy: .input)
         case .gestureGuide: CommandAvailability(enabledBy: .sheets)
-        case .omarchy: CommandAvailability(desktops: [.omarchy])
-        case .zoom, .fullScreen, .files, .collapseControls, .desktopOnly, .remoteAction, .disconnect, .accessoryPage:
+        case .remoteAction: CommandAvailability(enabledBy: .input)
+        case .omarchy: CommandAvailability(desktops: [.omarchy], enabledBy: .input)
+        // View always has the zoom commands to hold, whether or not there are displays to choose from.
+        case .view, .fullScreen, .files, .collapseControls, .desktopOnly, .disconnect, .accessoryPage:
             CommandAvailability()
         }
     }
@@ -364,7 +368,16 @@ public enum SessionCommand: Sendable, Hashable {
 }
 
 /// The commands of one part of a menu.
-public struct SessionCommandGroup: Sendable, Hashable {
+public struct SessionCommandGroup: Sendable, Hashable, Identifiable {
+    /// The part it is, whatever commands it has at the moment, so that one coming or going does not
+    /// replace the others in an open menu.
+    public enum ID: Sendable, Hashable {
+        case main
+        case computer
+        case tools
+        case session
+    }
+
     public enum Kind: Sendable, Hashable {
         /// In the menu itself.
         case inline
@@ -372,6 +385,7 @@ public struct SessionCommandGroup: Sendable, Hashable {
         case section(String?)
     }
 
+    public var id: ID
     public var kind: Kind
     public var commands: [SessionCommand]
 }
@@ -425,7 +439,7 @@ public enum SessionCommandCatalog {
     /// The keys in reach on the toolbar until the person chooses their own, most wanted first: the
     /// last give way first when space runs out.
     public static func pinnedCommands(in context: SessionCommandContext) -> [SessionCommand] {
-        guard context.capabilities.contains(.input) else { return [] }
+        guard context.capabilities.contains(.controls) else { return [] }
         let commands: [SessionCommand] = switch context.desktop {
         case .mac:
             [.key(.escape), .key(.tab), .key(.returnOrEnter)]
@@ -464,15 +478,16 @@ public enum SessionCommandCatalog {
         if plan != nil, context.canCollapseControls { main.append(.collapseControls) }
         if !context.isDeckDocked { main.append(.desktopOnly) }
         // The zoom commands are for any session, whatever else View has to choose from.
-        let hasView = viewMenuIncludesZoom(plan) || plan?.showsDisplays == false && isAvailable(.view, in: context)
-        if hasView { main.append(.view) }
+        let choosesDisplays = context.capabilities.contains(.displayChoice) && plan?.showsDisplays != true
+        if viewMenuIncludesZoom(plan) || choosesDisplays { main.append(.view) }
         main += [.quality, .pictureInPicture, .highDynamicRange]
-        main = main.filter { $0 == .view || isAvailable($0, in: context) }
+        main = main.filter { isAvailable($0, in: context) }
 
-        var groups = [SessionCommandGroup(kind: .inline, commands: main)]
+        var groups = [SessionCommandGroup(id: .main, kind: .inline, commands: main)]
         let computer = context.remoteActions.map(SessionCommand.remoteAction) + (isAvailable(.curtain, in: context) ? [.curtain] : [])
         if !computer.isEmpty {
-            groups.append(SessionCommandGroup(kind: .section(String(localized: "On the Computer", bundle: #bundle)), commands: computer))
+            let title = String(localized: "On the Computer", bundle: #bundle)
+            groups.append(SessionCommandGroup(id: .computer, kind: .section(title), commands: computer))
         }
         var tools: [SessionCommand] = []
         if let plan, !plan.showsKeys, !foldedCommands(plan, in: context).isEmpty { tools.append(.pinnedKeys) }
@@ -480,8 +495,8 @@ public enum SessionCommandCatalog {
         // A transfer's progress is on the toolbar, and opens Files.
         if !context.isTransferring { tools.append(.files) }
         if isAvailable(.mute, in: context) { tools.append(.mute) }
-        groups.append(SessionCommandGroup(kind: .inline, commands: tools))
-        groups.append(SessionCommandGroup(kind: .section(nil), commands: [.gestureGuide, .disconnect]))
+        groups.append(SessionCommandGroup(id: .tools, kind: .inline, commands: tools))
+        groups.append(SessionCommandGroup(id: .session, kind: .section(nil), commands: [.gestureGuide, .disconnect]))
         return groups
     }
 
@@ -545,10 +560,13 @@ public enum SessionCommandCatalog {
 }
 
 extension SessionModel {
+    var desktopKind: DesktopKind { DesktopKind(info) }
+
     /// What this session's surfaces ask the catalog with.
     public var commandContext: SessionCommandContext {
         var capabilities: CommandCapabilities = []
         if acceptsInput { capabilities.insert(.input) }
+        if offersInput { capabilities.insert(.controls) }
         if offersDevicePaste { capabilities.insert(.devicePaste) }
         if features.audio.isAvailable { capabilities.insert(.audio) }
         if layout.displays.count > 1 || !availableExternalDisplayModes.isEmpty { capabilities.insert(.displayChoice) }
@@ -558,10 +576,11 @@ extension SessionModel {
         if offersHDR { capabilities.insert(.highPerformance) }
         if isHDRAvailable { capabilities.insert(.highDynamicRange) }
         if features.curtain != .unavailable(.notSupportedByBackend) { capabilities.insert(.curtain) }
+        if features.curtain.isAvailable { capabilities.insert(.curtainControl) }
         if externalDisplayMode != .externalOnly { capabilities.insert(.localPicture) }
         if canPresent(.gestureGuide) { capabilities.insert(.sheets) }
         if offersDictation { capabilities.insert(.dictation) }
-        if isOn(.dictate) ? dictation?.phase != .finishing : canStartDictation { capabilities.insert(.dictationControl) }
+        if isDictating ? dictationPhase != .finishing : canStartDictation { capabilities.insert(.dictationControl) }
         return SessionCommandContext(
             desktop: desktopKind, capabilities: capabilities, remoteActions: features.remoteActions,
             isWindowed: uiState.isWindowed, isDeckDocked: uiState.isDeckDocked,
@@ -570,11 +589,6 @@ extension SessionModel {
         )
     }
 
-    /// A Mac's own Screen Sharing is a Mac, even one whose model nobody has seen yet.
-    private var desktopKind: DesktopKind {
-        let seen = DesktopKind(kind)
-        return seen == .other && info?.takesMacKeys == true ? .mac : seen
-    }
 
     /// Whether the command's state is on: muted, direct input, full screen and so on.
     public func isOn(_ command: SessionCommand) -> Bool {
@@ -584,7 +598,7 @@ extension SessionModel {
         case .mute: isAudioMuted
         case .showWindows: showsWindows
         case .pictureInPicture: isPictureInPictureActive
-        case .dictate: dictation.map { !$0.isFailed } == true
+        case .dictate: isDictating
         case .highDynamicRange: isHDREnabled && isHDRAvailable
         case .curtain: features.isCurtained
         default: false
@@ -601,7 +615,7 @@ extension SessionModel {
         case .files: setFilesPresented(true)
         case .mute: setAudioMuted(!isAudioMuted)
         case .composeText: setPresentedTool(.composeText)
-        case .dictate: if isOn(.dictate) { stopDictation() } else { startDictation() }
+        case .dictate: if isDictating { stopDictation() } else { startDictation() }
         case .showWindows: setShowsWindows(!showsWindows)
         case .collapseControls: setControlsCollapsed(true)
         case .desktopOnly: showDesktopOnly()
@@ -614,7 +628,8 @@ extension SessionModel {
         case .accessoryPage(let page): setAccessoryPage(page)
         case .key(let key): pressKey(key)
         case .modifier(let modifier): tapModifier(modifier)
-        case .omarchy(let shortcut): perform(shortcut)
+        // On another desktop the shortcut would still be typed: Close is Command-W on a Mac.
+        case .omarchy(let shortcut): if desktopKind == .omarchy { perform(shortcut) }
         case .shortcut(let shortcut): perform(shortcut)
         case .paste, .view, .quality, .keyboardShortcuts, .pinnedKeys: break
         }
