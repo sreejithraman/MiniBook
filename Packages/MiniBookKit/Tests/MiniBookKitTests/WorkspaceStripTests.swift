@@ -583,7 +583,7 @@ private final class HeldFiles: FileTransfer {
         model.setShowsWindows(true)
         try await trust(model)
         let recorded = try #require(RecordedShortcut(.t, modifiers: .leftCommand))
-        model.setPinnedCommands([SessionCommandCatalog.command(for: recorded, in: model.commandContext), .omarchy(.float)])
+        model.setPinnedCommands([recorded.command, .omarchy(.float)])
         #expect(model.pinnedCommands == [.recorded(recorded), .omarchy(.float)])
         // No window has the focus until the workspace's answer.
         model.goToWorkspace(3)

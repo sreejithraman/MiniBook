@@ -171,9 +171,7 @@ private struct ShortcutRecorderScreen: View {
     @State private var recorder = ShortcutRecorder()
     @Environment(\.dynamicTypeSize) private var textSize
 
-    private var command: SessionCommand? {
-        recorder.shortcut.map { SessionCommandCatalog.command(for: $0, in: session.commandContext) }
-    }
+    private var command: SessionCommand? { recorder.shortcut?.command }
     private var isPinned: Bool { command.map(session.pinnedCommands.contains) ?? false }
     private var canAdd: Bool { command != nil && !isPinned }
 

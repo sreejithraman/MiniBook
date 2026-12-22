@@ -63,6 +63,9 @@ public struct RecordedShortcut: Sendable, Hashable {
         modifier == .command && callsCommandSuper ? String(localized: "Super", bundle: #bundle) : SessionCommand.modifier(modifier).title
     }
 
+    /// What pressing it again is: those keys, whatever else may have them. A key alone is that key.
+    public var command: SessionCommand { modifiers.isEmpty ? .key(key) : .recorded(self) }
+
     var shortcut: Shortcut {
         Shortcut(id: "recorded.\(savedForm)", title: name, category: .system, modifiers: modifiers, key: key)
     }
@@ -267,18 +270,6 @@ extension SessionCommandCatalog {
         let commands = groups.flatMap(\.commands) + RemoteAction.allCases.map(SessionCommand.remoteAction)
         return Dictionary(commands.map { ($0.id, $0) }) { first, _ in first }
     }()
-
-    /// The command that presses a recorded combination: one the tray has under a name, if that is what
-    /// the keys do on this desktop and pressing them is all it does.
-    public static func command(for recorded: RecordedShortcut, in context: SessionCommandContext) -> SessionCommand {
-        if recorded.modifiers.isEmpty { return .key(recorded.key) }
-        guard context.desktop != .other else { return .recorded(recorded) }
-        let named = tray(in: context).flatMap(\.commands).first { command in
-            if case .omarchy(let shortcut) = command, shortcut.windowAction != nil { return false }
-            return command.combination == recorded
-        }
-        return named ?? .recorded(recorded)
-    }
 }
 
 extension SessionModel {

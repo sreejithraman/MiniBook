@@ -409,20 +409,9 @@ import Testing
         #expect(!recorder.isRefused && recorder.shortcut?.symbols == "⌃Space")
     }
 
-    @Test func aCombinationTheTrayHasIsThatCommand() throws {
-        func command(_ key: KeyCode, _ modifiers: KeyModifiers, in context: SessionCommandContext) throws -> SessionCommand {
-            Catalog.command(for: try #require(RecordedShortcut(key, modifiers: modifiers)), in: context)
-        }
-        #expect(try command(.space, .leftCommand, in: mac).id == "system.spotlight")
-        #expect(try command(.space, .leftCommand, in: omarchy) == .omarchy(.menu))
-        #expect(try command(.f5, [], in: mac) == .key(.f5))
-        // Over SSH these act on a window, without the keys.
-        #expect(try command(.t, .leftCommand, in: omarchy) == recorded(.t, .leftCommand))
-        #expect(try command(.f, .leftCommand, in: omarchy) == recorded(.f, .leftCommand))
-        // Any other computer has its own idea of what the keys do.
-        #expect(try command(.q, [.leftControl, .leftCommand], in: mac).id == "system.lockScreen")
-        #expect(try command(.q, [.leftControl, .leftCommand], in: vnc) == recorded(.q, [.leftControl, .leftCommand]))
-        #expect(try command(.k, [.leftOption, .leftCommand], in: mac) == recorded(.k, [.leftOption, .leftCommand]))
+    @Test func aRecordingIsTheKeysWhateverElseHasThem() throws {
+        #expect(try #require(RecordedShortcut(.space, modifiers: .leftCommand)).command == recorded(.space, .leftCommand))
+        #expect(try #require(RecordedShortcut(.f5, modifiers: [])).command == .key(.f5))
     }
 
     // MARK: Replaying
