@@ -592,6 +592,9 @@ final class SessionFlowTests: XCTestCase {
             for _ in 0..<4 where !icon.isHittable { app.swipeUp() }
             return app
         }
+        func selected(in app: XCUIApplication) -> [String?] {
+            ["mac", "both", "omarchy"].filter { app.buttons["app-icon-\($0)"].isSelected }
+        }
         func choose(_ icon: String, in app: XCUIApplication) {
             app.buttons["app-icon-\(icon)"].waitToExist().tap()
             // The system says that the icon has changed.
@@ -607,12 +610,13 @@ final class SessionFlowTests: XCTestCase {
         var app = openIcons()
         // A run that stopped halfway leaves its icon.
         if !app.buttons["app-icon-mac"].isSelected { choose("mac", in: app) }
-        for icon in ["both", "omarchy", "mac"] {
-            choose(icon, in: app)
+        for icons in [["omarchy", "both"], ["omarchy"], ["mac"]] {
+            for icon in icons { choose(icon, in: app) }
+            XCTAssertEqual(selected(in: app), [icons.last])
             // A new launch asks the system which icon it has.
             app.terminate()
             app = openIcons()
-            XCTAssertTrue(app.buttons["app-icon-\(icon)"].isSelected, "\(icon) was not kept")
+            XCTAssertEqual(selected(in: app), [icons.last], "the system kept another icon")
         }
     }
 
