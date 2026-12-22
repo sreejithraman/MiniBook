@@ -197,7 +197,8 @@ final class LiveConnectionTests: XCTestCase {
                 // One without windows has no menu to close. A hold while one closes would do nothing.
                 let menu = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'listed-app-'")).firstMatch
                 if menu.exists {
-                    app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.02)).tap()
+                    // Below the status bar, which keeps its taps.
+                    app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).tap()
                     XCTAssertTrue(menu.waitForNonExistence(timeout: 5))
                 }
                 return false

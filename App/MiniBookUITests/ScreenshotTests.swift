@@ -842,7 +842,8 @@ final class ScreenshotTests: XCTestCase {
             capture(name, scenario: "mac-spaces-eight", autoConnect: true, extra: extra, settle: 1.5) { app in
                 showSpaces(of: "mac-spaces-eight", in: app)
                 let map = app.scrollViews.containing(.button, identifier: "space-1").firstMatch
-                XCTAssertTrue(app.buttons["space-1"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+                // Nothing on an iPad's page is hittable to XCTest from right to left, though taps work.
+                XCTAssertTrue(map.frame.insetBy(dx: -1, dy: -1).contains(app.buttons["space-1"].frame))
                 if extra.isEmpty { map.swipeLeft(velocity: .fast) }
             }
         }
