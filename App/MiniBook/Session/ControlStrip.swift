@@ -251,6 +251,9 @@ struct ControlStrip: View {
                 case .workspaces:
                     Label("Workspaces", systemImage: "rectangle.split.3x1")
                         .accessibilityIdentifier("show-workspaces")
+                case .apps:
+                    Label("Apps", systemImage: "square.grid.2x2")
+                        .accessibilityIdentifier("show-apps")
                 }
             }
         }
@@ -515,10 +518,10 @@ struct SessionMoreMenu: View {
             if session.offersWindows {
                 Toggle(isOn: Binding(get: { session.showsWindows }, set: { session.setShowsWindows($0) })) {
                     Label {
-                        Text("Show Windows")
+                        Text(session.showsAppsPage ? "Show Apps" : "Show Windows")
                         Text("Uses SSH")
                     } icon: {
-                        Image(systemName: "macwindow.on.rectangle")
+                        Image(systemName: session.showsAppsPage ? "square.grid.2x2" : "macwindow.on.rectangle")
                     }
                 }
                 .accessibilityIdentifier("show-windows")

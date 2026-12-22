@@ -82,6 +82,8 @@ public struct ScenarioSetup: Sendable {
     public var sshNeedsKey = false
     /// What the pretend SSH server's shell reaches: the windows of a Hyprland desktop.
     var hyprland: ScriptedHyprland?
+    /// What the pretend SSH server's shell reaches: the apps of a Mac.
+    var mac: ScriptedMac?
     /// The simulated Mac locks a moment after connecting.
     var lockScreen: ScriptedLockScreen?
 
@@ -105,6 +107,7 @@ public enum ScenarioCatalog {
         "unreachable-tailscale", "hp-unavailable",
         "fallback", "unreliable-network", "fit-to-device", "busy", "tunnel-failed", "local-network-denied", "drop",
         "remote-closed", "files-send-only", "file-drag", "remote-drag", "omarchy", "omarchy-new", "omarchy-asleep", "showcase",
+        "mac-apps",
         "locked",
     ]
 
@@ -304,6 +307,14 @@ public enum ScenarioCatalog {
                 .init(address: "0xd3", app: "org.gnome.Calculator", title: "Calculator", workspace: 2, isOffScreen: true),
             ]
             setup.hyprland = ScriptedHyprland(desk)
+            return setup
+        case "mac-apps":
+            // A Mac with Remote Login on: its running apps on the Apps page, once signed in over SSH.
+            // Screen Sharing's own file transfer sends, but cannot browse.
+            scenario.fileTransferCanBrowse = false
+            var setup = ScenarioSetup(scenario)
+            setup.providesSSH = true
+            setup.mac = ScriptedMac()
             return setup
         case "locked":
             // The Mac locks a moment after connecting, and unlocks for its password and Return. Its

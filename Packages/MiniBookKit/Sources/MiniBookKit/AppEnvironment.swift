@@ -252,6 +252,7 @@ public final class AppEnvironment {
         var sshServer = ScriptedSSHConnector.Server()
         sshServer.acceptsOnlyKeys = setup.sshNeedsKey
         if let desk = setup.hyprland { sshServer.shell = { desk.run($0) } }
+        if let mac = setup.mac { sshServer.shell = { mac.run($0) } }
         return AppEnvironment(
             options: options,
             registry: registry,
