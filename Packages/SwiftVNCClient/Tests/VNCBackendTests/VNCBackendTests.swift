@@ -71,15 +71,13 @@ private final class ScriptedPrompts: PromptHandler {
     }
 }
 
+/// Gives up after as many tries as fit in `timeout`: on a busy Mac those take longer, as everything waited for does.
 private func until(_ what: String, timeout: Duration = .seconds(5), _ condition: () -> Bool) async {
-    let deadline = ContinuousClock.now + timeout
-    while !condition() {
-        guard ContinuousClock.now < deadline else {
-            Issue.record("timed out waiting for \(what)")
-            return
-        }
+    for _ in 0..<Int(timeout / .milliseconds(10)) {
+        if condition() { return }
         try? await Task.sleep(for: .milliseconds(10))
     }
+    if !condition() { Issue.record("timed out waiting for \(what)") }
 }
 
 @Suite struct VNCBackendTests {

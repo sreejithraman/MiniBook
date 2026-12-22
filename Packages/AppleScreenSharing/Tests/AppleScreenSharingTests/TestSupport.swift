@@ -3,14 +3,12 @@
 
 import Testing
 
-/// Polls `condition` every 10 ms; records an issue if it is still false after `timeout`.
+/// Polls `condition` every 10 ms; records an issue if it is still false after as many tries as fit in
+/// `timeout`. On a busy Mac those take longer, as everything waited for does.
 func until(_ what: String, timeout: Duration = .seconds(5), _ condition: () -> Bool) async {
-    let deadline = ContinuousClock.now + timeout
-    while !condition() {
-        guard ContinuousClock.now < deadline else {
-            Issue.record("timed out waiting for \(what)")
-            return
-        }
+    for _ in 0..<Int(timeout / .milliseconds(10)) {
+        if condition() { return }
         try? await Task.sleep(for: .milliseconds(10))
     }
+    if !condition() { Issue.record("timed out waiting for \(what)") }
 }

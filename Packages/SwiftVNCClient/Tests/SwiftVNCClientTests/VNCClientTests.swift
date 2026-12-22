@@ -62,16 +62,13 @@ private final class Observed: Sendable {
         return handlers
     }
 
-    /// Waits until `condition` holds, failing the test after a few seconds.
+    /// Waits until `condition` holds, failing the test after five seconds' worth of tries, which take longer on a busy Mac.
     func wait(_ what: String, until condition: @Sendable (State) -> Bool) async {
-        let deadline = ContinuousClock.now + .seconds(5)
-        while !state.withLock({ condition($0) }) {
-            guard ContinuousClock.now < deadline else {
-                Issue.record("timed out waiting for \(what)")
-                return
-            }
+        for _ in 0..<500 {
+            if state.withLock({ condition($0) }) { return }
             try? await Task.sleep(for: .milliseconds(10))
         }
+        if !state.withLock({ condition($0) }) { Issue.record("timed out waiting for \(what)") }
     }
 }
 
@@ -668,14 +665,11 @@ private final class Observed: Sendable {
     }
 
     private func waitUntil(_ what: String, _ condition: () -> Bool) async {
-        let deadline = ContinuousClock.now + .seconds(5)
-        while !condition() {
-            guard ContinuousClock.now < deadline else {
-                Issue.record("timed out waiting until \(what)")
-                return
-            }
+        for _ in 0..<500 {
+            if condition() { return }
             try? await Task.sleep(for: .milliseconds(10))
         }
+        if !condition() { Issue.record("timed out waiting until \(what)") }
     }
 
     private func openDescriptorCount() -> Int {

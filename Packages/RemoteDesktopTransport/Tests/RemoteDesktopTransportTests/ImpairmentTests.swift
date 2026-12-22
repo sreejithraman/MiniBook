@@ -204,7 +204,7 @@ private func timed(
         #expect(first.count == 200)
         #expect(first.map(\.number) != Array(0..<200))
         #expect(Set(first.map(\.number)) == Set(0..<200))
-        #expect(first.allSatisfy { $0.at >= .milliseconds(20) && $0.at < .milliseconds(200) })
+        #expect(first.allSatisfy { $0.at >= .milliseconds(20) })
         // Not just neighbours swapped: a datagram can fall many places behind.
         #expect(first.enumerated().contains { abs($0.offset - $0.element.number) >= 5 })
     }

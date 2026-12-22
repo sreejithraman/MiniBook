@@ -428,10 +428,10 @@ private final class SleepingNetwork: Sendable {
 }
 
 @Suite struct WakeOnConnectTests {
-    private func connector(_ network: SleepingNetwork) -> RouteConnector {
+    private func connector(_ network: SleepingNetwork, clock: any AppClock = BriefClock()) -> RouteConnector {
         RouteConnector(
             ladder: ConnectionLadder(registry: BackendRegistry(), transports: SimulatedTransportFactory()),
-            network: network.surroundings, clock: BriefClock()
+            network: network.surroundings, clock: clock
         )
     }
 
@@ -518,18 +518,20 @@ private final class SleepingNetwork: Sendable {
         #expect(network.looks == 2, "the first look after the wake")
     }
 
-    private func realTimeConnector(_ network: SleepingNetwork) -> RouteConnector {
-        RouteConnector(
-            ladder: ConnectionLadder(registry: BackendRegistry(), transports: SimulatedTransportFactory()),
-            network: network.surroundings, clock: SystemClock()
-        )
+    /// Spends no time on the first look, and all the rest on the wait after the wake.
+    private struct WokenClock: AppClock {
+        var now: Date { Date() }
+        var uptime: Double { ProcessInfo.processInfo.systemUptime }
+        func sleep(for duration: Duration) async throws {
+            if duration != RouteConnector.wakeGrace { try await StuckClock().sleep(for: duration) }
+        }
     }
 
     /// Given up on before it could answer, it isn't woken either.
     @Test func cancellingFirstSendsNothing() async throws {
         let network = SleepingNetwork(hangsAt: ["studio-mac.local"])
         let routes = makeComputer().routes(nearby: nil)
-        let wait = Task { await realTimeConnector(network).wakeIfAsleep(routes) { _ in } }
+        let wait = Task { await connector(network, clock: StuckClock()).wakeIfAsleep(routes) { _ in } }
         defer { wait.cancel() }
         try await waitUntil { network.looks == 1 }
         wait.cancel()
@@ -541,14 +543,12 @@ private final class SleepingNetwork: Sendable {
     @Test func cancellingStopsTheWait() async throws {
         let network = SleepingNetwork(wakeAfter: .max)
         let routes = makeComputer().routes(nearby: nil)
-        let started = ContinuousClock.now
-        let wait = Task { await realTimeConnector(network).wakeIfAsleep(routes) { _ in } }
+        let wait = Task { await connector(network, clock: WokenClock()).wakeIfAsleep(routes) { _ in } }
         defer { wait.cancel() }
         try await waitUntil { !network.wakes.isEmpty }
         wait.cancel()
         await wait.value
-        #expect(ContinuousClock.now - started < .seconds(3), "not the whole wait")
-        #expect(network.looks <= 2)
+        #expect(network.looks <= 2, "not the whole wait")
     }
 
     /// Briefly, however long it is asked to wait, and says how long that was.

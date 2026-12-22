@@ -234,6 +234,13 @@ final class CountingClock: AppClock {
     }
 }
 
+/// Sleeps until cancelled.
+struct StuckClock: AppClock {
+    var now: Date { Date() }
+    var uptime: Double { ProcessInfo.processInfo.systemUptime }
+    func sleep(for duration: Duration) async throws { try await Task.sleep(for: .seconds(600)) }
+}
+
 /// Sleeps for no time at all.
 struct InstantClock: AppClock {
     var now: Date { Date() }
