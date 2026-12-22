@@ -30,11 +30,11 @@ which allows only public APIs. Describe the feature as it is, and don't disguise
 If App Review objects, set `mapsMacSpaces` in [Package.swift](../Package.swift) to `false` and submit
 again. The undocumented calls are all in `MacSpacesScript.swift` and are then not compiled. The page
 shows the Space on screen, buttons for the previous and next Space, and which apps have windows
-elsewhere. To check a build without them:
+elsewhere. Then run the tests, and check the archived app:
 
 ```
-MINIBOOK_MAC_SPACES=0 Scripts/test.sh --filter MacMap
-strings <MiniBook.app>/MiniBook | grep -E 'SkyLight|CGSMain|CGSCopy|SLSCopy'
+Scripts/test.sh --filter MacMap
+strings -a <MiniBook.app>/MiniBook | grep -E 'SkyLight|CGSMain|CGSCopy|SLSCopy'
 ```
 
 The second command should find nothing. Leave out the paragraph about the three functions from the notes above.

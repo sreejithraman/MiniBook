@@ -20,8 +20,8 @@ func nativeLibrary(_ name: String, checksum: String) -> Target {
 }
 
 /// The map of a Mac's Spaces asks for them with undocumented calls, on the Mac. `false` leaves these out
-/// of the app, which then shows what documented ones tell. `MINIBOOK_MAC_SPACES=0` does so for one build.
-let mapsMacSpaces = Context.environment["MINIBOOK_MAC_SPACES"] != "0"
+/// of the app, which then shows what documented ones tell. See `Docs/app-review.md`.
+let mapsMacSpaces = true
 
 let package = Package(
     name: "MiniBookLibraries",
