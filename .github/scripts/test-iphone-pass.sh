@@ -33,7 +33,6 @@ case "$*" in
     "api user --jq .id") cat "$here/user" ;;
     "api repos/example/app/commits/"*"/branches-where-head --jq length") cat "$here/heads" ;;
     "api repos/example/app/statuses/"*) printf '%s\n' "$@" > "$here/recorded" ;;
-    "api repos/example/app/actions/workflows/build.yml/runs?"*) ;;
     *) echo "unexpected: gh $*" >&2; exit 1 ;;
 esac
 FAKE
@@ -50,6 +49,8 @@ case "$1" in
     test-without-building)
         printf '%s\n' "$@" > "$here/tested"
         env > "$here/environment"
+        while [[ "$1" != -resultBundlePath ]]; do shift; done
+        mkdir -p "$2"
         if [[ -f "$here/edit" ]]; then echo changed > source; fi
         if [[ -f "$here/break" ]]; then echo broken > .git/index; fi
         if [[ -f "$here/move" ]]; then git -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m moved; fi
@@ -104,6 +105,9 @@ grep -qxF -- "-DVTSimulatorSetLocation=/devices" "$work/bin/tested"
 
 echo 65 > "$work/bin/ends"; record "ended with status 65"; ready
 summary 3 1 0; record "3 passed, 1 failed"; ready
+kept="$(sed -n 's/^The result is in //p' "$work/log")"
+[[ -d "$kept" ]] || fail "The result of the failed tests is gone."
+rm -r "$(dirname "$kept")"
 summary 3 0 1; record "1 skipped"; ready
 summary 3 0 0; record "3 passed"; ready
 summary 0 0 0; record "0 passed"; ready

@@ -23,8 +23,10 @@ no() { echo "$*"; exit 1; }
 untold() { echo "$*"; exit 2; }
 # one <type> <doubt> <path>…: GitHub's answer, which must be one value of that type.
 one() {
-    gh api "${@:3}" 2>/dev/null | jq -cs --arg type "$1" 'if length == 1 and (.[0] | type) == $type then .[0] else halt_error end' 2>/dev/null \
-        || untold "$2"
+    local answer
+    answer="$(gh api "${@:3}" 2>/dev/null \
+        | jq -cs --arg type "$1" 'if length == 1 and (.[0] | type) == $type then .[0] else halt_error end' 2>/dev/null)" || untold "$2"
+    echo "$answer"
 }
 
 # Prints the number of jobs GitHub lost and the local pass that stands in for them, or why none does.
@@ -53,17 +55,21 @@ look() {
     while read -r parent; do
         [[ -n "$parent" ]] || continue
         answer="$(one object "GitHub could not describe a parent of this commit" "$api/git/commits/$parent")" || { echo "$answer"; exit 2; }
-        if [[ "$(jq -r .tree.sha <<<"$answer")" == "$tree" ]]; then same+=("$parent"); fi
+        answer="$(jq -er '.tree.sha | strings' <<<"$answer")" || untold "GitHub's description of a parent of this commit could not be read"
+        if [[ "$answer" == "$tree" ]]; then same+=("$parent"); fi
     done <<<"$parents"
 
     # Anyone who may push can write a status, and so can a workflow that is given leave to. Only the
-    # owner's own count, and the newest of them on any of these commits.
+    # owner's own count, and the newest of them on any of these commits. To GitHub, a context in other
+    # capitals is the same one.
     for sha in "${same[@]}"; do
         answer="$(gh api --paginate "$api/commits/$sha/statuses?per_page=100" 2>/dev/null \
             | jq -cs --arg sha "$sha" --argjson owner "$GITHUB_REPOSITORY_OWNER_ID" '
                 if length == 0 or any(type != "array") then halt_error else add end | .[]
-                | select(.context == "iPhone UI tests (local)" and .creator.type == "User" and .creator.id == $owner)
-                | if (.id | type) != "number" then halt_error else . end
+                | if (.context | type) != "string" then halt_error else . end
+                | select((.context | ascii_downcase) == "iphone ui tests (local)")
+                | if (.id | type) != "number" or (.creator.id | type) != "number" then halt_error else . end
+                | select(.creator.type == "User" and .creator.id == $owner)
                 | {id, state, text: "\(.description) Recorded \(.created_at) by @\(.creator.login) on \($sha)."}' 2>/dev/null)" \
             || untold "GitHub could not say whether the tests passed locally"
         records+="$answer"$'\n'

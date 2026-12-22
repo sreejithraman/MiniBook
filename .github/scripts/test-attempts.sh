@@ -34,6 +34,8 @@ case "$*" in
             blank) ;;
             "not JSON") echo "<html>" ;;
             "an error") echo '{"message":"Not Found","status":"404"}' ;;
+            # What gh prints when GitHub refuses a request.
+            "not found") echo '{"message":"Not Found","status":"404"}'; exit 1 ;;
             *) jq -e --arg answer "$answer" "${EDIT:-.} | .[\$answer]" "$FIXTURES" ;;
         esac ;;
     "api repos/example/app/git/ref/heads/main --jq .object.sha")
@@ -42,9 +44,9 @@ case "$*" in
     "api -X GET repos/example/app/actions/workflows/build.yml/runs "*"-f branch=${BRANCH:-} -f per_page=50")
         [[ "$RUNS" != outage ]] || { echo "HTTP 502" >&2; exit 1; }
         echo "$RUNS" ;;
+    "api repos/example/app/actions/runs/7 --jq .run_attempt") if [[ "$RERUN" == busy ]]; then echo 2; else echo 1; fi ;;
     "run rerun 7 --failed -R example/app"|"run rerun --job "*" -R example/app")
-        [[ "${RERUN:-}" != busy ]] || { echo "This workflow is already running" >&2; exit 1; }
-        [[ "${RERUN:-}" != refused ]] || { echo "HTTP 403" >&2; exit 1; }
+        [[ -z "${RERUN:-}" ]] || { echo "It cannot be rerun" >&2; exit 1; }
         echo "$*" >> "$RERUNS" ;;
     "api repos/example/app/check-runs/"*"/annotations")
         id="${2%/annotations}"
@@ -208,6 +210,7 @@ ATTEMPTS=$'iPhone tests never started\noutage' accept 2 "could not say what atte
 ATTEMPTS=$'blank\niPhone tests never started' accept 2 "could not say what attempt 1 did"
 ATTEMPTS="not JSON" accept 1 "could not say what attempt 1 did"
 ATTEMPTS="an error" accept 1 "a list of jobs is incomplete"
+ATTEMPTS="not found" accept 1 "UI tests: GitHub could not say what attempt 1 did"
 EDIT="del($phone)" accept 1 "a list of jobs is incomplete"
 EDIT="del($phone) | .[].total_count -= 1" accept 1 "lists 0 iPhone jobs"
 EDIT="($phone | .status) = \"queued\"" accept 1 "the job has not ended"
@@ -227,7 +230,7 @@ STATUSES="$(on abc "$(status failure 41)" "$(status success)")" accept 1 local
 STATUSES='{"abc": "outage"}' accept 1 "could not say whether the tests passed locally"
 STATUSES='{"abc": {"message": "Not Found"}}' accept 1 "could not say whether the tests passed locally"
 STATUSES='{"abc": "blank"}' accept 1 "could not say whether the tests passed locally"
-SAID='del(.abc[].id)' accept 1 "could not say whether the tests passed locally"
+for part in id creator.id context; do SAID="del(.abc[].$part)" accept 1 "could not say whether the tests passed locally"; done
 LATE=1 SAID='.abc = "outage"' accept 1 local
 waited 5
 GITHUB_REPOSITORY_OWNER_ID="" accept 1 "Unknown repository owner"
@@ -238,11 +241,13 @@ TREES='{"abc": "tree", "base": "older", "topic": "tree"}' accept 1 local
 # Withdrawn on one of the two commits after it was recorded on the other, and the reverse.
 both() { TREES='{"abc": "tree", "base": "older", "topic": "tree"}' STATUSES="$(jq -sc add <<<"$1$2")" accept 1 "$3"; }
 both "$(NEWEST=90 on topic "$(status success)")" "$(on abc "$(status failure)")" "$none"
+both "$(NEWEST=90 on topic "$(status success)")" "$(on abc "$(status failure 42 User "iphone ui tests (LOCAL)")")" "$none"
 both "$(on topic "$(status failure)")" "$(NEWEST=90 on abc "$(status success)")" "$none"
 both "$(NEWEST=90 on topic "$(status failure)")" "$(on abc "$(status success)")" local
 both "$(on topic "$(status success)")" '{"abc": "blank"}' "could not say whether the tests passed locally"
 both '{"topic": "blank"}' "$(on abc "$(status success)")" "could not say whether the tests passed locally"
 TREES='{"abc": "tree", "base": "older", "topic": "outage"}' accept 1 "could not describe a parent"
+TREES='{"abc": "tree", "base": "older"}' accept 1 "a parent of this commit could not be read"
 TREES='{"abc": "outage"}' accept 1 "could not describe this commit"
 TREES='{"abc": null}' accept 1 "could not be read"
 export ATTEMPTS="archive never started"

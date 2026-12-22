@@ -56,7 +56,7 @@ esac
 
 # Someone may have re-run the jobs by hand since the check above; that is what we wanted.
 if ! failure="$(gh run rerun "${which[@]}" -R "$GITHUB_REPOSITORY" 2>&1)"; then
-    if [[ "$failure" == *"already running"* ]]; then
+    if (( $(gh api "$api/runs/$RUN" --jq .run_attempt) > ATTEMPT )); then
         echo "Attempt $((ATTEMPT + 1)) was already started." | tee -a "$GITHUB_STEP_SUMMARY"
         exit 0
     fi

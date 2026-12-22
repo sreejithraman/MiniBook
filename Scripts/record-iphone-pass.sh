@@ -49,7 +49,11 @@ fi
 echo "==> Testing"
 ended=0
 clean .github/scripts/iphone-tests.sh test "$phone" "$work/result.xcresult" ${devices:+"$devices"} || ended=$?
-counts="$(clean .github/scripts/iphone-tests.sh verify "$work/result.xcresult")" || fail "not every test passed: ${counts:-no result}"
+counts="$(clean .github/scripts/iphone-tests.sh verify "$work/result.xcresult")" || {
+    kept="$(mktemp -d)/iPhone.xcresult"
+    if mv "$work/result.xcresult" "$kept" 2>/dev/null; then echo "The result is in $kept"; fi
+    fail "not every test passed: ${counts:-no result}"
+}
 (( ended == 0 )) || fail "the test run ended with status $ended"
 echo "$counts"
 device="$(xcrun xcresulttool get test-results summary --path "$work/result.xcresult" \

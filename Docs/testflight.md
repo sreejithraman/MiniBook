@@ -62,10 +62,13 @@ The local pass counts only if:
 To withdraw a pass, record a newer status with the same context and another state. The upload job reads it
 again just before it signs.
 
-A build that is still waiting for a Mac reads the status once the wait ends. If it has already looked, the
-restart after it ends starts only the job that looks. When no restarts are left, re-run **Accept the iPhone
-UI tests** yourself. With the pass accepted, a restart repeats only the archive or upload job that was lost.
-To do that by hand, re-run that one job: **Re-run failed jobs** would wait for the iPhone tests again.
+A build that is still waiting for a Mac reads the status once the wait ends. If it has already looked and
+only the iPhone tests are missing, the restart after it ends starts only the job that looks. If the archive is
+missing too, both Mac jobs start again. With the pass accepted, a restart repeats only the archive or upload
+job that was lost.
+
+When no restarts are left, do the same by hand: re-run **Accept the iPhone UI tests**, then the archive or
+upload job if that is missing. **Re-run failed jobs** would wait for the iPhone tests again.
 
 ## What to Test
 
