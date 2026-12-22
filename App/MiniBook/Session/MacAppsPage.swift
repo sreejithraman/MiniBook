@@ -134,8 +134,8 @@ struct MacAppsPage: View {
                 .padding(.horizontal, 10)
             ScrollView {
                 tiles(state.apps, front: state.frontApp)
-                .padding(.horizontal, 6)
-                .padding(.bottom, 6)
+                    .padding(.horizontal, 6)
+                    .padding(.bottom, 6)
             }
             .scrollBounceBehavior(.basedOnSize)
         }
