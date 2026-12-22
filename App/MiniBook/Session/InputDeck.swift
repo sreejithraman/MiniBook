@@ -97,7 +97,7 @@ private struct DeckPanel: View {
             let trackpadOnly = surface == .trackpad
             let wantsMap = trackpadOnly && session.trackpadPage.isAboveTrackpad
             let cardsHeight = !wantsMap ? nil
-                : session.trackpadPage == .apps ? WorkspaceMapLayout.appsHeight(inDeckOf: area.size.height)
+                : session.trackpadPage == .apps ? spacesHeight(inDeckOf: area.size.height) ?? WorkspaceMapLayout.appsHeight(inDeckOf: area.size.height)
                 : WorkspaceMapLayout.cardsHeight(inDeckOf: area.size.height)
             // Where the map does not fit, the strip has its place.
             let hasStrip = session.showsWorkspaceStrip && (docked || wantsMap) && cardsHeight == nil
@@ -124,6 +124,11 @@ private struct DeckPanel: View {
                 .accessibilityIdentifier("input-deck")
                 .accessibilityHidden(false)
         }
+    }
+
+    /// The Apps page is taller while it has the Mac's Spaces, or is signing in to ask for them.
+    private func spacesHeight(inDeckOf height: Double) -> Double? {
+        session.showsWindows || session.isOpeningWindows ? MacMapLayout.height(inDeckOf: height) : nil
     }
 
     private func touchSurface(cardsHeight: Double?, hasStrip: Bool) -> some View {

@@ -238,7 +238,7 @@ public final class SessionModel: Identifiable {
     @ObservationIgnored private var pendingModifiers: [ModifierLatch.Modifier: () -> Void] = [:]
     /// Repeats the held key; ends by itself once that key is up.
     @ObservationIgnored private var keyRepeat: Task<Void, Never>?
-    @ObservationIgnored private var activeShortcut: (release: [InputEvent], timer: Task<Void, Never>)?
+    @ObservationIgnored private var activeShortcut: ActiveShortcut?
     @ObservationIgnored private var sizer: VirtualDisplaySizer?
     /// The virtual display asked for when connecting, if any.
     @ObservationIgnored private var requestedDisplay: VirtualDisplaySizer.Proposal?
@@ -393,6 +393,8 @@ public final class SessionModel: Identifiable {
             if let shell { self?.learnWakeAddress(over: shell) }
         }
         desk.onConnectionLost = { [weak self] loss, worked in self?.windowConnectionLost(loss, worked: worked) }
+        macDesk.pressArrow = { [weak self] in _ = self?.perform($0.shortcut) }
+        macDesk.onNoWay = { [weak self] in self?.explainSteps() }
         macDesk.onConnectionLost = { [weak self] loss, worked in
             self?.windowConnectionLost(loss == .closed ? .closed : .silent, worked: worked)
         }
@@ -1464,6 +1466,27 @@ public final class SessionModel: Identifiable {
         macDesk.quit(app)
     }
 
+    /// Goes to one of the Mac's Spaces, and brings an app to the front there.
+    public func goToSpace(_ space: MacMap.Space.ID, bringing app: MacState.App.ID? = nil) {
+        guard acceptsInput else { return }
+        macDesk.go(to: space, bringing: app)
+    }
+
+    /// Goes to the Space beside the one on screen, on the display with the pointer.
+    public func step(_ step: MacSpaceStep) {
+        guard acceptsInput else { return }
+        if macDesk.map?.canStep == false { return explainSteps() }
+        perform(step.shortcut)
+    }
+
+    /// The Mac's own shortcuts are the only way to a Space without an app to lead there.
+    private func explainSteps() {
+        show(SessionBanner(
+            kind: .information, title: String(localized: "Space Shortcuts Are Off", bundle: #bundle),
+            message: String(localized: "To go between Spaces from here, turn on “Move left a space” and “Move right a space” on the Mac, with their usual keys. They’re in System Settings › Keyboard › Keyboard Shortcuts › Mission Control.", bundle: #bundle)
+        ))
+    }
+
     /// Whether the Mac can be put to sleep from here: only over SSH.
     public var canSleepMac: Bool { acceptsInput && macDesk.state != nil && !macDesk.isGoingToSleep }
 
@@ -1512,6 +1535,8 @@ public final class SessionModel: Identifiable {
         guard acceptsInput else { return false }
         switch shortcut {
         case .hide, .quit:
+            // On the way to another Space, which has another app in front.
+            guard macDesk.destination == nil else { return false }
             guard let state = macDesk.state else { return true }
             guard let front = state.apps.first(where: { $0.id == state.frontApp }) else { return false }
             return shortcut == .hide ? !front.isHidden : front.canQuit
@@ -1635,6 +1660,8 @@ public final class SessionModel: Identifiable {
             sizerTask = nil
             paneChangedWhileInactive = true
         }
+        // Its next step would press Control again.
+        macDesk.endTrip()
         releaseAllInput(notifyingRemote: true)
         captureThumbnail()
     }
@@ -1922,6 +1949,8 @@ public final class SessionModel: Identifiable {
 
     public func perform(_ action: RemoteAction) {
         guard acceptsInput, let actions = session?.capabilities.remoteActions.value else { return }
+        // These go another way than input, which would let go of its keys.
+        finishShortcut()
         Task { try? await actions.perform(action) }
     }
 
@@ -3132,20 +3161,66 @@ public final class SessionModel: Identifiable {
 
     /// Sends a shortcut, holding its modifiers for ``Shortcut/holdDuration``: apps that read the
     /// live modifier state miss a chord sent in one burst.
-    public func perform(_ shortcut: Shortcut) {
-        guard acceptsInput else { return }
-        finishShortcut()
-        commitAccessoryModifiers()
-        let chord = shortcut.chord(holding: keyboard.modifiers)
-        send(chord.press)
-        // Reserve one-shot modifiers for this chord before another press can see them.
-        let release = chord.release + updateLatch { $0.consumeOneShots() }
-        let timer = Task { [weak self] in
-            try? await Task.sleep(for: Shortcut.holdDuration)
-            guard !Task.isCancelled else { return }
-            self?.finishShortcut()
+    ///
+    /// False for one that hides or quits an app while a Mac is still bringing another to the front.
+    @discardableResult
+    public func perform(_ shortcut: Shortcut) -> Bool {
+        guard acceptsInput else { return false }
+        if macDesk.isChangingApps, [MacShortcut.hide, .quit].map(\.shortcut).contains(where: { $0.key == shortcut.key && $0.modifiers == shortcut.modifiers }) {
+            return false
         }
-        activeShortcut = (release, timer)
+        let chord: (press: [InputEvent], release: [InputEvent]), modifiersUp: [InputEvent]
+        if let active = activeShortcut, active.keepsControl, shortcut.modifiers == .leftControl, pendingModifiers.isEmpty {
+            active.timer?.cancel()
+            activeShortcut = nil
+            send(active.keyUp)
+            chord = shortcut.chord(holding: keyboard.modifiers.union(.leftControl))
+            modifiersUp = active.modifiersUp + updateLatch { $0.consumeOneShots() }
+        } else {
+            finishShortcut()
+            commitAccessoryModifiers()
+            chord = shortcut.chord(holding: keyboard.modifiers)
+            // Reserve one-shot modifiers for this chord before another press can see them.
+            modifiersUp = chord.release.dropFirst() + updateLatch { $0.consumeOneShots() }
+        }
+        send(chord.press)
+        hold(ActiveShortcut(
+            keyUp: Array(chord.release.prefix(1)), modifiersUp: modifiersUp,
+            // Not with a latched Shift, which would stay down too, or a Control held on a keyboard.
+            keepsControl: desktopKind == .mac && shortcut.modifiers == .leftControl && !keyboard.modifiers.hasControl && modifiersUp.count == 1
+        ))
+        return true
+    }
+
+    /// Pressed twice within about 0.35 seconds, Control starts Dictation on a Mac, also with an arrow
+    /// each time. After a shortcut with Control alone it stays down for this long, for the next one to
+    /// use. Anything else sent lets go of it first.
+    static let controlHold: Duration = .milliseconds(600)
+
+    private func hold(_ shortcut: ActiveShortcut) {
+        activeShortcut = shortcut
+        activeShortcut?.timer = Task { [weak self] in
+            try? await Task.sleep(for: Shortcut.holdDuration)
+            guard !Task.isCancelled, let self else { return }
+            if shortcut.keepsControl, var active = activeShortcut {
+                // Without letting go of Control, as anything else sent does.
+                activeShortcut = nil
+                send(active.keyUp)
+                active.keyUp = []
+                activeShortcut = active
+                try? await Task.sleep(for: Self.controlHold - Shortcut.holdDuration)
+                guard !Task.isCancelled else { return }
+            }
+            finishShortcut()
+        }
+    }
+
+    /// One whose keys are down.
+    private struct ActiveShortcut {
+        var keyUp: [InputEvent]
+        var modifiersUp: [InputEvent]
+        var keepsControl: Bool
+        var timer: Task<Void, Never>?
     }
 
     // MARK: Switching apps
@@ -3214,8 +3289,8 @@ public final class SessionModel: Identifiable {
         if notifyingRemote { cancelAppSwitch() } else { appSwitchOffset = nil }
         guard let shortcut = activeShortcut else { return }
         activeShortcut = nil
-        shortcut.timer.cancel()
-        if notifyingRemote { send(shortcut.release) }
+        shortcut.timer?.cancel()
+        if notifyingRemote { send(shortcut.keyUp + shortcut.modifiersUp) }
     }
 
     /// Match the modifiers used for an on-screen key event, including hardware Shift and Caps Lock.
@@ -3549,6 +3624,8 @@ public final class SessionModel: Identifiable {
         if !isSecret { inputTally.note(event) }
         input.send(event)
         noteAppSwitch(event)
+        // Whichever keyboard, button or gesture it came from.
+        if case .key(let key) = event, key.phase == .down, key.modifiers.hasControl, key.key == .leftArrow || key.key == .rightArrow { macDesk.stepped() }
     }
 
     /// ⌘Tab, whichever keyboards its keys are on: from the Tab until every ⌘ is up again, when the app

@@ -768,8 +768,8 @@ extension SessionModel {
         case .key(let key): pressKey(key)
         case .modifier(let modifier): tapModifier(modifier)
         case .omarchy(let shortcut): if !perform(shortcut) { return .disabled }
-        case .shortcut(let shortcut): perform(shortcut)
-        case .recorded(let recorded): perform(recorded.shortcut)
+        case .shortcut(let shortcut): if !perform(shortcut) { return .disabled }
+        case .recorded(let recorded): if !perform(recorded.shortcut) { return .disabled }
         case .desktopPage(let page):
             // The lower half always shows a panel.
             if !isOn(command) { setDeckPage(page) } else if uiState.isDeckDocked { setDeckPage(.keyboard) } else { setInputPanel(.hidden) }

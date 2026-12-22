@@ -254,12 +254,12 @@ import Testing
         func close() async {}
     }
 
-    /// Gives up on a look at once, and is otherwise a real clock.
+    /// Gives up on a look sooner, and is otherwise a real clock.
     private struct HastyClock: AppClock {
         var now: Date { Date() }
         var uptime: Double { ProcessInfo.processInfo.systemUptime }
         func sleep(for duration: Duration) async throws {
-            try await Task.sleep(for: duration == MacDesk.patience ? .milliseconds(30) : duration)
+            try await Task.sleep(for: duration == MacDesk.patience ? .seconds(1) : duration)
         }
     }
 
@@ -449,18 +449,25 @@ import Testing
 
     /// A Mac slow to draw icons is still asked what is running, and asking does not wait behind them.
     @Test func slowIconsDoNotHoldUpLooks() async throws {
-        let scripted = ScriptedMac()
+        let scripted = ScriptedMac(), isDrawing = Mutex(true), asked = Mutex(false)
+        defer { isDrawing.withLock { $0 = false } }
         let desk = MacDesk(clock: HastyClock())
         desk.connect(Shell { command in
             // Drawing goes on whether or not anybody still waits for it.
-            if command.contains("URLForApplicationWithBundleIdentifier") { await Task.detached { try? await Task.sleep(for: .seconds(3)) }.value }
+            if command.contains("URLForApplicationWithBundleIdentifier") {
+                asked.withLock { $0 = true }
+                await Task.detached { while isDrawing.withLock({ $0 }) { try? await Task.sleep(for: .milliseconds(5)) } }.value
+            }
             return scripted.run(command)
         })
         #expect(await desk.look())
+        try await waitUntil(timeout: .seconds(30)) { asked.withLock { $0 } }
+        let start = ContinuousClock.now
         // Past a look's patience, not an icon's.
-        try await Task.sleep(for: .milliseconds(100))
+        try await Task.sleep(for: .milliseconds(1200))
         #expect(await desk.look())
         #expect(await desk.look() && desk.icons.isEmpty)
+        #expect(ContinuousClock.now - start < MacDesk.iconPatience)
     }
 
     /// A few at a time, once each, and for apps opened later too.
@@ -747,6 +754,149 @@ import Testing
         #expect(!scripted.current.asked.contains { $0.contains("terminate") })
     }
 
+    /// Quit and Hide on the toolbar, or recorded for it, are for the app on its way to the front.
+    @Test(.enabled(if: MacSpacesScript.source != nil)) func theToolbarQuitsNothingWhileAnotherAppComesForward() async throws {
+        let scripted = ScriptedMac(.fourSpaces), isHeldUp = Mutex(false)
+        let (model, fixture, _) = try await showingApps { command in
+            while isHeldUp.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(5)) }
+            return scripted.run(command)
+        }
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        scripted.play(on: session)
+        model.macDesk.beginWatching()
+        defer { model.macDesk.endWatching() }
+        try await waitUntil { model.macDesk.map != nil }
+        let recorded = try #require(RecordedShortcut(.q, modifiers: .rightCommand))
+        let pins: [SessionCommand] = [.shortcut(MacShortcut.quit.shortcut), .shortcut(MacShortcut.hide.shortcut), recorded.command]
+        isHeldUp.withLock { $0 = true }
+        model.goToSpace(2)
+        for pin in pins { #expect(model.run(pin) == .disabled) }
+        #expect(session.receivedInput.compactMap(\.key).isEmpty)
+        #expect(try model.run(.shortcut(#require(ShortcutCatalog.shortcut(withID: "system.spotlight")))) == .done)
+        isHeldUp.withLock { $0 = false }
+        try await waitUntil { model.macDesk.destination == nil }
+        #expect(scripted.current.displays[0].current == 2 && !keys(session).contains(.q) && !keys(session).contains(.h))
+        try await waitUntil { !model.macDesk.isChangingApps }
+
+        // Nor once the Space is no longer waited for, with the page closed, or for an app of the list.
+        isHeldUp.withLock { $0 = true }
+        model.switchToApp("com.apple.Safari")
+        #expect(model.macDesk.destination == nil && pins.allSatisfy { model.run($0) == .disabled })
+        #expect(!keys(session).contains(.q) && !keys(session).contains(.h))
+        isHeldUp.withLock { $0 = false }
+        try await waitUntil { !model.macDesk.isChangingApps }
+        for pin in pins { #expect(model.run(pin) == .done) }
+        #expect(keys(session).contains(.q) && keys(session).contains(.h))
+    }
+
+    /// Control-arrow goes to another Space from any keyboard or button, with another app in front there.
+    @Test func goingToAnotherSpaceForgetsTheAppInFront() async throws {
+        let isBroken = Mutex(false), scripted = ScriptedMac(.fourSpaces)
+        let (model, fixture, _) = try await showingApps { command in
+            isBroken.withLock { $0 } && command.contains("lsappinfo") ? Data() : scripted.run(command)
+        }
+        defer { model.disconnect() }
+        model.macDesk.beginWatching()
+        defer { model.macDesk.endWatching() }
+        for press in [
+            { model.step(.next) },
+            {
+                model.keyDown(.leftControl, source: .hardware)
+                model.keyDown(.rightArrow, source: .hardware)
+                model.keyUp(.rightArrow, source: .hardware)
+                model.keyUp(.leftControl, source: .hardware)
+            },
+        ] {
+            try await waitUntil { model.canPerform(.quit) }
+            press()
+            #expect(model.frontApp == nil && !model.canPerform(.quit))
+        }
+        model.pressKey(.rightArrow)
+        #expect(keys(fixture.backend.sessions[0]).count(where: { $0 == .rightArrow }) == 3)
+        guard MacSpacesScript.source != nil else { return }
+        // The Mac's own settings leave no way there, which only a banner can tell.
+        scripted.change { ($0.canStep, $0.followsApps) = (false, false) }
+        try await waitUntil { model.macDesk.map != nil }
+        model.goToSpace(4)
+        try await waitUntil { model.banner?.title == "Space Shortcuts Are Off" }
+        scripted.change { ($0.canStep, $0.followsApps) = (true, true) }
+        // Nor do the keys take over where the Mac stops answering on the way.
+        try await waitUntil { model.canPerform(.quit) && model.macDesk.map != nil }
+        isBroken.withLock { $0 = true }
+        model.goToSpace(4)
+        for _ in 0..<2 where model.macDesk.state != nil { _ = await model.macDesk.look() }
+        #expect(model.macDesk.state == nil && model.macDesk.destination == 4)
+        #expect(!model.canPerform(.quit) && !model.canPerform(.hide))
+        model.perform(MacShortcut.quit)
+        #expect(!keys(fixture.backend.sessions[0]).contains(.q))
+    }
+
+    /// Pressed twice in a row, Control starts Dictation on a Mac.
+    @Test(.enabled(if: MacSpacesScript.source != nil)) func controlIsHeldAllTheWayToASpace() async throws {
+        let scripted = ScriptedMac(.fourSpaces)
+        let (model, fixture, _) = try await showingApps { scripted.run($0) }
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        scripted.play(on: session)
+        model.macDesk.beginWatching()
+        defer { model.macDesk.endWatching() }
+        try await waitUntil { model.macDesk.map != nil }
+        func strokes() -> [String] {
+            session.receivedInput.compactMap(\.key).map { "\($0.key == .leftControl ? "control" : $0.key == .rightArrow ? "right" : "other") \($0.phase)" }
+        }
+        model.goToSpace(4)
+        try await waitUntil { strokes().last == "control up" }
+        #expect(strokes() == ["control down"] + Array(repeating: ["right down", "right up"], count: 3).joined() + ["control up"])
+        try await waitUntil { model.macDesk.destination == nil }
+        #expect(scripted.current.displays[0].current == 4)
+
+        // Whatever else is pressed on the way is not pressed with Control.
+        model.goToSpace(1)
+        try await waitUntil { strokes().last == "other down" && strokes().count > 8 }
+        model.pressKey(.a)
+        let typed = try #require(session.receivedInput.compactMap(\.key).last { $0.key == .a && $0.phase == .down })
+        #expect(!typed.modifiers.hasControl && strokes().suffix(3).first == "control up")
+
+        // Control Center covers the app without sending it to the background.
+        try await waitUntil { model.macDesk.destination == nil }
+        let far = scripted.current.displays[0].current == 1 ? 4 : 1, before = strokes().count
+        model.goToSpace(far)
+        try await waitUntil { strokes().count >= before + 3 }
+        model.sceneDidResignActive()
+        #expect(session.receivedInput.last == .releaseAll && model.macDesk.destination == nil)
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(session.receivedInput.last == .releaseAll)
+        model.sceneDidBecomeActive()
+    }
+
+    /// So do two quick taps on a button or key for a Space or Mission Control, unless it stays down between them.
+    @Test(arguments: [false, true]) func quickTapsPressControlOnce(isFnLocked: Bool) async throws {
+        let (model, fixture, _) = try await showingApps { [scripted = ScriptedMac(.fourSpaces)] in scripted.run($0) }
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        func strokes() -> [KeyEvent] { session.receivedInput.compactMap(\.key) }
+        func controlDowns() -> [KeyEvent] { strokes().filter { $0.key == .leftControl && $0.phase == .down } }
+        let missionControl = try #require(ShortcutCatalog.shortcut(withID: "system.missionControl"))
+        // It stays on this device.
+        if isFnLocked { for _ in 0..<2 { model.tapModifier(.function) } }
+        let taps: [() -> Void] = [{ model.step(.next) }, { model.step(.next) }, { model.step(.previous) }, { model.run(.shortcut(missionControl)) }]
+        for (index, tap) in taps.enumerated() {
+            tap()
+            // Before and after its key has come up.
+            try await Task.sleep(for: .milliseconds(index == 0 ? 20 : 150))
+        }
+        #expect(controlDowns().count == 1 && strokes().last?.key == .upArrow)
+        #expect(strokes().filter { $0.phase == .down }.dropFirst().map(\.key) == [.rightArrow, .rightArrow, .leftArrow, .upArrow])
+        #expect(strokes().filter { $0.phase == .down }.dropFirst().allSatisfy { $0.modifiers.hasControl })
+        // It does not stay down for good, and then not for what else is pressed.
+        try await waitUntil { strokes().last?.key == .leftControl && strokes().last?.phase == .up }
+        model.step(.next)
+        model.pressKey(.a)
+        let last = strokes().suffix(4)
+        #expect(controlDowns().count == 2 && last.map(\.key) == [.rightArrow, .leftControl, .a, .a] && last.last?.modifiers.hasControl == false)
+    }
+
     /// A session showing apps whose Mac answers with `shell`, and pauses before it reconnects by itself.
     private func showingApps(reconnectingAfter delay: Duration = .milliseconds(10), shell: @escaping @Sendable (String) async throws -> Data) async throws -> (SessionModel, Fixture, ScriptedSSHConnector) {
         var fixture = try Self.fixture()
@@ -951,6 +1101,25 @@ import Testing
         let quit = try look(after: .quit(Self.chess)) { !$0.apps.contains { $0.id == Self.chess } }
         #expect(!quit.apps.contains { $0.id == Self.chess })
         if let front = before.frontApp { _ = try run(.activate(front)) }
+    }
+
+    /// Finding only what is on screen is a failure here, as it is how a macOS that changed the
+    /// undocumented calls would show.
+    @Test(.enabled(if: MacSpacesScript.source != nil)) func everySpaceIsSeen() throws {
+        guard case .map(let map) = MacMap.reading(from: try run(.map(everySpace: true))) else {
+            Issue.record("no Spaces, or in motion")
+            return
+        }
+        #expect(map.showsEverySpace && map.displays.allSatisfy { !$0.spaces.isEmpty })
+        guard case .map(let shown) = MacMap.reading(from: try run(.map(everySpace: false))) else {
+            Issue.record("nothing on screen, or in motion")
+            return
+        }
+        #expect(!shown.showsEverySpace && shown.displays.map(\.id) == map.displays.map(\.id))
+        // One script agrees with the other on what is on screen.
+        #expect(shown.displays.map { Set($0.spaces[0].windows.map(\.id)) } == map.displays.map { display in
+            Set(display.spaces.first { $0.id == display.current }?.windows.map(\.id) ?? [])
+        })
     }
 
     @Test func iconsAreDrawnOverSSH() throws {

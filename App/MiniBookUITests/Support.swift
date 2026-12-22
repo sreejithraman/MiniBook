@@ -27,13 +27,17 @@ extension XCUIApplication {
 
     var remoteDisplay: XCUIElement { element("remote-display") }
 
+    /// An iPad can have an empty window before the app's own.
+    var windowFrame: CGRect {
+        windows.allElementsBoundByIndex.map(\.frame).max { $0.width * $0.height < $1.width * $1.height } ?? .zero
+    }
+
     /// The Mac can fit at the same zoom in both orientations. Check the app window itself.
     func turnToLandscape() -> Bool {
         XCUIDevice.shared.orientation = .landscapeLeft
-        let window = windows.firstMatch
         let deadline = Date().addingTimeInterval(20)
         repeat {
-            let size = window.frame.size
+            let size = windowFrame.size
             if size.width > size.height { return true }
             Thread.sleep(forTimeInterval: 0.5)
         } while Date() < deadline
