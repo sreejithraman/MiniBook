@@ -13,8 +13,9 @@ struct PanelSwitch: View {
     let pages: [DeckPage]
     var vertical = false
     @Binding var isPressed: Bool
-    /// Told where before a choice moves the toolbar from under the finger, and says whether it may.
-    let willChange: (CGPoint) -> Bool
+    /// Told which page before a choice moves the toolbar from under the finger, and whether by a tap, and
+    /// says whether it may.
+    let willChange: (DeckPage, Bool) -> Bool
 
     @State private var target: DeckPage?
     @State private var size = CGSize.zero
@@ -32,12 +33,12 @@ struct PanelSwitch: View {
                 )
                 switch phase {
                 case .tapped:
-                    if let page, willChange(location) { choose(page) }
+                    if let page, willChange(page, true) { choose(page) }
                 case .opened, .moved:
                     target = page
                 case .lifted:
                     target = nil
-                    if let page, page != session.deckPage, willChange(location) { choose(page) }
+                    if let page, page != session.deckPage, willChange(page, false) { choose(page) }
                 case .cancelled:
                     target = nil
                 }

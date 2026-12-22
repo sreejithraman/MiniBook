@@ -177,6 +177,9 @@ import Testing
         let tabs = session.receivedInput.compactMap(\.key).filter { $0.key == .tab }
         #expect(tabs.allSatisfy { $0.modifiers.hasCommand })
         #expect(tabs.map(\.modifiers.hasShift) == [false, false, false, false, false, false, true, true])
+        // A modifier's own event has the others only.
+        let flags = session.receivedInput.compactMap(\.key).filter { $0.key != .tab }.map(\.modifiers)
+        #expect(flags == [[], .leftCommand, .leftCommand])
         model.finishAppSwitch()
         #expect(keys(session).last == "⌘↑" && keys(session).count { $0 == "⌘↑" } == 1)
         #expect(model.appSwitchOffset == nil && !model.hasHeldKeys)

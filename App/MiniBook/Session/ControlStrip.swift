@@ -219,7 +219,7 @@ struct ControlStrip: View {
             Tracked { frame in
                 DesktopZone(session: session, contents: contents, plan: plan, vertical: vertical, isPressed: $isDesktopPressed,
                             workspaces: $workspaces, willSlide: { desktopFrame = frame.wrappedValue }) {
-                    leavePage(from: frame.wrappedValue, at: $0)
+                    leavePage(from: frame.wrappedValue, for: $0, isTap: true)
                 }
             }
             .takesInput(of: session)
@@ -247,8 +247,7 @@ struct ControlStrip: View {
             Tracked { frame in
                 let pages = session.deckPages.filter { plan.showsDesktopPage || $0 != session.desktopPage }
                 PanelSwitch(session: session, pages: pages, vertical: vertical, isPressed: $isPanelSwitchPressed) {
-                    let frame = frame.wrappedValue
-                    return leavePage(from: frame, at: CGPoint(x: frame.minX + $0.x, y: frame.minY + $0.y))
+                    leavePage(from: frame.wrappedValue, for: $0, isTap: $1)
                 }
             }
             .takesInput(of: session)
@@ -257,13 +256,13 @@ struct ControlStrip: View {
     }
 
     /// A choice of page moves most toolbars from under the finger. One that stays, at the top or beside
-    /// the panel, takes the next touch as it comes. False for the second of two quick taps in one place:
-    /// it can land before the toolbar has moved, and would undo the first.
-    private func leavePage(from frame: CGRect, at tap: CGPoint) -> Bool {
+    /// the panel, takes the next touch as it comes. False for the second of two quick taps on one page's
+    /// button: it can land before the toolbar has moved, and would undo the first.
+    private func leavePage(from frame: CGRect, for page: DeckPage, isTap: Bool) -> Bool {
         // The laptop row stays where it is.
         guard let placement else { return true }
-        if let last = previousTarget?.tap, hypot(last.x - tap.x, last.y - tap.y) < ToolbarPlan.button / 2 { return false }
-        previousTarget = PreviousTarget(frame: frame, toolbar: placement.frame, tap: tap)
+        if isTap, previousTarget?.page == page { return false }
+        previousTarget = PreviousTarget(frame: frame, toolbar: placement.frame, page: page)
         return true
     }
 
@@ -397,9 +396,9 @@ struct ControlStrip: View {
 /// Where a control was before it changed what is under the finger.
 private struct PreviousTarget: Equatable {
     var frame: CGRect
-    /// The toolbar's frame and the tap then, if the control stays as it is should the toolbar not move.
+    /// The toolbar's frame then and the page chosen, if the control stays as it is should the toolbar not move.
     var toolbar: CGRect?
-    var tap: CGPoint?
+    var page: DeckPage?
 }
 
 /// Glass over the picture. On the deck, which is opaque, so is what stands on it.

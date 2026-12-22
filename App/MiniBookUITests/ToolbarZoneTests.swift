@@ -109,9 +109,9 @@ final class ToolbarZoneTests: XCTestCase {
     /// beside it.
     @MainActor
     func testAllOfAnInputButtonIsItsOwn() {
-        defer { XCUIDevice.shared.orientation = .portrait }
         for (scenario, page, panel) in [(nil, "show-apps", "mac-apps"), ("omarchy", "show-workspaces", "workspace-map")] {
             let app = connect(scenario: scenario)
+            defer { XCUIDevice.shared.orientation = .portrait }
             for isLandscape in [false, true] {
                 if isLandscape, !app.turnToLandscape() { break }
                 for across in [0.2, 0.5, 0.8] {
@@ -155,36 +155,44 @@ final class ToolbarZoneTests: XCTestCase {
     /// A control that moves the toolbar takes the next touch where it was, for 400 milliseconds.
     private func settle() { Thread.sleep(forTimeInterval: 0.8) }
 
-    /// With the largest text short of the accessibility sizes the keys are at their widest. Along the
-    /// bottom they stay between the toolbar's ends, and beside a toolbar on the right clear of it: on a
-    /// folded iPhone Duo its clock is beyond.
+    /// With the largest text short of the accessibility sizes the keys are at their widest. From any edge
+    /// they open where the toolbar along the bottom may be: beyond it, folded, is an iPhone Duo's clock.
     @MainActor
-    func testTheKeysOpenBetweenTheToolbarsEnds() {
+    func testTheKeysOpenInsideTheSafeArea() throws {
         let app = connect(extra: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXXL"])
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
-        let strip = app.element("control-strip")
-        for isDownTheSide in [false, true] {
-            if isDownTheSide {
+        let strip = app.element("control-strip"), button = app.buttons["pinned-keys"]
+        func keys() -> [String: CGRect] {
+            let keys = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'pinned-' AND identifier != 'pinned-keys'"))
+            return Dictionary(keys.allElementsBoundByIndex.map { ($0.identifier, $0.frame) }) { first, _ in first }
+        }
+        let bottom = strip.frame
+        // The toolbar and the panel's edge are 8 and 12 points outside what they hold.
+        let safe = CGRect(x: bottom.minX - 8, y: app.frame.minY, width: bottom.width + 16, height: bottom.maxY + 8 - app.frame.minY)
+        var opened: [String] = []
+        for edge in ["bottom", "left", "right"] {
+            if edge != "bottom" {
                 app.buttons["collapse-controls"].waitToExist().coordinate(withNormalizedOffset: centre)
-                    .press(forDuration: 0.15, thenDragTo: app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)))
+                    .press(forDuration: 0.15, thenDragTo: app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: edge == "left" ? 0.06 : 0.94, dy: 0.5)))
                 XCTAssertGreaterThan(strip.frame.height, strip.frame.width)
                 settle()
             }
-            guard app.buttons["pinned-keys"].exists else { continue }
-            app.buttons["pinned-keys"].tap()
+            guard button.exists else { continue }
+            let onToolbar = keys()
+            button.tap()
             app.buttons["pinned-screenshots.selection"].waitToExist()
-            let toolbar = strip.frame
-            let keys = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'pinned-' AND identifier != 'pinned-keys'"))
-                .allElementsBoundByIndex.map(\.frame).filter { !isDownTheSide || $0.minX < toolbar.minX }
-            XCTAssertFalse(keys.isEmpty)
-            for key in keys {
-                // The panel's own edge is 12 points further.
-                XCTAssertGreaterThanOrEqual(key.minX - 12, isDownTheSide ? 0 : toolbar.minX - 8, "\(key) \(toolbar)")
-                XCTAssertLessThanOrEqual(key.maxX + 12, isDownTheSide ? toolbar.minX : toolbar.maxX + 8, "\(key) \(toolbar)")
+            settle()
+            let folded = keys().filter { onToolbar[$0.key] == nil }
+            XCTAssertEqual(folded.count + onToolbar.count, 6, "\(edge): \(folded.keys) \(onToolbar.keys)")
+            for (key, frame) in folded {
+                XCTAssertTrue(safe.contains(frame.insetBy(dx: -12, dy: -12)), "\(key) at the \(edge): \(frame) outside \(safe)")
+                XCTAssertFalse(frame.intersects(strip.frame), "\(key) at the \(edge): \(frame) over \(strip.frame)")
             }
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.2)).tap()
-            XCTAssertTrue(app.buttons["pinned-screenshots.selection"].waitForNonExistence(timeout: 5) || isDownTheSide)
+            opened.append(edge)
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap()
+            for key in folded.keys { XCTAssertTrue(app.buttons[key].waitForNonExistence(timeout: 5), key) }
         }
+        try XCTSkipIf(opened.isEmpty, "The toolbar has room for every key at every edge")
     }
 
     @MainActor

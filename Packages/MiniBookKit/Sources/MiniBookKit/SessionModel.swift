@@ -962,6 +962,8 @@ public final class SessionModel: Identifiable {
         externalRenderer.stop()
         externalShownDisplay = nil
         session = nil
+        commandsDown = []
+        isSwitchingApps = false
         isRemoteScreenAsleep = false
         forgetPasswordRequest()
         demoProgress = nil
@@ -3128,7 +3130,9 @@ public final class SessionModel: Identifiable {
     /// How many apps along from the one in front the Mac's own switcher is, while a finger on the
     /// toolbar's Desktop zone holds ⌘: 1 is the app used before. Nothing here knows which apps they are.
     public private(set) var appSwitchOffset: Int?
-    /// ⌘Tab was pressed on the remote computer, and ⌘ is still down there.
+    /// Which ⌘ keys are down on the remote computer, whatever pressed them.
+    @ObservationIgnored private var commandsDown: KeyModifiers = []
+    /// ⌘Tab was pressed there, and a ⌘ is still down.
     @ObservationIgnored private var isSwitchingApps = false
 
     /// Holds ⌘ and presses Tab, as a quick ⌘Tab does: lifting now goes to the app used before.
@@ -3140,7 +3144,7 @@ public final class SessionModel: Identifiable {
         pendingModifiers.removeAll()
         if !uiState.modifiers.isEmpty { send(updateLatch { $0.releaseAll() }) }
         sendKeyPresses(keyboard.releaseAll())
-        send([.key(KeyEvent(key: .leftCommand, modifiers: .leftCommand, phase: .down))])
+        send([.key(KeyEvent(key: .leftCommand, phase: .down))])
         appSwitchOffset = 0
         moveAppSwitch(to: 1)
     }
@@ -3153,7 +3157,7 @@ public final class SessionModel: Identifiable {
         appSwitchOffset = nil
         defer { appSwitchOffset = offset }
         let isBack = offset < current
-        if isBack { send([.key(KeyEvent(key: .leftShift, modifiers: [.leftCommand, .leftShift], phase: .down))]) }
+        if isBack { send([.key(KeyEvent(key: .leftShift, modifiers: .leftCommand, phase: .down))]) }
         for _ in 0..<abs(offset - current) {
             send(translator.stroke(.tab, modifiers: isBack ? [.leftCommand, .leftShift] : .leftCommand))
         }
@@ -3515,19 +3519,24 @@ public final class SessionModel: Identifiable {
         noteAppSwitch(event)
     }
 
-    /// ⌘Tab, however it was pressed: from the Tab until ⌘ is up again, when the app comes forward, only
-    /// the Mac knows which is in front.
+    /// ⌘Tab, whichever keyboards its keys are on: from the Tab until every ⌘ is up again, when the app
+    /// comes forward, only the Mac knows which is in front.
     private func noteAppSwitch(_ event: InputEvent) {
         switch event {
-        case .key(let key) where key.key == .tab && key.phase == .down && key.modifiers.hasCommand:
-            isSwitchingApps = true
-        case .key(let key) where isSwitchingApps && key.phase == .up && key.key?.modifier?.hasCommand == true:
-            isSwitchingApps = false
-        case .releaseAll where isSwitchingApps:
-            isSwitchingApps = false
+        case .key(let key):
+            if key.key == .tab, key.phase == .down, !commandsDown.isEmpty {
+                isSwitchingApps = true
+                return macDesk.switchedApps()
+            }
+            guard let flag = key.key?.modifier, flag.hasCommand else { return }
+            if key.phase == .down { commandsDown.formUnion(flag) } else { commandsDown.subtract(flag) }
+        case .releaseAll:
+            commandsDown = []
         default:
             return
         }
+        guard isSwitchingApps, commandsDown.isEmpty else { return }
+        isSwitchingApps = false
         macDesk.switchedApps()
     }
 

@@ -671,9 +671,10 @@ import Testing
         model.perform(try #require(ShortcutCatalog.shortcut(withID: "system.appSwitcher")))
         #expect(model.frontApp == nil)
         // Nothing is quit on the strength of what was in front before.
+        #expect(!model.canPerform(.quit))
         model.perform(MacShortcut.quit)
-        #expect(!scripted.current.asked.contains { $0.contains("terminate") })
         try await waitUntil { model.frontApp?.name == "Music" }
+        #expect(!scripted.current.asked.contains { $0.contains("terminate") })
 
         // ⌘ latched on a keyboard on screen, then Tab on the toolbar.
         model.tapModifier(.command)
@@ -688,6 +689,41 @@ import Testing
         try await waitUntil { model.frontApp?.name == "Music" }
         model.keyUp(.leftCommand, source: .hardware)
         #expect(model.frontApp == nil)
+    }
+
+    /// The Tab and the ⌘ of a ⌘Tab can be on different keyboards, and either ⌘ holds the Mac's switcher
+    /// open. A look asked for before the last is up says nothing about after.
+    @Test(arguments: [false, true]) func aSwitchWithKeysFromTwoKeyboardsEndsWithTheLastCommand(_ isLatchedToo: Bool) async throws {
+        let scripted = ScriptedMac(), isHeldUp = Mutex(false), held = Mutex(0)
+        let (model, _, _) = try await showingApps { command in
+            let answer = scripted.run(command)
+            guard isHeldUp.withLock({ $0 }) else { return answer }
+            held.withLock { $0 += 1 }
+            while isHeldUp.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(5)) }
+            return answer
+        }
+        defer { model.disconnect() }
+        model.macDesk.beginWatching()
+        defer { model.macDesk.endWatching() }
+        try await waitUntil { model.frontApp?.name == "Safari" }
+
+        model.keyDown(.rightCommand, source: .hardware)
+        if isLatchedToo { model.tapModifier(.command) }
+        model.pressKey(.tab)
+        #expect(model.frontApp == nil && model.uiState.modifiers.isEmpty)
+        // Until ⌘ is up Safari is still in front.
+        try await waitUntil { model.frontApp?.name == "Safari" }
+        isHeldUp.withLock { $0 = true }
+        let early = Task { await model.macDesk.look() }
+        try await waitUntil { held.withLock { $0 } > 0 }
+        model.keyUp(.rightCommand, source: .hardware)
+        #expect(model.frontApp == nil && !model.canPerform(.quit))
+        _ = scripted.run(#"open -b "com.apple.mail""#)
+        isHeldUp.withLock { $0 = false }
+        _ = await early.value
+        #expect(model.frontApp?.name != "Safari")
+        try await waitUntil { model.frontApp?.name == "Mail" }
+        #expect(!scripted.current.asked.contains { $0.contains("terminate") })
     }
 
     /// Hide and Quit go to the app shown in front, and never as keys to one the Mac brought forward meanwhile.

@@ -128,8 +128,8 @@ struct DesktopZone: View {
     @Binding var workspaces: WorkspaceSlide?
     /// Told before the panel opens beside the zone.
     let willSlide: () -> Void
-    /// Told where before a tap moves the toolbar from under the finger, and says whether it may.
-    let willChange: (CGPoint) -> Bool
+    /// Told which page before a tap moves the toolbar from under the finger, and says whether it may.
+    let willChange: (DeckPage) -> Bool
 
     @State private var start = CGPoint.zero
     @State private var icons = AppIconImages()
@@ -211,7 +211,7 @@ struct DesktopZone: View {
         let steps = DesktopSlide.steps(vertical ? location.y - start.y : location.x - start.x)
         switch phase {
         case .tapped:
-            if session.desktopPage == nil || willChange(location) { tap() }
+            if session.desktopPage.map(willChange) ?? true { tap() }
         case .opened:
             start = location
             willSlide()
