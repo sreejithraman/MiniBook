@@ -15,17 +15,20 @@ public final class ScriptedBackend: RemoteDesktopBackend {
     public let claimedModes: [SessionMode]
     /// Locks the simulated Mac a moment into every connection.
     let lockScreen: ScriptedLockScreen?
+    /// Follows the keys that go between its Spaces.
+    let mac: ScriptedMac?
     private let attempts = Mutex(0)
 
     public convenience init(scenarios: [SimulationScenario], claimedModes: [SessionMode]? = nil) {
-        self.init(scenarios: scenarios, claimedModes: claimedModes, lockScreen: nil)
+        self.init(scenarios: scenarios, claimedModes: claimedModes, lockScreen: nil, mac: nil)
     }
 
-    init(scenarios: [SimulationScenario], claimedModes: [SessionMode]?, lockScreen: ScriptedLockScreen?) {
+    init(scenarios: [SimulationScenario], claimedModes: [SessionMode]?, lockScreen: ScriptedLockScreen?, mac: ScriptedMac?) {
         precondition(!scenarios.isEmpty)
         self.scenarios = scenarios
         self.claimedModes = claimedModes ?? scenarios[0].offeredModes
         self.lockScreen = lockScreen
+        self.mac = mac
     }
 
     public var descriptor: BackendDescriptor {
@@ -45,6 +48,7 @@ public final class ScriptedBackend: RemoteDesktopBackend {
         }
         let session = try await SimulatedBackend(scenario: scenarios[index]).connectSimulated(request)
         lockScreen?.play(on: session)
+        mac?.play(on: session)
         return session
     }
 }
@@ -93,7 +97,7 @@ public struct ScenarioSetup: Sendable {
 
     /// A new back end that plays this setup from its first connection.
     public func makeBackend() -> ScriptedBackend {
-        ScriptedBackend(scenarios: scenarios, claimedModes: claimedModes, lockScreen: lockScreen)
+        ScriptedBackend(scenarios: scenarios, claimedModes: claimedModes, lockScreen: lockScreen, mac: mac)
     }
 }
 
@@ -107,7 +111,7 @@ public enum ScenarioCatalog {
         "unreachable-tailscale", "hp-unavailable",
         "fallback", "unreliable-network", "fit-to-device", "busy", "tunnel-failed", "local-network-denied", "drop",
         "remote-closed", "files-send-only", "file-drag", "remote-drag", "omarchy", "omarchy-new", "omarchy-asleep", "showcase",
-        "mac-apps",
+        "mac-apps", "mac-spaces-one", "mac-spaces-eight", "mac-spaces-displays", "mac-spaces-backup",
         "locked",
     ]
 
@@ -308,13 +312,21 @@ public enum ScenarioCatalog {
             ]
             setup.hyprland = ScriptedHyprland(desk)
             return setup
-        case "mac-apps":
-            // A Mac with Remote Login on: its running apps on the Apps page, once signed in over SSH.
+        case "mac-apps", "mac-spaces-one", "mac-spaces-eight", "mac-spaces-displays", "mac-spaces-backup":
+            // A Mac with Remote Login on: its Spaces and running apps on the Apps page, once signed in
+            // over SSH. The backup's tells only what is on screen.
             // Screen Sharing's own file transfer sends, but cannot browse.
             scenario.fileTransferCanBrowse = false
             var setup = ScenarioSetup(scenario)
             setup.providesSSH = true
-            setup.mac = ScriptedMac()
+            var mac = switch name {
+            case "mac-spaces-one": ScriptedMac.Mac()
+            case "mac-spaces-eight": ScriptedMac.Mac.eightSpaces
+            case "mac-spaces-displays": ScriptedMac.Mac.twoDisplays
+            default: ScriptedMac.Mac.fourSpaces
+            }
+            mac.tellsEverySpace = name != "mac-spaces-backup"
+            setup.mac = ScriptedMac(mac)
             return setup
         case "locked":
             // The Mac locks a moment after connecting, and unlocks for its password and Return. Its

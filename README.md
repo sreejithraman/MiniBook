@@ -131,6 +131,7 @@ On the Mac you connect to, turn on **Screen Sharing** (System Settings › Gener
 - [Testing](Docs/testing.md): unit, UI, screenshot and live tests, `minibookctl`, continuous
   integration and releases.
 - [TestFlight](Docs/testflight.md) covers automatic iOS betas, protected signing and build recovery.
+- [App Review](Docs/app-review.md): what to tell reviewers about features they may ask about.
 - [Test machines](Docs/test-machines.md): setting up the Macs and VNC servers the live tests use.
 - [App Store assets](Docs/app-store-assets.md): making the screenshots, promo images, product page
   header and search result image.

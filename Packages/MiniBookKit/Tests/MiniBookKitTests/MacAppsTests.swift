@@ -838,6 +838,25 @@ import Testing
         if let front = before.frontApp { _ = try run(.activate(front)) }
     }
 
+    /// Needs a build with the undocumented calls. Finding only what is on screen is a failure here, as
+    /// it is how a macOS that changed them would show.
+    @Test func everySpaceIsSeen() throws {
+        guard case .map(let map) = MacMap.reading(from: try run(.map(everySpace: true))) else {
+            Issue.record("no Spaces, or in motion")
+            return
+        }
+        #expect(map.showsEverySpace && map.displays.allSatisfy { !$0.spaces.isEmpty })
+        guard case .map(let shown) = MacMap.reading(from: try run(.map(everySpace: false))) else {
+            Issue.record("nothing on screen, or in motion")
+            return
+        }
+        #expect(!shown.showsEverySpace && shown.displays.map(\.id) == map.displays.map(\.id))
+        // One script agrees with the other on what is on screen.
+        #expect(shown.displays.map { Set($0.spaces[0].windows.map(\.id)) } == map.displays.map { display in
+            Set(display.spaces.first { $0.id == display.current }?.windows.map(\.id) ?? [])
+        })
+    }
+
     @Test func iconsAreDrawnOverSSH() throws {
         let ids = [MacCommand.finder, "com.apple.Safari"]
         let icons = MacCommand.icons(from: try run(.icons(ids)), asked: Set(ids))

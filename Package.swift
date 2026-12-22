@@ -19,6 +19,10 @@ func nativeLibrary(_ name: String, checksum: String) -> Target {
     )
 }
 
+/// The map of a Mac's Spaces asks for them with undocumented calls, on the Mac. `false` leaves these out
+/// of the app, which then shows what documented ones tell. `MINIBOOK_MAC_SPACES=0` does so for one build.
+let mapsMacSpaces = Context.environment["MINIBOOK_MAC_SPACES"] != "0"
+
 let package = Package(
     name: "MiniBookLibraries",
     defaultLocalization: "en",
@@ -156,7 +160,8 @@ let package = Package(
                 "AppleScreenSharing", "VNCBackend", "RemoteDesktopInteraction", "RemoteDesktopRender",
             ],
             path: "Packages/MiniBookKit/Sources/MiniBookKit",
-            resources: [.process("Resources")]
+            resources: [.process("Resources")],
+            swiftSettings: mapsMacSpaces ? [.define("MINIBOOK_MAC_SPACES")] : []
         ),
         .executableTarget(
             name: "minibookctl",

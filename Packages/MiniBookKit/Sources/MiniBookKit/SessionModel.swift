@@ -393,6 +393,7 @@ public final class SessionModel: Identifiable {
             if let shell { self?.learnWakeAddress(over: shell) }
         }
         desk.onConnectionLost = { [weak self] loss, worked in self?.windowConnectionLost(loss, worked: worked) }
+        macDesk.pressArrow = { [weak self] step in self?.perform(step.shortcut) }
         macDesk.onConnectionLost = { [weak self] loss, worked in
             self?.windowConnectionLost(loss == .closed ? .closed : .silent, worked: worked)
         }
@@ -1453,6 +1454,22 @@ public final class SessionModel: Identifiable {
     public func quitApp(_ app: MacState.App.ID) {
         guard acceptsInput else { return }
         macDesk.quit(app)
+    }
+
+    /// Goes to one of the Mac's Spaces, and brings an app to the front there.
+    public func goToSpace(_ space: MacMap.Space.ID, bringing app: MacState.App.ID? = nil) {
+        guard acceptsInput else { return }
+        macDesk.go(to: space, bringing: app)
+    }
+
+    /// Whether ``step(_:)`` would do anything. Assumed to where the Mac cannot be asked.
+    public var canStepSpaces: Bool { acceptsInput && macDesk.map?.canStep != false }
+
+    /// Goes to the Space beside the one on screen, on the display with the pointer.
+    public func step(_ step: MacSpaceStep) {
+        guard canStepSpaces else { return }
+        perform(step.shortcut)
+        macDesk.changeSent()
     }
 
     /// Whether the Mac can be put to sleep from here: only over SSH.
