@@ -135,6 +135,7 @@ struct DesktopZone: View {
 
     @State private var start = CGPoint.zero
     @State private var icons = AppIconImages()
+    @State private var taps = SecondTap<DeckPage>()
 
     private static let space = NamedCoordinateSpace.named("desktop-zone")
     private static let symbol: CGFloat = 26
@@ -238,6 +239,7 @@ struct DesktopZone: View {
             session.switchToPreviousApp()
             return
         }
+        guard !taps.isSecond(on: page) else { return }
         willChange()
         if page != session.deckPage {
             session.setDeckPage(page)

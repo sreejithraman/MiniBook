@@ -100,7 +100,7 @@ final class ToolbarZoneTests: XCTestCase {
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
         app.enterFullScreen()
         let (key, page) = (app.buttons["pinned-key.41"], app.buttons["show-system-keyboard"].waitToExist())
-        try XCTSkipUnless(key.exists && app.windows.firstMatch.frame.width > 900, "Only a wide screen has a gap wide enough to aim at")
+        try XCTSkipUnless(key.exists && app.frame.width > 900, "Only a wide screen has a gap wide enough to aim at")
         let last = app.element("desktop-zone").frame.maxX
         let gap = (last + key.frame.minX) / 2
         app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: gap, dy: page.frame.midY)).tap()

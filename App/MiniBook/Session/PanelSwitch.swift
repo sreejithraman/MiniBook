@@ -16,6 +16,7 @@ struct PanelSwitch: View {
 
     @State private var target: DeckPage?
     @State private var size = CGSize.zero
+    @State private var taps = SecondTap<DeckPage>()
     @Environment(\.layoutDirection) private var layoutDirection
 
     private static let space = NamedCoordinateSpace.named("panel-switch")
@@ -45,8 +46,22 @@ struct PanelSwitch: View {
     }
 
     private func choose(_ page: DeckPage) {
+        guard !taps.isSecond(on: page) else { return }
         willChange()
         if page == session.deckPage { session.setInputPanel(.hidden) } else { session.setDeckPage(page) }
+    }
+}
+
+/// Tells the second of two quick taps on a control that moves the toolbar. It can land before the
+/// toolbar has moved, and would undo what the first one did.
+struct SecondTap<Target: Equatable> {
+    private var last: (target: Target, time: ContinuousClock.Instant)?
+
+    mutating func isSecond(on target: Target) -> Bool {
+        let now = ContinuousClock.now
+        if let last, last.target == target, now - last.time < .milliseconds(400) { return true }
+        last = (target, now)
+        return false
     }
 }
 
