@@ -16,6 +16,8 @@ public struct HyprlandState: Sendable, Hashable {
         public var label: String
         /// What it calls itself, or the app where it says nothing.
         public var title: String
+        /// Its app, unless the title already is.
+        public var app: String?
         /// A box Hyprland itself put up, such as for an app that is not responding. There is no work
         /// in it to lose, and closing it answers nothing.
         public var isMessage = false
@@ -250,7 +252,7 @@ enum HyprlandCommand {
                 let title = (client.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 let fullTitle = title.isEmpty ? app ?? String(localized: "Window", bundle: #bundle) : title
                 let label = counts[app] == 1 ? app ?? fullTitle : fullTitle
-                return HyprlandState.Window(id: client.address, label: label, title: fullTitle, isMessage: client.isMessage)
+                return HyprlandState.Window(id: client.address, label: label, title: fullTitle, app: app == fullTitle ? nil : app, isMessage: client.isMessage)
             }
         }
         let currentWorkspace = (monitor?.activeWorkspace.id).flatMap(number)

@@ -6,15 +6,15 @@ import RemoteDesktopInteraction
 import SwiftUI
 
 /// An Omarchy desktop's workspaces as cards with their windows on them, above the deck's trackpad.
-/// A tap goes to a workspace or a window, and a window dragged to another card moves
-/// there. Until the windows can be seen the cards are only their numbers.
+/// A tap goes to a workspace or a window, a hold lists a workspace's windows, and a window dragged to
+/// another card moves there. Until the windows can be seen the cards are only their numbers.
 struct WorkspaceMap: View {
     let session: SessionModel
     /// The same whatever the map shows, so that the buttons and the trackpad below stay put.
     let cardsHeight: CGFloat
     private var settings = LaptopKeyboardSettings()
     @State private var presses = 0
-    @GestureState private var drag: WindowDrag?
+    @State private var drag: WindowDrag?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let spacing = CGFloat(WorkspaceMapLayout.rowSpacing)
@@ -83,19 +83,17 @@ struct WorkspaceMap: View {
         .environment(\.layoutDirection, .leftToRight)
     }
 
-    private func dragging(_ window: HyprlandState.Window, from source: Int, on state: HyprlandState, in layout: WorkspaceMapLayout) -> some Gesture {
+    private func dragging(_ window: HyprlandState.Window, from source: Int, on state: HyprlandState, in layout: WorkspaceMapLayout) -> WindowDragging {
         func target(at point: CGPoint) -> Int? {
             let workspace = layout.workspace(at: ViewPoint(x: point.x, y: point.y))
             return workspace == source ? nil : workspace
         }
-        return DragGesture(minimumDistance: 8, coordinateSpace: .named(Self.space))
-            .updating($drag) { value, drag, _ in
-                drag = WindowDrag(window: window, state: state, location: value.location, target: target(at: value.location))
-            }
-            .onEnded { value in
-                guard let workspace = target(at: value.location) else { return }
-                act { session.moveWindow(window.id, toWorkspace: workspace, on: state) }
-            }
+        return WindowDragging(space: .named(Self.space)) { location in
+            drag = location.map { WindowDrag(window: window, state: state, location: $0, target: target(at: $0)) }
+        } onDrop: { location in
+            guard let workspace = target(at: location) else { return }
+            act { session.moveWindow(window.id, toWorkspace: workspace, on: state) }
+        }
     }
 
     // MARK: Without SSH
@@ -197,7 +195,47 @@ private struct WindowDrag {
     var target: Int?
 }
 
-private struct WorkspaceCard<Dragging: Gesture>: View {
+/// A window's way to another workspace. Unlike a `DragGesture` it can still begin when its card's menu
+/// has started to lift the card, which takes the finger from every other gesture well before it opens.
+private struct WindowDragging: UIGestureRecognizerRepresentable {
+    let space: NamedCoordinateSpace
+    /// Where the finger is, and `nil` once it is gone.
+    let onChange: (CGPoint?) -> Void
+    let onDrop: (CGPoint) -> Void
+
+    final class Recognizer: UIPanGestureRecognizer {
+        var onReset: () -> Void = {}
+
+        override func canBePrevented(by recognizer: UIGestureRecognizer) -> Bool { false }
+
+        // Also when the tile goes from under the finger.
+        override func reset() {
+            super.reset()
+            onReset()
+        }
+    }
+
+    func makeUIGestureRecognizer(context: Context) -> Recognizer {
+        let recognizer = Recognizer()
+        recognizer.maximumNumberOfTouches = 1
+        return recognizer
+    }
+
+    func updateUIGestureRecognizer(_ recognizer: Recognizer, context: Context) {
+        recognizer.onReset = { onChange(nil) }
+    }
+
+    func handleUIGestureRecognizerAction(_ recognizer: Recognizer, context: Context) {
+        let location = context.converter.location(in: space)
+        switch recognizer.state {
+        case .began, .changed: onChange(location)
+        case .ended: onDrop(location)
+        default: break
+        }
+    }
+}
+
+private struct WorkspaceCard: View {
     let workspace: Int
     let state: HyprlandState
     let size: ViewSize
@@ -208,7 +246,7 @@ private struct WorkspaceCard<Dragging: Gesture>: View {
     let move: (HyprlandState.Window, Int) -> Void
     let bring: (HyprlandState.Window) -> Void
     let closeOffScreen: ([HyprlandState.Window]) -> Void
-    let dragging: (HyprlandState.Window) -> Dragging
+    let dragging: (HyprlandState.Window) -> WindowDragging
 
     private var isCurrent: Bool { workspace == state.currentWorkspace }
 
@@ -251,6 +289,13 @@ private struct WorkspaceCard<Dragging: Gesture>: View {
             }
         }
         .mapCard(isMarked: isTarget || isCurrent, fill: isTarget ? Color.prominentFill.opacity(0.55) : Color(uiColor: .tertiarySystemBackground))
+        .contentShape(.contextMenuPreview, .rect(cornerRadius: 12))
+        // Held anywhere, also on a tile, which hides all but the start of a title.
+        .contextMenu {
+            ForEach(all) { window in
+                listed(window) { Button { focus(window) } label: { title(of: window) } }
+            }
+        }
         .accessibilityElement(children: .contain)
     }
 
@@ -259,7 +304,7 @@ private struct WorkspaceCard<Dragging: Gesture>: View {
         return Button { focus(window) } label: { WindowTile(window: window, isFocused: isFocused) }
             .buttonStyle(StripButtonStyle())
             .opacity(window.id == draggedWindow ? 0.35 : 1)
-            .highPriorityGesture(dragging(window))
+            .gesture(dragging(window))
             .accessibilityHint("Drag to move it to another workspace")
             .accessibilityAddTraits(isFocused ? .isSelected : [])
             .accessibilityShowsLargeContentViewer { Text(verbatim: window.title) }
@@ -314,23 +359,31 @@ private struct WorkspaceCard<Dragging: Gesture>: View {
         .accessibilityIdentifier("off-screen-windows")
     }
 
+    /// A window in a menu, by its whole title and its app.
+    private func listed(_ window: HyprlandState.Window, @ViewBuilder item: () -> some View) -> some View {
+        item()
+            .accessibilityAddTraits(window.id == state.focusedWindow ? .isSelected : [])
+            .accessibilityIdentifier("listed-window-\(window.id)")
+    }
+
+    @ViewBuilder private func title(of window: HyprlandState.Window) -> some View {
+        Text(verbatim: window.title)
+        if let app = window.app { Text(verbatim: app) }
+        if window.id == state.focusedWindow { Image(systemName: "checkmark") }
+    }
+
     private func overflow(_ windows: [HyprlandState.Window]) -> some View {
         Menu {
             ForEach(windows) { window in
                 // There is no tile to drag.
-                let isFocused = window.id == state.focusedWindow
-                Menu {
-                    Button("Go to Window") { focus(window) }
-                    Section { moves(of: window) }
-                } label: {
-                    if isFocused {
-                        Label { Text(verbatim: window.title) } icon: { Image(systemName: "checkmark") }
-                    } else {
-                        Text(verbatim: window.title)
+                listed(window) {
+                    Menu {
+                        Button("Go to Window") { focus(window) }
+                        Section { moves(of: window) }
+                    } label: {
+                        title(of: window)
                     }
                 }
-                .accessibilityAddTraits(isFocused ? .isSelected : [])
-                .accessibilityIdentifier("listed-window-\(window.id)")
             }
         } label: {
             Text(verbatim: "+\(windows.count)")
