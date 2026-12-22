@@ -599,6 +599,16 @@ final class ARDSessionCore: Sendable, InputSink {
         }
     }
 
+    /// Sends one of Apple's own keysyms, which a Mac takes once, as a press
+    /// (``X11Keysym/isPressOnly(_:)``).
+    func press(_ keysym: UInt32) {
+        let message: Data? = shared.withLock { shared in
+            guard !shared.state.isDisconnected, !shared.isSuspended, shared.controlMode != .observe else { return nil }
+            return keyMessage(keysym: keysym, isDown: true, &shared)
+        }
+        if let message { deliverInput([message]) }
+    }
+
     func deliverRawInput(_ messages: [Data]) {
         // Raw input may press a button this session does not know is down; no nudge follows it.
         guard shared.withLock({ shared in
@@ -1290,6 +1300,7 @@ final class ARDSessionCore: Sendable, InputSink {
                 ? .available(ARDControl(core: self))
                 : .unavailable(.notPermitted)
             shared.capabilities.curtain = curtainCapability(for: shared)
+            shared.capabilities.remoteActions = remoteActionsCapability(for: shared)
             shared.capabilities.touch = touchCapability(for: shared)
             // Touches stop being sent here, so fingers still down are let go now.
             let release = shared.capabilities.touch.isAvailable ? [] : releaseTouches(&shared)
@@ -1350,6 +1361,13 @@ final class ARDSessionCore: Sendable, InputSink {
         guard !shared.isControlRefused, serverInit.flags?.contains(.observeOnly) != true else { return .unavailable(.notPermitted) }
         guard shared.isOnConsole else { return .unavailable(.notSupportedByServer) }
         return .available(TouchInput(maximumContacts: DigitizerReport.maximumContacts))
+    }
+
+    /// What the Dock does for a keysym of Apple's own, which only a Mac has.
+    func remoteActionsCapability(for shared: Shared) -> Capability<any RemoteActions> {
+        guard isMac else { return .unavailable(.notSupportedByServer) }
+        guard !shared.isControlRefused, serverInit.flags?.contains(.observeOnly) != true else { return .unavailable(.notPermitted) }
+        return .available(ARDActions(core: self))
     }
 
     /// Curtain mode, offered where the Mac offers it. A Mac does so only for a session on its own

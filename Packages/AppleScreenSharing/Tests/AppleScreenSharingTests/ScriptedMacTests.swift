@@ -482,6 +482,7 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
         let server = transport.latest
         #expect(server.record.withLock { $0.srpLogins.map(\.proofAccepted) } == [true])
         #expect(session.info.isServerAuthenticated && session.info.isEncrypted && !session.info.takesMacKeys)
+        #expect(session.capabilities.remoteActions.unavailableReason == .notSupportedByServer)
         let display = try #require(session.layout.displays.first)
         #expect(colours(of: try #require(await session.frames(for: display.id).next())) == expected(width: 64, height: 48))
 
@@ -1105,8 +1106,56 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
         await session.disconnect()
     }
 
+    /// The Dock's actions go as Apple's own keysyms, each once as a press, in either mode.
+    @Test(arguments: [SessionMode.standard, .highPerformance])
+    func eachRemoteActionIsOnePressOfItsKeysym(mode: SessionMode) async throws {
+        let transport = mode == .standard ? ScriptedMacTransport() : ScriptedHighPerformanceTests.transport()
+        var backend = mode == .standard ? AppleScreenSharingBackend() : ScriptedHighPerformanceTests.backend
+        backend.sessionTiming.inputSettlingTime = .zero
+        backend.sessionTiming.displayChangeInputHold = .zero
+        let session = try await backend.connect(mode == .standard ? request(transport) : ScriptedHighPerformanceTests.request(transport))
+        #expect(session.info.mode == mode)
+        let mac = transport.latest
+        let actions = try #require(session.capabilities.remoteActions.value)
+        // Launchpad's keysym opens something else since macOS 26, and none locks the screen.
+        #expect(actions.supportedActions == [.missionControl, .appExpose, .showDesktop])
+        for action in [RemoteAction.missionControl, .appExpose, .showDesktop, .showDesktop] { try await actions.perform(action) }
+        await #expect(throws: ARDError.self) { try await actions.perform(.launchpad) }
+        await #expect(throws: ARDError.self) { try await actions.perform(.lockScreen) }
+        // Nothing is left held: letting go of everything sends no more of them.
+        session.input.send(.releaseAll)
+        session.input.send(.key(KeyEvent(key: .a, characters: "a", charactersIgnoringModifiers: "a", phase: .down)))
+        func keys() -> [ScriptedMac.Received] {
+            mac.record.withLock { $0.messages.filter { if case .key = $0 { true } else { false } } }
+        }
+        await until("the keys") { keys().contains(.key(keysym: 0x61, isDown: true)) }
+        #expect(keys() == [0x1008_fd02, 0x1008_fd03, 0x1008_fd01, 0x1008_fd01, 0x61].map { .key(keysym: $0, isDown: true) })
+        await session.disconnect()
+        await #expect(throws: ARDError.closedByPeer) { try await actions.perform(.missionControl) }
+    }
+
+    /// An observer's actions are dropped, as its other input is.
+    @Test func anObserverPerformsNoRemoteActions() async throws {
+        let transport = ScriptedMacTransport()
+        let session = try await Self.sendsInputAtOnce.connect(request(transport))
+        let control = try #require(session.capabilities.control.value)
+        let actions = try #require(session.capabilities.remoteActions.value)
+        try await control.setControlMode(.observe)
+        // Still offered: the app dims what a view-only session cannot use.
+        #expect(session.capabilities.remoteActions.isAvailable)
+        try await actions.perform(.missionControl)
+        try await control.setControlMode(.control)
+        try await actions.perform(.showDesktop)
+        func keys() -> [ScriptedMac.Received] {
+            transport.latest.record.withLock { $0.messages.filter { if case .key = $0 { true } else { false } } }
+        }
+        await until("the key") { !keys().isEmpty }
+        #expect(keys() == [.key(keysym: 0x1008_fd01, isDown: true)])
+        await session.disconnect()
+    }
+
     /// The Mac says when it takes no input from this viewer (status 10) and when it does again
-    /// (status 9); the control capability follows.
+    /// (status 9); the control capability and the Dock's actions follow.
     @Test func theMacSayingItTakesNoInputWithdrawsControl() async throws {
         let transport = ScriptedMacTransport()
         let session = try await AppleScreenSharingBackend().connect(request(transport))
@@ -1116,11 +1165,13 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
         for await event in events {
             if case .capabilitiesChanged(let capabilities) = event {
                 #expect(capabilities.control.unavailableReason == .notPermitted)
+                #expect(capabilities.remoteActions.unavailableReason == .notPermitted)
                 break
             }
         }
         transport.latest.sendStatus(9)
         await until("control to come back") { session.capabilities.control.isAvailable }
+        #expect(session.capabilities.remoteActions.isAvailable)
         await session.disconnect()
     }
 

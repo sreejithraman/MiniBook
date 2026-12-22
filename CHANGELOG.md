@@ -12,6 +12,7 @@ made from the section for its version, so write entries as plain text for tester
   shows the Mac's battery and has a Sleep button, which puts the Mac to sleep and disconnects.
   Without SSH, its keys still switch apps, hide or quit the app in front, and open Spotlight and
   Mission Control.
+- On a Mac, More now has Mission Control, App Exposé and Show Desktop, under On the Computer.
 - On a Mac, the laptop keyboard's top row now works like a MacBook's: display brightness, Mission
   Control, Spotlight, the Mac's own Dictation and Do Not Disturb. Each tap on a brightness key is
   one step. Need the F-key instead? Tap fn first, or hold it. Where MiniBook can't send brightness,

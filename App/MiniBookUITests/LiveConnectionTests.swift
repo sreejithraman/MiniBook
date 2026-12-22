@@ -111,6 +111,33 @@ final class LiveConnectionTests: XCTestCase {
         disconnectAndDelete(app, host)
     }
 
+    /// More's Mac actions over Standard mode. Each is chosen twice, the second time to put the Mac
+    /// back; the pictures show what it did. App Exposé and Show Desktop need a window open there.
+    @MainActor
+    func testMacActionsFromMore() throws {
+        let host = try host()
+        let app = launchAndAdd(host) { app in
+            app.staticTexts["Connection"].tap()
+            self.choose(app, picker: "Mode", option: "Standard")
+        }
+        _ = connect(app, host, expecting: "Standard")
+        for action in ["Mission Control", "App Exposé", "Show Desktop"] {
+            for step in ["on", "off"] {
+                app.showControls()
+                app.buttons["more-menu"].waitToExist().tap()
+                let item = app.buttons[action].waitToExist()
+                XCTAssertTrue(item.isEnabled)
+                XCTAssertFalse(app.buttons["Launchpad"].exists, "macOS 26 replaced it")
+                XCTAssertFalse(app.buttons["Lock Screen"].exists, "Screen Sharing has no way to ask for it")
+                if action == "Mission Control", step == "on" { save(app, "live-more-mac-actions") }
+                item.tap()
+                Thread.sleep(forTimeInterval: 3)
+                save(app, "live-\(action.lowercased().replacingOccurrences(of: " ", with: "-"))-\(step)")
+            }
+        }
+        disconnectAndDelete(app, host)
+    }
+
     /// Through an SSH tunnel: host-key question, SSH password, Standard without sound, and files over
     /// the same SSH connection.
     @MainActor
