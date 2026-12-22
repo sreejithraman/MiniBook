@@ -3160,12 +3160,11 @@ public final class SessionModel: Identifiable {
     /// Sends a shortcut, holding its modifiers for ``Shortcut/holdDuration``: apps that read the
     /// live modifier state miss a chord sent in one burst.
     ///
-    /// False for one that hides or quits an app on the way to another Space of a Mac: it is meant for
-    /// the app in front there.
+    /// False for one that hides or quits an app while a Mac is still bringing another to the front.
     @discardableResult
     public func perform(_ shortcut: Shortcut) -> Bool {
         guard acceptsInput else { return false }
-        if macDesk.destination != nil, [MacShortcut.hide, .quit].map(\.shortcut).contains(where: { $0.key == shortcut.key && $0.modifiers == shortcut.modifiers }) {
+        if macDesk.isChangingApps, [MacShortcut.hide, .quit].map(\.shortcut).contains(where: { $0.key == shortcut.key && $0.modifiers == shortcut.modifiers }) {
             return false
         }
         perform(shortcut, isFollowed: false)

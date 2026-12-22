@@ -747,8 +747,8 @@ import Testing
         #expect(!scripted.current.asked.contains { $0.contains("terminate") })
     }
 
-    /// Quit and Hide on the toolbar, or recorded for it, are for the app at the end of the way.
-    @Test(.enabled(if: MacSpacesScript.source != nil)) func theToolbarQuitsNothingOnTheWayToASpace() async throws {
+    /// Quit and Hide on the toolbar, or recorded for it, are for the app on its way to the front.
+    @Test(.enabled(if: MacSpacesScript.source != nil)) func theToolbarQuitsNothingWhileAnotherAppComesForward() async throws {
         let scripted = ScriptedMac(.fourSpaces), isHeldUp = Mutex(false)
         let (model, fixture, _) = try await showingApps { command in
             while isHeldUp.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(5)) }
@@ -770,6 +770,15 @@ import Testing
         isHeldUp.withLock { $0 = false }
         try await waitUntil { model.macDesk.destination == nil }
         #expect(scripted.current.displays[0].current == 2 && !keys(session).contains(.q) && !keys(session).contains(.h))
+        try await waitUntil { !model.macDesk.isChangingApps }
+
+        // Nor once the Space is no longer waited for, with the page closed, or for an app of the list.
+        isHeldUp.withLock { $0 = true }
+        model.switchToApp("com.apple.Safari")
+        #expect(model.macDesk.destination == nil && pins.allSatisfy { model.run($0) == .disabled })
+        #expect(!keys(session).contains(.q) && !keys(session).contains(.h))
+        isHeldUp.withLock { $0 = false }
+        try await waitUntil { !model.macDesk.isChangingApps }
         for pin in pins { #expect(model.run(pin) == .done) }
         #expect(keys(session).contains(.q) && keys(session).contains(.h))
     }

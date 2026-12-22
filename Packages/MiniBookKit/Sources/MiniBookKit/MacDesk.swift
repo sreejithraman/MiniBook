@@ -796,6 +796,9 @@ public final class MacDesk {
         isFindingWay = false
     }
 
+    /// Another app is about to be in front, because of a Space or an app chosen here or an arrow pressed.
+    var isChangingApps: Bool { destination != nil || line.map { $0.change != nil || clock.uptime < $0.slidesEnd } ?? false }
+
     // MARK: Icons
 
     /// Asks for the icons of the apps that have none yet, a few at a time, one request after another.
