@@ -82,6 +82,12 @@ record() {
     Scripts/record-iphone-pass.sh "${@:2}" > "$work/log" 2>&1 || actual="$(tail -1 "$work/log")"
     echo "Expected $1: $actual"
     [[ "$actual" == *"$1"* ]] || { cat "$work/log"; exit 1; }
+    # What failed can still be looked at.
+    if [[ "$actual" == *"not every test passed"* ]]; then
+        local kept
+        kept="$(sed -n 's/^The result is in //p' "$work/log")"
+        rmdir "$kept" "$(dirname "$kept")" || { echo "The failed result was not kept." >&2; exit 1; }
+    fi
     [[ "$([[ -f "$work/bin/recorded" ]] && echo yes || echo no)" == "$([[ "$1" == recorded ]] && echo yes || echo no)" ]] \
         || { echo "What was recorded doesn't match." >&2; exit 1; }
 }
@@ -105,9 +111,6 @@ grep -qxF -- "-DVTSimulatorSetLocation=/devices" "$work/bin/tested"
 
 echo 65 > "$work/bin/ends"; record "ended with status 65"; ready
 summary 3 1 0; record "3 passed, 1 failed"; ready
-kept="$(sed -n 's/^The result is in //p' "$work/log")"
-[[ -d "$kept" ]] || fail "The result of the failed tests is gone."
-rm -r "$(dirname "$kept")"
 summary 3 0 1; record "1 skipped"; ready
 summary 3 0 0; record "3 passed"; ready
 summary 0 0 0; record "0 passed"; ready
