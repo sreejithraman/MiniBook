@@ -194,8 +194,12 @@ final class LiveConnectionTests: XCTestCase {
                 reveal(app.buttons[id], in: app)
                 app.buttons[id].press(forDuration: 1.2)
                 if item.waitForExistence(timeout: 2) { return true }
-                // Closes the menu; one without windows has none.
-                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.02)).tap()
+                // One without windows has no menu to close. A hold while one closes would do nothing.
+                let menu = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'listed-app-'")).firstMatch
+                if menu.exists {
+                    app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.02)).tap()
+                    XCTAssertTrue(menu.waitForNonExistence(timeout: 5))
+                }
                 return false
             })
             save(app, "live-spaces-window-menu")

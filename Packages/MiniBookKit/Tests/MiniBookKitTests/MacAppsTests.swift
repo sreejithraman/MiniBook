@@ -863,6 +863,31 @@ import Testing
         model.sceneDidBecomeActive()
     }
 
+    /// So do two quick taps on a button or key for a Space or Mission Control, unless it stays down between them.
+    @Test func quickTapsPressControlOnce() async throws {
+        let (model, fixture, _) = try await showingApps { [scripted = ScriptedMac(.fourSpaces)] in scripted.run($0) }
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        func strokes() -> [KeyEvent] { session.receivedInput.compactMap(\.key) }
+        func controlDowns() -> [KeyEvent] { strokes().filter { $0.key == .leftControl && $0.phase == .down } }
+        let missionControl = try #require(ShortcutCatalog.shortcut(withID: "system.missionControl"))
+        let taps: [() -> Void] = [{ model.step(.next) }, { model.step(.next) }, { model.step(.previous) }, { model.run(.shortcut(missionControl)) }]
+        for (index, tap) in taps.enumerated() {
+            tap()
+            // Before and after its key has come up.
+            try await Task.sleep(for: .milliseconds(index == 0 ? 20 : 150))
+        }
+        #expect(controlDowns().count == 1 && strokes().last?.key == .upArrow)
+        #expect(strokes().filter { $0.phase == .down }.dropFirst().map(\.key) == [.rightArrow, .rightArrow, .leftArrow, .upArrow])
+        #expect(strokes().filter { $0.phase == .down }.dropFirst().allSatisfy { $0.modifiers.hasControl })
+        // It does not stay down for good, and then not for what else is pressed.
+        try await waitUntil { strokes().last?.key == .leftControl && strokes().last?.phase == .up }
+        model.step(.next)
+        model.pressKey(.a)
+        let last = strokes().suffix(4)
+        #expect(controlDowns().count == 2 && last.map(\.key) == [.rightArrow, .leftControl, .a, .a] && last.last?.modifiers.hasControl == false)
+    }
+
     /// A session showing apps whose Mac answers with `shell`, and pauses before it reconnects by itself.
     private func showingApps(reconnectingAfter delay: Duration = .milliseconds(10), shell: @escaping @Sendable (String) async throws -> Data) async throws -> (SessionModel, Fixture, ScriptedSSHConnector) {
         var fixture = try Self.fixture()

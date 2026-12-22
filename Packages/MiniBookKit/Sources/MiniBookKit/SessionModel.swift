@@ -393,7 +393,7 @@ public final class SessionModel: Identifiable {
             if let shell { self?.learnWakeAddress(over: shell) }
         }
         desk.onConnectionLost = { [weak self] loss, worked in self?.windowConnectionLost(loss, worked: worked) }
-        macDesk.pressArrow = { [weak self] step, isFollowed in self?.perform(step.shortcut, isFollowed: isFollowed) }
+        macDesk.pressArrow = { [weak self] in _ = self?.perform($0.shortcut) }
         macDesk.onNoWay = { [weak self] in self?.explainSteps() }
         macDesk.onConnectionLost = { [weak self] loss, worked in
             self?.windowConnectionLost(loss == .closed ? .closed : .silent, worked: worked)
@@ -3167,48 +3167,58 @@ public final class SessionModel: Identifiable {
         if macDesk.isChangingApps, [MacShortcut.hide, .quit].map(\.shortcut).contains(where: { $0.key == shortcut.key && $0.modifiers == shortcut.modifiers }) {
             return false
         }
-        perform(shortcut, isFollowed: false)
+        let chord: (press: [InputEvent], release: [InputEvent]), modifiersUp: [InputEvent]
+        if let active = activeShortcut, active.keepsControl, shortcut.modifiers == .leftControl, uiState.modifiers.isEmpty, pendingModifiers.isEmpty {
+            active.timer?.cancel()
+            activeShortcut = nil
+            send(active.keyUp)
+            chord = shortcut.chord(holding: keyboard.modifiers.union(.leftControl))
+            modifiersUp = active.modifiersUp
+        } else {
+            finishShortcut()
+            commitAccessoryModifiers()
+            chord = shortcut.chord(holding: keyboard.modifiers)
+            // Reserve one-shot modifiers for this chord before another press can see them.
+            modifiersUp = chord.release.dropFirst() + updateLatch { $0.consumeOneShots() }
+        }
+        send(chord.press)
+        hold(ActiveShortcut(
+            keyUp: Array(chord.release.prefix(1)), modifiersUp: modifiersUp,
+            // Not with a latched Shift, which would stay down too, or a Control held on a keyboard.
+            keepsControl: desktopKind == .mac && shortcut.modifiers == .leftControl && !keyboard.modifiers.hasControl && modifiersUp.count == 1
+        ))
         return true
     }
 
-    /// - Parameter isFollowed: The same is to be pressed again at once, and its modifiers stay down
-    ///   until then. Let go of and pressed again that soon, Control starts Dictation on a Mac. Anything
-    ///   else sent meanwhile lets go of them.
-    private func perform(_ shortcut: Shortcut, isFollowed: Bool) {
-        guard acceptsInput else { return }
-        if let active = activeShortcut, active.isFollowed, active.shortcut == shortcut {
-            active.timer.cancel()
-            activeShortcut = nil
-            send(active.release.prefix(1) + [active.press])
-            return hold(shortcut, press: active.press, release: active.release, isFollowed: isFollowed)
-        }
-        finishShortcut()
-        commitAccessoryModifiers()
-        let chord = shortcut.chord(holding: keyboard.modifiers)
-        send(chord.press)
-        guard let press = chord.press.last else { return }
-        // Reserve one-shot modifiers for this chord before another press can see them.
-        hold(shortcut, press: press, release: chord.release + updateLatch { $0.consumeOneShots() }, isFollowed: isFollowed)
-    }
+    /// Pressed twice within about 0.35 seconds, Control starts Dictation on a Mac, also with an arrow
+    /// each time. After a shortcut with Control alone it stays down for this long, for the next one to
+    /// use. Anything else sent lets go of it first.
+    static let controlHold: Duration = .milliseconds(600)
 
-    private func hold(_ shortcut: Shortcut, press: InputEvent, release: [InputEvent], isFollowed: Bool) {
-        let timer = Task { [weak self] in
-            try? await Task.sleep(for: isFollowed ? .milliseconds(300) : Shortcut.holdDuration)
-            guard !Task.isCancelled else { return }
-            self?.finishShortcut()
+    private func hold(_ shortcut: ActiveShortcut) {
+        activeShortcut = shortcut
+        activeShortcut?.timer = Task { [weak self] in
+            try? await Task.sleep(for: Shortcut.holdDuration)
+            guard !Task.isCancelled, let self else { return }
+            if shortcut.keepsControl, var active = activeShortcut {
+                // Without letting go of Control, as anything else sent does.
+                activeShortcut = nil
+                send(active.keyUp)
+                active.keyUp = []
+                activeShortcut = active
+                try? await Task.sleep(for: Self.controlHold - Shortcut.holdDuration)
+                guard !Task.isCancelled else { return }
+            }
+            finishShortcut()
         }
-        activeShortcut = ActiveShortcut(shortcut: shortcut, press: press, release: release, isFollowed: isFollowed, timer: timer)
     }
 
     /// One whose keys are down.
     private struct ActiveShortcut {
-        var shortcut: Shortcut
-        /// Its key going down, after its modifiers.
-        var press: InputEvent
-        /// Its key first.
-        var release: [InputEvent]
-        var isFollowed: Bool
-        var timer: Task<Void, Never>
+        var keyUp: [InputEvent]
+        var modifiersUp: [InputEvent]
+        var keepsControl: Bool
+        var timer: Task<Void, Never>?
     }
 
     // MARK: Switching apps
@@ -3277,8 +3287,8 @@ public final class SessionModel: Identifiable {
         if notifyingRemote { cancelAppSwitch() } else { appSwitchOffset = nil }
         guard let shortcut = activeShortcut else { return }
         activeShortcut = nil
-        shortcut.timer.cancel()
-        if notifyingRemote { send(shortcut.release) }
+        shortcut.timer?.cancel()
+        if notifyingRemote { send(shortcut.keyUp + shortcut.modifiersUp) }
     }
 
     /// Match the modifiers used for an on-screen key event, including hardware Shift and Caps Lock.

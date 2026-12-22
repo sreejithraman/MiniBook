@@ -88,7 +88,7 @@ struct MacAppsPage: View {
                     if !elsewhere.isEmpty {
                         title("On Other Spaces or Minimized").padding(.leading, 6)
                         tiles(elsewhere, front: state.frontApp)
-                        Divider()
+                        if !others.isEmpty { Divider() }
                     }
                     tiles(others, front: state.frontApp)
                 }
@@ -101,7 +101,7 @@ struct MacAppsPage: View {
                     if !elsewhere.isEmpty {
                         title("Other Spaces\nor Minimized").padding(.horizontal, 4)
                         ForEach(elsewhere) { tile($0, isFront: $0.id == state.frontApp, showsName: false) }
-                        Capsule().fill(.separator).frame(width: 2, height: 32).padding(.horizontal, 4)
+                        if !others.isEmpty { Capsule().fill(.separator).frame(width: 2, height: 32).padding(.horizontal, 4) }
                     }
                     ForEach(others) { tile($0, isFront: $0.id == state.frontApp, showsName: false) }
                 }
