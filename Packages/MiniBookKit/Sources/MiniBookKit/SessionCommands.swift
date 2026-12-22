@@ -13,11 +13,12 @@ public enum DesktopKind: Sendable, Hashable, CaseIterable {
     /// Any other VNC server.
     case other
 
-    init(_ kind: ComputerKind?) {
+    /// `takesMacKeys` tells a Mac apart while its kind is unknown, as it is over plain VNC.
+    init(_ kind: ComputerKind?, takesMacKeys: Bool) {
         switch kind {
         case .omarchy: self = .omarchy
-        case let kind? where kind.isMac: self = .mac
-        default: self = .other
+        case .some: self = .mac
+        case nil: self = takesMacKeys ? .mac : .other
         }
     }
 }
@@ -42,7 +43,7 @@ public struct CommandCapabilities: OptionSet, Sendable, Hashable {
     public static let highPerformance = Self(rawValue: 1 << 7)
     /// A screen showing the session can show the HDR the session can give.
     public static let highDynamicRange = Self(rawValue: 1 << 8)
-    /// The computer can hide its own screen.
+    /// The computer is of a kind that can hide its own screen, though perhaps not now.
     public static let curtain = Self(rawValue: 1 << 9)
     /// The picture is on this device's own screen, where it can be touched.
     public static let localPicture = Self(rawValue: 1 << 10)
@@ -52,6 +53,8 @@ public struct CommandCapabilities: OptionSet, Sendable, Hashable {
     public static let dictation = Self(rawValue: 1 << 12)
     /// Dictation can start, or, while it runs, stop: not while it finishes.
     public static let dictationControl = Self(rawValue: 1 << 13)
+    /// The computer's screen can be hidden now: in Standard mode, unlocked, and allowed.
+    public static let curtainControl = Self(rawValue: 1 << 14)
 }
 
 /// Where a command is offered, and when it can be used.
@@ -229,7 +232,7 @@ public enum SessionCommand: Sendable, Hashable {
         return Self.keys[key]?.cap
     }
 
-    /// The accessibility identifier the toolbar, More and the keys row give it, for UI tests.
+    /// The accessibility identifier the toolbar and More give it, for UI tests.
     public func identifier(isOn: Bool = false) -> String? {
         switch self {
         case .toggleInputMode: "toggle-input-mode"
@@ -247,12 +250,8 @@ public enum SessionCommand: Sendable, Hashable {
         case .highDynamicRange: "high-dynamic-range"
         case .curtain: "curtain-mode"
         case .gestureGuide: "guide-in-menu"
-        case .accessoryPage(let page): "accessory-page-\(page.rawValue)"
-        case .key: "key-\(title)"
-        case .modifier(let modifier): "modifier-\(modifier.rawValue)"
-        case .omarchy(let shortcut): "strip-\(shortcut)"
-        // The paste and zoom controls name their own parts.
-        case .paste, .zoom, .remoteAction, .keyboardShortcuts, .disconnect: nil
+        // The paste and zoom controls, the keys row and the workspace strip name their own parts.
+        case .paste, .zoom, .remoteAction, .keyboardShortcuts, .disconnect, .accessoryPage, .key, .modifier, .omarchy: nil
         }
     }
 
@@ -268,21 +267,22 @@ public enum SessionCommand: Sendable, Hashable {
 
     public var availability: CommandAvailability {
         switch self {
-        case .toggleInputMode: CommandAvailability(enabledBy: .localPicture)
+        case .toggleInputMode, .zoom: CommandAvailability(enabledBy: .localPicture)
         case .paste: CommandAvailability(requires: .devicePaste)
         case .mute: CommandAvailability(requires: .audio)
-        case .view: CommandAvailability(requires: .displayChoice)
         case .quality: CommandAvailability(requires: .qualityPresets)
         case .composeText: CommandAvailability(requires: .input, enabledBy: .sheets)
         case .dictate: CommandAvailability(requires: .dictation, enabledBy: .dictationControl)
         case .showWindows: CommandAvailability(desktops: [.omarchy], requires: .windows)
         case .pictureInPicture: CommandAvailability(requires: .pictureInPicture)
         case .highDynamicRange: CommandAvailability(requires: .highPerformance, enabledBy: .highDynamicRange)
-        case .curtain: CommandAvailability(requires: .curtain)
+        case .curtain: CommandAvailability(requires: .curtain, enabledBy: .curtainControl)
         case .keyboardShortcuts, .key, .modifier: CommandAvailability(enabledBy: .input)
         case .gestureGuide: CommandAvailability(enabledBy: .sheets)
-        case .omarchy: CommandAvailability(desktops: [.omarchy])
-        case .zoom, .fullScreen, .files, .collapseControls, .desktopOnly, .remoteAction, .disconnect, .accessoryPage:
+        case .remoteAction: CommandAvailability(enabledBy: .input)
+        case .omarchy: CommandAvailability(desktops: [.omarchy], enabledBy: .input)
+        // View always has the zoom commands to hold, whether or not there are displays to choose from.
+        case .view, .fullScreen, .files, .collapseControls, .desktopOnly, .disconnect, .accessoryPage:
             CommandAvailability()
         }
     }
@@ -396,7 +396,11 @@ public enum SessionCommandCatalog {
 
     /// The commands that move between the toolbar and More as space allows.
     public static func stripActions(in context: SessionCommandContext) -> Set<ControlStripAction> {
-        Set(ControlStripAction.allCases.filter { isAvailable($0.command, in: context) })
+        Set(ControlStripAction.allCases.filter { action in
+            // View has a place of its own only where there are displays to choose from.
+            if action == .displays { return context.capabilities.contains(.displayChoice) }
+            return isAvailable(action.command, in: context)
+        })
     }
 
     // MARK: Toolbar and laptop row
@@ -535,6 +539,8 @@ extension ControlStripAction {
 }
 
 extension SessionModel {
+    var desktopKind: DesktopKind { DesktopKind(kind, takesMacKeys: info?.takesMacKeys == true) }
+
     /// What this session's surfaces ask the catalog with.
     public var commandContext: SessionCommandContext {
         var capabilities: CommandCapabilities = []
@@ -548,12 +554,13 @@ extension SessionModel {
         if offersHDR { capabilities.insert(.highPerformance) }
         if isHDRAvailable { capabilities.insert(.highDynamicRange) }
         if features.curtain != .unavailable(.notSupportedByBackend) { capabilities.insert(.curtain) }
+        if features.curtain.isAvailable { capabilities.insert(.curtainControl) }
         if externalDisplayMode != .externalOnly { capabilities.insert(.localPicture) }
         if canPresent(.gestureGuide) { capabilities.insert(.sheets) }
         if offersDictation { capabilities.insert(.dictation) }
         if isDictating ? dictationPhase != .finishing : canStartDictation { capabilities.insert(.dictationControl) }
         return SessionCommandContext(
-            desktop: DesktopKind(kind), capabilities: capabilities, remoteActions: features.remoteActions,
+            desktop: desktopKind, capabilities: capabilities, remoteActions: features.remoteActions,
             isWindowed: uiState.isWindowed, isDeckDocked: uiState.isDeckDocked,
             canCollapseControls: uiState.canCollapseControls && deckPage != nil,
             accessoryPage: uiState.accessoryPage, isTransferring: transfers.hasActivity
@@ -598,7 +605,8 @@ extension SessionModel {
         case .accessoryPage(let page): setAccessoryPage(page)
         case .key(let key): pressKey(key)
         case .modifier(let modifier): tapModifier(modifier)
-        case .omarchy(let shortcut): perform(shortcut)
+        // On another desktop the shortcut would still be typed: Close is Command-W on a Mac.
+        case .omarchy(let shortcut): if desktopKind == .omarchy { perform(shortcut) }
         case .paste, .view, .quality, .keyboardShortcuts: break
         }
     }

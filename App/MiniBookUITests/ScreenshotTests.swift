@@ -584,6 +584,32 @@ final class ScreenshotTests: XCTestCase {
         }
     }
 
+    /// Nothing can be sent to a computer that is only watched, so its actions are dimmed.
+    @MainActor
+    func testViewOnlyMoreMenu() {
+        capture("75-view-only-more-menu") { app in
+            let card = app.buttons["computer-Studio Mac"].waitToExist()
+            card.press(forDuration: 1.0)
+            app.buttons["Edit"].waitToExist().tap()
+            app.element("address").waitToExist()
+            let connection = app.staticTexts["Connection"]
+            for _ in 0..<4 where !connection.isHittable { app.swipeUp() }
+            connection.waitToExist().tap()
+            let viewOnly = app.switches["View Only"].waitToExist()
+            for _ in 0..<4 where !viewOnly.isHittable { app.swipeUp() }
+            viewOnly.switches.firstMatch.tap()
+            XCTAssertEqual(viewOnly.value as? String, "1")
+            app.buttons["Save"].tap()
+            XCTAssertTrue(app.buttons["Save"].waitForNonExistence(timeout: 5))
+            card.tap()
+            waitForSession(app)
+            app.showControls()
+            app.buttons["more-menu"].waitToExist().tap()
+            XCTAssertFalse(app.buttons["Lock Screen"].waitToExist().isEnabled)
+            XCTAssertTrue(app.buttons["Disconnect"].exists)
+        }
+    }
+
     @MainActor
     func testSessionFullScreen() {
         capture("47-session-full-screen", autoConnect: true, settle: 2.5) { app in

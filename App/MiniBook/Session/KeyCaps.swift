@@ -189,13 +189,7 @@ struct ModifierKeyCap: View {
     private var name: String {
         if isSuper { return String(localized: "Left Super") }
         if let deckKey { return deckKey.accessibilityName }
-        return switch modifier {
-        case .control: String(localized: "Control")
-        case .option: String(localized: "Option")
-        case .shift: String(localized: "Shift")
-        case .command: String(localized: "Command")
-        case .function: String(localized: "Function")
-        }
+        return SessionCommand.modifier(modifier).title
     }
 }
 

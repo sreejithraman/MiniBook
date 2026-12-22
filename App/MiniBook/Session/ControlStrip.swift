@@ -144,7 +144,7 @@ struct ControlStrip: View {
             let showsPreviewToggle = session.uiState.deckSurface == .keyboard && proxy.size.width >= 600
             let context = session.commandContext
             let actions = ControlStripActions.laptop(
-                width: proxy.size.width - (showsPreviewToggle ? 46 : 0), available: session.controlStripActions,
+                width: proxy.size.width - (showsPreviewToggle ? 46 : 0), available: SessionCommandCatalog.stripActions(in: context),
                 acceptsInput: session.acceptsInput, transferring: session.transfers.hasActivity,
                 allowsPaste: session.offersDevicePaste, pages: session.deckPages.count
             )
@@ -429,9 +429,11 @@ struct ControlStrip: View {
                 .accessibilityAddTraits(isOn ? .isSelected : [])
                 .accessibilityIdentifier(command.identifier() ?? "")
         case .view:
-            StripMenu(command: command) { SessionViewMenu(session: session, includesZoom: false) }
+            StripMenu(title: command.title, systemImage: command.systemImage ?? "") { SessionViewMenu(session: session, includesZoom: false) }
+                .accessibilityIdentifier(command.identifier() ?? "")
         case .quality:
-            StripMenu(command: command) { QualityPicker(session: session).pickerStyle(.inline) }
+            StripMenu(title: command.title, systemImage: command.systemImage ?? "") { QualityPicker(session: session).pickerStyle(.inline) }
+                .accessibilityIdentifier(command.identifier() ?? "")
         default:
             EmptyView()
         }
@@ -552,6 +554,7 @@ private struct SessionMenuItem: View {
                 .accessibilityIdentifier(command.identifier() ?? "")
         case .remoteAction:
             Button(title, systemImage: symbol) { session.run(command) }
+                .disabled(!enabled)
         case .curtain:
             curtainControl
         case .keyboardShortcuts:
@@ -607,29 +610,11 @@ struct StripMenu<Content: View>: View {
     let systemImage: String
     @ViewBuilder let content: () -> Content
 
-    init(title: String, systemImage: String, @ViewBuilder content: @escaping () -> Content) {
-        self.title = title
-        self.systemImage = systemImage
-        self.content = content
-    }
-
-    init(command: SessionCommand, @ViewBuilder content: @escaping () -> Content) {
-        self.init(title: command.title, systemImage: command.systemImage ?? "", content: content)
-        identifier = command.identifier()
-    }
-
-    private var identifier: String?
-
     var body: some View {
-        let menu = Menu(content: content) { ControlStripGlyph(systemImage: systemImage) }
+        Menu(content: content) { ControlStripGlyph(systemImage: systemImage) }
             .tint(.primary)
             .accessibilityLabel(title)
             .accessibilityShowsLargeContentViewer { Label(title, systemImage: systemImage) }
-        if let identifier {
-            menu.accessibilityIdentifier(identifier)
-        } else {
-            menu
-        }
     }
 }
 

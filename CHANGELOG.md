@@ -6,6 +6,8 @@ made from the section for its version, so write entries as plain text for tester
 
 ## 1.1.0
 
+- When you're only viewing a computer, the actions under On the Computer in More, such as Lock Screen
+  and Mission Control, are now dimmed. Before, they looked available but did nothing.
 - On a Mac, the laptop keyboard's top row now works like a MacBook's: display brightness, Mission
   Control, Spotlight, the Mac's own Dictation and Do Not Disturb. Each tap on a brightness key is
   one step. Need the F-key instead? Tap fn first, or hold it. Where MiniBook can't send brightness,
