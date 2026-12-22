@@ -53,7 +53,8 @@ decide() { jq -s '{total_count:length, jobs:.}' | jq -r -f "$root/.github/script
 expect() { actual="$(decide)"; echo "Expected $1, decided $actual"; [[ "$actual" == "$1" ]]; }
 { job checks success runner; job archive cancelled; job test failure runner; job iphone skipped; } | expect restart
 { job checks success runner; job archive success runner; job test success runner; job iphone cancelled; } | expect restart
-# `test` waits for the archive, not for iPhone, so here it failed for a reason of its own.
+{ job checks cancelled; job archive skipped; job test failure runner; job iphone skipped; } | expect restart
+# `test` waits for checks and the archive, not for iPhone, so here it failed for a reason of its own.
 { job checks success runner; job archive success runner; job test failure runner; job iphone cancelled; } \
     | expect "a job ran and failed"
 { job checks success runner; job archive cancelled; job packages failure runner
