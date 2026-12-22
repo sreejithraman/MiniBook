@@ -1657,6 +1657,8 @@ public final class SessionModel: Identifiable {
             sizerTask = nil
             paneChangedWhileInactive = true
         }
+        // Its next step would press Control again.
+        macDesk.endTrip()
         releaseAllInput(notifyingRemote: true)
         captureThumbnail()
     }

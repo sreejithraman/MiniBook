@@ -787,7 +787,8 @@ public final class MacDesk {
         return nil
     }
 
-    private func endTrip() {
+    /// Presses no more keys on the way to a Space.
+    func endTrip() {
         trip?.cancel()
         trip = nil
         destination = nil

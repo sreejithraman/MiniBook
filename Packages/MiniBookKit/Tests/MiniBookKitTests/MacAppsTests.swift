@@ -814,6 +814,17 @@ import Testing
         model.pressKey(.a)
         let typed = try #require(session.receivedInput.compactMap(\.key).last { $0.key == .a && $0.phase == .down })
         #expect(!typed.modifiers.hasControl && strokes().suffix(3).first == "control up")
+
+        // Control Center covers the app without sending it to the background.
+        try await waitUntil { model.macDesk.destination == nil }
+        let far = scripted.current.displays[0].current == 1 ? 4 : 1, before = strokes().count
+        model.goToSpace(far)
+        try await waitUntil { strokes().count >= before + 3 }
+        model.sceneDidResignActive()
+        #expect(session.receivedInput.last == .releaseAll && model.macDesk.destination == nil)
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(session.receivedInput.last == .releaseAll)
+        model.sceneDidBecomeActive()
     }
 
     /// A session showing apps whose Mac answers with `shell`, and pauses before it reconnects by itself.
