@@ -34,67 +34,71 @@ enum AppIcon: String, CaseIterable {
     }
 }
 
-/// The icon in use, the same in every window.
+/// The icon in use and what went wrong in changing it, the same in every window.
 @MainActor @Observable final class AppIconChoice {
     static let shared = AppIconChoice()
 
-    private(set) var icon = AppIconChoice.installed
+    private(set) var icon: AppIcon
+    var problem: String?
     @ObservationIgnored private var isChanging = false
 
-    private static var installed: AppIcon {
+    private init() {
         let name = UIApplication.shared.alternateIconName
-        return AppIcon.allCases.first { $0.alternateName == name } ?? .mac
+        icon = AppIcon.allCases.first { $0.alternateName == name } ?? .mac
     }
 
     /// Shows the choice at once. The system takes one change at a time and answers only after its own
     /// alert has closed, so a choice made before then follows, and the last one stays.
-    func choose(_ new: AppIcon) async throws {
+    func choose(_ new: AppIcon) {
         var installed = icon
         icon = new
         guard !isChanging else { return }
         isChanging = true
-        defer { isChanging = false }
-        do {
-            while installed != icon {
+        Task {
+            while icon != installed {
                 let next = icon
-                try await UIApplication.shared.setAlternateIconName(next.alternateName)
-                installed = next
+                do {
+                    try await UIApplication.shared.setAlternateIconName(next.alternateName)
+                    installed = next
+                } catch where icon == next {
+                    icon = installed
+                    problem = error.localizedDescription
+                } catch {
+                    // A later choice replaced the one that failed.
+                }
             }
-        } catch {
-            icon = Self.installed
-            throw error
+            isChanging = false
         }
     }
 }
 
 /// Chooses the app's icon, side by side, or one above another in the largest text sizes.
 struct AppIconPicker: View {
-    @State private var problem: String?
+    @Bindable private var choice = AppIconChoice.shared
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        let selection = AppIconChoice.shared.icon
         let stacks = dynamicTypeSize.isAccessibilitySize
         let layout = stacks ? AnyLayout(VStackLayout(alignment: .leading, spacing: 16)) : AnyLayout(HStackLayout(spacing: 0))
         layout {
             ForEach(AppIcon.allCases, id: \.self) { icon in
-                Button { choose(icon) } label: { choice(icon, isSelected: icon == selection, stacks: stacks) }
+                Button { choice.choose(icon) } label: { label(icon, isSelected: icon == choice.icon, stacks: stacks) }
                     .buttonStyle(.plain)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(icon.title)
-                    .accessibilityAddTraits(icon == selection ? [.isButton, .isSelected] : .isButton)
+                    .accessibilityAddTraits(icon == choice.icon ? [.isButton, .isSelected] : .isButton)
                     .accessibilityIdentifier("app-icon-\(icon.rawValue)")
             }
         }
         .padding(.vertical, 6)
-        .alert("Couldn’t Change the App Icon", item: $problem) { _ in
+        .alert("Couldn’t Change the App Icon", item: $choice.problem) { _ in
             Button("OK") {}
         } message: {
             Text($0)
         }
     }
 
-    private func choice(_ icon: AppIcon, isSelected: Bool, stacks: Bool) -> some View {
+    private func label(_ icon: AppIcon, isSelected: Bool, stacks: Bool) -> some View {
         let layout = stacks ? AnyLayout(HStackLayout(spacing: 16)) : AnyLayout(VStackLayout(spacing: 8))
         return layout {
             Image(icon.picture)
@@ -109,15 +113,5 @@ struct AppIconPicker: View {
         }
         .frame(maxWidth: .infinity)
         .contentShape(.rect)
-    }
-
-    private func choose(_ icon: AppIcon) {
-        Task {
-            do {
-                try await AppIconChoice.shared.choose(icon)
-            } catch {
-                problem = error.localizedDescription
-            }
-        }
     }
 }
