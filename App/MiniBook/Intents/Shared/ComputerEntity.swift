@@ -54,10 +54,14 @@ extension Optional<ComputerKind> {
 
 /// Finds saved computers by identifier, by name, and the recently used ones to offer first.
 struct ComputerQuery: EntityStringQuery {
-    /// Enough to choose from without scrolling; search reaches the rest.
-    static let suggestionLimit = 12
+    @Dependency private var registered: ComputerIntentServices
+    private let given: ComputerIntentServices?
+    private var computers: ComputerIntentServices { given ?? registered }
 
-    @Dependency private var computers: ComputerIntentServices
+    init() { given = nil }
+
+    /// For tests: a dependency can be read only while the system performs an intent or a query.
+    init(computers: ComputerIntentServices) { given = computers }
 
     func entities(for identifiers: [ComputerEntity.ID]) async throws -> [ComputerEntity] {
         await computers.directory().computers(for: identifiers).map(ComputerEntity.init)
@@ -67,8 +71,9 @@ struct ComputerQuery: EntityStringQuery {
         await computers.directory().computers(matching: string).map(ComputerEntity.init)
     }
 
+    /// All of them: Siri knows only the names suggested here.
     func suggestedEntities() async throws -> [ComputerEntity] {
-        await computers.directory().recent(limit: Self.suggestionLimit).map(ComputerEntity.init)
+        await computers.directory().mostRecentFirst.map(ComputerEntity.init)
     }
 }
 
@@ -110,6 +115,9 @@ enum ComputerIntentError: Error, CustomLocalizedStringResourceConvertible {
 /// The container the app and its widget extension share.
 enum SharedContainer {
     static let appGroup = "group.world.sree.minibook"
+
+    /// The computers the app last shared; none where there is no App Group.
+    static var directory: ComputerDirectory { directoryURL.map(ComputerDirectory.read(from:)) ?? ComputerDirectory() }
 
     /// Where the app keeps the ``ComputerDirectory`` the widgets and controls read. `nil` in a build
     /// without the App Group entitlement.

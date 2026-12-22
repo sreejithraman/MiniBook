@@ -30,10 +30,13 @@ Each layer depends only on the ones below it.
 
 - **Widgets read a copy of the library's names, not the library.** The app writes a
   `ComputerDirectory` (identifier, name as the library shows it, kind, last connection; no account
-  or password)
-  to the App Group container whenever the library changes (`ComputerDirectoryPublisher`). The
-  saved computers and the Keychain stay in the app's own container. Connecting from a widget or
-  control runs the app's `ConnectComputerIntent` in the app, which opens it.
+  or password) to the App Group container whenever the library changes (`ComputerDirectoryPublisher`).
+  The saved computers and the Keychain stay in the app's own container, which SwiftData has to be
+  told: with an App Group it would copy the whole library there. Connecting from a widget or control
+  runs the app's `ConnectComputerIntent` in the app, which opens it.
+- **One session at a time.** Siri, a widget or a control can ask for another computer while a session
+  is open. `SessionStore` ends that session first: nothing would show it any more, and both would
+  share this device's clipboard.
 - **Apple's protocol is written here, not added to LibVNCClient.** It differs from RFB in the login,
   an encrypted record layer that starts mid-stream, about fifteen messages and a separate media path.
   LibVNCClient serves every other VNC server.

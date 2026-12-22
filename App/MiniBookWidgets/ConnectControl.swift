@@ -51,7 +51,6 @@ struct ConnectControlProvider: AppIntentControlValueProvider {
     /// The computer as it is saved now, so a rename shows; none if it was deleted.
     func currentValue(configuration: SelectComputerIntent) async throws -> ComputerEntity? {
         guard let chosen = configuration.computer else { return nil }
-        let directory = SharedContainer.directoryURL.map(ComputerDirectory.read(from:)) ?? ComputerDirectory()
-        return directory.computers(for: [chosen.id]).first.map(ComputerEntity.init)
+        return SharedContainer.directory.computers(for: [chosen.id]).first.map(ComputerEntity.init)
     }
 }

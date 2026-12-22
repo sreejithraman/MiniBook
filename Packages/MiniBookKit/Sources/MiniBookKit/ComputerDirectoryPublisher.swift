@@ -7,8 +7,14 @@ extension ComputerRepository {
     /// The saved computers as the system sees them, in the library's order: each by the name the
     /// library shows, which for a computer without one is its address.
     public func directory() throws -> ComputerDirectory {
-        try ComputerDirectory(fetchRecords().map {
-            ComputerSummary(id: $0.id, name: $0.configuration.displayName, kind: $0.kind, lastConnected: $0.lastConnected)
+        // From the stored models, as a record would load the thumbnail from disk too.
+        try ComputerDirectory(fetchAll().compactMap { computer in
+            computer.configuration.map {
+                ComputerSummary(
+                    id: $0.id, name: $0.displayName, kind: computer.kindRaw.flatMap(ComputerKind.init(rawValue:)),
+                    lastConnected: computer.lastConnected
+                )
+            }
         })
     }
 }
@@ -31,9 +37,6 @@ public final class ComputerDirectoryPublisher {
         self.onChange = onChange
         if let fileURL { published = ComputerDirectory.read(from: fileURL) }
     }
-
-    /// The directory as last published.
-    public var directory: ComputerDirectory { published ?? (try? repository.directory()) ?? ComputerDirectory() }
 
     /// Publishes the library as it is now, if that differs from the last copy. A library that could
     /// not be read keeps the last copy.

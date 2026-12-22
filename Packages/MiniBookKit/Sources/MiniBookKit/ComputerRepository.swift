@@ -64,22 +64,26 @@ public final class ComputerRepository {
         self.container = container
     }
 
-    /// A container holding saved computers, on disk or in memory.
+    /// A container holding saved computers, on disk or in memory. On disk it stays in the app's own
+    /// container: left to choose, SwiftData moves to the App Group the widgets share.
     public static func makeContainer(inMemory: Bool) throws -> ModelContainer {
         try ModelContainer(
             for: SavedComputer.self,
-            configurations: ModelConfiguration(isStoredInMemoryOnly: inMemory)
+            configurations: ModelConfiguration(isStoredInMemoryOnly: inMemory, groupContainer: .none)
         )
     }
 
+    /// Whether the computers are saved. Not in a simulated environment, or when the store on disk
+    /// could not be opened and a temporary one stands in for it.
+    public var isPersistent: Bool { !container.configurations.contains(where: \.isStoredInMemoryOnly) }
+
     /// Every saved computer, oldest first, so the grid never reshuffles on its own.
     public func records() -> [ComputerRecord] {
-        (try? fetchRecords()) ?? []
+        ((try? fetchAll()) ?? []).compactMap(\.record)
     }
 
-    func fetchRecords() throws -> [ComputerRecord] {
-        let descriptor = FetchDescriptor<SavedComputer>(sortBy: [SortDescriptor(\.createdAt), SortDescriptor(\.name)])
-        return try context.fetch(descriptor).compactMap(\.record)
+    func fetchAll() throws -> [SavedComputer] {
+        try context.fetch(FetchDescriptor<SavedComputer>(sortBy: [SortDescriptor(\.createdAt), SortDescriptor(\.name)]))
     }
 
     public func record(id: UUID) -> ComputerRecord? {

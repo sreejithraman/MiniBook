@@ -31,8 +31,6 @@ public struct ComputerDirectory: Sendable, Hashable, Codable {
         self.computers = computers
     }
 
-    public var isEmpty: Bool { computers.isEmpty }
-
     /// The computers with these identifiers, in the order asked for. One that is no longer saved is
     /// left out rather than standing in for another.
     public func computers(for ids: [UUID]) -> [ComputerSummary] {
@@ -51,15 +49,10 @@ public struct ComputerDirectory: Sendable, Hashable, Codable {
         return leading + found.filter { leading.contains($0) == false }
     }
 
-    /// Up to `limit` computers to offer first: the most recently connected, then the rest in the
-    /// library's order.
-    public func recent(limit: Int) -> [ComputerSummary] {
-        let connected = computers.enumerated()
-            .compactMap { place, computer in computer.lastConnected.map { (date: $0, place: place, computer: computer) } }
-            .sorted { ($0.date, $1.place) > ($1.date, $0.place) }
-            .map(\.computer)
-        let others = computers.filter { $0.lastConnected == nil }
-        return Array((connected + others).prefix(max(0, limit)))
+    /// The computers to offer first: the most recently connected, then the rest in the library's order.
+    public var mostRecentFirst: [ComputerSummary] {
+        // Swift's sort is stable, so ties keep the library's order.
+        computers.sorted { ($0.lastConnected ?? .distantPast) > ($1.lastConnected ?? .distantPast) }
     }
 }
 

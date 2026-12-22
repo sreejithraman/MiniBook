@@ -48,10 +48,10 @@ extension ComputerIntentServices {
             },
             disconnect: { @MainActor id in
                 await bootstrap.start()
-                guard let sessions = bootstrap.environment?.sessions.sessions else { return [] }
-                let ending = sessions.filter { id == nil || $0.computer.id == id }
-                for session in ending { session.disconnect() }
-                return ending.map(\.computer.displayName)
+                guard let environment = bootstrap.environment else { return [] }
+                guard let id else { return environment.sessions.disconnect() }
+                guard let record = environment.repository.record(id: id) else { return [] }
+                return environment.sessions.disconnect(from: record.configuration)
             }
         )
     }
@@ -68,6 +68,8 @@ extension ComputerDirectoryPublisher {
         }
         repository.onChange = { [weak publisher] in publisher?.update() }
         publisher.update()
+        // Whatever the last launch shared: installing an update makes Siri and Shortcuts forget the names.
+        MiniBookShortcuts.updateAppShortcutParameters()
         return publisher
     }
 }

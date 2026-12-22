@@ -13,6 +13,8 @@ struct LibraryView: View {
     let environment: AppEnvironment
 
     @State private var editor: ComputerEditorModel?
+    /// An editor a session took the place of; it comes back, unsaved changes and all.
+    @State private var interruptedEditor: ComputerEditorModel?
     @State private var helpTopic: HelpTopic?
     @State private var pendingDeletion: LibraryModel.Item?
     @State private var showsSettings = false
@@ -56,12 +58,18 @@ struct LibraryView: View {
                 .environment(\.launchOptions, environment.options)
         }
         .onChange(of: sessions.presented == nil) { _, dismissed in
-            guard dismissed else { return }
+            guard dismissed else {
+                makeWayForSession()
+                return
+            }
             library.reload()
             if let id = sessions.editRequest {
                 sessions.editRequest = nil
                 editor = library.editor(for: id)
+            } else if let interruptedEditor {
+                editor = interruptedEditor
             }
+            interruptedEditor = nil
         }
         // After the first computer the tip has done its job, even if all are deleted later.
         .onChange(of: library.isEmpty, initial: true) { _, isEmpty in
@@ -301,6 +309,17 @@ struct LibraryView: View {
         Button("Duplicate", systemImage: "plus.square.on.square") { library.duplicate(item.id) }
         Divider()
         Button("Delete", systemImage: "trash", role: .destructive) { pendingDeletion = item }
+    }
+
+    /// Siri, a widget or a control can open a session while the library shows a sheet, which would
+    /// keep the session from the screen.
+    private func makeWayForSession() {
+        interruptedEditor = editor
+        editor = nil
+        helpTopic = nil
+        pendingDeletion = nil
+        showsSettings = false
+        showsSSHKeys = false
     }
 
     private func connect(_ configuration: ComputerConfiguration, kind: ComputerKind? = nil) {

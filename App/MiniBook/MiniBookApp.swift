@@ -65,7 +65,8 @@ final class Bootstrap {
         ExternalDisplayController.shared.preferredModeOverride = environment.options.externalDisplayMode
         lifecycle = SessionLifecycle(sessions: environment.sessions)
         PictureInPictureCoordinator.shared.sessions = environment.sessions
-        if environment.options.scenarioName == nil, !environment.options.isUITestMode {
+        // Not a simulated library, nor the empty one that stands in for one that could not be opened.
+        if environment.repository.isPersistent {
             directory = .app(repository: environment.repository)
         }
         self.environment = environment

@@ -35,11 +35,8 @@ import Testing
     }
 
     @Test func suggestsTheMostRecentlyConnectedFirst() {
-        #expect(directory.recent(limit: 10) == [Self.omarchy, Self.studio, Self.server, Self.laptop],
+        #expect(directory.mostRecentFirst == [Self.omarchy, Self.studio, Self.server, Self.laptop],
                 "ties keep the library's order; never-connected computers come last")
-        #expect(directory.recent(limit: 2) == [Self.omarchy, Self.studio])
-        #expect(directory.recent(limit: 0).isEmpty)
-        #expect(ComputerDirectory().recent(limit: 4).isEmpty)
     }
 
     @Test func aKindAddedLaterStillReads() throws {
@@ -53,11 +50,11 @@ import Testing
         let folder = FileManager.default.temporaryDirectory.appending(path: "ComputerDirectoryTests-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: folder) }
         let url = folder.appending(path: "Library/Computers.json")
-        #expect(ComputerDirectory.read(from: url).isEmpty, "nothing written yet reads as no computers")
+        #expect(ComputerDirectory.read(from: url).computers.isEmpty, "nothing written yet reads as no computers")
         try directory.write(to: url)
         #expect(ComputerDirectory.read(from: url) == directory)
         try Data("not json".utf8).write(to: url)
-        #expect(ComputerDirectory.read(from: url).isEmpty)
+        #expect(ComputerDirectory.read(from: url).computers.isEmpty)
     }
 }
 

@@ -27,9 +27,6 @@ struct RecentComputersEntry: TimelineEntry {
 
 /// The app reloads the widget whenever its saved computers change, so one entry lasts until then.
 struct RecentComputersProvider: TimelineProvider {
-    /// As many as the largest widget shows.
-    static let mostShown = 8
-
     /// What the gallery shows before anything is saved.
     static let sample = [
         ComputerSummary(id: UUID(), name: String(localized: "Studio Mac", comment: "A sample computer name in the widget gallery."), kind: .macStudio),
@@ -43,17 +40,12 @@ struct RecentComputersProvider: TimelineProvider {
     }
 
     func getSnapshot(in context: Context, completion: @escaping (RecentComputersEntry) -> Void) {
-        let computers = Self.saved()
+        let computers = SharedContainer.directory.mostRecentFirst
         completion(RecentComputersEntry(date: .now, computers: computers.isEmpty && context.isPreview ? Self.sample : computers))
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<RecentComputersEntry>) -> Void) {
-        completion(Timeline(entries: [RecentComputersEntry(date: .now, computers: Self.saved())], policy: .never))
-    }
-
-    private static func saved() -> [ComputerSummary] {
-        let directory = SharedContainer.directoryURL.map(ComputerDirectory.read(from:)) ?? ComputerDirectory()
-        return directory.recent(limit: mostShown)
+        completion(Timeline(entries: [RecentComputersEntry(date: .now, computers: SharedContainer.directory.mostRecentFirst)], policy: .never))
     }
 }
 

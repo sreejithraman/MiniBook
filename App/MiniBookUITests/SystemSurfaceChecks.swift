@@ -63,10 +63,24 @@ final class SystemSurfaceChecks: XCTestCase {
         app.staticTexts.matching(NSPredicate(format: "label IN %@", ["Contacting computer…", "Can’t Reach Computer"])).firstMatch
     }
 
+    /// Waits for a session with one computer, by its title: any session looks the same otherwise.
+    /// Saves the screen as `shot`, also when it is the wrong one.
+    @MainActor
+    private func assertSession(with name: String, in app: XCUIApplication, _ message: String, shot: String, file: StaticString = #filePath, line: UInt = #line) {
+        let isShown = app.navigationBars[name].waitForExistence(timeout: 20) && sessionScreen(of: app).waitForExistence(timeout: 15)
+        capture(shot, of: app)
+        XCTAssertTrue(isShown, "\(message): \(name)", file: file, line: line)
+    }
+
     /// Opens MiniBook's page of shortcuts in the Shortcuts app.
     @MainActor
     @discardableResult
     private func openMiniBookInShortcuts() -> XCUIApplication {
+        // Shortcuts forgets the computers when the app is installed again, until its next launch.
+        let minibook = XCUIApplication()
+        minibook.launch()
+        minibook.buttons["add-computer"].firstMatch.waitToExist()
+        minibook.terminate()
         let shortcuts = shortcuts
         shortcuts.launch()
         if shortcuts.buttons["Continue"].waitForExistence(timeout: 5) { shortcuts.buttons["Continue"].tap() }
@@ -115,8 +129,7 @@ final class SystemSurfaceChecks: XCTestCase {
         label("Studio Mac", in: shortcuts).waitToExist().tap()
         XCTAssertTrue(minibook.wait(for: .runningForeground, timeout: 15), "Connect opens MiniBook")
         dismissSystemAlerts()
-        XCTAssertTrue(sessionScreen(of: minibook).waitForExistence(timeout: 15), "Connect opens a session")
-        capture("3-connect-from-shortcuts", of: minibook)
+        assertSession(with: "Studio Mac", in: minibook, "Connect opens a session", shot: "3-connect-from-shortcuts")
         shortcuts.activate()
         label("Disconnect", in: shortcuts).waitToExist().tap()
         // Shortcuts shows the dialog over its own window, or SpringBoard does.
@@ -129,9 +142,7 @@ final class SystemSurfaceChecks: XCTestCase {
         dismissDialog()
         minibook.activate()
         XCTAssertTrue(minibook.buttons["computer-Studio Mac"].waitForExistence(timeout: 10), "the session is gone")
-        let gone = NSPredicate(format: "exists == false")
-        expectation(for: gone, evaluatedWith: label("Contacting computer…", in: minibook))
-        waitForExpectations(timeout: 10)
+        XCTAssertTrue(sessionScreen(of: minibook).waitForNonExistence(timeout: 10))
         capture("3-after-disconnect", of: minibook)
     }
 
@@ -163,8 +174,26 @@ final class SystemSurfaceChecks: XCTestCase {
         let minibook = XCUIApplication()
         label("Connect to Workstation", in: springboard).waitToExist().tap()
         XCTAssertTrue(minibook.wait(for: .runningForeground, timeout: 15), "the widget opens MiniBook")
-        XCTAssertTrue(sessionScreen(of: minibook).waitForExistence(timeout: 15), "the widget connects")
-        capture("4-connect-from-widget", of: minibook)
+        assertSession(with: "Workstation", in: minibook, "the widget connects", shot: "4-connect-from-widget")
+
+        // Another computer takes the place of the session that is open.
+        XCUIDevice.shared.press(.home)
+        label("Connect to Studio Mac", in: springboard).waitToExist().tap()
+        assertSession(with: "Studio Mac", in: minibook, "the widget switches computers", shot: "4-switch-computers")
+        minibook.buttons["Disconnect"].firstMatch.waitToExist().tap()
+        minibook.buttons["computer-Studio Mac"].waitToExist()
+
+        // A session is not held up by a sheet over the library, and an editor comes back after it.
+        minibook.buttons["add-computer"].firstMatch.tap()
+        let address = minibook.textFields["address"].waitToExist()
+        address.tap()
+        address.typeText("unfinished.invalid")
+        XCUIDevice.shared.press(.home)
+        label("Connect to Workstation", in: springboard).waitToExist().tap()
+        assertSession(with: "Workstation", in: minibook, "the widget connects past an open editor", shot: "4-connect-past-editor")
+        minibook.buttons["Disconnect"].firstMatch.waitToExist().tap()
+        XCTAssertEqual(address.waitToExist().value as? String, "unfinished.invalid", "the editor keeps what was typed")
+        capture("4-editor-returns", of: minibook)
         minibook.terminate()
     }
 
@@ -186,9 +215,9 @@ final class SystemSurfaceChecks: XCTestCase {
         add.waitToExist()
         // Remove controls an earlier run left, by their minus badge.
         let placed = springboard.icons["Connect to Computer"]
-        while placed.firstMatch.exists, placed.firstMatch.frame.width > 0 {
+        for _ in 0..<8 where placed.firstMatch.exists && placed.firstMatch.frame.width > 0 {
             placed.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.14, dy: 0.14)).tap()
-            sleep(1)
+            Thread.sleep(forTimeInterval: 1)
         }
         add.tap()
         let search = springboard.searchFields.firstMatch.waitToExist()
@@ -212,9 +241,7 @@ final class SystemSurfaceChecks: XCTestCase {
         configured.tap()
         let minibook = XCUIApplication()
         XCTAssertTrue(minibook.wait(for: .runningForeground, timeout: 15), "the control opens MiniBook")
-        XCTAssertTrue(sessionScreen(of: minibook).waitForExistence(timeout: 15), "the control connects")
-        XCTAssertTrue(label("Studio Mac", in: minibook).exists)
-        capture("5-connect-from-control", of: minibook)
+        assertSession(with: "Studio Mac", in: minibook, "the control connects", shot: "5-connect-from-control")
         minibook.terminate()
     }
 }

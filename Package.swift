@@ -252,6 +252,13 @@ let package = Package(
             ],
             path: "Packages/MiniBookKit/Tests/MiniBookKitTests"
         ),
+        // The app and its widgets compile these files themselves; this is for their tests.
+        .target(name: "MiniBookIntents", dependencies: ["MiniBookDirectory"], path: "App/MiniBook/Intents/Shared"),
+        .testTarget(
+            name: "MiniBookIntentsTests",
+            dependencies: ["MiniBookIntents", "MiniBookDirectory"],
+            path: "Packages/MiniBookKit/Tests/MiniBookIntentsTests"
+        ),
     ],
     swiftLanguageModes: [.v6]
 )

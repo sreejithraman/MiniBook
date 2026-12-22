@@ -22,7 +22,7 @@ extension ComputerIntentServices {
     /// The extension's: the saved computers the app last shared. Connecting is the app's to do; the
     /// system runs the intents that connect in the app, since they open it.
     static let widgets = ComputerIntentServices(
-        directory: { SharedContainer.directoryURL.map(ComputerDirectory.read(from:)) ?? ComputerDirectory() },
+        directory: { SharedContainer.directory },
         connect: { _ in throw ComputerIntentError.needsApp },
         disconnect: { _ in [] }
     )

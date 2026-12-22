@@ -5,7 +5,8 @@
 public import Foundation
 import Observation
 
-/// The sessions that are open, and which one is on screen.
+/// The sessions that are open, and which one is on screen. There is one at a time: opening another
+/// ends it.
 @MainActor
 @Observable
 public final class SessionStore {
@@ -35,15 +36,17 @@ public final class SessionStore {
     }
 
     /// Opens a session with a computer and presents it; an already open one is brought back instead.
+    /// One with another computer ends: nothing would show it any more, and it would go on sharing
+    /// the clipboard.
     /// `kind` is what an unsaved computer was seen to be nearby; a saved one's is remembered.
     @discardableResult
     public func open(_ computer: ComputerConfiguration, kind: ComputerKind? = nil) -> SessionModel {
-        // Keep the original “demo” address working alongside the library's Try Demo action.
-        let computer = computer.isDemo || computer.isDemoAddress ? .demo : computer
+        let computer = Self.opened(computer)
         if let existing = sessions.first(where: { $0.computer.id == computer.id }) {
             presented = existing
             return existing
         }
+        for other in sessions { other.disconnect() }
         let dependencies = makeDependencies()
         let session = SessionModel(computer: computer, kind: kind, dependencies: computer.isDemo ? dependencies.forPractice() : dependencies)
         session.onClose = { [weak self] closed in self?.didClose(closed) }
@@ -54,6 +57,21 @@ public final class SessionStore {
         presented = session
         session.start()
         return session
+    }
+
+    /// Ends the session with a computer, or every session; returns the names of the computers.
+    @discardableResult
+    public func disconnect(from computer: ComputerConfiguration? = nil) -> [String] {
+        let id = computer.map { Self.opened($0).id }
+        let ending = sessions.filter { id == nil || $0.computer.id == id }
+        for session in ending { session.disconnect() }
+        return ending.map(\.computer.displayName)
+    }
+
+    /// What a session with `computer` is really with: the original “demo” address keeps working
+    /// alongside the library's Try Demo action.
+    private static func opened(_ computer: ComputerConfiguration) -> ComputerConfiguration {
+        computer.isDemo || computer.isDemoAddress ? .demo : computer
     }
 
     // MARK: App life cycle, for every open session

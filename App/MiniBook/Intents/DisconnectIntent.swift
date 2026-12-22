@@ -32,12 +32,6 @@ struct DisconnectIntent: AppIntent {
 
     @Dependency private var computers: ComputerIntentServices
 
-    init() {}
-
-    init(computer: ComputerEntity?) {
-        self.computer = computer
-    }
-
     func perform() async throws -> some IntentResult & ProvidesDialog {
         let names = await computers.disconnect(computer?.id)
         // Nothing open is already what was asked for.
