@@ -84,6 +84,9 @@ jobs:
       - name: Check TestFlight scripts without credentials
         run: .github/scripts/test-delivery.sh
 
+      - name: Check when a later attempt may upload
+        run: .github/scripts/test-attempts.sh
+
       - name: Check which app a Dev build becomes
         run: .github/scripts/test-dev-build.sh
 
@@ -130,7 +133,7 @@ jobs:
         id: archive
         shell: bash
         run: |
-          # The last upstream build was 3. Dispatching a new run always issues a new number.
+          # The last upstream build was 3. A new run always issues a new number; its later attempts keep it.
           build=$((GITHUB_RUN_NUMBER + 3))
           xcodegen generate --quiet
           cas="$RUNNER_TEMP/compilation-cache"
@@ -299,21 +302,11 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Check current main
+      - name: Check that main is current and the build number unused
         id: source
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          if [[ "$GITHUB_RUN_ATTEMPT" != 1 ]]; then
-            echo "::error::Dispatch a new Build to get a fresh number. To retry just the notes, rerun the failed notes job."
-            exit 1
-          fi
-          head="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
-          if [[ "$GITHUB_SHA" == "$head" ]]; then
-            echo "current=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "Skipped a build superseded on main." >> "$GITHUB_STEP_SUMMARY"
-          fi
+        run: .github/scripts/check-upload.sh
 
       - uses: ./.github/actions/xcode
         id: xcode
