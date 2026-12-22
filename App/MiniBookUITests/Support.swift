@@ -247,9 +247,10 @@ extension XCUIApplication {
         return true
     }
 
-    /// A tap beside the open menu closes it, and does nothing else.
+    /// A tap on the picture beside the open menu closes it, and does nothing else. iOS gives one on a
+    /// button to the button too.
     func closeMore() {
-        coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.5)).tap()
+        coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.2)).tap()
         XCTAssertTrue(buttons["Compose Text…"].firstMatch.waitForNonExistence(timeout: 5))
     }
 

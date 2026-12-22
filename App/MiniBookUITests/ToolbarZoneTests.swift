@@ -167,17 +167,20 @@ final class ToolbarZoneTests: XCTestCase {
             return Dictionary(keys.allElementsBoundByIndex.map { ($0.identifier, $0.frame) }) { first, _ in first }
         }
         let bottom = strip.frame
-        // The toolbar and the panel's edge are 8 and 12 points outside what they hold.
-        let safe = CGRect(x: bottom.minX - 8, y: app.frame.minY, width: bottom.width + 16, height: bottom.maxY + 8 - app.frame.minY)
         var opened: [String] = []
         for edge in ["bottom", "left", "right"] {
             if edge != "bottom" {
                 app.buttons["collapse-controls"].waitToExist().coordinate(withNormalizedOffset: centre)
                     .press(forDuration: 0.15, thenDragTo: app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: edge == "left" ? 0.06 : 0.94, dy: 0.5)))
-                XCTAssertGreaterThan(strip.frame.height, strip.frame.width)
                 settle()
+                XCTAssertGreaterThan(strip.frame.height, strip.frame.width)
+                XCTAssertEqual(strip.frame.midX < bottom.midX, edge == "left")
             }
             guard button.exists else { continue }
+            // Down a side the toolbar has the whole safe height. Its edge and the panel's are 8 and 12 points
+            // outside what they hold.
+            let top = edge == "bottom" ? app.frame.minY : strip.frame.minY - 8
+            let safe = CGRect(x: bottom.minX - 8, y: top, width: bottom.width + 16, height: bottom.maxY + 8 - top)
             let onToolbar = keys()
             button.tap()
             app.buttons["pinned-screenshots.selection"].waitToExist()

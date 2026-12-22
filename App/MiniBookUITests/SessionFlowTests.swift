@@ -912,8 +912,10 @@ final class SessionFlowTests: XCTestCase {
         let keys = app.buttons["pinned-keys"].waitForExistence(timeout: 5) ? app.buttons["pinned-keys"] : app.buttons["pinned-key.41"]
         let top = app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15))
         keys.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.15, thenDragTo: top)
-        XCTAssertLessThan(app.element("control-strip").frame.maxY, notice.frame.minY)
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "0 key presses, 0 clicks"))
+        // Let go, the toolbar springs to its place.
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertLessThan(app.element("control-strip").frame.maxY, notice.frame.minY)
         app.buttons["collapse-controls"].tap()
         XCTAssertLessThan(app.buttons["expand-controls"].waitToExist().frame.maxY, notice.frame.minY)
     }
@@ -949,8 +951,8 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
         app.buttons["show-trackpad"].waitToExist().tap()
         let pad = app.element("deck-trackpad").waitToExist()
-        // More opens at the toolbar's leading end.
-        let picture = app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.2))
+        // More opens at the toolbar's leading end. An iPhone Duo has its clock at the other edge.
+        let picture = app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.2))
         let trackpad = pad.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.95))
         for outside in [picture, trackpad] {
             app.buttons["more-menu"].waitToExist().tap()
