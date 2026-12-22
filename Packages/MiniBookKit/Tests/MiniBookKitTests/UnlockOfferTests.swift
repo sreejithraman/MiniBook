@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import Foundation
+import Observation
 import RemoteDesktopCore
 import RemoteDesktopSimulated
 import Synchronization
@@ -61,6 +62,32 @@ import Testing
         #expect(model.unlockOffer?.reason == .lockScreen)
         session.simulateNotice(.remoteScreenLocked(false))
         try await waitUntil { model.unlockOffer?.reason == .passwordField }
+        model.disconnect()
+    }
+
+    /// Another window may change the computer's Password Security, or delete it, while the session is open.
+    @Test(arguments: [false, true]) func itSaysHowTheOwnerIsAskedOnceTheComputerRequiresThem(isDeleted: Bool) async throws {
+        let owner = CountingOwner(check: .unavailable)
+        var fixture = try Fixture()
+        fixture.owner = owner.authentication
+        let model = try await fixture.connectedModel()
+        fixture.backend.sessions[0].simulateNotice(.remoteScreenLocked(true))
+        try await waitUntil { model.unlockOffer == UnlockOffer(reason: .lockScreen, ownerCheck: nil) }
+        if isDeleted {
+            fixture.repository.delete(id: fixture.computer.id)
+        } else {
+            var edited = fixture.computer
+            edited.passwordProtection.requiresUserPresence = true
+            fixture.repository.save(edited, now: Date())
+        }
+
+        // A passcode is set in Settings meanwhile, and the button on screen says so.
+        let changed = Mutex(false)
+        withObservationTracking { _ = model.unlockOffer } onChange: { changed.withLock { $0 = true } }
+        owner.check = .passcode
+        model.sceneWillEnterForeground()
+        #expect(changed.withLock { $0 })
+        #expect(model.unlockOffer == UnlockOffer(reason: .lockScreen, ownerCheck: .passcode))
         model.disconnect()
     }
 
@@ -172,16 +199,10 @@ import Testing
     @Test func aProtectedPasswordIsOfferedWithTheOwnerCheckAndComesBackWhenTheOwnerDeclines() async throws {
         var fixture = try Fixture(savePassword: false)
         fixture.computer.passwordProtection.requiresUserPresence = true
+        fixture.repository.save(fixture.computer, now: Date())
         try fixture.secrets.setSecret("demo", for: .remoteDesktopPassword(for: fixture.computer), protection: fixture.computer.passwordProtection)
-        let owner = Mutex((asked: 0, agrees: true))
-        fixture.owner = OwnerAuthentication(check: { .faceID }, makeAccess: {
-            SecretAccess { _ in
-                owner.withLock { state in
-                    state.asked += 1
-                    return state.agrees
-                }
-            }
-        })
+        let owner = CountingOwner()
+        fixture.owner = owner.authentication
         let model = try await fixture.connectedModel()
         let session = fixture.backend.sessions[0]
         session.simulateNotice(.remoteScreenLocked(true))
@@ -195,10 +216,10 @@ import Testing
         model.sceneWillEnterForeground()
         #expect(await states.next() == .suspended)
         #expect(await states.next() == .connected)
-        let asked = owner.withLock { $0.asked }
-        owner.withLock { $0.agrees = false }
+        let asked = owner.asked
+        owner.agrees = false
         model.pasteLoginPassword()
-        try await waitUntil { owner.withLock { $0.asked } == asked + 1 }
+        try await waitUntil { owner.asked == asked + 1 }
         try await waitUntil { model.unlockOffer != nil }
         #expect(text(sentTo: session).isEmpty)
         model.disconnect()

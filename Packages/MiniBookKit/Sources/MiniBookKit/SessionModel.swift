@@ -124,7 +124,7 @@ public final class SessionModel: Identifiable {
     private var isPasswordRequestAnswered = false
     private var loginPasswordsOnTheirWay = 0
     /// The check the device owner passes for protected secrets on this device; nil without one.
-    @ObservationIgnored private let ownerCheck: OwnerCheck?
+    private var ownerCheck: OwnerCheck?
     /// The remote screen has been black for a while, most likely asleep. ``wakeRemoteScreen()`` wakes it.
     public private(set) var isRemoteScreenAsleep = false
     @ObservationIgnored private var sleepingScreen = SleepingScreen()
@@ -366,8 +366,7 @@ public final class SessionModel: Identifiable {
         deckTrackpad = TrackpadInterpreter(configuration: padGestures, zoomAnchor: .pointer)
         pointerInterpreter = PointerInterpreter(configuration: gestures)
         prompts = PromptBroker(computer: computer, secrets: dependencies.secrets, access: dependencies.owner.makeAccess())
-        let check = dependencies.owner.check()
-        ownerCheck = check == .unavailable ? nil : check
+        ownerCheck = dependencies.owner.availableCheck
         clipboard = ClipboardBridge(
             mode: preferences.clipboardMode,
             pasteboard: dependencies.pasteboard,
@@ -440,6 +439,16 @@ public final class SessionModel: Identifiable {
             }
             // One that was saved and isn't now was deleted in another window.
             return self.prompts.isComputerSaved ? nil : self.computer.passwordProtection
+        }
+        prompts.ownerIsRequiredNow = { [weak self] in
+            guard let self else { return true }
+            guard !self.computer.isDemo else { return false }
+            if let saved = self.dependencies.repository?.record(id: self.computer.id)?.configuration {
+                return saved.passwordProtection.requiresUserPresence
+            }
+            // One that was saved and can't be found now. Without a passcode, which can be set at any
+            // time, there is nobody to ask.
+            return self.prompts.isComputerSaved && self.dependencies.owner.availableCheck != nil
         }
     }
 
@@ -1767,6 +1776,8 @@ public final class SessionModel: Identifiable {
     public func sceneWillEnterForeground() {
         let wasInBackground = isInBackground
         isInBackground = false
+        // A passcode may have been set or removed in Settings.
+        ownerCheck = dependencies.owner.availableCheck
         isDeviceLocked = false
         if wasInBackground {
             sleepingScreen.userArrived(at: dependencies.clock.uptime)
@@ -1808,7 +1819,7 @@ public final class SessionModel: Identifiable {
     private var mustNotDial: Bool { isDormant || mayNeedOwnerInForeground }
 
     private var mayNeedOwnerInForeground: Bool {
-        isInBackground && (computer.passwordProtection.requiresUserPresence || computer.tunnel.isEnabled)
+        isInBackground && (prompts.requiresOwner || computer.tunnel.isEnabled)
     }
 
     /// Stops an automatic reconnect under way and leaves it for the return to the app.
@@ -3457,7 +3468,9 @@ public final class SessionModel: Identifiable {
         }
         // Last, since it can read the Keychain.
         guard !isPasswordRequestAnswered, loginPasswordsOnTheirWay == 0, !uiState.isPasswordEntryPresented, hasLoginPassword else { return nil }
-        return UnlockOffer(reason: reason, ownerCheck: computer.passwordProtection.requiresUserPresence ? ownerCheck : nil)
+        // Read even if it isn't needed yet: a passcode set later can make it so.
+        let ownerCheck = ownerCheck
+        return UnlockOffer(reason: reason, ownerCheck: prompts.requiresOwner ? ownerCheck : nil)
     }
 
     private func remoteSecureInputChanged(_ isActive: Bool) {

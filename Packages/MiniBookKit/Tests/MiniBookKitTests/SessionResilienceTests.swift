@@ -267,6 +267,7 @@ import Testing
             try fixture.secrets.setSecret("demo", for: .remoteDesktopPassword(for: fixture.computer))
         } else {
             fixture.computer.passwordProtection.requiresUserPresence = true
+            fixture.repository.save(fixture.computer, now: Date())
         }
         let model = try await fixture.connectedModel()
         defer { model.disconnect() }
@@ -324,10 +325,13 @@ import Testing
     @Test func aReconnectUnderWayThatMayNeedTheOwnerIsHeldWhenTheAppLeaves() async throws {
         var stuck = fastScenario()
         stuck.phaseDelay = .seconds(600)
-        var fixture = try Fixture([fastScenario(), stuck, fastScenario()])
-        fixture.computer.passwordProtection.requiresUserPresence = true
+        let fixture = try Fixture([fastScenario(), stuck, fastScenario()])
         let model = try await fixture.connectedModel()
         defer { model.disconnect() }
+        // In another window, with the session open.
+        var edited = fixture.computer
+        edited.passwordProtection.requiresUserPresence = true
+        fixture.repository.save(edited, now: Date())
         var requests: [Bool] = []
         model.onPictureInPictureRequest = { requests.append($0) }
         model.pictureInPictureChanged(isActive: true)

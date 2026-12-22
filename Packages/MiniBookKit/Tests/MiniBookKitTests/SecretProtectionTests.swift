@@ -395,11 +395,78 @@ import Testing
         // The SSH tunnel's password is kept the same way: while it stays locked, nothing changes.
         editor.password = "new-secret"
         #expect(await editor.save() == nil)
-        // New passwords need no unlocking.
-        editor.tunnelPassword = "new-ssh-secret"
-        #expect(await editor.save() != nil)
+    }
+
+    /// Turns Require Face ID off with new passwords in the form, so that none has to be read.
+    private func turnOff(_ owner: CountingOwner, both: Bool = true) throws -> (ComputerEditorModel, LibraryModel, InMemorySecretStore, ComputerConfiguration) {
+        let (library, secrets, computer) = try rig(owner.authentication)
+        let editor = try #require(library.editor(for: computer.id))
+        editor.password = "new-secret"
+        if both { editor.tunnelPassword = "new-ssh-secret" }
+        editor.configuration.passwordProtection.requiresUserPresence = false
+        return (editor, library, secrets, computer)
+    }
+
+    @Test func turningTheOwnerCheckOffAsksTheOwnerAndKeepsTheFormWhenTheyDecline() async throws {
+        let owner = CountingOwner()
+        owner.agrees = false
+        let (editor, library, secrets, computer) = try turnOff(owner)
+        #expect(await editor.save() == nil)
+        #expect(owner.asked == 1)
+        #expect(editor.problem != nil && editor.hasChanges)
+        #expect(editor.password == "new-secret" && !editor.configuration.passwordProtection.requiresUserPresence)
+        #expect(library.editor(for: computer.id)?.configuration == computer)
+        let granted = SecretAccess { _ in true }
+        #expect(try await secrets.unlockedSecret(for: .remoteDesktopPassword(for: computer), access: granted, reason: "") == "mac-secret")
+
+        owner.agrees = true
+        #expect(await editor.save()?.passwordProtection == .standard)
+        #expect(owner.asked == 2)
         #expect(try secrets.secret(for: .remoteDesktopPassword(for: computer)) == "new-secret")
         #expect(try secrets.secret(for: .sshPassword(for: computer, server: computer.tunnelServer)) == "new-ssh-secret")
+    }
+
+    @Test func turningTheOwnerCheckOffAsksOnceWhenAPasswordIsReadToo() async throws {
+        let owner = CountingOwner()
+        let (editor, _, secrets, computer) = try turnOff(owner, both: false)
+        #expect(await editor.save() != nil)
+        #expect(owner.asked == 1)
+        #expect(try secrets.secret(for: .sshPassword(for: computer, server: computer.tunnelServer)) == "ssh-secret")
+    }
+
+    /// The passcode was removed since: nobody can be asked, and nothing can be required.
+    @Test func withoutAPasscodeTheOwnerCheckGoesUnasked() async throws {
+        let owner = CountingOwner(check: .unavailable)
+        owner.agrees = false
+        let (editor, _, _, _) = try turnOff(owner)
+        #expect(await editor.save() != nil)
+        #expect(owner.asked == 0)
+    }
+
+    @Test func nothingElseInTheEditorAsksTheOwner() async throws {
+        let owner = CountingOwner()
+        owner.agrees = false
+        // A new password while the check stays on.
+        let (library, _, computer) = try rig(owner.authentication)
+        let editor = try #require(library.editor(for: computer.id))
+        editor.password = "new-secret"
+        #expect(await editor.save()?.passwordProtection.requiresUserPresence == true)
+        // A new computer, with it and without.
+        for requires in [true, false] {
+            let new = library.editorForNewComputer()
+            new.address = "new-\(requires).local"
+            new.password = "secret"
+            new.configuration.passwordProtection.requiresUserPresence = true
+            new.configuration.passwordProtection.requiresUserPresence = requires
+            let saved = try #require(await new.save())
+            #expect(saved.passwordProtection.requiresUserPresence == requires)
+            guard !requires else { continue }
+            // Turned on for a saved one.
+            let turnedOn = try #require(library.editor(for: saved.id))
+            turnedOn.configuration.passwordProtection.requiresUserPresence = true
+            #expect(await turnedOn.save()?.passwordProtection.requiresUserPresence == true)
+        }
+        #expect(owner.asked == 0)
     }
 
     @Test func withoutAPasswordThereIsNothingToSecure() throws {
