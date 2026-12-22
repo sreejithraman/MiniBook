@@ -288,7 +288,7 @@ extension XCUIApplication {
     @discardableResult
     func scrollEditor(to element: XCUIElement, up: Bool = false, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
         let list = collectionViews.firstMatch.waitToExist()
-        for _ in 0..<15 where !(element.exists && element.isHittable) {
+        for _ in 0..<40 where !(element.exists && element.isHittable) {
             // Off the rows' handles, which would take the finger.
             let start = list.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: up ? 0.3 : 0.75))
             start.press(forDuration: 0.02, thenDragTo: list.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: up ? 0.75 : 0.3)))

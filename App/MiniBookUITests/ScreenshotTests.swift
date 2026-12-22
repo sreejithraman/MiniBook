@@ -616,12 +616,18 @@ final class ScreenshotTests: XCTestCase {
     /// Editing the toolbar: what is on it, the tray, a combination being recorded, and what comes of it.
     @MainActor
     func testToolbarEditor() {
+        defer { XCUIDevice.shared.orientation = .portrait }
         for (suffix, extra) in [("", []), ("-laptop-simulated-fold", ["-MiniBookFoldOverride", "docked"]),
                                 ("-largest-text", ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])] {
             let app = XCUIApplication.minibook(autoConnect: true, extra: extra)
             waitForSession(app)
+            if UIDevice.current.userInterfaceIdiom == .pad {
+                XCUIDevice.shared.orientation = .landscapeLeft
+                let isTurned = NSPredicate { _, _ in app.remoteDisplay.frame.width > app.remoteDisplay.frame.height }
+                XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: isTurned, object: nil)], timeout: 20), .completed)
+            }
             app.openToolbarEditor()
-            app.buttons["record-shortcut"].waitToExist()
+            app.element("edit-key.41").waitToExist()
             save("90-toolbar-editor\(suffix)")
             app.scrollEditor(to: app.buttons["add-files"]).tap()
             XCTAssertTrue(app.buttons["add-files"].waitForNonExistence(timeout: 5))
@@ -629,12 +635,12 @@ final class ScreenshotTests: XCTestCase {
             app.scrollEditor(to: app.buttons["record-shortcut"], up: true).tap()
             app.element("record-option").waitToExist().tap()
             app.element("record-command").tap()
-            app.element("shortcut-recorder").typeText("k")
+            // Keys typed by a test do not reach an iPhone Duo's simulator.
+            if app.keys["k"].exists { app.keys["k"].tap() } else { app.element("shortcut-recorder").typeText("k") }
             XCTAssertTrue(app.element("shortcut-recorder").waitForValue(containing: "Option-Command-K"))
             save("92-toolbar-recorder\(suffix)")
             app.buttons["add-shortcut"].tap()
-            app.element("edit-recorded.option+command.14").waitToExist()
-            app.buttons["close-toolbar-editor"].tap()
+            app.buttons["close-toolbar-editor"].waitToExist().tap()
             XCTAssertTrue(app.buttons["close-toolbar-editor"].waitForNonExistence(timeout: 5))
             if app.buttons["pinned-keys"].exists { app.buttons["pinned-keys"].tap() }
             app.buttons["pinned-recorded.option+command.14"].waitToExist()

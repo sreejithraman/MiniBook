@@ -137,19 +137,28 @@ private struct PinnedRow: View {
     let session: SessionModel
     let command: SessionCommand
     var isAvailable = true
-    @ScaledMetric(relativeTo: .body) private var side: CGFloat = 36
+    @ScaledMetric(relativeTo: .body) private var scaledSide: CGFloat = 36
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    private var side: CGFloat { min(scaledSide, 56) }
 
     var body: some View {
-        HStack(spacing: 12) {
+        // Between the list's own controls there is not the width for both at the largest text sizes.
+        let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 12))
+        layout {
             PinnedKeyFace(command: command, size: side / 2)
                 .padding(2)
                 .frame(width: side, height: side)
                 .background(Color(uiColor: .tertiarySystemFill), in: .rect(cornerRadius: side / 4))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(session.title(of: command))
+                // Said, since a list's own font for a row does not keep to the limit below.
+                Text(session.title(of: command)).font(.body)
                 if let detail { Text(verbatim: detail).font(.footnote).foregroundStyle(Color.supportingText) }
             }
+            .multilineTextAlignment(.leading)
+            // Larger, a word such as Screenshot no longer fits on a line.
+            .dynamicTypeSize(...DynamicTypeSize.accessibility3)
         }
         .opacity(isAvailable ? 1 : 0.6)
     }
