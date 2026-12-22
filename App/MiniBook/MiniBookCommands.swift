@@ -147,6 +147,8 @@ struct MiniBookCommands: Commands {
                 }
             }
             .disabled(session?.acceptsInput != true)
+            Button("Edit Toolbar…") { session?.setPresentedTool(.toolbarEditor) }
+                .disabled(session?.canPresent(.toolbarEditor) != true)
             Button("Compose Text…") { session?.setPresentedTool(.composeText) }
                 .disabled(session?.canPresent(.composeText) != true)
             if let session, session.offersDictation {

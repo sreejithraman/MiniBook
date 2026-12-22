@@ -613,6 +613,35 @@ final class ScreenshotTests: XCTestCase {
         }
     }
 
+    /// Editing the toolbar: what is on it, the tray, a combination being recorded, and what comes of it.
+    @MainActor
+    func testToolbarEditor() {
+        for (suffix, extra) in [("", []), ("-laptop-simulated-fold", ["-MiniBookFoldOverride", "docked"]),
+                                ("-largest-text", ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])] {
+            let app = XCUIApplication.minibook(autoConnect: true, extra: extra)
+            waitForSession(app)
+            app.openToolbarEditor()
+            Thread.sleep(forTimeInterval: 1)
+            save("90-toolbar-editor\(suffix)")
+            app.scrollEditor(to: app.buttons["add-mute"]).tap()
+            Thread.sleep(forTimeInterval: 1)
+            save("91-toolbar-editor-tray\(suffix)")
+            app.scrollEditor(to: app.buttons["record-shortcut"], up: true).tap()
+            app.buttons["record-option"].waitToExist().tap()
+            app.buttons["record-command"].tap()
+            app.element("shortcut-recorder").typeText("k")
+            Thread.sleep(forTimeInterval: 1)
+            save("92-toolbar-recorder\(suffix)")
+            app.buttons["add-shortcut"].tap()
+            app.element("edit-recorded.option+command.14").waitToExist()
+            app.buttons["close-toolbar-editor"].tap()
+            if app.buttons["pinned-keys"].waitForExistence(timeout: 3) { app.buttons["pinned-keys"].tap() }
+            Thread.sleep(forTimeInterval: 1)
+            save("93-toolbar-edited\(suffix)")
+            app.terminate()
+        }
+    }
+
     /// What a finger held on the Desktop zone sees, which is gone by the time it lifts.
     @MainActor
     func testDesktopZoneSlides() {

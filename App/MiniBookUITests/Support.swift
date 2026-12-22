@@ -271,6 +271,27 @@ extension XCUIApplication {
         key.waitToExist().tap()
     }
 
+    /// Opens the toolbar's editor from More.
+    func openToolbarEditor() {
+        showControls()
+        buttons["more-menu"].waitToExist().tap()
+        menuItem("Edit Toolbar…").tap()
+        buttons["close-toolbar-editor"].waitToExist()
+    }
+
+    /// Scrolls the toolbar's editor until `element` is on screen.
+    @discardableResult
+    func scrollEditor(to element: XCUIElement, up: Bool = false, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+        let list = collectionViews.firstMatch.waitToExist()
+        for _ in 0..<15 where !(element.exists && element.isHittable) {
+            // Off the rows' handles, which would take the finger.
+            let start = list.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: up ? 0.3 : 0.75))
+            start.press(forDuration: 0.02, thenDragTo: list.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: up ? 0.75 : 0.3)))
+        }
+        XCTAssertTrue(element.exists && element.isHittable, "\(element) is not in the editor", file: file, line: line)
+        return element
+    }
+
     /// Waits until the remote display reports the given text in its accessibility value.
     @discardableResult
     func waitForRemoteDisplay(containing text: String, timeout: TimeInterval = 15) -> Bool {

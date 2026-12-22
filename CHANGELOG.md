@@ -18,6 +18,11 @@ made from the section for its version, so write entries as plain text for tester
 - Escape, Tab, Return, Spotlight, Mission Control and Screenshot are now on the toolbar, or behind its
   ⌘ button when space is short. Omarchy desktops get the launcher, terminal, full screen and close
   window.
+- Choose what's on the toolbar. Touch and hold one of its keys, or choose Edit Toolbar in More, then
+  add, remove and reorder keys, shortcuts and commands such as Paste or Mute Sound. Tap Record
+  Shortcut to make a button of your own key combination, with or without a keyboard attached. Macs,
+  Omarchy desktops and other computers each keep their own set on this device. Reset to Defaults
+  brings back the original keys.
 - Fixed: on an iPad, a tap on the middle or right of the toolbar's Apps button hid the toolbar in place
   of opening the page. Omarchy's Workspaces button had the same problem.
 - Full Screen, Paste, Files and Mute Sound have moved into More, where they're always in the same

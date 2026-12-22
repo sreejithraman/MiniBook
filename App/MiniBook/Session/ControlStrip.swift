@@ -540,15 +540,13 @@ private struct SessionMenuItem: View {
                     .accessibilityIdentifier("paste-password-menu")
             }
         case .fullScreen:
-            Button(title, systemImage: symbol) { withAnimation(reduceMotion ? nil : .smooth) { session.run(command) } }
+            Button(title, systemImage: symbol) { withAnimation(reduceMotion ? nil : .smooth) { _ = session.run(command) } }
                 .accessibilityIdentifier(command.identifier(isOn: isOn) ?? "")
         case .pinnedKeys:
             if let plan {
                 Menu(title, systemImage: symbol) {
                     ForEach(SessionCommandCatalog.foldedCommands(plan, in: context), id: \.self) { key in
-                        Button { session.run(key) } label: {
-                            if let symbol = key.systemImage { Label(key.title, systemImage: symbol) } else { Text(key.title) }
-                        }
+                        PinnedMenuItem(session: session, command: key)
                         .accessibilityIdentifier(key.pinnedIdentifier)
                     }
                 }
@@ -563,7 +561,7 @@ private struct SessionMenuItem: View {
                 .accessibilityIdentifier(command.identifier(isOn: isOn) ?? "")
         case .dictate:
             DictateButton(session: session)
-        case .composeText, .gestureGuide:
+        case .composeText, .gestureGuide, .editToolbar:
             Button(title, systemImage: symbol) { session.run(command) }
                 .disabled(!enabled)
                 .accessibilityIdentifier(command.identifier() ?? "")
@@ -614,7 +612,7 @@ private struct SessionMenuItem: View {
             .disabled(!enabled)
         case .disconnect:
             Button(title, systemImage: symbol, role: .destructive) { session.run(command) }
-        case .zoom, .key, .modifier, .omarchy, .shortcut:
+        case .zoom, .key, .modifier, .omarchy, .shortcut, .recorded:
             EmptyView()
         }
     }
@@ -736,11 +734,14 @@ struct DictateButton: View {
 
 /// A plain glyph button that dims while it cannot be used, as the system's bar buttons do.
 struct StripButtonStyle: ButtonStyle {
+    /// Told as a finger comes down, and as it lifts or something else takes it.
+    var onPress: ((Bool) -> Void)?
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .opacity(isEnabled ? (configuration.isPressed ? 0.6 : 1) : 0.35)
+            .onChange(of: configuration.isPressed) { _, isPressed in onPress?(isPressed) }
     }
 }
 

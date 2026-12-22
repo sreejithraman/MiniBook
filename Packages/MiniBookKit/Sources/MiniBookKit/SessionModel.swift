@@ -2231,14 +2231,6 @@ public final class SessionModel: Identifiable {
         savePreferences()
     }
 
-    /// What is pinned to this kind of desktop's toolbar, with those this computer cannot run.
-    public var pinnedCommands: [SessionCommand] {
-        uiState.pinned[desktopKind]?.commands ?? SessionCommandCatalog.defaultPins(for: desktopKind)
-    }
-
-    /// The person has chosen what is pinned, for this kind of desktop.
-    public var hasChosenPins: Bool { uiState.pinned[desktopKind] != nil }
-
     /// Pins these, in this order, to the toolbar of every computer with this kind of desktop.
     public func setPinnedCommands(_ commands: [SessionCommand]) {
         // Start from what is stored: another window may have changed it.

@@ -30,6 +30,9 @@ struct GestureGuide: View {
                     if !session.uiState.isDeckDocked {
                         instruction("arrow.up.and.down.and.arrow.left.and.right", "Move the Toolbar", "Drag the double chevron to another edge and the toolbar follows. Tap it to collapse or reopen the toolbar.")
                     }
+                    if session.acceptsInput {
+                        instruction("slider.horizontal.3", "Edit the Toolbar", "Touch and hold a key in the toolbar, or choose Edit Toolbar in More, to choose your own keys and record shortcuts.")
+                    }
                     if session.acceptsInput, session.showsWorkspaceStrip {
                         instruction("rectangle.split.3x1", "Change Workspace", "Press the workspace in the toolbar, slide along to another and lift. Tap it to see them all.")
                     } else if session.acceptsInput, session.commandContext.desktop == .mac {

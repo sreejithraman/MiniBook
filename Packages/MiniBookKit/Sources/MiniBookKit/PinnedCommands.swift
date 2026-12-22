@@ -178,6 +178,16 @@ struct PinnedCommands: Sendable, Hashable {
 }
 
 extension SessionCommand {
+    /// The keys it presses together, if that is what it does.
+    public var combination: RecordedShortcut? {
+        switch self {
+        case .shortcut(let shortcut): RecordedShortcut(shortcut.key, modifiers: shortcut.modifiers)
+        case .omarchy(let omarchy): RecordedShortcut(omarchy.shortcut.key, modifiers: omarchy.shortcut.modifiers)
+        case .recorded(let shortcut): shortcut
+        default: nil
+        }
+    }
+
     /// The command with this ``id``, if it is one that can be pinned.
     init?(pinnedID id: String) {
         if let command = SessionCommandCatalog.pinnable[id] {
@@ -248,13 +258,22 @@ extension SessionCommandCatalog {
     /// The command that presses a recorded combination: one the tray has under a name, if it has it.
     public static func command(for recorded: RecordedShortcut, in context: SessionCommandContext) -> SessionCommand {
         if recorded.modifiers.isEmpty { return .key(recorded.key) }
-        return tray(in: context).flatMap(\.commands).first { command in
-            let shortcut: Shortcut? = switch command {
-            case .shortcut(let shortcut): shortcut
-            case .omarchy(let shortcut): shortcut.shortcut
-            default: nil
-            }
-            return shortcut?.key == recorded.key && shortcut?.modifiers == recorded.modifiers
-        } ?? .recorded(recorded)
+        return tray(in: context).flatMap(\.commands).first { $0.combination == recorded } ?? .recorded(recorded)
+    }
+}
+
+extension SessionModel {
+    /// What is pinned to this kind of desktop's toolbar, with those this computer cannot run.
+    public var pinnedCommands: [SessionCommand] {
+        uiState.pinned[desktopKind]?.commands ?? SessionCommandCatalog.defaultPins(for: desktopKind)
+    }
+
+    /// The person has chosen what is pinned, for this kind of desktop.
+    public var hasChosenPins: Bool { uiState.pinned[desktopKind] != nil }
+
+    /// The command's name on this computer, where ⌘ can be Super.
+    public func title(of command: SessionCommand) -> String {
+        if case .recorded(let shortcut) = command { return shortcut.name(callsCommandSuper: callsCommandSuper) }
+        return command.title(isOn: isOn(command))
     }
 }
