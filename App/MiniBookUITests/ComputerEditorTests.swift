@@ -78,17 +78,19 @@ final class ComputerEditorTests: XCTestCase {
         }
 
         try edit(identifier)
-        let noPassword = try field("password").value as? String
+        func signIn() throws -> [String?] { [try field("username").value as? String, try field("password").value as? String] }
+        let before = try signIn()
         chooseInDock("New Window")
         XCTAssertTrue(app.windows.element(boundBy: 1).waitForExistence(timeout: 10))
         try edit(identifier)
         try type("2", in: "username")
-        let username = try field("username").value as? String
         try type("remembered", in: "password")
-        let password = try field("password").value as? String
-        XCTAssertNotEqual(password, noPassword, "the computer had none")
+        let saved = try signIn()
+        XCTAssertNotEqual(saved[0], before[0])
+        XCTAssertNotEqual(saved[1], before[1], "the computer had none")
         try save()
         app.answerSavePasswordPrompt()
+        XCTAssertNotNil(front(app.buttons.matching(identifier: identifier)), "the editor closed")
 
         // Windows left by earlier runs come back too: the one wanted has the editor open. The cards change
         // places as windows come to the front, so each is found by its name.
@@ -104,12 +106,13 @@ final class ComputerEditorTests: XCTestCase {
             }
             if front(app.buttons.matching(identifier: "Save"), within: 5) != nil { break }
         }
+        XCTAssertEqual(try signIn(), before, "the editor left open still shows what it opened with")
         try type(" Renamed", in: "name")
         try save()
 
         let renamed = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'computer-' AND identifier CONTAINS 'Renamed'")).firstMatch.waitToExist()
         try edit(renamed.identifier)
-        XCTAssertEqual([try field("username").value as? String, try field("password").value as? String], [username, password])
+        XCTAssertEqual(try signIn(), saved)
     }
 }
 
