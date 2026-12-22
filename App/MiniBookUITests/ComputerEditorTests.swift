@@ -89,13 +89,14 @@ final class ComputerEditorTests: XCTestCase {
         XCTAssertNotEqual(password, noPassword, "the computer had none")
         try save()
 
-        // Windows left by earlier runs come back too: the one wanted has the editor open.
+        // Windows left by earlier runs come back too: the one wanted has the editor open. The cards change
+        // places as windows come to the front, so each is found by its name.
         let cards = springboard.otherElements.matching(NSPredicate(format: "identifier BEGINSWITH 'card:' AND label == 'MiniBook'"))
         chooseInDock("Show All Windows")
         cards.firstMatch.waitToExist()
-        for index in 0 ..< cards.count {
+        for (index, card) in cards.allElementsBoundByIndex.map(\.identifier).enumerated() {
             if index > 0 { chooseInDock("Show All Windows") }
-            cards.element(boundBy: index).waitToExist().tap()
+            springboard.otherElements[card].firstMatch.waitToExist().tap()
             _ = app.wait(for: .runningForeground, timeout: 10)
             if front(app.buttons.matching(identifier: "Save"), within: 5) != nil { break }
         }
