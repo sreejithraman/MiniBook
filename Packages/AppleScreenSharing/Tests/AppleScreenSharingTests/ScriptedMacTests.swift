@@ -1158,9 +1158,10 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
     /// (status 9); the control capability and the Dock's actions follow.
     @Test func theMacSayingItTakesNoInputWithdrawsControl() async throws {
         let transport = ScriptedMacTransport()
-        let session = try await AppleScreenSharingBackend().connect(request(transport))
+        let session = try await Self.sendsInputAtOnce.connect(request(transport))
         let events = session.events()
         #expect(session.capabilities.control.isAvailable)
+        let actions = try #require(session.capabilities.remoteActions.value)
         transport.latest.sendStatus(10)
         for await event in events {
             if case .capabilitiesChanged(let capabilities) = event {
@@ -1169,9 +1170,24 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
                 break
             }
         }
+        // One looked up before that sends nothing now, nor once control is back.
+        try await actions.perform(.missionControl)
         transport.latest.sendStatus(9)
         await until("control to come back") { session.capabilities.control.isAvailable }
-        #expect(session.capabilities.remoteActions.isAvailable)
+        try await #require(session.capabilities.remoteActions.value).perform(.showDesktop)
+        func keys() -> [ScriptedMac.Received] {
+            transport.latest.record.withLock { $0.messages.filter { if case .key = $0 { true } else { false } } }
+        }
+        await until("the key") { !keys().isEmpty }
+        #expect(keys() == [.key(keysym: 0x1008_fd01, isDown: true)])
+        await session.disconnect()
+    }
+
+    @Test func aMacThatOnlyLetsThisViewerWatchOffersNoRemoteActions() async throws {
+        var options = ScriptedMac.Options()
+        options.isObserveOnly = true
+        let session = try await AppleScreenSharingBackend().connect(request(ScriptedMacTransport(options: options)))
+        #expect(session.capabilities.remoteActions.unavailableReason == .notPermitted)
         await session.disconnect()
     }
 

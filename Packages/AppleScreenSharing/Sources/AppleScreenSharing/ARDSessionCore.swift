@@ -600,10 +600,12 @@ final class ARDSessionCore: Sendable, InputSink {
     }
 
     /// Sends one of Apple's own keysyms, which a Mac takes once, as a press
-    /// (``X11Keysym/isPressOnly(_:)``).
+    /// (``X11Keysym/isPressOnly(_:)``), for a remote action. The Mac may have withdrawn control
+    /// since the action was looked up.
     func press(_ keysym: UInt32) {
         let message: Data? = shared.withLock { shared in
-            guard !shared.state.isDisconnected, !shared.isSuspended, shared.controlMode != .observe else { return nil }
+            guard !shared.state.isDisconnected, !shared.isSuspended, shared.controlMode != .observe,
+                  shared.capabilities.remoteActions.isAvailable else { return nil }
             return keyMessage(keysym: keysym, isDown: true, &shared)
         }
         if let message { deliverInput([message]) }

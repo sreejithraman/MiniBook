@@ -188,7 +188,7 @@ struct LiveSystemKeyCheck {
         for (index, probe) in Self.probes.enumerated() where rows.contains(index + 1) {
             // Each key in a session of its own: in one long session what a key left open, and the
             // pictures of a busy host, run on into the next key's.
-            let session = try await AppleScreenSharingBackend().connect(request)
+            let session = try await Self.connect(request, retries: isHighPerformance && index + 1 != rows.min() ? 5 : 0)
             let core = try #require((session as? ARDSession)?.core)
             let display = try #require(session.layout.displays.first)
             let frames = session.frames(for: display.id)
@@ -299,6 +299,15 @@ struct LiveSystemKeyCheck {
         }
         // For a picture, "put back" is in the table, not expected: a window that becomes active, or a
         // closing animation still on its way, counts as left changed. The pictures show what stayed.
+    }
+
+    /// A Mac refuses a High Performance session for a while after the one before it ended.
+    static func connect(_ request: ConnectionRequest, retries: Int) async throws -> any RemoteSession {
+        for _ in 0..<retries {
+            if let session = try? await AppleScreenSharingBackend().connect(request) { return session }
+            try await Task.sleep(for: .seconds(10))
+        }
+        return try await AppleScreenSharingBackend().connect(request)
     }
 
     /// The rows `MINIBOOK_SYSTEM_KEYS` asks for, all of them when it is unset or empty; `nil` when it

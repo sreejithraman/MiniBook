@@ -124,6 +124,7 @@ final class LiveConnectionTests: XCTestCase {
         for action in ["Mission Control", "App Exposé", "Show Desktop"] {
             for step in ["on", "off"] {
                 app.showControls()
+                let before = app.element("remote-picture").screenshot()
                 app.buttons["more-menu"].waitToExist().tap()
                 let item = app.buttons[action].waitToExist()
                 XCTAssertTrue(item.isEnabled)
@@ -131,7 +132,8 @@ final class LiveConnectionTests: XCTestCase {
                 XCTAssertFalse(app.buttons["Lock Screen"].exists, "not offered over Screen Sharing")
                 if action == "Mission Control", step == "on" { save(app, "live-more-mac-actions") }
                 item.tap()
-                Thread.sleep(forTimeInterval: 3)
+                XCTAssertTrue(item.waitForNonExistence(timeout: 5))
+                XCTAssertTrue(pictureSettles(app, changedFrom: before), "\(action) (\(step)) changed nothing")
                 save(app, "live-\(action.lowercased().replacingOccurrences(of: " ", with: "-"))-\(step)")
             }
         }
@@ -581,6 +583,40 @@ final class LiveConnectionTests: XCTestCase {
             _ = left
         }
         disconnectAndDelete(app, host)
+    }
+
+    /// Waits for the remote picture to become another one, and stay it for a second.
+    @MainActor
+    private func pictureSettles(_ app: XCUIApplication, changedFrom before: XCUIScreenshot, timeout: TimeInterval = 20) -> Bool {
+        let before = Self.tiles(of: before)
+        let deadline = Date.now + timeout
+        var last = Self.tiles(of: app.element("remote-picture").screenshot())
+        while .now < deadline {
+            Thread.sleep(forTimeInterval: 1)
+            let next = Self.tiles(of: app.element("remote-picture").screenshot())
+            if Self.differ(before, next), !Self.differ(last, next) { return true }
+            last = next
+        }
+        return false
+    }
+
+    /// The picture's brightness in 16 × 12 tiles, 0–255.
+    @MainActor
+    private static func tiles(of screenshot: XCUIScreenshot) -> [UInt8] {
+        var tiles = [UInt8](repeating: 0, count: 16 * 12)
+        guard let image = screenshot.image.cgImage else { return tiles }
+        tiles.withUnsafeMutableBytes { buffer in
+            let context = CGContext(data: buffer.baseAddress, width: 16, height: 12, bitsPerComponent: 8, bytesPerRow: 16,
+                                    space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)
+            context?.interpolationQuality = .high
+            context?.draw(image, in: CGRect(x: 0, y: 0, width: 16, height: 12))
+        }
+        return tiles
+    }
+
+    /// Whether a tile changed by more than a clock or a pointer changes it.
+    private static func differ(_ first: [UInt8], _ second: [UInt8]) -> Bool {
+        zip(first, second).contains { abs(Int($0) - Int($1)) > 25 }
     }
 
     /// Whether two pictures of the remote display a second and a half apart differ.
