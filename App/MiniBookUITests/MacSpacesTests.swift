@@ -23,8 +23,8 @@ final class MacSpacesTests: XCTestCase {
         XCTAssertTrue(first.isSelected)
         XCTAssertEqual(app.buttons["space-2"].label, "Music")
         tapFoot(of: third)
-        // Control and an arrow, for each of two Spaces.
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 4 key presses"), "\(app.remoteDisplay.value ?? "")")
+        // Control, and an arrow for each of two Spaces.
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 3 key presses"), "\(app.remoteDisplay.value ?? "")")
         let zone = app.element("desktop-zone")
         XCTAssertTrue(zone.waitForValue(containing: "Xcode", timeout: 10), "got “\(zone.value as? String ?? "")”")
         XCTAssertTrue(third.isSelected && !first.isSelected)
@@ -33,7 +33,7 @@ final class MacSpacesTests: XCTestCase {
         pick("com.apple.mail", window: "window-12", on: first, in: app)
         XCTAssertTrue(zone.waitForValue(containing: "Mail", timeout: 10), "got “\(zone.value as? String ?? "")”")
         XCTAssertTrue(first.wait(for: \.isSelected, toEqual: true, timeout: 5))
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 4 key presses"), "\(app.remoteDisplay.value ?? "")")
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 3 key presses"), "\(app.remoteDisplay.value ?? "")")
     }
 
     @MainActor
@@ -42,11 +42,13 @@ final class MacSpacesTests: XCTestCase {
         let app = openSpaces("mac-spaces-eight")
         let last = app.buttons["space-8"].waitToExist(), map = app.scrollViews.containing(.button, identifier: "space-1").firstMatch
         let mail = app.buttons["app-com.apple.mail"].waitToExist()
+        // Opens with the Space on screen in full view.
+        XCTAssertTrue(map.frame.insetBy(dx: -1, dy: -1).contains(app.buttons["space-1"].frame), "\(app.buttons["space-1"].frame) in \(map.frame)")
         for _ in 0..<4 where !map.frame.contains(last.frame) { map.swipeUp(velocity: .slow) }
         XCTAssertTrue(last.isHittable && mail.isHittable)
         tapFoot(of: last)
         XCTAssertTrue(last.wait(for: \.isSelected, toEqual: true, timeout: 5))
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 14 key presses"), "\(app.remoteDisplay.value ?? "")")
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 8 key presses"), "\(app.remoteDisplay.value ?? "")")
     }
 
     /// Where the Mac's undocumented calls fail: what is on screen, and steps to the rest.
@@ -66,7 +68,7 @@ final class MacSpacesTests: XCTestCase {
     func testEverythingOnThePageIsBigEnoughToTap() {
         for scenario in ["mac-apps", "mac-spaces-one", "mac-spaces-eight", "mac-spaces-displays", "mac-spaces-backup"] {
             let app = openSpaces(scenario)
-            let window = app.windows.firstMatch.frame
+            let window = app.windowFrame
             for button in app.element("mac-apps").buttons.allElementsBoundByIndex where button.isHittable {
                 let frame = button.frame
                 XCTAssertTrue(frame.width >= 43.5 && frame.height >= 43.5, "\(scenario): \(button.identifier) is \(frame.size)")

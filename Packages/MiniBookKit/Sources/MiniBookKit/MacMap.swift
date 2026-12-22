@@ -49,8 +49,9 @@ public struct MacMap: Sendable, Hashable {
 
     /// Never empty.
     public var displays: [Display]
-    /// The apps with a window that is not on screen, where that is all the Mac tells of other Spaces:
-    /// it may be on one of them, or in the Dock. `nil` where every Space is in ``displays``.
+    /// The apps whose windows are all off screen, where that is all the Mac tells of other Spaces: they
+    /// may be on one of them, or in the Dock. Others may have some there too, but most apps keep a
+    /// window that is never shown, and nothing documented tells it from a real one. `nil` where every Space is in ``displays``.
     public var elsewhere: [MacState.App.ID]?
     /// Control-Left and Control-Right move between Spaces. They can be turned off, or be other keys,
     /// in the Mac's settings.
@@ -313,9 +314,8 @@ extension MacMap {
             guard let index = displays.indices.max(by: { displays[$0].frame.overlap(with: window.frame) < displays[$1].frame.overlap(with: window.frame) }) else { continue }
             displays[index].spaces[0].windows.append(window.moved(to: displays[index].frame))
         }
-        let elsewhere = windows.reduce(into: [MacState.App.ID]()) { apps, found in
-            if !found.isOnScreen, !apps.contains(found.window.app) { apps.append(found.window.app) }
-        }
+        let here = Set(windows.filter(\.isOnScreen).map(\.window.app))
+        let elsewhere = windows.map(\.window).apps.filter { !here.contains($0) }
         return MacMap(displays: displays, elsewhere: elsewhere, answer: answer)
     }
 }

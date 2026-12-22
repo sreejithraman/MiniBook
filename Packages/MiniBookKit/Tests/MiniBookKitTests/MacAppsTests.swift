@@ -789,6 +789,33 @@ import Testing
         #expect(!keys(fixture.backend.sessions[0]).contains(.q))
     }
 
+    /// Pressed twice in a row, Control starts Dictation on a Mac.
+    @Test(.enabled(if: MacSpacesScript.source != nil)) func controlIsHeldAllTheWayToASpace() async throws {
+        let scripted = ScriptedMac(.fourSpaces)
+        let (model, fixture, _) = try await showingApps { scripted.run($0) }
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        scripted.play(on: session)
+        model.macDesk.beginWatching()
+        defer { model.macDesk.endWatching() }
+        try await waitUntil { model.macDesk.map != nil }
+        func strokes() -> [String] {
+            session.receivedInput.compactMap(\.key).map { "\($0.key == .leftControl ? "control" : $0.key == .rightArrow ? "right" : "other") \($0.phase)" }
+        }
+        model.goToSpace(4)
+        try await waitUntil { strokes().last == "control up" }
+        #expect(strokes() == ["control down"] + Array(repeating: ["right down", "right up"], count: 3).joined() + ["control up"])
+        try await waitUntil { model.macDesk.destination == nil }
+        #expect(scripted.current.displays[0].current == 4)
+
+        // Whatever else is pressed on the way is not pressed with Control.
+        model.goToSpace(1)
+        try await waitUntil { strokes().last == "other down" && strokes().count > 8 }
+        model.pressKey(.a)
+        let typed = try #require(session.receivedInput.compactMap(\.key).last { $0.key == .a && $0.phase == .down })
+        #expect(!typed.modifiers.hasControl && strokes().suffix(3).first == "control up")
+    }
+
     /// A session showing apps whose Mac answers with `shell`, and pauses before it reconnects by itself.
     private func showingApps(reconnectingAfter delay: Duration = .milliseconds(10), shell: @escaping @Sendable (String) async throws -> Data) async throws -> (SessionModel, Fixture, ScriptedSSHConnector) {
         var fixture = try Self.fixture()

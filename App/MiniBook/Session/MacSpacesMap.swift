@@ -35,6 +35,9 @@ struct MacSpacesMap: View {
         var id: MacMap.Space.ID { space.id }
     }
 
+    /// What the map scrolls to. A bare number could be a row's.
+    private struct CardID: Hashable { var space: MacMap.Space.ID }
+
     private func grid(in size: ViewSize) -> some View {
         let places = map.displays.flatMap { display in display.spaces.map { Place(display: display, space: $0) } }
         let display = map.displays[0].size
@@ -61,7 +64,7 @@ struct MacSpacesMap: View {
             .clipShape(.rect(cornerRadius: 12))
             .onChange(of: shown, initial: true) { old, new in
                 guard layout.scrolls, let new else { return }
-                withAnimation(old == new || reduceMotion ? nil : .snappy) { reader.scrollTo(new) }
+                withAnimation(old == new || reduceMotion ? nil : .snappy) { reader.scrollTo(CardID(space: new)) }
             }
         }
     }
@@ -101,7 +104,7 @@ struct MacSpacesMap: View {
             showsDisplay: map.displays.count > 1, isOnlySpace: map.displays.count == 1 && display.spaces.count == 1,
             state: session.macDesk.state, icons: session.macDesk.icons, images: images
         ) { app in act { session.goToSpace(space.id, bringing: app) } }
-        .id(space.id)
+        .id(CardID(space: space.id))
     }
 }
 

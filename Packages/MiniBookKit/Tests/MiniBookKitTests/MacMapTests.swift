@@ -252,7 +252,7 @@ private let mapsEverySpace = MacSpacesScript.source != nil
 
     /// As a session does, which tells the desk of each key it sends.
     private func press(on desk: MacDesk, _ body: @escaping (MacSpaceStep) -> Void) {
-        desk.pressArrow = { [weak desk] step in
+        desk.pressArrow = { [weak desk] step, _ in
             body(step)
             desk?.stepped()
         }
@@ -515,7 +515,7 @@ private let mapsEverySpace = MacSpacesScript.source != nil
         let scripted = ScriptedMac(Self.mac())
         let desk = await desk(scripted)
         await desk.lookAtMap()
-        desk.pressArrow?(.next)
+        desk.pressArrow?(.next, false)
         desk.go(to: 3)
         desk.endWatching()
         try await waitUntil { desk.destination == nil }
@@ -659,7 +659,7 @@ private let mapsEverySpace = MacSpacesScript.source != nil
         let scripted = ScriptedMac(mac)
         let desk = await desk(scripted)
         await desk.lookAtMap()
-        #expect(desk.map?.showsEverySpace == false && desk.map?.elsewhere == ["com.apple.Music", "com.apple.dt.Xcode", "com.apple.Safari"])
+        #expect(desk.map?.showsEverySpace == false && desk.map?.elsewhere == ["com.apple.Music", "com.apple.dt.Xcode"])
         #expect(desk.map?.displays[0].spaces[0].windows.map(\.id) == [11, 12])
     }
 

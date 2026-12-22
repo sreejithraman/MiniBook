@@ -140,6 +140,96 @@ final class LiveConnectionTests: XCTestCase {
         disconnectAndDelete(app, host)
     }
 
+    /// The Mac's Spaces on the Apps page, from the last to the first and back to where it was. A card is
+    /// marked as soon as it is tapped, so this waits for it to stay that way once the Mac has answered.
+    /// `MINIBOOK_SPACES_APP` is an app with windows on one Space only, which is then gone to by its
+    /// window. Needs Remote Login. With only what is on screen to see, it steps to and fro instead.
+    @MainActor
+    func testMacSpaces() throws {
+        let host = try host()
+        let app = launchAndAdd(host) { app in
+            app.staticTexts["Connection"].tap()
+            self.choose(app, picker: "Mode", option: "Standard")
+        }
+        _ = connect(app, host, expecting: "Standard")
+        app.showControls()
+        app.element("desktop-zone").waitToExist().tap()
+        app.buttons["apps-show"].waitToExist().tap()
+        let trust = app.buttons["Trust"].firstMatch
+        if trust.waitForExistence(timeout: 30) { trust.tap() }
+        let password = app.secureTextFields["prompt-password"]
+        if password.waitForExistence(timeout: 10) {
+            password.tap()
+            password.typeText(host.password)
+            app.buttons["Connect"].tap()
+        }
+        app.element("mac-apps").waitToExist(30)
+        guard app.element("mac-spaces").waitForExistence(timeout: 20) else {
+            XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'app-'")).firstMatch.exists)
+            print("LIVE SPACES: only the apps")
+            save(app, "live-spaces-apps-only")
+            return disconnectAndDelete(app, host)
+        }
+        save(app, "live-spaces")
+        if app.buttons["space-next"].exists {
+            print("LIVE SPACES: only what is on screen")
+            for step in ["space-next", "space-previous"] {
+                app.buttons[step].tap()
+                Thread.sleep(forTimeInterval: 3)
+                save(app, "live-\(step)")
+            }
+            return disconnectAndDelete(app, host)
+        }
+        let cards = app.buttons.matching(NSPredicate(format: "identifier MATCHES 'space-[0-9]+'"))
+        let ids = cards.allElementsBoundByIndex.map(\.identifier)
+        let start = try XCTUnwrap(ids.first { app.buttons[$0].isSelected })
+        print("LIVE SPACES: \(ids.count), at \(ids.firstIndex(of: start)! + 1)")
+        for id in ids.reversed() + [start] {
+            tapSpace(id, in: app)
+            print("LIVE SPACE \(ids.firstIndex(of: id)! + 1): \(id)")
+        }
+        if let name = ProcessInfo.processInfo.environment["MINIBOOK_SPACES_APP"] {
+            let item = app.buttons["listed-app-\(name)"]
+            let home = try XCTUnwrap(ids.first { id in
+                reveal(app.buttons[id], in: app)
+                app.buttons[id].press(forDuration: 1.2)
+                if item.waitForExistence(timeout: 2) { return true }
+                // Closes the menu; one without windows has none.
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.02)).tap()
+                return false
+            })
+            save(app, "live-spaces-window-menu")
+            item.tap()
+            stays(home, in: app)
+            print("LIVE SPACE OF APP: \(home)")
+            save(app, "live-spaces-app")
+            tapSpace(start, in: app)
+        }
+        disconnectAndDelete(app, host)
+    }
+
+    @MainActor
+    private func tapSpace(_ id: String, in app: XCUIApplication) {
+        reveal(app.buttons[id], in: app)
+        app.buttons[id].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)).tap()
+        stays(id, in: app)
+    }
+
+    @MainActor
+    private func reveal(_ card: XCUIElement, in app: XCUIApplication) {
+        let map = app.scrollViews.containing(NSPredicate(format: "identifier MATCHES 'space-[0-9]+'")).firstMatch
+        for _ in 0..<8 where !map.frame.insetBy(dx: -1, dy: -1).contains(card.frame) {
+            card.frame.midY > map.frame.midY ? map.swipeUp(velocity: .slow) : map.swipeDown(velocity: .slow)
+        }
+    }
+
+    /// Longer than going past eight Spaces takes.
+    @MainActor
+    private func stays(_ id: String, in app: XCUIApplication) {
+        Thread.sleep(forTimeInterval: 8)
+        XCTAssertTrue(app.buttons[id].isSelected, "the Mac is not at \(id)")
+    }
+
     /// Through an SSH tunnel: host-key question, SSH password, Standard without sound, and files over
     /// the same SSH connection.
     @MainActor

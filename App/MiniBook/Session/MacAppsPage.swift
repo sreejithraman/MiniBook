@@ -253,7 +253,10 @@ struct MacAppsPage: View {
     }
 
     private func action(_ shortcut: MacShortcut, title: LocalizedStringKey, icon: String) -> some View {
-        Button { act { session.perform(shortcut) } } label: { keyLabel(title, icon: icon) }
+        Button { act { session.perform(shortcut) } } label: {
+            // Not while the app in front is only being found out, as after every switch.
+            keyLabel(title, icon: icon).opacity(session.frontApp != nil && !session.canPerform(shortcut) ? 0.35 : 1)
+        }
         .disabled(!session.canPerform(shortcut))
         .accessibilityLabel(shortcut.shortcut.title)
         .accessibilityShowsLargeContentViewer { Label(shortcut.shortcut.title, systemImage: icon) }

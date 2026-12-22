@@ -348,8 +348,9 @@ public final class MacDesk {
     /// The Space being gone to, until the Mac shows it or nothing more can be done to get there.
     public private(set) var destination: MacMap.Space.ID?
 
-    /// Presses Control-Left or Control-Right in the session, which alone can press keys on the Mac.
-    @ObservationIgnored var pressArrow: ((MacSpaceStep) -> Void)?
+    /// Presses Control-Left or Control-Right in the session, which alone can press keys on the Mac, with
+    /// whether the same follows.
+    @ObservationIgnored var pressArrow: ((MacSpaceStep, Bool) -> Void)?
 
     /// Called where a Space was asked for that the Mac's settings leave no way to.
     @ObservationIgnored var onNoWay: (() -> Void)?
@@ -755,8 +756,8 @@ public final class MacDesk {
                           String(decoding: output, as: UTF8.self).contains(MacCommand.there) else { break trip }
                 }
                 brought = nil
-                for _ in 0..<abs(count) {
-                    pressArrow?(count < 0 ? .previous : .next)
+                for left in (0..<abs(count)).reversed() {
+                    pressArrow?(count < 0 ? .previous : .next, left > 0)
                     try? await clock.sleep(for: Self.stepGap)
                     guard !Task.isCancelled else { return }
                 }
