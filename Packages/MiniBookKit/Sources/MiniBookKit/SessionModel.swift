@@ -397,6 +397,9 @@ public final class SessionModel: Identifiable {
             self?.windowConnectionLost(loss == .closed ? .closed : .silent, worked: worked)
         }
         wantsWindows = savedDefaults?.bool(forKey: wantsWindowsKey) ?? false
+        for desktop in DesktopKind.allCases {
+            uiState.pinned[desktop] = savedDefaults.flatMap { PinnedCommands(savedFor: desktop, in: $0) }
+        }
         transfers.destinationDirectory = dependencies.downloadsDirectory
         prompts.isComputerSaved = computer.isDemo || dependencies.repository?.record(id: computer.id) != nil
         prompts.onPending = { [weak self] in
@@ -1421,15 +1424,15 @@ public final class SessionModel: Identifiable {
         desk.closeOffScreen(windows)
     }
 
-    /// Presses an Omarchy shortcut. One for a window is asked for over SSH where windows are shown.
-    public func perform(_ shortcut: OmarchyShortcut) {
-        guard acceptsInput else { return }
-        if desk.state != nil, let action = shortcut.windowAction {
-            desk.perform(action)
-        } else {
-            perform(shortcut.shortcut)
-            desk.shortcutSent()
-        }
+    /// Presses an Omarchy shortcut. One for a window is asked for over SSH where windows are shown, and
+    /// false where none is known to have the focus.
+    @discardableResult
+    public func perform(_ shortcut: OmarchyShortcut) -> Bool {
+        guard acceptsInput else { return false }
+        if desk.state != nil, let action = shortcut.windowAction { return desk.perform(action) }
+        perform(shortcut.shortcut)
+        desk.shortcutSent()
+        return true
     }
 
     // MARK: Apps
@@ -2181,7 +2184,7 @@ public final class SessionModel: Identifiable {
 
     /// A session tool needs the keyboard and an unobstructed sheet presentation.
     public func canPresent(_ tool: SessionTool) -> Bool {
-        phase == .connected && (tool != .composeText || acceptsInput) && uiState.presentedTool == nil
+        phase == .connected && (tool == .gestureGuide || acceptsInput) && uiState.presentedTool == nil
             && !uiState.isFilesPresented && !uiState.isPasswordEntryPresented && prompts.pending == nil
             && windowSetup == nil
     }
@@ -2226,6 +2229,23 @@ public final class SessionModel: Identifiable {
     public func setAccessoryPage(_ page: AccessoryPage) {
         uiState.accessoryPage = page
         savePreferences()
+    }
+
+    /// Pins these, in this order, to the toolbar of every computer with this kind of desktop.
+    public func setPinnedCommands(_ commands: [SessionCommand]) {
+        var pinned = uiState.pinned[desktopKind] ?? PinnedCommands()
+        pinned.replaceCommands(with: commands)
+        choosePins(pinned)
+    }
+
+    /// Goes back to the default ones.
+    public func resetPinnedCommands() {
+        choosePins(nil)
+    }
+
+    private func choosePins(_ pinned: PinnedCommands?) {
+        uiState.pinned[desktopKind] = pinned
+        if let savedDefaults { PinnedCommands.save(pinned, for: desktopKind, in: savedDefaults) }
     }
 
     /// The stage view's geometry, in its own coordinate space.
@@ -2938,7 +2958,10 @@ public final class SessionModel: Identifiable {
     @ObservationIgnored private var dictationGeneration = 0
 
     /// Dictation is possible on this device and this session takes input.
-    public var offersDictation: Bool { dependencies.dictation != nil && acceptsInput }
+    public var offersDictation: Bool { hearsSpeech && acceptsInput }
+
+    /// This device can take dictation, whatever the connection does.
+    var hearsSpeech: Bool { dependencies.dictation != nil }
 
     /// Dictation runs, from starting until its last words settle.
     public var isDictating: Bool {
@@ -3282,6 +3305,15 @@ public final class SessionModel: Identifiable {
             return
         }
         bringClipboardOver(text, changeCount: changeCount)
+    }
+
+    /// Pastes what `read` finds on this device's clipboard, if there is text. It is asked only when the
+    /// session can take it, since reading can make iOS ask "Allow Paste?".
+    @discardableResult
+    public func paste(_ read: () -> (text: String, changeCount: Int?)?) -> CommandResult {
+        guard offersDevicePaste, let copied = read(), !copied.text.isEmpty else { return .disabled }
+        paste(copied.text, changeCount: copied.changeCount)
+        return .done
     }
 
     /// Types a password at the remote machine as key presses. It goes on neither clipboard and is

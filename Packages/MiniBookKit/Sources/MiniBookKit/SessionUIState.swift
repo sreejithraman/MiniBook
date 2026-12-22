@@ -84,6 +84,7 @@ public enum DeckPage: Sendable, Hashable {
 public enum SessionTool: Sendable, Identifiable {
     case composeText
     case gestureGuide
+    case toolbarEditor
 
     public var id: Self { self }
 }
@@ -331,6 +332,8 @@ public final class SessionUIState {
     public internal(set) var areControlsCollapsed: Bool
     /// Until the first drag, the toolbar follows the system's bar placement.
     public internal(set) var controlStripPosition: ControlStripPosition?
+    /// What the person pinned to each kind of desktop's toolbar, for those they have chosen it for.
+    var pinned: [DesktopKind: PinnedCommands] = [:]
     /// Insets left for the keyboard and deck. Separate so toolbar layout need not observe every pan.
     public internal(set) var inputInsets = ViewInsets.zero
     public var bottomObstruction: Double { inputInsets.bottom }

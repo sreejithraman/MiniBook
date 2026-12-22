@@ -364,7 +364,7 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
     }
 
     /// UIKit's modifier flags, which do not tell left from right, as both sides of each kind.
-    private static func modifiers(_ flags: UIKeyModifierFlags) -> KeyModifiers {
+    static func modifiers(_ flags: UIKeyModifierFlags) -> KeyModifiers {
         var modifiers: KeyModifiers = []
         if flags.contains(.shift) { modifiers.formUnion(.shift) }
         if flags.contains(.control) { modifiers.formUnion(.control) }

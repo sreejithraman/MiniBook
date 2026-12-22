@@ -56,7 +56,7 @@ public struct ToolbarPlan: Sendable, Hashable {
     public var pinnedCount = 0
     /// The Keys button, with the pinned keys that have none.
     public var showsKeys = false
-    /// Keys is at the end of the first island, not on one of its own.
+    /// Keys, or the only pinned key, is at the end of the first island, not on one of its own.
     public var isKeysFolded = false
     public var showsTouchMode = true
     /// The desktop's own page is in the switch, beside the Desktop zone that opens it too.
@@ -88,7 +88,8 @@ public struct ToolbarPlan: Sendable, Hashable {
             rung { ($0.pinnedCount, $0.showsKeys) = (count, true) }
         }
         rung { $0.showsNames = false }
-        if pinned > 0 { rung { ($0.pinnedCount, $0.showsKeys) = (0, true) } }
+        // One key is as long as the Keys button would be.
+        if pinned > 1 { rung { ($0.pinnedCount, $0.showsKeys) = (0, true) } }
         rung { $0.showsTouchMode = false }
         rung {
             $0.showsDisplays = false
@@ -98,7 +99,7 @@ public struct ToolbarPlan: Sendable, Hashable {
         if contents.hasDesktopPage { rung { $0.showsDesktopPage = false } }
         if pinned > 0 {
             rung { $0.isKeysFolded = true }
-            rung { ($0.showsKeys, $0.isKeysFolded) = (false, false) }
+            rung { ($0.pinnedCount, $0.showsKeys, $0.isKeysFolded) = (0, false, false) }
         }
         rung { $0.isJoined = true }
         return ladder
