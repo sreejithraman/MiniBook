@@ -3,6 +3,7 @@
 // Modified 2026-12-21 for MiniBook. Lay the toolbar out in zones.
 
 public import Foundation
+public import RemoteDesktopInteraction
 
 extension SessionModel {
     /// The demo echoes text on screen. Keep the device clipboard and password picker out of it.
@@ -26,7 +27,6 @@ public struct ControlStripPosition: Sendable, Hashable {
 public struct ControlStripLayout: Sendable {
     private let bounds: CGRect
     private let row: CGRect
-    private let column: CGRect
     public let edge: DisplayEdge
     public let vertical: Bool
     public let contents: ToolbarContents
@@ -40,56 +40,59 @@ public struct ControlStripLayout: Sendable {
     /// How far a finger takes islands off their edge before they go to another. They reach into the
     /// corners, where the next edge is as near as their own.
     private static let release: CGFloat = 60
+    /// And how near the edge across from theirs counts as there, for a finger that came straight over.
+    /// What they are dragged by is at the end of them, always near another edge.
+    private static let reach: CGFloat = 120
+
+    /// Where a toolbar can be on a stage of `size`: inside the safe area, whatever the system has beyond
+    /// it. The iPhone Duo has its clock and signal there, down one side. `bottom` is what else covers
+    /// the bottom, and in a window the system's controls take a top corner inside the safe area.
+    public static func bounds(in size: CGSize, safe: ViewInsets, bottom: CGFloat = 0, isWindowed: Bool = false) -> CGRect {
+        let margin: CGFloat = 8
+        let (left, top) = (safe.left + margin, safe.top + (isWindowed ? 44 : margin))
+        return CGRect(x: left, y: top, width: max(ToolbarPlan.button, size.width - left - safe.right - margin),
+                      height: max(ToolbarPlan.button, size.height - top - max(safe.bottom, bottom) - margin))
+    }
 
     /// `rowMargin` is kept clear at each end of a toolbar that runs across, beyond `bounds`.
     public init(bounds: CGRect, position: ControlStripPosition, collapsed: Bool, contents: ToolbarContents,
-                rowStart: CGFloat? = nil, rowMargin: CGFloat = 0, systemColumn: CGRect? = nil) {
-        // The hinge and system icons limit where the strip rests, never which edge is nearest.
+                rowStart: CGFloat? = nil, rowMargin: CGFloat = 0) {
+        // The hinge limits where the strip rests, never which edge is nearest.
         self.bounds = bounds
         self.contents = contents
         isCollapsed = collapsed
         let start = min(max(rowStart ?? bounds.minX + rowMargin, bounds.minX), bounds.maxX - ToolbarPlan.button)
         row = CGRect(x: start, y: bounds.minY, width: max(ToolbarPlan.button, bounds.maxX - rowMargin - start), height: bounds.height)
-        column = systemColumn ?? bounds
         // The keyboard and the way back, beside a transfer's progress.
         let handle = CGFloat((contents.pageCount > 0 ? 2 : 1) + (contents.isTransferring ? 1 : 0)) * ToolbarPlan.button
         let least = collapsed ? handle : ToolbarPlan.leastLength(for: contents)
         let side = position.edge.isVertical
-        if side && column.height < least && row.width > column.height {
+        if side && bounds.height < least && row.width > bounds.height {
             edge = .bottom
-        } else if !side && row.width < least && column.height > row.width {
+        } else if !side && row.width < least && bounds.height > row.width {
             edge = .right
         } else {
             edge = position.edge
         }
         vertical = edge.isVertical
-        let available = vertical ? column.height : row.width
+        let available = vertical ? bounds.height : row.width
         plan = ToolbarPlan.fitting(available, contents: contents, vertical: vertical)
         let extent = collapsed ? handle : plan.isJoined ? min(available, plan.length(of: contents)) : available
         let offset = (available - extent) * position.fraction
         if vertical {
-            frame = CGRect(x: edge == .left ? column.minX : column.maxX - ToolbarPlan.button,
-                           y: column.minY + offset, width: ToolbarPlan.button, height: extent)
+            frame = CGRect(x: edge == .left ? bounds.minX : bounds.maxX - ToolbarPlan.button,
+                           y: bounds.minY + offset, width: ToolbarPlan.button, height: extent)
         } else {
             frame = CGRect(x: row.minX + offset, y: edge == .top ? bounds.minY : bounds.maxY - ToolbarPlan.button,
                            width: extent, height: ToolbarPlan.button)
         }
     }
 
-    /// Whether a column this long can hold the toolbar without giving up Zoom.
-    public func fits(columnOf height: CGFloat) -> Bool {
-        isCollapsed ? height >= frame.height : ToolbarPlan.fitting(height, contents: contents, vertical: true).showsZoom
-    }
-
-    /// While dragging the toolbar follows the finger without rotating under it.
+    /// While dragging the toolbar follows the finger without rotating under it, and stays within the
+    /// bounds. Islands fill their edge, so they only leave it across.
     public func centre(translation: CGSize) -> CGPoint {
-        if isSplit {
-            // They fill their edge, so there is nothing along it to stop at.
-            return CGPoint(x: frame.midX + translation.width, y: frame.midY + translation.height)
-        }
-        let travel = bounds.union(frame)
-        let x = min(max(frame.minX + translation.width, travel.minX), travel.maxX - frame.width)
-        let y = min(max(frame.minY + translation.height, travel.minY), travel.maxY - frame.height)
+        let x = min(max(frame.minX + translation.width, bounds.minX), bounds.maxX - frame.width)
+        let y = min(max(frame.minY + translation.height, bounds.minY), bounds.maxY - frame.height)
         return CGPoint(x: x + frame.width / 2, y: y + frame.height / 2)
     }
 
@@ -114,31 +117,33 @@ public struct ControlStripLayout: Sendable {
     /// Snap to the edge nearest the drop. Along the same axis keep the grab point under the finger.
     /// Islands have no place along their edge to keep.
     public func drop(at point: CGPoint, translation: CGSize) -> ControlStripPosition {
-        let travelled = switch edge {
-        case .left: translation.width
-        case .right: -translation.width
-        case .top: translation.height
-        case .bottom: -translation.height
-        }
-        if isSplit, travelled < Self.release { return ControlStripPosition(edge: edge) }
-        let distances: [(DisplayEdge, CGFloat)] = [
-            (.left, point.x - bounds.minX), (.right, bounds.maxX - point.x),
-            (.top, point.y - bounds.minY), (.bottom, bounds.maxY - point.y),
+        let distances: [DisplayEdge: CGFloat] = [
+            .left: point.x - bounds.minX, .right: bounds.maxX - point.x,
+            .top: point.y - bounds.minY, .bottom: bounds.maxY - point.y,
         ]
-        let target = distances.min { $0.1 < $1.1 }?.0 ?? edge
-        if isSplit { return ControlStripPosition(edge: target) }
-        let side = target.isVertical
+        let nearest = DisplayEdge.allCases.min { distances[$0, default: 0] < distances[$1, default: 0] } ?? edge
+        if isSplit {
+            let travelled = switch edge {
+            case .left: translation.width
+            case .right: -translation.width
+            case .top: translation.height
+            case .bottom: -translation.height
+            }
+            if travelled < Self.release { return ControlStripPosition(edge: edge) }
+            let isStraight = travelled > abs(vertical ? translation.height : translation.width)
+            return ControlStripPosition(edge: isStraight && distances[edge.opposite, default: 0] < Self.reach ? edge.opposite : nearest)
+        }
+        let side = nearest.isVertical
         let fraction: CGFloat
         if side != vertical {
             fraction = side ? (point.y - bounds.minY) / bounds.height : (point.x - row.minX) / row.width
         } else {
             let centre = centre(translation: translation)
-            let track = target == edge ? column : bounds
-            let travel = side ? track.height - frame.height : row.width - frame.width
-            let offset = side ? centre.y - track.minY - frame.height / 2 : centre.x - row.minX - frame.width / 2
+            let travel = side ? bounds.height - frame.height : row.width - frame.width
+            let offset = side ? centre.y - bounds.minY - frame.height / 2 : centre.x - row.minX - frame.width / 2
             fraction = travel > 0 ? offset / travel : 0.5
         }
-        return ControlStripPosition(edge: target, fraction: fraction)
+        return ControlStripPosition(edge: nearest, fraction: fraction)
     }
 }
 

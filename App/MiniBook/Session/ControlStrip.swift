@@ -9,8 +9,8 @@ import UIKit
 import MiniBookKit
 
 /// A movable toolbar on the remote display, or a fixed row above the laptop keyboard. Its four zones
-/// (Session, Desktop, Pinned and Input) are islands along the edge, or one bar where there is less
-/// room. ``ToolbarPlan`` decides what each of them shows.
+/// (Session, Desktop, Pinned and Input) are islands along the edge. ``ToolbarPlan`` decides what each of
+/// them shows.
 struct ControlStrip: View {
     let session: SessionModel
     /// No floating layout when the deck has a pane of its own.
@@ -23,7 +23,7 @@ struct ControlStrip: View {
     @State private var isPanelSwitchPressed = false
     @State private var isZoomPressed = false
     @State private var isDesktopPressed = false
-    @State private var previousTarget: CGRect?
+    @State private var previousTarget: PreviousTarget?
     /// Open while a finger is on the zoom control.
     @State private var zoomSlider: ZoomSlider?
     /// Open while a finger is on an Omarchy desktop's zone.
@@ -44,11 +44,11 @@ struct ControlStrip: View {
                     slidePanel(room: placement.panelRoom) { placement.panelCentre(beside: desktopFrame, size: $0) }
                 }
                 // A second tap can reach a button or the desktop even after the strip has gone.
-                if let previousTarget {
+                if let previousTarget, previousTarget.toolbar != placement.frame {
                     Color.clear.contentShape(.rect)
                         .onTapGesture {}
-                        .frame(width: previousTarget.width, height: previousTarget.height)
-                        .position(x: previousTarget.midX, y: previousTarget.midY)
+                        .frame(width: previousTarget.frame.width, height: previousTarget.frame.height)
+                        .position(x: previousTarget.frame.midX, y: previousTarget.frame.midY)
                         .accessibilityHidden(true)
                 }
             }
@@ -79,20 +79,9 @@ struct ControlStrip: View {
                     end(placement)
                 }
                 .toolbarGlass()
-            } else if placement.isSplit {
-                islands(placement)
             } else {
-                stack(vertical: vertical) {
-                    sessionZone(placement.plan, contents: placement.contents, placement: placement)
-                    desktopZone(placement.plan, contents: placement.contents, vertical: vertical)
-                    pinnedZone(placement.plan, vertical: vertical)
-                    ZoneDivider(vertical: vertical)
-                    inputZone(placement.plan, vertical: vertical)
-                    end(placement)
-                }
-                .padding(vertical ? .vertical : .horizontal, ToolbarPlan.padding / 2)
-                .frame(width: placement.frame.width, height: placement.frame.height)
-                .toolbarGlass()
+                islands(placement.plan, contents: placement.contents, vertical: vertical,
+                        length: vertical ? placement.frame.height : placement.frame.width)
             }
         }
         .frame(width: placement.frame.width, height: placement.frame.height)
@@ -122,23 +111,30 @@ struct ControlStrip: View {
     }
 
     /// One capsule for Session and Desktop, one for Pinned and one for Input, spread along the edge.
-    /// Touches between them reach the desktop.
-    private func islands(_ placement: ControlStripLayout) -> some View {
-        let (plan, contents, vertical) = (placement.plan, placement.contents, placement.vertical)
+    /// Touches between them reach the desktop. `length` is theirs together, which the zoom control's
+    /// slide spans.
+    private func islands(_ plan: ToolbarPlan, contents: ToolbarContents, vertical: Bool = false, length: CGFloat) -> some View {
+        let hasPinned = plan.pinnedCount > 0 || plan.showsKeys
         return stack(vertical: vertical) {
             island(vertical: vertical) {
-                sessionZone(plan, contents: contents, placement: placement)
+                sessionZone(plan, contents: contents, vertical: vertical, length: length)
                 desktopZone(plan, contents: contents, vertical: vertical)
-                if plan.pinnedCount == 0 { pinnedZone(plan, vertical: vertical) }
+                if hasPinned, plan.isKeysFolded {
+                    ZoneDivider(vertical: vertical)
+                    pinnedKeys(plan)
+                }
+                if plan.isJoined {
+                    ZoneDivider(vertical: vertical)
+                    inputZone(plan, contents: contents, vertical: vertical)
+                }
             }
-            Spacer(minLength: ToolbarPlan.islandGap)
-            if plan.pinnedCount > 0 {
-                island(vertical: vertical) { pinnedKeys(plan) }
+            if hasPinned, !plan.isKeysFolded {
                 Spacer(minLength: ToolbarPlan.islandGap)
+                island(vertical: vertical) { pinnedKeys(plan) }
             }
-            island(vertical: vertical) {
-                inputZone(plan, vertical: vertical)
-                end(placement)
+            if !plan.isJoined {
+                Spacer(minLength: ToolbarPlan.islandGap)
+                island(vertical: vertical) { inputZone(plan, contents: contents, vertical: vertical) }
             }
         }
     }
@@ -148,7 +144,7 @@ struct ControlStrip: View {
             .padding(vertical ? .vertical : .horizontal, ToolbarPlan.padding / 2)
             // Otherwise the gaps would take room from the buttons.
             .fixedSize()
-            .toolbarGlass()
+            .modifier(IslandSurface(isFloating: placement != nil))
     }
 
     private func stack(vertical: Bool, @ViewBuilder _ content: () -> some View) -> some View {
@@ -158,8 +154,8 @@ struct ControlStrip: View {
 
     // MARK: Laptop
 
-    /// One strip, clear of every key and gesture. The switch at its end stays in place when the
-    /// trackpad expands.
+    /// A row clear of every key and gesture. The switch at its end stays in place when the trackpad
+    /// expands.
     private var laptopControls: some View {
         GeometryReader { proxy in
             let length = proxy.size.width - 16
@@ -168,31 +164,21 @@ struct ControlStrip: View {
                 hasKeyPreviewToggle: session.uiState.deckSurface == .keyboard && proxy.size.width >= 600
             )
             let plan = ToolbarPlan.fitting(length, contents: contents)
-            HStack(spacing: 0) {
-                sessionZone(plan, contents: contents, length: length)
-                desktopZone(plan, contents: contents)
-                pinnedZone(plan)
-                Spacer(minLength: 0)
-                ZoneDivider()
-                inputZone(plan, contents: contents)
-            }
-            .padding(.horizontal, ToolbarPlan.padding / 2)
-            .frame(width: length, height: ToolbarPlan.button)
-            // The deck is opaque, and so is what stands on it.
-            .background(Color(uiColor: .tertiarySystemBackground), in: .capsule)
-            .overlay {
-                // Beyond this row are the fold and the keys, so the value is on the row itself.
-                if let zoomSlider { ZoomTrack(session: session, slider: zoomSlider) }
-            }
-            .coordinateSpace(Self.space)
-            .frame(width: proxy.size.width, height: proxy.size.height)
-            .overlay {
-                slidePanel(room: length) { size in
-                    let half = size.width / 2
-                    return CGPoint(x: min(max(desktopFrame.midX, 8 + half), proxy.size.width - 8 - half), y: -8 - size.height / 2)
+            islands(plan, contents: contents, length: length)
+                .frame(width: length, height: ToolbarPlan.button)
+                .overlay {
+                    // Beyond this row are the fold and the keys, so the value is on the row itself.
+                    if let zoomSlider { ZoomTrack(session: session, slider: zoomSlider) }
                 }
-            }
-            .coordinateSpace(name: "session-stage")
+                .coordinateSpace(Self.space)
+                .frame(width: proxy.size.width, height: proxy.size.height)
+                .overlay {
+                    slidePanel(room: length) { size in
+                        let half = size.width / 2
+                        return CGPoint(x: min(max(desktopFrame.midX, 8 + half), proxy.size.width - 8 - half), y: -8 - size.height / 2)
+                    }
+                }
+                .coordinateSpace(name: "session-stage")
         }
         .frame(height: 48)
         // The panel stands over the fold, above the row.
@@ -203,10 +189,8 @@ struct ControlStrip: View {
 
     // MARK: Zones
 
-    /// `length` is the laptop row's, which the zoom control's slide spans.
     @ViewBuilder
-    private func sessionZone(_ plan: ToolbarPlan, contents: ToolbarContents, placement: ControlStripLayout? = nil,
-                             length: CGFloat = 0) -> some View {
+    private func sessionZone(_ plan: ToolbarPlan, contents: ToolbarContents, vertical: Bool, length: CGFloat) -> some View {
         // Something is always before Zoom, for a finger on it to have room to slide that way.
         if plan.showsComputer {
             ComputerMenu(session: session, contents: contents, plan: plan)
@@ -219,8 +203,7 @@ struct ControlStrip: View {
                 .accessibilityIdentifier(view.identifier() ?? "")
         }
         if plan.showsZoom {
-            let length = placement.map { $0.vertical ? $0.frame.height : $0.frame.width } ?? length
-            ZoomControl(session: session, space: Self.space, length: length, vertical: placement?.vertical == true,
+            ZoomControl(session: session, space: Self.space, length: length, vertical: vertical,
                         slider: $zoomSlider, isPressed: $isZoomPressed, tipArrowEdge: placement.map { tipEdge($0.edge) })
         }
         if contents.isTransferring { StripTransferIndicator(session: session) }
@@ -228,24 +211,16 @@ struct ControlStrip: View {
     }
 
     @ViewBuilder
-    private func desktopZone(_ plan: ToolbarPlan, contents: ToolbarContents, vertical: Bool = false) -> some View {
+    private func desktopZone(_ plan: ToolbarPlan, contents: ToolbarContents, vertical: Bool) -> some View {
         if contents.desktopLength != nil {
             ZoneDivider(vertical: vertical)
             Tracked { frame in
                 DesktopZone(session: session, contents: contents, plan: plan, vertical: vertical, isPressed: $isDesktopPressed,
                             workspaces: $workspaces, willSlide: { desktopFrame = frame.wrappedValue }) {
-                    previousTarget = placement == nil ? nil : frame.wrappedValue
+                    leavePage(from: frame.wrappedValue)
                 }
             }
             .takesInput(of: session)
-        }
-    }
-
-    @ViewBuilder
-    private func pinnedZone(_ plan: ToolbarPlan, vertical: Bool = false) -> some View {
-        if plan.pinnedCount > 0 || plan.showsKeys {
-            ZoneDivider(vertical: vertical)
-            pinnedKeys(plan)
         }
     }
 
@@ -263,17 +238,25 @@ struct ControlStrip: View {
     }
 
     @ViewBuilder
-    private func inputZone(_ plan: ToolbarPlan, contents: ToolbarContents? = nil, vertical: Bool = false) -> some View {
+    private func inputZone(_ plan: ToolbarPlan, contents: ToolbarContents, vertical: Bool) -> some View {
         if plan.showsTouchMode { InputModeButton(session: session, inMenu: false) }
-        if contents?.hasKeyPreviewToggle == true { keyPreviewToggle }
+        if contents.hasKeyPreviewToggle { keyPreviewToggle }
         if session.offersInput {
             Tracked { frame in
-                PanelSwitch(session: session, vertical: vertical, isPressed: $isPanelSwitchPressed) {
-                    previousTarget = placement == nil ? nil : frame.wrappedValue
+                let pages = session.deckPages.filter { plan.showsDesktopPage || $0 != session.desktopPage }
+                PanelSwitch(session: session, pages: pages, vertical: vertical, isPressed: $isPanelSwitchPressed) {
+                    leavePage(from: frame.wrappedValue)
                 }
             }
             .takesInput(of: session)
         }
+        if let placement { end(placement) }
+    }
+
+    /// A choice of page moves most toolbars from under the finger. One that stays, at the top or beside
+    /// the panel, takes the next touch as it comes.
+    private func leavePage(from frame: CGRect) {
+        previousTarget = placement.map { PreviousTarget(frame: frame, toolbar: $0.frame) }
     }
 
     private var keyPreviewToggle: some View {
@@ -328,7 +311,7 @@ struct ControlStrip: View {
         let title: LocalizedStringKey = collapsed ? "Show Controls" : "Hide Controls"
         let chevrons = placement.vertical ? "chevron.up.2" : "chevron.backward.2"
         return Button {
-            previousTarget = frame.wrappedValue
+            previousTarget = PreviousTarget(frame: frame.wrappedValue)
             session.setControlsCollapsed(!collapsed)
             collapseFeedback.toggle()
         } label: {
@@ -371,7 +354,7 @@ struct ControlStrip: View {
         let isShown = session.deckPage == .keyboard
         return Tracked { frame in
             Button {
-                previousTarget = frame.wrappedValue
+                previousTarget = PreviousTarget(frame: frame.wrappedValue)
                 session.setInputPanel(isShown ? .hidden : .systemKeyboard)
             } label: {
                 DeckPage.keyboard.glyph
@@ -391,7 +374,7 @@ struct ControlStrip: View {
     /// toolbar can still be moved by this button, and collapsed from More.
     private func hideButton(_ frame: Binding<CGRect>) -> some View {
         Button {
-            previousTarget = frame.wrappedValue
+            previousTarget = PreviousTarget(frame: frame.wrappedValue)
             session.setInputPanel(.hidden)
         } label: {
             ControlStripGlyph(systemImage: "keyboard.chevron.compact.down")
@@ -400,6 +383,26 @@ struct ControlStrip: View {
         .accessibilityLabel("Hide Panel")
         .accessibilityShowsLargeContentViewer { Label("Hide Panel", systemImage: "keyboard.chevron.compact.down") }
         .accessibilityIdentifier("hide-panel")
+    }
+}
+
+/// Where a control was before it changed what is under the finger.
+private struct PreviousTarget: Equatable {
+    var frame: CGRect
+    /// The toolbar's frame then, if the control stays as it is should the toolbar not move.
+    var toolbar: CGRect?
+}
+
+/// Glass over the picture. On the deck, which is opaque, so is what stands on it.
+private struct IslandSurface: ViewModifier {
+    let isFloating: Bool
+
+    func body(content: Content) -> some View {
+        if isFloating {
+            content.toolbarGlass()
+        } else {
+            content.background(Color(uiColor: .tertiarySystemBackground), in: .capsule)
+        }
     }
 }
 
@@ -413,8 +416,8 @@ private extension View {
     }
 }
 
-/// Knows where its content is on the stage. The islands, the joined bar and the folded handle each draw
-/// their own controls, and one on its way out must not give its place for the new one's.
+/// Knows where its content is on the stage. The islands and the folded handle each draw their own
+/// controls, and one on its way out must not give its place for the new one's.
 private struct Tracked<Content: View>: View {
     @ViewBuilder let content: (Binding<CGRect>) -> Content
     @State private var frame = CGRect.zero
@@ -580,6 +583,10 @@ private struct SessionMenuItem: View {
                 .accessibilityIdentifier(command.identifier() ?? "")
         case .mute:
             Toggle(title, systemImage: command.systemImage ?? "", isOn: binding(isOn))
+                .accessibilityIdentifier(command.identifier() ?? "")
+        case .desktopPage:
+            Toggle(title, systemImage: symbol, isOn: binding(isOn))
+                .disabled(!enabled)
                 .accessibilityIdentifier(command.identifier() ?? "")
         case .remoteAction:
             Button(title, systemImage: symbol) { session.run(command) }
@@ -761,7 +768,7 @@ extension View {
     }
 
     /// Preserve the hit area of controls that move the strip when tapped.
-    /// Shrink only on the narrowest phones, where the strip would run past the screen's edges.
+    /// Only the row above the keyboard shrinks them, on the narrowest phones.
     func controlStripTarget() -> some View {
         frame(minWidth: 36, idealWidth: 44, maxWidth: 44, minHeight: 36, idealHeight: 44, maxHeight: 44)
             .contentShape(.rect)

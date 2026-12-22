@@ -15,22 +15,25 @@ public struct ToolbarContents: Sendable, Hashable {
     public var pinnedCount: Int
     /// In the switch between the keyboard, the trackpad and so on. None while only watching.
     public var pageCount: Int
+    /// One of them is the desktop's own, which a tap on the Desktop zone shows too.
+    public var hasDesktopPage: Bool
     /// A transfer's progress stands beside More.
     public var isTransferring: Bool
-    /// The fixed row above the laptop keyboard: one strip, without Hide, and with the computer menu
-    /// at any width, as there is no title bar to have it instead.
+    /// The fixed row above the laptop keyboard: without Hide, and with the computer menu at any width,
+    /// as there is no title bar to have it instead.
     public var isLaptopRow: Bool
     /// The laptop row's switch for the preview of a pressed key.
     public var hasKeyPreviewToggle: Bool
 
     public init(computerLength: CGFloat = ToolbarPlan.button, desktopLength: CGFloat? = nil, hasDisplays: Bool = false,
-                pinnedCount: Int = 0, pageCount: Int = 2, isTransferring: Bool = false, isLaptopRow: Bool = false,
-                hasKeyPreviewToggle: Bool = false) {
+                pinnedCount: Int = 0, pageCount: Int = 2, hasDesktopPage: Bool = false, isTransferring: Bool = false,
+                isLaptopRow: Bool = false, hasKeyPreviewToggle: Bool = false) {
         self.computerLength = computerLength
         self.desktopLength = desktopLength
         self.hasDisplays = hasDisplays
         self.pinnedCount = pinnedCount
         self.pageCount = pageCount
+        self.hasDesktopPage = hasDesktopPage
         self.isTransferring = isTransferring
         self.isLaptopRow = isLaptopRow
         self.hasKeyPreviewToggle = hasKeyPreviewToggle
@@ -40,8 +43,9 @@ public struct ToolbarContents: Sendable, Hashable {
 /// How the toolbar's four zones (Session, Desktop, Pinned and Input) are shown at one length: the
 /// first rung of ``ladder(for:vertical:)`` that fits. What a rung leaves out is in Keys or More.
 ///
-/// There are three islands with room for them: Session and Desktop, Pinned, and Input. Pinned folds
-/// into a Keys button on the first island, and then the islands join into one bar.
+/// There are three islands for as long as the buttons that are elsewhere too can make room for them:
+/// Session and Desktop, Pinned, and Input. Then Pinned's Keys button goes to the end of the first, and
+/// one bar is for where not even two fit. No button is ever smaller than ``button``.
 public struct ToolbarPlan: Sendable, Hashable {
     /// The computer's and the desktop's names are beside their symbols.
     public var showsNames = true
@@ -52,13 +56,14 @@ public struct ToolbarPlan: Sendable, Hashable {
     public var pinnedCount = 0
     /// The Keys button, with the pinned keys that have none.
     public var showsKeys = false
+    /// Keys is at the end of the first island, not on one of its own.
+    public var isKeysFolded = false
     public var showsTouchMode = true
+    /// The desktop's own page is in the switch, beside the Desktop zone that opens it too.
+    public var showsDesktopPage = true
     public var isJoined = false
 
     public static let button: CGFloat = 44
-    /// Zoom is in use all the time on a phone, so the buttons narrow before it goes. Once it has, they
-    /// narrow to keep Keys.
-    static let narrowButton: CGFloat = 36
     /// The Desktop zone with only its symbol.
     public static let desktopSymbol: CGFloat = 52
     public static let divider: CGFloat = 9
@@ -66,78 +71,66 @@ public struct ToolbarPlan: Sendable, Hashable {
     public static let padding: CGFloat = 8
     /// The least room between two islands.
     public static let islandGap: CGFloat = 12
-    /// Fewer pinned keys than this are not worth an island beside a Keys button.
+    /// Fewer pinned keys than this are not worth their room beside a Keys button.
     static let fewestPinned = 3
 
     /// Every way to show `contents`, from the longest to the shortest.
     static func ladder(for contents: ToolbarContents, vertical: Bool) -> [ToolbarPlan] {
         let pinned = contents.pinnedCount
-        var plan = ToolbarPlan(showsNames: !vertical, showsDisplays: contents.hasDisplays, pinnedCount: pinned,
-                               isJoined: contents.isLaptopRow)
+        var plan = ToolbarPlan(showsNames: !vertical, showsDisplays: contents.hasDisplays, pinnedCount: pinned)
         var ladder = [plan]
+        func rung(_ change: (inout ToolbarPlan) -> Void) {
+            change(&plan)
+            if plan != ladder[ladder.count - 1] { ladder.append(plan) }
+        }
         // The Keys button takes the first trimmed key's room, so two go at first.
         for count in stride(from: pinned - 2, through: fewestPinned, by: -1) {
-            plan.pinnedCount = count
-            plan.showsKeys = true
-            ladder.append(plan)
+            rung { ($0.pinnedCount, $0.showsKeys) = (count, true) }
         }
-        plan.showsNames = false
-        ladder.append(plan)
+        rung { $0.showsNames = false }
+        if pinned > 0 { rung { ($0.pinnedCount, $0.showsKeys) = (0, true) } }
+        rung { $0.showsTouchMode = false }
+        rung {
+            $0.showsDisplays = false
+            if !contents.isLaptopRow { $0.showsComputer = false }
+        }
+        rung { $0.showsZoom = false }
+        if contents.hasDesktopPage { rung { $0.showsDesktopPage = false } }
         if pinned > 0 {
-            plan.pinnedCount = 0
-            plan.showsKeys = true
-            ladder.append(plan)
+            rung { $0.isKeysFolded = true }
+            rung { ($0.showsKeys, $0.isKeysFolded) = (false, false) }
         }
-        plan.isJoined = true
-        ladder.append(plan)
-        plan.showsTouchMode = false
-        ladder.append(plan)
-        plan.showsDisplays = false
-        if !contents.isLaptopRow { plan.showsComputer = false }
-        ladder.append(plan)
-        plan.showsZoom = false
-        ladder.append(plan)
-        plan.showsKeys = false
-        ladder.append(plan)
+        rung { $0.isJoined = true }
         return ladder
     }
 
     public static func fitting(_ length: CGFloat, contents: ToolbarContents, vertical: Bool = false) -> ToolbarPlan {
         let ladder = ladder(for: contents, vertical: vertical)
-        let zoomed = ladder.filter(\.showsZoom)
-        let others = ladder.filter { !$0.showsZoom }
-        return zoomed.first { $0.length(of: contents) <= length }
-            ?? zoomed.last.flatMap { $0.length(of: contents, button: narrowButton) <= length ? $0 : nil }
-            ?? others.first { $0.length(of: contents, button: narrowButton) <= length }
-            ?? ladder[ladder.count - 1]
+        return ladder.first { $0.length(of: contents) <= length } ?? ladder[ladder.count - 1]
     }
 
     /// The least room in which the toolbar works at all.
     static func leastLength(for contents: ToolbarContents) -> CGFloat {
         let ladder = ladder(for: contents, vertical: true)
-        return ladder[ladder.count - 1].length(of: contents, button: narrowButton)
+        return ladder[ladder.count - 1].length(of: contents)
     }
 
     /// The length of all the islands and the least gaps between them, or of the bar.
-    public func length(of contents: ToolbarContents) -> CGFloat { length(of: contents, button: Self.button) }
-
-    private func length(of contents: ToolbarContents, button: CGFloat) -> CGFloat {
+    public func length(of contents: ToolbarContents) -> CGFloat {
         let sessionButtons = [showsDisplays, showsZoom, contents.isTransferring, true].count { $0 }
-        var session = CGFloat(sessionButtons) * button
-        if showsComputer { session += showsNames ? contents.computerLength : button }
+        var session = CGFloat(sessionButtons) * Self.button
+        if showsComputer { session += showsNames ? contents.computerLength : Self.button }
         let desktop = contents.desktopLength.map { showsNames ? $0 : Self.desktopSymbol }
-        let pinned = CGFloat(pinnedCount + (showsKeys ? 1 : 0)) * button
+        let pinned = CGFloat(pinnedCount + (showsKeys ? 1 : 0)) * Self.button
+        let pages = contents.pageCount - (contents.hasDesktopPage && !showsDesktopPage ? 1 : 0)
         // Touch Mode, the preview switch and Hide or Collapse, around the pages.
-        let inputButtons = contents.pageCount + [showsTouchMode, contents.hasKeyPreviewToggle, !contents.isLaptopRow].count { $0 }
-        let input = CGFloat(inputButtons) * button
+        let input = CGFloat(pages + [showsTouchMode, contents.hasKeyPreviewToggle, !contents.isLaptopRow].count { $0 }) * Self.button
 
-        // Keys ends the first island once it is all there is of Pinned.
-        let first = [session, desktop, pinnedCount == 0 && showsKeys ? pinned : nil].compactMap(\.self)
-        let islands = [first, pinnedCount > 0 ? [pinned] : [], [input]].filter { !$0.isEmpty }
+        let first = [session, desktop, isKeysFolded ? pinned : nil].compactMap(\.self)
+        let islands = [first, isKeysFolded || pinned == 0 ? [] : [pinned], [input]].filter { !$0.isEmpty }
         let zones = islands.flatMap(\.self)
-        let dividers = zones.count - (isJoined ? 1 : islands.count)
         let capsules = isJoined ? 1 : islands.count
-        return zones.reduce(0, +) + CGFloat(dividers) * Self.divider + CGFloat(capsules) * Self.padding
+        return zones.reduce(0, +) + CGFloat(zones.count - capsules) * Self.divider + CGFloat(capsules) * Self.padding
             + CGFloat(capsules - 1) * Self.islandGap
     }
 }

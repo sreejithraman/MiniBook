@@ -22,7 +22,7 @@ import Testing
         capabilities: [.input, .controls, .devicePaste, .audio, .displayChoice, .qualityPresets, .pictureInPicture,
                        .highPerformance, .highDynamicRange, .curtain, .curtainControl, .localPicture, .sheets],
         remoteActions: [.missionControl, .lockScreen],
-        canCollapseControls: true
+        canCollapseControls: true, desktopPage: .apps
     )
 
     /// A plain VNC server that offers only the picture and the keyboard.
@@ -35,7 +35,8 @@ import Testing
     /// A toolbar with room for everything, for a Mac's display picker and six pinned keys.
     private let wide = ToolbarPlan(showsDisplays: true, pinnedCount: 6)
     /// The shortest, with everything it can leave out in More.
-    private let shortest = ToolbarPlan(showsNames: false, showsComputer: false, showsZoom: false, showsTouchMode: false, isJoined: true)
+    private let shortest = ToolbarPlan(showsNames: false, showsComputer: false, showsZoom: false, showsTouchMode: false,
+                                       showsDesktopPage: false, isJoined: true)
 
     // MARK: Availability
 
@@ -104,7 +105,7 @@ import Testing
         let commands: [SessionCommand] = [
             .toggleInputMode, .paste, .zoom, .fullScreen, .files, .mute, .view, .quality, .composeText, .dictate, .showWindows, .showApps,
             .collapseControls, .desktopOnly, .pictureInPicture, .highDynamicRange, .curtain, .keyboardShortcuts,
-            .gestureGuide, .disconnect, .pinnedKeys, .connection,
+            .gestureGuide, .disconnect, .pinnedKeys, .connection, .desktopPage(.apps), .desktopPage(.workspaces),
         ] + ShortcutCatalog.all.map(SessionCommand.shortcut) + RemoteAction.allCases.map(SessionCommand.remoteAction)
             + [AccessoryPage.keys, .functionKeys, .moreKeys].map(SessionCommand.accessoryPage)
             + ModifierLatch.Modifier.allCases.map(SessionCommand.modifier)
@@ -166,7 +167,7 @@ import Testing
 
     @Test func moreTakesWhatAShortToolbarHasNoRoomFor() {
         #expect(flat(Catalog.moreMenu(shortest, in: mac)) == [
-            .toggleInputMode, .paste, .fullScreen, .composeText, .collapseControls, .desktopOnly, .view, .quality,
+            .toggleInputMode, .desktopPage(.apps), .paste, .fullScreen, .composeText, .collapseControls, .desktopOnly, .view, .quality,
             .pictureInPicture, .highDynamicRange,
             .remoteAction(.missionControl), .remoteAction(.lockScreen), .curtain,
             .pinnedKeys, .keyboardShortcuts, .files, .mute,
@@ -183,7 +184,7 @@ import Testing
 
     /// Whatever a toolbar leaves out is one menu away.
     @Test func everyRungKeepsEveryCommandInReach() {
-        let contents = ToolbarContents(computerLength: 150, desktopLength: 118, hasDisplays: true, pinnedCount: 6)
+        let contents = ToolbarContents(computerLength: 150, desktopLength: 118, hasDisplays: true, pinnedCount: 6, pageCount: 3, hasDesktopPage: true)
         for isLaptopRow in [false, true] {
             var contents = contents
             contents.isLaptopRow = isLaptopRow
@@ -191,6 +192,7 @@ import Testing
                 let more = flat(Catalog.moreMenu(plan, in: mac))
                 #expect(plan.showsComputer != more.contains(.connection))
                 #expect(plan.showsTouchMode != more.contains(.toggleInputMode))
+                #expect(plan.showsDesktopPage != more.contains(.desktopPage(.apps)))
                 #expect(plan.showsZoom != Catalog.viewMenuIncludesZoom(plan))
                 #expect((plan.showsZoom && plan.showsDisplays) != more.contains(.view))
                 #expect((plan.showsKeys || plan.pinnedCount == 6) != more.contains(.pinnedKeys))

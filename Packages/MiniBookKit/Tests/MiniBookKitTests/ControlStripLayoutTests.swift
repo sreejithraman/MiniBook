@@ -3,6 +3,7 @@
 // Modified 2026-12-13 for MiniBook.
 
 import Foundation
+import RemoteDesktopInteraction
 import Testing
 @testable import MiniBookKit
 
@@ -27,7 +28,7 @@ import Testing
         #expect(other.drop(at: point, translation: travel) == ControlStripPosition(edge: edge))
         #expect(bounds.contains(strip.frame))
         #expect(strip.vertical == (edge == .left || edge == .right))
-        #expect(strip.plan.showsZoom)
+        #expect(strip.isSplit)
     }
 
     @Test(arguments: DisplayEdge.allCases)
@@ -50,13 +51,13 @@ import Testing
         }
     }
 
-    @Test func aPhonesBarIsOnlyAsLongAsItsButtonsAndCanBePlacedAlongTheEdge() {
-        let bar = layout(.bottom, in: phone)
-        #expect(!bar.isSplit && bar.frame.width == 351 && bar.frame.midX == phone.midX)
-        #expect(layout(.bottom, in: phone, fraction: 0).frame.minX == phone.minX)
-        #expect(bar.drop(at: CGPoint(x: 100, y: 780), translation: CGSize(width: -100, height: 0)) == .init(edge: .bottom, fraction: 0))
-        // Narrower than its buttons it takes all there is, and they narrow.
-        #expect(layout(.bottom, in: CGRect(x: 0, y: 0, width: 330, height: 600)).frame.width == 330)
+    @Test func aBarAndTheHandleAreOnlyAsLongAsTheirButtonsAndCanBePlacedAlongTheEdge() {
+        #expect(layout(.bottom, in: phone).isSplit && layout(.bottom, in: phone).frame.width == phone.width)
+        let bar = layout(.bottom, in: CGRect(x: 0, y: 0, width: 260, height: 260))
+        #expect(!bar.isSplit && bar.frame.width == 254 && bar.frame.midX == 130)
+        let handle = layout(.bottom, in: phone, collapsed: true)
+        #expect(layout(.bottom, in: phone, fraction: 0, collapsed: true).frame.minX == phone.minX)
+        #expect(handle.drop(at: CGPoint(x: 60, y: 780), translation: CGSize(width: -200, height: 0)) == .init(edge: .bottom, fraction: 0))
     }
 
     /// A button at the end of an island is as near the next edge as its own.
@@ -66,21 +67,53 @@ import Testing
         let corner = CGPoint(x: area.maxX - 10, y: area.maxY - 30)
         #expect(strip.drop(at: corner, translation: CGSize(width: 9, height: -9)) == .init(edge: .bottom))
         #expect(strip.drop(at: CGPoint(x: corner.x, y: area.maxY - 122), translation: CGSize(width: 0, height: -100)) == .init(edge: .right))
+        // Straight across is the edge across, though the finger is as near the side all the way.
+        #expect(strip.drop(at: CGPoint(x: corner.x, y: area.minY + 100), translation: CGSize(width: 0, height: -570)) == .init(edge: .top))
+        #expect(strip.drop(at: CGPoint(x: area.minX + 40, y: area.minY + 100), translation: CGSize(width: -900, height: -570)) == .init(edge: .left))
         // Not even a long way along the edge leaves it.
         #expect(strip.drop(at: CGPoint(x: area.minX + 5, y: area.maxY - 22), translation: CGSize(width: -900, height: 0)) == .init(edge: .bottom))
     }
 
-    @Test func islandsFollowTheFinger() {
+    @Test func islandsFollowTheFingerAcrossTheStage() {
         let strip = layout(.bottom, in: CGRect(x: 8, y: 8, width: 1000, height: 700))
-        let centre = strip.centre(translation: CGSize(width: -40, height: -300))
-        #expect(centre == CGPoint(x: strip.frame.midX - 40, y: strip.frame.midY - 300))
+        #expect(strip.centre(translation: CGSize(width: -40, height: -300)) == CGPoint(x: strip.frame.midX, y: strip.frame.midY - 300))
+    }
+
+    /// The iPhone Duo's clock and signal stand down one side, outside the safe area. No edge, drag or
+    /// panel puts any of the toolbar there, whichever side it is.
+    @Test(arguments: DisplayEdge.allCases, [
+        ViewInsets(top: 20, bottom: 21, right: 76), ViewInsets(top: 20, left: 76, bottom: 21),
+        ViewInsets(top: 62, bottom: 34), ViewInsets(left: 62, bottom: 21, right: 62),
+    ])
+    func nothingCrossesTheSafeArea(_ edge: DisplayEdge, safe: ViewInsets) {
+        let folded = CGSize(width: 458, height: 678), unfolded = CGSize(width: 951, height: 678), phone = CGSize(width: 402, height: 874)
+        for size in [folded, CGSize(width: folded.height, height: folded.width), unfolded, phone] {
+            let area = CGRect(x: safe.left, y: safe.top, width: size.width - safe.left - safe.right, height: size.height - safe.top - safe.bottom)
+            for (collapsed, fraction) in [(false, 0.5), (true, 0), (true, 0.5), (true, 1)] {
+                for rowStart in [nil, size.width / 2 + 14] {
+                    let strip = ControlStripLayout(
+                        bounds: ControlStripLayout.bounds(in: size, safe: safe), position: .init(edge: edge, fraction: fraction),
+                        collapsed: collapsed, contents: mac, rowStart: rowStart, rowMargin: 4
+                    )
+                    #expect(area.contains(strip.frame))
+                    #expect(strip.plan.length(of: mac) <= (strip.vertical ? strip.frame.height : strip.frame.width) || collapsed || strip.plan.isJoined)
+                    for (x, y) in [(-900.0, 0.0), (900, 0), (0, -900), (0, 900), (900, -900), (-60, 60)] {
+                        let centre = strip.centre(translation: CGSize(width: x, height: y))
+                        #expect(area.contains(strip.frame.offsetBy(dx: centre.x - strip.frame.midX, dy: centre.y - strip.frame.midY)))
+                    }
+                    let panel = CGSize(width: 200, height: 80)
+                    let centre = strip.panelCentre(beside: strip.frame, size: panel)
+                    #expect(area.contains(CGRect(x: centre.x - 100, y: centre.y - 40, width: 200, height: 80)))
+                }
+            }
+        }
     }
 
     @Test func aTransferTakesAButtonInTheHandle() {
         var contents = mac
         contents.isTransferring = true
         #expect(layout(.bottom, in: bounds, collapsed: true, contents: contents).frame.width == 132)
-        #expect(layout(.bottom, in: phone, contents: contents).plan.showsZoom)
+        #expect(layout(.bottom, in: phone, contents: contents).plan.showsKeys)
     }
 
     @Test func aFoldLimitsTheRestingRowButIsNeverASnapEdge() {
@@ -92,28 +125,8 @@ import Testing
             let drag = CGSize(width: 300 - strip.frame.midX, height: -550)
             #expect(strip.centre(translation: drag).x == 300)
             let drop = strip.drop(at: CGPoint(x: 300, y: 18), translation: drag)
-            #expect(drop == ControlStripPosition(edge: .top, fraction: 0))
+            #expect(drop == ControlStripPosition(edge: .top, fraction: collapsed ? 0 : 0.5))
         }
-    }
-
-    @Test func aShortSystemColumnDoesNotMoveTheTopSnapEdge() {
-        let column = CGRect(x: 0, y: 140, width: 44, height: 200)
-        let strip = ControlStripLayout(bounds: bounds, position: ControlStripPosition(edge: .left), collapsed: true,
-                                       contents: mac, systemColumn: column)
-        #expect(column.contains(strip.frame))
-        let drop = strip.drop(at: CGPoint(x: 22, y: 120), translation: CGSize(width: 0, height: -120))
-        #expect(drop == ControlStripPosition(edge: .left, fraction: 0))
-    }
-
-    /// The folded Duo's column starts below its clock.
-    @Test func theToolbarStaysInTheSystemColumn() {
-        let area = CGRect(x: 8, y: 98, width: 366, height: 540)
-        let column = CGRect(x: 402, y: 166, width: 44, height: 470)
-        let standard = layout(.right, in: area)
-        #expect(standard.fits(columnOf: column.height) && !standard.fits(columnOf: 200))
-        #expect(layout(.right, in: area, collapsed: true).fits(columnOf: 88))
-        let strip = ControlStripLayout(bounds: area, position: .init(edge: .right), collapsed: false, contents: mac, systemColumn: column)
-        #expect(strip.frame == column && strip.isSplit && strip.plan.showsKeys)
     }
 
     @Test func invalidFractionsCentreTheStrip() {
@@ -121,7 +134,7 @@ import Testing
     }
 
     @Test func draggingPastACornerStopsAtTheSafeArea() {
-        let strip = layout(.bottom, in: phone)
+        let strip = layout(.bottom, in: phone, collapsed: true)
         let translation = CGSize(width: -700, height: 500)
         let centre = strip.centre(translation: translation)
         #expect(centre.x == phone.minX + strip.frame.width / 2)

@@ -90,13 +90,14 @@ extension XCUIApplication {
     /// An item of the open More menu, scrolled into view: a phone is too short for the whole menu.
     func menuItem(_ title: String, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
         let item = buttons[title].firstMatch
-        let (first, second) = (buttons["Full Screen"].firstMatch, buttons["Compose Text…"].firstMatch)
+        let landmarks = ["Full Screen", "Compose Text…", "Desktop Only", "Mission Control", "Lock Screen", "Keyboard Shortcuts"]
         _ = item.waitForExistence(timeout: 3)
+        var isUpwards: Bool?
         for _ in 0..<5 where !(item.exists && item.isHittable) {
-            let rows = [first, second, buttons["Desktop Only"].firstMatch, buttons["Mission Control"].firstMatch].filter { $0.exists && $0.isHittable }
-            guard rows.count > 1, let from = rows.last else { break }
+            let rows = landmarks.map { buttons[$0].firstMatch }.filter { $0.exists && $0.isHittable }
             // Above a toolbar at the bottom, the menu runs upwards from its first item.
-            let isUpwards = rows[0].frame.midY > rows[1].frame.midY
+            if isUpwards == nil, rows.count > 1 { isUpwards = rows[0].frame.midY > rows[1].frame.midY }
+            guard let isUpwards, let from = rows.last else { break }
             let start = from.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
             start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: isUpwards ? 220 : -220)))
         }

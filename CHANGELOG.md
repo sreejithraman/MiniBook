@@ -7,9 +7,11 @@ made from the section for its version, so write entries as plain text for tester
 ## 1.1.0
 
 - The toolbar is now in groups: your computer, zoom and More, then your apps or workspaces, then the
-  keys you use most, then the keyboard and trackpad. On a wide screen each group floats on its own, so
-  more of the desktop shows between them. On a phone held upright they join into one bar. Drag the
-  double chevron to move them all to another edge.
+  keys you use most, then the keyboard and trackpad. Each group floats on its own, so more of the
+  desktop shows between them. Where there's less room, some buttons move into More. Drag the double
+  chevron to move them all to another edge.
+- On an iPhone Duo folded shut, the toolbar is along the bottom and stays clear of the clock and
+  signal, wherever you move it.
 - Switch apps on a Mac from the toolbar: press the apps button, slide and lift. MiniBook holds ⌘Tab
   while you slide, so you see the Mac's own switcher. Tap the button for the Mac's Apps page. On an
   Omarchy desktop it shows your workspace instead: slide to another, or tap for the Workspaces page.

@@ -13,7 +13,7 @@ final class MacAppsTests: XCTestCase {
     @MainActor
     func testAppsAreSwitchedToAndQuitOverSSH() {
         let app = XCUIApplication.minibook(scenario: "mac-apps", autoConnect: true)
-        app.buttons["show-apps"].waitToExist(30).tap()
+        app.element("desktop-zone").waitToExist(30).tap()
         app.buttons["apps-show"].waitToExist().tap()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
         let mail = app.buttons["app-com.apple.mail"].waitToExist()
@@ -37,7 +37,7 @@ final class MacAppsTests: XCTestCase {
     @MainActor
     func testTheMacIsPutToSleepOnlyOnceConfirmed() {
         let app = XCUIApplication.minibook(scenario: "mac-apps", autoConnect: true)
-        app.buttons["show-apps"].waitToExist(30).tap()
+        app.element("desktop-zone").waitToExist(30).tap()
         app.buttons["apps-show"].waitToExist().tap()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
         app.buttons["mac-sleep"].waitToExist().tap()
@@ -58,7 +58,7 @@ final class MacAppsTests: XCTestCase {
     @MainActor
     func testWithoutSSHThePageExplainsRemoteLoginAndPressesKeys() {
         let app = XCUIApplication.minibook(autoConnect: true)
-        app.buttons["show-apps"].waitToExist(30).tap()
+        app.element("desktop-zone").waitToExist(30).tap()
         app.element("mac-apps-without-ssh").waitToExist()
         XCTAssertFalse(app.buttons["apps-show"].exists)
         app.buttons["mac-apps-appSwitcher"].waitToExist().tap()

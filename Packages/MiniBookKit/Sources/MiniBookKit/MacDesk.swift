@@ -388,18 +388,23 @@ public final class MacDesk {
     /// A view that shows the apps appeared. Balance with ``endWatching()``.
     public func beginWatching() {
         watchers += 1
-        if watchers == 1 { restart() }
+        if watchers == 1 { watchingChanged() }
     }
 
     public func endWatching() {
         watchers -= 1
-        if watchers == 0 { restart() }
+        if watchers == 0 { watchingChanged() }
     }
 
     /// Nothing is asked while the app is in the background.
     func setPaused(_ paused: Bool) {
         guard isPaused != paused else { return }
         isPaused = paused
+        watchingChanged()
+    }
+
+    private func watchingChanged() {
+        lapse()
         restart()
     }
 
@@ -476,10 +481,7 @@ public final class MacDesk {
     private func restart(after delay: Duration? = nil) {
         watch?.cancel()
         watch = nil
-        guard line != nil, isWatched else {
-            lapse()
-            return
-        }
+        guard line != nil, isWatched else { return }
         let clock = clock
         watch = Task { [weak self] in
             if let delay {

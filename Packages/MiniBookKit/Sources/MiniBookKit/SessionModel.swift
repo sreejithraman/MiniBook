@@ -1531,7 +1531,7 @@ public final class SessionModel: Identifiable {
             break
         }
         perform(shortcut.shortcut)
-        if shortcut == .appSwitcher { macDesk.switchedApps() } else { macDesk.changeSent() }
+        macDesk.changeSent()
     }
 
     // MARK: User intents — session
@@ -3125,6 +3125,7 @@ public final class SessionModel: Identifiable {
             self?.finishShortcut()
         }
         activeShortcut = (release, timer)
+        if shortcut.key == .tab, shortcut.modifiers.hasCommand { macDesk.switchedApps() }
     }
 
     // MARK: Switching apps
@@ -3142,8 +3143,8 @@ public final class SessionModel: Identifiable {
         pendingModifiers.removeAll()
         if !uiState.modifiers.isEmpty { send(updateLatch { $0.releaseAll() }) }
         sendKeyPresses(keyboard.releaseAll())
-        sendKeyPresses(keyboard.keyDown(.leftCommand, source: .onScreen))
         appSwitchOffset = 0
+        sendKeyPresses(keyboard.keyDown(.leftCommand, source: .onScreen))
         moveAppSwitch(to: 1)
     }
 
@@ -3154,7 +3155,9 @@ public final class SessionModel: Identifiable {
         appSwitchOffset = offset
         let isBack = offset < current
         if isBack { sendKeyPresses(keyboard.keyDown(.leftShift, source: .onScreen)) }
-        for _ in 0..<abs(offset - current) { send(translator.stroke(.tab, modifiers: keyboard.modifiers)) }
+        for _ in 0..<abs(offset - current) {
+            send(translator.stroke(.tab, modifiers: isBack ? [.leftCommand, .leftShift] : .leftCommand))
+        }
         if isBack { sendKeyPresses(keyboard.keyUp(.leftShift, source: .onScreen)) }
     }
 
@@ -3166,7 +3169,8 @@ public final class SessionModel: Identifiable {
         macDesk.switchedApps()
     }
 
-    /// Lets go of ⌘ on the app that was in front, so that nothing switches.
+    /// Lets go of ⌘ on the app that was in front, so that nothing switches. Any other input does this
+    /// first: ⌘ is down for the slide alone, and Shift would turn it around.
     public func cancelAppSwitch() {
         moveAppSwitch(to: 0)
         finishAppSwitch()
@@ -3219,6 +3223,7 @@ public final class SessionModel: Identifiable {
     private func beginKeyPress(_ key: KeyCode, characters: String? = nil,
                                charactersIgnoringModifiers: String? = nil, source: KeyboardState.Source) -> Bool {
         guard acceptsInput else { return false }
+        cancelAppSwitch()
         if key.modifier == nil { commitAccessoryModifiers() }
         let events = keyboard.keyDown(key, characters: characters, charactersIgnoringModifiers: charactersIgnoringModifiers, source: source)
         guard !events.isEmpty else { return false }
@@ -3412,6 +3417,7 @@ public final class SessionModel: Identifiable {
     /// ⌘V for the remote machine. If ⌘ is already down there (held on a hardware keyboard, or
     /// latched on screen) only V is pressed, so ⌘ is not let go of under the user's finger.
     private func pasteKeys() -> (events: [InputEvent], usesOneShots: Bool) {
+        cancelAppSwitch()
         finishShortcut()
         if keyboard.modifiers.hasCommand {
             commitAccessoryModifiers()
@@ -3431,6 +3437,7 @@ public final class SessionModel: Identifiable {
     }
 
     private func commitAccessoryModifiers() {
+        cancelAppSwitch()
         guard !pendingModifiers.isEmpty else { return }
         for modifier in ModifierLatch.Modifier.allCases {
             guard let consume = pendingModifiers.removeValue(forKey: modifier) else { continue }
@@ -3443,6 +3450,7 @@ public final class SessionModel: Identifiable {
     /// keys pass `.right`, so the remote machine sees the right-hand key.
     public func tapModifier(_ modifier: ModifierLatch.Modifier, side: ModifierLatch.Side = .left) {
         guard acceptsInput else { return }
+        cancelAppSwitch()
         send(updateLatch { $0.tap(modifier, side: side) })
     }
 
@@ -3494,10 +3502,6 @@ public final class SessionModel: Identifiable {
             heldDuringPaste.append(.event(event, isSecret: isSecret))
         } else {
             transmit(event, isSecret: isSecret)
-        }
-        // The Mac switches as soon as any ⌘ comes up, one pressed on a keyboard meanwhile included.
-        if appSwitchOffset != nil, case .key(let key) = event, key.phase == .up, key.key?.modifier?.hasCommand == true {
-            finishAppSwitch()
         }
     }
 

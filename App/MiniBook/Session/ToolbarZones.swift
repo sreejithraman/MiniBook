@@ -20,6 +20,7 @@ extension SessionModel {
             hasDisplays: layout.displays.count > 1,
             pinnedCount: SessionCommandCatalog.pinnedCommands(in: context).count,
             pageCount: offersInput ? deckPages.count : 0,
+            hasDesktopPage: offersInput && desktopPage != nil,
             isTransferring: transfers.hasActivity,
             isLaptopRow: isLaptopRow,
             hasKeyPreviewToggle: hasKeyPreviewToggle
@@ -79,8 +80,7 @@ struct ComputerMenu: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            .frame(minWidth: plan.showsNames ? contents.computerLength : 36,
-                   maxWidth: plan.showsNames ? contents.computerLength : ToolbarPlan.button, minHeight: ToolbarPlan.button)
+            .frame(width: plan.showsNames ? contents.computerLength : ToolbarPlan.button, height: ToolbarPlan.button)
             .contentShape(.rect)
         }
         .dynamicTypeSize(...ToolbarName.largest)
@@ -135,7 +135,10 @@ struct DesktopZone: View {
     @State private var icons = AppIconImages()
     @State private var taps = SecondTap()
 
-    private static let space = NamedCoordinateSpace.named("desktop-zone")
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    /// Not the zone's own: a transfer's progress can come or go beside it under the finger.
+    private static let space = NamedCoordinateSpace.named("session-stage")
     private static let symbol: CGFloat = 26
 
     var body: some View {
@@ -152,10 +155,15 @@ struct DesktopZone: View {
         }
         .foregroundStyle(.primary)
         .frame(width: vertical ? ToolbarPlan.button : length, height: vertical ? length : ToolbarPlan.button)
-        .background { Capsule().fill(.white.opacity(isOpen ? 0.3 : isPressed ? 0.2 : 0.12)).padding(vertical ? .horizontal : .vertical, 4) }
+        .background {
+            // Without a button in the switch, its page is this one's to mark.
+            let isMarked = !plan.showsDesktopPage && session.desktopPage == session.deckPage
+            Capsule().fill(isMarked && !isOpen ? Color.prominentFill : .white.opacity(isOpen ? 0.3 : isPressed ? 0.2 : 0.12))
+                .padding(vertical ? .horizontal : .vertical, 4)
+        }
         .contentShape(.rect)
-        .coordinateSpace(Self.space)
-        .gesture(PressAndSlide(space: Self.space, isPressed: $isPressed, onChange: follow))
+        // The largest text sizes show a control's name large while it is held.
+        .gesture(PressAndSlide(space: Self.space, opensOnHold: !textSize.isAccessibilitySize, isPressed: $isPressed, onChange: follow))
         .sensoryFeedback(.selection, trigger: session.appSwitchOffset) { _, new in new != nil }
         .sensoryFeedback(.selection, trigger: workspaces?.selected) { _, new in new != nil }
         // The number on it is as fresh as the map's.
@@ -256,14 +264,14 @@ private struct DesktopZoneAccessibility: ViewModifier {
     let tap: () -> Void
 
     func body(content: Content) -> some View {
+        let isShown = session.desktopPage != nil && session.desktopPage == session.deckPage
         let element = content
             .accessibilityElement(children: .ignore)
-            .accessibilityAddTraits(.isButton)
+            .accessibilityAddTraits(isShown ? [.isButton, .isSelected] : .isButton)
             .accessibilityLabel(title)
             .accessibilityAction { tap() }
             .accessibilityShowsLargeContentViewer { Label(title, systemImage: DesktopZone.systemImage(for: session)) }
             .accessibilityIdentifier("desktop-zone")
-        let isShown = session.desktopPage != nil && session.desktopPage == session.deckPage
         if session.showsWorkspaceStrip {
             let hinted = element.accessibilityHint(isShown ? "Hides the workspaces" : "Shows the workspaces")
             if let current = session.desk.state?.currentWorkspace {

@@ -67,6 +67,24 @@ final class ToolbarZoneTests: XCTestCase {
         XCTAssertTrue(map.waitForNonExistence(timeout: 5))
     }
 
+    /// On every device, a phone held upright included.
+    @MainActor
+    func testTheToolbarIsThreeIslandsWithFullSizeButtons() {
+        let app = connect()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        let strip = app.element("control-strip")
+        let controls = strip.children(matching: .button).allElementsBoundByIndex.map(\.frame)
+        for frame in controls {
+            XCTAssertTrue(strip.frame.insetBy(dx: -0.5, dy: -0.5).contains(frame), "\(frame)")
+            XCTAssertTrue(frame.width >= 43.5 && frame.height >= 43.5, "\(frame)")
+        }
+        let isAcross = strip.frame.width > strip.frame.height
+        let gaps = zip(controls, controls.dropFirst()).map { isAcross ? $1.minX - $0.maxX : $1.minY - $0.maxY }
+        // At least 12 points between two islands, and one's padding: an island of one button counts its own
+        // in the button. Within an island, a divider is 9.
+        XCTAssertEqual(gaps.count { $0 >= 15.5 }, 2, "\(gaps)")
+    }
+
     @MainActor
     func testPinnedKeysAreOnTheToolbarOrBehindKeys() {
         let app = connect()

@@ -613,10 +613,14 @@ import Testing
     /// The toolbar names the app in front only while it is known to be: not what the page last saw
     /// before it closed, nor what was in front before a ⌘Tab.
     @Test func theToolbarNamesNoAppUntilTheMacHasSaidWhichIsInFront() async throws {
-        let scripted = ScriptedMac(), isHeldUp = Mutex(false)
+        let scripted = ScriptedMac(), isHeldUp = Mutex(false), held = Mutex(0)
+        // A look held up answers with what it saw as it was asked.
         let (model, _, _) = try await showingApps { command in
+            let answer = scripted.run(command)
+            guard isHeldUp.withLock({ $0 }) else { return answer }
+            held.withLock { $0 += 1 }
             while isHeldUp.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(5)) }
-            return scripted.run(command)
+            return answer
         }
         defer { model.disconnect() }
         #expect(model.shownFrontApp == nil && model.frontAppID != nil, "nothing is watching yet")
@@ -625,13 +629,17 @@ import Testing
         model.macDesk.endWatching()
         #expect(model.shownFrontApp == nil)
 
-        _ = scripted.run(#"open -b "com.apple.mail""#)
+        // One look is still on its way from before the page opened again.
         isHeldUp.withLock { $0 = true }
+        let early = Task { await model.macDesk.look() }
+        try await waitUntil { held.withLock { $0 } == 1 }
+        _ = scripted.run(#"open -b "com.apple.mail""#)
         model.macDesk.beginWatching()
         defer { model.macDesk.endWatching() }
-        try await Task.sleep(for: .milliseconds(50))
         #expect(model.shownFrontApp == nil && model.frontAppID == "com.apple.Safari")
         isHeldUp.withLock { $0 = false }
+        _ = await early.value
+        #expect(model.shownFrontApp?.name != "Safari")
         try await waitUntil { model.shownFrontApp?.name == "Mail" }
 
         model.beginAppSwitch()
@@ -639,7 +647,8 @@ import Testing
         #expect(model.shownFrontApp == nil)
         _ = scripted.run(#"open -b "com.apple.Music""#)
         try await waitUntil { model.shownFrontApp?.name == "Music" }
-        model.switchToPreviousApp()
+        // The same keys from More's Keyboard Shortcuts.
+        model.perform(try #require(ShortcutCatalog.shortcut(withID: "system.appSwitcher")))
         #expect(model.shownFrontApp == nil)
     }
 

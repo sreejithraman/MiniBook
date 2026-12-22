@@ -5,10 +5,12 @@ import MiniBookKit
 import SwiftUI
 
 /// The keyboard, the trackpad and, on an Omarchy desktop, the map of its workspaces or, on a Mac, its
-/// apps, always in this order. A tap shows one and, again, hides it. A finger that slides along the switch takes the one
-/// it lifts from.
+/// apps, always in this order. A tap shows one and, again, hides it. A finger that slides along the
+/// switch takes the one it lifts from.
 struct PanelSwitch: View {
     let session: SessionModel
+    /// Without the desktop's own where the Desktop zone has to do for it.
+    let pages: [DeckPage]
     var vertical = false
     @Binding var isPressed: Bool
     /// Told before a choice moves the toolbar from under the finger.
@@ -22,12 +24,12 @@ struct PanelSwitch: View {
     private static let space = NamedCoordinateSpace.named("panel-switch")
 
     var body: some View {
-        PanelSwitchFace(session: session, target: target, vertical: vertical, choose: choose)
+        PanelSwitchFace(session: session, pages: pages, target: target, vertical: vertical, choose: choose)
             .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
             .coordinateSpace(Self.space)
             .gesture(PressAndSlide(space: Self.space, isPressed: $isPressed) { phase, location in
                 let page = PanelSwitchFace.page(
-                    at: location, in: size, of: session.deckPages, vertical: vertical, isReversed: layoutDirection == .rightToLeft
+                    at: location, in: size, of: pages, vertical: vertical, isReversed: layoutDirection == .rightToLeft
                 )
                 switch phase {
                 case .tapped:
@@ -69,6 +71,7 @@ struct SecondTap {
 /// What the switch looks like, also while it is open over the row of keys.
 struct PanelSwitchFace: View {
     let session: SessionModel
+    let pages: [DeckPage]
     /// The one under a sliding finger.
     var target: DeckPage?
     var vertical = false
@@ -82,7 +85,7 @@ struct PanelSwitchFace: View {
         // Folded like a laptop one of them always shows.
         let isDocked = session.uiState.isDeckDocked
         layout {
-            ForEach(session.deckPages, id: \.self) { page in
+            ForEach(pages, id: \.self) { page in
                 let isShown = page == shown
                 page.glyph
                     .foregroundStyle(page == target ? Color.black : .primary)
@@ -151,7 +154,7 @@ struct PanelButton: View {
             .accessibilityIdentifier(page.controlIdentifier)
             .overlay(alignment: .trailing) {
                 if isOpen {
-                    PanelSwitchFace(session: session, target: target) { _ in }
+                    PanelSwitchFace(session: session, pages: session.deckPages, target: target) { _ in }
                         .background(Color(white: 0.17), in: .capsule)
                         .overlay { Capsule().strokeBorder(.white.opacity(0.18)) }
                         .environment(\.colorScheme, .dark)

@@ -308,7 +308,8 @@ final class SessionFlowTests: XCTestCase {
         centre.press(forDuration: 0.05, thenDragTo: centre.withOffset(further))
         XCTAssertTrue(waitForRemoteDisplayValue(app) { !$0.contains(fitted) })
         // And all the way back, near as the toolbar's end is.
-        centre.press(forDuration: 0.05, thenDragTo: centre.withOffset(CGVector(dx: -further.dx, dy: -further.dy)))
+        let back = CGVector(dx: further.dx == 0 ? 0 : -max(80, zoom.frame.midX - strip.minX), dy: further.dy == 0 ? 0 : strip.maxY - zoom.frame.midY)
+        centre.press(forDuration: 0.05, thenDragTo: centre.withOffset(back))
         XCTAssertTrue(app.waitForRemoteDisplay(containing: fitted))
         centre.press(forDuration: 0.05, thenDragTo: centre.withOffset(further))
         XCTAssertTrue(waitForRemoteDisplayValue(app) { !$0.contains(fitted) })
@@ -335,8 +336,9 @@ final class SessionFlowTests: XCTestCase {
     func testTheKeyboardRowGoesBackToThePanelUsedLast() {
         let app = XCUIApplication.minibook(scenario: "omarchy", autoConnect: true)
         let keyboard = app.buttons["show-system-keyboard"].waitToExist(30)
-        // The finger takes the panel it lifts from.
-        keyboard.press(forDuration: 0.4, thenDragTo: app.buttons["show-workspaces"])
+        // The finger takes the panel it lifts from. A narrow toolbar has the map only on the Desktop zone.
+        let workspaces = app.buttons["show-workspaces"]
+        if workspaces.exists { keyboard.press(forDuration: 0.4, thenDragTo: workspaces) } else { app.element("desktop-zone").tap() }
         let map = app.element("workspace-map").waitToExist()
         app.buttons["hide-panel"].waitToExist().tap()
         XCTAssertTrue(map.waitForNonExistence(timeout: 5))
@@ -350,7 +352,7 @@ final class SessionFlowTests: XCTestCase {
     @MainActor
     func testTheTrackpadUnderTheMapGrowsOverItWhileAFingerCrossesIt() {
         let app = XCUIApplication.minibook(scenario: "omarchy", autoConnect: true)
-        app.buttons["show-workspaces"].waitToExist(30).tap()
+        app.element("desktop-zone").waitToExist(30).tap()
         let workspace = app.buttons["workspace-2"].waitToExist()
         let start = app.element("deck-trackpad").waitToExist().coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
         start.press(forDuration: 0.05, thenDragTo: workspace.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
@@ -1158,7 +1160,7 @@ final class SessionFlowTests: XCTestCase {
     @MainActor
     func testAWindowIsDraggedToAnotherWorkspaceOnTheMap() {
         let app = XCUIApplication.minibook(scenario: "omarchy", autoConnect: true, extra: ["-MiniBookFoldOverride", "docked"])
-        app.buttons["show-workspaces"].waitToExist().tap()
+        app.element("desktop-zone").waitToExist().tap()
         app.buttons["map-show-windows"].waitToExist().tap()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
         // Alone on its workspace, so that it has a tile on the smallest phone too.
@@ -1175,7 +1177,7 @@ final class SessionFlowTests: XCTestCase {
     @MainActor
     func testWindowsOffEveryScreenAreBroughtBackOrClosedFromTheMap() {
         let app = XCUIApplication.minibook(scenario: "omarchy", autoConnect: true, extra: ["-MiniBookFoldOverride", "docked"])
-        app.buttons["show-workspaces"].waitToExist().tap()
+        app.element("desktop-zone").waitToExist().tap()
         app.buttons["map-show-windows"].waitToExist().tap()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
         let offScreen = app.buttons["off-screen-windows"].waitToExist()

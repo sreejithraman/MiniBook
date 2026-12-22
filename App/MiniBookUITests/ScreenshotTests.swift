@@ -586,11 +586,14 @@ final class ScreenshotTests: XCTestCase {
         capture("76-toolbar-omarchy", scenario: "omarchy", autoConnect: true) { app in
             app.element("desktop-zone").waitToExist(30)
         }
-        capture("77-toolbar-down-the-side", autoConnect: true) { app in
-            waitForSession(app)
-            let left = app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.5))
-            app.buttons["collapse-controls"].waitToExist().coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-                .press(forDuration: 0.15, thenDragTo: left)
+        // The iPhone Duo has its clock and signal down one of them.
+        for (name, x) in [("77-toolbar-down-the-side", 0.06), ("88-toolbar-down-the-other-side", 0.94)] {
+            capture(name, autoConnect: true) { app in
+                waitForSession(app)
+                let side = app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.5))
+                app.buttons["collapse-controls"].waitToExist().coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                    .press(forDuration: 0.15, thenDragTo: side)
+            }
         }
         capture("79-toolbar-keys-open", autoConnect: true) { app in
             waitForSession(app)
@@ -754,7 +757,7 @@ final class ScreenshotTests: XCTestCase {
     @MainActor
     func testWorkspaceMap() {
         capture("52-session-workspace-map", scenario: "omarchy", autoConnect: true) { app in
-            app.buttons["show-workspaces"].waitToExist(30).tap()
+            app.element("desktop-zone").waitToExist(30).tap()
             app.buttons["map-show-windows"].waitToExist().tap()
             app.buttons["Trust"].firstMatch.waitToExist().tap()
             app.buttons["window-0xc1"].waitToExist()
@@ -764,13 +767,13 @@ final class ScreenshotTests: XCTestCase {
     @MainActor
     func testMacApps() {
         capture("60-session-mac-apps", scenario: "mac-apps", autoConnect: true) { app in
-            app.buttons["show-apps"].waitToExist(30).tap()
+            app.element("desktop-zone").waitToExist(30).tap()
             app.buttons["apps-show"].waitToExist().tap()
             app.buttons["Trust"].firstMatch.waitToExist().tap()
             app.buttons["app-com.apple.mail"].waitToExist()
         }
         capture("60b-session-mac-apps-more-menu", scenario: "mac-apps", autoConnect: true) { app in
-            app.buttons["show-apps"].waitToExist(30).tap()
+            app.element("desktop-zone").waitToExist(30).tap()
             app.buttons["apps-show"].waitToExist()
             app.showControls()
             app.buttons["more-menu"].waitToExist().tap()
@@ -781,7 +784,7 @@ final class ScreenshotTests: XCTestCase {
     @MainActor
     func testMacAppsWithoutSSH() {
         capture("61-session-mac-apps-without-ssh", autoConnect: true) { app in
-            app.buttons["show-apps"].waitToExist(30).tap()
+            app.element("desktop-zone").waitToExist(30).tap()
             app.element("mac-apps-without-ssh").waitToExist()
         }
     }

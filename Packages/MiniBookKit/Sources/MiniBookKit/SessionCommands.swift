@@ -126,6 +126,8 @@ public enum SessionCommand: Sendable, Hashable {
     case pinnedKeys
     /// A menu of how the session is connected, where the toolbar has no room for the computer's own.
     case connection
+    /// Shows or hides the desktop's own page, where the toolbar has no room for its button.
+    case desktopPage(DeckPage)
 
     /// Stable across launches and versions, for anything that saves or names a command.
     public var id: String {
@@ -158,6 +160,7 @@ public enum SessionCommand: Sendable, Hashable {
         case .shortcut(let shortcut): shortcut.id
         case .pinnedKeys: "pinnedKeys"
         case .connection: "connection"
+        case .desktopPage(let page): "panel.\(page)"
         }
     }
 
@@ -206,6 +209,8 @@ public enum SessionCommand: Sendable, Hashable {
         case .shortcut(let shortcut): shortcut.title
         case .pinnedKeys: String(localized: "Keys", bundle: #bundle)
         case .connection: String(localized: "Connection", bundle: #bundle)
+        case .desktopPage(.workspaces): String(localized: "Workspaces", bundle: #bundle)
+        case .desktopPage: String(localized: "Apps", bundle: #bundle)
         }
     }
 
@@ -252,6 +257,8 @@ public enum SessionCommand: Sendable, Hashable {
         case .shortcut(let shortcut): Self.shortcutSymbols[shortcut.id]
         case .pinnedKeys: "command"
         case .connection: "info.circle"
+        case .desktopPage(.workspaces): "rectangle.split.3x1"
+        case .desktopPage: "square.grid.2x2"
         }
     }
 
@@ -288,6 +295,7 @@ public enum SessionCommand: Sendable, Hashable {
         case .gestureGuide: "guide-in-menu"
         case .pinnedKeys: "pinned-keys"
         case .connection: "connection-details"
+        case .desktopPage: "desktop-page"
         // The paste and zoom controls, the pinned keys, the keys row and the workspace strip name their
         // own parts.
         case .paste, .zoom, .remoteAction, .keyboardShortcuts, .disconnect, .accessoryPage, .key, .modifier, .omarchy, .shortcut: nil
@@ -320,7 +328,7 @@ public enum SessionCommand: Sendable, Hashable {
         case .pictureInPicture: CommandAvailability(requires: .pictureInPicture)
         case .highDynamicRange: CommandAvailability(requires: .highPerformance, enabledBy: .highDynamicRange)
         case .curtain: CommandAvailability(requires: .curtain, enabledBy: .curtainControl)
-        case .keyboardShortcuts, .key, .modifier, .shortcut, .pinnedKeys: CommandAvailability(enabledBy: .input)
+        case .keyboardShortcuts, .key, .modifier, .shortcut, .pinnedKeys, .desktopPage: CommandAvailability(enabledBy: .input)
         case .gestureGuide: CommandAvailability(enabledBy: .sheets)
         case .remoteAction: CommandAvailability(enabledBy: .input)
         case .omarchy: CommandAvailability(desktops: [.omarchy], enabledBy: .input)
@@ -420,10 +428,12 @@ public struct SessionCommandContext: Sendable, Hashable {
     public var accessoryPage: AccessoryPage
     /// A transfer's progress is on the toolbar, and opens Files.
     public var isTransferring: Bool
+    /// The page of its own that the desktop has: its workspaces or its apps.
+    public var desktopPage: DeckPage?
 
     public init(desktop: DesktopKind = .mac, capabilities: CommandCapabilities = [], remoteActions: [RemoteAction] = [],
                 isWindowed: Bool = false, isDeckDocked: Bool = false, canCollapseControls: Bool = false,
-                accessoryPage: AccessoryPage = .keys, isTransferring: Bool = false) {
+                accessoryPage: AccessoryPage = .keys, isTransferring: Bool = false, desktopPage: DeckPage? = nil) {
         self.desktop = desktop
         self.capabilities = capabilities
         self.remoteActions = remoteActions
@@ -432,6 +442,7 @@ public struct SessionCommandContext: Sendable, Hashable {
         self.canCollapseControls = canCollapseControls
         self.accessoryPage = accessoryPage
         self.isTransferring = isTransferring
+        self.desktopPage = desktopPage
     }
 }
 
@@ -486,6 +497,7 @@ public enum SessionCommandCatalog {
             }
         }
         if plan?.showsTouchMode != true { main.append(.toggleInputMode) }
+        if plan?.showsDesktopPage == false, let page = context.desktopPage { main.append(.desktopPage(page)) }
         main.append(.paste)
         // A window is always full screen, and so is the upper pane.
         if !context.isWindowed, !context.isDeckDocked { main.append(.fullScreen) }
@@ -602,7 +614,7 @@ extension SessionModel {
             desktop: desktopKind, capabilities: capabilities, remoteActions: features.remoteActions,
             isWindowed: uiState.isWindowed, isDeckDocked: uiState.isDeckDocked,
             canCollapseControls: uiState.canCollapseControls && deckPage != nil,
-            accessoryPage: uiState.accessoryPage, isTransferring: transfers.hasActivity
+            accessoryPage: uiState.accessoryPage, isTransferring: transfers.hasActivity, desktopPage: offersInput ? desktopPage : nil
         )
     }
 
@@ -617,6 +629,7 @@ extension SessionModel {
         case .dictate: isDictating
         case .highDynamicRange: isHDREnabled && isHDRAvailable
         case .curtain: features.isCurtained
+        case .desktopPage(let page): deckPage == page
         default: false
         }
     }
@@ -647,6 +660,7 @@ extension SessionModel {
         // On another desktop the shortcut would still be typed: Close is Command-W on a Mac.
         case .omarchy(let shortcut): if desktopKind == .omarchy { perform(shortcut) }
         case .shortcut(let shortcut): perform(shortcut)
+        case .desktopPage(let page): if isOn(command) { setInputPanel(.hidden) } else { setDeckPage(page) }
         case .paste, .view, .quality, .keyboardShortcuts, .pinnedKeys, .connection: break
         }
     }

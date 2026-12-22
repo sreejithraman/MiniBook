@@ -13,6 +13,8 @@ struct PressAndSlide: UIGestureRecognizerRepresentable {
     enum Phase { case tapped, opened, moved, lifted, cancelled }
 
     let space: NamedCoordinateSpace
+    /// Off, only sliding opens it, and one held still is as good as tapped.
+    var opensOnHold = true
     @Binding var isPressed: Bool
     let onChange: (Phase, CGPoint) -> Void
 
@@ -22,6 +24,7 @@ struct PressAndSlide: UIGestureRecognizerRepresentable {
 
     func updateUIGestureRecognizer(_ recognizer: PressAndSlideRecognizer, context: Context) {
         recognizer.onPress = { isPressed = $0 }
+        recognizer.opensOnHold = opensOnHold
     }
 
     func handleUIGestureRecognizerAction(_ recognizer: PressAndSlideRecognizer, context: Context) {
@@ -46,6 +49,7 @@ final class PressAndSlideRecognizer: UIGestureRecognizer {
     static let slop: CGFloat = 6
 
     var onPress: (Bool) -> Void = { _ in }
+    var opensOnHold = true
     private(set) var isTap = false
     /// From where the finger came down.
     private(set) var travel = CGSize.zero
@@ -61,7 +65,7 @@ final class PressAndSlideRecognizer: UIGestureRecognizer {
         onPress(true)
         timer = Task { [weak self] in
             try? await Task.sleep(for: Self.hold)
-            guard let self, !Task.isCancelled, self.state == .possible else { return }
+            guard let self, !Task.isCancelled, self.opensOnHold, self.state == .possible else { return }
             self.state = .began
         }
     }

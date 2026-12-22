@@ -49,50 +49,16 @@ struct RemoteDisplayStage: View {
         return max(ui.bottomObstruction, safe.bottom + KeyboardAccessoryView.height)
     }
 
-    private func controlStrip(in size: CGSize, safe: ViewInsets, side: DisplayEdge?, proxy: GeometryProxy) -> ControlStripLayout {
+    private func controlStrip(in size: CGSize, safe: ViewInsets) -> ControlStripLayout {
         let ui = session.uiState
-        let left = safe.left + 8
-        // In a window the system controls occupy a top corner inside the safe area.
-        let top = safe.top + (ui.isWindowed ? 44 : 8)
-        let bounds = CGRect(
-            x: left, y: top,
-            width: max(44, size.width - left - safe.right - 8),
-            height: max(44, size.height - top - max(safe.bottom, bottomObstruction(safe: safe)) - 8)
-        )
-        let position = ui.controlStripPosition ?? ControlStripPosition(edge: side ?? .bottom)
         // When the pad occupies one pane, the bounds already keep the strip on the other.
         let spansBook = fold.pose == .book && ui.inputInsets.left == 0 && ui.inputInsets.right == 0
-        let contents = session.toolbarContents(textSize: dynamicTypeSize)
-        func layout(column: CGRect? = nil) -> ControlStripLayout {
-            ControlStripLayout(
-                bounds: bounds, position: position, collapsed: ui.areControlsCollapsed, contents: contents,
-                rowStart: spansBook ? fold.division.map { $0.maxX + 8 } : nil, rowMargin: 4, systemColumn: column
-            )
-        }
-
-        let standard = layout()
-        guard let side, side == position.edge, standard.vertical, fold.pose == .flat else { return standard }
-        guard side == .left ? ui.inputInsets.left == 0 : ui.inputInsets.right == 0 else { return standard }
-        // The strip stands in the system column, off the picture, if there is room for it between the
-        // icons. The camera can be at either end, and a Live Activity can change the space below the clock.
-        let inset = side == .left ? safe.left : safe.right
-        guard inset >= 44 else { return standard }
-        let x = side == .left ? inset / 2 : size.width - inset / 2
-        let span = (x - 22)...(x + 22)
-        let origin = CGPoint(x: safe.left, y: safe.top)
-        let regions = FoldContext.occlusions(in: proxy, origin: origin).filter { span.overlaps($0.minX...$0.maxX) }
-        guard !regions.isEmpty else { return standard }
-        var start = bounds.minY
-        var end = bounds.maxY
-        for region in regions {
-            if region.midY < size.height / 2 {
-                start = max(start, region.maxY + 8)
-            } else {
-                end = min(end, region.minY - 8)
-            }
-        }
-        guard standard.fits(columnOf: end - start) else { return standard }
-        return layout(column: CGRect(x: span.lowerBound, y: start, width: 44, height: end - start))
+        return ControlStripLayout(
+            bounds: ControlStripLayout.bounds(in: size, safe: safe, bottom: bottomObstruction(safe: safe), isWindowed: ui.isWindowed),
+            position: ui.controlStripPosition ?? ControlStripPosition(edge: .bottom), collapsed: ui.areControlsCollapsed,
+            contents: session.toolbarContents(textSize: dynamicTypeSize),
+            rowStart: spansBook ? fold.division.map { $0.maxX + 8 } : nil, rowMargin: 4
+        )
     }
 
     /// Only the fitted picture makes room for controls. Moving the strip must never resize the
@@ -135,8 +101,7 @@ struct RemoteDisplayStage: View {
             let sideDeck = session.shownDeckSurface == nil ? 0 : max(0, max(input.left, input.right) - insets.trailing)
             let safe = ViewInsets(insets, layoutDirection: layoutDirection)
                 .union(ViewInsets(left: input.left, right: input.right))
-            let side: DisplayEdge? = barEdge.map { ($0 == .leading) == (layoutDirection == .leftToRight) ? .left : .right }
-            let strip = controlStrip(in: size, safe: safe, side: side, proxy: proxy)
+            let strip = controlStrip(in: size, safe: safe)
             let metrics = Metrics(
                 size: size, insets: fittedInsets(size: size, safe: safe, strip: strip), scale: displayScale
             )
