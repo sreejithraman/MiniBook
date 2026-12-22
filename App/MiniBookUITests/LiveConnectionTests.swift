@@ -128,7 +128,7 @@ final class LiveConnectionTests: XCTestCase {
                 let item = app.buttons[action].waitToExist()
                 XCTAssertTrue(item.isEnabled)
                 XCTAssertFalse(app.buttons["Launchpad"].exists, "macOS 26 replaced it")
-                XCTAssertFalse(app.buttons["Lock Screen"].exists, "Screen Sharing has no way to ask for it")
+                XCTAssertFalse(app.buttons["Lock Screen"].exists, "not offered over Screen Sharing")
                 if action == "Mission Control", step == "on" { save(app, "live-more-mac-actions") }
                 item.tap()
                 Thread.sleep(forTimeInterval: 3)
