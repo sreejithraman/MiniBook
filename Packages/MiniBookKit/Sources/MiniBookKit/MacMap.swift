@@ -123,13 +123,32 @@ extension MacMap {
     /// Less is a menu bar's or a shadow's window, or some other help to a real one.
     private static let leastWindow = 50.0
 
+    /// Defines `screens()`, the displays with what tells them apart, whichever way they are arranged.
+    static let screens = """
+    ObjC.import("AppKit"); ObjC.import("CoreGraphics"); ObjC.import("ColorSync");
+    function screens() {
+        var found = [], all = $.NSScreen.screens;
+        for (var i = 0; i < all.count; i++) {
+            var screen = all.objectAtIndex(i), number = ObjC.unwrap(screen.deviceDescription.objectForKey("NSScreenNumber")), bounds = $.CGDisplayBounds(number);
+            var id = $.CGDisplayCreateUUIDFromDisplayID(number);
+            // A display just connected or removed has none, and asking for its text would crash.
+            if (ObjC.castRefToObject(id).isNil()) continue;
+            found.push({
+                id: ObjC.castRefToObject($.CFUUIDCreateString(null, id)).js, name: screen.localizedName.js, isBuiltIn: !!$.CGDisplayIsBuiltin(number),
+                frame: [bounds.origin.x, bounds.origin.y, bounds.size.width, bounds.size.height]
+            });
+        }
+        return found;
+    }
+    """
+
     /// The script for `osascript -l JavaScript`. Without `everySpace` it has only documented calls.
     ///
     /// Titles are never asked for. A script that hangs is ended by its own alarm, so that nothing is
     /// left running on the Mac.
     static func script(everySpace: Bool) -> String {
         """
-        ObjC.import("AppKit"); ObjC.import("CoreGraphics"); ObjC.import("ColorSync");
+        \(screens)
         ObjC.bindFunction("alarm", ["unsigned int", ["unsigned int"]]);
         $.alarm(\(alarm));
         function list(option) { return ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(option, 0))) || []; }
@@ -144,18 +163,7 @@ extension MacMap {
             }
             return owners[pid];
         }
-        var displays = [], screens = $.NSScreen.screens;
-        for (var i = 0; i < screens.count; i++) {
-            var screen = screens.objectAtIndex(i), number = ObjC.unwrap(screen.deviceDescription.objectForKey("NSScreenNumber")), bounds = $.CGDisplayBounds(number);
-            var id = $.CGDisplayCreateUUIDFromDisplayID(number);
-            // A display just connected or removed has none, and asking for its text would crash.
-            if (ObjC.castRefToObject(id).isNil()) continue;
-            displays.push({
-                id: ObjC.castRefToObject($.CFUUIDCreateString(null, id)).js, name: screen.localizedName.js, isBuiltIn: !!$.CGDisplayIsBuiltin(number),
-                frame: [bounds.origin.x, bounds.origin.y, bounds.size.width, bounds.size.height]
-            });
-        }
-        var spaces = null, before = places(list(1));
+        var displays = screens(), spaces = null, before = places(list(1));
         try {
         \(everySpace ? MacSpacesScript.source ?? "" : "")
         } catch (error) { spaces = null; }
@@ -173,14 +181,13 @@ extension MacMap {
         }).map(function (window) {
             return { id: window.kCGWindowNumber, app: owner(window).id, frame: place(window), isOnScreen: !!numbers[window.kCGWindowNumber] };
         });
-        var keys = ObjC.deepUnwrap($.NSUserDefaults.alloc.initWithSuiteName("com.apple.symbolichotkeys").dictionaryForKey("AppleSymbolicHotKeys")) || {};
-        function isArrow(number, code) {
-            var key = keys[number], parameters = key && key.value && key.value.parameters;
-            return !key || !!key.enabled && (!parameters || parameters[1] === code && (parameters[2] & 0x1E0000) === 0x40000);
-        }
+        var canStep = true, followsApps = true;
+        try {
+        \(MacSpacesScript.settings ?? "")
+        } catch (error) {}
         JSON.stringify({
-            displays: displays, spaces: spaces, windows: windows, isMoving: isCovered || before !== places(shown), canStep: isArrow(79, 123) && isArrow(81, 124),
-            followsApps: ObjC.unwrap($.NSUserDefaults.standardUserDefaults.objectForKey("AppleSpacesSwitchOnActivate")) !== false
+            displays: displays, spaces: spaces, windows: windows, isMoving: isCovered || before !== places(shown),
+            canStep: canStep, followsApps: followsApps
         });
         """
     }
@@ -232,10 +239,10 @@ extension MacMap {
         else { return .unusable }
         var frames: [Display.ID: ViewRect] = [:]
         for display in answer.displays {
-            guard let frame = ViewRect(display.frame), frame.width >= 1, frame.height >= 1 else { return .unusable }
+            // It goes back into a script, and the Mac could be anyone's. The same goes for apps below.
+            guard MacCommand.isBundleID(display.id), let frame = ViewRect(display.frame), frame.width >= 1, frame.height >= 1 else { return .unusable }
             frames[display.id] = frame
         }
-        // The Mac names displays and apps, and could be anyone's.
         var ids: Set<Int> = []
         let windows = answer.windows.prefix(mostWindows).compactMap { window -> (window: Window, isOnScreen: Bool)? in
             guard MacCommand.isBundleID(window.app), let frame = ViewRect(window.frame), frame.width >= leastWindow, frame.height >= leastWindow, ids.insert(window.id).inserted else { return nil }

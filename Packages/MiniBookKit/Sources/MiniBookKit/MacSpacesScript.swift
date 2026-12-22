@@ -1,8 +1,8 @@
 // Copyright © 2026 MiniBook contributors
 // SPDX-License-Identifier: Apache-2.0
 
-/// The part of the Spaces map that macOS has no documented calls for: which Spaces there are, and the
-/// windows of those not on screen. Everything undocumented the app names is in this file.
+/// The part of the Spaces map that macOS has no documented calls for: which Spaces there are, the
+/// windows of those not on screen, and two settings. Everything undocumented the app names is in this file.
 ///
 /// It is text that the Mac's own `osascript` runs there, over SSH. Nothing here is called on the
 /// iPhone or iPad. A build without `MINIBOOK_MAC_SPACES` (see `Package.swift`) has none of it, and
@@ -35,7 +35,21 @@ enum MacSpacesScript {
         };
     });
     """
+
+    /// Sets `canStep` and `followsApps` from the Mac's settings, which have no documented names. Both
+    /// are on unless somebody turned them off: “Move left a space” and “Move right a space” with their
+    /// usual keys, and “When switching to an application, switch to a Space with open windows”.
+    static let settings: String? = """
+    var keys = ObjC.deepUnwrap($.NSUserDefaults.alloc.initWithSuiteName("com.apple.symbolichotkeys").dictionaryForKey("AppleSymbolicHotKeys")) || {};
+    function isArrow(number, code) {
+        var key = keys[number], parameters = key && key.value && key.value.parameters;
+        return !key || !!key.enabled && (!parameters || parameters[1] === code && (parameters[2] & 0x1E0000) === 0x40000);
+    }
+    canStep = isArrow(79, 123) && isArrow(81, 124);
+    followsApps = ObjC.unwrap($.NSUserDefaults.standardUserDefaults.objectForKey("AppleSpacesSwitchOnActivate")) !== false;
+    """
     #else
     static let source: String? = nil
+    static let settings: String? = nil
     #endif
 }

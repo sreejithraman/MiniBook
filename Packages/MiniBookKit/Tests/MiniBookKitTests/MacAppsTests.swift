@@ -747,6 +747,42 @@ import Testing
         #expect(!scripted.current.asked.contains { $0.contains("terminate") })
     }
 
+    /// Control-arrow goes to another Space from any keyboard or button, with another app in front there.
+    @Test func goingToAnotherSpaceForgetsTheAppInFront() async throws {
+        let isBroken = Mutex(false), scripted = ScriptedMac(.fourSpaces)
+        let (model, fixture, _) = try await showingApps { command in
+            isBroken.withLock { $0 } && command.contains("lsappinfo") ? Data() : scripted.run(command)
+        }
+        defer { model.disconnect() }
+        model.macDesk.beginWatching()
+        defer { model.macDesk.endWatching() }
+        for press in [
+            { model.step(.next) },
+            {
+                model.keyDown(.leftControl, source: .hardware)
+                model.keyDown(.rightArrow, source: .hardware)
+                model.keyUp(.rightArrow, source: .hardware)
+                model.keyUp(.leftControl, source: .hardware)
+            },
+        ] {
+            try await waitUntil { model.canPerform(.quit) }
+            press()
+            #expect(model.frontApp == nil && !model.canPerform(.quit))
+        }
+        model.pressKey(.rightArrow)
+        #expect(keys(fixture.backend.sessions[0]).count(where: { $0 == .rightArrow }) == 3)
+        guard MacSpacesScript.source != nil else { return }
+        // Nor do the keys take over where the Mac stops answering on the way.
+        try await waitUntil { model.canPerform(.quit) && model.macDesk.map != nil }
+        isBroken.withLock { $0 = true }
+        model.goToSpace(4)
+        for _ in 0..<2 where model.macDesk.state != nil { _ = await model.macDesk.look() }
+        #expect(model.macDesk.state == nil && model.macDesk.destination == 4)
+        #expect(!model.canPerform(.quit) && !model.canPerform(.hide))
+        model.perform(MacShortcut.quit)
+        #expect(!keys(fixture.backend.sessions[0]).contains(.q))
+    }
+
     /// A session showing apps whose Mac answers with `shell`, and pauses before it reconnects by itself.
     private func showingApps(reconnectingAfter delay: Duration = .milliseconds(10), shell: @escaping @Sendable (String) async throws -> Data) async throws -> (SessionModel, Fixture, ScriptedSSHConnector) {
         var fixture = try Self.fixture()

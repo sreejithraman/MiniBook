@@ -801,8 +801,10 @@ final class ScreenshotTests: XCTestCase {
             app.element("desktop-zone").waitToExist(30).tap()
             app.buttons["apps-show"].waitToExist().tap()
             app.buttons["Trust"].firstMatch.waitToExist().tap()
-            XCTAssertTrue(app.buttons["space-5"].waitToExist().wait(for: \.isHittable, toEqual: true, timeout: 5))
-            app.buttons["space-5"].press(forDuration: 1.2)
+            let fifth = app.buttons["space-5"].waitToExist(), map = app.scrollViews.containing(.button, identifier: "space-1").firstMatch
+            XCTAssertTrue(app.buttons["space-1"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+            for _ in 0..<4 where !map.frame.contains(fifth.frame) { map.swipeUp(velocity: .slow) }
+            fifth.press(forDuration: 1.2)
             app.buttons["listed-app-com.apple.mail"].waitToExist()
         }
     }

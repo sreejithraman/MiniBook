@@ -1473,7 +1473,6 @@ public final class SessionModel: Identifiable {
         guard acceptsInput else { return }
         if macDesk.map?.canStep == false { return explainSteps() }
         perform(step.shortcut)
-        macDesk.stepped()
     }
 
     /// The Mac's own shortcuts are the only way to a Space without an app to lead there.
@@ -1532,9 +1531,9 @@ public final class SessionModel: Identifiable {
         guard acceptsInput else { return false }
         switch shortcut {
         case .hide, .quit:
-            guard let state = macDesk.state else { return true }
             // On the way to another Space, which has another app in front.
             guard macDesk.destination == nil else { return false }
+            guard let state = macDesk.state else { return true }
             guard let front = state.apps.first(where: { $0.id == state.frontApp }) else { return false }
             return shortcut == .hide ? !front.isHidden : front.canQuit
         case .appSwitcher, .spotlight, .missionControl:
@@ -3542,6 +3541,8 @@ public final class SessionModel: Identifiable {
         if !isSecret { inputTally.note(event) }
         input.send(event)
         noteAppSwitch(event)
+        // Whichever keyboard, button or gesture it came from.
+        if case .key(let key) = event, key.phase == .down, key.modifiers.hasControl, key.key == .leftArrow || key.key == .rightArrow { macDesk.stepped() }
     }
 
     /// ⌘Tab, whichever keyboards its keys are on: from the Tab until every ⌘ is up again, when the app

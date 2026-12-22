@@ -75,8 +75,9 @@ enum MacCommand: Sendable, Hashable {
     /// The Spaces, or only what documented calls tell of them. The apps are looked at apart from
     /// this, which more can go wrong with.
     case map(everySpace: Bool)
-    /// Puts the pointer on a display, where it is not there already, and answers ``there`` once it is.
-    case point(ViewRect)
+    /// Puts the pointer on a display, wherever that is now, unless it is there already, and answers
+    /// ``there`` once it is.
+    case point(MacMap.Display.ID)
 
     static let finder = "com.apple.finder"
     /// Big enough for the largest tile on a 3× screen.
@@ -113,13 +114,14 @@ enum MacCommand: Sendable, Hashable {
             return "exec sh -c '\(Self.javaScript(MacMap.script(everySpace: everySpace)))'"
         case .point(let display):
             return "exec sh -c '\(Self.javaScript("""
-            ObjC.import("CoreGraphics");
+            \(MacMap.screens)
+            var display = screens().filter(function (screen) { return screen.id === "\(display)"; })[0], frame = display && display.frame;
             function isThere() {
                 var point = $.CGEventGetLocation($.CGEventCreate(null));
-                return point.x >= \(display.minX) && point.x < \(display.maxX) && point.y >= \(display.minY) && point.y < \(display.maxY);
+                return point.x >= frame[0] && point.x < frame[0] + frame[2] && point.y >= frame[1] && point.y < frame[1] + frame[3];
             }
-            if (!isThere()) $.CGWarpMouseCursorPosition({ x: \(display.midX), y: \(display.midY) });
-            isThere() ? "\(Self.there)" : "";
+            if (frame && !isThere()) $.CGWarpMouseCursorPosition({ x: frame[0] + frame[2] / 2, y: frame[1] + frame[3] / 2 });
+            frame && isThere() ? "\(Self.there)" : "";
             """))'"
         }
         script += """
@@ -382,8 +384,10 @@ public final class MacDesk {
     static let mapAttempts = 3
     /// Between presses of Control-Left and Control-Right, longer than ``Shortcut/holdDuration``.
     static let stepGap: Duration = .milliseconds(120)
-    /// What each Space on the way adds to a slide.
+    /// How long the slide to the next Space takes.
     static let slideDelay: Duration = .milliseconds(450)
+    /// The most slides waited for. A held key repeats faster than Spaces slide, and past the last one.
+    static let mostSlides = 8.0
     /// Before looking again at windows that were moving.
     static let movingDelay: Duration = .milliseconds(250)
 
@@ -416,6 +420,8 @@ public final class MacDesk {
         var mapLook: Task<MacMap.Reading?, Never>?
         /// How often something was asked for that can move windows.
         var moves = 0
+        /// The ``AppClock/uptime`` by which the slides that keys have started are over.
+        var slidesEnd = 0.0
         /// Answers of no use in a row, to every Space and to what documented calls tell.
         var mapFailures = 0, shownFailures = 0
 
@@ -464,6 +470,8 @@ public final class MacDesk {
 
     private func watchingChanged() {
         lapse()
+        // Whoever opens the page again may find the Mac in a better state.
+        if isWatched { line?.mapFailures = 0 }
         restart()
     }
 
@@ -514,8 +522,9 @@ public final class MacDesk {
     /// A shortcut that may have changed what is running was sent, or a change was asked for whose
     /// effect takes a moment.
     func changeSent() {
-        line?.moves += 1
-        restart(after: Self.settleDelay)
+        guard let line else { return }
+        line.moves += 1
+        restart(after: Self.settleDelay + .seconds(max(0, line.slidesEnd - clock.uptime)))
     }
 
     /// ⌘Tab was sent, and only the Mac knows which app that brought to the front.
@@ -525,11 +534,13 @@ public final class MacDesk {
     }
 
     /// Control-Left or Control-Right was sent, and only the Mac knows which app is in front on the
-    /// Space that brings on screen.
+    /// Space that brings on screen. Several sent quickly slide one after another.
     func stepped() {
-        lapse()
-        line?.moves += 1
-        restart(after: Self.settleDelay + Self.slideDelay)
+        if let line {
+            let now = clock.uptime, slide = Self.slideDelay / .seconds(1)
+            line.slidesEnd = min(max(line.slidesEnd, now) + slide, now + Self.mostSlides * slide)
+        }
+        switchedApps()
     }
 
     private func lapse() {
@@ -595,7 +606,7 @@ public final class MacDesk {
         switch reply {
         case .output(let output):
             if var found = MacCommand.state(from: output) {
-                if !isWatched || lapses != self.lapses { found.frontApp = nil }
+                if !isWatched || lapses != self.lapses || clock.uptime < line.slidesEnd { found.frontApp = nil }
                 line.hasAnswered = true
                 line.isDoubtful = false
                 line.isSuspect = false
@@ -636,7 +647,7 @@ public final class MacDesk {
         func read(everySpace: Bool) async -> MacMap.Reading? {
             guard line === self.line, line.overdue == 0, !isGoingToSleep, isWatched else { return nil }
             let reply = await reply(to: .map(everySpace: everySpace), on: line)
-            guard line === self.line, line.moves == moves else { return nil }
+            guard line === self.line, line.moves == moves, isWatched else { return nil }
             return switch reply {
             case .output(let output): MacMap.reading(from: output)
             case .none(.closed): nil
@@ -686,22 +697,19 @@ public final class MacDesk {
     @ObservationIgnored private var trip: Task<Void, Never>?
     /// The app to bring to the front at the ``destination``.
     @ObservationIgnored private var passenger: MacState.App.ID?
-    /// Tries left to get to the ``destination``. The Mac can have put its Spaces in another order since
-    /// it was last asked.
-    @ObservationIgnored private var tripsLeft = 0
 
     /// Goes to a Space, and brings an app to the front there. A tap on another Space meanwhile goes
     /// there instead. `false` where there is no way to one that is there.
     @discardableResult func go(to space: MacMap.Space.ID, bringing app: MacState.App.ID? = nil) -> Bool {
         guard let map, map.display(of: space) != nil else { return true }
         guard let route = map.route(to: space, for: app) else { return false }
-        if trip == nil, route == .here {
-            if let app { bringForward(app) }
+        if trip == nil, route == .here, let app {
+            bringForward(app)
             return true
         }
+        // Even one the map shows as here: the Mac may have moved on since.
         destination = space
         passenger = app
-        tripsLeft = 2
         guard trip == nil, let line else { return true }
         trip = Task { [weak self] in await self?.travel(on: line) }
         return true
@@ -713,15 +721,16 @@ public final class MacDesk {
         return space == destination
     }
 
-    /// The keys once begun are all sent, even where the page is closed meanwhile to see where they
-    /// lead. Nothing is asked then.
+    /// Finds out where the Mac is, presses the keys that lead from there to the ``destination``, and
+    /// waits until it has come to rest. They are pressed once for each Space tapped: a Mac that is
+    /// somewhere else after that is slow, or being used, and more keys could go too far.
+    ///
+    /// Where the page is closed meanwhile to see where they lead, all are sent and nothing is asked.
     private func travel(on line: Line) async {
-        var brought: MacState.App.ID?
-        // Where the Mac is now. What the map shows can be older, and more keys would go too far.
-        var here = map
-        trip: while let space = destination, let map = here, let route = map.route(to: space, for: passenger), route != .here, tripsLeft > 0 {
-            tripsLeft -= 1
-            var spaces = 1
+        var brought: MacState.App.ID?, tried: MacMap.Space.ID?
+        trip: while let map = await settledMap(on: line) ?? (isWatched || tried != nil ? nil : self.map) {
+            guard let space = destination, space != tried, let route = map.route(to: space, for: passenger), route != .here else { break }
+            tried = space
             switch route {
             case .here: break
             case .app(let app):
@@ -730,32 +739,29 @@ public final class MacDesk {
             case .steps(let count, let display):
                 // The keys act on the display with the pointer, which may have moved since.
                 if map.displays.count > 1 {
-                    let reply = await reply(to: .point(display.frame), on: line)
-                    guard line === self.line, !Task.isCancelled else { return }
-                    guard case .output(let output) = reply, String(decoding: output, as: UTF8.self).contains(MacCommand.there) else { break trip }
+                    guard case .output(let output) = await reply(to: .point(display.id), on: line), !Task.isCancelled,
+                          String(decoding: output, as: UTF8.self).contains(MacCommand.there) else { break trip }
                 }
-                spaces = abs(count)
                 brought = nil
-                for _ in 0..<spaces {
+                for _ in 0..<abs(count) {
                     pressArrow?(count < 0 ? .previous : .next)
-                    stepped()
                     try? await clock.sleep(for: Self.stepGap)
-                    guard line === self.line, !Task.isCancelled else { return }
+                    guard !Task.isCancelled else { return }
                 }
             }
-            here = await arrive(after: spaces)
-            guard line === self.line, !Task.isCancelled else { return }
         }
+        guard !Task.isCancelled else { return }
         let app = passenger
         endTrip()
         // Even where the Space could not be reached: the app takes the Mac to its windows.
-        if let app, app != brought { bringForward(app) } else { changeSent() }
+        if let app, app != brought { bringForward(app) } else if brought == nil, tried != nil { switchedApps() }
     }
 
-    /// Waits for a slide past this many Spaces to end, and tells where it did, if the Mac says so.
-    private func arrive(after spaces: Int) async -> MacMap? {
-        try? await clock.sleep(for: Self.settleDelay + Self.slideDelay * (spaces - 1))
+    /// The Mac's Spaces once no slide is on its way, if it tells of them.
+    private func settledMap(on line: Line) async -> MacMap? {
         for _ in 0..<8 {
+            let slides = line.slidesEnd - clock.uptime
+            if slides > 0 { try? await clock.sleep(for: .seconds(slides)) }
             guard !Task.isCancelled, isWatched else { return nil }
             switch await lookAtMap() {
             case .map(let found): return found.showsEverySpace ? found : nil
@@ -987,8 +993,9 @@ final class ScriptedMac: Sendable {
                 return Self.map(of: mac, everySpace: everySpace && mac.tellsEverySpace)
             }
             if mac.holdsPointer, command.contains("CGWarpMouseCursorPosition") { return Data() }
-            if let match = command.firstMatch(of: /CGWarpMouseCursorPosition\(\{ x: ([-0-9.]+), y: ([-0-9.]+)/), let x = Double(match.1), let y = Double(match.2) {
-                mac.pointer = mac.displays.firstIndex { x >= $0.frame.x && x < $0.frame.x + $0.frame.width && y >= $0.frame.y && y < $0.frame.y + $0.frame.height } ?? mac.pointer
+            if command.contains("CGWarpMouseCursorPosition") {
+                guard let index = mac.displays.firstIndex(where: { command.contains("screen.id === \"\($0.id)\"") }) else { return Data() }
+                mac.pointer = index
                 return Data(MacCommand.there.utf8)
             }
             if command.contains("URLForApplicationWithBundleIdentifier") {

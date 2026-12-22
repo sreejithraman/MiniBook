@@ -11,13 +11,15 @@ Information → Notes** when a version with the feature is submitted.
 > MiniBook then runs a short script on that Mac with the `osascript` tool that comes with macOS. It
 > reads which Spaces the Mac has, and the position and app of each window. It doesn't read window
 > titles or contents, installs nothing, and leaves nothing running. It runs only while the page is
-> open.
+> open. Tapping a Space sends the Mac's own Control-Left or Control-Right shortcut. With more than one
+> display, the pointer first moves to the display that Space is on.
 >
 > macOS has no public API that lists Spaces, so the script calls three functions of the Mac's SkyLight
 > framework: `CGSMainConnectionID`, `CGSCopyManagedDisplaySpaces` and
-> `SLSCopyWindowsWithOptionsAndTags`. They run on the user's Mac. The iOS app contains them only as
-> the text of the script, and calls no private API on the iPhone or iPad. If they aren't available,
-> the page shows only the Space on screen, which public APIs provide.
+> `SLSCopyWindowsWithOptionsAndTags`. It also reads two of the Mac's settings, to know whether those
+> shortcuts are on and whether switching to an app switches Spaces. All of this runs on the user's Mac.
+> The iOS app contains the names only as the text of the script, and calls no private API on the iPhone
+> or iPad. If they aren't available, the page shows only the Space on screen, which public APIs provide.
 >
 > To try it: open a Mac in MiniBook, choose the Apps page beside the keyboard and trackpad, tap Show
 > Apps and sign in.
@@ -28,14 +30,15 @@ which allows only public APIs. Describe the feature as it is, and don't disguise
 ### Leaving it out
 
 If App Review objects, set `mapsMacSpaces` in [Package.swift](../Package.swift) to `false` and submit
-again. The undocumented calls are all in `MacSpacesScript.swift` and are then not compiled. The page
+again. The undocumented calls and settings are all in `MacSpacesScript.swift` and are then not compiled. The page
 shows the Space on screen, buttons for the previous and next Space, and which apps have windows
 elsewhere. Then run the tests, and check the archived app:
 
 ```
 Scripts/test.sh --filter MacMap
-strings -a <MiniBook.app>/MiniBook | grep -E 'SkyLight|CGSMain|CGSCopy|SLSCopy'
+strings -a <MiniBook.app>/MiniBook | grep -E 'SkyLight|CGSMain|CGSCopy|SLSCopy|symbolichotkeys|SymbolicHotKeys|AppleSpaces'
 ```
 
 The second command should find nothing. UI tests of such an app need
-`TEST_RUNNER_MINIBOOK_WITHOUT_SPACES=1`. Leave out the paragraph about the three functions from the notes above.
+`TEST_RUNNER_MINIBOOK_WITHOUT_SPACES=1`. Leave the paragraph about the three functions and two
+settings out of the notes above.
