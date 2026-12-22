@@ -566,7 +566,8 @@ extension SessionModel {
         if offersHDR { capabilities.insert(.highPerformance) }
         if isHDRAvailable { capabilities.insert(.highDynamicRange) }
         if features.curtain != .unavailable(.notSupportedByBackend) { capabilities.insert(.curtain) }
-        if features.curtain.isAvailable { capabilities.insert(.curtainControl) }
+        // The features outlive the connection, to keep the controls in place while it is made again.
+        if phase == .connected, features.curtain.isAvailable { capabilities.insert(.curtainControl) }
         if externalDisplayMode != .externalOnly { capabilities.insert(.localPicture) }
         if canPresent(.gestureGuide) { capabilities.insert(.sheets) }
         if offersDictation { capabilities.insert(.dictation) }

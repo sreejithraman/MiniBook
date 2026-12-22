@@ -372,8 +372,11 @@ import Testing
         var scenario = fastScenario(.standard)
         scenario.offeredModes = [.standard]
         let standard = try await Fixture([scenario], claimedModes: [.standard]).connectedModel()
-        defer { standard.disconnect() }
         #expect(SessionCommandCatalog.isEnabled(.curtain, in: standard.commandContext))
+        standard.disconnect()
+        #expect(standard.phase != .connected)
+        #expect(SessionCommandCatalog.isAvailable(.curtain, in: standard.commandContext))
+        #expect(!SessionCommandCatalog.isEnabled(.curtain, in: standard.commandContext))
     }
 
     @Test func aViewOnlySessionShowsTheComputersActionsDisabled() async throws {
