@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="1024" height="1024" viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">
+  <defs><radialGradient id="glow-g0" gradientUnits="userSpaceOnUse" cx="90" cy="90" r="560"><stop offset="0" stop-color="#1F6BFF" stop-opacity="0.55"/><stop offset="1" stop-color="#1F6BFF" stop-opacity="0"/></radialGradient><radialGradient id="glow-g1" gradientUnits="userSpaceOnUse" cx="950" cy="950" r="560"><stop offset="0" stop-color="#27B06E" stop-opacity="0.5"/><stop offset="1" stop-color="#27B06E" stop-opacity="0"/></radialGradient></defs>
+  <rect width="1024" height="1024" fill="url(#glow-g0)"/><rect width="1024" height="1024" fill="url(#glow-g1)"/>
+</svg>

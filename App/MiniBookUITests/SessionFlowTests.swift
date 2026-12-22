@@ -581,6 +581,42 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertTrue(notice.contains("Turing Software, LLC"))
     }
 
+    /// The system keeps the icon, so the choice is still there after a relaunch.
+    @MainActor
+    func testChoosesAnAppIcon() {
+        func openIcons() -> XCUIApplication {
+            let app = XCUIApplication.minibook()
+            app.buttons["computer-Studio Mac"].waitToExist()
+            openLibraryMenuItem(app, "Settings")
+            let icon = app.buttons["app-icon-mac"]
+            for _ in 0..<4 where !icon.isHittable { app.swipeUp() }
+            return app
+        }
+        func choose(_ icon: String, in app: XCUIApplication) {
+            app.buttons["app-icon-\(icon)"].waitToExist().tap()
+            // The system says that the icon has changed.
+            let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+            let confirm = springboard.alerts.buttons["OK"].waitToExist()
+            confirm.tap()
+            // A tap while the alert is still arriving is lost.
+            if !confirm.waitForNonExistence(timeout: 3) { confirm.tap() }
+            XCTAssertTrue(confirm.waitForNonExistence(timeout: 5), "the system’s alert stayed")
+            XCTAssertTrue(app.buttons["app-icon-\(icon)"].wait(for: \.isSelected, toEqual: true, timeout: 5))
+        }
+
+        let first = openIcons()
+        // A run that stopped halfway leaves its icon.
+        if !first.buttons["app-icon-mac"].isSelected { choose("mac", in: first) }
+        choose("both", in: first)
+        choose("omarchy", in: first)
+        XCTAssertFalse(first.buttons["app-icon-both"].isSelected)
+        first.terminate()
+
+        let second = openIcons()
+        XCTAssertTrue(second.buttons["app-icon-omarchy"].isSelected)
+        choose("mac", in: second)
+    }
+
     @MainActor
     func testSettingsInputAndClipboard() {
         let app = XCUIApplication.minibook()

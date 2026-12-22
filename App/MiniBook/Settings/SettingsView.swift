@@ -12,13 +12,14 @@ struct LaptopKeyboardSettings: DynamicProperty {
     @AppStorage("keyboard.clicks") var clicks = false
 }
 
-/// App-wide settings: input, the clipboard, and the licences of what it is built from.
+/// App-wide settings: input, the clipboard, the app's icon, and the licences of what it is built from.
 struct SettingsView: View {
     let environment: AppEnvironment
     @Environment(\.dismiss) private var dismiss
 
     private var keyboard = LaptopKeyboardSettings()
     @State private var preferences = SessionPreferences()
+    @State private var icon = AppIcon.current
 
     private var version: String {
         let info = Bundle.main.infoDictionary
@@ -90,6 +91,9 @@ struct SettingsView: View {
                     Toggle("Key Clicks", isOn: keyboard.$clicks)
                         .accessibilityIdentifier("keyboard-clicks")
                 }
+                if UIApplication.shared.supportsAlternateIcons {
+                    Section("App Icon") { AppIconPicker(selection: $icon) }
+                }
                 Section("About") {
                     LabeledContent {
                         Text(version)
@@ -97,7 +101,7 @@ struct SettingsView: View {
                         Label {
                             Text("MiniBook")
                         } icon: {
-                            Image(.appIconPicture)
+                            Image(icon.picture)
                                 .resizable()
                                 .frame(width: 28, height: 28)
                         }

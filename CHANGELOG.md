@@ -6,6 +6,9 @@ made from the section for its version, so write entries as plain text for tester
 
 ## 1.2.0
 
+- A new app icon: a small laptop in blue glass, which turns deep blue when your Home Screen's icons
+  are set to dark. There are two more to choose from in Settings, under App Icon: Omarchy, green with
+  tiled windows, and Both, with the green windows above a blue keyboard.
 - When you turn on Require Face ID for a computer's password, sessions that are already open now follow
   it too, not only the next one: Login Password and Unlock ask you first. Turning the setting off asks
   you first, too. On some devices the setting is Require Touch ID or Require Passcode.
