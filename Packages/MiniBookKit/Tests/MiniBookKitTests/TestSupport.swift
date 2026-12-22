@@ -171,6 +171,33 @@ struct Fixture {
 
 struct TimedOut: Error {}
 
+/// Counts how often the device owner is asked, and answers for them.
+final class CountingOwner: Sendable {
+    private let state: Mutex<(check: OwnerCheck, asked: Int, agrees: Bool)>
+
+    init(check: OwnerCheck = .faceID) { state = Mutex((check, 0, true)) }
+
+    var check: OwnerCheck {
+        get { state.withLock { $0.check } }
+        set { state.withLock { $0.check = newValue } }
+    }
+    var asked: Int { state.withLock { $0.asked } }
+    var agrees: Bool {
+        get { state.withLock { $0.agrees } }
+        set { state.withLock { $0.agrees = newValue } }
+    }
+    var authentication: OwnerAuthentication {
+        OwnerAuthentication(check: { self.check }, makeAccess: {
+            SecretAccess { _ in
+                self.state.withLock { state in
+                    state.asked += 1
+                    return state.agrees
+                }
+            }
+        })
+    }
+}
+
 /// Polls a main-actor condition until it holds.
 @MainActor
 func waitUntil(timeout: Duration = .seconds(5), _ condition: @MainActor () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async throws {

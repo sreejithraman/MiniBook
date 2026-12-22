@@ -78,6 +78,11 @@ public final class PromptBroker: PromptHandler, FallbackPromptHandler, SecretAcc
     /// How a password the user asked to remember is to be kept, asked when it is stored: the
     /// computer may have been edited since. `nil` when it is no longer to be kept.
     @ObservationIgnored var protectionForRemembering: ((SecretKey) -> SecretProtection?)?
+    /// Whether the computer's Password Security asks for the device owner now: another window may have
+    /// changed it since the session took ``computer``.
+    @ObservationIgnored var ownerIsRequiredNow: (() -> Bool)?
+    /// This session has once needed the device owner.
+    private var isHeldToOwner = false
     /// The computer is in the library. When it is not (connected straight from the network), the
     /// sign-in sheet offers to save it instead of only its password.
     public var isComputerSaved = true
@@ -94,6 +99,19 @@ public final class PromptBroker: PromptHandler, FallbackPromptHandler, SecretAcc
     /// What the system shows when the owner is asked (with Touch ID and the passcode).
     private var unlockReason: String {
         String(localized: "Sign in to “\(computer.displayName)”.", bundle: #bundle)
+    }
+
+    /// Whether the device owner must agree before the computer's passwords are used. A session that has
+    /// once needed them goes on needing them: turning the setting off must not open up what an earlier
+    /// sign-in left here.
+    var requiresOwner: Bool {
+        isHeldToOwner || computer.passwordProtection.requiresUserPresence || ownerIsRequiredNow?() == true
+    }
+
+    /// ``requiresOwner``, kept for the rest of the session.
+    private func holdToOwner() -> Bool {
+        if requiresOwner { isHeldToOwner = true }
+        return isHeldToOwner
     }
 
     // MARK: PromptHandler
@@ -277,14 +295,11 @@ public final class PromptBroker: PromptHandler, FallbackPromptHandler, SecretAcc
     /// also for a password that was typed at sign-in and never read from behind that check. `nil`
     /// when there is none or the owner did not agree.
     public func loginPassword() async -> String? {
-        let key = secretKey(for: .remoteDesktop(host: ""))
+        guard hasLoginPassword else { return nil }
         let reason = String(localized: "Paste the password for “\(computer.displayName)”.", bundle: #bundle)
-        if let known = sessionCredentials[key] {
-            guard !known.password.isEmpty else { return nil }
-            if computer.passwordProtection.requiresUserPresence, !(await secretAccess.authenticate(reason: reason)) { return nil }
-            return known.password
-        }
-        guard !staleSaved.contains(key) else { return nil }
+        if holdToOwner(), !(await secretAccess.authenticate(reason: reason)) { return nil }
+        let key = secretKey(for: .remoteDesktop(host: ""))
+        if let known = sessionCredentials[key] { return known.password }
         guard let password = (try? await secrets.unlockedSecret(for: key, access: secretAccess, reason: reason)) ?? nil, !password.isEmpty else {
             return nil
         }
@@ -328,7 +343,7 @@ public final class PromptBroker: PromptHandler, FallbackPromptHandler, SecretAcc
     /// user typed is kept. Called when the app leaves the screen.
     public func lockProtectedSecrets() {
         secretAccess.invalidate()
-        if computer.passwordProtection.requiresUserPresence {
+        if holdToOwner() {
             for key in sentSaved { sessionCredentials[key] = nil }
             sentSaved.removeAll()
         }
