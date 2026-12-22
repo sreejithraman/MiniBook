@@ -24,6 +24,20 @@
 #       Cuts the half-open iPhone Duo out of a screen capture of DeviceHub, from the region given in
 #       the capture's pixels, into captures/duo/laptop-pose.png.
 #
+#   Scripts/store-assets.sh direct <simulator udid>
+#   Scripts/store-assets.sh cue <words...>
+#   Scripts/store-assets.sh shot <simulator udid> <name> [display]
+#       Brings the app to a picture by hand. "direct" runs the app and waits for lines; "cue" gives it
+#       one from another shell ("cue tap show-apps", "cue turn landscape", "cue end"), as listed in
+#       App/MiniBookUITests/StoreDirector.swift; "shot" captures the display into captures/studio/.
+#       Run direct through one-session.sh and Scripts/with-test-host.sh. SIMCTL replaces
+#       "xcrun simctl" for shot, where a machine shares its simulators through another tool.
+#
+#   Scripts/store-assets.sh studio [--draft] [name...]
+#       Makes the store's screenshots from captures/studio/: the devices photographed with a path
+#       tracer, and the words. Names are in Tools/store-assets/studio/pictures.mjs; "iphone", "duo"
+#       and "ipad" make a whole set. Needs Node and Google Chrome. About three minutes a picture.
+#
 #   Scripts/store-assets.sh render [iphone|ipad|duo|creative|sheet|vectors]
 #       Makes the finished pictures from the captures: screenshots/, previews/, creative/, proofs/
 #       (the creative assets under Apple's art safe area), sheet.png (everything on one sheet) and
@@ -113,6 +127,48 @@ capture() {
     status=${PIPESTATUS[0]}
     set -e
     return "$status"
+}
+
+# MARK: direct
+
+stage_folder="$PWD/$out/stage"
+
+direct() {
+    (( $# == 1 )) || usage
+    mkdir -p "$stage_folder"
+    rm -f "$stage_folder"/cue "$stage_folder"/reply
+    env TEST_RUNNER_MINIBOOK_STORE_STAGE="$stage_folder" TEST_RUNNER_MINIBOOK_TEST_HOST="${MINIBOOK_TEST_HOST:-}" \
+        TEST_RUNNER_MINIBOOK_TEST_USER="${MINIBOOK_TEST_USER:-}" TEST_RUNNER_MINIBOOK_TEST_PASSWORD="${MINIBOOK_TEST_PASSWORD:-}" \
+        xcodebuild test-without-building -project MiniBook.xcodeproj -scheme MiniBook \
+        -destination "platform=iOS Simulator,id=$1" -derivedDataPath DerivedData \
+        -only-testing:MiniBookUITests/StoreDirector/testDirect -parallel-testing-enabled NO -collect-test-diagnostics never 2>&1 \
+        | grep --line-buffered -E "Test Case .* (started|passed|failed|skipped)|error:|\*\* TEST"
+}
+
+cue() {
+    (( $# )) || usage
+    rm -f "$stage_folder/reply"
+    ( IFS=$'\t'; printf '%s' "$*" ) > "$stage_folder/next"
+    mv "$stage_folder/next" "$stage_folder/cue"
+    for _ in {1..900}; do
+        if [[ -f "$stage_folder/reply" ]]; then cat "$stage_folder/reply"; echo; return; fi
+        sleep 0.1
+    done
+    echo "error: no answer. Is \"direct\" running?" >&2
+    return 1
+}
+
+shot_by_hand() {
+    (( $# == 2 || $# == 3 )) || usage
+    mkdir -p "$out/captures/studio"
+    ${SIMCTL:-xcrun simctl} io "$1" screenshot ${3:+--display="$3"} "$out/captures/studio/$2.png"
+}
+
+# MARK: studio
+
+studio() {
+    [[ -d "$kit/studio/node_modules" ]] || npm ci --prefix "$kit/studio" --legacy-peer-deps --no-fund --no-audit
+    node "$kit/studio/make.mjs" "$out/captures/studio" "$out/studio" "$@"
 }
 
 # MARK: the Mac in the pictures
@@ -270,6 +326,10 @@ case "${1:-}" in
         mkdir -p "$out/captures/duo"
         picture cutout "$2" "$out/captures/duo/laptop-pose.png" --crop "$3"
         ;;
+    direct) shift; direct "$@" ;;
+    cue) shift; cue "$@" ;;
+    shot) shift; shot_by_hand "$@" ;;
+    studio) shift; studio "$@" ;;
     render) shift; render "$@" ;;
     *) usage ;;
 esac

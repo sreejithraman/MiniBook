@@ -5,6 +5,48 @@ made by `Scripts/store-assets.sh` from pictures of the real app. Nothing it read
 the repository except the templates: captures and finished pictures live in the git-ignored
 `Artifacts/app-store/`.
 
+The screenshots to upload are [the studio's](#the-studio). The other pictures below are plain
+captures, the promo images, and the creative assets.
+
+## The studio
+
+`Scripts/store-assets.sh studio` photographs iPhone, iPhone Duo and iPad with a path tracer, each
+showing a real capture, and sets a few words beside them. The finished pictures are in
+`Artifacts/app-store/studio/<device>/`, in the order they go in the store.
+
+| Set | Size | Pictures |
+|---|---|---|
+| `iphone` (6.9-inch) | 1320 × 2868 | Mac and Omarchy, Spaces, sideways, keyboard |
+| `duo` (inner display) | 2007 × 2853 | Mac and Omarchy, keyboard, Spaces, closed |
+| `ipad` (13-inch) | 2752 × 2064 | Mac and Omarchy, Spaces |
+
+- Every picture is two halves with a hard seam. The Mac's is white, with SF Pro Display (install
+  [Apple's fonts](https://developer.apple.com/fonts/)) and the light finish of each device.
+  Omarchy's is its night, `#1a1b26`, with Geist Pixel in lime and the dark finish.
+- Each half has its own device with its own real screen. Never split one screen between two
+  computers. The last Duo is closed, so the seam can run through it.
+- The first picture of each set has to say "Mac and Omarchy" at the size of a search result.
+- Scenes and words are in `Tools/store-assets/studio/pictures.mjs`. Try a change with
+  `studio --draft <name>`, which takes about a minute.
+- The Spaces map, Omarchy's workspaces and the app switcher came with 1.2.0. Don't put these
+  pictures on an earlier version.
+
+### Captures for the studio
+
+They are real sessions, brought to the picture with `direct`, `cue` and `shot`, and go in
+`captures/studio/` under the names `pictures.mjs` uses. The desktop fills the screen, with no black
+around it:
+
+- Turn on Full Screen and fold the toolbar. A drag can move the toolbar, so launch with
+  `-session.controlsEdge bottom -session.controlsFraction 0.5`.
+- A Mac's desktop seldom has the screen's shape. `pinch` until it just covers the screen, then
+  `drag` it into place. Pinching needs the input mode in which two fingers zoom, and no open panel.
+- Omarchy's desktop can take the exact shape. Give Hyprland a reduced-blanking modeline with the
+  screen's pixels and a scale that divides both sides evenly, such as 1320 × 2868 at 2.4. An iPad's
+  desktop beside the side panel has 1912 × 2064 pixels, at 2.
+- The Duo in the laptop pose keeps a thin black strip clear at the fold. That is the app's layout.
+- Look at each capture at full size for black edges, names, addresses and accounts.
+
 ## What is made
 
 Sizes are Apple's, from the [screenshot](https://developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications/),
@@ -41,6 +83,8 @@ specifications. Every finished picture is an opaque PNG; the App Store refuses a
 |---|---|
 | `Scripts/store-assets.sh` | Every step; run it without arguments for its commands |
 | `App/MiniBookUITests/StoreScreenshots.swift` | Brings the app to each state; skips itself unless the script runs it |
+| `App/MiniBookUITests/StoreDirector.swift` | Takes `cue`s, to bring the app to a picture by hand; skips itself unless `direct` runs it |
+| `Tools/store-assets/studio/` | The studio: its pictures, the device models and the tracer |
 | `Tools/store-assets/templates/` | One page for each composed picture, `style.css` for the look, `lib.js` for the device frames and the icon |
 | `Tools/store-assets/picture.swift` | Removes the alpha channel; cuts a device out of a flat background |
 | `Tools/store-assets/Monday planning.rtf` | The document open on the Mac in the session pictures |

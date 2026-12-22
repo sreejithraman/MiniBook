@@ -1,0 +1,13 @@
+{
+  "name": "minibook-store-studio",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "esbuild": "0.28.2",
+    "geist": "1.10.0",
+    "puppeteer-core": "26.3.0",
+    "three": "0.185.1",
+    "three-gpu-pathtracer": "0.0.26",
+    "three-mesh-bvh": "0.9.15"
+  }
+}

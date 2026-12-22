@@ -27,6 +27,7 @@ xcuserdata/
 /Packages/COpenSSL/OpenSSL.xcframework/
 /Packages/COpenSSL/OpenSSL.stamp
 /Artifacts/
+/Tools/store-assets/studio/node_modules/
 *.pcap
 *.keylog
 
