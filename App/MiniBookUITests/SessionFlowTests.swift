@@ -1224,6 +1224,7 @@ final class SessionFlowTests: XCTestCase {
         // On a tile.
         hold(tile)
         XCTAssertEqual(app.buttons["listed-window-0xc1"].waitToExist().label, "Night Drive, Spotify")
+        XCTAssertTrue(tile.label == "Spotify" && tile.value as? String == "Night Drive")
         XCTAssertEqual(listed.count, 1)
         dismiss()
         // One with nothing on it has no list: held, it is only tapped slowly.
@@ -1233,17 +1234,24 @@ final class SessionFlowTests: XCTestCase {
         hold(app.buttons["workspace-2"], at: CGVector(dx: 0.1, dy: 0.1))
         app.buttons["listed-window-0xb3"].waitToExist().tap()
         XCTAssertTrue(app.buttons["workspace-2"].wait(for: \.isSelected, toEqual: true, timeout: 10))
+        // To it, and not only to its workspace, which would be to another.
+        hold(app.buttons["workspace-2"], at: CGVector(dx: 0.1, dy: 0.1))
+        XCTAssertTrue(app.buttons["listed-window-0xb3"].waitToExist().isSelected && !app.buttons["listed-window-0xb1"].isSelected)
+        dismiss()
         // Tapped, a card is gone to, and a tile's window too.
         app.buttons["workspace-4"].tap()
         XCTAssertTrue(app.buttons["workspace-4"].wait(for: \.isSelected, toEqual: true, timeout: 10))
         tile.tap()
         XCTAssertTrue(app.buttons["workspace-3"].wait(for: \.isSelected, toEqual: true, timeout: 10))
-        // Dragged after a pause that has begun to lift the card, a window still moves, and nothing is listed.
+        // Dragged after a pause that has begun to lift the card, a window still moves. Nothing is listed or
+        // gone to.
+        app.buttons["workspace-2"].coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.1)).tap()
+        XCTAssertTrue(app.buttons["workspace-2"].wait(for: \.isSelected, toEqual: true, timeout: 10))
         let destination = app.buttons["workspace-4"]
         tile.press(forDuration: 0.45, thenDragTo: destination)
         XCTAssertFalse(listed.firstMatch.exists)
-        XCTAssertTrue(app.buttons["workspace-3"].isSelected)
         wait(for: [expectation(for: NSPredicate { _, _ in tile.exists && destination.frame.contains(tile.frame) }, evaluatedWith: nil)], timeout: 10)
+        XCTAssertTrue(app.buttons["workspace-2"].isSelected)
     }
 
     @MainActor

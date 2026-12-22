@@ -820,8 +820,9 @@ final class ScreenshotTests: XCTestCase {
             app.element("desktop-zone").waitToExist(30).tap()
             app.buttons["map-show-windows"].waitToExist().tap()
             app.buttons["Trust"].firstMatch.waitToExist().tap()
-            app.buttons["more-windows-1"].waitToExist().tap()
-            app.buttons["listed-window-0xa7"].waitToExist()
+            // The current one has room for all of them on a big iPad.
+            app.buttons["more-windows-2"].waitToExist().tap()
+            app.buttons["listed-window-0xb3"].waitToExist()
         }
     }
 

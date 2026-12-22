@@ -88,10 +88,12 @@ struct WorkspaceMap: View {
             let workspace = layout.workspace(at: ViewPoint(x: point.x, y: point.y))
             return workspace == source ? nil : workspace
         }
+        // Another finger on another tile changes nothing.
         return WindowDragging(space: .named(Self.space)) { location in
+            guard drag == nil || drag?.window.id == window.id else { return }
             drag = location.map { WindowDrag(window: window, state: state, location: $0, target: target(at: $0)) }
         } onDrop: { location in
-            guard let workspace = target(at: location) else { return }
+            guard drag?.window.id == window.id, let workspace = target(at: location) else { return }
             act { session.moveWindow(window.id, toWorkspace: workspace, on: state) }
         }
     }
@@ -305,6 +307,8 @@ private struct WorkspaceCard: View {
             .buttonStyle(StripButtonStyle())
             .opacity(window.id == draggedWindow ? 0.35 : 1)
             .gesture(dragging(window))
+            // The tile has room for only one of them.
+            .accessibilityValue(Text(verbatim: window.label == window.title ? window.app ?? "" : window.title))
             .accessibilityHint("Drag to move it to another workspace")
             .accessibilityAddTraits(isFocused ? .isSelected : [])
             .accessibilityShowsLargeContentViewer { Text(verbatim: window.title) }
