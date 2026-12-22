@@ -159,7 +159,7 @@ strips: `TEST_RUNNER_MINIBOOK_TEST_HOST=… xcodebuild test …`. The scripts do
 
 `SystemSurfaceChecks` drives the live app from outside: it adds two computers that cannot be
 reached, runs Connect to Computer and Disconnect from the Shortcuts app, adds the Computers widget
-to the Home Screen and a Connect control to Control Center, and taps each. Its five tests run in
+to the Home Screen and a Connect control to Control Center, and taps each. Its six tests run in
 order and save a screenshot of every step:
 
 ```

@@ -13,8 +13,6 @@ struct LibraryView: View {
     let environment: AppEnvironment
 
     @State private var editor: ComputerEditorModel?
-    /// An editor a session took the place of; it comes back, unsaved changes and all.
-    @State private var interruptedEditor: ComputerEditorModel?
     @State private var helpTopic: HelpTopic?
     @State private var pendingDeletion: LibraryModel.Item?
     @State private var showsSettings = false
@@ -43,6 +41,7 @@ struct LibraryView: View {
                 editor = nil
                 library.delete(model.configuration.id)
             }
+            .environment(sessions)
         }
         .sheet(item: $helpTopic) { topic in
             HelpSheet(topic: topic)
@@ -56,6 +55,7 @@ struct LibraryView: View {
         .fullScreenCover(item: $sessions.presented) { session in
             SessionScreen(session: session)
                 .environment(\.launchOptions, environment.options)
+                .environment(sessions)
         }
         .onChange(of: sessions.presented == nil) { _, dismissed in
             guard dismissed else {
@@ -66,10 +66,7 @@ struct LibraryView: View {
             if let id = sessions.editRequest {
                 sessions.editRequest = nil
                 editor = library.editor(for: id)
-            } else if let interruptedEditor {
-                editor = interruptedEditor
             }
-            interruptedEditor = nil
         }
         // After the first computer the tip has done its job, even if all are deleted later.
         .onChange(of: library.isEmpty, initial: true) { _, isEmpty in
@@ -83,7 +80,7 @@ struct LibraryView: View {
             if showsLibrary { library.resumeDiscovery() }
             CommandTargets.shared.library = showsLibrary ? LibraryActions(
                 newComputer: addComputer,
-                tryDemo: { connect(.demo) },
+                tryDemo: { sessions.request(.demo) },
                 lookAgain: { Task { await library.refreshDiscovery() } },
                 showSettings: { showsSettings = true },
                 showSSHKeys: { showsSSHKeys = true },
@@ -312,9 +309,8 @@ struct LibraryView: View {
     }
 
     /// Siri, a widget or a control can open a session while the library shows a sheet, which would
-    /// keep the session from the screen.
+    /// keep the session from the screen. An editor with changes has asked first (``SessionStore/request(_:)``).
     private func makeWayForSession() {
-        interruptedEditor = editor
         editor = nil
         helpTopic = nil
         pendingDeletion = nil
@@ -324,7 +320,6 @@ struct LibraryView: View {
 
     private func connect(_ configuration: ComputerConfiguration, kind: ComputerKind? = nil) {
         sessions.open(configuration, kind: kind)
-        library.activeComputerIDs = sessions.activeComputerIDs
     }
 }
 

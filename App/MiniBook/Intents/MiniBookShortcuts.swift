@@ -43,8 +43,7 @@ extension ComputerIntentServices {
                 await bootstrap.start()
                 guard let environment = bootstrap.environment,
                       let record = environment.repository.record(id: id) else { throw ComputerIntentError.computerNotFound }
-                environment.sessions.open(record.configuration)
-                environment.library.activeComputerIDs = environment.sessions.activeComputerIDs
+                environment.sessions.request(record.configuration)
             },
             disconnect: { @MainActor id in
                 await bootstrap.start()

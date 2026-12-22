@@ -47,6 +47,19 @@ final class SystemSurfaceChecks: XCTestCase {
         app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", text)).firstMatch
     }
 
+    /// A computer on the Home Screen widget, which can be on another page than the one Home goes to.
+    @MainActor
+    private func widgetLink(to computer: String) -> XCUIElement {
+        let springboard = springboard
+        let link = label("Connect to \(computer)", in: springboard)
+        XCUIDevice.shared.press(.home)
+        if link.waitForExistence(timeout: 3) { return link }
+        // Home from any page goes to the first.
+        XCUIDevice.shared.press(.home)
+        for _ in 0..<5 where !link.waitForExistence(timeout: 2) { springboard.swipeLeft() }
+        return link.waitToExist()
+    }
+
     /// Closes a shortcut's result, which stays over whatever comes next.
     @MainActor
     private func dismissDialog() {
@@ -183,17 +196,51 @@ final class SystemSurfaceChecks: XCTestCase {
         minibook.buttons["Disconnect"].firstMatch.waitToExist().tap()
         minibook.buttons["computer-Studio Mac"].waitToExist()
 
-        // A session is not held up by a sheet over the library, and an editor comes back after it.
+        // An editor with changes asks first, and stays as it was if they are kept.
         minibook.buttons["add-computer"].firstMatch.tap()
         let address = minibook.textFields["address"].waitToExist()
         address.tap()
         address.typeText("unfinished.invalid")
         XCUIDevice.shared.press(.home)
         label("Connect to Workstation", in: springboard).waitToExist().tap()
+        minibook.buttons["Keep Editing"].waitToExist()
+        capture("4-asks-first", of: minibook)
+        minibook.buttons["Keep Editing"].tap()
+        XCTAssertEqual(address.waitToExist().value as? String, "unfinished.invalid", "the editor keeps what was typed")
+        XCUIDevice.shared.press(.home)
+        label("Connect to Workstation", in: springboard).waitToExist().tap()
+        minibook.buttons["Discard and Connect"].waitToExist().tap()
         assertSession(with: "Workstation", in: minibook, "the widget connects past an open editor", shot: "4-connect-past-editor")
         minibook.buttons["Disconnect"].firstMatch.waitToExist().tap()
-        XCTAssertEqual(address.waitToExist().value as? String, "unfinished.invalid", "the editor keeps what was typed")
-        capture("4-editor-returns", of: minibook)
+        minibook.buttons["computer-Workstation"].waitToExist()
+
+        // A sheet with nothing to lose closes by itself.
+        minibook.buttons["add-computer"].firstMatch.tap()
+        minibook.textFields["address"].waitToExist()
+        XCUIDevice.shared.press(.home)
+        label("Connect to Studio Mac", in: springboard).waitToExist().tap()
+        assertSession(with: "Studio Mac", in: minibook, "the widget connects past an empty editor", shot: "4-connect-past-empty-editor")
+        minibook.terminate()
+    }
+
+    /// Text composed for one computer is asked about before the widget from test4 switches to another.
+    @MainActor
+    func test6UnsentText() {
+        let minibook = XCUIApplication()
+        minibook.launch()
+        minibook.buttons["More"].firstMatch.waitToExist().tap()
+        minibook.buttons["Try Demo"].firstMatch.waitToExist().tap()
+        minibook.tapSessionControl("compose-text")
+        let draft = minibook.element("text-draft").waitToExist()
+        draft.typeText("not sent yet")
+        widgetLink(to: "Workstation").tap()
+        minibook.buttons["Keep Editing"].waitToExist()
+        capture("6-asks-about-text", of: minibook)
+        minibook.buttons["Keep Editing"].tap()
+        XCTAssertEqual(draft.waitToExist().value as? String, "not sent yet")
+        widgetLink(to: "Workstation").tap()
+        minibook.buttons["Discard and Connect"].waitToExist().tap()
+        assertSession(with: "Workstation", in: minibook, "the widget replaces a session with a sheet open", shot: "6-connect-past-text")
         minibook.terminate()
     }
 

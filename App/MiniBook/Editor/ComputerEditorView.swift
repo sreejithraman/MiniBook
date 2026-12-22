@@ -91,6 +91,7 @@ struct ComputerEditorView: View {
             }
         }
         .interactiveDismissDisabled(model.hasChanges)
+        .holdsUnsavedWork(model.hasChanges)
         .onAppear {
             ownerCheck = model.owner.check()
             reloadKeys()

@@ -30,6 +30,26 @@ import Testing
         #expect(sessions.presented === later)
     }
 
+    @Test func asksBeforeUnsavedWorkIsLost() throws {
+        let sessions = store(try Fixture())
+        let studio = ComputerConfiguration(name: "Studio Mac", host: "studio.local")
+        let other = ComputerConfiguration(name: "Workstation", host: "workstation.local")
+        sessions.holdsUnsavedWork = true
+        sessions.request(studio)
+        #expect(sessions.sessions.isEmpty && sessions.requested == studio, "an editor has changes")
+        let session = sessions.open(studio)
+        defer { sessions.disconnect() }
+        #expect(sessions.requested == nil, "the answer was to connect")
+
+        sessions.request(studio)
+        #expect(sessions.presented === session && sessions.requested == nil, "it is on screen already, and keeps its text")
+        sessions.request(other)
+        #expect(sessions.sessions.map(\.id) == [session.id] && sessions.requested == other, "text is not sent yet")
+        sessions.holdsUnsavedWork = false
+        sessions.request(other)
+        #expect(sessions.presented?.computer == other)
+    }
+
     @Test func disconnectsFromOneComputerOrAll() throws {
         let sessions = store(try Fixture())
         let studio = ComputerConfiguration(name: "Studio Mac", host: "studio.local")

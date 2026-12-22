@@ -230,14 +230,21 @@ private struct SessionWindow: View {
             DisplayWindowContent(controller: .shared)
         } else {
             ContentUnavailableView("Session Ended", systemImage: "display", description: Text("This session is no longer open."))
-                .task { if environment.options.isUITestMode { giveWayToTheLibrary() } }
+                .task(id: environment.sessions.presented?.id) {
+                    if environment.options.isUITestMode || environment.sessions.presented != nil { giveWayToTheLibrary() }
+                }
         }
     }
 
-    /// Each UI test starts from a first launch, but the system restores a display window an earlier
-    /// test opened, in front, with the library's window hidden behind it.
+    /// The library shows sessions, and this window may be the only one on screen: when Siri, a widget
+    /// or a control opens a session, or in a UI test, which starts from a first launch although the
+    /// system restores a display window an earlier test opened, in front of the library's.
     private func giveWayToTheLibrary() {
         let application = UIApplication.shared
+        let onScreen = application.connectedScenes.filter {
+            $0.session.role == .windowApplication && [.foregroundActive, .foregroundInactive].contains($0.activationState)
+        }
+        guard onScreen.count < 2 else { return }
         // Not one on screen: this window's own scene may still be on its way to active.
         let behind = application.openSessions.first { session in
             guard let state = session.scene?.activationState else { return true }

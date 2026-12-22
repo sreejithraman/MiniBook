@@ -13,10 +13,16 @@ public final class SessionStore {
     public private(set) var sessions: [SessionModel] = []
     /// The session shown full screen over the library.
     public var presented: SessionModel?
+    /// Set by a view while it holds work that opening a session would discard.
+    @ObservationIgnored public var holdsUnsavedWork = false
+    /// The computer ``request(_:)`` was for, while the view with the unsaved work asks about it.
+    public var requested: ComputerConfiguration?
     /// A computer whose editor should open, set when a failed session asks to edit its connection.
     public var editRequest: UUID?
 
     @ObservationIgnored private let makeDependencies: () -> SessionModel.Dependencies
+    /// Called when a session opens, whoever asked for it.
+    @ObservationIgnored public var onSessionOpened: (() -> Void)?
     /// Called when a session closes, so the library can refresh thumbnails and dates.
     @ObservationIgnored public var onSessionClosed: (() -> Void)?
     /// Called when a session is left with nobody to see it (the app went to the background, or its
@@ -35,6 +41,16 @@ public final class SessionStore {
         sessions.first { $0.id == id }
     }
 
+    /// Opens a session for someone outside the app's own windows: Siri, a widget or a control. Work
+    /// not saved yet is asked about first, by the view that holds it.
+    public func request(_ computer: ComputerConfiguration) {
+        if holdsUnsavedWork, presented == nil || presented?.computer.id != Self.opened(computer).id {
+            requested = computer
+        } else {
+            open(computer)
+        }
+    }
+
     /// Opens a session with a computer and presents it; an already open one is brought back instead.
     /// One with another computer ends: nothing would show it any more, and it would go on sharing
     /// the clipboard.
@@ -42,6 +58,7 @@ public final class SessionStore {
     @discardableResult
     public func open(_ computer: ComputerConfiguration, kind: ComputerKind? = nil) -> SessionModel {
         let computer = Self.opened(computer)
+        requested = nil
         if let existing = sessions.first(where: { $0.computer.id == computer.id }) {
             presented = existing
             return existing
@@ -56,6 +73,7 @@ public final class SessionStore {
         sessions.append(session)
         presented = session
         session.start()
+        onSessionOpened?()
         return session
     }
 
