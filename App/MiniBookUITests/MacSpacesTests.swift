@@ -36,19 +36,38 @@ final class MacSpacesTests: XCTestCase {
         XCTAssertTrue(app.waitForRemoteDisplay(containing: " 3 key presses"), "\(app.remoteDisplay.value ?? "")")
     }
 
+    /// On an iPad they may all fit.
     @MainActor
-    func testManySpacesScrollAboveTheApps() throws {
+    func testManySpacesAreTurnedByThePageAboveTheApps() throws {
         try XCTSkipUnless(Self.hasSpaces)
         let app = openSpaces("mac-spaces-eight")
-        let last = app.buttons["space-8"].waitToExist(), map = app.scrollViews.containing(.button, identifier: "space-1").firstMatch
+        let map = app.scrollViews.containing(.button, identifier: "space-1").firstMatch, cards = (1...8).map { app.buttons["space-\($0)"] }
         let mail = app.buttons["app-com.apple.mail"].waitToExist()
-        // Opens with the Space on screen in full view.
-        XCTAssertTrue(map.frame.insetBy(dx: -1, dy: -1).contains(app.buttons["space-1"].frame), "\(app.buttons["space-1"].frame) in \(map.frame)")
-        for _ in 0..<4 where !map.frame.contains(last.frame) { map.swipeUp(velocity: .slow) }
-        XCTAssertTrue(last.isHittable && mail.isHittable)
-        tapFoot(of: last)
-        XCTAssertTrue(last.wait(for: \.isSelected, toEqual: true, timeout: 5))
+        /// Whether a card is whole, with a point to spare.
+        func isWhole(_ card: XCUIElement) -> Bool { map.frame.insetBy(dx: -1, dy: -1).contains(card.frame) }
+        // Opens at the Space on screen, and cuts no row off.
+        XCTAssertTrue(isWhole(cards[0]), "\(cards[0].frame) in \(map.frame)")
+        for card in cards { XCTAssertTrue(card.frame.maxY <= map.frame.maxY + 1, "\(card.identifier) at \(card.frame) in \(map.frame)") }
+        let first = cards.filter(isWhole)
+        if first.count < cards.count {
+            XCTAssertTrue(cards[first.count].frame.minX < map.frame.maxX - 10, "the next page does not show")
+            // One page for a swipe, which begins on a card and neither taps nor holds it.
+            cards[1].swipeLeft(velocity: .fast)
+            XCTAssertTrue(cards[first.count].wait(for: \.isHittable, toEqual: true, timeout: 5))
+            Thread.sleep(forTimeInterval: 1)
+            XCTAssertTrue(isWhole(cards[first.count]) && !isWhole(cards[0]) && cards[0].isSelected)
+            XCTAssertFalse(app.waitForRemoteDisplay(containing: " 2 key presses", timeout: 1))
+        }
+        for _ in 0..<4 where !isWhole(cards[7]) { map.swipeLeft(velocity: .slow) }
+        XCTAssertTrue(cards[7].isHittable && mail.isHittable)
+        tapFoot(of: cards[7])
+        XCTAssertTrue(cards[7].wait(for: \.isSelected, toEqual: true, timeout: 5))
         XCTAssertTrue(app.waitForRemoteDisplay(containing: " 8 key presses"), "\(app.remoteDisplay.value ?? "")")
+        // Turns to the Space the Mac goes to by itself.
+        app.buttons["app-com.apple.Music"].tap()
+        XCTAssertTrue(cards[1].wait(for: \.isSelected, toEqual: true, timeout: 10))
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertTrue(isWhole(cards[1]), "\(cards[1].frame) in \(map.frame)")
     }
 
     /// Where the Mac's undocumented calls fail: what is on screen, and steps to the rest.

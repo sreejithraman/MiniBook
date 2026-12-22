@@ -6,8 +6,9 @@ import RemoteDesktopInteraction
 import SwiftUI
 
 /// A Mac's Spaces as cards with their windows where they are, marked with their apps' icons. A tap goes
-/// to a Space, or to a window's app on it. Where the Mac tells only what is on screen, that is one card
-/// for each display, between buttons for the Spaces beside it.
+/// to a Space, or to a window's app on it. Where they do not all fit they are on pages, turned
+/// sideways. Where the Mac tells only what is on screen, that is one card for each display, between
+/// buttons for the Spaces beside it.
 struct MacSpacesMap: View {
     let session: SessionModel
     let map: MacMap
@@ -15,6 +16,9 @@ struct MacSpacesMap: View {
     /// Does it, with a tap of the haptics.
     let act: (() -> Void) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isScrolling = false
+    /// The Space on screen changed meanwhile.
+    @State private var isBehind = false
 
     var body: some View {
         GeometryReader { proxy in
@@ -35,38 +39,66 @@ struct MacSpacesMap: View {
         var id: MacMap.Space.ID { space.id }
     }
 
-    /// What the map scrolls to. A bare number could be a row's.
-    private struct CardID: Hashable { var space: MacMap.Space.ID }
+    private struct PageID: Hashable { var page: Int }
+
+    /// Where the pages are to be: at the Space on screen, also where there are other pages than before.
+    private struct Aim: Hashable {
+        var space: MacMap.Space.ID?
+        var layout: MacMapLayout
+        var page: Int
+    }
 
     private func grid(in size: ViewSize) -> some View {
         let places = map.displays.flatMap { display in display.spaces.map { Place(display: display, space: $0) } }
         let display = map.displays[0].size
         let layout = MacMapLayout(spaces: places.count, aspect: display.width / display.height, in: size)
-        let shown = places.first { session.macDesk.isShown($0.space.id, on: $0.display) }?.id
+        let shown = places.firstIndex { session.macDesk.isShown($0.space.id, on: $0.display) }
+        let aim = Aim(space: shown.map { places[$0].id }, layout: layout, page: shown.map(layout.page) ?? 0)
         return ScrollViewReader { reader in
-            ScrollView {
-                VStack(spacing: MacMapLayout.rowSpacing) {
-                    ForEach(0..<(places.count + layout.columns - 1) / layout.columns, id: \.self) { row in
-                        HStack(spacing: MacMapLayout.spacing) {
-                            ForEach(places.dropFirst(row * layout.columns).prefix(layout.columns)) { place in
-                                card(place.space, on: place.display, size: layout.card)
-                            }
-                            // A last row that is not full lines up with the others.
-                            if layout.scrolls, places.count - row * layout.columns < layout.columns { Spacer(minLength: 0) }
-                        }
+            ScrollView(.horizontal) {
+                HStack(alignment: .top, spacing: MacMapLayout.spacing) {
+                    ForEach((0..<layout.pages).map(PageID.init), id: \.self) { page in
+                        self.page(layout.rows(ofPage: page.page, spaces: places.count).map { Array(places[$0]) }, in: layout)
+                            // Read whole before the next.
+                            .accessibilityElement(children: .contain)
                     }
                 }
-                .frame(maxWidth: .infinity, minHeight: size.height)
+                .scrollTargetLayout()
+                .frame(minHeight: size.height)
             }
-            .scrollDisabled(!layout.scrolls)
-            .scrollBounceBehavior(.basedOnSize)
-            .scrollIndicatorsFlash(onAppear: layout.scrolls)
+            .scrollTargetBehavior(.viewAligned(limitBehavior: .alwaysByOne))
+            .scrollIndicators(.hidden)
+            .scrollDisabled(layout.pages == 1)
             .clipShape(.rect(cornerRadius: 12))
-            .onChange(of: shown, initial: true) { old, new in
-                guard layout.scrolls, let new else { return }
-                withAnimation(old == new || reduceMotion ? nil : .snappy) { reader.scrollTo(CardID(space: new)) }
+            .onChange(of: aim, initial: true) { old, new in
+                // Under a finger, or on its way from one, it stays.
+                if isScrolling { isBehind = true } else { go(to: new, animated: old != new && old.layout == new.layout, with: reader) }
+            }
+            .onScrollPhaseChange { _, phase in
+                isScrolling = phase == .tracking || phase == .interacting || phase == .decelerating
+                guard phase == .idle, isBehind else { return }
+                go(to: aim, animated: true, with: reader)
             }
         }
+    }
+
+    private func go(to aim: Aim, animated: Bool, with reader: ScrollViewProxy) {
+        isBehind = false
+        guard aim.layout.pages > 1 else { return }
+        withAnimation(animated && !reduceMotion ? .snappy : nil) { reader.scrollTo(PageID(page: aim.page), anchor: .leading) }
+    }
+
+    private func page(_ rows: [[Place]], in layout: MacMapLayout) -> some View {
+        VStack(spacing: MacMapLayout.rowSpacing) {
+            ForEach(rows, id: \.first?.id) { row in
+                HStack(spacing: MacMapLayout.spacing) {
+                    ForEach(row) { place in card(place.space, on: place.display, size: layout.card) }
+                    // A last row that is not full lines up with the others.
+                    if layout.pages > 1, row.count < layout.columns { Spacer(minLength: 0) }
+                }
+            }
+        }
+        .frame(width: layout.pageWidth)
     }
 
     private func onScreen(in size: ViewSize) -> some View {
@@ -104,7 +136,6 @@ struct MacSpacesMap: View {
             showsDisplay: map.displays.count > 1, isOnlySpace: map.displays.count == 1 && display.spaces.count == 1,
             state: session.macDesk.state, icons: session.macDesk.icons, images: images
         ) { app in act { session.goToSpace(space.id, bringing: app) } }
-        .id(CardID(space: space.id))
     }
 }
 

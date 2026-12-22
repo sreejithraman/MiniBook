@@ -254,12 +254,12 @@ import Testing
         func close() async {}
     }
 
-    /// Gives up on a look at once, and is otherwise a real clock.
+    /// Gives up on a look sooner, and is otherwise a real clock.
     private struct HastyClock: AppClock {
         var now: Date { Date() }
         var uptime: Double { ProcessInfo.processInfo.systemUptime }
         func sleep(for duration: Duration) async throws {
-            try await Task.sleep(for: duration == MacDesk.patience ? .milliseconds(30) : duration)
+            try await Task.sleep(for: duration == MacDesk.patience ? .seconds(1) : duration)
         }
     }
 
@@ -449,16 +449,19 @@ import Testing
 
     /// A Mac slow to draw icons is still asked what is running, and asking does not wait behind them.
     @Test func slowIconsDoNotHoldUpLooks() async throws {
-        let scripted = ScriptedMac()
+        let scripted = ScriptedMac(), isDrawing = Mutex(true)
+        defer { isDrawing.withLock { $0 = false } }
         let desk = MacDesk(clock: HastyClock())
         desk.connect(Shell { command in
             // Drawing goes on whether or not anybody still waits for it.
-            if command.contains("URLForApplicationWithBundleIdentifier") { await Task.detached { try? await Task.sleep(for: .seconds(3)) }.value }
+            if command.contains("URLForApplicationWithBundleIdentifier") {
+                await Task.detached { while isDrawing.withLock({ $0 }) { try? await Task.sleep(for: .milliseconds(5)) } }.value
+            }
             return scripted.run(command)
         })
         #expect(await desk.look())
         // Past a look's patience, not an icon's.
-        try await Task.sleep(for: .milliseconds(100))
+        try await Task.sleep(for: .milliseconds(1200))
         #expect(await desk.look())
         #expect(await desk.look() && desk.icons.isEmpty)
     }

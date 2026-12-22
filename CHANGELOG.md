@@ -31,8 +31,8 @@ made from the section for its version, so write entries as plain text for tester
 - On a Mac, the Apps page now has a map of your Spaces above the running apps. Each card shows a
   Space with its windows where they are, marked with their apps' icons. Tap a card to go to that
   Space, tap an icon to go to that window's app, or touch and hold a card to pick one of its apps.
-  With many Spaces the map scrolls and the apps stay below. If the Mac can't list its Spaces, you
-  see the one on screen with buttons for the previous and next.
+  With many Spaces, swipe sideways for the rest; your apps stay below. If the Mac can't list its
+  Spaces, you see the one on screen with buttons for the previous and next.
 - On a Mac, More now has Mission Control, App Exposé and Show Desktop, under On the Computer.
 - Connect to a computer without opening MiniBook first. Ask Siri to "Connect to Studio Mac in
   MiniBook", or use the Connect to Computer and Disconnect actions in Shortcuts. Add the Computers

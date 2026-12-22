@@ -833,9 +833,18 @@ final class ScreenshotTests: XCTestCase {
             showSpaces(of: "mac-spaces-eight", in: app)
             let fifth = app.buttons["space-5"].waitToExist(), map = app.scrollViews.containing(.button, identifier: "space-1").firstMatch
             XCTAssertTrue(app.buttons["space-1"].wait(for: \.isHittable, toEqual: true, timeout: 5))
-            for _ in 0..<4 where !map.frame.contains(fifth.frame) { map.swipeUp(velocity: .slow) }
+            for _ in 0..<4 where !map.frame.contains(fifth.frame) { map.swipeLeft(velocity: .slow) }
             fifth.press(forDuration: 1.2)
             app.buttons["listed-app-com.apple.mail"].waitToExist()
+        }
+        let rightToLeft = ["-AppleTextDirection", "YES", "-NSForceRightToLeftWritingDirection", "YES"]
+        for (name, extra) in [("62l-mac-spaces-next-page", []), ("62m-mac-spaces-right-to-left", rightToLeft)] {
+            capture(name, scenario: "mac-spaces-eight", autoConnect: true, extra: extra, settle: 1.5) { app in
+                showSpaces(of: "mac-spaces-eight", in: app)
+                let map = app.scrollViews.containing(.button, identifier: "space-1").firstMatch
+                XCTAssertTrue(app.buttons["space-1"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+                if extra.isEmpty { map.swipeLeft(velocity: .fast) }
+            }
         }
     }
 

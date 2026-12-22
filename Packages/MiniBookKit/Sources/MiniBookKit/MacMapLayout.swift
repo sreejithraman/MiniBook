@@ -6,39 +6,61 @@ public import RemoteDesktopInteraction
 /// How the cards of a Mac's Spaces share the map on the Apps page, and where on a card its windows
 /// can be tapped.
 ///
-/// All of them are in view while they are big enough to read. Beyond that the map scrolls.
+/// All of them are in view while they are big enough to read. Beyond that they are on pages beside each
+/// other, each with whole rows and read like the first, with the edge of the next in view.
 public struct MacMapLayout: Sendable, Hashable {
-    public var columns: Int
+    /// Of a page.
+    public var columns: Int, rows: Int
     public var card: ViewSize
-    public var scrolls: Bool
+    public var pages: Int
+    public var pageWidth: Double
 
     public static let spacing = WorkspaceMapLayout.spacing
     public static let rowSpacing = WorkspaceMapLayout.rowSpacing
     /// The least size of anything to tap.
     public static let target = 44.0
     /// The least that shows which windows are on a Space.
-    public static let minimumCard = ViewSize(width: 112, height: 66)
+    public static let minimumCard = ViewSize(width: 104, height: 66)
+    /// What is in view of the page beside this one.
+    public static let peek = 20.0
 
     /// - Parameter aspect: The width of the Mac's display for each point of its height.
     public init(spaces count: Int, aspect: Double, in size: ViewSize) {
         let count = max(1, count)
         // A display on its side, or a very wide one, still gets a card among the others.
         let aspect = min(max(aspect, 1.3), 1.8)
-        func width(_ columns: Int) -> Double { max(1, (size.width - Self.spacing * Double(columns - 1)) / Double(columns)) }
-        let best = (1...count).map { columns in
-            let rows = (count + columns - 1) / columns
+        func card(_ columns: Int, _ rows: Int, in width: Double) -> ViewSize {
+            let width = max(1, (width - Self.spacing * Double(columns - 1)) / Double(columns))
             let height = max(1, (size.height - Self.rowSpacing * Double(rows - 1)) / Double(rows))
-            return (columns: columns, card: ViewSize(width: min(width(columns), height * 1.8), height: min(height, width(columns) / 1.1)))
+            return ViewSize(width: min(width, height * 1.8), height: min(height, width / 1.1))
         }
-        .max { min($0.card.width, $0.card.height * aspect) < min($1.card.width, $1.card.height * aspect) }!
-        if count == 1 || best.card.width >= Self.minimumCard.width && best.card.height >= Self.minimumCard.height {
-            (columns, card, scrolls) = (best.columns, best.card, false)
+        let whole = (1...count).map { columns in
+            let rows = (count + columns - 1) / columns
+            return (columns: columns, rows: rows, card: card(columns, rows, in: size.width))
+        }
+        .filter { count == 1 || $0.card.width >= Self.minimumCard.width && $0.card.height >= Self.minimumCard.height }
+        .max { min($0.card.width, $0.card.height * aspect) < min($1.card.width, $1.card.height * aspect) }
+        if let whole {
+            (columns, rows, self.card, pages, pageWidth) = (whole.columns, whole.rows, whole.card, 1, size.width)
             return
         }
-        columns = min(count, max(1, Int((size.width + Self.spacing) / (Self.minimumCard.width + Self.spacing))))
-        card = ViewSize(width: width(columns), height: max(Self.minimumCard.height, min(width(columns) / aspect, size.height)))
-        scrolls = true
+        pageWidth = max(1, size.width - Self.peek - Self.spacing)
+        columns = max(1, Int((pageWidth + Self.spacing) / (Self.minimumCard.width + Self.spacing)))
+        rows = max(1, Int((size.height + Self.rowSpacing) / (Self.minimumCard.height + Self.rowSpacing)))
+        pages = (count + columns * rows - 1) / (columns * rows)
+        self.card = card(columns, rows, in: pageWidth)
     }
+
+    /// The places of the Spaces on a page, row by row.
+    public func rows(ofPage page: Int, spaces count: Int) -> [Range<Int>] {
+        (0..<rows).map { row in
+            let first = (page * rows + row) * columns
+            return min(first, count)..<min(first + columns, count)
+        }
+        .filter { !$0.isEmpty }
+    }
+
+    public func page(of place: Int) -> Int { place / (columns * rows) }
 
     /// The height of the map and the apps under it, above the page's keys, in a deck this tall. `nil`
     /// where there is no room for both with a trackpad.

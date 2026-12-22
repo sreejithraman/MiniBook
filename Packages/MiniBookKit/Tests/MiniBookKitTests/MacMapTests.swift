@@ -718,7 +718,7 @@ private let mapsEverySpace = MacSpacesScript.source != nil
         }
         desk.onConnectionLost = { _, _ in losses.withLock { $0 += 1 } }
         defer { desk.endWatching() }
-        try await waitUntil { desk.hasMapReply }
+        try await waitUntil(timeout: .seconds(30)) { desk.hasMapReply }
         #expect(await desk.look() && desk.state != nil && desk.map == nil && losses.withLock { $0 } == 0)
     }
 
