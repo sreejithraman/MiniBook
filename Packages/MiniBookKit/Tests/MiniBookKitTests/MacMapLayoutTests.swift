@@ -35,11 +35,16 @@ import Testing
     func cardsFitAndAreNeverTooSmall(count: Int, size: ViewSize) {
         for aspect in [0.6, 1.54, 3.5] {
             let layout = MacMapLayout(spaces: count, aspect: aspect, in: size)
-            #expect(layout.card.width * Double(layout.columns) + MacMapLayout.spacing * Double(layout.columns - 1) <= layout.pageWidth + 0.01)
+            let row = layout.card.width * Double(layout.columns) + MacMapLayout.spacing * Double(layout.columns - 1)
             #expect(layout.card.height * Double(layout.rows) + MacMapLayout.rowSpacing * Double(layout.rows - 1) <= size.height + 0.01)
             #expect(layout.card.width >= MacMapLayout.minimumCard.width && layout.card.height >= MacMapLayout.minimumCard.height)
-            // The edge of the next page is in view, and only that.
-            #expect(size.width - layout.pageWidth == (layout.pages == 1 ? 0 : MacMapLayout.peek + MacMapLayout.spacing))
+            // The edge of the next page's first card is in view, and only that.
+            if layout.pages == 1 {
+                #expect(layout.pageWidth == size.width && row <= size.width + 0.01)
+            } else {
+                let next = size.width - layout.pageWidth - MacMapLayout.spacing
+                #expect(abs(layout.pageWidth - row) < 0.01 && next > MacMapLayout.peek - 0.01 && next < layout.card.width)
+            }
             // Each is on one page, in order.
             #expect((0..<layout.pages).flatMap { layout.rows(ofPage: $0, spaces: count) }.flatMap(Array.init) == Array(0..<count))
             for page in 0..<layout.pages { #expect(layout.rows(ofPage: page, spaces: count).joined().allSatisfy { layout.page(of: $0) == page }) }

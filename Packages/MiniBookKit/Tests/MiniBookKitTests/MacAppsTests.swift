@@ -449,21 +449,25 @@ import Testing
 
     /// A Mac slow to draw icons is still asked what is running, and asking does not wait behind them.
     @Test func slowIconsDoNotHoldUpLooks() async throws {
-        let scripted = ScriptedMac(), isDrawing = Mutex(true)
+        let scripted = ScriptedMac(), isDrawing = Mutex(true), asked = Mutex(false)
         defer { isDrawing.withLock { $0 = false } }
         let desk = MacDesk(clock: HastyClock())
         desk.connect(Shell { command in
             // Drawing goes on whether or not anybody still waits for it.
             if command.contains("URLForApplicationWithBundleIdentifier") {
+                asked.withLock { $0 = true }
                 await Task.detached { while isDrawing.withLock({ $0 }) { try? await Task.sleep(for: .milliseconds(5)) } }.value
             }
             return scripted.run(command)
         })
         #expect(await desk.look())
+        try await waitUntil(timeout: .seconds(30)) { asked.withLock { $0 } }
+        let start = ContinuousClock.now
         // Past a look's patience, not an icon's.
         try await Task.sleep(for: .milliseconds(1200))
         #expect(await desk.look())
         #expect(await desk.look() && desk.icons.isEmpty)
+        #expect(ContinuousClock.now - start < MacDesk.iconPatience)
     }
 
     /// A few at a time, once each, and for apps opened later too.

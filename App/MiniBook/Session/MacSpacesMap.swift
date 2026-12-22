@@ -79,6 +79,8 @@ struct MacSpacesMap: View {
                 guard phase == .idle, isBehind else { return }
                 go(to: aim, animated: true, with: reader)
             }
+            // It may go under a finger.
+            .onDisappear { (isScrolling, isBehind) = (false, false) }
         }
     }
 

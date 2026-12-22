@@ -222,7 +222,7 @@ final class LiveConnectionTests: XCTestCase {
     @MainActor
     private func reveal(_ card: XCUIElement, in app: XCUIApplication) {
         let map = app.scrollViews.containing(NSPredicate(format: "identifier MATCHES 'space-[0-9]+'")).firstMatch
-        for _ in 0..<8 where !map.frame.insetBy(dx: -1, dy: -1).contains(card.frame) {
+        for _ in 0..<20 where !map.frame.insetBy(dx: -1, dy: -1).contains(card.frame) {
             card.frame.midX > map.frame.midX ? map.swipeLeft(velocity: .slow) : map.swipeRight(velocity: .slow)
         }
     }

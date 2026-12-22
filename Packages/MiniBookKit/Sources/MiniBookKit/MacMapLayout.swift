@@ -21,7 +21,7 @@ public struct MacMapLayout: Sendable, Hashable {
     public static let target = 44.0
     /// The least that shows which windows are on a Space.
     public static let minimumCard = ViewSize(width: 104, height: 66)
-    /// What is in view of the page beside this one.
+    /// The least in view of the page beside this one.
     public static let peek = 20.0
 
     /// - Parameter aspect: The width of the Mac's display for each point of its height.
@@ -44,11 +44,13 @@ public struct MacMapLayout: Sendable, Hashable {
             (columns, rows, self.card, pages, pageWidth) = (whole.columns, whole.rows, whole.card, 1, size.width)
             return
         }
-        pageWidth = max(1, size.width - Self.peek - Self.spacing)
-        columns = max(1, Int((pageWidth + Self.spacing) / (Self.minimumCard.width + Self.spacing)))
+        let width = max(1, size.width - Self.peek - Self.spacing)
+        columns = max(1, Int((width + Self.spacing) / (Self.minimumCard.width + Self.spacing)))
         rows = max(1, Int((size.height + Self.rowSpacing) / (Self.minimumCard.height + Self.rowSpacing)))
         pages = (count + columns * rows - 1) / (columns * rows)
-        self.card = card(columns, rows, in: pageWidth)
+        self.card = card(columns, rows, in: width)
+        // No wider than its cards, which would keep the next page's out of view.
+        pageWidth = self.card.width * Double(columns) + Self.spacing * Double(columns - 1)
     }
 
     /// The places of the Spaces on a page, row by row.
