@@ -704,12 +704,15 @@ private final class SleepingNetwork: Sendable {
         func append(_ command: String) { run.withLock { $0.append(command) } }
     }
 
-    private func signedInModel(_ fixture: inout Fixture, shell: String, commands: Commands = Commands()) async throws -> SessionModel {
+    private func signedInModel(
+        _ fixture: inout Fixture, shell: String, commands: Commands = Commands(), whileAsked: @escaping @MainActor () -> Void = {}
+    ) async throws -> SessionModel {
         var server = ScriptedSSHConnector.Server()
         server.password = "demo"
         server.shell = { command in
             commands.append(command)
             #expect(command == MacHardwareAddressQuery.command)
+            await whileAsked()
             return Data(shell.utf8)
         }
         let hostKeys = InMemoryKnownHostsStore()
@@ -731,6 +734,18 @@ private final class SleepingNetwork: Sendable {
         let model = try await signedInModel(&fixture, shell: Self.macOutput)
         try await waitUntil { model.computer.wakeAddress == mac }
         #expect(fixture.repository.record(id: fixture.computer.id)?.configuration.wakeAddress == mac)
+        model.disconnect()
+    }
+
+    /// It is the address of the Mac at the address the session is with.
+    @Test func aComputerMovedWhileItsMacIsAskedDoesNotGetTheAddress() async throws {
+        var fixture = try Fixture()
+        var moved = fixture.computer
+        moved.host = "moved.local"
+        let (repository, elsewhere) = (fixture.repository, moved)
+        let model = try await signedInModel(&fixture, shell: Self.macOutput) { repository.save(elsewhere, now: Date()) }
+        await model.wakeAddressLookup?.value
+        #expect(repository.record(id: moved.id)?.configuration == moved)
         model.disconnect()
     }
 

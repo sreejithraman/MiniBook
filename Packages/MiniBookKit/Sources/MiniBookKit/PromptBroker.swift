@@ -75,6 +75,9 @@ public final class PromptBroker: PromptHandler, FallbackPromptHandler, SecretAcc
     /// Called with the user name to save alongside a remembered password (empty when the service
     /// asked for a password only). For a computer that is not saved yet, remembering saves it.
     public var onRememberUsername: ((String) -> Void)?
+    /// How a password the user asked to remember is to be kept, asked when it is stored: the
+    /// computer may have been edited since. `nil` when it is no longer to be kept.
+    @ObservationIgnored var protectionForRemembering: ((SecretKey) -> SecretProtection?)?
     /// The computer is in the library. When it is not (connected straight from the network), the
     /// sign-in sheet offers to save it instead of only its password.
     public var isComputerSaved = true
@@ -232,7 +235,8 @@ public final class PromptBroker: PromptHandler, FallbackPromptHandler, SecretAcc
             let credentials = Credentials(username: username, password: password)
             sessionCredentials[key] = credentials
             sentSaved.remove(key)
-            toRemember[key] = remember ? credentials : nil
+            // A user name that wasn't asked for is only the one known when the question was put.
+            toRemember[key] = remember ? Credentials(username: request.kind == .passwordOnly ? "" : username, password: password) : nil
         case (.keyPassphrase(let request), .passphrase(let passphrase)):
             sessionPassphrases[request.keyName] = passphrase
             passphrasesToRemember[request.keyName] = remember ? passphrase : nil
@@ -299,7 +303,8 @@ public final class PromptBroker: PromptHandler, FallbackPromptHandler, SecretAcc
             staleSaved.remove(key)
         }
         for (key, credentials) in toRemember {
-            try? secrets.setSecret(credentials.password, for: key, protection: computer.passwordProtection)
+            guard let protection = protectionForRemembering.map({ $0(key) }) ?? computer.passwordProtection else { continue }
+            try? secrets.setSecret(credentials.password, for: key, protection: protection)
             staleSaved.remove(key)
             if key.kind == .remoteDesktopPassword {
                 if !credentials.username.isEmpty { savedUsername = credentials.username }
