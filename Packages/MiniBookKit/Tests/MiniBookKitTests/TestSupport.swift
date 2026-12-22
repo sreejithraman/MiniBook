@@ -173,11 +173,14 @@ struct TimedOut: Error {}
 
 /// Counts how often the device owner is asked, and answers for them.
 final class CountingOwner: Sendable {
-    private let state = Mutex((asked: 0, agrees: true))
-    private let check: OwnerCheck
+    private let state: Mutex<(check: OwnerCheck, asked: Int, agrees: Bool)>
 
-    init(check: OwnerCheck = .faceID) { self.check = check }
+    init(check: OwnerCheck = .faceID) { state = Mutex((check, 0, true)) }
 
+    var check: OwnerCheck {
+        get { state.withLock { $0.check } }
+        set { state.withLock { $0.check = newValue } }
+    }
     var asked: Int { state.withLock { $0.asked } }
     var agrees: Bool {
         get { state.withLock { $0.agrees } }

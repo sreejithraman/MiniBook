@@ -98,12 +98,11 @@ import Testing
         #expect(await states.next() == .connected)
         #expect(model.hasLoginPassword, "known to be there without asking")
         owner.agrees = false
-        model.pasteLoginPassword()
-        try await waitUntil { owner.asked == 2 }
+        #expect(await model.prompts.loginPassword() == nil)
+        #expect(owner.asked == 2)
         owner.agrees = true
         model.pasteLoginPassword()
         try await waitUntil { owner.asked == 3 }
-        // Twice in all: the paste the owner refused typed nothing.
         try await waitUntil { fixture.backend.sessions.map { text(sentTo: $0) }.joined() == "demodemo" }
         model.disconnect()
     }
@@ -201,6 +200,9 @@ import Testing
         fixture.repository.delete(id: fixture.computer.id)
         #expect(await model.prompts.loginPassword() == "demo")
         #expect(owner.asked == 0)
+        owner.check = .passcode
+        #expect(await model.prompts.loginPassword() == nil)
+        #expect(owner.asked == 1)
         model.disconnect()
     }
 

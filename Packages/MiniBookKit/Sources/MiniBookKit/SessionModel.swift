@@ -447,8 +447,9 @@ public final class SessionModel: Identifiable {
             if let saved = self.dependencies.repository?.record(id: self.computer.id)?.configuration {
                 return saved.passwordProtection.requiresUserPresence
             }
-            // One that was saved and can't be found now. Without a passcode there is nobody to ask.
-            return self.prompts.isComputerSaved && self.ownerCheck != nil
+            // One that was saved and can't be found now. Without a passcode, which can be set at any
+            // time, there is nobody to ask.
+            return self.prompts.isComputerSaved && self.dependencies.owner.check() != .unavailable
         }
     }
 

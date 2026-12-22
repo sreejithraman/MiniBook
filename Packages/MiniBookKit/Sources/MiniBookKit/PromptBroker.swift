@@ -101,8 +101,9 @@ public final class PromptBroker: PromptHandler, FallbackPromptHandler, SecretAcc
         String(localized: "Sign in to “\(computer.displayName)”.", bundle: #bundle)
     }
 
-    /// Whether the device owner must agree before the computer's passwords are used. A session only
-    /// gets stricter: turning the setting off must not open up what an earlier sign-in left here.
+    /// Whether the device owner must agree before the computer's passwords are used. A session that has
+    /// once needed them goes on needing them: turning the setting off must not open up what an earlier
+    /// sign-in left here.
     var requiresOwner: Bool {
         isHeldToOwner || computer.passwordProtection.requiresUserPresence || ownerIsRequiredNow?() == true
     }
