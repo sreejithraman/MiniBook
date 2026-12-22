@@ -20,7 +20,7 @@ extension SessionModel {
             hasDisplays: layout.displays.count > 1,
             pinnedCount: SessionCommandCatalog.pinnedCommands(in: context).count,
             pageCount: offersInput ? deckPages.count : 0,
-            hasDesktopPage: offersInput && desktopPage != nil,
+            hasDesktopPage: desktopPage != nil,
             isTransferring: transfers.hasActivity,
             isLaptopRow: isLaptopRow,
             hasKeyPreviewToggle: hasKeyPreviewToggle
@@ -127,13 +127,12 @@ struct DesktopZone: View {
     @Binding var isPressed: Bool
     @Binding var workspaces: WorkspaceSlide?
     /// Told before the panel opens beside the zone.
-    var willSlide: () -> Void = {}
-    /// Told before a tap moves the toolbar from under the finger.
-    var willChange: () -> Void = {}
+    let willSlide: () -> Void
+    /// Told where before a tap moves the toolbar from under the finger, and says whether it may.
+    let willChange: (CGPoint) -> Bool
 
     @State private var start = CGPoint.zero
     @State private var icons = AppIconImages()
-    @State private var taps = SecondTap()
 
     @Environment(\.dynamicTypeSize) private var textSize
 
@@ -163,7 +162,7 @@ struct DesktopZone: View {
         }
         .contentShape(.rect)
         // The largest text sizes show a control's name large while it is held.
-        .gesture(PressAndSlide(space: Self.space, opensOnHold: !textSize.isAccessibilitySize, isPressed: $isPressed, onChange: follow))
+        .pressAndSlide(PressAndSlide(space: Self.space, opensOnHold: !textSize.isAccessibilitySize, isPressed: $isPressed, onChange: follow))
         .sensoryFeedback(.selection, trigger: session.appSwitchOffset) { _, new in new != nil }
         .sensoryFeedback(.selection, trigger: workspaces?.selected) { _, new in new != nil }
         // The number on it is as fresh as the map's.
@@ -183,7 +182,7 @@ struct DesktopZone: View {
                 .font(.system(size: 15, weight: .bold, design: .rounded))
                 .frame(minWidth: 24, minHeight: 24)
                 .background(.white.opacity(0.22), in: .rect(cornerRadius: 6))
-        } else if let app = session.shownFrontApp, let icon = icons.image(for: app.id, data: session.macDesk.icons[app.id]) {
+        } else if let app = session.frontApp, let icon = icons.image(for: app.id, data: session.macDesk.icons[app.id]) {
             Image(uiImage: icon).resizable().interpolation(.high).scaledToFit().frame(width: Self.symbol, height: Self.symbol)
         } else {
             Image(systemName: Self.systemImage(for: session)).font(.system(size: 17, weight: .medium))
@@ -196,7 +195,7 @@ struct DesktopZone: View {
     }
 
     private static func name(of session: SessionModel) -> String {
-        guard session.showsWorkspaceStrip else { return session.shownFrontApp?.name ?? String(localized: "Apps") }
+        guard session.showsWorkspaceStrip else { return session.frontApp?.name ?? String(localized: "Apps") }
         return session.desk.state?.currentWorkspace == nil ? String(localized: "Workspaces") : String(localized: "Workspace")
     }
 
@@ -212,8 +211,7 @@ struct DesktopZone: View {
         let steps = DesktopSlide.steps(vertical ? location.y - start.y : location.x - start.x)
         switch phase {
         case .tapped:
-            if let page = session.desktopPage, taps.undoesTheFirst(on: page, in: session) { return }
-            tap()
+            if session.desktopPage == nil || willChange(location) { tap() }
         case .opened:
             start = location
             willSlide()
@@ -242,18 +240,7 @@ struct DesktopZone: View {
     }
 
     private func tap() {
-        guard let page = session.desktopPage else {
-            session.switchToPreviousApp()
-            return
-        }
-        willChange()
-        if page != session.deckPage {
-            session.setDeckPage(page)
-        } else if session.uiState.isDeckDocked {
-            session.setDeckPage(.keyboard)
-        } else {
-            session.setInputPanel(.hidden)
-        }
+        if let page = session.desktopPage { session.run(.desktopPage(page)) } else { session.switchToPreviousApp() }
     }
 }
 
@@ -290,7 +277,7 @@ private struct DesktopZoneAccessibility: ViewModifier {
                 }
             }
         } else {
-            element.accessibilityValue(session.shownFrontApp?.name ?? "")
+            element.accessibilityValue(session.frontApp?.name ?? "")
                 .accessibilityHint(session.desktopPage == nil ? "Switches to the app used before" : isShown ? "Hides the apps" : "Shows the apps")
                 .accessibilityAction(named: "Switch to Last App") { session.switchToPreviousApp() }
         }
@@ -411,8 +398,11 @@ struct PinnedKeysButton: View {
     let session: SessionModel
     let commands: [SessionCommand]
     @State private var isOpen = false
-    @ScaledMetric(relativeTo: .caption) private var cell: CGFloat = 76
+    @ScaledMetric(relativeTo: .caption) private var scaledCell: CGFloat = 76
     @Environment(\.dynamicTypeSize) private var textSize
+
+    /// Three across and the toolbar fit between a folded iPhone Duo's edge and its clock.
+    private var cell: CGFloat { min(scaledCell, 84) }
 
     var body: some View {
         let keys = SessionCommand.pinnedKeys
@@ -422,23 +412,25 @@ struct PinnedKeysButton: View {
             .accessibilityHint("Shows the keys there is no room for")
             .accessibilityShowsLargeContentViewer { Label(keys.title, systemImage: keys.systemImage ?? "") }
             .accessibilityIdentifier(keys.identifier() ?? "")
-            .popover(isPresented: $isOpen) {
-                Group {
-                    // Names this large need a line each.
-                    if textSize.isAccessibilitySize {
-                        ScrollView { VStack(spacing: 8) { ForEach(commands, id: \.self, content: key) } }
-                            .frame(width: 300)
-                            .scrollBounceBehavior(.basedOnSize)
-                    } else {
-                        LazyVGrid(columns: Array(repeating: GridItem(.fixed(cell), spacing: 8), count: min(3, commands.count)), spacing: 8) {
-                            ForEach(commands, id: \.self, content: key)
-                        }
-                    }
+            .popover(isPresented: $isOpen) { panel }
+    }
+
+    private var panel: some View {
+        Group {
+            // Names this large need a line each.
+            if textSize.isAccessibilitySize {
+                ScrollView { VStack(spacing: 8) { ForEach(commands, id: \.self, content: key) } }
+                    .frame(width: 280)
+                    .scrollBounceBehavior(.basedOnSize)
+            } else {
+                LazyVGrid(columns: Array(repeating: GridItem(.fixed(cell), spacing: 8), count: min(3, commands.count)), spacing: 8) {
+                    ForEach(commands, id: \.self, content: key)
                 }
-                .padding(12)
-                .presentationCompactAdaptation(.popover)
-                .environment(\.colorScheme, .dark)
             }
+        }
+        .padding(12)
+        .presentationCompactAdaptation(.popover)
+        .environment(\.colorScheme, .dark)
     }
 
     private func key(_ command: SessionCommand) -> some View {

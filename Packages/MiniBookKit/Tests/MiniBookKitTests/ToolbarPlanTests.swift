@@ -262,6 +262,32 @@ import Testing
         #expect(model.appSwitchOffset == nil)
     }
 
+    /// Also one that coasts on as the slide begins, which would end it at once.
+    @Test func aScrollDuringTheSlideEndsItWithoutCommand() async throws {
+        let (model, session) = try await connected()
+        defer { model.disconnect() }
+        let point = ViewPoint(x: 200, y: 150)
+        func scrolls() -> [ScrollEvent] {
+            session.receivedInput.compactMap { if case .scroll(let scroll) = $0 { scroll } else { nil } }
+        }
+        model.setInputMode(.trackpad)
+        for step in 0...6 {
+            model.handleTouches([1, 2].map { id in
+                TouchSample(id: id, phase: step == 0 ? .began : step == 6 ? .ended : .moved,
+                            location: ViewPoint(x: Double(id * 50), y: Double(60 + min(5, step) * 20)), timestamp: Double(step) * 0.016)
+            }, on: .stage)
+        }
+        let before = scrolls().count
+        model.beginAppSwitch()
+        #expect(scrolls().dropFirst(before).last?.momentumPhase == .cancelled)
+        let coasted = scrolls().count
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(model.appSwitchOffset == 1 && scrolls().count == coasted)
+        model.pointerScrolled(by: ViewVector(dx: 0, dy: -10), at: point, phase: .none)
+        #expect(model.appSwitchOffset == nil && keys(session).last == "⌘↑")
+        #expect(scrolls().count > coasted && scrolls().allSatisfy { !$0.modifiers.hasCommand })
+    }
+
     @Test func nothingSwitchesWhileOnlyWatching() async throws {
         let (model, session) = try await connected()
         model.disconnect()

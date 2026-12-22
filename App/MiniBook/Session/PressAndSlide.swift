@@ -42,6 +42,16 @@ struct PressAndSlide: UIGestureRecognizerRepresentable {
     }
 }
 
+extension View {
+    /// Adds the gesture, over a button that does nothing. SwiftUI gives a `Button` the touches just
+    /// outside it, as far as 14 points into a neighbour that is not one, and the control has to keep its own.
+    func pressAndSlide(_ gesture: PressAndSlide) -> some View {
+        background { Button {} label: { Color.clear.contentShape(.rect) }.buttonStyle(.plain)
+                .accessibilityElement(children: .ignore).accessibilityHidden(true) }
+            .gesture(gesture)
+    }
+}
+
 final class PressAndSlideRecognizer: UIGestureRecognizer {
     /// Longer than a tap, shorter than a menu's press.
     static let hold = Duration.milliseconds(350)
@@ -99,6 +109,6 @@ final class PressAndSlideRecognizer: UIGestureRecognizer {
         onPress(false)
     }
 
-    // Open, it has the finger until it lifts.
-    override func canBePrevented(by recognizer: UIGestureRecognizer) -> Bool { state == .possible }
+    // The button under it takes the same tap, and once open it has the finger until it lifts.
+    override func canBePrevented(by recognizer: UIGestureRecognizer) -> Bool { false }
 }

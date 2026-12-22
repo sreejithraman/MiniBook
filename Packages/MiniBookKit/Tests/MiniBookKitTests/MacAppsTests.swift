@@ -286,6 +286,8 @@ import Testing
     @Test func anAppIsSwitchedToAtOnceAndOnTheMac() async throws {
         let scripted = ScriptedMac()
         let desk = desk(scripted)
+        desk.beginWatching()
+        defer { desk.endWatching() }
         #expect(await desk.look())
         desk.activate("com.apple.Notes")
         #expect(desk.state?.frontApp == "com.apple.Notes" && desk.state?.apps.last?.isHidden == false)
@@ -570,6 +572,19 @@ import Testing
         #expect(keys(fixture.backend.sessions[0]) == [.leftCommand, .tab, .leftCommand, .h, .leftCommand, .q, .leftCommand, .space])
     }
 
+    /// From More too. Folded like a laptop a panel always shows, so the keyboard takes the page's place.
+    @Test func thePagesCommandShowsAndHidesIt() async throws {
+        let model = try await Self.fixture(ssh: nil).connectedModel()
+        defer { model.disconnect() }
+        for after in [nil, DeckPage.keyboard] {
+            if after != nil { model.setDeckDocked(true) }
+            model.run(.desktopPage(.apps))
+            #expect(model.deckPage == .apps && model.isOn(.desktopPage(.apps)))
+            model.run(.desktopPage(.apps))
+            #expect(model.deckPage == after)
+        }
+    }
+
     @Test func withSSHThePageAsksTheMac() async throws {
         let scripted = ScriptedMac()
         let fixture = try Self.fixture(ssh: scripted)
@@ -583,10 +598,11 @@ import Testing
         try await waitUntil { model.macDesk.state != nil }
         model.macDesk.beginWatching()
         defer { model.macDesk.endWatching() }
-        #expect(model.frontAppID == "com.apple.Safari" && model.desktopPage == .apps)
+        try await waitUntil { model.frontApp?.id == "com.apple.Safari" }
+        #expect(model.desktopPage == .apps)
 
         model.switchToApp("com.apple.mail")
-        #expect(model.frontAppID == "com.apple.mail")
+        #expect(model.frontApp?.id == "com.apple.mail")
         try await waitUntil { scripted.current.front == "com.apple.mail" }
         model.perform(MacShortcut.hide)
         try await waitUntil { scripted.current.apps[2].isHidden }
@@ -627,11 +643,11 @@ import Testing
             return answer
         }
         defer { model.disconnect() }
-        #expect(model.shownFrontApp == nil && model.frontAppID != nil, "nothing is watching yet")
+        #expect(model.frontApp == nil && model.macDesk.state != nil, "nothing is watching yet")
         model.macDesk.beginWatching()
-        try await waitUntil { model.shownFrontApp?.name == "Safari" }
+        try await waitUntil { model.frontApp?.name == "Safari" }
         model.macDesk.endWatching()
-        #expect(model.shownFrontApp == nil)
+        #expect(model.frontApp == nil)
 
         // One look is still on its way from before the page opened again.
         isHeldUp.withLock { $0 = true }
@@ -640,20 +656,38 @@ import Testing
         _ = scripted.run(#"open -b "com.apple.mail""#)
         model.macDesk.beginWatching()
         defer { model.macDesk.endWatching() }
-        #expect(model.shownFrontApp == nil && model.frontAppID == "com.apple.Safari")
+        #expect(model.frontApp == nil && !model.canPerform(.quit))
         isHeldUp.withLock { $0 = false }
         _ = await early.value
-        #expect(model.shownFrontApp?.name != "Safari")
-        try await waitUntil { model.shownFrontApp?.name == "Mail" }
+        #expect(model.frontApp?.name != "Safari")
+        try await waitUntil { model.frontApp?.name == "Mail" }
 
         model.beginAppSwitch()
         model.finishAppSwitch()
-        #expect(model.shownFrontApp == nil)
+        #expect(model.frontApp == nil)
         _ = scripted.run(#"open -b "com.apple.Music""#)
-        try await waitUntil { model.shownFrontApp?.name == "Music" }
+        try await waitUntil { model.frontApp?.name == "Music" }
         // The same keys from More's Keyboard Shortcuts.
         model.perform(try #require(ShortcutCatalog.shortcut(withID: "system.appSwitcher")))
-        #expect(model.shownFrontApp == nil)
+        #expect(model.frontApp == nil)
+        // Nothing is quit on the strength of what was in front before.
+        model.perform(MacShortcut.quit)
+        #expect(!scripted.current.asked.contains { $0.contains("terminate") })
+        try await waitUntil { model.frontApp?.name == "Music" }
+
+        // ⌘ latched on a keyboard on screen, then Tab on the toolbar.
+        model.tapModifier(.command)
+        model.pressKey(.tab)
+        #expect(model.frontApp == nil && model.uiState.modifiers.isEmpty)
+        try await waitUntil { model.frontApp?.name == "Music" }
+        // Held on a hardware keyboard, the Mac switches only as ⌘ comes up.
+        model.keyDown(.leftCommand, source: .hardware)
+        model.keyDown(.tab, source: .hardware)
+        model.keyUp(.tab, source: .hardware)
+        #expect(model.frontApp == nil)
+        try await waitUntil { model.frontApp?.name == "Music" }
+        model.keyUp(.leftCommand, source: .hardware)
+        #expect(model.frontApp == nil)
     }
 
     /// Hide and Quit go to the app shown in front, and never as keys to one the Mac brought forward meanwhile.
@@ -662,9 +696,12 @@ import Testing
         let fixture = try Self.fixture(ssh: scripted)
         let model = try await showingApps(fixture)
         defer { model.disconnect() }
+        model.macDesk.beginWatching()
+        defer { model.macDesk.endWatching() }
+        try await waitUntil { model.frontApp != nil }
         #expect(model.canPerform(.hide) && model.canPerform(.quit))
         model.perform(MacShortcut.hide)
-        #expect(model.frontAppID == nil)
+        #expect(model.frontApp?.id == nil)
         // Nothing in front to act on, so the keys are off.
         #expect(!model.canPerform(.hide) && !model.canPerform(.quit) && model.canPerform(.appSwitcher))
         model.perform(MacShortcut.quit)

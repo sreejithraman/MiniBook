@@ -300,10 +300,8 @@ public final class MacDesk {
     /// stop making sense.
     public private(set) var state: MacState?
 
-    /// Whether the front app in ``state`` is the one now: seen since the apps came on screen, and since
-    /// the last ⌘Tab.
-    public private(set) var isFrontCurrent = false
-    /// How often that has stopped being so. A look that began before says nothing of the time after.
+    /// How often the front app in ``state`` has stopped being known: with a ⌘Tab, and as the apps go off
+    /// screen or come back. A look that began before says nothing of the time after.
     @ObservationIgnored private var lapses = 0
 
     /// The apps' icons as PNG files, by bundle identifier. Kept across connections: an app's icon
@@ -459,7 +457,7 @@ public final class MacDesk {
     }
 
     private func lapse() {
-        isFrontCurrent = false
+        state?.frontApp = nil
         lapses += 1
     }
 
@@ -517,12 +515,12 @@ public final class MacDesk {
         if !hasReplied { hasReplied = true }
         switch reply {
         case .output(let output):
-            if let found = MacCommand.state(from: output) {
+            if var found = MacCommand.state(from: output) {
+                if !isWatched || lapses != self.lapses { found.frontApp = nil }
                 line.hasAnswered = true
                 line.isDoubtful = false
                 line.isSuspect = false
                 if state != found { state = found }
-                if isWatched, lapses == self.lapses { isFrontCurrent = true }
                 fetchIcons(for: found, on: line)
             } else {
                 if line.isDoubtful { state = nil }

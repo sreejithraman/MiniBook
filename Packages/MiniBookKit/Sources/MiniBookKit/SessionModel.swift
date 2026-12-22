@@ -1438,12 +1438,9 @@ public final class SessionModel: Identifiable {
         info != nil && info?.desktopEnvironment != .hyprland && kind?.isMac == true && !computer.observeOnly && !computer.isDemo
     }
 
-    /// The bundle identifier of the app in front on a Mac, as last seen over SSH. Kept up to date only
-    /// while the Apps page is on screen.
-    public var frontAppID: MacState.App.ID? { macDesk.state?.frontApp }
-
-    /// The app in front on a Mac, only while it is known to be: with the Apps page on screen.
-    public var shownFrontApp: MacState.App? { macDesk.isFrontCurrent ? macDesk.state?.front : nil }
+    /// The app in front on a Mac, while it is known: seen over SSH with the Apps page on screen, and
+    /// since the last ⌘Tab.
+    public var frontApp: MacState.App? { macDesk.state?.front }
 
     /// Brings an app of the Mac to the front, showing it again if it was hidden.
     public func switchToApp(_ app: MacState.App.ID) {
@@ -3058,7 +3055,6 @@ public final class SessionModel: Identifiable {
             guard let text = dictation?.transcript.receive(segment) else { return }
             // Dictated words are words: a modifier latched, held on a hardware keyboard or still down
             // from a shortcut would turn them into shortcuts (⌘Q). They are for the app in front.
-            cancelAppSwitch()
             finishShortcut()
             pendingModifiers.removeAll()
             if !uiState.modifiers.isEmpty { send(updateLatch { $0.releaseAll() }) }
@@ -3125,7 +3121,6 @@ public final class SessionModel: Identifiable {
             self?.finishShortcut()
         }
         activeShortcut = (release, timer)
-        if shortcut.key == .tab, shortcut.modifiers.hasCommand { macDesk.switchedApps() }
     }
 
     // MARK: Switching apps
@@ -3133,18 +3128,20 @@ public final class SessionModel: Identifiable {
     /// How many apps along from the one in front the Mac's own switcher is, while a finger on the
     /// toolbar's Desktop zone holds ⌘: 1 is the app used before. Nothing here knows which apps they are.
     public private(set) var appSwitchOffset: Int?
+    /// ⌘Tab was pressed on the remote computer, and ⌘ is still down there.
+    @ObservationIgnored private var isSwitchingApps = false
 
     /// Holds ⌘ and presses Tab, as a quick ⌘Tab does: lifting now goes to the app used before.
     public func beginAppSwitch() {
         guard acceptsInput, appSwitchOffset == nil else { return }
-        finishShortcut()
         // Shift held or latched would go the other way, and Option or Control make another shortcut of
-        // it. A ⌘ held elsewhere could come up before the finger does.
+        // it. A scroll still coasting would end it.
+        cancelGestures()
         pendingModifiers.removeAll()
         if !uiState.modifiers.isEmpty { send(updateLatch { $0.releaseAll() }) }
         sendKeyPresses(keyboard.releaseAll())
+        send([.key(KeyEvent(key: .leftCommand, modifiers: .leftCommand, phase: .down))])
         appSwitchOffset = 0
-        sendKeyPresses(keyboard.keyDown(.leftCommand, source: .onScreen))
         moveAppSwitch(to: 1)
     }
 
@@ -3152,25 +3149,25 @@ public final class SessionModel: Identifiable {
     /// on the way.
     public func moveAppSwitch(to offset: Int) {
         guard let current = appSwitchOffset, current != offset else { return }
-        appSwitchOffset = offset
+        // Anything else sent ends the slide, but not its own keys.
+        appSwitchOffset = nil
+        defer { appSwitchOffset = offset }
         let isBack = offset < current
-        if isBack { sendKeyPresses(keyboard.keyDown(.leftShift, source: .onScreen)) }
+        if isBack { send([.key(KeyEvent(key: .leftShift, modifiers: [.leftCommand, .leftShift], phase: .down))]) }
         for _ in 0..<abs(offset - current) {
             send(translator.stroke(.tab, modifiers: isBack ? [.leftCommand, .leftShift] : .leftCommand))
         }
-        if isBack { sendKeyPresses(keyboard.keyUp(.leftShift, source: .onScreen)) }
+        if isBack { send([.key(KeyEvent(key: .leftShift, modifiers: .leftCommand, phase: .up))]) }
     }
 
     /// Lets go of ⌘, which brings the chosen app to the front.
     public func finishAppSwitch() {
         guard appSwitchOffset != nil else { return }
         appSwitchOffset = nil
-        sendKeyPresses(keyboard.keyUp(.leftCommand, source: .onScreen))
-        macDesk.switchedApps()
+        send([.key(KeyEvent(key: .leftCommand, phase: .up))])
     }
 
-    /// Lets go of ⌘ on the app that was in front, so that nothing switches. Any other input does this
-    /// first: ⌘ is down for the slide alone, and Shift would turn it around.
+    /// Lets go of ⌘ on the app that was in front, so that nothing switches.
     public func cancelAppSwitch() {
         moveAppSwitch(to: 0)
         finishAppSwitch()
@@ -3184,8 +3181,10 @@ public final class SessionModel: Identifiable {
     /// The page about the desktop itself, which a tap on the Desktop zone shows and hides.
     public var desktopPage: DeckPage? { deckPages.first(where: \.isAboveTrackpad) }
 
-    /// End a chord before another input can inherit its modifiers or reuse one of its keys.
+    /// End a chord, or a slide along the apps, before another input can inherit its modifiers or reuse
+    /// one of its keys.
     private func finishShortcut(notifyingRemote: Bool = true) {
+        if notifyingRemote { cancelAppSwitch() } else { appSwitchOffset = nil }
         guard let shortcut = activeShortcut else { return }
         activeShortcut = nil
         shortcut.timer.cancel()
@@ -3223,7 +3222,6 @@ public final class SessionModel: Identifiable {
     private func beginKeyPress(_ key: KeyCode, characters: String? = nil,
                                charactersIgnoringModifiers: String? = nil, source: KeyboardState.Source) -> Bool {
         guard acceptsInput else { return false }
-        cancelAppSwitch()
         if key.modifier == nil { commitAccessoryModifiers() }
         let events = keyboard.keyDown(key, characters: characters, charactersIgnoringModifiers: charactersIgnoringModifiers, source: source)
         guard !events.isEmpty else { return false }
@@ -3417,7 +3415,6 @@ public final class SessionModel: Identifiable {
     /// ⌘V for the remote machine. If ⌘ is already down there (held on a hardware keyboard, or
     /// latched on screen) only V is pressed, so ⌘ is not let go of under the user's finger.
     private func pasteKeys() -> (events: [InputEvent], usesOneShots: Bool) {
-        cancelAppSwitch()
         finishShortcut()
         if keyboard.modifiers.hasCommand {
             commitAccessoryModifiers()
@@ -3437,7 +3434,6 @@ public final class SessionModel: Identifiable {
     }
 
     private func commitAccessoryModifiers() {
-        cancelAppSwitch()
         guard !pendingModifiers.isEmpty else { return }
         for modifier in ModifierLatch.Modifier.allCases {
             guard let consume = pendingModifiers.removeValue(forKey: modifier) else { continue }
@@ -3450,7 +3446,6 @@ public final class SessionModel: Identifiable {
     /// keys pass `.right`, so the remote machine sees the right-hand key.
     public func tapModifier(_ modifier: ModifierLatch.Modifier, side: ModifierLatch.Side = .left) {
         guard acceptsInput else { return }
-        cancelAppSwitch()
         send(updateLatch { $0.tap(modifier, side: side) })
     }
 
@@ -3500,9 +3495,9 @@ public final class SessionModel: Identifiable {
         }
         if pastesInFlight > 0 {
             heldDuringPaste.append(.event(event, isSecret: isSecret))
-        } else {
-            transmit(event, isSecret: isSecret)
+            return
         }
+        transmit(event, isSecret: isSecret)
     }
 
     /// What waits for a paste on its way.
@@ -3517,6 +3512,23 @@ public final class SessionModel: Identifiable {
         guard let input = session?.input else { return }
         if !isSecret { inputTally.note(event) }
         input.send(event)
+        noteAppSwitch(event)
+    }
+
+    /// ⌘Tab, however it was pressed: from the Tab until ⌘ is up again, when the app comes forward, only
+    /// the Mac knows which is in front.
+    private func noteAppSwitch(_ event: InputEvent) {
+        switch event {
+        case .key(let key) where key.key == .tab && key.phase == .down && key.modifiers.hasCommand:
+            isSwitchingApps = true
+        case .key(let key) where isSwitchingApps && key.phase == .up && key.key?.modifier?.hasCommand == true:
+            isSwitchingApps = false
+        case .releaseAll where isSwitchingApps:
+            isSwitchingApps = false
+        default:
+            return
+        }
+        macDesk.switchedApps()
     }
 
     /// Sends what was held while pastes were on their way, once none is.
@@ -3540,7 +3552,6 @@ public final class SessionModel: Identifiable {
 
     private func releaseAllInput(notifyingRemote: Bool) {
         pendingModifiers.removeAll()
-        if notifyingRemote { cancelAppSwitch() } else { appSwitchOffset = nil }
         finishShortcut(notifyingRemote: notifyingRemote)
         // A drag of this device's files over the picture holds the remote button too.
         fileDrags.dragExited()

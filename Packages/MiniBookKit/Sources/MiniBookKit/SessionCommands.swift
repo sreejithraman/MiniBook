@@ -614,7 +614,7 @@ extension SessionModel {
             desktop: desktopKind, capabilities: capabilities, remoteActions: features.remoteActions,
             isWindowed: uiState.isWindowed, isDeckDocked: uiState.isDeckDocked,
             canCollapseControls: uiState.canCollapseControls && deckPage != nil,
-            accessoryPage: uiState.accessoryPage, isTransferring: transfers.hasActivity, desktopPage: offersInput ? desktopPage : nil
+            accessoryPage: uiState.accessoryPage, isTransferring: transfers.hasActivity, desktopPage: desktopPage
         )
     }
 
@@ -660,7 +660,9 @@ extension SessionModel {
         // On another desktop the shortcut would still be typed: Close is Command-W on a Mac.
         case .omarchy(let shortcut): if desktopKind == .omarchy { perform(shortcut) }
         case .shortcut(let shortcut): perform(shortcut)
-        case .desktopPage(let page): if isOn(command) { setInputPanel(.hidden) } else { setDeckPage(page) }
+        case .desktopPage(let page):
+            // The lower half always shows a panel.
+            if !isOn(command) { setDeckPage(page) } else if uiState.isDeckDocked { setDeckPage(.keyboard) } else { setInputPanel(.hidden) }
         case .paste, .view, .quality, .keyboardShortcuts, .pinnedKeys, .connection: break
         }
     }

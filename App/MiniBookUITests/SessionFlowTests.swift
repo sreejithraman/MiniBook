@@ -836,16 +836,15 @@ final class SessionFlowTests: XCTestCase {
         // No title bar, and nothing that leaves full screen: the session is the window.
         app.buttons["more-menu"].waitToExist()
         XCTAssertFalse(app.sessionTitle.exists)
-        app.element("zoom").waitToExist()
         let top = app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08))
         let grip = app.buttons["collapse-controls"].waitToExist()
         grip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.15, thenDragTo: top)
         XCTAssertLessThan(app.element("control-strip").frame.midY, app.remoteDisplay.frame.midY)
         XCTAssertGreaterThanOrEqual(grip.frame.minY.rounded(), 44)
         app.buttons["more-menu"].waitToExist().tap()
-        let disconnect = app.buttons["Disconnect"].waitToExist()
+        app.buttons["Desktop Only"].waitToExist()
         XCTAssertFalse(app.buttons["Full Screen"].exists || app.buttons["Exit Full Screen"].exists)
-        disconnect.tap()
+        app.menuItem("Disconnect").tap()
         app.buttons["computer-Studio Mac"].waitToExist()
     }
 
@@ -862,7 +861,9 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertLessThan(strip.frame.width, strip.frame.height)
         XCTAssertLessThan(strip.frame.midX, app.remoteDisplay.frame.midX)
         XCTAssertLessThanOrEqual(app.buttons["toggle-input-mode"].frame.maxY, grip.frame.minY)
-        XCTAssertFalse(app.buttons["pinned-key.41"].waitToExist().frame.intersects(app.buttons["show-trackpad"].frame))
+        // The folded iPhone Duo's side has room only for the Keys button.
+        let keys = app.buttons["pinned-key.41"].exists ? app.buttons["pinned-key.41"] : app.buttons["pinned-keys"].waitToExist()
+        XCTAssertFalse(keys.frame.intersects(app.buttons["show-trackpad"].frame))
         let value = try XCTUnwrap(app.remoteDisplay.value as? String)
         let fitted = try XCTUnwrap(value.components(separatedBy: ", ").first { $0.hasPrefix("zoom ") })
         grip.tap()
@@ -993,6 +994,27 @@ final class SessionFlowTests: XCTestCase {
         control.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).doubleTap()
         app.element("deck-trackpad").waitToExist()
         XCTAssertTrue((app.remoteDisplay.value as? String ?? "").contains("0 clipboard sends"))
+    }
+
+    /// At the top the toolbar stays where it is as the iOS keyboard comes up, and its keys row takes the
+    /// toolbar's place.
+    @MainActor
+    func testAtTheTopADoubleTapOnTheKeyboardDoesNotClickTheDesktop() {
+        let app = XCUIApplication.minibook(autoConnect: true)
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        let centre = CGVector(dx: 0.5, dy: 0.5)
+        app.enterFullScreen()
+        app.buttons["collapse-controls"].waitToExist().coordinate(withNormalizedOffset: centre)
+            .press(forDuration: 0.15, thenDragTo: app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)))
+        XCTAssertLessThan(app.element("control-strip").frame.midY, app.remoteDisplay.frame.midY)
+        // The toolbar has not moved, so another page's button takes the next touch.
+        app.buttons["show-trackpad"].waitToExist().tap()
+        app.element("deck-trackpad").waitToExist()
+        app.buttons["show-trackpad"].tap()
+        XCTAssertTrue(app.element("deck-trackpad").waitForNonExistence(timeout: 5))
+        app.buttons["show-system-keyboard"].coordinate(withNormalizedOffset: centre).doubleTap()
+        app.buttons["accessory-dismiss"].waitToExist()
+        XCTAssertTrue((app.remoteDisplay.value as? String ?? "").contains("0 clicks, 0 secondary clicks"))
     }
 
     @MainActor

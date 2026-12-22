@@ -18,6 +18,13 @@ final class ToolbarZoneTests: XCTestCase {
         return app
     }
 
+    /// The islands' buttons, in order. A menu has a button of the system's inside it, which only the outer
+    /// one speaks for.
+    @MainActor
+    private func controls(of strip: XCUIElement) -> [XCUIElement] {
+        strip.children(matching: .other).allElementsBoundByIndex.flatMap { $0.children(matching: .button).allElementsBoundByIndex }
+    }
+
     /// Slides `distance` points along the toolbar from the middle of the Desktop zone.
     @MainActor
     private func slide(_ app: XCUIApplication, by distance: CGFloat, afterHolding hold: TimeInterval = 0.6) {
@@ -73,16 +80,16 @@ final class ToolbarZoneTests: XCTestCase {
         let app = connect()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
         let strip = app.element("control-strip")
-        let controls = strip.children(matching: .button).allElementsBoundByIndex.map(\.frame)
+        let controls = controls(of: strip).map(\.frame)
         for frame in controls {
             XCTAssertTrue(strip.frame.insetBy(dx: -0.5, dy: -0.5).contains(frame), "\(frame)")
             XCTAssertTrue(frame.width >= 43.5 && frame.height >= 43.5, "\(frame)")
         }
         let isAcross = strip.frame.width > strip.frame.height
         let gaps = zip(controls, controls.dropFirst()).map { isAcross ? $1.minX - $0.maxX : $1.minY - $0.maxY }
-        // At least 12 points between two islands, and one's padding: an island of one button counts its own
-        // in the button. Within an island, a divider is 9.
-        XCTAssertEqual(gaps.count { $0 >= 15.5 }, 2, "\(gaps)")
+        // At least 12 points between two islands, and the padding of each. Within an island, a divider is 9.
+        XCTAssertEqual(gaps.count { $0 >= 19.5 }, 2, "\(gaps)")
+        XCTAssertTrue(gaps.allSatisfy { $0 >= -0.5 }, "\(gaps)")
     }
 
     @MainActor
@@ -96,6 +103,88 @@ final class ToolbarZoneTests: XCTestCase {
         XCTAssertTrue(app.waitForRemoteDisplay(containing: " 2 key presses"))
         app.tapPinnedKey("system.spotlight")
         XCTAssertTrue(app.waitForRemoteDisplay(containing: " 4 key presses, 0 clicks"))
+    }
+
+    /// From one end of a button to the other. SwiftUI gives a `Button`, which Collapse is, the touches just
+    /// beside it.
+    @MainActor
+    func testAllOfAnInputButtonIsItsOwn() {
+        defer { XCUIDevice.shared.orientation = .portrait }
+        for (scenario, page, panel) in [(nil, "show-apps", "mac-apps"), ("omarchy", "show-workspaces", "workspace-map")] {
+            let app = connect(scenario: scenario)
+            for isLandscape in [false, true] {
+                if isLandscape, !app.turnToLandscape() { break }
+                for across in [0.2, 0.5, 0.8] {
+                    func tap(_ id: String) {
+                        app.buttons[id].waitToExist().coordinate(withNormalizedOffset: CGVector(dx: across, dy: 0.5)).tap()
+                    }
+                    let place = "\(across) across, landscape: \(isLandscape)"
+                    // A phone has the desktop's page in More where the toolbar has no room for its button.
+                    for (button, shown) in [("show-trackpad", "deck-trackpad"), (page, panel), ("desktop-zone", panel)] where app.buttons[button].exists {
+                        tap(button)
+                        XCTAssertTrue(app.element(shown).waitForExistence(timeout: 5), "\(button) at \(place)")
+                        tap("hide-panel")
+                        XCTAssertTrue(app.element(shown).waitForNonExistence(timeout: 5), "hide-panel at \(place)")
+                        settle()
+                    }
+                    // The rest of the island is the same whatever the computer and the edge's length.
+                    if scenario != nil || isLandscape { continue }
+                    tap("show-system-keyboard")
+                    XCTAssertTrue(app.buttons["accessory-dismiss"].waitForExistence(timeout: 5), "show-system-keyboard at \(place)")
+                    app.buttons["accessory-dismiss"].tap()
+                    let mode = app.buttons["toggle-input-mode"]
+                    if app.buttons["collapse-controls"].waitToExist().isHittable, mode.exists {
+                        settle()
+                        let value = mode.value as? String
+                        tap("toggle-input-mode")
+                        XCTAssertNotEqual(mode.value as? String, value, "toggle-input-mode at \(place)")
+                    }
+                    settle()
+                    tap("collapse-controls")
+                    XCTAssertTrue(app.buttons["expand-controls"].waitForExistence(timeout: 5), "collapse-controls at \(place)")
+                    settle()
+                    app.buttons["expand-controls"].tap()
+                    app.buttons["collapse-controls"].waitToExist()
+                    settle()
+                }
+            }
+            app.terminate()
+        }
+    }
+
+    /// A control that moves the toolbar takes the next touch where it was, for 400 milliseconds.
+    private func settle() { Thread.sleep(forTimeInterval: 0.8) }
+
+    /// With the largest text short of the accessibility sizes the keys are at their widest. Along the
+    /// bottom they stay between the toolbar's ends, and beside a toolbar on the right clear of it: on a
+    /// folded iPhone Duo its clock is beyond.
+    @MainActor
+    func testTheKeysOpenBetweenTheToolbarsEnds() {
+        let app = connect(extra: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXXL"])
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        let strip = app.element("control-strip")
+        for isDownTheSide in [false, true] {
+            if isDownTheSide {
+                app.buttons["collapse-controls"].waitToExist().coordinate(withNormalizedOffset: centre)
+                    .press(forDuration: 0.15, thenDragTo: app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)))
+                XCTAssertGreaterThan(strip.frame.height, strip.frame.width)
+                settle()
+            }
+            guard app.buttons["pinned-keys"].exists else { continue }
+            app.buttons["pinned-keys"].tap()
+            app.buttons["pinned-screenshots.selection"].waitToExist()
+            let toolbar = strip.frame
+            let keys = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'pinned-' AND identifier != 'pinned-keys'"))
+                .allElementsBoundByIndex.map(\.frame).filter { !isDownTheSide || $0.minX < toolbar.minX }
+            XCTAssertFalse(keys.isEmpty)
+            for key in keys {
+                // The panel's own edge is 12 points further.
+                XCTAssertGreaterThanOrEqual(key.minX - 12, isDownTheSide ? 0 : toolbar.minX - 8, "\(key) \(toolbar)")
+                XCTAssertLessThanOrEqual(key.maxX + 12, isDownTheSide ? toolbar.minX : toolbar.maxX + 8, "\(key) \(toolbar)")
+            }
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.2)).tap()
+            XCTAssertTrue(app.buttons["pinned-screenshots.selection"].waitForNonExistence(timeout: 5) || isDownTheSide)
+        }
     }
 
     @MainActor
@@ -122,8 +211,7 @@ final class ToolbarZoneTests: XCTestCase {
         let app = connect()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
         let strip = app.element("control-strip")
-        // A menu has a button of the system's inside it, which only the outer one speaks for.
-        let controls = strip.children(matching: .button).allElementsBoundByIndex
+        let controls = controls(of: strip)
         XCTAssertGreaterThan(controls.count, 5)
         XCTAssertTrue(controls.allSatisfy { !$0.label.isEmpty }, strip.debugDescription)
         XCTAssertEqual(app.element("desktop-zone").label, "App Switcher")

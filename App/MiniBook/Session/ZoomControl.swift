@@ -28,7 +28,7 @@ struct ZoomControl: View {
         ZoomGlyph(session: session)
             .opacity(isEnabled ? (isPressed ? 0.6 : 1) : 0.35)
             .contentShape(.rect)
-            .gesture(PressAndSlide(space: space, isPressed: $isPressed, onChange: follow))
+            .pressAndSlide(PressAndSlide(space: space, isPressed: $isPressed, onChange: follow))
             .disabled(!isEnabled)
             .allowsHitTesting(isEnabled)
             .sensoryFeedback(.selection, trigger: detents)

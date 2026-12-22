@@ -96,7 +96,8 @@ import Testing
                         collapsed: collapsed, contents: mac, rowStart: rowStart, rowMargin: 4
                     )
                     #expect(area.contains(strip.frame))
-                    #expect(strip.plan.length(of: mac) <= (strip.vertical ? strip.frame.height : strip.frame.width) || collapsed || strip.plan.isJoined)
+                    // The buttons keep their size, so they have to fit.
+                    #expect(collapsed || strip.plan.length(of: mac) <= (strip.vertical ? strip.frame.height : strip.frame.width))
                     for (x, y) in [(-900.0, 0.0), (900, 0), (0, -900), (0, 900), (900, -900), (-60, 60)] {
                         let centre = strip.centre(translation: CGSize(width: x, height: y))
                         #expect(area.contains(strip.frame.offsetBy(dx: centre.x - strip.frame.midX, dy: centre.y - strip.frame.midY)))
@@ -106,6 +107,19 @@ import Testing
                     #expect(area.contains(CGRect(x: centre.x - 100, y: centre.y - 40, width: 200, height: 80)))
                 }
             }
+        }
+    }
+
+    /// A phone with its display zoomed. With a transfer's progress even one bar is too long for the row,
+    /// so the toolbar goes down the side.
+    @Test func onTheNarrowestPhoneTheButtonsStillFit() {
+        var contents = mac
+        for (isTransferring, edge) in [(false, DisplayEdge.bottom), (true, .right)] {
+            contents.isTransferring = isTransferring
+            let strip = ControlStripLayout(bounds: ControlStripLayout.bounds(in: CGSize(width: 320, height: 693), safe: ViewInsets(top: 47, bottom: 34)),
+                                           position: .init(edge: .bottom), collapsed: false, contents: contents, rowMargin: 4)
+            #expect(strip.edge == edge)
+            #expect(strip.plan.length(of: contents) <= (strip.vertical ? strip.frame.height : strip.frame.width))
         }
     }
 

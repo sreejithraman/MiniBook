@@ -22,8 +22,8 @@ struct GestureGuide: View {
                     if session.externalDisplayMode == .externalOnly {
                         instruction("display", "External Display", "Choose Mirror This Device to see the desktop on this screen too.")
                     } else if session.acceptsInput {
-                        instruction("plus.magnifyingglass", "Zoom", "Pinch the desktop, or press and slide the magnifying glass to zoom at the pointer. Tap it to see the whole desktop.")
-                        instruction("hand.tap", "Touch Mode", "Tap the hand to use the desktop as a trackpad. Tap the pointer to switch back to direct touch.")
+                        instruction("plus.magnifyingglass", "Zoom", "Pinch the desktop, or press and slide the magnifying glass on the toolbar to zoom at the pointer. Tap it to see the whole desktop. Where the toolbar has no room for it, choose View in More.")
+                        instruction("hand.tap", "Touch Mode", "Tap the hand to use the desktop as a trackpad. Tap the pointer to switch back to direct touch. Where the toolbar has no room for them, choose Touch Mode in More.")
                     } else {
                         instruction("plus.magnifyingglass", "Zoom", "Pinch the desktop to zoom. Choose Scale to Fit to see the whole desktop.")
                     }

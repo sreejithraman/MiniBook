@@ -40,7 +40,8 @@ choose **More → Disconnect**.
   Hold iPhone Duo like a book to put the desktop on one side and the trackpad on the other.
 - **Use the trackpad.** Tap to click, tap with two fingers to right-click, or slide two fingers
   to scroll. Press the magnifier on the toolbar and slide to zoom around the pointer. Tap it to
-  switch between the whole desktop and your last zoom. Tap ⌘C and ⌘V below the pad to copy and
+  switch between the whole desktop and your last zoom. Where the toolbar has no room for the
+  magnifier, pinch the desktop or choose **More → View**. Tap ⌘C and ⌘V below the pad to copy and
   paste on the remote computer. To paste from your iPhone or iPad, choose **More → Paste**.
 - **Review text before sending.** Tap the pencil below the trackpad or choose **More → Compose Text**.
   Type or dictate, then tap **Send** to type the draft at the remote cursor. MiniBook asks before

@@ -18,6 +18,8 @@ made from the section for its version, so write entries as plain text for tester
 - Escape, Tab, Return, Spotlight, Mission Control and Screenshot are now on the toolbar, or behind its
   ⌘ button when space is short. Omarchy desktops get the launcher, terminal, full screen and close
   window.
+- Fixed: on an iPad, a tap on the middle or right of the toolbar's Apps button hid the toolbar in place
+  of opening the page. Omarchy's Workspaces button had the same problem.
 - Full Screen, Paste, Files and Mute Sound have moved into More, where they're always in the same
   place. A dot on More means you've copied something on this device that you haven't pasted there yet.
 - Connect to a computer without opening MiniBook first. Ask Siri to "Connect to Studio Mac in

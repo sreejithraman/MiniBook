@@ -13,12 +13,11 @@ struct PanelSwitch: View {
     let pages: [DeckPage]
     var vertical = false
     @Binding var isPressed: Bool
-    /// Told before a choice moves the toolbar from under the finger.
-    var willChange: () -> Void = {}
+    /// Told where before a choice moves the toolbar from under the finger, and says whether it may.
+    let willChange: (CGPoint) -> Bool
 
     @State private var target: DeckPage?
     @State private var size = CGSize.zero
-    @State private var taps = SecondTap()
     @Environment(\.layoutDirection) private var layoutDirection
 
     private static let space = NamedCoordinateSpace.named("panel-switch")
@@ -27,18 +26,18 @@ struct PanelSwitch: View {
         PanelSwitchFace(session: session, pages: pages, target: target, vertical: vertical, choose: choose)
             .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
             .coordinateSpace(Self.space)
-            .gesture(PressAndSlide(space: Self.space, isPressed: $isPressed) { phase, location in
+            .pressAndSlide(PressAndSlide(space: Self.space, isPressed: $isPressed) { phase, location in
                 let page = PanelSwitchFace.page(
                     at: location, in: size, of: pages, vertical: vertical, isReversed: layoutDirection == .rightToLeft
                 )
                 switch phase {
                 case .tapped:
-                    if let page, !taps.undoesTheFirst(on: page, in: session) { choose(page) }
+                    if let page, willChange(location) { choose(page) }
                 case .opened, .moved:
                     target = page
                 case .lifted:
                     target = nil
-                    if let page, page != session.deckPage { choose(page) }
+                    if let page, page != session.deckPage, willChange(location) { choose(page) }
                 case .cancelled:
                     target = nil
                 }
@@ -48,23 +47,7 @@ struct PanelSwitch: View {
     }
 
     private func choose(_ page: DeckPage) {
-        willChange()
         if page == session.deckPage { session.setInputPanel(.hidden) } else { session.setDeckPage(page) }
-    }
-}
-
-/// Tells the second of two quick taps on a control that shows or hides a panel, which moves the
-/// toolbar. It can land before the toolbar has moved, and would undo what the first one did.
-struct SecondTap {
-    private var last: (page: DeckPage, shows: Bool, time: ContinuousClock.Instant)?
-
-    @MainActor mutating func undoesTheFirst(on page: DeckPage, in session: SessionModel) -> Bool {
-        // The laptop row stays where it is.
-        guard !session.uiState.isDeckDocked else { return false }
-        let now = ContinuousClock.now, shows = page != session.deckPage
-        if let last, last.page == page, last.shows != shows, now - last.time < .milliseconds(400) { return true }
-        last = (page, shows, now)
-        return false
     }
 }
 
@@ -138,7 +121,7 @@ struct PanelButton: View {
             .opacity(isPressed && !isOpen ? 0.6 : 1)
             .contentShape(.rect)
             .coordinateSpace(Self.space)
-            .gesture(PressAndSlide(space: Self.space, isPressed: $isPressed, onChange: follow))
+            .pressAndSlide(PressAndSlide(space: Self.space, isPressed: $isPressed, onChange: follow))
             .sensoryFeedback(.selection, trigger: target) { _, new in new != nil }
             .accessibilityElement(children: .ignore)
             .accessibilityAddTraits(.isButton)
