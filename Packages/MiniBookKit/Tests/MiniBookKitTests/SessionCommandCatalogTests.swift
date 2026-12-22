@@ -51,18 +51,14 @@ import Testing
         #expect(Catalog.stripActions(in: quality) == [.zoom, .files, .quality])
     }
 
-    @Test func theSessionSaysWhichDesktopItIsBeforeWhatIsRemembered() {
+    @Test func theSessionSaysWhichDesktopItIs() {
         func info(_ environment: DesktopEnvironment? = nil, macKeys: Bool = false) -> SessionInfo {
             SessionInfo(backendID: BackendID.vnc, mode: .standard, remoteName: "", securityDescription: "", isTunnelled: false,
                         desktopEnvironment: environment, takesMacKeys: macKeys)
         }
-        #expect(DesktopKind(nil, info: nil) == .other && DesktopKind(nil, info: info()) == .other)
-        #expect(DesktopKind(nil, info: info(macKeys: true)) == .mac)
-        #expect(DesktopKind(.macMini, info: nil) == .mac && DesktopKind(.macMini, info: info()) == .mac)
-        #expect(DesktopKind(.omarchy, info: nil) == .omarchy && DesktopKind(nil, info: info(.hyprland)) == .omarchy)
-        // Another machine answers at an address where Omarchy was.
-        #expect(DesktopKind(.omarchy, info: info(macKeys: true)) == .mac)
-        #expect(DesktopKind(.omarchy, info: info()) == .other)
+        #expect(DesktopKind(info(.hyprland)) == .omarchy)
+        #expect(DesktopKind(info(macKeys: true)) == .mac)
+        #expect(DesktopKind(info()) == .other && DesktopKind(nil) == .other)
     }
 
     @Test func omarchyCommandsAreOnlyOfferedOnOmarchy() {

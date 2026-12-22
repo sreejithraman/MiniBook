@@ -10,18 +10,16 @@ public enum DesktopKind: Sendable, Hashable, CaseIterable {
     case mac
     /// Omarchy's Hyprland desktop.
     case omarchy
-    /// Any other VNC server.
+    /// Any other VNC server, a Mac's included if it is not the Mac's own Screen Sharing.
     case other
 
-    /// What the session shows of itself comes before what is remembered of the computer: another
-    /// machine may answer at its address. Over plain VNC a Mac is known only by the keys it takes.
-    init(_ kind: ComputerKind?, info: SessionInfo?) {
+    /// The session alone says, not what is remembered of the computer: another machine may answer
+    /// at its address. ``other`` until it has connected.
+    init(_ info: SessionInfo?) {
         if info?.desktopEnvironment == .hyprland {
             self = .omarchy
-        } else if info?.takesMacKeys == true || kind?.isMac == true {
-            self = .mac
         } else {
-            self = info == nil && kind == .omarchy ? .omarchy : .other
+            self = info?.takesMacKeys == true ? .mac : .other
         }
     }
 }
@@ -553,7 +551,7 @@ extension ControlStripAction {
 }
 
 extension SessionModel {
-    var desktopKind: DesktopKind { DesktopKind(kind, info: info) }
+    var desktopKind: DesktopKind { DesktopKind(info) }
 
     /// What this session's surfaces ask the catalog with.
     public var commandContext: SessionCommandContext {
