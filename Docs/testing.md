@@ -316,12 +316,15 @@ Control, Spotlight and the like and changes the volume and the display brightnes
 puts them back. It runs only when asked, with `MINIBOOK_SYSTEM_KEY_CHECK=1 … Scripts/test.sh --live
 --filter LiveSystemKeyCheck`. It writes its table and pictures of the Mac's screen to
 `MINIBOOK_SYSTEM_KEY_RESULTS`, one session per key. `MINIBOOK_SYSTEM_KEYS=1,3` checks only those
-rows. The volume and brightness keys need a shell to the Mac (`MINIBOOK_MAC_SHELL`) to read the
-setting and put it back; without a reading, as where a Mac reports no display brightness, they are
-not sent. Key codes need sealed input; without it they are not sent either, and the table says why.
-Do Not Disturb and Show Desktop are pressed again to turn them back; to set one back by hand after
-an interrupted run, check its row once with `MINIBOOK_SYSTEM_KEY_UNDO=0`. Judge the table by the
-pictures: a window becoming active can count as a change.
+rows, and `MINIBOOK_SYSTEM_KEY_MODE=high-performance` checks them on a virtual display in place of
+Standard. The last rows are the More menu's actions, performed as the app performs them; App Exposé
+and Show Desktop need a window open on the Mac. The volume and brightness keys need a shell to the
+Mac (`MINIBOOK_MAC_SHELL`) to read the setting and put it back; without a reading, as where a Mac
+reports no display brightness, they are not sent. Key codes need sealed input; without it they are
+not sent either, and the table says why. Do Not Disturb and Show Desktop are pressed again to turn
+them back; to set one back by hand after an interrupted run, check its row once with
+`MINIBOOK_SYSTEM_KEY_UNDO=0`. Judge the table by the pictures: a window becoming active can count as
+a change.
 
 ### Keeping credentials out of logs
 

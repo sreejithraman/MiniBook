@@ -22,6 +22,7 @@ made from the section for its version, so write entries as plain text for tester
   of opening the page. Omarchy's Workspaces button had the same problem.
 - Full Screen, Paste, Files and Mute Sound have moved into More, where they're always in the same
   place. A dot on More means you've copied something on this device that you haven't pasted there yet.
+- On a Mac, More now has Mission Control, App Exposé and Show Desktop, under On the Computer.
 - Connect to a computer without opening MiniBook first. Ask Siri to "Connect to Studio Mac in
   MiniBook", or use the Connect to Computer and Disconnect actions in Shortcuts. Add the Computers
   widget to your Home Screen for the ones you used last, or a Connect control to Control Center,

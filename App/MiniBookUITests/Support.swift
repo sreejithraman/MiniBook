@@ -205,7 +205,14 @@ extension XCUIApplication {
     func answerSavePasswordPrompt() {
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let candidates = [buttons["Not Now"], springboard.buttons["Not Now"]]
-        guard let notNow = candidates.first(where: { $0.waitForExistence(timeout: 3) }) else { return }
+        // It can come several seconds after the form, so both places are watched all along.
+        let deadline = Date.now + 10
+        var offered = candidates.first { $0.exists }
+        while offered == nil, .now < deadline {
+            Thread.sleep(forTimeInterval: 0.3)
+            offered = candidates.first { $0.exists }
+        }
+        guard let notNow = offered else { return }
         // The button exists while the sheet is still sliding in, and a tap then is lost (seen on the
         // iPhone 17 simulator, iOS 27): tap until the sheet has gone.
         for _ in 0..<4 where notNow.exists {
