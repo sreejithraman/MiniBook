@@ -6,10 +6,10 @@ import RemoteDesktopInteraction
 import SwiftUI
 import UIKit
 
-/// A Mac's running apps with their icons, above the deck's trackpad. A tap brings one to the front,
-/// and holding one hides or quits it. Its battery and a way to put it to sleep are above them. All of
-/// that is asked for over SSH; without it the page says how to turn Remote Login on. The keys below
-/// work either way, on the app in front.
+/// A map of a Mac's Spaces with its running apps below, above the deck's trackpad. A tap brings an app
+/// to the front, and holding one hides or quits it. All of that is asked for over SSH; without it the
+/// page says how to turn Remote Login on. The keys below work either way, on the app in front. A Mac
+/// that tells nothing of its Spaces has its apps on all of the page, under its battery and Sleep.
 struct MacAppsPage: View {
     let session: SessionModel
     /// The same whatever the page shows, so that the keys and the trackpad below stay put. Zero in a
@@ -30,14 +30,16 @@ struct MacAppsPage: View {
         VStack(spacing: Self.spacing) {
             if cardsHeight > 0 {
                 Group {
-                    if let state = session.macDesk.state {
-                        apps(state)
+                    if let state = session.macDesk.state, showsMap {
+                        withMap(state)
                     } else {
-                        withoutSSH
+                        Group {
+                            if let state = session.macDesk.state { apps(state) } else { withoutSSH }
+                        }
+                        .background(Color(uiColor: .tertiarySystemBackground), in: .rect(cornerRadius: 12))
                     }
                 }
                 .frame(height: cardsHeight)
-                .background(Color(uiColor: .tertiarySystemBackground), in: .rect(cornerRadius: 12))
             }
             actions
         }
@@ -51,6 +53,76 @@ struct MacAppsPage: View {
         .onDisappear { session.macDesk.endWatching() }
     }
 
+    /// The page has the Spaces, or is about to. Wherever there is room for the Mac's apps while it can
+    /// be asked for them, there is for these.
+    private var showsMap: Bool {
+        cardsHeight > 0 && (session.macDesk.map != nil || !session.macDesk.hasMapReply)
+    }
+
+    // MARK: Spaces
+
+    private func withMap(_ state: MacState) -> some View {
+        VStack(spacing: Self.spacing) {
+            Group {
+                if let map = session.macDesk.map {
+                    MacSpacesMap(session: session, map: map, images: images, act: act)
+                } else {
+                    ProgressView().accessibilityLabel("Asking the Mac for its Spaces…")
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            panel(state)
+                .frame(height: MacMapLayout.appsHeight(of: cardsHeight))
+                .background(Color(uiColor: .tertiarySystemBackground), in: .rect(cornerRadius: 12))
+        }
+    }
+
+    /// The running apps under the map: a few rows with their names, or one row of icons to scroll
+    /// along. Where the map has only what is on screen, those with windows elsewhere come first.
+    @ViewBuilder private func panel(_ state: MacState) -> some View {
+        let away = Set(session.macDesk.map?.elsewhere ?? [])
+        let elsewhere = state.apps.filter { away.contains($0.id) }, others = state.apps.filter { !away.contains($0.id) }
+        if MacMapLayout.appsHeight(of: cardsHeight) > 100 {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 4) {
+                    if !elsewhere.isEmpty {
+                        title("On Other Spaces or Minimized").padding(.leading, 6)
+                        tiles(elsewhere, front: state.frontApp)
+                        if !others.isEmpty { Divider() }
+                    }
+                    tiles(others, front: state.frontApp)
+                }
+                .padding(6)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        } else {
+            ScrollView(.horizontal) {
+                HStack(spacing: 4) {
+                    if !elsewhere.isEmpty {
+                        title("Other Spaces\nor Minimized").padding(.horizontal, 4)
+                        ForEach(elsewhere) { tile($0, isFront: $0.id == state.frontApp, showsName: false) }
+                        if !others.isEmpty { Capsule().fill(.separator).frame(width: 2, height: 32).padding(.horizontal, 4) }
+                    }
+                    ForEach(others) { tile($0, isFront: $0.id == state.frontApp, showsName: false) }
+                }
+                .padding(.horizontal, 6)
+                .frame(maxHeight: .infinity)
+            }
+            .scrollIndicators(.hidden)
+            .scrollBounceBehavior(.basedOnSize)
+        }
+    }
+
+    private func title(_ text: LocalizedStringKey) -> some View {
+        Text(text).font(.caption2.weight(.semibold)).foregroundStyle(Color.supportingText).fixedSize()
+    }
+
+    private func tiles(_ apps: [MacState.App], front: MacState.App.ID?) -> some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 66, maximum: 90), spacing: 4)], spacing: 4) {
+            ForEach(apps) { tile($0, isFront: $0.id == front) }
+        }
+    }
+
     // MARK: Apps
 
     private func apps(_ state: MacState) -> some View {
@@ -59,37 +131,35 @@ struct MacAppsPage: View {
                 .frame(height: WorkspaceMapLayout.headerHeight)
                 .padding(.horizontal, 10)
             ScrollView {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 66, maximum: 90), spacing: 4)], spacing: 4) {
-                    ForEach(state.apps) { app in
-                        tile(app, isFront: app.id == state.frontApp)
-                    }
-                }
-                .padding(.horizontal, 6)
-                .padding(.bottom, 6)
+                tiles(state.apps, front: state.frontApp)
+                    .padding(.horizontal, 6)
+                    .padding(.bottom, 6)
             }
             .scrollBounceBehavior(.basedOnSize)
         }
     }
 
-    private func tile(_ app: MacState.App, isFront: Bool) -> some View {
+    private func tile(_ app: MacState.App, isFront: Bool, showsName: Bool = true) -> some View {
         Button { act { session.switchToApp(app.id) } } label: {
             VStack(spacing: 3) {
-                icon(of: app)
-                    .frame(width: 40, height: 40)
+                MacAppIcon(name: app.name, image: images.image(for: app.id, data: session.macDesk.icons[app.id]))
+                    .frame(width: showsName ? 40 : 34, height: showsName ? 40 : 34)
                     .opacity(app.isHidden ? 0.45 : 1)
-                Text(verbatim: app.name)
-                    .font(.caption2.weight(isFront ? .semibold : .regular))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                if showsName {
+                    Text(verbatim: app.name)
+                        .font(.caption2.weight(isFront ? .semibold : .regular))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
                 // As under the Dock's icons, for the one with the menu bar.
                 Circle()
                     .fill(isFront ? Color.primary : .clear)
                     .frame(width: 4, height: 4)
             }
-            .padding(.top, 6)
-            .padding(.bottom, 3)
+            .padding(.top, showsName ? 6 : 2)
+            .padding(.bottom, showsName ? 3 : 1)
             .padding(.horizontal, 2)
-            .frame(maxWidth: .infinity)
+            .frame(minWidth: MacMapLayout.target, maxWidth: showsName ? .infinity : nil, minHeight: MacMapLayout.target)
             .background(isFront ? Color.prominentFill.opacity(0.3) : .clear, in: .rect(cornerRadius: 10))
             .contentShape(.rect(cornerRadius: 10))
         }
@@ -105,27 +175,12 @@ struct MacAppsPage: View {
         .accessibilityValue(isFront ? Text("In front") : app.isHidden ? Text("Hidden") : Text(verbatim: ""))
         .accessibilityAddTraits(isFront ? .isSelected : [])
         .accessibilityHint("Brings it to the front")
+        .accessibilityShowsLargeContentViewer { Text(verbatim: app.name) }
         .accessibilityActions {
             if !app.isHidden { Button("Hide") { session.hideApp(app.id) } }
             if app.canQuit { Button("Quit") { session.quitApp(app.id) } }
         }
         .accessibilityIdentifier("app-\(app.id)")
-    }
-
-    @ViewBuilder private func icon(of app: MacState.App) -> some View {
-        if let image = images.image(for: app.id, data: session.macDesk.icons[app.id]) {
-            Image(uiImage: image).resizable().interpolation(.high).scaledToFit()
-        } else {
-            // Until the Mac has sent it.
-            RoundedRectangle(cornerRadius: 9)
-                .fill(Color(uiColor: .systemGray4))
-                .padding(3)
-                .overlay {
-                    Text(verbatim: String(app.name.prefix(1)))
-                        .font(.system(.headline, design: .rounded).weight(.semibold))
-                        .foregroundStyle(.secondary)
-                }
-        }
     }
 
     // MARK: Without SSH
@@ -175,13 +230,23 @@ struct MacAppsPage: View {
 
     // MARK: Keys
 
+    /// Under the map are the battery and Sleep, which are above the apps without it. The apps to switch
+    /// to are right there.
     private var actions: some View {
-        HStack(spacing: Self.spacing) {
-            action(.appSwitcher, title: "Switch", icon: "command")
+        let isUnderMap = showsMap && session.macDesk.state != nil
+        return HStack(spacing: Self.spacing) {
+            if isUnderMap {
+                if let battery = session.macDesk.state?.battery {
+                    MacBattery(battery: battery, showsState: false).padding(.horizontal, 4).fixedSize()
+                }
+            } else {
+                action(.appSwitcher, title: "Switch", icon: "command")
+            }
             action(.hide, title: "Hide", icon: "eye.slash")
             action(.quit, title: "Quit", icon: "xmark")
             action(.spotlight, title: "Spotlight", icon: "magnifyingglass")
             action(.missionControl, title: "Mission Control", icon: "rectangle.3.group")
+            if isUnderMap { MacSleepButton(session: session) { keyLabel("Sleep", icon: "moon.zzz") } }
         }
         .buttonStyle(KeyCapButtonStyle())
         .frame(height: WorkspaceMapLayout.actionsHeight)
@@ -189,21 +254,26 @@ struct MacAppsPage: View {
 
     private func action(_ shortcut: MacShortcut, title: LocalizedStringKey, icon: String) -> some View {
         Button { act { session.perform(shortcut) } } label: {
-            // Beside the picture there is only room for the icon.
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 6) {
-                    Image(systemName: icon)
-                    Text(title).font(.footnote.weight(.medium)).lineLimit(1).fixedSize()
-                }
-                Image(systemName: icon)
-            }
-            .font(.system(size: 15, weight: .medium))
-            .padding(.horizontal, 4)
+            // Not while the app in front is only being found out, as after every switch.
+            keyLabel(title, icon: icon).opacity(session.frontApp != nil && !session.canPerform(shortcut) ? 0.35 : 1)
         }
         .disabled(!session.canPerform(shortcut))
         .accessibilityLabel(shortcut.shortcut.title)
         .accessibilityShowsLargeContentViewer { Label(shortcut.shortcut.title, systemImage: icon) }
         .accessibilityIdentifier("mac-apps-\(shortcut)")
+    }
+
+    private func keyLabel(_ title: LocalizedStringKey, icon: String) -> some View {
+        // Beside the picture there is only room for the icon.
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 6) {
+                Image(systemName: icon)
+                Text(title).font(.footnote.weight(.medium)).lineLimit(1).fixedSize()
+            }
+            Image(systemName: icon)
+        }
+        .font(.system(size: 15, weight: .medium))
+        .padding(.horizontal, 4)
     }
 
     private func act(_ body: () -> Void) {
@@ -216,45 +286,67 @@ struct MacAppsPage: View {
 private struct MacStatusLine: View {
     let session: SessionModel
     let battery: MacState.Battery?
-    @State private var isConfirmingSleep = false
 
     var body: some View {
         HStack(spacing: 8) {
-            if let battery {
-                Label {
-                    Text(Double(battery.percent) / 100, format: .percent)
-                        .monospacedDigit()
-                } icon: {
-                    Image(systemName: symbol(for: battery))
-                }
-                .labelIconToTitleSpacing(4)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Battery")
-                .accessibilityValue(value(of: battery))
-                .accessibilityIdentifier("mac-battery")
-                if battery.isCharging {
-                    Text("Charging").foregroundStyle(Color.supportingText)
-                } else if battery.isOnPower {
-                    Text("On Power").foregroundStyle(Color.supportingText)
-                }
-            }
+            if let battery { MacBattery(battery: battery, showsState: true) }
             Spacer(minLength: 0)
-            Button("Sleep", systemImage: "moon.zzz") { isConfirmingSleep = true }
-                .labelStyle(.titleAndIcon)
-                .font(.footnote.weight(.medium))
-                .tint(.primary)
-                .buttonStyle(StripButtonStyle())
-                .frame(minHeight: 30)
-                .contentShape(.rect)
-                .disabled(!session.canSleepMac)
-                .accessibilityIdentifier("mac-sleep")
-                // On iPad, beside the button that asked.
-                .confirmationDialog("Put “\(session.title)” to Sleep?", isPresented: $isConfirmingSleep, titleVisibility: .visible) {
-                    Button("Sleep") { session.sleepMac() }
-                        .accessibilityIdentifier("mac-sleep-confirm")
-                } message: {
-                    Text("Its screen goes dark and the session ends.")
-                }
+            MacSleepButton(session: session) {
+                Label("Sleep", systemImage: "moon.zzz").labelStyle(.titleAndIcon).frame(minHeight: 30).contentShape(.rect)
+            }
+            .tint(.primary)
+            .buttonStyle(StripButtonStyle())
+        }
+        .font(.footnote.weight(.medium))
+        .lineLimit(1)
+    }
+}
+
+/// Puts the Mac to sleep, once confirmed.
+private struct MacSleepButton<Label: View>: View {
+    let session: SessionModel
+    @ViewBuilder let label: Label
+    @State private var isConfirming = false
+
+    var body: some View {
+        Button { isConfirming = true } label: { label }
+            .disabled(!session.canSleepMac)
+            .accessibilityLabel("Sleep")
+            .accessibilityShowsLargeContentViewer { SwiftUI.Label("Sleep", systemImage: "moon.zzz") }
+            .accessibilityIdentifier("mac-sleep")
+            // On iPad, beside the button that asked.
+            .confirmationDialog("Put “\(session.title)” to Sleep?", isPresented: $isConfirming, titleVisibility: .visible) {
+                Button("Sleep") { session.sleepMac() }
+                    .accessibilityIdentifier("mac-sleep-confirm")
+            } message: {
+                Text("Its screen goes dark and the session ends.")
+            }
+    }
+}
+
+private struct MacBattery: View {
+    let battery: MacState.Battery
+    /// Says that it is charging in words, beside the symbol.
+    let showsState: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Label {
+                Text(Double(battery.percent) / 100, format: .percent)
+                    .monospacedDigit()
+            } icon: {
+                Image(systemName: symbol(for: battery))
+            }
+            .labelIconToTitleSpacing(4)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Battery")
+            .accessibilityValue(value(of: battery))
+            .accessibilityIdentifier("mac-battery")
+            if showsState, battery.isCharging {
+                Text("Charging").foregroundStyle(Color.supportingText)
+            } else if showsState, battery.isOnPower {
+                Text("On Power").foregroundStyle(Color.supportingText)
+            }
         }
         .font(.footnote.weight(.medium))
         .lineLimit(1)

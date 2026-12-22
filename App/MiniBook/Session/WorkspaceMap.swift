@@ -175,6 +175,18 @@ struct WorkspaceMap: View {
     }
 }
 
+extension View {
+    /// The card of an Omarchy workspace or a Mac's Space: marked while it is on screen.
+    func mapCard(isMarked: Bool, fill: Color = Color(uiColor: .tertiarySystemBackground)) -> some View {
+        background(fill, in: .rect(cornerRadius: 12))
+            .overlay {
+                RoundedRectangle(cornerRadius: 12)
+                    .strokeBorder(isMarked ? Color.accentColor : .clear, lineWidth: 2)
+                    .allowsHitTesting(false)
+            }
+    }
+}
+
 /// A window on its way to another workspace.
 private struct WindowDrag {
     var window: HyprlandState.Window
@@ -238,17 +250,8 @@ private struct WorkspaceCard<Dragging: Gesture>: View {
                     .offset(x: more.x, y: more.y)
             }
         }
-        .background(fill, in: .rect(cornerRadius: 12))
-        .overlay {
-            RoundedRectangle(cornerRadius: 12)
-                .strokeBorder(isTarget || isCurrent ? Color.accentColor : .clear, lineWidth: 2)
-                .allowsHitTesting(false)
-        }
+        .mapCard(isMarked: isTarget || isCurrent, fill: isTarget ? Color.prominentFill.opacity(0.55) : Color(uiColor: .tertiarySystemBackground))
         .accessibilityElement(children: .contain)
-    }
-
-    private var fill: Color {
-        isTarget ? Color.prominentFill.opacity(0.55) : Color(uiColor: .tertiarySystemBackground)
     }
 
     private func tile(_ window: HyprlandState.Window) -> some View {

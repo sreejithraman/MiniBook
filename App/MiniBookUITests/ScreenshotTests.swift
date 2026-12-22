@@ -818,6 +818,78 @@ final class ScreenshotTests: XCTestCase {
         }
     }
 
+    /// A Mac's Spaces: one, eight, on two displays, and only what is on screen.
+    @MainActor
+    func testMacSpaces() {
+        for (name, scenario, extra) in [
+            ("62-mac-spaces-one", "mac-spaces-one", []), ("62b-mac-spaces-eight", "mac-spaces-eight", []),
+            ("62c-mac-spaces-displays", "mac-spaces-displays", []), ("62d-mac-spaces-backup", "mac-spaces-backup", []),
+            ("62e-mac-spaces-largest-text", "mac-apps", ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]),
+        ] {
+            capture(name, scenario: scenario, autoConnect: true, extra: extra, settle: 2) { app in showSpaces(of: scenario, in: app) }
+        }
+        guard MacSpacesTests.hasSpaces else { return }
+        capture("62f-mac-spaces-window-menu", scenario: "mac-spaces-eight", autoConnect: true, settle: 1.5) { app in
+            showSpaces(of: "mac-spaces-eight", in: app)
+            let fifth = app.buttons["space-5"].waitToExist(), map = app.scrollViews.containing(.button, identifier: "space-1").firstMatch
+            XCTAssertTrue(app.buttons["space-1"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+            for _ in 0..<4 where !map.frame.contains(fifth.frame) { map.swipeLeft(velocity: .slow) }
+            fifth.press(forDuration: 1.2)
+            app.buttons["listed-app-com.apple.mail"].waitToExist()
+        }
+        let rightToLeft = ["-AppleTextDirection", "YES", "-NSForceRightToLeftWritingDirection", "YES"]
+        for (name, extra) in [("62l-mac-spaces-next-page", []), ("62m-mac-spaces-right-to-left", rightToLeft)] {
+            capture(name, scenario: "mac-spaces-eight", autoConnect: true, extra: extra, settle: 1.5) { app in
+                showSpaces(of: "mac-spaces-eight", in: app)
+                let map = app.scrollViews.containing(.button, identifier: "space-1").firstMatch
+                // Nothing on an iPad's page is hittable to XCTest from right to left, though taps work.
+                XCTAssertTrue(map.frame.insetBy(dx: -1, dy: -1).contains(app.buttons["space-1"].frame))
+                if extra.isEmpty { map.swipeLeft(velocity: .fast) }
+            }
+        }
+    }
+
+    @MainActor
+    func testMacSpacesSideways() throws {
+        defer { XCUIDevice.shared.orientation = .portrait }
+        for (name, scenario) in [("62g-mac-spaces-landscape", "mac-apps"), ("62h-mac-spaces-eight-landscape", "mac-spaces-eight"), ("62i-mac-spaces-backup-landscape", "mac-spaces-backup")] {
+            var turned = false
+            capture(name, scenario: scenario, autoConnect: true, settle: 2) { app in
+                waitForSession(app)
+                turned = app.turnToLandscape()
+                showSpaces(of: scenario, in: app)
+            }
+            guard !turned else { continue }
+            try? FileManager.default.removeItem(at: outputDirectory.appending(path: "\(name)-\(appearance).png"))
+            throw XCTSkip("the interface did not rotate to landscape on this device")
+        }
+    }
+
+    @MainActor
+    func testMacSpacesOnASimulatedFold() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["MINIBOOK_SCREENSHOT_FOLD"] == "1", "only captured on the iPhone Duo")
+        for (name, pose) in [("62j-mac-spaces-laptop-simulated-fold", "docked"), ("62k-mac-spaces-book-simulated-fold", "book")] {
+            capture(name, scenario: "mac-spaces-eight", autoConnect: true, extra: ["-MiniBookFoldOverride", pose], settle: 2) { app in
+                waitForSession(app)
+                // Half of the outer display has room for the page's keys only. The inner one has more.
+                if pose == "docked", app.windowFrame.height < 800 {
+                    app.element("desktop-zone").waitToExist().tap()
+                    app.buttons["mac-apps-hide"].waitToExist()
+                } else {
+                    showSpaces(of: "mac-spaces-eight", in: app)
+                }
+            }
+        }
+    }
+
+    @MainActor
+    private func showSpaces(of scenario: String, in app: XCUIApplication) {
+        app.element("desktop-zone").waitToExist(30).tap()
+        app.buttons["apps-show"].waitToExist().tap()
+        app.buttons["Trust"].firstMatch.waitToExist().tap()
+        app.buttons[scenario != "mac-spaces-backup" && MacSpacesTests.hasSpaces ? "space-1" : "space-next"].waitToExist()
+    }
+
     @MainActor
     func testMacAppsWithoutSSH() {
         capture("61-session-mac-apps-without-ssh", autoConnect: true) { app in
