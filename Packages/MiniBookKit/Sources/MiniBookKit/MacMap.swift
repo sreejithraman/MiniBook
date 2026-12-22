@@ -152,8 +152,11 @@ extension MacMap {
         var displays = [], screens = $.NSScreen.screens;
         for (var i = 0; i < screens.count; i++) {
             var screen = screens.objectAtIndex(i), number = ObjC.unwrap(screen.deviceDescription.objectForKey("NSScreenNumber")), bounds = $.CGDisplayBounds(number);
+            var id = $.CGDisplayCreateUUIDFromDisplayID(number);
+            // A display just connected or removed has none, and asking for its text would crash.
+            if (ObjC.castRefToObject(id).isNil()) continue;
             displays.push({
-                id: ObjC.castRefToObject($.CFUUIDCreateString(null, $.CGDisplayCreateUUIDFromDisplayID(number))).js, name: screen.localizedName.js,
+                id: ObjC.castRefToObject($.CFUUIDCreateString(null, id)).js, name: screen.localizedName.js,
                 frame: [bounds.origin.x, bounds.origin.y, bounds.size.width, bounds.size.height]
             });
         }
