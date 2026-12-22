@@ -12,8 +12,8 @@ trap 'rm -rf "$work"' EXIT
 export PATH="$work:$PATH" FIXTURES="$scripts/fixtures/attempts.json" RERUNS="$work/reruns"
 
 # The rules go by these names.
-grep -qF 'name: Sign and upload to TestFlight' .github/workflows/build.yml
-grep -qF 'name: Sign and upload the verified archive' .github/workflows/build.yml
+grep -qxF '    name: Sign and upload to TestFlight' .github/workflows/build.yml
+grep -qxF '      - name: Sign and upload the verified archive' .github/workflows/build.yml
 
 # Run 7 of example/app. ATTEMPTS names a recorded answer for each attempt, one a line.
 cat > "$work/gh" <<'FAKE'
@@ -74,6 +74,7 @@ for ATTEMPTS in "both Mac jobs never started" "archive never started" "upload ne
 done
 MAIN=def upload 1 superseded
 ATTEMPTS="uploaded, notes failed" upload 2 "its upload may have started"
+ATTEMPTS="uploaded, only the notes ran again" upload 2 "its upload may have started"
 ATTEMPTS="upload step failed" upload 2 "its upload may have started"
 # Main moving on is no way around a used number.
 MAIN=def ATTEMPTS="uploaded, notes failed" upload 2 "its upload may have started"
@@ -103,6 +104,12 @@ doubt "stopped before the upload step" "($send | .status) = \"in_progress\"" "ma
 doubt "stopped before the upload step" "del($send)" "may have started"
 doubt "upload never started" "($sign | .runner_name) = \"GitHub Actions 1\"" "may have started"
 doubt "upload never started" "($sign | .conclusion) = \"failure\"" "may have started"
+for job in "upload never started" "archive never started"; do
+    doubt "$job" "del($sign | .runner_name)" "may have started"
+    doubt "$job" "del($sign | .steps)" "may have started"
+    doubt "$job" "($sign | .runner_name) = false" "may have started"
+    doubt "$job" "($sign | .steps) = null" "may have started"
+done
 doubt "archive never started" "($sign | .status) = \"queued\"" "has not ended"
 doubt "archive never started" "del($sign)" "list of jobs is incomplete"
 doubt "archive never started" "del($sign) | .[].total_count -= 1" "it lists 0 upload jobs"
@@ -129,6 +136,7 @@ ATTEMPTS="upload never started" restart ": restart"
 EVENT=workflow_dispatch restart ": restart"
 # A fork may call its branch main; its pull request's runs are not main's.
 RUNS="$({ run 9 1 pull_request other/app; run 7 1 push example/app; } | runs)" restart ": restart"
+RUNS="$({ run 9 1 pull_request example/app; run 7 1 push example/app; } | runs)" restart ": restart"
 RUNS="$({ run 8 1 workflow_dispatch example/app queued; run 7 1 push example/app; } | runs)" restart "superseded by 8 1 queued"
 RUNS="$(run 7 2 push example/app in_progress | runs)" restart "superseded by 7 2 in_progress"
 MAIN=def restart "main has moved on"
@@ -139,6 +147,9 @@ ATTEMPTS="upload step failed" restart "may have used this build number"
 ATTEMPTS="outage" restart "could not say"
 EDIT='(.[].jobs[] | select(.name == "iPhone UI tests")) |= (.conclusion = "failure" | .runner_name = "r")' \
     restart "a job ran and failed"
+# Only the iPhone tests were lost, so `test` failed for a reason of its own.
+EDIT='(.[].jobs[] | select(.name == "archive")) |= (.conclusion = "success" | .runner_name = "r" | .steps = [{}])' \
+    ATTEMPTS="both Mac jobs never started" restart "a job ran and failed"
 later() { ATTEMPT="$1" RUNS="$(run 7 "$1" push example/app | runs)" restart "$2"; }
 export ATTEMPTS=$'archive never started\nboth Mac jobs never started\narchive never started\nupload never started\narchive never started\narchive never started'
 later 5 ": restart"

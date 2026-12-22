@@ -91,8 +91,9 @@ A new marketing version needs its own `## <version>` section at the top of the c
 - **A job that never got a machine.** GitHub cancels it after about 15 minutes, with no runner and
   no steps. [Restart unstarted jobs](../.github/workflows/restart.yml) runs the failed jobs again
   under the same build number, up to five times, while the build is the newest on `main`, its commit
-  is still the head and no job ran and failed. It leaves alone a build someone cancelled. To do the
-  same by hand, choose **Re-run failed jobs**. Not **Re-run all jobs**, which archives again.
+  is still the head and no job ran and failed, apart from `test` reporting the missing archive. It
+  leaves alone a build someone cancelled. To do the same by hand, choose **Re-run failed jobs**. Not
+  **Re-run all jobs**, which archives again.
 - **Failed tests.** Fix the reported cause, then dispatch a fresh build.
 - **Failed signing or upload.** If the upload job says an earlier attempt may have used the build
   number, or can't tell, dispatch a fresh build. A signing runner without the archive's Xcode, which

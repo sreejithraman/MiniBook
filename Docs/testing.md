@@ -403,9 +403,9 @@ The `test` check verifies that every selected job passed. When GitHub cancels a 
 giving it a machine, [Restart unstarted jobs](../.github/workflows/restart.yml) runs the failed jobs
 again: once for a pull request, and on `main` as
 [TestFlight](testflight.md#resolve-a-blocked-build) describes. It leaves alone any run in which a job
-started and failed. The archive and the package tests share one Mac
-job, so a pull request waits for one machine. The tests run as `Scripts/test.sh` does locally.
-The archive job keeps the unsigned `MiniBook.xcarchive` zip for 30 days.
+started and failed, unless that is only `test` reporting the missing archive. The archive and the
+package tests share one Mac job, so a pull request waits for one machine. The tests run as
+`Scripts/test.sh` does locally. The archive job keeps the unsigned `MiniBook.xcarchive` zip for 30 days.
 
 On `main`, an independent iPhone job compiles the UI tests, starts the simulator and runs them from
 the build's `.xctestrun` file. It reports their results in the workflow summary. A manual run of
@@ -429,5 +429,6 @@ The script refuses a profile that has expired, is for another app or is of the w
 the signed app's entitlements before installing or uploading it.
 
 For [internal TestFlight delivery](testflight.md), GitHub chooses the build number and signs the
-tested archive in the `apple-release` environment. Check the run before attempting a local upload
-to avoid submitting the same build twice. Agents follow the [release skill](../.agents/skills/release/SKILL.md).
+tested archive in the `apple-release` environment. GitHub's record of a run doesn't show a local
+upload, so make one only from a run that can't upload by itself: a Build of `main` dispatched without
+`testflight`. Agents follow the [release skill](../.agents/skills/release/SKILL.md).

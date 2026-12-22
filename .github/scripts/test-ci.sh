@@ -49,10 +49,13 @@ fi
 job() { jq -nc --arg name "$1" --arg conclusion "$2" --arg runner "${3:-}" \
     '{name:$name, status:"completed", conclusion:$conclusion, runner_name:$runner,
       steps:(if $runner == "" then [] else [{name:"Set up job"}] end)}'; }
-decide() { jq -s '{jobs:.}' | jq -r -f "$root/.github/scripts/unstarted.jq"; }
+decide() { jq -s '{total_count:length, jobs:.}' | jq -r -f "$root/.github/scripts/unstarted.jq"; }
 expect() { actual="$(decide)"; echo "Expected $1, decided $actual"; [[ "$actual" == "$1" ]]; }
-{ job checks success runner; job archive success runner; job packages cancelled
-  job test failure runner; job iphone skipped; } | expect restart
+{ job checks success runner; job archive cancelled; job test failure runner; job iphone skipped; } | expect restart
+{ job checks success runner; job archive success runner; job test success runner; job iphone cancelled; } | expect restart
+# `test` waits for the archive, not for iPhone, so here it failed for a reason of its own.
+{ job checks success runner; job archive success runner; job test failure runner; job iphone cancelled; } \
+    | expect "a job ran and failed"
 { job checks success runner; job archive cancelled; job packages failure runner
   job test failure runner; } | expect "a job ran and failed"
 { job checks failure runner; job archive cancelled; job test failure runner; } | expect "a job ran and failed"
@@ -66,9 +69,14 @@ expect() { actual="$(decide)"; echo "Expected $1, decided $actual"; [[ "$actual"
   job test failure runner; } | expect "a job ran and failed"
 { job checks success runner; job archive cancelled; job packages timed_out runner
   job test failure runner; } | expect "a job ran and failed"
-jq -n '{jobs:[{name:"archive", status:"completed", conclusion:"cancelled", runner_name:null, steps:null},
-    {name:"test", status:"completed", conclusion:"failure", runner_name:"r", steps:[{}]}]}' \
-    | jq -r -f "$root/.github/scripts/unstarted.jq" | grep -Fx restart
+# GitHub names no runner as null or as nothing. A record without the runner or the steps says nothing.
+{ job archive cancelled; job test failure runner; } | jq -c 'if .name == "archive" then .runner_name = null end' \
+    | expect restart
+for field in runner_name steps; do
+    { job archive cancelled; job test failure runner; } | jq -c "del(.$field)" | expect "no unstarted jobs"
+done
+{ job archive cancelled; } | jq -s '{total_count:2, jobs:.}' | jq -r -f "$root/.github/scripts/unstarted.jq" \
+    | grep -Fx "the list of jobs is incomplete"
 { job checks success runner; job packages cancelled; } \
     | jq -c 'if .name == "checks" then .status = "in_progress" end' | expect wait
 
@@ -77,7 +85,7 @@ jq -n '{jobs:[{name:"archive", status:"completed", conclusion:"cancelled", runne
 # which run on Ubuntu.
 scripts=()
 for script in "$root"/Scripts/*.sh "$root"/.github/scripts/*.sh; do
-    case "${script##*/}" in test-ci.sh|test-delivery.sh|test-attempts.sh) continue ;; esac
+    case "${script##*/}" in test-ci.sh|test-delivery.sh) continue ;; esac
     scripts+=("$script")
 done
 "$root/.github/scripts/bare-tests.sh" "$root/.github/workflows/build.yml" \
