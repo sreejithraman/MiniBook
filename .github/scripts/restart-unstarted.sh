@@ -38,12 +38,25 @@ decide() {
     gh api "$api/runs/$RUN/attempts/$ATTEMPT/jobs?per_page=100" | jq -rf "$here/unstarted.jq"
 }
 decision="$(decide)"
+if [[ "$decision" == "accept "[1-9]* ]]; then
+    # A local pass may have been recorded since that job refused.
+    if IPHONE="" GITHUB_RUN_ID="$RUN" GITHUB_RUN_ATTEMPT="$ATTEMPT" GITHUB_SHA="$HEAD_SHA" GITHUB_STEP_SUMMARY=/dev/null \
+        "$here/check-iphone.sh" > /dev/null; then
+        decision="restart only ${decision#accept }"
+    else
+        decision=restart
+    fi
+fi
 echo "Build attempt $ATTEMPT: $decision" | tee -a "$GITHUB_STEP_SUMMARY"
-[[ "$decision" == restart ]] || exit 0
+case "$decision" in
+    restart) which=("$RUN" --failed) ;;
+    "restart only "[1-9]*) which=(--job "${decision#restart only }") ;;
+    *) exit 0 ;;
+esac
 
 # Someone may have re-run the jobs by hand since the check above; that is what we wanted.
-if ! failure="$(gh run rerun "$RUN" --failed -R "$GITHUB_REPOSITORY" 2>&1)"; then
-    if [[ "$failure" == *"already running"* ]]; then
+if ! failure="$(gh run rerun "${which[@]}" -R "$GITHUB_REPOSITORY" 2>&1)"; then
+    if (( $(gh api "$api/runs/$RUN" --jq .run_attempt) > ATTEMPT )); then
         echo "Attempt $((ATTEMPT + 1)) was already started." | tee -a "$GITHUB_STEP_SUMMARY"
         exit 0
     fi
