@@ -3468,6 +3468,8 @@ public final class SessionModel: Identifiable {
         }
         // Last, since it can read the Keychain.
         guard !isPasswordRequestAnswered, loginPasswordsOnTheirWay == 0, !uiState.isPasswordEntryPresented, hasLoginPassword else { return nil }
+        // Read even if it isn't needed yet: a passcode set later can make it so.
+        let ownerCheck = ownerCheck
         return UnlockOffer(reason: reason, ownerCheck: prompts.requiresOwner ? ownerCheck : nil)
     }
 

@@ -65,17 +65,21 @@ import Testing
         model.disconnect()
     }
 
-    /// Another window may change the computer's Password Security while the session is open.
-    @Test func itSaysHowTheOwnerIsAskedOnceTheComputerRequiresThem() async throws {
+    /// Another window may change the computer's Password Security, or delete it, while the session is open.
+    @Test(arguments: [false, true]) func itSaysHowTheOwnerIsAskedOnceTheComputerRequiresThem(isDeleted: Bool) async throws {
         let owner = CountingOwner(check: .unavailable)
         var fixture = try Fixture()
         fixture.owner = owner.authentication
         let model = try await fixture.connectedModel()
         fixture.backend.sessions[0].simulateNotice(.remoteScreenLocked(true))
         try await waitUntil { model.unlockOffer == UnlockOffer(reason: .lockScreen, ownerCheck: nil) }
-        var edited = fixture.computer
-        edited.passwordProtection.requiresUserPresence = true
-        fixture.repository.save(edited, now: Date())
+        if isDeleted {
+            fixture.repository.delete(id: fixture.computer.id)
+        } else {
+            var edited = fixture.computer
+            edited.passwordProtection.requiresUserPresence = true
+            fixture.repository.save(edited, now: Date())
+        }
 
         // A passcode is set in Settings meanwhile, and the button on screen says so.
         let changed = Mutex(false)
