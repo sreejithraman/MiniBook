@@ -13,12 +13,15 @@ public enum DesktopKind: Sendable, Hashable, CaseIterable {
     /// Any other VNC server.
     case other
 
-    /// `takesMacKeys` tells a Mac apart while its kind is unknown, as it is over plain VNC.
-    init(_ kind: ComputerKind?, takesMacKeys: Bool) {
-        switch kind {
-        case .omarchy: self = .omarchy
-        case .some: self = .mac
-        case nil: self = takesMacKeys ? .mac : .other
+    /// What the session shows of itself comes before what is remembered of the computer: another
+    /// machine may answer at its address. Over plain VNC a Mac is known only by the keys it takes.
+    init(_ kind: ComputerKind?, info: SessionInfo?) {
+        if info?.desktopEnvironment == .hyprland {
+            self = .omarchy
+        } else if info?.takesMacKeys == true || kind?.isMac == true {
+            self = .mac
+        } else {
+            self = info == nil && kind == .omarchy ? .omarchy : .other
         }
     }
 }
@@ -338,7 +341,16 @@ public enum SessionCommand: Sendable, Hashable {
 }
 
 /// The commands of one part of a menu.
-public struct SessionCommandGroup: Sendable, Hashable {
+public struct SessionCommandGroup: Sendable, Hashable, Identifiable {
+    /// The part it is, whatever commands it has at the moment, so that one coming or going does not
+    /// replace the others in an open menu.
+    public enum ID: Sendable, Hashable {
+        case main
+        case computer
+        case tools
+        case session
+    }
+
     public enum Kind: Sendable, Hashable {
         /// In the menu itself.
         case inline
@@ -346,6 +358,7 @@ public struct SessionCommandGroup: Sendable, Hashable {
         case section(String?)
     }
 
+    public var id: ID
     public var kind: Kind
     public var commands: [SessionCommand]
 }
@@ -445,16 +458,17 @@ public enum SessionCommandCatalog {
         if overflow.contains(.quality) { main.append(.quality) }
         main += [SessionCommand.pictureInPicture, .highDynamicRange].filter { isAvailable($0, in: context) }
 
-        var groups = [SessionCommandGroup(kind: .inline, commands: main)]
+        var groups = [SessionCommandGroup(id: .main, kind: .inline, commands: main)]
         let computer = context.remoteActions.map(SessionCommand.remoteAction) + (isAvailable(.curtain, in: context) ? [.curtain] : [])
         if !computer.isEmpty {
-            groups.append(SessionCommandGroup(kind: .section(String(localized: "On the Computer", bundle: #bundle)), commands: computer))
+            let title = String(localized: "On the Computer", bundle: #bundle)
+            groups.append(SessionCommandGroup(id: .computer, kind: .section(title), commands: computer))
         }
         var tools: [SessionCommand] = [.keyboardShortcuts]
         if overflow.contains(.files) { tools.append(.files) }
         if overflow.contains(.mute) { tools.append(.mute) }
-        groups.append(SessionCommandGroup(kind: .inline, commands: tools))
-        groups.append(SessionCommandGroup(kind: .section(nil), commands: [.gestureGuide, .disconnect]))
+        groups.append(SessionCommandGroup(id: .tools, kind: .inline, commands: tools))
+        groups.append(SessionCommandGroup(id: .session, kind: .section(nil), commands: [.gestureGuide, .disconnect]))
         return groups
     }
 
@@ -539,7 +553,7 @@ extension ControlStripAction {
 }
 
 extension SessionModel {
-    var desktopKind: DesktopKind { DesktopKind(kind, takesMacKeys: info?.takesMacKeys == true) }
+    var desktopKind: DesktopKind { DesktopKind(kind, info: info) }
 
     /// What this session's surfaces ask the catalog with.
     public var commandContext: SessionCommandContext {

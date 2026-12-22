@@ -51,11 +51,18 @@ import Testing
         #expect(Catalog.stripActions(in: quality) == [.zoom, .files, .quality])
     }
 
-    @Test func aMacIsKnownByItsKindOrItsKeys() {
-        #expect(DesktopKind(.macMini, takesMacKeys: false) == .mac && DesktopKind(.mac, takesMacKeys: true) == .mac)
-        #expect(DesktopKind(nil, takesMacKeys: true) == .mac)
-        #expect(DesktopKind(nil, takesMacKeys: false) == .other)
-        #expect(DesktopKind(.omarchy, takesMacKeys: true) == .omarchy)
+    @Test func theSessionSaysWhichDesktopItIsBeforeWhatIsRemembered() {
+        func info(_ environment: DesktopEnvironment? = nil, macKeys: Bool = false) -> SessionInfo {
+            SessionInfo(backendID: BackendID.vnc, mode: .standard, remoteName: "", securityDescription: "", isTunnelled: false,
+                        desktopEnvironment: environment, takesMacKeys: macKeys)
+        }
+        #expect(DesktopKind(nil, info: nil) == .other && DesktopKind(nil, info: info()) == .other)
+        #expect(DesktopKind(nil, info: info(macKeys: true)) == .mac)
+        #expect(DesktopKind(.macMini, info: nil) == .mac && DesktopKind(.macMini, info: info()) == .mac)
+        #expect(DesktopKind(.omarchy, info: nil) == .omarchy && DesktopKind(nil, info: info(.hyprland)) == .omarchy)
+        // Another machine answers at an address where Omarchy was.
+        #expect(DesktopKind(.omarchy, info: info(macKeys: true)) == .mac)
+        #expect(DesktopKind(.omarchy, info: info()) == .other)
     }
 
     @Test func omarchyCommandsAreOnlyOfferedOnOmarchy() {
@@ -208,6 +215,15 @@ import Testing
         #expect(Catalog.viewMenuIncludesZoom(nil, in: functions))
     }
 
+    @Test func groupsKeepTheirIdentityAsCommandsComeAndGo() {
+        var transferring = mac
+        transferring.isTransferring = true
+        let before = Catalog.moreMenu(nil, in: transferring), after = Catalog.moreMenu(nil, in: mac)
+        #expect(before != after && before.map(\.id) == after.map(\.id))
+        #expect(after.map(\.id) == [.main, .computer, .tools, .session])
+        #expect(Catalog.moreMenu(nil, in: vnc).map(\.id) == [.main, .tools, .session])
+    }
+
     @Test func moreOnAPlainVNCServerHasNoComputerSection() {
         let groups = Catalog.moreMenu(strip([.zoom, .files], width: 700), in: vnc)
         #expect(groups.map(\.kind) == [.inline, .inline, .section(nil)])
@@ -283,9 +299,11 @@ import Testing
         #expect(SessionCommand.key(.keypad7).title == "Keypad 7" && SessionCommand.key(.keypad7).keyCap == "7")
         #expect(SessionCommand.key(.printScreen).keyCap == "prt sc")
         #expect(SessionCommand.key(.insert).title == "Insert (Help on a Mac)")
-        #expect(ModifierLatch.Modifier.allCases.map { SessionCommand.modifier($0).title }.sorted()
-            == ["Command", "Control", "Function", "Option", "Shift"])
-        #expect(SessionCommand.accessoryPage(.functionKeys).title == "Function Keys")
+        let modifiers: [ModifierLatch.Modifier: String] = [
+            .control: "Control", .option: "Option", .shift: "Shift", .command: "Command", .function: "Function",
+        ]
+        #expect(modifiers.count == ModifierLatch.Modifier.allCases.count)
+        for (modifier, title) in modifiers { #expect(SessionCommand.modifier(modifier).title == title) }
     }
 
     @Test func commandsKeepTheirTitlesSymbolsAndIdentifiers() {
@@ -340,8 +358,8 @@ import Testing
         #expect(context.capabilities.isSuperset(of: [.input, .devicePaste, .highPerformance, .curtain, .localPicture, .sheets]))
         #expect(context.capabilities.contains(.audio) == model.features.audio.isAvailable)
         #expect(!context.capabilities.contains(.windows))
-        #expect(context.remoteActions == model.features.remoteActions)
-        #expect(context.desktop != .omarchy)
+        #expect(context.remoteActions == [.missionControl, .appExpose, .launchpad, .showDesktop, .lockScreen])
+        #expect(context.desktop == .mac)
         #expect(model.controlStripActions == SessionCommandCatalog.stripActions(in: context))
 
         model.setPresentedTool(.gestureGuide)
@@ -463,11 +481,16 @@ import Testing
     @Test func anOmarchyDesktopIsOmarchys() async throws {
         var scenario = fastScenario()
         scenario.desktopEnvironment = .hyprland
-        let model = try await Fixture([scenario]).connectedModel()
+        let fixture = try Fixture([scenario])
+        let model = try await fixture.connectedModel()
         defer { model.disconnect() }
         model.setDeckDocked(true)
         let context = model.commandContext
         #expect(context.desktop == .omarchy && context.isDeckDocked)
         #expect(SessionCommandCatalog.workspaceStripActions(in: context).contains(.omarchy(.menu)))
+
+        let session = try #require(fixture.backend.sessions.first)
+        model.run(.omarchy(.close))
+        try await waitUntil { session.receivedInput.contains { $0.key?.key == .w && $0.key?.phase == .down } }
     }
 }

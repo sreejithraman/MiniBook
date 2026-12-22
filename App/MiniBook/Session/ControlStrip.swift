@@ -475,7 +475,7 @@ struct SessionMoreMenu: View {
     var body: some View {
         let context = session.commandContext
         StripMenu(title: String(localized: "More"), systemImage: "ellipsis") {
-            ForEach(SessionCommandCatalog.moreMenu(strip, in: context), id: \.self) { group in
+            ForEach(SessionCommandCatalog.moreMenu(strip, in: context)) { group in
                 switch group.kind {
                 case .inline:
                     items(group.commands, in: context)
