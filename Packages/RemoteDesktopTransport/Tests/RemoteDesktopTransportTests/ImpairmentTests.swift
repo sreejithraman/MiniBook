@@ -231,11 +231,13 @@ private func timed(
         await control.play([.init(after: .milliseconds(20), impairment: lossy)]).value
         for index in 20..<40 { base.arrive(index) }
         #expect(delivered.withLock { $0 } == 20)
-        // In order of time, however they are listed.
+        // In order of time, however they are listed, and not before it.
+        let start = ContinuousClock.now
         await control.play([
             .init(after: .milliseconds(40), impairment: NetworkImpairment()),
             .init(after: .milliseconds(20), impairment: lossy),
         ]).value
+        #expect(ContinuousClock.now - start >= .milliseconds(30))
         for index in 40..<60 { base.arrive(index) }
         #expect(delivered.withLock { $0 } == 40)
         #expect(ledger.snapshot.droppedInbound == 20)
