@@ -63,8 +63,9 @@ To withdraw a pass, record a newer status with the same context and another stat
 again just before it signs.
 
 A build that is still waiting for a Mac reads the status once the wait ends. If it has already looked, the
-restart after it ends starts only the job that looks. When no restarts are left, use the command the script
-prints. With the pass accepted, a restart repeats only the archive or upload job that was lost.
+restart after it ends starts only the job that looks. When no restarts are left, re-run **Accept the iPhone
+UI tests** yourself. With the pass accepted, a restart repeats only the archive or upload job that was lost.
+To do that by hand, re-run that one job: **Re-run failed jobs** would wait for the iPhone tests again.
 
 ## What to Test
 
@@ -129,8 +130,8 @@ A new marketing version needs its own `## <version>` section at the top of the c
   under the same build number, up to five times, while the build is the newest on `main`, its commit
   is still the head and no job ran and failed, apart from `test` or **Accept the iPhone UI tests**
   reporting a lost job. It leaves alone a build someone cancelled. To do the same by hand, choose
-  **Re-run failed jobs**. Not **Re-run all jobs**, which archives again. For the iPhone tests, see
-  [the local pass](#when-github-has-no-mac-for-the-iphone-tests).
+  **Re-run failed jobs**. Not **Re-run all jobs**, which archives again. If the iPhone tests passed
+  locally, or could, see [the local pass](#when-github-has-no-mac-for-the-iphone-tests).
 - **Failed tests.** Fix the reported cause, then dispatch a fresh build.
 - **Failed signing or upload.** If the upload job says an earlier attempt may have used the build
   number, or can't tell, dispatch a fresh build. A signing runner without the archive's Xcode, which

@@ -40,7 +40,7 @@ decide() {
 decision="$(decide)"
 if [[ "$decision" == "accept "[1-9]* ]]; then
     # A local pass may have been recorded since that job refused.
-    if IPHONE=cancelled GITHUB_RUN_ID="$RUN" GITHUB_RUN_ATTEMPT="$ATTEMPT" GITHUB_SHA="$HEAD_SHA" GITHUB_STEP_SUMMARY=/dev/null \
+    if IPHONE="" GITHUB_RUN_ID="$RUN" GITHUB_RUN_ATTEMPT="$ATTEMPT" GITHUB_SHA="$HEAD_SHA" GITHUB_STEP_SUMMARY=/dev/null \
         "$here/check-iphone.sh" > /dev/null; then
         decision="restart only ${decision#accept }"
     else

@@ -18,12 +18,12 @@ grep -qxF '      - name: Sign and upload the verified archive' .github/workflows
 grep -qxF '    name: iPhone UI tests' .github/workflows/build.yml
 grep -qxF '    name: Accept the iPhone UI tests' .github/workflows/build.yml
 
-# Run 7 of example/app. ATTEMPTS names a recorded answer for each attempt, one a line. EDIT and NOTES
-# change those answers: until the first wait only, if LATE is set.
+# Run 7 of example/app. ATTEMPTS names a recorded answer for each attempt, one a line. EDIT, NOTES
+# and SAID change those answers: until the first wait only, if LATE is set.
 cat > "$work/gh" <<'FAKE'
 #!/bin/bash
 set -euo pipefail
-if [[ -n "${LATE:-}" && -s "$SLEPT" ]]; then unset EDIT NOTES; fi
+if [[ -n "${LATE:-}" && -s "$SLEPT" ]]; then unset EDIT NOTES SAID; fi
 case "$*" in
     "api repos/example/app/actions/runs/7/attempts/"*"/jobs?per_page=100")
         attempt="${2#*attempts/}"
@@ -49,6 +49,7 @@ case "$*" in
     "api repos/example/app/check-runs/"*"/annotations")
         id="${2%/annotations}"
         [[ "${NOTES:-}" != outage ]] || { echo "HTTP 502" >&2; exit 1; }
+        [[ -z "${BEFORE:-}" ]] || echo "$BEFORE"
         jq -e --arg id "${id##*/}" "[.[] | .notes // {} | .[\$id] // empty][0] // [] | ${NOTES:-.}" "$FIXTURES" ;;
     # Commit abc merges base and topic. The trees and statuses are in TREES and STATUSES, by commit.
     "api repos/example/app/git/commits/"*)
@@ -56,9 +57,11 @@ case "$*" in
         answer="$(jq -c --arg sha "$sha" '{tree: {sha: .[$sha]}, parents: (if $sha == "abc" then [{sha: "base"}, {sha: "topic"}] else [] end)}' <<<"$TREES")"
         [[ "$(jq -r .tree.sha <<<"$answer")" != outage ]] || { echo "HTTP 502" >&2; exit 1; }
         if [[ "${3:-}" == --jq ]]; then jq -r "$4" <<<"$answer"; else echo "$answer"; fi ;;
-    "api repos/example/app/commits/"*"/statuses?per_page=100")
-        sha="${2#*commits/}"
-        jq -c --arg sha "${sha%%/*}" '.[$sha] // [] | if . == "outage" then error("HTTP 502") else . end' <<<"$STATUSES" ;;
+    # One status a page, to show that every page is read.
+    "api --paginate repos/example/app/commits/"*"/statuses?per_page=100")
+        sha="${3#*commits/}"
+        jq -c --arg sha "${sha%%/*}" "(${SAID:-.}) | .[\$sha] // [] | if . == \"outage\" then error(\"HTTP 502\")
+            elif . == \"blank\" then empty elif type == \"array\" and . != [] then .[] | [.] else . end" <<<"$STATUSES" ;;
     *) echo "unexpected: gh $*" >&2; exit 1 ;;
 esac
 FAKE
@@ -163,10 +166,13 @@ status() { jq -nc --arg state "$1" --argjson id "${2:-42}" --arg type "${3:-User
     '{$context, $state, creator: {$id, $type, login: "someone"}, description: "4 passed on iPhone 17, iOS 27.0, with Xcode 27.3.", created_at: "2026-12-22T17:00:00Z"}'; }
 # on <commit> <status>…, newest first. NEWEST is the id of the first.
 on() { jq -sc --arg sha "$1" --argjson newest "${NEWEST:-100}" '{($sha): (to_entries | map(.value + {id: ($newest - .key)}))}' <<<"${*:2}"; }
-export GITHUB_REPOSITORY_OWNER_ID=42 IPHONE=cancelled TREES='{"abc": "tree", "base": "older", "topic": "other"}' STATUSES
+export GITHUB_REPOSITORY_OWNER_ID=42 IPHONE=abandoned TREES='{"abc": "tree", "base": "older", "topic": "other"}' STATUSES
 STATUSES="$(on abc "$(status success)")"
 export ATTEMPTS="iPhone tests never started"
 accept 1 local
+# GitHub's record decides, not the word the workflow has for it.
+for IPHONE in cancelled ""; do accept 1 local; done
+IPHONE=abandoned
 grep -qF "4 passed on iPhone 17, iOS 27.0, with Xcode 27.3. Recorded 2026-12-22T17:00:00Z by @someone on abc." "$GITHUB_STEP_SUMMARY"
 ATTEMPTS=$'iPhone tests never started\niPhone tests never started again' accept 2 local
 # Not repeated in attempt 2, the job is listed there under another id, which has no notes.
@@ -174,11 +180,9 @@ phone='.[].jobs[] | select(.name == "iPhone UI tests")'
 EDIT="if env.attempt == \"2\" then ($phone | .id) = 1 else . end" ATTEMPTS=$'iPhone tests never started\niPhone tests never started' accept 2 local
 # Passed here, nothing else is asked.
 IPHONE=success STATUSES=outage ATTEMPTS=outage accept 1 here
-# It ran: failed, skipped, timed out, or is unknown.
-for IPHONE in failure skipped ""; do accept 1 "ended in"; done
-IPHONE=cancelled
+# It ran, or was skipped.
 EDIT="($phone) |= (.runner_name = \"r\" | .steps = [{}])" accept 1 "say it went without a Mac"
-EDIT="($phone | .conclusion) = \"failure\"" accept 1 "ended in failure"
+for ended in failure skipped timed_out abandoned; do EDIT="($phone | .conclusion) = \"$ended\"" accept 1 "ended in $ended"; done
 # Failed once, then lost: the failure stands.
 EDIT="if env.attempt == \"1\" then ($phone) |= (.runner_name = \"r\" | .conclusion = \"failure\") else . end" \
     ATTEMPTS=$'iPhone tests never started\niPhone tests never started again' accept 2 "ended in failure"
@@ -189,7 +193,8 @@ ATTEMPTS=$'cancelled by hand\niPhone tests never started' accept 2 "does not say
 NOTES='. + [{"message": "The run was canceled by @owner."}]' accept 1 "does not say that no Mac took the job"
 NOTES='[]' accept 1 "does not say why the job ended"
 waited "5 10 15 30"
-NOTES='{"message": "Not Found"}' accept 1 "does not say why the job ended"
+NOTES='{"message": "Not Found"}' accept 1 "could not say why the job ended"
+BEFORE='[{"message": "The run was canceled by @owner."}]' accept 1 "could not say why the job ended"
 NOTES=outage accept 1 "could not say why the job ended"
 # GitHub can take a while to list a new attempt's jobs, and to say why one ended.
 LATE=1 NOTES='[]' accept 1 local
@@ -220,7 +225,11 @@ STATUSES="$(on abc "$(status success 41)")" accept 1 "$none"
 STATUSES="$(on abc "$(status success 41898282 Bot)" "$(status success 42 Bot)")" accept 1 "$none"
 STATUSES="$(on abc "$(status failure 41)" "$(status success)")" accept 1 local
 STATUSES='{"abc": "outage"}' accept 1 "could not say whether the tests passed locally"
-STATUSES='{"abc": {"message": "Not Found"}}' accept 1 "could not be read"
+STATUSES='{"abc": {"message": "Not Found"}}' accept 1 "could not say whether the tests passed locally"
+STATUSES='{"abc": "blank"}' accept 1 "could not say whether the tests passed locally"
+SAID='del(.abc[].id)' accept 1 "could not say whether the tests passed locally"
+LATE=1 SAID='.abc = "outage"' accept 1 local
+waited 5
 GITHUB_REPOSITORY_OWNER_ID="" accept 1 "Unknown repository owner"
 # Tested before it was merged: the pull request's head counts only if merging changed nothing.
 STATUSES="$(on topic "$(status success)")"
@@ -231,6 +240,8 @@ both() { TREES='{"abc": "tree", "base": "older", "topic": "tree"}' STATUSES="$(j
 both "$(NEWEST=90 on topic "$(status success)")" "$(on abc "$(status failure)")" "$none"
 both "$(on topic "$(status failure)")" "$(NEWEST=90 on abc "$(status success)")" "$none"
 both "$(NEWEST=90 on topic "$(status failure)")" "$(on abc "$(status success)")" local
+both "$(on topic "$(status success)")" '{"abc": "blank"}' "could not say whether the tests passed locally"
+both '{"topic": "blank"}' "$(on abc "$(status success)")" "could not say whether the tests passed locally"
 TREES='{"abc": "tree", "base": "older", "topic": "outage"}' accept 1 "could not describe a parent"
 TREES='{"abc": "outage"}' accept 1 "could not describe this commit"
 TREES='{"abc": null}' accept 1 "could not be read"

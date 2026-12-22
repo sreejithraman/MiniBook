@@ -63,17 +63,4 @@ passed="$(sed -E 's/^[^0-9]*([0-9]+) passed.*/\1/' <<<"$counts")"
 gh api "repos/$repository/statuses/$commit" -f state=success -f context="iPhone UI tests (local)" \
     -f description="$passed passed on $device, with $(clean xcodebuild -version | sed -n 1p)." --silent
 echo "==> Recorded on $commit"
-
-# A Build reads it when its iPhone job ends. One that already looked needs a start.
-gh api "repos/$repository/actions/workflows/build.yml/runs?branch=main&head_sha=$commit&per_page=1" \
-    --jq '.workflow_runs[0] | select(.) | "\(.id) \(.status)"' | while read -r run status; do
-    gate="$(gh api "repos/$repository/actions/runs/$run/jobs?per_page=100" \
-        --jq '.jobs[] | select(.name == "Accept the iPhone UI tests" and .conclusion == "failure") | .id')"
-    [[ -n "$gate" ]] || continue
-    if [[ "$status" == completed ]]; then
-        echo "Its Build has already looked for this. If it isn't restarted within a few minutes, go on with:"
-    else
-        echo "Its Build has already looked for this, and is still going. If it isn't restarted after it ends, go on with:"
-    fi
-    echo "    gh run rerun --job $gate --repo $repository"
-done
+echo "If its Build has already looked for this and isn't restarted, re-run the job Accept the iPhone UI tests there."
