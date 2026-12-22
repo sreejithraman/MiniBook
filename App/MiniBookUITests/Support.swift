@@ -98,16 +98,23 @@ extension XCUIApplication {
             buttons.matching(NSPredicate(format: "label == %@ AND NOT identifier BEGINSWITH 'pinned-'", title)).firstMatch
         }
         let item = row(title)
-        let landmarks = ["Full Screen", "Compose Text…", "Desktop Only", "Mission Control", "Lock Screen", "Keyboard Shortcuts"]
+        let landmarks = ["Touch Mode", "Paste", "Full Screen", "Compose Text…", "Desktop Only", "Mission Control", "Lock Screen", "Keyboard Shortcuts"]
         _ = item.waitForExistence(timeout: 3)
-        var isUpwards: Bool?
-        for _ in 0..<5 where !(item.exists && item.isHittable) {
-            let rows = landmarks.map(row).filter { $0.exists && $0.isHittable }
-            // Above a toolbar at the bottom, the menu runs upwards from its first item.
-            if isUpwards == nil, rows.count > 1 { isUpwards = rows[0].frame.midY > rows[1].frame.midY }
-            guard let isUpwards, let from = rows.last else { break }
-            let start = from.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: isUpwards ? 220 : -220)))
+        // The open menu stays where it is, so every drag starts from the middle row it opened with. One
+        // from a row at its edge, which counts as hittable while it is clipped, can miss and close it.
+        var drag: (from: CGPoint, by: CGFloat)?
+        // At the largest text the menu is several screens long.
+        for _ in 0..<20 where !(item.exists && item.isHittable) {
+            if drag == nil {
+                let rows = landmarks.map(row).filter { $0.exists && $0.isHittable }.map(\.frame)
+                guard rows.count > 1 else { break }
+                let middle = rows.sorted { $0.midY < $1.midY }[rows.count / 2]
+                // Above a toolbar at the bottom, the menu runs upwards from its first item.
+                drag = (CGPoint(x: middle.midX, y: middle.midY), rows[0].midY > rows[1].midY ? 220 : -220)
+            }
+            guard let drag else { break }
+            let start = coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: drag.from.x, dy: drag.from.y))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: drag.by)))
         }
         XCTAssertTrue(item.exists && item.isHittable, "“\(title)” is not in the menu", file: file, line: line)
         return item
@@ -274,6 +281,27 @@ extension XCUIApplication {
         let key = buttons["pinned-\(id)"]
         if !key.exists { buttons["pinned-keys"].waitToExist().tap() }
         key.waitToExist().tap()
+    }
+
+    /// Opens the toolbar's editor from More.
+    func openToolbarEditor() {
+        showControls()
+        buttons["more-menu"].waitToExist().tap()
+        menuItem("Edit Toolbar…").tap()
+        buttons["close-toolbar-editor"].waitToExist()
+    }
+
+    /// Scrolls the toolbar's editor until `element` is on screen.
+    @discardableResult
+    func scrollEditor(to element: XCUIElement, up: Bool = false, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+        let list = collectionViews.firstMatch.waitToExist()
+        for _ in 0..<40 where !(element.exists && element.isHittable) {
+            // Off the rows' handles, which would take the finger.
+            let start = list.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: up ? 0.3 : 0.75))
+            start.press(forDuration: 0.02, thenDragTo: list.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: up ? 0.75 : 0.3)))
+        }
+        XCTAssertTrue(element.exists && element.isHittable, "\(element) is not in the editor", file: file, line: line)
+        return element
     }
 
     /// Waits until the remote display reports the given text in its accessibility value.

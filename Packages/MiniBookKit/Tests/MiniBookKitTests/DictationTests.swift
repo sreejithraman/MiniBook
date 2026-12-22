@@ -255,6 +255,24 @@ private func heard(_ text: String, final isFinal: Bool = true, _ start: Double, 
         #expect(model.dictation == nil)
     }
 
+    /// Stop waits while the toolbar's grid of keys closes, and dictation can end by itself meanwhile.
+    @Test func stoppingWhatHasEndedDoesNotOpenTheMicrophoneAgain() async throws {
+        let engine = ManualDictation()
+        var fixture = try Fixture()
+        fixture.dictation = engine
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        #expect(model.run(.dictate, shownOn: false) == .done)
+        engine.send(.listening)
+        try await waitUntil { model.dictation?.phase == .listening }
+        let isShownOn = model.isOn(.dictate)
+        engine.end()
+        try await waitUntil { !model.isDictating }
+        #expect(isShownOn && model.canStartDictation)
+        #expect(model.run(.dictate, shownOn: isShownOn) == .done)
+        #expect(!model.isDictating && engine.runs == 1)
+    }
+
     @Test func anInterruptionThatNeverSettlesStillSaysWhy() async throws {
         let engine = ManualDictation()
         var fixture = try Fixture()

@@ -80,6 +80,7 @@ struct SessionScreen: View {
                 switch tool {
                 case .composeText: ComposeTextSheet(session: session)
                 case .gestureGuide: GestureGuide(session: session)
+                case .toolbarEditor: ToolbarEditor(session: session)
                 }
             }
             .preferredColorScheme(userColorScheme)

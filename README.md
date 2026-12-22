@@ -53,6 +53,10 @@ choose **More → Disconnect**.
 - **Reach the keys you use most.** Escape, Tab, Return, Spotlight, Mission Control and Screenshot are
   on the toolbar where there's room, and behind the ⌘ button where there isn't. An Omarchy desktop
   has its launcher, terminal, full screen and close window there.
+- **Choose your own keys.** Touch and hold one of those keys, or choose **More → Edit Toolbar**. Add,
+  remove and reorder them, or tap **Record Shortcut** to make a button of any key combination. Macs,
+  Omarchy desktops and other computers each keep their own set, on this device. At the largest text
+  sizes holding a key shows its name large, so use More there.
 - **Move the toolbar.** Drag the double chevron to another edge of the display. The toolbar turns to
   follow the edge and remembers its position. Tap the double chevron to collapse or reopen it. The
   keyboard stays one tap away when the toolbar is collapsed. Files, Paste, Mute Sound and Full Screen

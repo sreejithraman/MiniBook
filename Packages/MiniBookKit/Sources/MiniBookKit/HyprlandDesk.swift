@@ -415,12 +415,13 @@ public final class HyprlandDesk {
     }
 
     /// Acts on the window with the focus, as a shortcut would. After a tap on a window that is the
-    /// one, as changes are made in order.
-    func perform(_ action: HyprlandCommand.WindowAction) {
-        guard let window = state?.focusedWindow else { return }
+    /// one, as changes are made in order. False if none is known to have it.
+    func perform(_ action: HyprlandCommand.WindowAction) -> Bool {
+        guard let window = state?.focusedWindow else { return false }
         request(.act(action, shown: window))
         // The answer comes before a window has had the time to close.
         shortcutSent()
+        return true
     }
 
     /// A shortcut that may have changed the windows was sent.
@@ -535,7 +536,7 @@ public final class HyprlandDesk {
 
 /// The Omarchy shortcuts behind the workspace strip. They travel as key presses, so they work
 /// without SSH.
-public enum OmarchyShortcut: Sendable {
+public enum OmarchyShortcut: Sendable, CaseIterable {
     case menu
     case apps
     case fullScreen

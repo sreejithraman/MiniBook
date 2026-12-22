@@ -137,7 +137,7 @@ struct DesktopZone: View {
     @Environment(\.dynamicTypeSize) private var textSize
 
     /// Not the zone's own: a transfer's progress can come or go beside it under the finger.
-    private static let space = NamedCoordinateSpace.named("session-stage")
+    fileprivate static let space = NamedCoordinateSpace.named("session-stage")
     private static let symbol: CGFloat = 26
 
     var body: some View {
@@ -359,14 +359,26 @@ struct DesktopSlidePanel: View {
 
 // MARK: Pinned
 
-/// A pinned key's face: its symbol, or the words on its cap.
-private struct PinnedKeyFace: View {
+/// A pinned command's face: its symbol, or the words on its cap.
+struct PinnedKeyFace: View {
     let command: SessionCommand
+    /// Whether the command's state is on, for a symbol that shows it.
+    var isOn: Bool?
     var size: CGFloat = 18
 
     var body: some View {
-        if let symbol = command.systemImage {
+        if case .omarchy(.menu) = command {
+            Image(.omarchy).font(.system(size: size, weight: .medium))
+        } else if let symbol = command.pinnedImage(isOn: isOn) {
             Image(systemName: symbol).font(.system(size: size, weight: .medium))
+        } else if let keys = command.combination, keys.symbols.count > 3 {
+            // Too long for one line of a toolbar button.
+            VStack(spacing: 0) {
+                Text(verbatim: keys.modifiers.shortcutSymbols).font(.system(size: size - 7, weight: .semibold, design: .rounded))
+                Text(verbatim: keys.keySymbol).font(.system(size: size - 5, weight: .semibold, design: .rounded))
+            }
+            .lineLimit(1)
+            .minimumScaleFactor(0.6)
         } else {
             Text(command.keyCap ?? command.title)
                 .font(.system(size: size - 3, weight: .semibold, design: .rounded))
@@ -376,57 +388,135 @@ private struct PinnedKeyFace: View {
     }
 }
 
+/// A control of the Pinned zone. Held, it opens the editor in place of what a tap does, also while a tap
+/// would do nothing. A finger that moves takes the toolbar with it.
+private struct PinnedZoneButton<Label: View>: View {
+    let session: SessionModel
+    let isEnabled: Bool
+    let action: () -> Void
+    @ViewBuilder let label: Label
+
+    @State private var isPressed = false
+    @State private var holds = 0
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    var body: some View {
+        label
+            .opacity(isEnabled ? (isPressed ? 0.6 : 1) : 0.35)
+            // The largest text sizes show a control's name large while it is held. More has the editor.
+            .pressAndSlide(PressAndSlide(space: DesktopZone.space, opensOnHold: !textSize.isAccessibilitySize, opensOnSlide: false,
+                                         isPressed: $isPressed) { phase, _ in
+                switch phase {
+                case .tapped: if isEnabled { action() }
+                case .opened: if session.run(.editToolbar) == .done { holds += 1 }
+                case .moved, .lifted, .cancelled: break
+                }
+            })
+            .sensoryFeedback(.impact, trigger: holds)
+            // VoiceOver's activation is never a hold, and it says when a tap would do nothing.
+            .accessibilityRepresentation { Button(action: action) { label }.disabled(!isEnabled) }
+            .accessibilityAction(named: "Edit Toolbar") { session.run(.editToolbar) }
+    }
+}
+
+private extension SessionModel {
+    /// A tap on a pinned command that showed its state as `isOn`. One that could not act by the time it
+    /// was tapped says so.
+    func press(_ command: SessionCommand, shownOn isOn: Bool) {
+        let result = switch command {
+        // A menu elsewhere, with passwords in it. Here it is only the clipboard.
+        case .paste: pasteDeviceClipboard()
+        case .fullScreen: withAnimation(UIAccessibility.isReduceMotionEnabled ? nil : .smooth) { run(command, shownOn: isOn) }
+        default: run(command, shownOn: isOn)
+        }
+        guard result != .done else { return }
+        AccessibilityNotification.Announcement(String(localized: "\(title(of: command)) isn’t available right now.")).post()
+    }
+}
+
 struct PinnedKeyButton: View {
     let session: SessionModel
     let command: SessionCommand
+    let isEnabled: Bool
 
     var body: some View {
-        Button { session.run(command) } label: {
-            PinnedKeyFace(command: command)
+        let isOn = session.isOn(command)
+        let title = session.title(of: command)
+        PinnedZoneButton(session: session, isEnabled: isEnabled) { session.press(command, shownOn: isOn) } label: {
+            PinnedKeyFace(command: command, isOn: isOn)
                 .foregroundStyle(.primary)
                 .controlStripTarget()
+                .background {
+                    // Where the symbol does not say so.
+                    if isOn, command.pinnedImage(isOn: true) == command.pinnedImage(isOn: false) {
+                        Circle().fill(.white.opacity(0.22)).padding(4)
+                    }
+                }
         }
-        .buttonStyle(StripButtonStyle())
-        .accessibilityLabel(command.title)
-        .accessibilityShowsLargeContentViewer { VStack { PinnedKeyFace(command: command); Text(command.title) } }
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+        .accessibilityShowsLargeContentViewer { VStack { PinnedKeyFace(command: command, isOn: isOn); Text(title) } }
         .accessibilityIdentifier(command.pinnedIdentifier)
     }
 }
 
-/// The pinned keys the toolbar has no room for, in a grid that opens from one button.
+/// A pinned command in More, where the toolbar has no room even for the Keys button.
+struct PinnedMenuItem: View {
+    let session: SessionModel
+    let command: SessionCommand
+
+    var body: some View {
+        let isOn = session.isOn(command)
+        let title = session.title(of: command)
+        Button { session.press(command, shownOn: isOn) } label: {
+            if let symbol = command.pinnedImage(isOn: isOn) { Label(title, systemImage: symbol) } else { Text(title) }
+        }
+        .disabled(!SessionCommandCatalog.isEnabled(command, in: session.commandContext))
+    }
+}
+
+/// The pinned commands the toolbar has no room for, in a grid that opens from one button.
 struct PinnedKeysButton: View {
     let session: SessionModel
     let commands: [SessionCommand]
+    let isEnabled: Bool
     @State private var isOpen = false
+    /// Waits for the grid to go, since a sheet cannot open over it, with the state it showed.
+    @State private var chosen: (command: SessionCommand, isOn: Bool)?
     @ScaledMetric(relativeTo: .caption) private var scaledCell: CGFloat = 76
     @Environment(\.dynamicTypeSize) private var textSize
+
+    private static let spacing: CGFloat = 8
 
     /// Three across and the toolbar fit between a folded iPhone Duo's edge and its clock.
     private var cell: CGFloat { min(scaledCell, 84) }
 
     var body: some View {
         let keys = SessionCommand.pinnedKeys
-        Button { isOpen = true } label: { ControlStripGlyph(systemImage: keys.systemImage ?? "") }
-            .buttonStyle(StripButtonStyle())
+        PinnedZoneButton(session: session, isEnabled: isEnabled) { isOpen = true } label: { ControlStripGlyph(systemImage: keys.systemImage ?? "") }
             .accessibilityLabel(keys.title)
             .accessibilityHint("Shows the keys there is no room for")
             .accessibilityShowsLargeContentViewer { Label(keys.title, systemImage: keys.systemImage ?? "") }
             .accessibilityIdentifier(keys.identifier() ?? "")
-            .popover(isPresented: $isOpen) { panel }
+            .popover(isPresented: $isOpen) {
+                panel.onDisappear {
+                    guard let (command, isOn) = chosen else { return }
+                    chosen = nil
+                    session.press(command, shownOn: isOn)
+                }
+            }
     }
 
     private var panel: some View {
-        Group {
-            // Names this large need a line each.
-            if textSize.isAccessibilitySize {
-                ScrollView { VStack(spacing: 8) { ForEach(commands, id: \.self, content: key) } }
-                    .frame(width: 280)
-                    .scrollBounceBehavior(.basedOnSize)
-            } else {
-                LazyVGrid(columns: Array(repeating: GridItem(.fixed(cell), spacing: 8), count: min(3, commands.count)), spacing: 8) {
-                    ForEach(commands, id: \.self, content: key)
-                }
+        let isLarge = textSize.isAccessibilitySize
+        // Names this large need a line each.
+        let columns = isLarge ? 1 : min(3, commands.count)
+        let width = isLarge ? 280 : CGFloat(columns) * (cell + Self.spacing) - Self.spacing
+        return ScrollIfNeeded {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Self.spacing), count: columns), spacing: Self.spacing) {
+                ForEach(commands, id: \.self, content: key)
             }
+            .frame(width: width)
         }
         .padding(12)
         .presentationCompactAdaptation(.popover)
@@ -435,26 +525,34 @@ struct PinnedKeysButton: View {
 
     private func key(_ command: SessionCommand) -> some View {
         let isLarge = textSize.isAccessibilitySize
+        let isOn = session.isOn(command)
+        let title = session.title(of: command)
         let layout = isLarge ? AnyLayout(HStackLayout(spacing: 12)) : AnyLayout(VStackLayout(spacing: 4))
         return Button {
-            session.run(command)
-            // A key may be wanted again. A shortcut has changed what is on screen.
-            if case .key = command {} else { isOpen = false }
+            // A key may be wanted again. Anything else has changed what is on screen.
+            if case .key = command {
+                session.press(command, shownOn: isOn)
+            } else {
+                chosen = (command, isOn)
+                isOpen = false
+            }
         } label: {
             layout {
-                PinnedKeyFace(command: command, size: 20).frame(minWidth: isLarge ? 44 : 0)
-                Text(command.title).font(.caption).lineLimit(2).minimumScaleFactor(0.7)
+                PinnedKeyFace(command: command, isOn: isOn, size: 20).frame(minWidth: isLarge ? 44 : 0)
+                Text(title).font(.caption).lineLimit(2).minimumScaleFactor(0.7)
                     .multilineTextAlignment(isLarge ? .leading : .center)
             }
             .padding(isLarge ? 10 : 4)
             .frame(maxWidth: .infinity, alignment: isLarge ? .leading : .center)
             // Room for a name on two lines, so that every key is as tall.
             .frame(minHeight: isLarge ? 44 : cell * 0.9)
-            .background(.white.opacity(0.12), in: .rect(cornerRadius: 12))
+            .background(.white.opacity(isOn ? 0.3 : 0.12), in: .rect(cornerRadius: 12))
             .contentShape(.rect)
         }
         .buttonStyle(StripButtonStyle())
-        .accessibilityLabel(command.title)
+        .disabled(!SessionCommandCatalog.isEnabled(command, in: session.commandContext))
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
         .accessibilityIdentifier(command.pinnedIdentifier)
     }
 }
