@@ -1949,6 +1949,8 @@ public final class SessionModel: Identifiable {
 
     public func perform(_ action: RemoteAction) {
         guard acceptsInput, let actions = session?.capabilities.remoteActions.value else { return }
+        // These go another way than input, which would let go of its keys.
+        finishShortcut()
         Task { try? await actions.perform(action) }
     }
 
@@ -3168,12 +3170,12 @@ public final class SessionModel: Identifiable {
             return false
         }
         let chord: (press: [InputEvent], release: [InputEvent]), modifiersUp: [InputEvent]
-        if let active = activeShortcut, active.keepsControl, shortcut.modifiers == .leftControl, uiState.modifiers.isEmpty, pendingModifiers.isEmpty {
+        if let active = activeShortcut, active.keepsControl, shortcut.modifiers == .leftControl, pendingModifiers.isEmpty {
             active.timer?.cancel()
             activeShortcut = nil
             send(active.keyUp)
             chord = shortcut.chord(holding: keyboard.modifiers.union(.leftControl))
-            modifiersUp = active.modifiersUp
+            modifiersUp = active.modifiersUp + updateLatch { $0.consumeOneShots() }
         } else {
             finishShortcut()
             commitAccessoryModifiers()
