@@ -209,16 +209,15 @@ app="$work/ipa/Payload/MiniBook.app"
 
 # Check what the export gave the app before it goes anywhere.
 codesign --verify --deep --strict "$app" || fail "the signed app does not verify."
-[[ "$(plutil -extract CFBundleIdentifier raw -o - "$app/Info.plist")" == "$bundle_id" &&
-   "$(plutil -extract CFBundleShortVersionString raw -o - "$app/Info.plist")" == "$version" &&
-   "$(plutil -extract CFBundleVersion raw -o - "$app/Info.plist")" == "$build" ]] ||
-    fail "the signed app's identity or version differs from the archive."
-check_entitlements() {  # check_entitlements <bundle> <bundle id> <what it is>
+check_bundle() {  # check_bundle <bundle> <bundle id> <what it is>
+    [[ "$(plutil -extract CFBundleIdentifier raw -o - "$1/Info.plist")" == "$2" &&
+       "$(plutil -extract CFBundleShortVersionString raw -o - "$1/Info.plist")" == "$version" &&
+       "$(plutil -extract CFBundleVersion raw -o - "$1/Info.plist")" == "$build" ]] ||
+        fail "the signed $3 is missing, or its identity or version differs from the archive."
     codesign -d --entitlements - --xml "$1" >"$work/entitlements.plist" 2>/dev/null
     [[ "$(entitlement application-identifier)" == *".$2" ]] || fail "the signed $3 has no application identifier."
     [[ "$(entitlement com.apple.developer.team-identifier)" == "$team" ]] || fail "the signed $3 is not signed for the profile's team."
-    plutil -convert json -o - "$work/entitlements.plist" | jq -e --arg group "$app_group" \
-        '.["com.apple.security.application-groups"] // [] | index($group) != null' >/dev/null ||
+    [[ "$(entitlement com.apple.security.application-groups)" == *"\"$app_group\""* ]] ||
         fail "the signed $3 cannot use the App Group the app shares with its widgets."
     local debuggable
     debuggable="$(entitlement get-task-allow)"
@@ -228,14 +227,8 @@ check_entitlements() {  # check_entitlements <bundle> <bundle id> <what it is>
         [[ "$debuggable" != true ]] || fail "the signed $3 allows debugging, which the App Store refuses."
     fi
 }
-check_entitlements "$app" "$bundle_id" app
-widgets="$app/PlugIns/MiniBookWidgets.appex"
-[[ -f "$widgets/Info.plist" ]] || fail "the signed app has no widget extension."
-[[ "$(plutil -extract CFBundleIdentifier raw -o - "$widgets/Info.plist")" == "$widgets_bundle_id" &&
-   "$(plutil -extract CFBundleShortVersionString raw -o - "$widgets/Info.plist")" == "$version" &&
-   "$(plutil -extract CFBundleVersion raw -o - "$widgets/Info.plist")" == "$build" ]] ||
-    fail "the signed widgets' identity or version differs from the app's."
-check_entitlements "$widgets" "$widgets_bundle_id" widgets
+check_bundle "$app" "$bundle_id" app
+check_bundle "$app/PlugIns/MiniBookWidgets.appex" "$widgets_bundle_id" "widget extension"
 
 # MARK: - Delivery
 

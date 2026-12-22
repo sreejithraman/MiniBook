@@ -23,7 +23,7 @@ which git ignores. `.env.example` lists the keys; a variable set in the environm
 ```
 Scripts/env.sh set MINIBOOK_DEVELOPMENT_PROFILE ~/Downloads/MiniBook_Development.mobileprovision
 Scripts/env.sh set MINIBOOK_DEVICE --connected [model]    # the iPhone or iPad that is connected
-Scripts/env.sh check MINIBOOK_DEVELOPMENT_PROFILE MINIBOOK_DEVICE
+Scripts/env.sh check MINIBOOK_DEVELOPMENT_PROFILE MINIBOOK_WIDGETS_DEVELOPMENT_PROFILE MINIBOOK_DEVICE
 ```
 
 `Scripts/env.sh` prints no values, so it can be run where its output is shared. A profile's team and

@@ -124,11 +124,18 @@ targets:
       properties:
         CFBundleDisplayName: "$name"
         MiniBookDevLabel: "$label"
+    entitlements:
+      path: $folder/MiniBook.entitlements
+      properties:REPLACE: {}
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $bundle_id
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIconDev
+  # Neither has the App Group: it is MiniBook's own, and the Dev app's computers are not.
   MiniBookWidgets:
+    entitlements:
+      path: $folder/MiniBookWidgets.entitlements
+      properties:REPLACE: {}
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $bundle_id.widgets
