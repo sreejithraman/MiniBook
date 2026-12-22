@@ -18,7 +18,9 @@ gh workflow run build.yml --ref main -f testflight=true
 
 The workflow reads the marketing version from `project.yml`. It assigns the run number plus three
 as the build number, continuing above the last upstream build. Gaps are expected. The build number
-in `project.yml` is for local development.
+in `project.yml` is for local development. Re-running a build keeps its number, which Apple accepts
+once, so the upload job first reads GitHub's record of the earlier attempts. It refuses unless every
+one of them ended without starting the upload.
 
 Signing runs one build at a time. After testing, a superseded commit skips signing. The upload job
 selects the Xcode the archive was built with, checks it and the archive's SHA-256, then signs that
@@ -86,9 +88,17 @@ A new marketing version needs its own `## <version>` section at the top of the c
 
 ## Resolve a blocked build
 
-- **Failed tests or signing.** Fix the reported cause, then dispatch a fresh build. Re-running the
-  upload job would reuse a build number that Apple may already have received. This includes a
-  signing runner without the archive's Xcode, which happens while GitHub updates its images.
+- **A job that never got a machine.** GitHub cancels it after about 15 minutes, with no runner and
+  no steps. [Restart unstarted jobs](../.github/workflows/restart.yml) runs the failed jobs again
+  under the same build number, up to five times, while the build is the newest on `main`, its commit
+  is still the head and no job ran and failed, apart from `test` reporting a lost job. It leaves
+  alone a build someone cancelled. To do the same by hand, choose **Re-run failed jobs**. Not **Re-run
+  all jobs**, which archives again.
+- **Failed tests.** Fix the reported cause, then dispatch a fresh build.
+- **Failed signing or upload.** If the upload job says an earlier attempt may have used the build
+  number, or can't tell, dispatch a fresh build. A signing runner without the archive's Xcode, which
+  happens while GitHub updates its images, stops before the upload: re-run the failed jobs, or
+  dispatch a fresh build if the archive's Xcode is gone.
 - **Processing timeout or missing notes.** Re-run only the failed notes job. If that isn't possible,
   run `Scripts/testflight-notes.sh <version> <build> <commit of the last beta>` from the same commit
   with [asc](https://github.com/rorkai/App-Store-Connect-CLI) 7.18.0 authenticated. It never uploads

@@ -999,6 +999,23 @@ private final class HeldFiles: FileTransfer {
         #expect(fixture.repository.record(id: fixture.computer.id)?.configuration.tunnel.keyName == key.name)
     }
 
+    /// The key is for the SSH server that was set up, and doesn't replace one chosen since.
+    @Test(arguments: [{ $0.tunnel.host = "gateway.local" }, { $0.tunnel.keyName = "Chosen" }] as [@Sendable (inout ComputerConfiguration) -> Void])
+    func aSetupLeavesTheSSHSettingsChangedInAnotherWindow(change: @Sendable (inout ComputerConfiguration) -> Void) async throws {
+        var (fixture, _) = try Self.withSSH { $0.acceptsOnlyKeys = true }
+        fixture.clock = HastyClock()
+        let model = try await docked(fixture)
+        defer { model.disconnect() }
+        try await offeredSetup(model)
+        model.beginWindowSetup()
+        var edited = try #require(fixture.repository.record(id: fixture.computer.id)).configuration
+        change(&edited)
+        fixture.repository.save(edited, now: Date())
+        model.copyWindowSetupCommand()
+        #expect(model.computer.tunnel.keyName != nil, "for this session")
+        #expect(fixture.repository.record(id: edited.id)?.configuration == edited)
+    }
+
     @Test func aSetupThatDidNotWorkIsOfferedAgainWithTheSameKey() async throws {
         var (fixture, connector) = try Self.withSSH { $0.acceptsOnlyKeys = true }
         fixture.clock = HastyClock()

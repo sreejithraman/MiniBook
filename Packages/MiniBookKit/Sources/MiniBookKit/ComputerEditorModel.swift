@@ -33,7 +33,8 @@ public final class ComputerEditorModel: Identifiable {
     /// A ``save()`` is under way, perhaps waiting for the owner.
     public private(set) var isSaving = false
 
-    private let original: ComputerConfiguration
+    /// What the form would save if nothing were edited.
+    private var original: ComputerConfiguration
     /// What the computer was seen to be, for a new one found nearby.
     private let kind: ComputerKind?
     private var originalPassword: String
@@ -45,8 +46,8 @@ public final class ComputerEditorModel: Identifiable {
     public let owner: OwnerAuthentication
     private let network: NetworkSurroundings
     private let onSave: () -> Void
-    /// The SSH password for the computer's files is saved somewhere else than the form shows.
-    private let hasOtherSSHPassword: Bool
+    /// A password is saved that the form doesn't show, as for the computer's files.
+    private let hasOtherPassword: Bool
     /// What Tailscale calls the hosts typed so far, once they have been looked up.
     private var tailscaleNames: [String: String] = [:]
 
@@ -62,11 +63,7 @@ public final class ComputerEditorModel: Identifiable {
         onSave: @escaping () -> Void
     ) {
         self.isNew = isNew
-        var configuration = configuration
-        // A key that is gone (deleted, or not restored to this device) is shown, and saved, as none.
-        if let keyName = configuration.tunnel.keyName, Self.isAbsent(SecretKey(appWide: .sshKeyInfo, name: keyName), from: secrets) {
-            configuration.tunnel.keyName = nil
-        }
+        let configuration = Self.withoutAbsentKey(configuration, secrets: secrets)
         self.configuration = configuration
         self.original = configuration
         self.kind = kind
@@ -91,16 +88,18 @@ public final class ComputerEditorModel: Identifiable {
         tunnelPassword = savedTunnelPassword
         originalPassword = savedPassword
         originalTunnelPassword = savedTunnelPassword
-        hasOtherSSHPassword = Self.otherSSHKeys(of: configuration).contains { secrets.hasSecret(for: $0) }
+        let shown: Set<SecretKey> = [.remoteDesktopPassword(for: configuration), .sshPassword(for: configuration, server: configuration.tunnelServer)]
+        hasOtherPassword = configuration.passwordKeys.subtracting(shown).contains { secrets.hasSecret(for: $0) }
+        original = resolved()
     }
 
-    /// Where the computer's SSH passwords are filed, apart from the one the form shows.
-    private static func otherSSHKeys(of computer: ComputerConfiguration) -> Set<SecretKey> {
-        sshKeys(of: computer).subtracting([.sshPassword(for: computer, server: computer.tunnelServer)])
-    }
-
-    private static func sshKeys(of computer: ComputerConfiguration) -> Set<SecretKey> {
-        Set(computer.sshServers.map { .sshPassword(for: computer, server: $0) })
+    /// A key that is gone (deleted, or not restored to this device) is shown, and saved, as none.
+    private static func withoutAbsentKey(_ configuration: ComputerConfiguration, secrets: any SecretStore) -> ComputerConfiguration {
+        var configuration = configuration
+        if let keyName = configuration.tunnel.keyName, isAbsent(SecretKey(appWide: .sshKeyInfo, name: keyName), from: secrets) {
+            configuration.tunnel.keyName = nil
+        }
+        return configuration
     }
 
     /// Whether the store says there is nothing for `key`: not merely that it could not be read.
@@ -146,7 +145,7 @@ public final class ComputerEditorModel: Identifiable {
     /// Whether a password is saved or typed, the remote-desktop one or one for SSH, which the
     /// Password Security options apply to.
     public var hasPassword: Bool {
-        !password.isEmpty || isPasswordLocked || !tunnelPassword.isEmpty || isTunnelPasswordLocked || hasOtherSSHPassword
+        !password.isEmpty || isPasswordLocked || !tunnelPassword.isEmpty || isTunnelPasswordLocked || hasOtherPassword
     }
 
     public var hasChanges: Bool {
@@ -221,11 +220,8 @@ public final class ComputerEditorModel: Identifiable {
     /// they are unlocked; if the owner declines, the fields stay empty and the passwords saved.
     @discardableResult
     public func unlockPasswords() async -> Bool {
-        await unlockPasswords(with: owner.makeAccess())
-    }
-
-    private func unlockPasswords(with access: SecretAccess) async -> Bool {
         guard isPasswordLocked || isTunnelPasswordLocked else { return true }
+        let access = owner.makeAccess()
         let reason = String(localized: "Show the saved passwords of “\(original.displayName)”.", bundle: #bundle)
         func unlock(_ key: SecretKey) async -> String? {
             (try? await secrets.unlockedSecret(for: key, access: access, reason: reason)) ?? nil
@@ -306,103 +302,103 @@ public final class ComputerEditorModel: Identifiable {
         return result
     }
 
-    /// Stores the computer and its secrets. Returns the saved configuration, or `nil` when it is
-    /// invalid or a protected password the new Password Security applies to stayed locked
-    /// (``problem`` says so). Password Security applies to all of the computer's passwords.
+    /// Stores what was edited. Everything else stays as it is saved now: another window, or a session
+    /// opened from there, by Siri or from a widget, may have changed it while the form was open. A
+    /// computer deleted meanwhile is saved again, without the passwords that went with it. Returns
+    /// the saved configuration, or `nil` when it is invalid or a password the new Password Security
+    /// applies to could not be read (``problem`` says so). Password Security applies to all of the
+    /// computer's passwords.
     @discardableResult
     public func save() async -> ComputerConfiguration? {
         guard canSave else { return nil }
         isSaving = true
         defer { isSaving = false }
-        var result = resolved()
-        // Nothing can be required on a device without a passcode.
-        if owner.check() == .unavailable { result.passwordProtection.requiresUserPresence = false }
-        let passwordKey = SecretKey.remoteDesktopPassword(for: result)
-        let tunnelPasswordKey = SecretKey.sshPassword(for: result, server: result.tunnelServer)
-        let formerTunnelPasswordKey = SecretKey.sshPassword(for: original, server: original.tunnelServer)
-        let protectionChanged = result.passwordProtection != original.passwordProtection
-        let access = owner.makeAccess()
         problem = nil
-        // A locked password that stays where it is must be read to be stored the new way.
-        let mustUnlock = (passwordKey == .remoteDesktopPassword(for: original) && isPasswordLocked && password.isEmpty)
-            || (tunnelPasswordKey == formerTunnelPasswordKey && isTunnelPasswordLocked && tunnelPassword.isEmpty)
-        if protectionChanged, mustUnlock, await !unlockPasswords(with: access) {
-            problem = Self.protectionNotChanged
+        guard let changes = await changes() else {
+            problem = String(localized: "Password Security can’t change without unlocking the saved passwords.", bundle: #bundle)
             return nil
         }
-        // The form's SSH password goes where the tunnel goes. The others are kept as they are.
-        let isFormsSSHPassword = { (key: SecretKey) in
-            key == tunnelPasswordKey && (key == formerTunnelPasswordKey || self.tunnelPassword != self.originalTunnelPassword)
-        }
-        var otherSSHPasswords: [SecretKey: String] = [:]
-        if protectionChanged {
-            let reason = String(localized: "Change how the saved passwords of “\(original.displayName)” are protected.", bundle: #bundle)
-            for key in Self.sshKeys(of: result) where !isFormsSSHPassword(key) && secrets.hasSecret(for: key) {
-                guard let saved = (try? await secrets.unlockedSecret(for: key, access: access, reason: reason)) ?? nil else {
-                    problem = Self.protectionNotChanged
-                    return nil
-                }
-                otherSSHPasswords[key] = saved
-            }
-        }
-        // Left as it was, the address is the one saved now: a Mac may have given its own over SSH,
-        // or another window changed it, while the form was open or waited for a password above.
-        if wakeAddressText == originalWakeAddressText, let saved = repository.record(id: result.id)?.configuration {
-            result.takeWakeAddress(from: saved)
-        }
+
+        // Nothing waits from here on, so what is saved is still what the changes were made to.
+        let (before, result) = (changes.before, changes.result)
         repository.save(result, now: clock.now)
         if isNew, result.remoteDesktopRoute == original.remoteDesktopRoute {
             repository.setKind(kind, id: result.id)
         }
-        store(
-            password, original: originalPassword, for: passwordKey, was: .remoteDesktopPassword(for: original),
-            protection: result.passwordProtection, keepsLocked: isPasswordLocked, rewrite: protectionChanged
-        )
-        store(
-            tunnelPassword, original: originalTunnelPassword,
-            for: tunnelPasswordKey, was: formerTunnelPasswordKey,
-            protection: result.passwordProtection, keepsLocked: isTunnelPasswordLocked, rewrite: protectionChanged
-        )
-        if SecretKey.provenIdentity(for: result) != .provenIdentity(for: original) {
-            // Another address may be another machine: it has proved nothing yet, and what it
-            // encrypts is its own affair.
-            try? secrets.removeSecret(for: .remoteDesktopPassword(for: original))
-            try? secrets.removeSecret(for: .provenIdentity(for: original))
-            try? secrets.removeSecret(for: .encryptedBefore(for: original))
-        } else if protectionChanged {
-            // The marks go where the password goes, so that a device it reaches knows them too.
-            for mark in [SecretKey.provenIdentity(for: result), .encryptedBefore(for: result)] {
-                if let value = (try? secrets.secret(for: mark)) ?? nil {
-                    try? secrets.setSecret(value, for: mark, protection: result.passwordProtection.withoutUserPresence)
-                }
+        for (key, secret) in changes.secrets {
+            if secret.isEmpty {
+                try? secrets.removeSecret(for: key)
+            } else {
+                // Marks go where the passwords go, so that a device those reach knows them too.
+                let protection = result.passwordProtection
+                try? secrets.setSecret(secret, for: key, protection: result.markKeys.contains(key) ? protection.withoutUserPresence : protection)
             }
         }
-        for (key, saved) in otherSSHPasswords {
-            try? secrets.setSecret(saved, for: key, protection: result.passwordProtection)
-        }
-        // What was signed in to over SSH at a former address is not what the new one leads to.
-        for key in Self.sshKeys(of: original).subtracting(Self.sshKeys(of: result)) {
+        // Another address may be another machine: it has proved nothing yet, what it encrypts is its
+        // own affair, and it isn't what was signed in to at the former one.
+        for key in before.passwordKeys.union(before.markKeys).subtracting(result.passwordKeys.union(result.markKeys)) {
             try? secrets.removeSecret(for: key)
         }
         onSave()
         return result
     }
 
-    private static let protectionNotChanged = String(localized: "Password Security can’t change without unlocking the saved passwords.", bundle: #bundle)
+    /// What ``save()`` stores.
+    private struct Changes {
+        /// The computer as it is saved now, or as the form opened with it when it isn't.
+        var before: ComputerConfiguration
+        var result: ComputerConfiguration
+        /// The passwords and marks to store, empty for one to remove.
+        var secrets: [SecretKey: String]
+    }
 
-    /// Saves a password for the address it now goes to. A password is filed by address, and one
-    /// shown in the form for the old address is not sent to a new one unless the user typed it
-    /// again: an edited address may be another machine. An empty field removes the password,
-    /// unless it was never unlocked (`keepsLocked`). `rewrite` stores it again as `protection` says.
-    private func store(
-        _ secret: String, original: String, for key: SecretKey, was oldKey: SecretKey,
-        protection: SecretProtection, keepsLocked: Bool, rewrite: Bool
-    ) {
-        if key != oldKey, secret == original { return }
-        if secret.isEmpty {
-            if !keepsLocked { try? secrets.removeSecret(for: key) }
-        } else if secret != original || rewrite {
-            try? secrets.setSecret(secret, for: key, protection: protection)
+    /// The changes to what is saved now, after asking the owner if a password must be read for them.
+    /// `nil` if one can't be.
+    private func changes() async -> Changes? {
+        let access = owner.makeAccess()
+        do {
+            return try changes(access: access)
+        } catch SecretStoreError.authenticationRequired {
+            let reason = String(localized: "Change how the saved passwords of “\(original.displayName)” are protected.", bundle: #bundle)
+            guard await access.authenticate(reason: reason) else { return nil }
+            // Not those from before: something else may have been saved while the owner was asked.
+            return try? changes(access: access)
+        } catch {
+            return nil
         }
+    }
+
+    private func changes(access: SecretAccess) throws -> Changes {
+        let form = resolved()
+        var result = form
+        var before = original
+        if let saved = repository.record(id: original.id)?.configuration {
+            before = saved
+            result = saved
+            // A key deleted while the form was open is no edit to it: another window may have chosen one since.
+            result.takeChanges(from: Self.withoutAbsentKey(original, secrets: secrets), to: Self.withoutAbsentKey(form, secrets: secrets))
+        }
+        result = Self.withoutAbsentKey(result, secrets: secrets)
+        // Nothing can be required on a device without a passcode.
+        if owner.check() == .unavailable { result.passwordProtection.requiresUserPresence = false }
+
+        // A password is filed by address, and one typed belongs to the address the form shows. It is
+        // not stored for another, set in another window, which may be another machine. Nor is one
+        // that was only shown, whichever address was edited. One cleared is the one that was shown.
+        var stored: [SecretKey: String] = [:]
+        func edit(_ password: String, shown: String, key: (ComputerConfiguration) -> SecretKey) {
+            guard password != shown else { return }
+            if password.isEmpty { stored[key(original)] = "" } else if key(form) == key(result) { stored[key(form)] = password }
+        }
+        edit(password, shown: originalPassword) { .remoteDesktopPassword(for: $0) }
+        edit(tunnelPassword, shown: originalTunnelPassword) { .sshPassword(for: $0, server: $0.tunnelServer) }
+
+        // New Password Security applies to the others and to the marks as well: they are stored again.
+        if result.passwordProtection != before.passwordProtection {
+            for key in result.passwordKeys.union(result.markKeys) where stored[key] == nil {
+                stored[key] = try secrets.secret(for: key, access: access)
+            }
+        }
+        return Changes(before: before, result: result, secrets: stored)
     }
 }
