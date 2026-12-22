@@ -105,11 +105,11 @@ import Testing
         let commands: [SessionCommand] = [
             .toggleInputMode, .paste, .zoom, .fullScreen, .files, .mute, .view, .quality, .composeText, .dictate, .showWindows, .showApps,
             .collapseControls, .desktopOnly, .pictureInPicture, .highDynamicRange, .curtain, .keyboardShortcuts,
-            .gestureGuide, .disconnect, .pinnedKeys, .connection, .desktopPage(.apps), .desktopPage(.workspaces),
+            .gestureGuide, .disconnect, .pinnedKeys, .connection, .editToolbar, .desktopPage(.apps), .desktopPage(.workspaces),
         ] + ShortcutCatalog.all.map(SessionCommand.shortcut) + RemoteAction.allCases.map(SessionCommand.remoteAction)
             + [AccessoryPage.keys, .functionKeys, .moreKeys].map(SessionCommand.accessoryPage)
             + ModifierLatch.Modifier.allCases.map(SessionCommand.modifier)
-            + [OmarchyShortcut.menu, .apps, .fullScreen, .float, .close, .terminal].map(SessionCommand.omarchy)
+            + OmarchyShortcut.allCases.map(SessionCommand.omarchy)
             + [AccessoryPage.keys, .functionKeys, .moreKeys].flatMap { Catalog.keysRow($0, compact: false, in: mac) }.flatMap(\.self)
         let unique = Array(Set(commands))
         #expect(Set(unique.map(\.id)).count == unique.count)
@@ -162,7 +162,7 @@ import Testing
             .disconnect,
             .collapseControls, .desktopOnly, .quality, .pictureInPicture, .highDynamicRange,
             .remoteAction(.missionControl), .remoteAction(.lockScreen), .curtain,
-            .keyboardShortcuts, .files, .mute, .gestureGuide,
+            .editToolbar, .keyboardShortcuts, .files, .mute, .gestureGuide,
         ])
     }
 
@@ -172,7 +172,7 @@ import Testing
             .connection, .disconnect,
             .collapseControls, .desktopOnly, .view, .quality, .pictureInPicture, .highDynamicRange,
             .remoteAction(.missionControl), .remoteAction(.lockScreen), .curtain,
-            .pinnedKeys, .keyboardShortcuts, .files, .mute, .gestureGuide,
+            .pinnedKeys, .editToolbar, .keyboardShortcuts, .files, .mute, .gestureGuide,
         ])
         #expect(Catalog.viewMenuIncludesZoom(shortest) && !Catalog.viewMenuIncludesZoom(wide))
         // With Zoom on the toolbar, View is only for choosing displays.
@@ -231,7 +231,7 @@ import Testing
             .disconnect,
             .desktopOnly, .view, .quality, .pictureInPicture, .highDynamicRange,
             .remoteAction(.missionControl), .remoteAction(.lockScreen), .curtain,
-            .keyboardShortcuts, .files, .mute, .gestureGuide,
+            .editToolbar, .keyboardShortcuts, .files, .mute, .gestureGuide,
         ])
         var functions = vnc
         functions.accessoryPage = .functionKeys
@@ -243,7 +243,7 @@ import Testing
             .composeText,
             .disconnect,
             .desktopOnly, .view,
-            .keyboardShortcuts, .gestureGuide,
+            .editToolbar, .keyboardShortcuts, .gestureGuide,
         ])
         #expect(Catalog.viewMenuIncludesZoom(nil))
     }
@@ -260,7 +260,7 @@ import Testing
     @Test func moreOnAPlainVNCServerHasNoComputerSection() {
         let groups = Catalog.moreMenu(wide, in: vnc)
         #expect(groups.map(\.kind) == [.inline, .section(nil), .inline, .inline])
-        #expect(flat(groups) == [.paste, .fullScreen, .composeText, .disconnect, .desktopOnly, .keyboardShortcuts, .files, .gestureGuide])
+        #expect(flat(groups) == [.paste, .fullScreen, .composeText, .disconnect, .desktopOnly, .editToolbar, .keyboardShortcuts, .files, .gestureGuide])
     }
 
     @Test func dictateFollowsComposeTextWhereSpeechCanBeTyped() {
@@ -279,13 +279,13 @@ import Testing
         apps.desktop = .mac
         apps.capabilities.insert(.apps)
         let groups = Catalog.moreMenu(wide, in: apps)
-        #expect(flat(groups) == [.paste, .fullScreen, .composeText, .disconnect, .showApps, .desktopOnly, .keyboardShortcuts, .files, .gestureGuide])
+        #expect(flat(groups) == [.paste, .fullScreen, .composeText, .disconnect, .showApps, .desktopOnly, .editToolbar, .keyboardShortcuts, .files, .gestureGuide])
         #expect(Catalog.workspaceStripActions(in: apps).isEmpty)
     }
 
     @Test func moreOnOmarchyFoldedLikeALaptop() {
         #expect(flat(Catalog.moreMenu(wide, in: omarchy)) == [
-            .paste, .composeText, .disconnect, .showWindows, .keyboardShortcuts, .files, .gestureGuide,
+            .paste, .composeText, .disconnect, .showWindows, .editToolbar, .keyboardShortcuts, .files, .gestureGuide,
         ])
     }
 
@@ -450,7 +450,9 @@ import Testing
     }
 
     @Test func runningACommandDoesWhatItsControlDid() async throws {
-        let fixture = try Fixture()
+        var scenario = fastScenario()
+        scenario.playsTone = true
+        let fixture = try Fixture([scenario])
         let model = try await fixture.connectedModel()
         defer { model.disconnect() }
         let mode = model.uiState.inputMode

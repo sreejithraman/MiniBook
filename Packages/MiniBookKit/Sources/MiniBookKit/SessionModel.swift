@@ -397,6 +397,9 @@ public final class SessionModel: Identifiable {
             self?.windowConnectionLost(loss == .closed ? .closed : .silent, worked: worked)
         }
         wantsWindows = savedDefaults?.bool(forKey: wantsWindowsKey) ?? false
+        for desktop in DesktopKind.allCases {
+            uiState.pinned[desktop] = savedDefaults.flatMap { PinnedCommands(savedFor: desktop, in: $0) }
+        }
         transfers.destinationDirectory = dependencies.downloadsDirectory
         prompts.isComputerSaved = computer.isDemo || dependencies.repository?.record(id: computer.id) != nil
         prompts.onPending = { [weak self] in
@@ -2181,7 +2184,7 @@ public final class SessionModel: Identifiable {
 
     /// A session tool needs the keyboard and an unobstructed sheet presentation.
     public func canPresent(_ tool: SessionTool) -> Bool {
-        phase == .connected && (tool != .composeText || acceptsInput) && uiState.presentedTool == nil
+        phase == .connected && (tool == .gestureGuide || acceptsInput) && uiState.presentedTool == nil
             && !uiState.isFilesPresented && !uiState.isPasswordEntryPresented && prompts.pending == nil
             && windowSetup == nil
     }
@@ -2226,6 +2229,32 @@ public final class SessionModel: Identifiable {
     public func setAccessoryPage(_ page: AccessoryPage) {
         uiState.accessoryPage = page
         savePreferences()
+    }
+
+    /// What is pinned to this kind of desktop's toolbar, with those this computer cannot run.
+    public var pinnedCommands: [SessionCommand] {
+        uiState.pinned[desktopKind]?.commands ?? SessionCommandCatalog.defaultPins(for: desktopKind)
+    }
+
+    /// The person has chosen what is pinned, for this kind of desktop.
+    public var hasChosenPins: Bool { uiState.pinned[desktopKind] != nil }
+
+    /// Pins these, in this order, to the toolbar of every computer with this kind of desktop.
+    public func setPinnedCommands(_ commands: [SessionCommand]) {
+        // Start from what is stored: another window may have changed it.
+        var pinned = savedDefaults.flatMap { PinnedCommands(savedFor: desktopKind, in: $0) } ?? PinnedCommands([])
+        pinned.replaceCommands(with: commands)
+        choosePins(pinned)
+    }
+
+    /// Goes back to the default ones.
+    public func resetPinnedCommands() {
+        choosePins(nil)
+    }
+
+    private func choosePins(_ pinned: PinnedCommands?) {
+        uiState.pinned[desktopKind] = pinned
+        if let savedDefaults { PinnedCommands.save(pinned, for: desktopKind, in: savedDefaults) }
     }
 
     /// The stage view's geometry, in its own coordinate space.

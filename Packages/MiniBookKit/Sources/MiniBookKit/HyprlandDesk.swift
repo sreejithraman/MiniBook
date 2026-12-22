@@ -535,7 +535,7 @@ public final class HyprlandDesk {
 
 /// The Omarchy shortcuts behind the workspace strip. They travel as key presses, so they work
 /// without SSH.
-public enum OmarchyShortcut: Sendable {
+public enum OmarchyShortcut: Sendable, CaseIterable {
     case menu
     case apps
     case fullScreen
