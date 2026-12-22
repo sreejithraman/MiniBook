@@ -394,6 +394,7 @@ public final class SessionModel: Identifiable {
         }
         desk.onConnectionLost = { [weak self] loss, worked in self?.windowConnectionLost(loss, worked: worked) }
         macDesk.pressArrow = { [weak self] step in self?.perform(step.shortcut) }
+        macDesk.onNoWay = { [weak self] in self?.explainSteps() }
         macDesk.onConnectionLost = { [weak self] loss, worked in
             self?.windowConnectionLost(loss == .closed ? .closed : .silent, worked: worked)
         }
@@ -1465,7 +1466,7 @@ public final class SessionModel: Identifiable {
     /// Goes to one of the Mac's Spaces, and brings an app to the front there.
     public func goToSpace(_ space: MacMap.Space.ID, bringing app: MacState.App.ID? = nil) {
         guard acceptsInput else { return }
-        if !macDesk.go(to: space, bringing: app) { explainSteps() }
+        macDesk.go(to: space, bringing: app)
     }
 
     /// Goes to the Space beside the one on screen, on the display with the pointer.

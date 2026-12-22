@@ -391,6 +391,23 @@ private let mapsEverySpace = MacSpacesScript.source != nil
         try await waitUntil { desk.state?.frontApp == "com.apple.Safari" }
     }
 
+    /// What the Mac saw during a slide is no newer for coming after it.
+    @Test func anAnswerFromDuringASlideNamesNoAppInFront() async throws {
+        let scripted = ScriptedMac(Self.mac()), isHeldUp = Mutex(true)
+        let desk = await desk(scripted, isWatched: false)
+        desk.connect(Shell { command in
+            let answer = scripted.run(command)
+            while isHeldUp.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(5)) }
+            return answer
+        })
+        desk.stepped()
+        desk.beginWatching()
+        let look = Task { await desk.look() }
+        try await Task.sleep(for: MacDesk.slideDelay / 10 * 2)
+        isHeldUp.withLock { $0 = false }
+        #expect(await look.value && desk.state?.frontApp == nil)
+    }
+
     /// A slow Mac still has the old app in front once the slides should be over.
     @Test(.enabled(if: mapsEverySpace)) func theAppInFrontIsForgottenAgainOnArrival() async throws {
         let scripted = ScriptedMac(Self.mac()), isHeldUp = Mutex(false)
@@ -420,6 +437,11 @@ private let mapsEverySpace = MacSpacesScript.source != nil
         scripted.change { $0.displays[0].current = 3 }
         #expect(desk.map?.isCurrent(1) == true)
         desk.go(to: 1)
+        try await waitUntil { desk.destination == nil }
+        #expect(scripted.current.displays[0].current == 1)
+        // One of its windows too, though its app has another where the Mac has gone.
+        scripted.change { $0.displays[0].current = 3 }
+        desk.go(to: 1, bringing: "com.apple.Safari")
         try await waitUntil { desk.destination == nil }
         #expect(scripted.current.displays[0].current == 1)
         // Where it is here, nothing happens, and the app in front is still known.
@@ -480,12 +502,52 @@ private let mapsEverySpace = MacSpacesScript.source != nil
         }
         desk.go(to: 2)
         try await waitUntil { held.withLock { $0 } > 0 }
-        // Another tap, and closed at once.
-        desk.go(to: 4)
+        scripted.change { $0.displays[0].current = 3 }
         desk.endWatching()
         isHeldUp.withLock { $0 = false }
         try await waitUntil { desk.destination == nil }
         #expect(presses == 1)
+    }
+
+    /// Tapped and closed at once to see it happen, with the Mac no longer where the map shows it.
+    @Test(.enabled(if: mapsEverySpace)) func aTapJustBeforeThePageClosesStartsFromWhereTheMacIs() async throws {
+        let scripted = ScriptedMac(Self.mac())
+        let desk = await desk(scripted)
+        await desk.lookAtMap()
+        desk.pressArrow?(.next)
+        desk.go(to: 3)
+        desk.endWatching()
+        try await waitUntil { desk.destination == nil }
+        #expect(scripted.current.displays[0].current == 3)
+    }
+
+    /// The first trip ended with the app in the background while the look both wait for was on its way.
+    @Test(.enabled(if: mapsEverySpace)) func aTripThatEndedPressesNothingForTheNext() async throws {
+        let scripted = ScriptedMac(Self.mac()), isHeldUp = Mutex(false), held = Mutex(0)
+        let desk = await desk(scripted) { command in
+            let answer = scripted.run(command)
+            if Self.isMap(command), isHeldUp.withLock({ $0 }) {
+                held.withLock { $0 += 1 }
+                while isHeldUp.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(5)) }
+            }
+            return answer
+        }
+        await desk.lookAtMap()
+        var presses = 0
+        press(on: desk) { step in
+            presses += 1
+            scripted.press(step)
+        }
+        isHeldUp.withLock { $0 = true }
+        desk.go(to: 2)
+        try await waitUntil { held.withLock { $0 } > 0 }
+        desk.setPaused(true)
+        desk.setPaused(false)
+        desk.go(to: 2)
+        try await Task.sleep(for: .milliseconds(20))
+        isHeldUp.withLock { $0 = false }
+        try await waitUntil { desk.destination == nil }
+        #expect(presses == 1 && scripted.current.displays[0].current == 2)
     }
 
     @Test(.enabled(if: mapsEverySpace)) func leavingTheAppOrPuttingTheMacToSleepEndsTheWay() async throws {
@@ -522,14 +584,22 @@ private let mapsEverySpace = MacSpacesScript.source != nil
         let scripted = ScriptedMac(mac)
         let desk = await desk(scripted)
         await desk.lookAtMap()
-        #expect(!desk.go(to: 4) && desk.destination == nil)
-        // Xcode is only there; Safari is here too, and would stay.
-        #expect(desk.go(to: 3))
+        var noWays = 0
+        desk.onNoWay = { noWays += 1 }
+        desk.go(to: 4)
         try await waitUntil { desk.destination == nil }
-        #expect(scripted.current.displays[0].current == 3 && scripted.current.front == "com.apple.dt.Xcode")
-        scripted.change { $0.followsApps = false }
+        #expect(noWays == 1)
+        // Xcode is only there; Safari is here too, and would stay.
+        desk.go(to: 3)
+        try await waitUntil { desk.destination == nil }
+        #expect(noWays == 1 && scripted.current.displays[0].current == 3 && scripted.current.front == "com.apple.dt.Xcode")
+        // Turned off since the map was seen. Safari would come forward here instead.
         await desk.lookAtMap()
-        #expect(!desk.go(to: 1, bringing: "com.apple.Safari"))
+        #expect(desk.map?.isCurrent(3) == true)
+        scripted.change { $0.followsApps = false }
+        desk.go(to: 1, bringing: "com.apple.Safari")
+        try await waitUntil { desk.destination == nil }
+        #expect(noWays == 2 && scripted.current.front == "com.apple.dt.Xcode")
     }
 
     @Test(.enabled(if: mapsEverySpace)) func aSpaceThatCannotBeReachedIsGivenUp() async throws {

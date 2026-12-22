@@ -79,15 +79,15 @@ public struct MacMap: Sendable, Hashable {
         if display.current == space { return .here }
         // One slide, however many Spaces are between. It goes to a Space of the app's own choosing
         // where the app has windows on several.
-        if let app, followsApps, isOnly(app, on: space) { return .app(app) }
+        if let app, leads(app, to: space) { return .app(app) }
         if canStep, let here = display.spaces.firstIndex(where: { $0.id == display.current }) { return .steps(there - here, on: display) }
-        guard followsApps else { return nil }
-        return display.spaces[there].apps.first { isOnly($0, on: space) }.map(Route.app)
+        return display.spaces[there].apps.first { leads($0, to: space) }.map(Route.app)
     }
 
-    private func isOnly(_ app: MacState.App.ID, on space: Space.ID) -> Bool {
+    /// Whether bringing an app to the front goes to this Space, which has all its windows.
+    func leads(_ app: MacState.App.ID, to space: Space.ID) -> Bool {
         let places = displays.flatMap(\.spaces).filter { $0.windows.contains { $0.app == app } }
-        return places.map(\.id) == [space]
+        return followsApps && places.map(\.id) == [space]
     }
 }
 

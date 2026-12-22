@@ -772,6 +772,12 @@ import Testing
         model.pressKey(.rightArrow)
         #expect(keys(fixture.backend.sessions[0]).count(where: { $0 == .rightArrow }) == 3)
         guard MacSpacesScript.source != nil else { return }
+        // The Mac's own settings leave no way there, which only a banner can tell.
+        scripted.change { ($0.canStep, $0.followsApps) = (false, false) }
+        try await waitUntil { model.macDesk.map != nil }
+        model.goToSpace(4)
+        try await waitUntil { model.banner?.title == "Space Shortcuts Are Off" }
+        scripted.change { ($0.canStep, $0.followsApps) = (true, true) }
         // Nor do the keys take over where the Mac stops answering on the way.
         try await waitUntil { model.canPerform(.quit) && model.macDesk.map != nil }
         isBroken.withLock { $0 = true }

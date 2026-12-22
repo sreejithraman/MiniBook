@@ -351,6 +351,9 @@ public final class MacDesk {
     /// Presses Control-Left or Control-Right in the session, which alone can press keys on the Mac.
     @ObservationIgnored var pressArrow: ((MacSpaceStep) -> Void)?
 
+    /// Called where a Space was asked for that the Mac's settings leave no way to.
+    @ObservationIgnored var onNoWay: (() -> Void)?
+
     /// The connection has answered at least once, with what is running or with something else, so
     /// that a ``state`` of `nil` is the Mac's answer and no longer a wait for one.
     public private(set) var hasReplied = false
@@ -599,14 +602,14 @@ public final class MacDesk {
     /// Asks, and shows the answer unless something has changed since `changes`.
     private func ask(_ command: MacCommand, on line: Line, after changes: Int) async {
         guard line === self.line, !isGoingToSleep || command != .look else { return }
-        let lapses = lapses
+        let lapses = lapses, asked = clock.uptime
         let reply = await reply(to: command, on: line)
         guard line === self.line, line.changes == changes else { return }
         if !hasReplied { hasReplied = true }
         switch reply {
         case .output(let output):
             if var found = MacCommand.state(from: output) {
-                if !isWatched || lapses != self.lapses || clock.uptime < line.slidesEnd { found.frontApp = nil }
+                if !isWatched || lapses != self.lapses || asked < line.slidesEnd { found.frontApp = nil }
                 line.hasAnswered = true
                 line.isDoubtful = false
                 line.isSuspect = false
@@ -628,7 +631,7 @@ public final class MacDesk {
 
     // MARK: Spaces
 
-    /// Looks at the Spaces once while a view shows them, or waits for the look under way.
+    /// Looks at the Spaces once while a view shows them or a tap on one needs it, or waits for the look under way.
     @discardableResult func lookAtMap() async -> MacMap.Reading? {
         guard let line, state != nil else { return nil }
         let look = line.mapLook ?? Task {
@@ -645,9 +648,9 @@ public final class MacDesk {
         let moves = line.moves
         /// `nil` where the answer, or none, says nothing of the script.
         func read(everySpace: Bool) async -> MacMap.Reading? {
-            guard line === self.line, line.overdue == 0, !isGoingToSleep, isWatched else { return nil }
+            guard line === self.line, line.overdue == 0, !isGoingToSleep, isWatched || isFindingWay else { return nil }
             let reply = await reply(to: .map(everySpace: everySpace), on: line)
-            guard line === self.line, line.moves == moves, isWatched else { return nil }
+            guard line === self.line, line.moves == moves, isWatched || isFindingWay else { return nil }
             return switch reply {
             case .output(let output): MacMap.reading(from: output)
             case .none(.closed): nil
@@ -697,22 +700,20 @@ public final class MacDesk {
     @ObservationIgnored private var trip: Task<Void, Never>?
     /// The app to bring to the front at the ``destination``.
     @ObservationIgnored private var passenger: MacState.App.ID?
+    /// The ``destination`` was tapped, and where the Mac is now has not been found out since.
+    @ObservationIgnored private var isFindingWay = false
 
     /// Goes to a Space, and brings an app to the front there. A tap on another Space meanwhile goes
-    /// there instead. `false` where there is no way to one that is there.
-    @discardableResult func go(to space: MacMap.Space.ID, bringing app: MacState.App.ID? = nil) -> Bool {
-        guard let map, map.display(of: space) != nil else { return true }
-        guard let route = map.route(to: space, for: app) else { return false }
-        if trip == nil, route == .here, let app {
-            bringForward(app)
-            return true
-        }
-        // Even one the map shows as here: the Mac may have moved on since.
+    /// there instead.
+    func go(to space: MacMap.Space.ID, bringing app: MacState.App.ID? = nil) {
+        guard let line, let map, map.display(of: space) != nil else { return }
+        // No need to know where the Mac is now: this leads there from anywhere.
+        if trip == nil, let app, map.isCurrent(space), !map.showsEverySpace || map.leads(app, to: space) { return bringForward(app) }
         destination = space
         passenger = app
-        guard trip == nil, let line else { return true }
+        isFindingWay = true
+        guard trip == nil else { return }
         trip = Task { [weak self] in await self?.travel(on: line) }
-        return true
     }
 
     /// Whether a Space is on its display's screen, or will be when the way there ends.
@@ -725,11 +726,20 @@ public final class MacDesk {
     /// waits until it has come to rest. They are pressed once for each Space tapped: a Mac that is
     /// somewhere else after that is slow, or being used, and more keys could go too far.
     ///
-    /// Where the page is closed meanwhile to see where they lead, all are sent and nothing is asked.
+    /// Where the page is closed meanwhile to see where they lead, that much is still done, and no more.
     private func travel(on line: Line) async {
         var brought: MacState.App.ID?, tried: MacMap.Space.ID?
-        trip: while let map = await settledMap(on: line) ?? (isWatched || tried != nil ? nil : self.map) {
-            guard let space = destination, space != tried, let route = map.route(to: space, for: passenger), route != .here else { break }
+        trip: while let map = await settledMap(on: line), !Task.isCancelled, let space = destination, space != tried {
+            isFindingWay = false
+            guard let route = map.route(to: space, for: passenger) else {
+                // Unless it is gone: then its app may be somewhere else.
+                if map.display(of: space) != nil {
+                    passenger = nil
+                    onNoWay?()
+                }
+                break
+            }
+            if route == .here { break }
             tried = space
             switch route {
             case .here: break
@@ -762,7 +772,7 @@ public final class MacDesk {
         for _ in 0..<8 {
             let slides = line.slidesEnd - clock.uptime
             if slides > 0 { try? await clock.sleep(for: .seconds(slides)) }
-            guard !Task.isCancelled, isWatched else { return nil }
+            guard !Task.isCancelled, isWatched || isFindingWay else { return nil }
             switch await lookAtMap() {
             case .map(let found): return found.showsEverySpace ? found : nil
             case .unusable: return nil
@@ -777,6 +787,7 @@ public final class MacDesk {
         trip = nil
         destination = nil
         passenger = nil
+        isFindingWay = false
     }
 
     // MARK: Icons
