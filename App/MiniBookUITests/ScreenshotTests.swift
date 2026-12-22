@@ -686,6 +686,31 @@ final class ScreenshotTests: XCTestCase {
     }
 
     @MainActor
+    func testMacApps() {
+        capture("60-session-mac-apps", scenario: "mac-apps", autoConnect: true) { app in
+            app.buttons["show-apps"].waitToExist(30).tap()
+            app.buttons["apps-show"].waitToExist().tap()
+            app.buttons["Trust"].firstMatch.waitToExist().tap()
+            app.buttons["app-com.apple.mail"].waitToExist()
+        }
+        capture("60b-session-mac-apps-more-menu", scenario: "mac-apps", autoConnect: true) { app in
+            app.buttons["show-apps"].waitToExist(30).tap()
+            app.buttons["apps-show"].waitToExist()
+            app.showControls()
+            app.buttons["more-menu"].waitToExist().tap()
+            XCTAssertTrue(app.element("show-windows").waitToExist().label.hasPrefix("Show Apps"))
+        }
+    }
+
+    @MainActor
+    func testMacAppsWithoutSSH() {
+        capture("61-session-mac-apps-without-ssh", autoConnect: true) { app in
+            app.buttons["show-apps"].waitToExist(30).tap()
+            app.element("mac-apps-without-ssh").waitToExist()
+        }
+    }
+
+    @MainActor
     func testMenuBar() throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "the menu bar is an iPad feature")
         capture("57-ipad-menu-bar", autoConnect: true, settle: 1.5) { app in

@@ -238,6 +238,9 @@ struct ControlStrip: View {
                 case .workspaces:
                     Label("Workspaces", systemImage: "rectangle.split.3x1")
                         .accessibilityIdentifier("show-workspaces")
+                case .apps:
+                    Label("Apps", systemImage: "square.grid.2x2")
+                        .accessibilityIdentifier("show-apps")
                 }
             }
         }
@@ -527,7 +530,7 @@ private struct SessionMenuItem: View {
             Button(title, systemImage: symbol) { session.run(command) }
                 .disabled(!enabled)
                 .accessibilityIdentifier(command.identifier() ?? "")
-        case .showWindows:
+        case .showWindows, .showApps:
             Toggle(isOn: binding(isOn)) {
                 Label {
                     Text(title)

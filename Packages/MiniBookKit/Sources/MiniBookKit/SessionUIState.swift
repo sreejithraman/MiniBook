@@ -67,12 +67,17 @@ public enum DeckSurface: Sendable, Hashable {
     case keyboard
 }
 
-/// What the keyboard, trackpad and workspaces switch chooses between, in the order it shows them.
+/// What the keyboard, trackpad and workspaces or apps switch chooses between, in the order it shows them.
 public enum DeckPage: Sendable, Hashable {
     case keyboard
     case trackpad
     /// An Omarchy desktop's workspaces and the windows on them, with a trackpad below.
     case workspaces
+    /// A Mac's running apps, its battery and a way to put it to sleep, with a trackpad below.
+    case apps
+
+    /// The page shares the deck with a trackpad below it, as the trackpad's page.
+    public var isAboveTrackpad: Bool { self == .workspaces || self == .apps }
 }
 
 /// Local tasks that temporarily take the keyboard away from the remote desktop.
@@ -358,8 +363,8 @@ public final class SessionUIState {
         return inputPanel == .trackpad ? .trackpad : nil
     }
 
-    /// The trackpad has the workspace map above it, where there is one: whichever of the two was
-    /// used last, folded like a laptop or not.
+    /// The trackpad has the workspace map or a Mac's apps above it, where there are any: whichever of
+    /// the two was used last, folded like a laptop or not.
     public internal(set) var isWorkspaceMapChosen = false
 
     /// Only the overlay needs space in the viewport. A docked deck has a separate pane.
