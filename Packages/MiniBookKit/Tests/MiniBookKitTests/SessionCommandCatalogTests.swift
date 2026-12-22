@@ -156,22 +156,23 @@ import Testing
 
     @Test func moreOnAWideToolbar() {
         let groups = Catalog.moreMenu(wide, in: mac)
-        #expect(groups.map(\.kind) == [.inline, .section("On the Computer"), .inline, .section(nil)])
+        #expect(groups.map(\.kind) == [.inline, .section(nil), .inline, .section("On the Computer"), .inline])
         #expect(flat(groups) == [
-            .paste, .fullScreen, .composeText, .collapseControls, .desktopOnly, .quality, .pictureInPicture, .highDynamicRange,
+            .paste, .fullScreen, .composeText,
+            .disconnect,
+            .collapseControls, .desktopOnly, .quality, .pictureInPicture, .highDynamicRange,
             .remoteAction(.missionControl), .remoteAction(.lockScreen), .curtain,
-            .keyboardShortcuts, .files, .mute,
-            .gestureGuide, .disconnect,
+            .keyboardShortcuts, .files, .mute, .gestureGuide,
         ])
     }
 
     @Test func moreTakesWhatAShortToolbarHasNoRoomFor() {
         #expect(flat(Catalog.moreMenu(shortest, in: mac)) == [
-            .toggleInputMode, .desktopPage(.apps), .paste, .fullScreen, .composeText, .collapseControls, .desktopOnly, .view, .quality,
-            .pictureInPicture, .highDynamicRange,
+            .toggleInputMode, .desktopPage(.apps), .paste, .fullScreen, .composeText,
+            .connection, .disconnect,
+            .collapseControls, .desktopOnly, .view, .quality, .pictureInPicture, .highDynamicRange,
             .remoteAction(.missionControl), .remoteAction(.lockScreen), .curtain,
-            .pinnedKeys, .keyboardShortcuts, .files, .mute,
-            .gestureGuide, .connection, .disconnect,
+            .pinnedKeys, .keyboardShortcuts, .files, .mute, .gestureGuide,
         ])
         #expect(Catalog.viewMenuIncludesZoom(shortest) && !Catalog.viewMenuIncludesZoom(wide))
         // With Zoom on the toolbar, View is only for choosing displays.
@@ -226,10 +227,11 @@ import Testing
     @Test func moreOnTheKeysRowHasTheToolbarsCommandsAndTheOtherPages() {
         #expect(flat(Catalog.moreMenu(nil, in: mac)) == [
             .accessoryPage(.functionKeys), .accessoryPage(.moreKeys), .toggleInputMode, .paste, .fullScreen,
-            .composeText, .desktopOnly, .view, .quality, .pictureInPicture, .highDynamicRange,
+            .composeText,
+            .disconnect,
+            .desktopOnly, .view, .quality, .pictureInPicture, .highDynamicRange,
             .remoteAction(.missionControl), .remoteAction(.lockScreen), .curtain,
-            .keyboardShortcuts, .files, .mute,
-            .gestureGuide, .disconnect,
+            .keyboardShortcuts, .files, .mute, .gestureGuide,
         ])
         var functions = vnc
         functions.accessoryPage = .functionKeys
@@ -238,9 +240,10 @@ import Testing
         // The transfer's progress opens Files; a window is always full screen.
         #expect(flat(Catalog.moreMenu(nil, in: functions)) == [
             .accessoryPage(.keys), .accessoryPage(.moreKeys), .toggleInputMode, .paste,
-            .composeText, .desktopOnly, .view,
-            .keyboardShortcuts,
-            .gestureGuide, .disconnect,
+            .composeText,
+            .disconnect,
+            .desktopOnly, .view,
+            .keyboardShortcuts, .gestureGuide,
         ])
         #expect(Catalog.viewMenuIncludesZoom(nil))
     }
@@ -250,14 +253,14 @@ import Testing
         transferring.isTransferring = true
         let before = Catalog.moreMenu(nil, in: transferring), after = Catalog.moreMenu(nil, in: mac)
         #expect(before != after && before.map(\.id) == after.map(\.id))
-        #expect(after.map(\.id) == [.main, .computer, .tools, .session])
-        #expect(Catalog.moreMenu(nil, in: vnc).map(\.id) == [.main, .tools, .session])
+        #expect(after.map(\.id) == [.main, .session, .shown, .computer, .tools])
+        #expect(Catalog.moreMenu(nil, in: vnc).map(\.id) == [.main, .session, .shown, .tools])
     }
 
     @Test func moreOnAPlainVNCServerHasNoComputerSection() {
         let groups = Catalog.moreMenu(wide, in: vnc)
-        #expect(groups.map(\.kind) == [.inline, .inline, .section(nil)])
-        #expect(flat(groups) == [.paste, .fullScreen, .composeText, .desktopOnly, .keyboardShortcuts, .files, .gestureGuide, .disconnect])
+        #expect(groups.map(\.kind) == [.inline, .section(nil), .inline, .inline])
+        #expect(flat(groups) == [.paste, .fullScreen, .composeText, .disconnect, .desktopOnly, .keyboardShortcuts, .files, .gestureGuide])
     }
 
     @Test func dictateFollowsComposeTextWhereSpeechCanBeTyped() {
@@ -276,13 +279,13 @@ import Testing
         apps.desktop = .mac
         apps.capabilities.insert(.apps)
         let groups = Catalog.moreMenu(wide, in: apps)
-        #expect(flat(groups) == [.paste, .fullScreen, .composeText, .showApps, .desktopOnly, .keyboardShortcuts, .files, .gestureGuide, .disconnect])
+        #expect(flat(groups) == [.paste, .fullScreen, .composeText, .disconnect, .showApps, .desktopOnly, .keyboardShortcuts, .files, .gestureGuide])
         #expect(Catalog.workspaceStripActions(in: apps).isEmpty)
     }
 
     @Test func moreOnOmarchyFoldedLikeALaptop() {
         #expect(flat(Catalog.moreMenu(wide, in: omarchy)) == [
-            .paste, .composeText, .showWindows, .keyboardShortcuts, .files, .gestureGuide, .disconnect,
+            .paste, .composeText, .disconnect, .showWindows, .keyboardShortcuts, .files, .gestureGuide,
         ])
     }
 

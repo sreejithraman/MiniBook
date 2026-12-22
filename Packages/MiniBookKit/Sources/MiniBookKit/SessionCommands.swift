@@ -396,9 +396,11 @@ public struct SessionCommandGroup: Sendable, Hashable, Identifiable {
     /// replace the others in an open menu.
     public enum ID: Sendable, Hashable {
         case main
+        case session
+        /// What of the session is on screen, and how well.
+        case shown
         case computer
         case tools
-        case session
     }
 
     public enum Kind: Sendable, Hashable {
@@ -501,16 +503,22 @@ public enum SessionCommandCatalog {
         main.append(.paste)
         // A window is always full screen, and so is the upper pane.
         if !context.isWindowed, !context.isDeckDocked { main.append(.fullScreen) }
-        main += [.composeText, .dictate, .showWindows, .showApps]
-        if plan != nil, context.canCollapseControls { main.append(.collapseControls) }
-        if !context.isDeckDocked { main.append(.desktopOnly) }
+        main += [.composeText, .dictate]
+        var shown: [SessionCommand] = [.showWindows, .showApps]
+        if plan != nil, context.canCollapseControls { shown.append(.collapseControls) }
+        if !context.isDeckDocked { shown.append(.desktopOnly) }
         // The zoom commands are for any session, whatever else View has to choose from.
         let choosesDisplays = context.capabilities.contains(.displayChoice) && plan?.showsDisplays != true
-        if viewMenuIncludesZoom(plan) || choosesDisplays { main.append(.view) }
-        main += [.quality, .pictureInPicture, .highDynamicRange]
-        main = main.filter { isAvailable($0, in: context) }
+        if viewMenuIncludesZoom(plan) || choosesDisplays { shown.append(.view) }
+        shown += [.quality, .pictureInPicture, .highDynamicRange]
 
-        var groups = [SessionCommandGroup(id: .main, kind: .inline, commands: main)]
+        // iOS shows about ten rows on a phone held upright, and Disconnect is to be one of them.
+        let connection: [SessionCommand] = plan?.showsComputer == false ? [.connection] : []
+        var groups = [
+            SessionCommandGroup(id: .main, kind: .inline, commands: main.filter { isAvailable($0, in: context) }),
+            SessionCommandGroup(id: .session, kind: .section(nil), commands: connection + [.disconnect]),
+            SessionCommandGroup(id: .shown, kind: .inline, commands: shown.filter { isAvailable($0, in: context) }),
+        ]
         let computer = context.remoteActions.map(SessionCommand.remoteAction) + (isAvailable(.curtain, in: context) ? [.curtain] : [])
         if !computer.isEmpty {
             let title = String(localized: "On the Computer", bundle: #bundle)
@@ -522,9 +530,8 @@ public enum SessionCommandCatalog {
         // A transfer's progress is on the toolbar, and opens Files.
         if !context.isTransferring { tools.append(.files) }
         if isAvailable(.mute, in: context) { tools.append(.mute) }
+        tools.append(.gestureGuide)
         groups.append(SessionCommandGroup(id: .tools, kind: .inline, commands: tools))
-        let connection: [SessionCommand] = plan?.showsComputer == false ? [.connection] : []
-        groups.append(SessionCommandGroup(id: .session, kind: .section(nil), commands: [.gestureGuide] + connection + [.disconnect]))
         return groups
     }
 

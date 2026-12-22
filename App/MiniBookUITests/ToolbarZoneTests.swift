@@ -270,6 +270,8 @@ final class ToolbarZoneTests: XCTestCase {
         app.enterFullScreen()
         try XCTSkipIf(app.element("control-strip").buttons["connection-menu"].exists, "This toolbar has room for the computer")
         app.buttons["more-menu"].tap()
+        // On screen as the menu opens, although a phone has no room for all of it.
+        XCTAssertTrue(app.buttons["Disconnect"].waitToExist().isHittable)
         app.menuItem("Connection").tap()
         let mode = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "High Performance"))
         XCTAssertTrue(mode.firstMatch.waitForExistence(timeout: 5))

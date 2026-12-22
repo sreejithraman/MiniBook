@@ -89,12 +89,16 @@ extension XCUIApplication {
 
     /// An item of the open More menu, scrolled into view: a phone is too short for the whole menu.
     func menuItem(_ title: String, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
-        let item = buttons[title].firstMatch
+        // A key pinned to the toolbar can have the same name.
+        func row(_ title: String) -> XCUIElement {
+            buttons.matching(NSPredicate(format: "label == %@ AND NOT identifier BEGINSWITH 'pinned-'", title)).firstMatch
+        }
+        let item = row(title)
         let landmarks = ["Full Screen", "Compose Text…", "Desktop Only", "Mission Control", "Lock Screen", "Keyboard Shortcuts"]
         _ = item.waitForExistence(timeout: 3)
         var isUpwards: Bool?
         for _ in 0..<5 where !(item.exists && item.isHittable) {
-            let rows = landmarks.map { buttons[$0].firstMatch }.filter { $0.exists && $0.isHittable }
+            let rows = landmarks.map(row).filter { $0.exists && $0.isHittable }
             // Above a toolbar at the bottom, the menu runs upwards from its first item.
             if isUpwards == nil, rows.count > 1 { isUpwards = rows[0].frame.midY > rows[1].frame.midY }
             guard let isUpwards, let from = rows.last else { break }

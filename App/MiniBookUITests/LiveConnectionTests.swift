@@ -126,7 +126,7 @@ final class LiveConnectionTests: XCTestCase {
                 app.showControls()
                 let before = app.element("remote-picture").screenshot()
                 app.buttons["more-menu"].waitToExist().tap()
-                let item = app.buttons[action].waitToExist()
+                let item = app.menuItem(action)
                 XCTAssertTrue(item.isEnabled)
                 XCTAssertFalse(app.buttons["Launchpad"].exists, "macOS 26 replaced it")
                 XCTAssertFalse(app.buttons["Lock Screen"].exists, "not offered over Screen Sharing")
