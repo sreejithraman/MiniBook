@@ -305,8 +305,8 @@ public final class ComputerEditorModel: Identifiable {
     /// Stores what was edited. Everything else stays as it is saved now: another window, or a session
     /// opened from there, by Siri or from a widget, may have changed it while the form was open. A
     /// computer deleted meanwhile is saved again, without the passwords that went with it. Returns
-    /// the saved configuration, or `nil` when it is invalid or a password the new Password Security
-    /// applies to could not be read (``problem`` says so). Password Security applies to all of the
+    /// the saved configuration, or `nil` when it is invalid or the owner didn't agree to the new
+    /// Password Security (``problem`` says so). Password Security applies to all of the
     /// computer's passwords.
     @discardableResult
     public func save() async -> ComputerConfiguration? {
@@ -352,8 +352,8 @@ public final class ComputerEditorModel: Identifiable {
         var secrets: [SecretKey: String]
     }
 
-    /// The changes to what is saved now, after asking the owner if a password must be read for them.
-    /// `nil` if one can't be.
+    /// The changes to what is saved now, after asking the owner if a password must be read for them or
+    /// Password Security no longer asks for the owner. `nil` if they don't agree.
     private func changes() async -> Changes? {
         let access = owner.makeAccess()
         do {
@@ -380,7 +380,12 @@ public final class ComputerEditorModel: Identifiable {
         }
         result = Self.withoutAbsentKey(result, secrets: secrets)
         // Nothing can be required on a device without a passcode.
-        if owner.check() == .unavailable { result.passwordProtection.requiresUserPresence = false }
+        let canAskOwner = owner.check() != .unavailable
+        if !canAskOwner { result.passwordProtection.requiresUserPresence = false }
+        // Only the owner may stop being asked for, also when new passwords leave none to unlock.
+        if canAskOwner, before.passwordProtection.requiresUserPresence, !result.passwordProtection.requiresUserPresence, !access.isGranted {
+            throw SecretStoreError.authenticationRequired
+        }
 
         // A password is filed by address, and one typed belongs to the address the form shows. It is
         // not stored for another, set in another window, which may be another machine. Nor is one
