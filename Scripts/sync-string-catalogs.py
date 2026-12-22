@@ -26,7 +26,11 @@ catalogs = collections.defaultdict(dict)  # catalog path -> {key: comment}
 for extraction in extractions:
     data = json.load(open(extraction))
     parts = os.path.relpath(data["source"], root).split("/")
-    if parts[:2] == ["App", "MiniBook"]:
+    # By the target that compiled it: the widgets share some of the app's files, and each bundle looks
+    # strings up in its own catalog.
+    if parts[0] == "App" and "MiniBookWidgets.build" in extraction.split(os.sep):
+        catalog = "App/MiniBookWidgets/Localizable.xcstrings"
+    elif parts[:2] == ["App", "MiniBook"]:
         catalog = "App/MiniBook/Resources/Localizable.xcstrings"
     elif parts[0] == "Packages" and len(parts) > 3 and parts[2] == "Sources":
         catalog = "/".join(parts[:4]) + "/Resources/Localizable.xcstrings"

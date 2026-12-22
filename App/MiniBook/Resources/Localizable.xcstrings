@@ -2,6 +2,7 @@
   "sourceLanguage" : "en",
   "strings" : {
     "" : {},
+    "%@" : {},
     "%@  %@" : {},
     "%@ %@" : {
       "comment" : "A saved computer’s name, after a picture of what kind of computer it is."
@@ -10,6 +11,9 @@
     "%@ is using this computer" : {},
     "%@, Invalid" : {},
     "%@, let go to copy" : {},
+    "%lld computers" : {
+      "comment" : "A number of saved computers, in Shortcuts."
+    },
     "%lld Items" : {},
     "%lld off screen" : {},
     "%lld transfers failed" : {},
@@ -66,12 +70,19 @@
     "Command" : {},
     "Compose Text" : {},
     "Compose Text…" : {},
+    "Computer" : {
+      "comment" : "What a saved computer is called in Shortcuts and Siri."
+    },
     "Computers" : {},
     "Computer’s Displays" : {},
     "Connect" : {},
     "Connect Anyway" : {},
     "Connect both devices to the same private network with Tailscale or your VPN." : {},
+    "Connect to ${target}" : {},
     "Connect to a Mac" : {},
+    "Connect to Computer" : {
+      "comment" : "The Shortcuts action that connects to a saved computer."
+    },
     "Connected" : {},
     "Connected %@" : {},
     "Connecting" : {},
@@ -107,6 +118,14 @@
     "Discard this draft?" : {},
     "Discard your changes?" : {},
     "Disconnect" : {},
+    "Disconnect ${computer}" : {},
+    "Disconnect from ${computer}" : {},
+    "Disconnected from %@." : {
+      "comment" : "Disconnect ended the session with one computer, named."
+    },
+    "Disconnected from %lld computers." : {
+      "comment" : "Disconnect ended several sessions."
+    },
     "Dismiss" : {},
     "Display" : {},
     "Done" : {},
@@ -123,6 +142,9 @@
     "Enclosing Folder" : {},
     "end" : {},
     "End" : {},
+    "Ends MiniBook’s session with a computer. With no computer chosen, ends every open session." : {
+      "comment" : "What the Disconnect action does, in Shortcuts."
+    },
     "enter" : {},
     "Enter a host name or IP address. On a Mac, find it in System Settings → General → Sharing." : {},
     "Enter a host name or IP address. On a Mac, find it in System Settings → General → Sharing. The away address, such as a Tailscale or VPN name, is used when the first doesn’t answer." : {},
@@ -205,6 +227,9 @@
     "Keypad Plus" : {},
     "Keys" : {},
     "Known Hosts" : {},
+    "Leave empty to end every session." : {
+      "comment" : "Help for the Disconnect action's computer."
+    },
     "Left Arrow" : {},
     "Left Super" : {},
     "Licences" : {},
@@ -245,6 +270,9 @@
     "No Display to Show" : {},
     "No Known Hosts" : {},
     "No screen shows these windows" : {},
+    "No session is open." : {
+      "comment" : "Disconnect found nothing to end."
+    },
     "No Sound" : {},
     "No SSH Keys" : {},
     "None" : {},
@@ -257,11 +285,17 @@
     "On This Network" : {},
     "On-Screen Input" : {},
     "Only the tunnel uses this server. Files, and windows on a Linux desktop, sign in to the computer itself." : {},
+    "Open MiniBook to do this." : {
+      "comment" : "An action that only the app itself can carry out."
+    },
     "Open Settings" : {},
     "Open Tailscale" : {},
     "Open Terminal Again" : {},
     "Opens a simulated Mac on this device." : {},
     "Opens Files" : {},
+    "Opens MiniBook and connects to a saved computer." : {
+      "comment" : "What the Connect to Computer action does, in Shortcuts."
+    },
     "Opens this folder" : {},
     "Option" : {},
     "Optional" : {},
@@ -395,6 +429,9 @@
     "Tap to see the whole desktop, and again to go back." : {},
     "Terminal didn’t open?" : {},
     "Text to Send" : {},
+    "That computer is no longer in MiniBook." : {
+      "comment" : "Siri or Shortcuts asked to connect to a computer that was deleted."
+    },
     "That passphrase didn’t unlock the key." : {},
     "The away address, such as a Tailscale or VPN name, is used when the first doesn’t answer." : {},
     "The connection to “%@” was interrupted." : {},
