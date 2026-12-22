@@ -393,6 +393,29 @@ private func until(_ what: String, timeout: Duration = .seconds(5), _ condition:
         await session.disconnect()
     }
 
+    /// A Mac's server acts on Apple's own keysyms at every event: Mission Control goes once, as a
+    /// press, and is not held. Other servers have no Mission Control key.
+    @Test func missionControlIsOnePressToAMacsServerOnly() async throws {
+        for (version, expected) in [("RFB 003.889\n", [X11Keysym.appleMissionControl, X11Keysym.appleMissionControl, 0x61]), ("RFB 003.008\n", [0x61])] {
+            let transport = ScriptedTransport { end, _ in ScriptedServer(end: end, version: version) }
+            var backend = VNCBackend()
+            backend.inputSettlingTimeForMacs = .zero
+            let session = try await backend.connect(ConnectionRequest(transport: transport, prompts: StaticPromptHandler(username: "", password: "")))
+            let server = transport.latest
+            #expect(session.info.takesMacKeys == (version == "RFB 003.889\n"))
+            for _ in 0..<2 {
+                session.input.send(.key(KeyEvent(key: .missionControl, phase: .down)))
+                session.input.send(.key(KeyEvent(key: .missionControl, phase: .up)))
+            }
+            session.input.send(.releaseAll)
+            session.input.send(.key(KeyEvent(key: .a, characters: "a", charactersIgnoringModifiers: "a", phase: .down)))
+            await until("the keys") { server.recorded.withLock { $0.keys.contains { $0.keysym == 0x61 } } }
+            #expect(server.recorded.withLock { $0.keys }.map(\.keysym) == expected)
+            #expect(server.recorded.withLock { $0.keys }.allSatisfy { $0.isDown })
+            await session.disconnect()
+        }
+    }
+
     @Test func pointerAndScrollUseTheServersButtonNumbers() async throws {
         let transport = ScriptedTransport()
         let session = try await connect(transport)

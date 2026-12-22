@@ -4,7 +4,8 @@
 
 public import Foundation
 
-/// Commands that can move between the strip and More, in priority order.
+/// The catalog's commands that can move between the strip and More, in priority order. Each is a
+/// ``SessionCommand`` (``command``), offered where ``SessionCommandCatalog`` says it is.
 public enum ControlStripAction: Sendable, Hashable, CaseIterable {
     case zoom, files, mute, displays, quality
 }
@@ -14,11 +15,7 @@ extension SessionModel {
     public var offersDevicePaste: Bool { acceptsInput && !computer.isDemo }
 
     public var controlStripActions: Set<ControlStripAction> {
-        var actions: Set<ControlStripAction> = [.zoom, .files]
-        if features.audio.isAvailable { actions.insert(.mute) }
-        if layout.displays.count > 1 || !availableExternalDisplayModes.isEmpty { actions.insert(.displays) }
-        if !features.qualityPresets.isEmpty { actions.insert(.quality) }
-        return actions
+        SessionCommandCatalog.stripActions(in: commandContext)
     }
 }
 

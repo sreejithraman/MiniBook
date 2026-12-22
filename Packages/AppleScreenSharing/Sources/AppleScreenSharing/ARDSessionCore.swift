@@ -419,7 +419,9 @@ final class ARDSessionCore: Sendable, InputSink {
             isEncrypted: isEncrypted,
             isServerAuthenticated: serverAuthenticated,
             // The one other server of Apple's protocol, WayShare, shares Hyprland desktops.
-            desktopEnvironment: isMac ? nil : .hyprland
+            desktopEnvironment: isMac ? nil : .hyprland,
+            takesMacKeys: isMac,
+            takesMacKeyCodes: inputCipher != nil
         )
         shared.withLock { $0.controlMode = options.controlMode }
         // A Mac sends its cursor's shape when it first changes, which on a still screen may be a
@@ -437,9 +439,24 @@ final class ARDSessionCore: Sendable, InputSink {
             guard !shared.state.isDisconnected, !shared.isSuspended, shared.controlMode != .observe else { return }
             switch event {
             case .key(let key):
+                if let code = key.key?.macKeyCode {
+                    // A key a Mac takes only as its own key code goes sealed, as one tap when
+                    // pressed: what it does is a toggle (Do Not Disturb) or one step (brightness),
+                    // never held.
+                    guard isMac, let inputCipher, key.phase == .down, !key.isRepeat else { return }
+                    for isDown in [true, false] {
+                        let block = EncryptedInputEvent.keyBlock(keysym: 0, isDown: isDown, elapsedMicroseconds: Self.elapsedMicroseconds(&shared), keyCode: code)
+                        messages.append(inputCipher.message(flags: EncryptedInputEvent.keyCodeFlags, block: block))
+                    }
+                    return
+                }
                 let identity: KeyIdentity? = key.key.map(KeyIdentity.position)
                 if key.phase == .down {
                     guard let keysym = Keysym.forEvent(key, style: keyStyle) else { return }
+                    if X11Keysym.isPressOnly(keysym) {
+                        if !key.isRepeat { messages.append(keyMessage(keysym: keysym, isDown: true, &shared)) }
+                        return
+                    }
                     let slot = identity ?? .symbol(keysym)
                     // A key already down goes down again only as a repeat (the Mac does not repeat a
                     // key a viewer holds), and as what it was pressed as.

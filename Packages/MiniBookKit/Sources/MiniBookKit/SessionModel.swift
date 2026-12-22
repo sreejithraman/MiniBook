@@ -55,6 +55,12 @@ public final class SessionModel: Identifiable {
         public var recentStreams = RecentStreams()
         /// Where the computer seems to be on this network, by the name it advertises.
         public var nearbyEndpoint: @MainActor (ComputerConfiguration) -> Endpoint? = { _ in nil }
+        /// Recognises speech for live dictation; `nil` where the device cannot.
+        public var dictation: (any DictationEngine)?
+        /// Shared by the sessions, so that only one listens at a time.
+        public var dictationMicrophone = DictationMicrophone()
+        /// How long the last words may take to settle after dictation is stopped.
+        public var dictationFinishTimeout: Duration = .seconds(3)
         /// How long a secure text field must keep focus on the remote machine before the session
         /// offers to fill it. A Mac reports one for a moment right after a viewer connects.
         public var secureInputSettleDelay: Duration = .milliseconds(500)
@@ -98,10 +104,14 @@ public final class SessionModel: Identifiable {
     /// The spoken equivalent of the local practice desktop's checklist.
     public private(set) var demoProgress: String?
     /// The remote machine shows its lock screen or login window.
-    public private(set) var isRemoteScreenLocked = false
+    public private(set) var isRemoteScreenLocked = false {
+        didSet { if isRemoteScreenLocked { cancelDictation() } }
+    }
     /// A secure text field, such as a password field or the lock screen's, has had focus on the
     /// remote machine for ``Dependencies/secureInputSettleDelay``.
-    public private(set) var isRemoteSecureInputActive = false
+    public private(set) var isRemoteSecureInputActive = false {
+        didSet { if isRemoteSecureInputActive { cancelDictation() } }
+    }
     @ObservationIgnored private var secureInputSettling: Task<Void, Never>?
     /// A password was typed for what the remote machine is asking for now, or the login password is
     /// on its way: ``unlockOffer`` waits for the next time it asks.
@@ -152,6 +162,8 @@ public final class SessionModel: Identifiable {
     public let fileDrags: FileDragModel
     /// The windows of a Hyprland desktop, while there is SSH to see them with.
     public let desk: HyprlandDesk
+    /// The apps running on a Mac, while there is SSH to see them with.
+    public let macDesk: MacDesk
     /// The remote folder being looked at, while file access is ready. Kept here so that closing and
     /// reopening the Files sheet returns to the same place.
     public private(set) var fileBrowser: RemoteFileBrowserModel?
@@ -249,6 +261,10 @@ public final class SessionModel: Identifiable {
     @ObservationIgnored private var networkChanges: AsyncStream<Void>?
     /// Attempts begun by changes of network since the user last did something about the failure.
     @ObservationIgnored private var networkRetries = 0
+    /// Whether connecting may wake the computer first. Not once its session was lost or put away
+    /// while the app was in the background, until the user asks to connect again: a Mac that
+    /// stopped answering meanwhile may have been put to sleep on purpose.
+    @ObservationIgnored private var mayWake = true
     /// The app is in the background: nothing is drawn.
     @ObservationIgnored public private(set) var isInBackground = false
     /// Nobody can see the session: the app is in the background without Picture in Picture (or it is
@@ -355,6 +371,7 @@ public final class SessionModel: Identifiable {
         files = FileAccessModel(ssh: dependencies.ladder.ssh, broker: prompts)
         fileDrags = FileDragModel(transfers: transfers)
         desk = HyprlandDesk(clock: dependencies.clock)
+        macDesk = MacDesk(clock: dependencies.clock)
         fileDrags.host = self
         foldsToWorkspaceMap = savedDefaults?.bool(forKey: workspaceMapKey) ?? false
         if let chosen = savedDefaults?.object(forKey: usesWorkspaceMapKey) as? Bool {
@@ -371,14 +388,20 @@ public final class SessionModel: Identifiable {
             self.transfers.setTransfer(transfer)
             self.fileBrowser = transfer.flatMap { $0.canBrowse ? RemoteFileBrowserModel(transfer: $0) : nil }
         }
-        files.onShellChanged = { [weak self] _ in
+        files.onShellChanged = { [weak self] shell in
             self?.connectDesk()
+            if let shell { self?.learnWakeAddress(over: shell) }
         }
         desk.onConnectionLost = { [weak self] loss, worked in self?.windowConnectionLost(loss, worked: worked) }
+        macDesk.onConnectionLost = { [weak self] loss, worked in
+            self?.windowConnectionLost(loss == .closed ? .closed : .silent, worked: worked)
+        }
         wantsWindows = savedDefaults?.bool(forKey: wantsWindowsKey) ?? false
         transfers.destinationDirectory = dependencies.downloadsDirectory
         prompts.isComputerSaved = computer.isDemo || dependencies.repository?.record(id: computer.id) != nil
         prompts.onPending = { [weak self] in
+            // A question takes the screen; words must not go on reaching the computer behind it.
+            self?.cancelDictation()
             // Once the broker has finished putting the question.
             Task { @MainActor in
                 guard let self, self.isInBackground, self.prompts.pending != nil else { return }
@@ -490,6 +513,8 @@ public final class SessionModel: Identifiable {
         let progressTask = Task { [weak self] in
             for await step in steps { self?.noteProgress(step, token: token) }
         }
+        // Never on a redial of a session that ended, however it ended: see ``mayWake``.
+        let wakesFirst = mayWake && reconnectAttempt == nil
         let needsPane = configuration.display == .fitToDevice
         let needsScreen = isHDREnabled && configuration.mode != .standard
         connectTask = Task { [weak self] in
@@ -514,7 +539,9 @@ public final class SessionModel: Identifiable {
             // Looked up again for every attempt: the device may have left home since the last one.
             let routes = configuration.routes(nearby: self?.nearbyEndpoint)
             do throws(ConnectionFailure) {
-                let connection = try await connector.connect(over: routes, options: options, isFirstContact: isFirstContact, prompts: broker) { progress.yield($0) }
+                let connection = try await connector.connect(
+                    over: routes, options: options, isFirstContact: isFirstContact, wakesFirst: wakesFirst, prompts: broker
+                ) { progress.yield($0) }
                 guard let self, self.attempt == token, !Task.isCancelled else {
                     if connection.outcome.session.info.mode == .highPerformance { streams.ended(with: computerID, at: clock.uptime) }
                     await connection.outcome.close()
@@ -769,7 +796,10 @@ public final class SessionModel: Identifiable {
         let fileComputer = route?.kind == .away ? route?.configuration : nil
         let nearbyHost = route?.kind == .nearby ? route?.configuration.host : nil
         files.sessionConnected(computer: fileComputer ?? computer, nearbyHost: nearbyHost, tunnel: tunnel, builtIn: capabilities.fileTransfer.value)
-        if files.isSignedIn { desk.suspectConnection() }
+        if files.isSignedIn {
+            desk.suspectConnection()
+            macDesk.suspectConnection()
+        }
         mayReopenWindows = true
         windowSignIn = nil
         reopenWindows()
@@ -897,6 +927,7 @@ public final class SessionModel: Identifiable {
         case .userInitiated:
             close()
         case _ where reason.isRecoverable && dependencies.reconnection.attempts > 0:
+            mayWake = false
             scheduleReconnect(after: 0, lastFailure: nil, reason: reason)
         default:
             phase = .ended(reason)
@@ -932,6 +963,8 @@ public final class SessionModel: Identifiable {
         demoProgress = nil
         uiState.isPasswordEntryPresented = false
         uiState.presentedTool = nil
+        // Nothing heard for this connection may be typed into another.
+        cancelDictation()
     }
 
     /// Hands back the tunnel's SSH connection, if any, so it can be closed after the session.
@@ -1033,6 +1066,16 @@ public final class SessionModel: Identifiable {
     /// The desktop's own name for Command is Super, and most of its shortcuts start with it.
     public var callsCommandSuper: Bool { info?.desktopEnvironment == .hyprland }
 
+    /// Through a Mac's own Screen Sharing, the laptop keyboard's top row is a MacBook's: the keys
+    /// the Mac acts on itself, with their F-keys behind fn. Other servers, even in front of a Mac,
+    /// take no Mission Control key, so their row stays F-keys; Omarchy has its workspaces there.
+    /// Brightness, Dictation and Do Not Disturb need sealed input, which carries the Mac's own key
+    /// codes.
+    public var systemKeys: Set<MacSystemKey> {
+        guard let info, info.takesMacKeys else { return [] }
+        return MacSystemKey.available(takingMacKeyCodes: info.takesMacKeyCodes)
+    }
+
     /// The Omarchy laptop layout has a dedicated menu key to the right of Space.
     public func isOmarchyMenuKey(_ key: MacKeyboardLayout.Key) -> Bool {
         callsCommandSuper && key.key == .rightCommand
@@ -1049,23 +1092,31 @@ public final class SessionModel: Identifiable {
         }
     }
 
-    /// The trackpad or the map: whichever was used last with this computer.
-    public var trackpadPage: DeckPage { showsWorkspaceStrip && uiState.isWorkspaceMapChosen ? .workspaces : .trackpad }
+    /// The trackpad or the page above it: whichever was used last with this computer.
+    public var trackpadPage: DeckPage { uiState.isWorkspaceMapChosen ? pageAboveTrackpad ?? .trackpad : .trackpad }
 
-    public var deckPages: [DeckPage] { showsWorkspaceStrip ? [.keyboard, .trackpad, .workspaces] : [.keyboard, .trackpad] }
+    public var deckPages: [DeckPage] { [.keyboard, .trackpad] + (pageAboveTrackpad.map { [$0] } ?? []) }
+
+    /// The page that shares the deck with a trackpad: an Omarchy desktop's workspaces, or a Mac's apps.
+    private var pageAboveTrackpad: DeckPage? { showsWorkspaceStrip ? .workspaces : showsAppsPage ? .apps : nil }
+
+    /// The page above the trackpad is the one shown.
+    private var showsPageAboveTrackpad: Bool { deckPage?.isAboveTrackpad == true }
 
     public func setDeckPage(_ page: DeckPage) {
         guard deckPages.contains(page), page != deckPage else { return }
         // The trackpad moves down to make room for the map, and back.
         cancelGestures()
         // Leaving for the keyboard, the trackpad's page stays as it was for the way back.
-        if page != .keyboard, uiState.isWorkspaceMapChosen != (page == .workspaces) {
+        if page != .keyboard, uiState.isWorkspaceMapChosen != page.isAboveTrackpad {
             uiState.isWorkspaceMapChosen.toggle()
             savedDefaults?.set(uiState.isWorkspaceMapChosen, forKey: usesWorkspaceMapKey)
         }
         if uiState.isDeckDocked {
             uiState.inputPanel = page == .keyboard ? .deckKeyboard : .trackpad
             saveDeckPage()
+            // A Mac's apps, unlike Omarchy's windows, have only their page to be shown on.
+            reopenWindows()
         } else {
             let panel: InputPanel = page == .keyboard ? .systemKeyboard : .trackpad
             if panel != uiState.inputPanel { setInputPanel(panel) } else { reopenWindows() }
@@ -1075,14 +1126,14 @@ public final class SessionModel: Identifiable {
     /// The keyboard or the trackpad is kept for every computer, and the map, which few have, for
     /// this one.
     private func saveDeckPage() {
-        if foldsToWorkspaceMap != (deckPage == .workspaces) {
+        if foldsToWorkspaceMap != showsPageAboveTrackpad {
             foldsToWorkspaceMap.toggle()
             savedDefaults?.set(foldsToWorkspaceMap, forKey: workspaceMapKey)
         }
-        savePreferences(dockedInputPanel: deckPage == .workspaces ? nil : uiState.inputPanel)
+        savePreferences(dockedInputPanel: showsPageAboveTrackpad ? nil : uiState.inputPanel)
     }
 
-    /// The map was the last page chosen for this computer folded like a laptop.
+    /// The map or the apps were the last page chosen for this computer folded like a laptop.
     @ObservationIgnored private var foldsToWorkspaceMap = false
 
     private var workspaceMapKey: String { "session.workspaceMap.\(computer.id.uuidString)" }
@@ -1090,25 +1141,46 @@ public final class SessionModel: Identifiable {
     /// The map was used after the trackpad alone, folded or not.
     private var usesWorkspaceMapKey: String { "session.usesWorkspaceMap.\(computer.id.uuidString)" }
 
-    /// Whether seeing the windows is the user's to turn on and off, with a strip or a map to show
-    /// them. Through a tunnel to the computer itself they are always there.
+    /// Whether seeing the windows, or a Mac's apps, is the user's to turn on and off, with a strip or a
+    /// page to show them. Through a tunnel to the computer itself they are always there.
     public var offersWindows: Bool {
-        showsWorkspaceStrip && (uiState.isDeckDocked || deckPage == .workspaces) && phase == .connected && (files.canSignIn || files.isSigningIn || files.isSignedIn)
+        let shown = showsWorkspaceStrip && (uiState.isDeckDocked || deckPage == .workspaces) || showsAppsPage && deckPage == .apps
+        return shown && phase == .connected && (files.canSignIn || files.isSigningIn || files.isSignedIn)
     }
 
-    /// Whether there is a connection to see the windows with, or one on its way. The tunnel's is
-    /// always used. The one Files uses is only borrowed, once the user has asked for windows.
+    /// Whether there is a connection to see the windows or apps with, or one on its way. The tunnel's
+    /// is always used. The one Files uses is only borrowed, once the user has asked for them.
     public var showsWindows: Bool { windowSignIn != nil || desktopShell != nil }
 
     private var desktopShell: (any SSHSessionHandle)? {
-        info?.desktopEnvironment == .hyprland && (wantsWindows || !files.isSignedIn) ? files.shell : nil
+        (info?.desktopEnvironment == .hyprland || showsAppsPage) && (wantsWindows || !files.isSignedIn) ? files.shell : nil
     }
 
     private func connectDesk() {
-        desk.connect(desktopShell)
+        let shell = desktopShell
+        desk.connect(showsAppsPage ? nil : shell)
+        macDesk.connect(showsAppsPage ? shell : nil)
     }
 
-    /// Shows the windows, now and in later sessions with this computer, or stops. Signs in over SSH
+    /// Asks a saved Mac without a hardware address for its own, once SSH is signed in to it, so
+    /// that it can be woken later. A Linux desktop or a VNC server is left to the user.
+    private func learnWakeAddress(over shell: any SSHSessionHandle) {
+        guard computer.mayLearnWakeAddress, !computer.isDemo, computer.backendID == BackendID.appleScreenSharing,
+              info?.desktopEnvironment != .hyprland, let repository = dependencies.repository,
+              repository.record(id: computer.id) != nil
+        else { return }
+        // Not tied to the connection attempt: the shell belongs to Files, and the computer is the same.
+        let host = computer.host
+        Task { [weak self] in
+            guard let output = try? await shell.run(MacHardwareAddressQuery.command),
+                  let address = MacHardwareAddressQuery.address(in: String(decoding: output, as: UTF8.self), savedAt: host),
+                  let self, repository.learnWakeAddress(address, id: self.computer.id)
+            else { return }
+            self.computer.wakeAddress = address
+        }
+    }
+
+    /// Shows the windows or apps, now and in later sessions with this computer, or stops. Signs in over SSH
     /// if nobody has. Stopping leaves the connection to Files, which may be using it.
     public func setShowsWindows(_ shows: Bool) {
         if shows {
@@ -1169,7 +1241,7 @@ public final class SessionModel: Identifiable {
             }
             await self?.files.waitUntilSettled()
             guard let self, self.attempt == token, !Task.isCancelled else { return }
-            let works = await self.desk.look()
+            let works = self.showsAppsPage ? await self.macDesk.look() : await self.desk.look()
             guard self.attempt == token, !Task.isCancelled else { return }
             self.windowSignIn = nil
             if works {
@@ -1180,21 +1252,27 @@ public final class SessionModel: Identifiable {
             self.wantsWindows = wantedBefore && !self.files.wasTurnedDown
             // A server that could not be reached may be back by the time the app is, or the strip.
             self.mayReopenWindows = self.wantsWindows && self.files.shell == nil
-            let message = self.files.signInFailure ?? (self.files.shell == nil ? nil
+            let isMac = self.showsAppsPage
+            let message = self.files.signInFailure ?? (self.files.shell == nil ? nil : isMac
+                ? String(localized: "MiniBook signed in, but couldn’t ask the Mac for its apps.", bundle: #bundle)
                 : String(localized: "MiniBook signed in, but couldn’t ask Hyprland for its windows.", bundle: #bundle))
             if !self.wantsWindows { self.connectDesk() }
             // Behind another sheet it would wait unseen.
-            if isRequested, self.files.wasRefused, self.files.usesChosenKey, self.canPresent(.composeText) {
+            // Only Omarchy has a terminal a shortcut opens, to add the key in.
+            if isRequested, !isMac, self.files.wasRefused, self.files.usesChosenKey, self.canPresent(.composeText) {
                 self.windowSetup = WindowSetup(problem: delay == nil ? nil
                     : String(localized: "“\(self.title)” still didn’t accept this iPhone. If its screen was locked, unlock it and try again. Otherwise check in the terminal that the command ran without an error, and as the user you sign in as.", bundle: #bundle))
             } else if isRequested, let message {
-                self.show(SessionBanner(kind: .information, title: String(localized: "Windows Aren’t Available", bundle: #bundle), message: message))
+                let title = isMac ? String(localized: "Apps Aren’t Available", bundle: #bundle) : String(localized: "Windows Aren’t Available", bundle: #bundle)
+                self.show(SessionBanner(kind: .information, title: title, message: message))
             }
         }
     }
 
     /// Set while the computer does not know this device's SSH key and the user can have MiniBook add it.
-    public private(set) var windowSetup: WindowSetup?
+    public private(set) var windowSetup: WindowSetup? {
+        didSet { if windowSetup != nil { cancelDictation() } }
+    }
 
     /// How long a terminal takes to open, and a second tap on the button that opened it to come.
     static let terminalDelay: Duration = .seconds(1)
@@ -1348,6 +1426,107 @@ public final class SessionModel: Identifiable {
         }
     }
 
+    // MARK: Apps
+
+    /// A Mac's running apps have a page of the deck. They are asked for over SSH, and without it the
+    /// page has the keys that do the same to the app in front. Not for the practice desktop.
+    public var showsAppsPage: Bool {
+        info != nil && info?.desktopEnvironment != .hyprland && kind?.isMac == true && !computer.observeOnly && !computer.isDemo
+    }
+
+    /// The bundle identifier of the app in front on a Mac, as last seen over SSH. Kept up to date only
+    /// while the Apps page is on screen.
+    public var frontAppID: MacState.App.ID? { macDesk.state?.frontApp }
+
+    /// Brings an app of the Mac to the front, showing it again if it was hidden.
+    public func switchToApp(_ app: MacState.App.ID) {
+        guard acceptsInput else { return }
+        macDesk.activate(app)
+    }
+
+    public func hideApp(_ app: MacState.App.ID) {
+        guard acceptsInput else { return }
+        macDesk.hide(app)
+    }
+
+    /// Asks an app to quit, as its Quit command would: one with unsaved work asks about it on the Mac.
+    public func quitApp(_ app: MacState.App.ID) {
+        guard acceptsInput else { return }
+        macDesk.quit(app)
+    }
+
+    /// Whether the Mac can be put to sleep from here: only over SSH.
+    public var canSleepMac: Bool { acceptsInput && macDesk.state != nil && !macDesk.isGoingToSleep }
+
+    /// Puts the Mac to sleep and ends the session. Any connection wakes a sleeping Mac, so nothing is
+    /// left open or dialled again until the user connects.
+    public func sleepMac() {
+        guard canSleepMac, let session else { return }
+        Task { [weak self] in
+            await self?.macDesk.sleep { self?.endAsleep(session) }
+        }
+    }
+
+    /// The Mac that `asleep` was a session with has been put to sleep. The session may have been lost
+    /// meanwhile, and be on its way back.
+    private func endAsleep(_ asleep: any RemoteSession) {
+        switch phase {
+        case .connected where session === asleep: break
+        case .reconnecting: break
+        default: return
+        }
+        connectTask?.cancel()
+        connectTask = nil
+        attempt += 1
+        heldReconnect = nil
+        endResuming()
+        prompts.cancelPending()
+        // First, so that Files does not go on to list what is on a connection of its own.
+        files.signOut()
+        let ending = session
+        if ending != nil {
+            releaseAllInput(notifyingRemote: true)
+            captureThumbnail()
+            tearDownSession()
+        }
+        let ssh = takeTunnel()
+        phase = .ended(.userInitiated)
+        Task {
+            await ending?.disconnect()
+            await ssh?.close()
+        }
+    }
+
+    /// Whether ``perform(_:)`` would do anything. While the apps are shown, Hide and
+    /// Quit act on the app in front over SSH, so they need one that can be hidden or quit.
+    public func canPerform(_ shortcut: MacShortcut) -> Bool {
+        guard acceptsInput else { return false }
+        switch shortcut {
+        case .hide, .quit:
+            guard let state = macDesk.state else { return true }
+            guard let front = state.apps.first(where: { $0.id == state.frontApp }) else { return false }
+            return shortcut == .hide ? !front.isHidden : front.canQuit
+        case .appSwitcher, .spotlight, .missionControl:
+            return true
+        }
+    }
+
+    /// Presses a Mac shortcut. Hide and Quit go over SSH to the app shown in front, where apps are shown.
+    public func perform(_ shortcut: MacShortcut) {
+        guard canPerform(shortcut) else { return }
+        switch shortcut {
+        case .hide, .quit:
+            // The keys would act on whichever app the Mac has brought forward since, unseen here.
+            guard let front = macDesk.state?.frontApp else { break }
+            shortcut == .hide ? macDesk.hide(front) : macDesk.quit(front)
+            return
+        case .appSwitcher, .spotlight, .missionControl:
+            break
+        }
+        perform(shortcut.shortcut)
+        macDesk.changeSent()
+    }
+
     // MARK: User intents — session
 
     /// Stops a connection attempt, or disconnects, and closes the session.
@@ -1371,9 +1550,16 @@ public final class SessionModel: Identifiable {
         }
     }
 
-    /// Starts over after a failure or an ended session.
+    /// Starts over after a failure or an ended session, as the user asked.
     public func reconnect() {
+        startOver(asked: true)
+    }
+
+    /// Starts over. Only when the user asks may a computer that lost its session be woken: a Mac
+    /// that stopped answering in a session may have been put to sleep from it.
+    private func startOver(asked: Bool) {
         guard session == nil, connectTask == nil else { return }
+        if asked { mayWake = true }
         heldReconnect = nil
         endResuming()
         networkRetries = 0
@@ -1458,14 +1644,17 @@ public final class SessionModel: Identifiable {
             // Tailscale can be turned on from Control Center, without leaving the app.
             let before = tailscaleStatus
             updateTailscaleStatus()
-            if tailscaleStatus == .connected, before != .connected { reconnect() }
+            if tailscaleStatus == .connected, before != .connected { startOver(asked: false) }
         }
     }
 
     public func sceneDidEnterBackground() {
         isInBackground = true
+        // The microphone is not left listening for a screen nobody sees.
+        cancelDictation()
         // Not even Picture in Picture shows the windows' names.
         desk.setPaused(true)
+        macDesk.setPaused(true)
         holdWindowSignIn()
         updateDormancy()
         settlePictureInPicture()
@@ -1516,9 +1705,11 @@ public final class SessionModel: Identifiable {
         dialHeldReconnect()
         desk.suspectConnection()
         desk.setPaused(false)
+        macDesk.suspectConnection()
+        macDesk.setPaused(false)
         reopenWindows()
         // The user may have been away to turn on Tailscale, or Wi-Fi.
-        if wasInBackground, hasFailedToReachHost { reconnect() }
+        if wasInBackground, hasFailedToReachHost { startOver(asked: false) }
     }
 
     /// Somebody can see the session again. A connection that ended meanwhile is dialled again at
@@ -1666,6 +1857,8 @@ public final class SessionModel: Identifiable {
             let ssh = takeTunnel()
             attempt += 1
             heldReconnect = 0
+            // The Mac may be put to sleep before the app returns: see ``mayWake``.
+            mayWake = false
             phase = .reconnecting(attempt: 1)
             await session.disconnect()
             await ssh?.close()
@@ -1976,6 +2169,7 @@ public final class SessionModel: Identifiable {
 
     public func setFilesPresented(_ presented: Bool) {
         guard !presented || uiState.presentedTool == nil && windowSetup == nil else { return }
+        if presented { cancelDictation() }
         uiState.isFilesPresented = presented
     }
 
@@ -1991,6 +2185,7 @@ public final class SessionModel: Identifiable {
         guard tool != uiState.presentedTool else { return }
         if let tool {
             guard canPresent(tool) else { return }
+            cancelDictation()
             releaseAllInput()
         }
         uiState.presentedTool = tool
@@ -2007,7 +2202,10 @@ public final class SessionModel: Identifiable {
     /// keyboard from the remote display, so whatever is held there is let go of first.
     public func setPasswordEntryPresented(_ presented: Bool) {
         guard presented != uiState.isPasswordEntryPresented, (acceptsInput && uiState.presentedTool == nil) || !presented else { return }
-        if presented { releaseAllInput() }
+        if presented {
+            cancelDictation()
+            releaseAllInput()
+        }
         uiState.isPasswordEntryPresented = presented
         if uiState.deckSurface == nil { setDeckOverlap(0) }
     }
@@ -2474,6 +2672,9 @@ public final class SessionModel: Identifiable {
             perform(OmarchyShortcut.menu)
         } else if case .modifier(let modifier) = key.role {
             tapModifier(modifier, side: key.modifierSide)
+        } else if case .system(let system) = key.role, !keyboard.modifiers.contains(.function) {
+            // Once, however long it is held: it does not repeat.
+            perform(system.shortcut)
         } else {
             guard beginKeyPress(key.key, source: .onScreen) else { return }
         }
@@ -2715,6 +2916,166 @@ public final class SessionModel: Identifiable {
         }
     }
 
+    // MARK: Dictation
+
+    /// Live dictation while it runs, or after it has failed until the failure is dismissed.
+    public private(set) var dictation: DictationState? {
+        didSet { if dictationPhase != dictation?.phase { dictationPhase = dictation?.phase } }
+    }
+    /// ``dictation``'s phase, kept apart so that the session's controls are not drawn again at every
+    /// word heard.
+    public private(set) var dictationPhase: DictationState.Phase?
+    @ObservationIgnored private var dictationRun: DictationRun?
+    @ObservationIgnored private var dictationTask: Task<Void, Never>?
+    @ObservationIgnored private var dictationTimeout: Task<Void, Never>?
+    /// Counts runs, so that a late event from an ended run is ignored.
+    @ObservationIgnored private var dictationGeneration = 0
+
+    /// Dictation is possible on this device and this session takes input.
+    public var offersDictation: Bool { dependencies.dictation != nil && acceptsInput }
+
+    /// Dictation runs, from starting until its last words settle.
+    public var isDictating: Bool {
+        switch dictationPhase {
+        case .starting, .listening, .finishing: true
+        case .failed, nil: false
+        }
+    }
+
+    /// Nothing else has the keyboard or the screen's attention.
+    public var canStartDictation: Bool {
+        offersDictation && !isDictating && !remoteAsksForPassword
+            && uiState.presentedTool == nil
+            && !uiState.isPasswordEntryPresented && !uiState.isFilesPresented && prompts.pending == nil
+            && windowSetup == nil
+    }
+
+    /// Spoken words are not typed into a password field or the lock screen, where they would be
+    /// hidden as they went in, and a spoken password would be shown in the dictation bar.
+    private var remoteAsksForPassword: Bool {
+        isRemoteScreenLocked || isRemoteSecureInputActive || secureInputSettling != nil
+    }
+
+    /// Starts listening. Each phrase is typed at the remote cursor once the recogniser settles it.
+    public func startDictation() {
+        guard canStartDictation, let engine = dependencies.dictation, let session else { return }
+        cancelDictation()
+        // Another window's session gives the microphone up, or the same words would go to both.
+        if let other = dependencies.dictationMicrophone.listener, other !== self { other.cancelDictation() }
+        dependencies.dictationMicrophone.listener = self
+        releaseAllInput()
+        dictationGeneration += 1
+        let generation = dictationGeneration
+        let run = engine.start()
+        dictation = DictationState()
+        dictationRun = run
+        dictationTask = Task { [weak self, weak session] in
+            do {
+                for try await event in run.events {
+                    guard let self, self.dictationGeneration == generation else { return }
+                    self.dictationReceived(event, from: session)
+                }
+                self?.dictationEnded(generation, failure: nil)
+            } catch {
+                self?.dictationEnded(generation, failure: error as? DictationFailure ?? .interrupted)
+            }
+        }
+    }
+
+    /// Closes the microphone. Words already heard are typed once they settle, briefly; a failure is
+    /// dismissed.
+    public func stopDictation() {
+        guard let state = dictation else { return }
+        switch state.phase {
+        case .listening:
+            dictationRun?.finish()
+            settleDictation()
+        case .starting, .failed:
+            cancelDictation()
+        case .finishing:
+            break
+        }
+    }
+
+    /// The microphone is closed: the last words are waited for, but not for long.
+    private func settleDictation() {
+        dictation?.phase = .finishing
+        let generation = dictationGeneration
+        let clock = dependencies.clock
+        let timeout = dependencies.dictationFinishTimeout
+        dictationTimeout = Task { [weak self] in
+            try? await clock.sleep(for: timeout)
+            guard !Task.isCancelled, let self, self.dictationGeneration == generation else { return }
+            let saysWhy = self.dictation?.endsUnexpectedly == true
+            self.cancelDictation()
+            if saysWhy {
+                var state = DictationState()
+                state.phase = .failed(.interrupted)
+                self.dictation = state
+                // As after any failure: another window's Dictate dismisses it.
+                self.dependencies.dictationMicrophone.listener = self
+            }
+        }
+    }
+
+    /// Ends dictation at once, typing nothing more.
+    private func cancelDictation() {
+        guard dictation != nil || dictationTask != nil else { return }
+        dictationGeneration += 1
+        dictationTask?.cancel()
+        dictationTask = nil
+        dictationTimeout?.cancel()
+        dictationTimeout = nil
+        dictationRun = nil
+        dictation = nil
+        if dependencies.dictationMicrophone.listener === self { dependencies.dictationMicrophone.listener = nil }
+    }
+
+    /// `connection` is the session dictation began on, while it lasts.
+    private func dictationReceived(_ event: DictationEvent, from connection: (any RemoteSession)?) {
+        guard acceptsInput, let session, let connection, session === connection else {
+            cancelDictation()
+            return
+        }
+        switch event {
+        case .listening:
+            if dictation?.phase == .starting { dictation?.phase = .listening }
+        case .finishing:
+            guard dictation?.phase == .listening else { return }
+            dictation?.endsUnexpectedly = true
+            settleDictation()
+        case .segment(let segment):
+            // A password field that has only just taken focus: the words go nowhere, rather than
+            // into it. Once it keeps focus, dictation ends.
+            guard !remoteAsksForPassword else { return }
+            guard let text = dictation?.transcript.receive(segment) else { return }
+            // Dictated words are words: a modifier latched, held on a hardware keyboard or still down
+            // from a shortcut would turn them into shortcuts (⌘Q).
+            finishShortcut()
+            pendingModifiers.removeAll()
+            if !uiState.modifiers.isEmpty { send(updateLatch { $0.releaseAll() }) }
+            if !keyboard.hardwareModifiers.subtracting(.capsLock).isEmpty { sendKeyPresses(keyboard.releaseAll()) }
+            insertText(text)
+        }
+    }
+
+    private func dictationEnded(_ generation: Int, failure: DictationFailure?) {
+        guard generation == dictationGeneration else { return }
+        dictationTask = nil
+        dictationRun = nil
+        dictationTimeout?.cancel()
+        dictationTimeout = nil
+        if let failure {
+            dictation?.phase = .failed(failure)
+        } else if dictation?.endsUnexpectedly == true {
+            // Typed what it heard, but did not stop because it was asked to.
+            dictation?.phase = .failed(.interrupted)
+        } else {
+            dictation = nil
+            if dependencies.dictationMicrophone.listener === self { dependencies.dictationMicrophone.listener = nil }
+        }
+    }
+
     // MARK: Keyboard input
 
     /// Text from the software keyboard, an input method or dictation.
@@ -2772,6 +3133,13 @@ public final class SessionModel: Identifiable {
         let held = keyboard.modifiers
         let capitalized = held.contains(.capsLock) && key.label.first?.isLetter == true
         return held.hasShift || capitalized ? shifted : key.label
+    }
+
+    /// What assistive technologies call a deck key: a top-row key is its F-key while fn is in
+    /// effect, because that is what it then sends.
+    public func deckAccessibilityName(for key: MacKeyboardLayout.Key) -> String {
+        if case .system = key.role, keyboard.modifiers.contains(.function) { return key.label }
+        return key.accessibilityName
     }
 
     /// A key went down, on the on-screen keyboard or a hardware one. Auto-repeats from the system

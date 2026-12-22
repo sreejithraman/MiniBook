@@ -63,6 +63,8 @@ public struct ComputerConfiguration: Sendable, Hashable, Codable, Identifiable {
     private var secondDisplay: Bool?
     private var passwordStorage: SecretProtection?
     private var awayAddress: String?
+    /// Saved as text, so that a value this version can't read never costs the whole computer.
+    private var wakeOnLAN: String?
 
     /// How the computer's saved passwords are kept (the remote-desktop one and its SSH ones), and
     /// the marks kept beside them. Never in iCloud Keychain, since the computer is not either.
@@ -84,6 +86,25 @@ public struct ComputerConfiguration: Sendable, Hashable, Codable, Identifiable {
         get { awayAddress ?? "" }
         set { awayAddress = newValue.isEmpty ? nil : newValue }
     }
+
+    /// The hardware address of the computer's Wi-Fi or Ethernet interface, for waking it on this
+    /// network (``WakeOnLAN``). `nil` means it can't be woken. Typed in, or read from a Mac over
+    /// SSH.
+    public var wakeAddress: HardwareAddress? {
+        get { wakeOnLAN.flatMap(HardwareAddress.init) }
+        set { wakeOnLAN = newValue?.description }
+    }
+
+    /// Whether a hardware address may be filled in for the computer: it never had one. One the
+    /// user removed stays removed, and one this version can't read stays as it is.
+    var mayLearnWakeAddress: Bool { wakeOnLAN == nil }
+
+    /// Takes the hardware address away so that it stays away: none is filled in over SSH later.
+    mutating func removeWakeAddress() { wakeOnLAN = "" }
+
+    /// Gives the computer the hardware address `other` has, whatever that is: one, none, one
+    /// removed, or one this version can't read.
+    mutating func takeWakeAddress(from other: ComputerConfiguration) { wakeOnLAN = other.wakeOnLAN }
 
     /// Fit This Device: ask for a Retina (2x) display wherever the Mac makes one for the pane's
     /// shape, the picture then scaled to fit; off, a 1x display of the device's own pixels.

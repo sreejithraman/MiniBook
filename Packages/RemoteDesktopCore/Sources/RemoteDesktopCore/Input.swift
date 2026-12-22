@@ -98,6 +98,28 @@ public struct KeyCode: RawRepresentable, Sendable, Hashable, Codable {
     /// The Globe / fn key. Not part of the HID keyboard page; this value is private to MiniBook.
     public static let function = KeyCode(rawValue: 0xFF01)
 
+    /// The Mission Control key of a Mac keyboard (F3 on a MacBook). Not part of the HID keyboard
+    /// page either: a Mac's Screen Sharing takes it as a keysym of Apple's own.
+    public static let missionControl = KeyCode(rawValue: 0xFF10)
+    /// The Do Not Disturb key of a Mac keyboard (F6 on a MacBook). It has no keysym: a Mac takes it
+    /// only as its own key code (``macKeyCode``), which sealed input can carry.
+    public static let doNotDisturb = KeyCode(rawValue: 0xFF11)
+    /// The Dictation key of a Mac keyboard (F5 on a MacBook), which a Mac takes the same way.
+    public static let dictation = KeyCode(rawValue: 0xFF12)
+    /// The display brightness keys of a Mac keyboard (F1 and F2 on a MacBook), taken the same way.
+    public static let brightnessDown = KeyCode(rawValue: 0xFF13), brightnessUp = KeyCode(rawValue: 0xFF14)
+
+    /// A Mac keyboard's own virtual key code, for a key a Mac takes no other way.
+    public var macKeyCode: UInt16? {
+        switch self {
+        case .brightnessUp: 144
+        case .brightnessDown: 145
+        case .dictation: 176
+        case .doNotDisturb: 178
+        default: nil
+        }
+    }
+
     /// The modifier flag this key toggles while held, if it is a modifier key.
     public var modifier: KeyModifiers? {
         switch self {

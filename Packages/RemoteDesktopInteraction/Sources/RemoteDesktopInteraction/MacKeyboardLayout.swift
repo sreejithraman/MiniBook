@@ -15,6 +15,9 @@ public struct MacKeyboardLayout: Sendable, Hashable {
             case modifier(ModifierLatch.Modifier)
             /// F1 … F12.
             case function
+            /// A key of a MacBook's top row that the Mac acts on itself. ``Key/key`` is the F-key in
+            /// its place, for fn.
+            case system(MacSystemKey)
             /// esc, tab, return, delete, space, the arrows and caps lock.
             case editing
         }
@@ -172,6 +175,27 @@ public struct MacKeyboardLayout: Sendable, Hashable {
             ]
         ),
     ])
+
+    /// ``ansi`` with a MacBook's top row: the keys a Mac acts on itself, through Screen Sharing, in
+    /// place of their F-keys. fn turns each back into its F-key.
+    ///
+    /// ```
+    /// esc [Brightness Down] [Brightness Up] [Mission Control] [Spotlight] [Dictation] [Do Not Disturb] F7 … F12
+    /// ```
+    public static let ansiWithSystemRow = ansi(systemKeys: Set(MacSystemKey.allCases))
+
+    /// ``ansi`` with these of a MacBook's top-row keys in place of their F-keys.
+    public static func ansi(systemKeys: Set<MacSystemKey>) -> MacKeyboardLayout {
+        var layout = ansi
+        layout.rows[0].keys = layout.rows[0].keys.map { key in
+            guard let system = systemKeys.first(where: { $0.functionKey == key.key }) else { return key }
+            var replaced = key
+            replaced.role = .system(system)
+            replaced.accessibilityName = system.title
+            return replaced
+        }
+        return layout
+    }
 
     /// ``ansi`` without the function row, for short panes. fn plus the number row still reaches
     /// F1 … F12 through the fn layer.

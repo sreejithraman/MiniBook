@@ -19,12 +19,16 @@ struct LibraryView: View {
     @State private var pendingDeletion: LibraryModel.Item?
     @State private var showsSettings = false
     @State private var showsSSHKeys = false
+    /// The computer last woken, while the note saying so is up.
+    @State private var wokenComputer: WokenComputer?
+    @State private var wakeFailure: WakeFailure?
     private let addComputerTip = AddComputerTip()
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var library: LibraryModel { environment.library }
     private var sessions: SessionStore { environment.sessions }
@@ -43,6 +47,32 @@ struct LibraryView: View {
                 editor = nil
                 library.delete(model.configuration.id)
             }
+        }
+        .overlay(alignment: .bottom) {
+            if let woken = wokenComputer {
+                Label(woken.note, systemImage: "power")
+                    .font(.callout.weight(.medium))
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .glassEffect(.regular, in: .capsule)
+                    .padding(.horizontal)
+                    .padding(.bottom, 24)
+                    .allowsHitTesting(false)
+                    .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                    .accessibilityIdentifier("wake-sent")
+            }
+        }
+        .animation(.default, value: wokenComputer)
+        .task(id: wokenComputer) {
+            guard let woken = wokenComputer else { return }
+            // Waking again replaces the note, and its time starts over.
+            do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            if wokenComputer == woken { wokenComputer = nil }
+        }
+        .alert("Couldn’t Wake “\(wakeFailure?.name ?? "")”", isPresented: Binding(get: { wakeFailure != nil }, set: { if !$0 { wakeFailure = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(wakeFailure?.explanation ?? "")
         }
         .sheet(item: $helpTopic) { topic in
             HelpSheet(topic: topic)
@@ -307,6 +337,9 @@ struct LibraryView: View {
     @ViewBuilder
     private func contextMenu(for item: LibraryModel.Item) -> some View {
         Button("Connect", systemImage: "play") { connect(item.configuration) }
+        if item.configuration.wakeAddress != nil {
+            Button("Wake", systemImage: "power") { wake(item) }
+        }
         Button("Edit", systemImage: "pencil") { editor = library.editor(for: item.id) }
         Button("Duplicate", systemImage: "plus.square.on.square") { library.duplicate(item.id) }
         Divider()
@@ -332,11 +365,39 @@ struct LibraryView: View {
         pendingDeletion = nil
         showsSettings = false
         showsSSHKeys = false
+        wakeFailure = nil
+    }
+
+    private func wake(_ item: LibraryModel.Item) {
+        let name = item.configuration.displayName
+        Task {
+            do throws(WakeError) {
+                guard try await library.wake(item.id) else { return }
+                // A new note each time, so that waking again keeps it up for its full time.
+                let woken = WokenComputer(name: name)
+                wokenComputer = woken
+                AccessibilityNotification.Announcement(woken.note).post()
+            } catch {
+                wakeFailure = WakeFailure(name: name, explanation: error.explanation)
+            }
+        }
     }
 
     private func connect(_ configuration: ComputerConfiguration, kind: ComputerKind? = nil) {
         sessions.open(configuration, kind: kind)
     }
+}
+
+private struct WokenComputer: Hashable {
+    let id = UUID()
+    var name: String
+
+    var note: String { String(localized: "Wake Sent to “\(name)”") }
+}
+
+private struct WakeFailure: Hashable {
+    var name: String
+    var explanation: String
 }
 
 extension HelpTopic: @retroactive Identifiable {

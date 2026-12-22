@@ -61,6 +61,8 @@ targets:
         NSHumanReadableCopyright: "MiniBook © 2026 MiniBook contributors. Marionette © 2026 Turing Software, LLC."
         NSLocalNetworkUsageDescription: "MiniBook uses the local network to find computers near you and to connect to them."
         NSFaceIDUsageDescription: "MiniBook uses Face ID to unlock the passwords and SSH keys you protect with it."
+        NSMicrophoneUsageDescription: "MiniBook listens while you dictate, to type what you say on the computer. The audio isn’t saved."
+        NSSpeechRecognitionUsageDescription: "MiniBook recognises what you say on this device and types it on the computer you’re connected to."
         NSBonjourServices:
           - _rfb._tcp
           - _ssh._tcp

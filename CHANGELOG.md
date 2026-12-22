@@ -9,11 +9,33 @@ made from the section for its version, so write entries as plain text for tester
 - Connect to a computer without opening MiniBook first. Ask Siri to "Connect to Studio Mac in
   MiniBook", or use the Connect to Computer and Disconnect actions in Shortcuts. Add the Computers
   widget to your Home Screen for the ones you used last, or a Connect control to Control Center,
-  the Lock Screen or the Action button. Tap one to connect.
+  the Lock Screen or the Action button. Tap one to connect. If you're editing a computer, writing
+  text to send or adding an SSH key at the time, MiniBook asks before it discards that.
+- On a Mac, a new Apps page sits beside the keyboard and trackpad. With Remote Login turned on in the
+  Mac's Sharing settings, tap Show Apps to sign in over SSH: it lists the Mac's running apps with
+  their icons. Tap one to bring it to the front, or touch and hold it to hide or quit it. It also
+  shows the Mac's battery and has a Sleep button, which puts the Mac to sleep and disconnects.
+  Without SSH, its keys still switch apps, hide or quit the app in front, and open Spotlight and
+  Mission Control.
+- On a Mac, the laptop keyboard's top row now works like a MacBook's: display brightness, Mission
+  Control, Spotlight, the Mac's own Dictation and Do Not Disturb. Each tap on a brightness key is
+  one step. Need the F-key instead? Tap fn first, or hold it. Where MiniBook can't send brightness,
+  Dictation or Do Not Disturb, those keys stay F-keys. So do the volume and media keys, which
+  Screen Sharing doesn't pass on.
+- Dictate on the remote computer: choose Dictate in More and speak. Each phrase is typed at the
+  cursor as soon as MiniBook is sure of it, and a bar at the top shows what it heard. Tap Stop to
+  finish. Speech is recognised on your device, the audio isn't saved, and dictation never presses
+  Return, so nothing is sent or run until you choose.
 - When your Mac shows its lock screen or asks for a password, MiniBook offers Unlock (or Fill
   Password) at the top of the screen. Tap it to type the Mac's saved password, after Face ID if
   you set the password to need it. MiniBook doesn't press Return for you, so press it yourself to
   sign in.
+- MiniBook can wake a Mac that's asleep on the same network. Add its MAC address under Connection
+  when you edit the computer, or sign in to Files over SSH once and MiniBook fills it in. Then
+  choose Wake from the computer's menu in the library. MiniBook also tries a wake when you connect to
+  a Mac that doesn't answer. For now the wake goes straight to the Mac's IP address, so save it by
+  its IP address and turn on "Wake for network access" on the Mac. Waking it by its network name is
+  coming.
 - Each computer now shows what it is beside its name: a MacBook, iMac, Mac mini, Mac Studio or Mac
   Pro, or the Omarchy logo for an Omarchy desktop. Macs on your network say which Mac they are, so
   even one you haven't connected to yet gets its icon. VoiceOver reads it too.

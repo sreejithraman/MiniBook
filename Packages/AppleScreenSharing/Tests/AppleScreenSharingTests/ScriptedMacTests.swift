@@ -481,7 +481,7 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
         let session = try await Self.sendsInputAtOnce.connect(request(transport))
         let server = transport.latest
         #expect(server.record.withLock { $0.srpLogins.map(\.proofAccepted) } == [true])
-        #expect(session.info.isServerAuthenticated && session.info.isEncrypted)
+        #expect(session.info.isServerAuthenticated && session.info.isEncrypted && !session.info.takesMacKeys)
         let display = try #require(session.layout.displays.first)
         #expect(colours(of: try #require(await session.frames(for: display.id).next())) == expected(width: 64, height: 48))
 
@@ -1081,6 +1081,27 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
         await until("the mode") { mac.record.withLock { $0.messages.contains(.mode(0)) } }
         let tail = mac.record.withLock { Array($0.messages.suffix(2)) }
         #expect(tail == [.key(keysym: 0xffeb, isDown: false), .mode(0)])
+        await session.disconnect()
+    }
+
+    /// A Mac acts on Apple's own keysyms at every event, so Mission Control goes once, as a press,
+    /// and is not held: a second press goes too, and letting go of everything sends nothing.
+    @Test func missionControlIsSentAsOnePressEachTime() async throws {
+        let transport = ScriptedMacTransport()
+        let session = try await Self.sendsInputAtOnce.connect(request(transport))
+        let mac = transport.latest
+        #expect(session.info.takesMacKeys)
+        for _ in 0..<2 {
+            session.input.send(.key(KeyEvent(key: .missionControl, phase: .down)))
+            session.input.send(.key(KeyEvent(key: .missionControl, phase: .up)))
+        }
+        session.input.send(.releaseAll)
+        session.input.send(.key(KeyEvent(key: .a, characters: "a", charactersIgnoringModifiers: "a", phase: .down)))
+        func keys() -> [ScriptedMac.Received] {
+            mac.record.withLock { $0.messages.filter { if case .key = $0 { true } else { false } } }
+        }
+        await until("the keys") { keys().count >= 3 }
+        #expect(keys() == [.key(keysym: 0x1008_fd02, isDown: true), .key(keysym: 0x1008_fd02, isDown: true), .key(keysym: 0x61, isDown: true)])
         await session.disconnect()
     }
 

@@ -20,18 +20,24 @@ struct WorkspaceStrip: View {
     private static let minimumCurrent: CGFloat = 140
 
     var body: some View {
+        let context = session.commandContext
         HStack(spacing: Self.spacing) {
-            Button { act { session.pressKey(.escape) } } label: {
-                Text("esc").font(.system(.footnote, design: .rounded))
+            ForEach(SessionCommandCatalog.workspaceStripLeading(in: context), id: \.self) { command in
+                Button { act { session.run(command) } } label: {
+                    Text(command.keyCap ?? command.title).font(.system(.footnote, design: .rounded))
+                }
+                .frame(width: 50)
+                .accessibilityLabel(command.title)
+                .accessibilityIdentifier(command.stripIdentifier ?? "")
             }
-            .frame(width: 50)
-            .accessibilityLabel("Escape")
-            .accessibilityIdentifier("strip-escape")
             workspaces
-            if session.desk.state == nil, session.offersWindows { showWindows }
-            action(.fullScreen, icon: Image(systemName: "arrow.up.left.and.arrow.down.right"))
-            action(.close, icon: Image(systemName: "xmark"))
-            action(.menu, icon: Image(.omarchy))
+            ForEach(SessionCommandCatalog.workspaceStripActions(in: context, seesWindows: session.desk.state != nil), id: \.self) { command in
+                if command == .showWindows {
+                    showWindows
+                } else {
+                    action(command)
+                }
+            }
         }
         .buttonStyle(KeyCapButtonStyle())
         .frame(height: Self.height)
@@ -100,29 +106,33 @@ struct WorkspaceStrip: View {
 
     /// Where the windows would be. Turning them off again is in the More menu.
     private var showWindows: some View {
-        Button { session.setShowsWindows(true) } label: {
+        let command = SessionCommand.showWindows
+        let symbol = command.systemImage ?? ""
+        return Button { session.setShowsWindows(true) } label: {
             if session.isOpeningWindows {
                 ProgressView()
             } else {
-                Image(systemName: "macwindow.on.rectangle").font(.system(size: 16, weight: .medium))
+                Image(systemName: symbol).font(.system(size: 16, weight: .medium))
             }
         }
         .frame(width: Self.button)
-        .disabled(session.showsWindows)
-        .accessibilityLabel("Show Windows")
+        .disabled(session.isOn(command))
+        .accessibilityLabel(command.title)
         .accessibilityHint("Signs in over SSH to show each workspace’s windows")
-        .accessibilityShowsLargeContentViewer { Label("Show Windows", systemImage: "macwindow.on.rectangle") }
-        .accessibilityIdentifier("strip-show-windows")
+        .accessibilityShowsLargeContentViewer { Label(command.title, systemImage: symbol) }
+        .accessibilityIdentifier(command.stripIdentifier ?? "")
     }
 
-    private func action(_ action: OmarchyShortcut, icon: Image) -> some View {
-        Button { act { session.perform(action) } } label: {
+    private func action(_ command: SessionCommand) -> some View {
+        // Omarchy's own mark where the command has no symbol.
+        let icon = command.systemImage.map { Image(systemName: $0) } ?? Image(.omarchy)
+        return Button { act { session.run(command) } } label: {
             icon.font(.system(size: 16, weight: .medium))
         }
         .frame(width: Self.button)
-        .accessibilityLabel(action.shortcut.title)
-        .accessibilityShowsLargeContentViewer { Label { Text(action.shortcut.title) } icon: { icon } }
-        .accessibilityIdentifier("strip-\(action)")
+        .accessibilityLabel(command.title)
+        .accessibilityShowsLargeContentViewer { Label { Text(command.title) } icon: { icon } }
+        .accessibilityIdentifier(command.stripIdentifier ?? "")
     }
 
     private func act(_ body: () -> Void) {

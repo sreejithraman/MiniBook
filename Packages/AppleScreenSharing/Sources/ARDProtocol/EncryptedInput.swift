@@ -26,6 +26,11 @@ public enum EncryptedInputEvent {
     /// goes by: with `03` and those fields zero, ⌘Space did nothing on macOS 27.0.1, while `00`
     /// and `01` typed as a plain key event does.
     public static let plainFlags: UInt8 = 0x00
+    /// The flag byte of a key event that carries a Mac keyboard's own key code, which the Mac then
+    /// posts as it is (``keyBlock(keysym:isDown:elapsedMicroseconds:keyCode:)``).
+    public static let keyCodeFlags: UInt8 = 0x03
+    /// The keyboard type Screen Sharing.app sends with a key code.
+    public static let macKeyboardType: UInt16 = 0x5b
 
     /// A pointer event's block: six zero bytes, the microseconds since the event before it (what
     /// the Mac times double clicks by), the marker, the button mask (Apple's numbering: bit 0 left, bit 1 right, bit 2 centre), x, y.
@@ -43,14 +48,21 @@ public enum EncryptedInputEvent {
     /// A key event's block: the marker, the down flag, the keysym, the microseconds since the
     /// event before it, and six bytes Screen Sharing.app fills with its keyboard's type and the
     /// key's virtual code. Left zero, the Mac maps the keysym through its own layout, as it does
-    /// for a plain key event.
-    public static func keyBlock(keysym: UInt32, isDown: Bool, elapsedMicroseconds: UInt32) -> Data {
+    /// for a plain key event. With `keyCode` (sent with ``keyCodeFlags``) the Mac posts that key
+    /// code itself, whatever the keysym: the only way to keys with no keysym, such as Do Not Disturb.
+    public static func keyBlock(keysym: UInt32, isDown: Bool, elapsedMicroseconds: UInt32, keyCode: UInt16? = nil) -> Data {
         var writer = WireWriter(capacity: blockLength)
         writer.u8(0xff)
         writer.u8(isDown ? 1 : 0)
         writer.u32(keysym)
         writer.u32(elapsedMicroseconds)
-        writer.zeros(6)
+        if let keyCode {
+            writer.zeros(2)
+            writer.u16(macKeyboardType)
+            writer.u16(keyCode)
+        } else {
+            writer.zeros(6)
+        }
         return writer.data
     }
 
