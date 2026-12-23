@@ -107,6 +107,28 @@ final class MacSpacesTests: XCTestCase {
         }
     }
 
+    /// Added to the toolbar and tapped with the page closed.
+    @MainActor
+    func testAPinnedSpaceButtonSaysThatTheMacsShortcutsAreOff() throws {
+        try XCTSkipUnless(Self.hasSpaces)
+        let app = openSpaces("mac-spaces-off")
+        app.buttons["hide-panel"].waitToExist().tap()
+        XCTAssertTrue(app.element("mac-apps").waitForNonExistence(timeout: 5))
+        app.openToolbarEditor()
+        app.scrollEditor(to: app.buttons["add-system.spaceRight"]).tap()
+        app.buttons["close-toolbar-editor"].tap()
+        XCTAssertTrue(app.buttons["close-toolbar-editor"].waitForNonExistence(timeout: 5))
+        app.tapPinnedKey("system.spaceRight")
+        let title = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Space Shortcuts Are Off")).firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "space-shortcuts-off"
+        shot.lifetime = .keepAlways
+        add(shot)
+        // The key went all the same.
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 2 key presses"), "\(app.remoteDisplay.value ?? "")")
+    }
+
     // MARK: Steps
 
     @MainActor
