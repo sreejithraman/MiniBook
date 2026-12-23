@@ -43,6 +43,8 @@ public final class LibraryModel {
     private var discoveryTask: Task<Void, Never>?
     /// Identifiers of computers with an open session; supplied by the session store.
     public var activeComputerIDs: Set<UUID> = []
+    /// Called after an editor saved a computer, for a session with it that another window shows.
+    var onEdited: (() -> Void)?
 
     public init(
         repository: ComputerRepository, secrets: any SecretStore, discovery: any DiscoveryProvider, clock: any AppClock,
@@ -149,6 +151,7 @@ public final class LibraryModel {
             configuration: configuration, kind: kind, isNew: isNew, repository: repository, secrets: secrets, clock: clock, owner: owner, network: network
         ) { [weak self] in
             self?.reload()
+            self?.onEdited?()
         }
     }
 

@@ -10,7 +10,7 @@ public enum ComputerKind: String, Sendable, Hashable, CaseIterable {
     case macMini
     case macStudio
     case macPro
-    /// A Mac of unknown shape: one that spoke Apple's protocol but was never seen nearby.
+    /// A Mac of unknown shape: one that spoke Apple's protocol but hasn't said which it is, nearby or over SSH.
     case mac
     /// Omarchy's Hyprland desktop, shared by WayShare.
     case omarchy

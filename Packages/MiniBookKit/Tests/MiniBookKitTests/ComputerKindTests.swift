@@ -408,6 +408,22 @@ import Testing
         #expect(unknown.repository.record(id: unknown.computer.id)?.kind == nil)
         other.disconnect()
     }
+
+    /// iPad: one window shows the session while another edits its computer.
+    @Test func anOpenSessionShowsAChoiceSavedInAnotherWindow() async throws {
+        let environment = await AppEnvironment.make(arguments: ["-MiniBookUITestMode"], pasteboard: InMemoryPasteboard())
+        let item = try #require(environment.library.items.first)
+        let session = environment.sessions.open(item.configuration)
+        defer { session.disconnect() }
+        let learned = session.kind
+        #expect(learned == .macStudio && session.shownKind == learned)
+        for choice in [ComputerKind.iMac, nil] {
+            let editor = try #require(environment.library.editor(for: item.id))
+            editor.configuration.chosenKind = choice
+            _ = try #require(await editor.save())
+            #expect(session.shownKind == choice ?? learned && session.kind == learned)
+        }
+    }
 }
 
 /// Which Mac it is, asked over SSH once someone has signed in for its files or apps.
@@ -505,6 +521,19 @@ import Testing
         let model = try await signIn(fixture)
         #expect(model.modelLookup == nil && asked.times == 0)
         #expect(fixture.repository.record(id: fixture.computer.id)?.kind == kind)
+        model.disconnect()
+    }
+
+    /// Behind another port may be another machine than the one that answers SSH at the address.
+    @Test func aMacOnAnotherPortIsNotAsked() async throws {
+        let asked = Asked()
+        var (fixture, _) = try fixture(asked: asked) { "Mac16,10\n" }
+        fixture.computer.port = 5901
+        fixture.repository.save(fixture.computer, now: Date(timeIntervalSince1970: 0))
+        fixture.repository.setKind(.mac, id: fixture.computer.id)
+        try fixture.secrets.setSecret("demo", for: .remoteDesktopPassword(for: fixture.computer))
+        let model = try await signIn(fixture)
+        #expect(model.modelLookup == nil && asked.times == 0 && model.kind == .mac)
         model.disconnect()
     }
 

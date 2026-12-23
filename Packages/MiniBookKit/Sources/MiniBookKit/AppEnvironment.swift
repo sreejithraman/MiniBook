@@ -154,6 +154,7 @@ public final class AppEnvironment {
             }
             return dependencies
         }
+        library.onEdited = { [weak sessions] in sessions?.showChosenKinds() }
         sessions.onSessionOpened = { [weak library, weak sessions] in
             library?.activeComputerIDs = sessions?.activeComputerIDs ?? []
         }

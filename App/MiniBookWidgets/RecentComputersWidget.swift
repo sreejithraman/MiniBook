@@ -110,6 +110,8 @@ struct RecentComputersView: View {
 
 private struct ComputerButton: View {
     var computer: ComputerSummary
+    /// Room for the widest picture, a Mac of unknown model's.
+    @ScaledMetric(relativeTo: .body) private var pictureWidth = 32
 
     var body: some View {
         Button(intent: ConnectComputerIntent(computer: ComputerEntity(computer))) {
@@ -117,7 +119,7 @@ private struct ComputerButton: View {
                 Image(kind: computer.kind)
                     .font(.body.weight(.medium))
                     .foregroundStyle(.tint)
-                    .frame(width: 22)
+                    .frame(width: pictureWidth)
                 // One line: a name broken across two reads as two computers.
                 Text(computer.name)
                     .font(.subheadline.weight(.medium))

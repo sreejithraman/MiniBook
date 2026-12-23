@@ -465,6 +465,11 @@ public final class SessionModel: Identifiable {
     /// What to show the computer as. What the session offers goes by ``kind`` instead.
     public var shownKind: ComputerKind? { computer.chosenKind ?? kind }
 
+    func showChosenKind() {
+        guard let saved = dependencies.repository?.record(id: computer.id)?.configuration, saved.chosenKind != computer.chosenKind else { return }
+        computer.chosenKind = saved.chosenKind
+    }
+
     /// The computer as it is saved now, for what the session has learned about it: another window may
     /// have edited it since the session took ``computer``. `nil` when it isn't saved, or no longer has
     /// the address the session uses, as another may be another machine.
@@ -1243,9 +1248,10 @@ public final class SessionModel: Identifiable {
         }
     }
 
-    /// Asks a saved Mac, once in a session, which Mac it is, if only that it is one is known.
+    /// Asks a saved Mac, once in a session, which Mac it is, if only that it is one is known. On another
+    /// port than Screen Sharing's own it may be a different machine than the one SSH reaches at that address.
     private func learnModel(over shell: any SSHSessionHandle) {
-        guard kind == .mac, modelLookup == nil, let repository = dependencies.repository, savedComputer != nil else { return }
+        guard kind == .mac, computer.endpoint.port == 5900, modelLookup == nil, let repository = dependencies.repository, savedComputer != nil else { return }
         modelLookup = Task { [weak self] in
             guard let output = try? await shell.run(ComputerKind.modelCommand),
                   let seen = ComputerKind(modelOutput: String(decoding: output, as: UTF8.self)),

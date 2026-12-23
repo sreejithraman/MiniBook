@@ -126,7 +126,7 @@ public final class ComputerRepository {
         saveChanges()
     }
 
-    /// What a Mac nearby says computer `id` is, if the stored record lets it say so; returns what
+    /// What a Mac nearby, or one signed in to over SSH, says computer `id` is, if the stored record lets it say so; returns what
     /// the computer is now known to be. Only one found where the computer is saved (`atItsAddress`)
     /// says what it is. One that goes by the same name may be another machine, so it only says
     /// which Mac a computer already known to be a Mac is. An Omarchy desktop stays one either way.

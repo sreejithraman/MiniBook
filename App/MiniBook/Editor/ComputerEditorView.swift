@@ -158,19 +158,20 @@ struct ComputerEditorView: View {
         let automatic = model.automaticKind
         let chosen = model.configuration.chosenKind
         let title = chosen?.name ?? String(localized: "Automatic")
-        return FieldRow("Icon") {
-            Menu {
-                Picker("Icon", selection: $model.configuration.chosenKind) {
-                    Label { Text("Automatic") } icon: { Image(kind: automatic) }.tag(ComputerKind?.none)
-                    Section {
-                        ForEach(ComputerKind.allCases, id: \.self) { kind in
-                            Label { Text(verbatim: kind.name) } icon: { Image(kind: kind) }.tag(Optional(kind))
-                        }
+        // The whole row opens it, as a picker's does.
+        return Menu {
+            Picker("Icon", selection: $model.configuration.chosenKind) {
+                Label { Text("Automatic") } icon: { Image(kind: automatic) }.tag(ComputerKind?.none)
+                Section {
+                    ForEach(ComputerKind.allCases, id: \.self) { kind in
+                        Label { Text(verbatim: kind.name) } icon: { Image(kind: kind) }.tag(Optional(kind))
                     }
                 }
-                .pickerStyle(.inline)
-                .labelsHidden()
-            } label: {
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } label: {
+            FieldRow("Icon") {
                 let picture = Image(kind: chosen ?? automatic)
                 let name = HStack(spacing: 6) {
                     Text(verbatim: title)
@@ -183,10 +184,13 @@ struct ComputerEditorView: View {
                 }
                 .foregroundStyle(Color.supportingText)
             }
-            .accessibilityLabel("Icon")
-            .accessibilityValue(chosen == nil ? [title, automatic?.name].compactMap(\.self).joined(separator: ", ") : title)
-            .accessibilityIdentifier("computer-icon")
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(.rect)
         }
+        .tint(.primary)
+        .accessibilityLabel("Icon")
+        .accessibilityValue(chosen == nil ? [title, automatic?.name].compactMap(\.self).joined(separator: ", ") : title)
+        .accessibilityIdentifier("computer-icon")
     }
 
     private func tailscaleSuggestion(_ title: LocalizedStringKey, name: String, action: @escaping () -> Void) -> some View {
