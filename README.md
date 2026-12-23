@@ -42,7 +42,9 @@ choose **More → Disconnect**.
   to scroll. Press the magnifier on the toolbar and slide to zoom around the pointer. Tap it to
   switch between the whole desktop and your last zoom. Where the toolbar has no room for the
   magnifier, pinch the desktop or choose **More → View**. Tap ⌘C and ⌘V below the pad to copy and
-  paste on the remote computer. To paste from your iPhone or iPad, choose **More → Paste**.
+  paste on the remote computer. To paste from your iPhone or iPad, tap
+  the clipboard on the toolbar, then **Paste**. The same menu types the computer's **Login Password**
+  or, with **Password…**, one from your password manager.
 - **Review text before sending.** Tap the pencil below the trackpad or choose **More → Compose Text**.
   Type or dictate, then tap **Send** to type the draft at the remote cursor. MiniBook asks before
   sending line breaks, which can run commands or send messages. It adds no Return at the end.
@@ -59,8 +61,8 @@ choose **More → Disconnect**.
   sizes holding a key shows its name large, so use More there.
 - **Move the toolbar.** Drag the double chevron to another edge of the display. The toolbar turns to
   follow the edge and remembers its position. Tap the double chevron to collapse or reopen it. The
-  keyboard stays one tap away when the toolbar is collapsed. Files, Paste, Mute Sound and Full Screen
-  are in More. During a transfer, tap the progress ring to open Files. Disconnect is in More and in
+  keyboard stays one tap away when the toolbar is collapsed. Files, Mute Sound and Full Screen are
+  in More. During a transfer, tap the progress ring to open Files. Disconnect is in More and in
   the computer's menu.
 - **Fold like a laptop.** Type on the Mac keyboard and use the trackpad below the space bar.
   The switch at the end of the toolbar expands the trackpad or brings back the keys. Tap the computer

@@ -360,26 +360,24 @@ final class LiveConnectionTests: XCTestCase {
 
         // Device → Mac with the paste control.
         UIPasteboard.general.string = "minibook-device-\(nonce)"
-        app.element("clipboard-changed").waitToExist(15)
-        app.tapSessionControl("paste-clipboard")
+        app.openPasteMenu()
+        app.pasteItem(.clipboard).tap()
         app.allowPasteIfAsked()
-        XCTAssertTrue(app.element("clipboard-changed").waitForNonExistence(timeout: 10))
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 clipboard sends"))
         mark("pasted")
 
         // Mac → device: the script copies on the Mac once it sees the marker.
         // This runner may not read the clipboard itself; the script checks it from outside and says so.
         XCTAssertTrue(waitForMarker("mac-copy-arrived", timeout: 90), "what the Mac copied should be on this device's clipboard")
-        XCTAssertFalse(app.element("clipboard-changed").exists, "a copy from the Mac is not a local change")
 
         // Device → Mac with a hardware ⌘V. For 1.5 s after writing the Mac's copy the app takes any
         // change of the clipboard to be its own write settling, so copy again after that.
         Thread.sleep(forTimeInterval: 2)
         // Escape first: a fresh simulator drops the first ⌘ combination.
         UIPasteboard.general.string = "minibook-device2-\(nonce)"
-        app.element("clipboard-changed").waitToExist(15)
         app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
         app.typeKey("v", modifierFlags: .command)
-        XCTAssertTrue(app.element("clipboard-changed").waitForNonExistence(timeout: 10), "⌘V should send the clipboard")
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "2 clipboard sends"), "⌘V should send the clipboard")
         XCTAssertEqual(XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.count, 0, "no paste permission question")
         XCTAssertEqual(app.alerts.count, 0)
         mark("pasted-again")

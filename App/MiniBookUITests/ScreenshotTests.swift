@@ -279,28 +279,16 @@ final class ScreenshotTests: XCTestCase {
     }
 
     @MainActor
-    func testSessionClipboardChanged() {
-        capture("28-session-paste-control-changed", autoConnect: true) { app in
-            waitForSession(app)
-            // Let the simulated Mac's own copy land first; then copy something here.
-            Thread.sleep(forTimeInterval: 2)
-            UIPasteboard.general.string = "Copied on this device"
-            app.element("clipboard-changed").waitToExist()
-        }
-    }
-
-    @MainActor
     func testSessionPasteMenu() {
         capture("28b-session-paste-menu", autoConnect: true) { app in
             waitForSession(app)
             UIPasteboard.general.string = "Copied on this device"
             app.openPasteMenu()
-            app.pasteMenuItem("Login Password").waitToExist()
         }
         capture("28c-session-password-entry", autoConnect: true) { app in
             waitForSession(app)
             app.openPasteMenu()
-            app.pasteMenuItem("Password…").waitToExist().tap()
+            app.pasteItem(.other).tap()
             app.secureTextFields["password-entry-field"].waitToExist()
         }
     }

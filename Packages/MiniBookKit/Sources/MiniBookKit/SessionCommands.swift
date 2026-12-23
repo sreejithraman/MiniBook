@@ -86,7 +86,7 @@ public struct CommandAvailability: Sendable, Hashable {
 public enum SessionCommand: Sendable, Hashable {
     /// Touching the picture directly, or using it as a trackpad.
     case toggleInputMode
-    /// A menu: the clipboard and passwords.
+    /// This device's clipboard. More has only the passwords, and the toolbar a menu of both.
     case paste
     /// Press and slide to zoom; a tap toggles between the whole desktop and the last zoom.
     case zoom
@@ -566,7 +566,9 @@ public enum SessionCommandCatalog {
         }
         if plan?.showsTouchMode != true { main.append(.toggleInputMode) }
         if plan?.showsDesktopPage == false, let page = context.desktopPage { main.append(.desktopPage(page)) }
-        main += [.paste, .fullScreen, .composeText, .dictate]
+        // The toolbar has a menu of its own for it.
+        if plan == nil { main.append(.paste) }
+        main += [.fullScreen, .composeText, .dictate]
         var shown: [SessionCommand] = [.showWindows, .showApps]
         if plan != nil { shown.append(.collapseControls) }
         shown.append(.desktopOnly)
@@ -698,7 +700,7 @@ extension SessionModel {
         var whenConnected: CommandCapabilities = []
         if offersInput {
             whenConnected.insert(.input)
-            if !computer.isDemo { whenConnected.insert(.devicePaste) }
+            if hasPasteMenu { whenConnected.insert(.devicePaste) }
             if hearsSpeech { whenConnected.insert(.dictation) }
         }
         if isPictureInPictureAvailable { whenConnected.insert(.pictureInPicture) }

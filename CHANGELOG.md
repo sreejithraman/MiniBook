@@ -40,9 +40,13 @@ made from the section for its version, so write entries as plain text for tester
   brings back the original keys.
 - Fixed: on an iPad, a tap on the middle or right of the toolbar's Apps button hid the toolbar in place
   of opening the page. Omarchy's Workspaces button had the same problem.
-- Full Screen, Paste, Files and Mute Sound have moved into More, where they're always in the same
-  place. A dot on More means you've copied something on this device that you haven't pasted there yet.
+- Full Screen, Files and Mute Sound have moved into More, where they're always in the same place.
   Disconnect is further up in More, so you can reach it on an iPhone without scrolling.
+- The clipboard button on the toolbar now opens a short menu: Paste for what you copied on this device,
+  Login Password for the computer's own password, and Password… for one from your password manager. A
+  choice you can't use says why. You no longer need to touch and hold, and the blue dot is gone. With
+  the iOS keyboard open, passwords are in More above it, under Paste Password. On an iPhone held
+  upright, tap the apps or workspace button beside More for the Apps or Workspaces page.
 - On a Mac, the Apps page now has a map of your Spaces above the running apps. Each card shows a
   Space with its windows where they are, marked with their apps' icons. Tap a card to go to that
   Space, tap an icon to go to that window's app, or touch and hold a card to pick one of its apps.

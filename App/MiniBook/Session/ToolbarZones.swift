@@ -21,6 +21,7 @@ extension SessionModel {
             pinnedCount: SessionCommandCatalog.pinnedCommands(in: context).count,
             pageCount: offersInput ? deckPages.count : 0,
             hasDesktopPage: desktopPage != nil,
+            hasPaste: hasPasteMenu,
             isTransferring: transfers.hasActivity,
             isLaptopRow: isLaptopRow,
             hasKeyPreviewToggle: hasKeyPreviewToggle
@@ -141,7 +142,7 @@ struct DesktopZone: View {
     private static let symbol: CGFloat = 26
 
     var body: some View {
-        let length = plan.showsNames ? contents.desktopLength ?? ToolbarPlan.desktopSymbol : ToolbarPlan.desktopSymbol
+        let length = plan.desktopLength(of: contents)
         let isOpen = session.appSwitchOffset != nil || workspaces != nil
         HStack(spacing: 7) {
             symbol.frame(minWidth: Self.symbol)
@@ -424,7 +425,6 @@ private extension SessionModel {
     /// was tapped says so.
     func press(_ command: SessionCommand, shownOn isOn: Bool) {
         let result = switch command {
-        // A menu elsewhere, with passwords in it. Here it is only the clipboard.
         case .paste: pasteDeviceClipboard()
         case .fullScreen: withAnimation(UIAccessibility.isReduceMotionEnabled ? nil : .smooth) { run(command, shownOn: isOn) }
         default: run(command, shownOn: isOn)

@@ -98,7 +98,7 @@ extension XCUIApplication {
             buttons.matching(NSPredicate(format: "label == %@ AND NOT identifier BEGINSWITH 'pinned-'", title)).firstMatch
         }
         let item = row(title)
-        let landmarks = ["Touch Mode", "Paste", "Full Screen", "Compose Text…", "Desktop Only", "Mission Control", "Lock Screen", "Keyboard Shortcuts"]
+        let landmarks = ["Touch Mode", "Full Screen", "Compose Text…", "Desktop Only", "Mission Control", "Lock Screen", "Keyboard Shortcuts"]
         _ = item.waitForExistence(timeout: 3)
         // The open menu stays where it is, so every drag starts from the middle row it opened with. One
         // from a row at its edge, which counts as hittable while it is clipped, can miss and close it.
@@ -176,18 +176,20 @@ extension XCUIApplication {
         XCTAssertEqual(XCTWaiter().wait(for: [landed], timeout: 15), .completed, "nothing reached the clipboard", file: file, line: line)
     }
 
-    /// Opens More's menu of passwords to paste.
+    /// Opens the toolbar's Paste menu.
     func openPasteMenu() {
         showControls()
-        buttons["more-menu"].waitToExist().tap()
-        buttons["Paste Password"].waitToExist().tap()
+        buttons["paste-menu"].waitToExist().tap()
+        pasteItem(.clipboard).waitToExist()
     }
 
-    /// An item of that menu: "Password…" or "Login Password". Found
-    /// by its title, as the keyboard control's are: in a menu's section the items lose their
-    /// accessibility identifiers (iOS 27.0 iPad simulator).
-    func pasteMenuItem(_ title: String) -> XCUIElement {
-        buttons[title].firstMatch
+    enum PasteItem: String {
+        case clipboard = "paste-clipboard", login = "paste-login-password", other = "paste-password"
+    }
+
+    /// An item of that menu. One that cannot be used has the reason in its label.
+    func pasteItem(_ item: PasteItem) -> XCUIElement {
+        buttons[item.rawValue].firstMatch
     }
 
     /// Types a plain "b" at the remote computer and makes sure it arrived. The simulators lose the
@@ -258,11 +260,12 @@ extension XCUIApplication {
         return true
     }
 
-    /// A tap on the picture beside the open menu closes it, and does nothing else. iOS gives one on a
+    /// A tap on the picture beside the open menu, or the Paste menu, closes it, and does nothing else. iOS gives one on a
     /// button to the button too.
     func closeMore() {
         coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.2)).tap()
         XCTAssertTrue(buttons["Compose Text…"].firstMatch.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(pasteItem(.other).waitForNonExistence(timeout: 5))
     }
 
     /// Leaves full screen from More.

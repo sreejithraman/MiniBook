@@ -8,6 +8,9 @@ public import RemoteDesktopInteraction
 extension SessionModel {
     /// The demo echoes text on screen. Keep the device clipboard and password picker out of it.
     public var offersDevicePaste: Bool { acceptsInput && !computer.isDemo }
+
+    /// The toolbar has the Paste menu. It stays while a dropped connection comes back.
+    public var hasPasteMenu: Bool { offersInput && !computer.isDemo }
 }
 
 /// A physical edge and a position in the space the toolbar can travel along it. A fraction keeps

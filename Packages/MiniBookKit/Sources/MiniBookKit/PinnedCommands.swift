@@ -202,6 +202,8 @@ extension SessionCommand {
         if self == .fullScreen {
             return isOn == true ? "arrow.down.right.and.arrow.up.left.rectangle" : "arrow.up.left.and.arrow.down.right.rectangle"
         }
+        // The toolbar's Paste menu has the outlined one.
+        if self == .paste { return "doc.on.clipboard.fill" }
         return isOn.map(systemImage(isOn:)) ?? systemImage
     }
 
