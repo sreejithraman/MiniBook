@@ -33,7 +33,9 @@ final class FileDragTests: XCTestCase {
         start.press(forDuration: 0.8, thenDragTo: target, withVelocity: .slow, thenHoldForDuration: 1.5)
         XCTAssertTrue(well.waitForNonExistence(timeout: 5))
 
-        app.buttons["transfer-indicator"].waitToExist().tap()
+        // The narrowest phone's toolbar has no room for the progress. Files is in More there.
+        if app.frame.width > 320 { app.buttons["transfer-indicator"].waitToExist() }
+        app.tapSessionControl("open-files")
         let saved = NSPredicate(format: "label CONTAINS %@", "Saved to Files")
         for name in ["Holiday.mov", "Readme.txt"] {
             let transfer = app.element("transfer-\(name)").waitToExist()

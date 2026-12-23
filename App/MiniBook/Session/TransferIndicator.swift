@@ -33,18 +33,6 @@ struct TransferIndicator: View {
         if case .failed = activity.phase { true } else { false }
     }
 
-    private var summary: String {
-        switch activity.phase {
-        case .active(let remaining):
-            let percent = activity.fraction.formatted(.percent.precision(.fractionLength(0)))
-            return remaining == 1 ? String(localized: "1 transfer, \(percent) done") : String(localized: "\(remaining) transfers, \(percent) done")
-        case .finished(let count):
-            return count == 1 ? String(localized: "Transfer finished") : String(localized: "\(count) transfers finished")
-        case .failed(let count):
-            return count == 1 ? String(localized: "1 transfer failed") : String(localized: "\(count) transfers failed")
-        }
-    }
-
     var body: some View {
         Button(action: action) {
             ZStack {
@@ -66,16 +54,40 @@ struct TransferIndicator: View {
         .buttonStyle(.plain)
         // A piece of a bar: it cannot grow with the text, so it is shown large while held instead.
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-        .accessibilityShowsLargeContentViewer { Label(summary, systemImage: symbol) }
+        .accessibilityShowsLargeContentViewer { Label(activity.summary, systemImage: symbol) }
         .accessibilityLabel("File Transfers")
-        .accessibilityValue(summary)
+        .accessibilityValue(activity.summary)
         .accessibilityHint("Opens Files")
         .accessibilityAddTraits(.updatesFrequently)
         .accessibilityIdentifier("transfer-indicator")
-        // Announced, because the indicator goes away by itself soon after.
-        .onChange(of: activity.phase) { _, phase in
-            if case .active = phase { return }
-            AccessibilityNotification.Announcement(summary).post()
+    }
+}
+
+/// Says how the transfers ended. The indicator goes away by itself soon after, and a narrow or hidden
+/// toolbar has none. A view of its own, for the same reason as ``StripTransferIndicator``.
+struct TransferAnnouncer: View {
+    let session: SessionModel
+
+    var body: some View {
+        let activity = session.transfers.activity
+        Color.clear.onChange(of: activity?.phase) {
+            guard let activity else { return }
+            if case .active = activity.phase { return }
+            AccessibilityNotification.Announcement(activity.summary).post()
+        }
+    }
+}
+
+private extension TransferQueue.Activity {
+    var summary: String {
+        switch phase {
+        case .active(let remaining):
+            let percent = fraction.formatted(.percent.precision(.fractionLength(0)))
+            return remaining == 1 ? String(localized: "1 transfer, \(percent) done") : String(localized: "\(remaining) transfers, \(percent) done")
+        case .finished(let count):
+            return count == 1 ? String(localized: "Transfer finished") : String(localized: "\(count) transfers finished")
+        case .failed(let count):
+            return count == 1 ? String(localized: "1 transfer failed") : String(localized: "\(count) transfers failed")
         }
     }
 }
