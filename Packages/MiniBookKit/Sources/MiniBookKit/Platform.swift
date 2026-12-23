@@ -149,7 +149,13 @@ extension ComputerConfiguration {
 
     /// Where every password of the computer is filed: for its desktop and for its SSH servers.
     var passwordKeys: Set<SecretKey> {
-        Set(connected.map { .remoteDesktopPassword(for: $0) } + sshServers.map { .sshPassword(for: self, server: $0) })
+        Set(connected.map { .remoteDesktopPassword(for: $0) } + sshTargets.map { .sshPassword(for: self, server: $0.server) })
+    }
+
+    /// The account that the password filed under `key` is for. `nil` when it isn't one of the computer's.
+    func username(for key: SecretKey) -> String? {
+        if connected.contains(where: { .remoteDesktopPassword(for: $0) == key }) { return username }
+        return sshTargets.first { .sshPassword(for: self, server: $0.server) == key }?.username
     }
 
     /// Where it is filed what the computer has shown: that it proved its identity, and encrypted its sessions.
@@ -161,16 +167,20 @@ extension ComputerConfiguration {
         "\(endpoint.host.lowercased()):\(endpoint.port)"
     }
 
-    /// The SSH servers this computer's SSH passwords are for: the tunnel's, and the computer's own
+    /// The SSH logins this computer's SSH passwords are for: the tunnel's, and the computer's own
     /// for file access (the same server when the tunnel ends at the computer).
-    var sshServers: [Endpoint] {
-        [tunnelServer, fileAccessTarget.server] + (awayHost.isEmpty ? [] : [fileAccessServer(at: awayHost)])
+    var sshTargets: [SSHTarget] {
+        [tunnelTarget, fileAccessTarget] + (awayHost.isEmpty ? [] : [fileAccessTarget(at: awayHost)])
     }
 
     /// The computer's own SSH server at `host`, its saved address or the away one. Each has its
     /// password filed apart, like any other address.
     func fileAccessServer(at host: String) -> Endpoint {
-        reached(at: Endpoint(host: host, port: endpoint.port)).fileAccessTarget.server
+        fileAccessTarget(at: host).server
+    }
+
+    private func fileAccessTarget(at host: String) -> SSHTarget {
+        reached(at: Endpoint(host: host, port: endpoint.port)).fileAccessTarget
     }
 }
 
@@ -181,6 +191,11 @@ public enum SecretStoreError: Error, Sendable, Hashable {
     case authenticationRequired
 }
 
+/// Tells one saving of a secret from every other, also of the same text.
+public struct SecretRevision: Sendable, Hashable {
+    let id: String
+}
+
 /// Passwords, passphrases and keys. Never stored with the saved computers.
 public protocol SecretStore: Sendable {
     /// Reads a secret without ever asking anyone: one that requires the device owner throws
@@ -189,6 +204,9 @@ public protocol SecretStore: Sendable {
     /// Stores a secret, replacing any of the same key, kept as `protection` says.
     func setSecret(_ secret: String, for key: SecretKey, protection: SecretProtection) throws
     func removeSecret(for key: SecretKey) throws
+    /// Which saving of the secret is stored; `nil` when there is none. One that requires the device
+    /// owner needs their agreement for this too, as in ``secret(for:access:)``.
+    func revision(of key: SecretKey, access: SecretAccess?) throws -> SecretRevision?
     /// The names of the app-wide secrets of one kind (``SecretKey/init(appWide:name:)``).
     func names(of kind: SecretKey.Kind) throws -> [String]
 }
@@ -259,22 +277,36 @@ extension SecretStore {
 }
 
 public final class InMemorySecretStore: SecretStore {
-    private let storage = Mutex<[SecretKey: (secret: String, protection: SecretProtection)]>([:])
+    private struct Stored {
+        var secret: String
+        var protection: SecretProtection
+        let revision = SecretRevision(id: UUID().uuidString)
+    }
+
+    private let storage = Mutex<[SecretKey: Stored]>([:])
 
     public init() {}
 
     public func secret(for key: SecretKey, access: SecretAccess?) throws -> String? {
+        try stored(key, access: access)?.secret
+    }
+
+    private func stored(_ key: SecretKey, access: SecretAccess?) throws -> Stored? {
         guard let stored = storage.withLock({ $0[key] }) else { return nil }
         if stored.protection.requiresUserPresence, access?.isGranted != true { throw SecretStoreError.authenticationRequired }
-        return stored.secret
+        return stored
     }
 
     public func setSecret(_ secret: String, for key: SecretKey, protection: SecretProtection) throws {
-        storage.withLock { $0[key] = (secret, protection) }
+        storage.withLock { $0[key] = Stored(secret: secret, protection: protection) }
     }
 
     public func removeSecret(for key: SecretKey) throws {
         storage.withLock { $0[key] = nil }
+    }
+
+    public func revision(of key: SecretKey, access: SecretAccess?) throws -> SecretRevision? {
+        try stored(key, access: access)?.revision
     }
 
     public func names(of kind: SecretKey.Kind) throws -> [String] {

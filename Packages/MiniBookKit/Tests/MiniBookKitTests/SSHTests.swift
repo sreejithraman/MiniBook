@@ -710,6 +710,7 @@ private final class CancellingPrompts: PromptHandler {
             func secret(for key: SecretKey, access: SecretAccess?) throws -> String? { throw SecretStoreError.storeFailure(code: -25308) }
             func setSecret(_ secret: String, for key: SecretKey, protection: SecretProtection) throws { throw SecretStoreError.storeFailure(code: -25308) }
             func removeSecret(for key: SecretKey) throws {}
+            func revision(of key: SecretKey, access: SecretAccess?) throws -> SecretRevision? { throw SecretStoreError.storeFailure(code: -25308) }
             func names(of kind: SecretKey.Kind) throws -> [String] { throw SecretStoreError.storeFailure(code: -25308) }
         }
         let store = SSHKeyStore(secrets: Broken())

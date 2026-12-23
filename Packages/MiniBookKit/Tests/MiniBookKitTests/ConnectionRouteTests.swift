@@ -83,7 +83,7 @@ private func unreachable() -> SimulationScenario {
         #expect(route.kind == .away)
         #expect(route.configuration.fileAccessTarget == SSHTarget(server: Endpoint(host: away, port: 2222), username: "admin"))
         #expect(computer.fileAccessServer(at: away) == route.configuration.fileAccessTarget.server, "filed where it is used")
-        #expect(computer.sshServers.contains(route.configuration.fileAccessTarget.server))
+        #expect(computer.sshTargets.map(\.server).contains(route.configuration.fileAccessTarget.server))
     }
 
     /// The SSH server finds the computer, so this device's addresses for it mean nothing.

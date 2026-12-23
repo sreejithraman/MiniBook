@@ -122,6 +122,31 @@ public struct KeychainSecretStore: SecretStore {
         }
     }
 
+    public func revision(of key: SecretKey, access: SecretAccess?) throws -> SecretRevision? {
+        // The Keychain unlocks a protected item also for its attributes. (A simulator does not.)
+        var query = query(key, context: access?.context?.current)
+        query[kSecReturnAttributes] = true
+        query[kSecReturnPersistentRef] = true
+        query[kSecMatchLimit] = kSecMatchLimitOne
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        switch status {
+        case errSecSuccess:
+            // An item saved again gets another reference, except in iCloud Keychain: there only the
+            // date tells.
+            guard let found = result as? [CFString: Any],
+                  let reference = found[kSecValuePersistentRef] as? Data, let modified = found[kSecAttrModificationDate] as? Date
+            else { throw SecretStoreError.storeFailure(code: errSecInternalError) }
+            return SecretRevision(id: "\(reference.base64EncodedString()) \(modified.timeIntervalSinceReferenceDate)")
+        case errSecItemNotFound:
+            return nil
+        case errSecInteractionNotAllowed, errSecAuthFailed, errSecUserCanceled:
+            throw SecretStoreError.authenticationRequired
+        default:
+            throw SecretStoreError.storeFailure(code: status)
+        }
+    }
+
     public func names(of kind: SecretKey.Kind) throws -> [String] {
         let query: [CFString: Any] = [
             kSecClass: kSecClassGenericPassword,

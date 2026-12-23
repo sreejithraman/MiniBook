@@ -440,6 +440,10 @@ public final class SessionModel: Identifiable {
             // One that was saved and isn't now was deleted in another window.
             return self.prompts.isComputerSaved ? nil : self.computer.passwordProtection
         }
+        prompts.usernameNow = { [weak self] key in
+            guard let self else { return nil }
+            return self.dependencies.repository?.record(id: self.computer.id)?.configuration.username(for: key)
+        }
         prompts.ownerIsRequiredNow = { [weak self] in
             guard let self else { return true }
             guard !self.computer.isDemo else { return false }

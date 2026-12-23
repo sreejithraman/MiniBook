@@ -40,14 +40,19 @@ public struct CredentialRequest: Sendable, Hashable {
     public var attempt: Int
     /// Why the previous attempt failed, in the server's words when it gave any.
     public var previousFailure: String?
+    /// The previous answer was too long for what it was needed for, which says nothing about whether
+    /// it is right: the server may even have accepted it before.
+    public var isPreviousAnswerTooLong: Bool
 
     public init(
         context: PromptContext,
         kind: Kind = .usernameAndPassword,
         suggestedUsername: String? = nil,
         attempt: Int = 1,
-        previousFailure: String? = nil
+        previousFailure: String? = nil,
+        isPreviousAnswerTooLong: Bool = false
     ) {
+        self.isPreviousAnswerTooLong = isPreviousAnswerTooLong
         self.context = context
         self.kind = kind
         self.suggestedUsername = suggestedUsername

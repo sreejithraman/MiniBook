@@ -129,6 +129,7 @@ import Testing
             }
             func setSecret(_ secret: String, for key: SecretKey, protection: SecretProtection) throws { try base.setSecret(secret, for: key, protection: protection) }
             func removeSecret(for key: SecretKey) throws { try base.removeSecret(for: key) }
+            func revision(of key: SecretKey, access: SecretAccess?) throws -> SecretRevision? { try base.revision(of: key, access: access) }
             func names(of kind: SecretKey.Kind) throws -> [String] { try base.names(of: kind) }
         }
         let store = Unreadable()
@@ -193,6 +194,7 @@ import Testing
             }
             func setSecret(_ secret: String, for key: SecretKey, protection: SecretProtection) throws { try base.setSecret(secret, for: key, protection: protection) }
             func removeSecret(for key: SecretKey) throws { try base.removeSecret(for: key) }
+            func revision(of key: SecretKey, access: SecretAccess?) throws -> SecretRevision? { try base.revision(of: key, access: access) }
             func names(of kind: SecretKey.Kind) throws -> [String] { try base.names(of: kind) }
         }
         let store = FailingOnceGranted(kind: kind)
