@@ -116,6 +116,45 @@ import Testing
         #expect(asked.withLock { $0 } == 2)
     }
 
+    /// The first question is put, then withdrawn and put again; the answers come in either order.
+    @Test(arguments: [[0, 1], [1, 0]])
+    func eachQuestionHasItsOwnAnswer(order: [Int]) async throws {
+        let answers = (0 ..< 2).map { _ in AsyncStream.makeStream(of: Bool.self) }
+        let asked = Mutex(0)
+        let access = SecretAccess { _ in
+            let index = asked.withLock { count in
+                defer { count += 1 }
+                return count
+            }
+            for await answer in answers[index].stream { return answer }
+            return false
+        }
+        let first = Task { await access.authenticate(reason: "a") }
+        try await waitUntil { asked.withLock { $0 } == 1 }
+        access.invalidate()
+        let second = [Task { await access.authenticate(reason: "b") }, Task { await access.authenticate(reason: "c") }]
+        try await waitUntil { asked.withLock { $0 } == 2 }
+        for index in order {
+            answers[index].continuation.yield(true)
+            if index == 0 {
+                #expect(await !first.value)
+            } else {
+                for task in second { #expect(await task.value) }
+            }
+            #expect(access.isGranted == (index == 1 || order == [1, 0]))
+        }
+        #expect(asked.withLock { $0 } == 2)
+    }
+
+    /// The context it was put with is over, and a check doesn't take the next one's.
+    @Test(.timeLimit(.minutes(1))) func aCheckIsOverWithItsContext() async {
+        let context = AuthenticationContext()
+        let check = context.makeCheck()
+        context.invalidate()
+        #expect(await !check("Test"))
+        #expect(context.current.interactionNotAllowed)
+    }
+
     @Test func aProtectedSecretIsReadOnlyWithTheOwnersAgreement() async throws {
         let secrets = InMemorySecretStore()
         let key = SecretKey(appWide: .keyPassphrase, name: "Work")

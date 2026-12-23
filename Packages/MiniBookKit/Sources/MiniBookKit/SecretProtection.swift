@@ -115,24 +115,26 @@ public final class SecretAccess: Sendable {
     public typealias Check = @Sendable (_ reason: String) async -> Bool
 
     private struct State {
+        /// The question being asked, or the one the owner agreed to.
+        var question: Task<Bool, Never>?
         var isGranted = false
-        var pending: Task<Bool, Never>?
     }
 
-    private let check: Check
+    /// The check for a new question, made when it is put.
+    private let makeCheck: @Sendable () -> Check
     private let state = Mutex(State())
     /// The authentication context the Keychain and the Secure Enclave are given, for the live one.
     let context: AuthenticationContext?
 
     /// For tests and the simulated environment: `check` stands in for asking the owner.
     public init(check: @escaping Check) {
-        self.check = check
+        makeCheck = { check }
         context = nil
     }
 
     private init(context: AuthenticationContext) {
         self.context = context
-        check = { reason in await context.evaluate(reason: reason) }
+        makeCheck = { context.makeCheck() }
     }
 
     /// Asks the device owner through LocalAuthentication.
@@ -152,21 +154,20 @@ public final class SecretAccess: Sendable {
     public func authenticate(reason: String) async -> Bool {
         let task = state.withLock { state -> Task<Bool, Never>? in
             if state.isGranted { return nil }
-            if let pending = state.pending { return pending }
-            let check = check
+            if let question = state.question { return question }
+            let check = makeCheck()
             let task = Task { await check(reason) }
-            state.pending = task
+            state.question = task
             return task
         }
         guard let task else { return true }
         let granted = await task.value
         return state.withLock { state in
-            // Otherwise another caller has noted the answer, or it came too late.
-            if state.pending == task {
-                state.pending = nil
-                state.isGranted = granted
-            }
-            return granted && state.isGranted
+            // Otherwise it was withdrawn, or another caller has noted that the owner declined.
+            guard state.question == task else { return false }
+            state.isGranted = granted
+            if !granted { state.question = nil }
+            return granted
         }
     }
 
@@ -178,7 +179,7 @@ public final class SecretAccess: Sendable {
 }
 
 /// An `LAContext` that never shows anything by itself: the Keychain and the Secure Enclave fail
-/// rather than ask, and only ``evaluate(reason:)`` asks. Once it has, they use its answer.
+/// rather than ask, and only the checks of ``makeCheck()`` ask. Once one has, they use its answer.
 ///
 /// Sendable because the context is replaced, and its `interactionNotAllowed` changed, only under
 /// `lock`; `LAContext` itself may be used from any thread.
@@ -195,15 +196,16 @@ final class AuthenticationContext: @unchecked Sendable {
     /// The context to hand to the Keychain or CryptoKit.
     var current: LAContext { lock.withLock { context } }
 
-    func evaluate(reason: String) async -> Bool {
-        await withCheckedContinuation { continuation in
-            let context = lock.withLock {
-                self.context.interactionNotAllowed = false
-                return self.context
-            }
-            context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { success, _ in
-                self.lock.withLock { self.context.interactionNotAllowed = true }
-                continuation.resume(returning: success)
+    /// Asks with the context there is now, whenever it runs: once that is invalidated, it fails.
+    func makeCheck() -> SecretAccess.Check {
+        nonisolated(unsafe) let context = current
+        return { reason in
+            await withCheckedContinuation { continuation in
+                self.lock.withLock { context.interactionNotAllowed = false }
+                context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { success, _ in
+                    self.lock.withLock { context.interactionNotAllowed = true }
+                    continuation.resume(returning: success)
+                }
             }
         }
     }

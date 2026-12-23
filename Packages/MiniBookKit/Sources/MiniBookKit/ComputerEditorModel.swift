@@ -312,8 +312,8 @@ public final class ComputerEditorModel: Identifiable {
     /// opened from there, by Siri or from a widget, may have changed it while the form was open. A
     /// computer deleted meanwhile is saved again, without the passwords that went with it. Returns
     /// the saved configuration, or `nil` when it is invalid, the owner didn't agree to the new
-    /// Password Security, or a password couldn't be read that it applies to or that belongs to the
-    /// former address (``problem`` says so). Password Security applies to all of the computer's passwords.
+    /// Password Security, a password it applies to couldn't be read, or one saved for the former
+    /// address couldn't be filed there (``problem`` says so). Password Security applies to all of the computer's passwords.
     @discardableResult
     public func save() async -> ComputerConfiguration? {
         guard canSave else { return nil }
@@ -324,7 +324,7 @@ public final class ComputerEditorModel: Identifiable {
         do {
             changes = try await self.changes()
         } catch is AddressCannotChange {
-            problem = String(localized: "The address can’t change while the saved passwords can’t be read. Try again later.", bundle: #bundle)
+            problem = String(localized: "MiniBook couldn’t update the saved passwords, so the address hasn’t changed. Try again later.", bundle: #bundle)
             return nil
         } catch {
             problem = String(localized: "Password Security can’t change without unlocking the saved passwords.", bundle: #bundle)
@@ -395,15 +395,17 @@ public final class ComputerEditorModel: Identifiable {
             result.takeChanges(from: Self.withoutAbsentKey(original, secrets: secrets), to: Self.withoutAbsentKey(form, secrets: secrets))
         }
         result = Self.withoutAbsentKey(result, secrets: secrets)
-        if !isNew, result.legacyPasswordKeys != before.legacyPasswordKeys {
-            do { try secrets.finishMigratingLegacySecrets(of: before) } catch { throw AddressCannotChange() }
-        }
         // Nothing can be required on a device without a passcode.
         if owner.check() == .unavailable {
             result.passwordProtection.requiresUserPresence = false
         } else if requiredOwner, !result.passwordProtection.requiresUserPresence, !access.isGranted {
             // Only the owner may turn it off, whether or not a password has to be read for it.
             throw SecretStoreError.authenticationRequired
+        }
+        if !isNew, result.legacyPasswordKeys != before.legacyPasswordKeys {
+            var former = before
+            former.passwordProtection = result.passwordProtection
+            do { try secrets.finishMigratingLegacySecrets(of: former) } catch { throw AddressCannotChange() }
         }
 
         // A password is filed by address, and one typed belongs to the address the form shows. It is

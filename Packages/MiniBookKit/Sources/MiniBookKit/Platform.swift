@@ -267,26 +267,28 @@ extension SecretStore {
     }
 
     /// Files a computer's passwords saved before passwords were filed by address under its current
-    /// address and route. One that can't be moved whole stays for another time.
+    /// address and route, kept as its Password Security says. One that can't be moved whole stays for
+    /// another time.
     public func migrateLegacySecrets(of computer: ComputerConfiguration) {
-        for (legacy, keys) in computer.legacyPasswordKeys { try? move(legacy, to: keys) }
+        for (legacy, keys) in computer.legacyPasswordKeys { try? move(legacy, to: keys, protection: computer.passwordProtection) }
     }
 
     /// ``migrateLegacySecrets(of:)`` before the computer's address changes. Throws when one stays that
     /// could be moved later, and would then go to the new address.
     func finishMigratingLegacySecrets(of computer: ComputerConfiguration) throws {
-        for (legacy, keys) in computer.legacyPasswordKeys {
-            do {
-                try move(legacy, to: keys)
-            } catch SecretStoreError.authenticationRequired {
-                // Only the owner can read it, so it is never moved.
-            }
-        }
+        for (legacy, keys) in computer.legacyPasswordKeys { try move(legacy, to: keys, protection: computer.passwordProtection) }
     }
 
-    private func move(_ legacy: SecretKey, to keys: Set<SecretKey>) throws {
-        guard let value = try secret(for: legacy) else { return }
-        for key in keys where try !isStored(key) { try setSecret(value, for: key) }
+    private func move(_ legacy: SecretKey, to keys: Set<SecretKey>, protection: SecretProtection) throws {
+        let saved: String?
+        do {
+            saved = try secret(for: legacy)
+        } catch SecretStoreError.authenticationRequired {
+            // Only the owner can read it, so it is never moved.
+            return
+        }
+        guard let saved else { return }
+        for key in keys where try !isStored(key) { try setSecret(saved, for: key, protection: protection) }
         try removeSecret(for: legacy)
     }
 }

@@ -40,16 +40,23 @@ import Testing
         }
     }
 
-    /// A Keychain that can't be read until ``fails`` is cleared.
+    /// A Keychain that can't be read until ``fails`` is cleared, nor changed while ``failsToChange``.
     private final class Unreadable: SecretStore {
         let base = InMemorySecretStore()
         let fails = Mutex(true)
+        let failsToChange = Mutex(false)
         func secret(for key: SecretKey, access: SecretAccess?) throws -> String? {
             if fails.withLock({ $0 }) { throw SecretStoreError.storeFailure(code: -25291) }
             return try base.secret(for: key, access: access)
         }
-        func setSecret(_ secret: String, for key: SecretKey, protection: SecretProtection) throws { try base.setSecret(secret, for: key, protection: protection) }
-        func removeSecret(for key: SecretKey) throws { try base.removeSecret(for: key) }
+        func setSecret(_ secret: String, for key: SecretKey, protection: SecretProtection) throws {
+            if failsToChange.withLock({ $0 }) { throw SecretStoreError.storeFailure(code: -25291) }
+            try base.setSecret(secret, for: key, protection: protection)
+        }
+        func removeSecret(for key: SecretKey) throws {
+            if failsToChange.withLock({ $0 }) { throw SecretStoreError.storeFailure(code: -25291) }
+            try base.removeSecret(for: key)
+        }
         func revision(of key: SecretKey, access: SecretAccess?) throws -> SecretRevision? { try base.revision(of: key, access: access) }
         func names(of kind: SecretKey.Kind) throws -> [String] { try base.names(of: kind) }
     }
@@ -468,6 +475,11 @@ import Testing
             for key in old { #expect(try store.base.secret(for: key) == "saved") }
         }
         store.fails.withLock { $0 = false }
+        store.failsToChange.withLock { $0 = true }
+        #expect(await editor.save() == nil)
+        #expect(editor.problem != nil && rig.saved?.host == "studio-mac.local")
+        for key in old { #expect(try store.base.secret(for: key) == "saved") }
+        store.failsToChange.withLock { $0 = false }
         let saved = try #require(await editor.save())
         #expect(saved.host == "new-mac.local" && editor.problem == nil)
         let again = try #require(rig.library.editor(for: saved.id))
@@ -495,6 +507,22 @@ import Testing
         let granted = SecretAccess { _ in true }
         #expect(try await store.unlockedSecret(for: rig.passwordKey, access: granted, reason: "") == "saved")
         #expect(try await store.unlockedSecret(for: rig.sshKey, access: granted, reason: "") == "ssh-saved")
+    }
+
+    /// The Password Security chosen before they could be read applies to them too.
+    @Test func passwordsFiledByComputerTakeThePasswordSecurityWhenTheyAreFiledByAddress() async throws {
+        let store = Unreadable()
+        let rig = try Rig(store: store)
+        for kind in [SecretKey.Kind.remoteDesktopPassword, .tunnelPassword] { try store.setSecret("saved", for: SecretKey(computerID: rig.computer.id, kind: kind)) }
+        let editor = try #require(rig.library.editor(for: rig.computer.id))
+        store.fails.withLock { $0 = false }
+        editor.configuration.passwordProtection.requiresUserPresence = true
+        let saved = try #require(await editor.save())
+        let again = try #require(rig.library.editor(for: rig.computer.id))
+        #expect(again.isPasswordLocked && again.isTunnelPasswordLocked)
+        #expect(store.base.protection(for: rig.passwordKey) == saved.passwordProtection && store.base.protection(for: rig.sshKey) == saved.passwordProtection)
+        #expect(await again.unlockPasswords())
+        #expect(again.password == "saved" && again.tunnelPassword == "saved")
     }
 
     /// One saved by address since is the newer one, also when only the owner can read it.
