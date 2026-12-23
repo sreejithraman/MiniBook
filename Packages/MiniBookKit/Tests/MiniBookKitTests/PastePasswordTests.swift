@@ -175,6 +175,28 @@ import Testing
         model.disconnect()
     }
 
+    /// An editor open since before both saves the computer again, before the session was used.
+    @Test func anOpenSessionAsksTheOwnerWhenADeletedComputerIsSavedAgain() async throws {
+        let owner = CountingOwner()
+        var fixture = try Fixture()
+        fixture.owner = owner.authentication
+        let library = LibraryModel(
+            repository: fixture.repository, secrets: fixture.secrets, discovery: SimulatedDiscoveryProvider(computers: []), clock: FixedClock(), owner: owner.authentication
+        )
+        let editor = try #require(library.editor(for: fixture.computer.id))
+        let model = try await fixture.connectedModel()
+        let other = try #require(library.editor(for: fixture.computer.id))
+        other.configuration.passwordProtection.requiresUserPresence = true
+        _ = try #require(await other.save())
+        library.delete(fixture.computer.id)
+        owner.agrees = false
+        #expect(await editor.save() == nil)
+        #expect(owner.asked == 1)
+        #expect(await model.prompts.loginPassword() == nil)
+        #expect(owner.asked == 2)
+        model.disconnect()
+    }
+
     @Test func aSessionThatBeganWithTheOwnerCheckKeepsIt() async throws {
         let owner = CountingOwner()
         var fixture = try Fixture()

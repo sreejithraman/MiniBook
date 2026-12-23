@@ -98,6 +98,24 @@ import Testing
         #expect(asked.withLock { $0 } == 3)
     }
 
+    /// The app leaves the screen just as the owner agrees.
+    @Test func anAgreementLastsUntilItIsInvalidated() async {
+        let asked = Mutex(0)
+        let holder = Mutex<SecretAccess?>(nil)
+        let access = SecretAccess { _ in
+            asked.withLock { $0 += 1 }
+            holder.withLock { $0 }?.invalidate()
+            return true
+        }
+        holder.withLock { $0 = access }
+        #expect(await !access.authenticate(reason: "a"))
+        #expect(!access.isGranted)
+        holder.withLock { $0 = nil }
+        #expect(await access.authenticate(reason: "b"))
+        #expect(access.isGranted)
+        #expect(asked.withLock { $0 } == 2)
+    }
+
     @Test func aProtectedSecretIsReadOnlyWithTheOwnersAgreement() async throws {
         let secrets = InMemorySecretStore()
         let key = SecretKey(appWide: .keyPassphrase, name: "Work")
@@ -432,6 +450,37 @@ import Testing
         #expect(await editor.save() != nil)
         #expect(owner.asked == 1)
         #expect(try secrets.secret(for: .sshPassword(for: computer, server: computer.tunnelServer)) == "ssh-secret")
+    }
+
+    /// What the computer last required went with it.
+    @Test(arguments: [OwnerCheck.faceID, .unavailable])
+    func savingADeletedComputerAgainAsksTheOwner(check: OwnerCheck) async throws {
+        let owner = CountingOwner(check: check)
+        owner.agrees = false
+        let secrets = InMemorySecretStore()
+        let repository = ComputerRepository(container: try ComputerRepository.makeContainer(inMemory: true))
+        let computer = ComputerConfiguration(name: "Studio", host: "studio-mac.local", username: "alex")
+        repository.save(computer, now: Date())
+        let library = LibraryModel(
+            repository: repository, secrets: secrets, discovery: SimulatedDiscoveryProvider(computers: []), clock: FixedClock(), owner: owner.authentication
+        )
+        let editor = try #require(library.editor(for: computer.id))
+        let stricter = try #require(library.editor(for: computer.id))
+        library.delete(computer.id)
+        if check != .unavailable {
+            #expect(await editor.save() == nil)
+            #expect(editor.problem != nil && owner.asked == 1 && library.isEmpty)
+            owner.agrees = true
+        }
+        #expect(await editor.save() == computer)
+        #expect(owner.asked == (check == .unavailable ? 0 : 2))
+
+        // One that will require them needs no question.
+        library.delete(computer.id)
+        owner.agrees = false
+        stricter.configuration.passwordProtection.requiresUserPresence = true
+        #expect(await stricter.save() != nil)
+        #expect(owner.asked == (check == .unavailable ? 0 : 2))
     }
 
     /// The passcode was removed since: nobody can be asked, and nothing can be required.

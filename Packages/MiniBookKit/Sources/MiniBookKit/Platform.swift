@@ -163,6 +163,16 @@ extension ComputerConfiguration {
         Set(connected.flatMap { [.provenIdentity(for: $0), .encryptedBefore(for: $0)] })
     }
 
+    /// The computer's passwords saved before passwords were filed by address, each with where it goes
+    /// now: where it was being sent until then. The SSH password went to both the tunnel and file
+    /// access, so it is filed for both.
+    var legacyPasswordKeys: [SecretKey: Set<SecretKey>] {
+        [
+            SecretKey(computerID: id, kind: .remoteDesktopPassword): [.remoteDesktopPassword(for: self)],
+            SecretKey(computerID: id, kind: .tunnelPassword): Set([tunnelServer, fileAccessTarget.server].map { .sshPassword(for: self, server: $0) }),
+        ]
+    }
+
     static func route(to endpoint: Endpoint) -> String {
         "\(endpoint.host.lowercased()):\(endpoint.port)"
     }
@@ -235,12 +245,15 @@ extension SecretStore {
 
     /// Whether a secret is stored, without reading it or asking anyone.
     public func hasSecret(for key: SecretKey) -> Bool {
+        (try? isStored(key)) ?? false
+    }
+
+    /// ``hasSecret(for:)``, throwing when the store can't say.
+    private func isStored(_ key: SecretKey) throws -> Bool {
         do {
             return try secret(for: key, access: nil) != nil
         } catch SecretStoreError.authenticationRequired {
             return true
-        } catch {
-            return false
         }
     }
 
@@ -254,25 +267,27 @@ extension SecretStore {
     }
 
     /// Files a computer's passwords saved before passwords were filed by address under its current
-    /// address and route: where they were being sent until now. The SSH password went to both the
-    /// tunnel and file access, so it is filed for both.
+    /// address and route. One that can't be moved whole stays for another time.
     public func migrateLegacySecrets(of computer: ComputerConfiguration) {
-        func move(_ legacy: SecretKey, to keys: [SecretKey]) {
-            guard let value = (try? secret(for: legacy)) ?? nil else { return }
+        for (legacy, keys) in computer.legacyPasswordKeys { try? move(legacy, to: keys) }
+    }
+
+    /// ``migrateLegacySecrets(of:)`` before the computer's address changes. Throws when one stays that
+    /// could be moved later, and would then go to the new address.
+    func finishMigratingLegacySecrets(of computer: ComputerConfiguration) throws {
+        for (legacy, keys) in computer.legacyPasswordKeys {
             do {
-                for key in keys where try secret(for: key) == nil {
-                    try setSecret(value, for: key)
-                }
-                try removeSecret(for: legacy)
-            } catch {
-                // The old entry stays until it can be moved whole.
+                try move(legacy, to: keys)
+            } catch SecretStoreError.authenticationRequired {
+                // Only the owner can read it, so it is never moved.
             }
         }
-        move(SecretKey(computerID: computer.id, kind: .remoteDesktopPassword), to: [.remoteDesktopPassword(for: computer)])
-        move(
-            SecretKey(computerID: computer.id, kind: .tunnelPassword),
-            to: [computer.tunnelServer, computer.fileAccessTarget.server].map { .sshPassword(for: computer, server: $0) }
-        )
+    }
+
+    private func move(_ legacy: SecretKey, to keys: Set<SecretKey>) throws {
+        guard let value = try secret(for: legacy) else { return }
+        for key in keys where try !isStored(key) { try setSecret(value, for: key) }
+        try removeSecret(for: legacy)
     }
 }
 

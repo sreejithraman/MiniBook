@@ -40,6 +40,20 @@ import Testing
         }
     }
 
+    /// A Keychain that can't be read until ``fails`` is cleared.
+    private final class Unreadable: SecretStore {
+        let base = InMemorySecretStore()
+        let fails = Mutex(true)
+        func secret(for key: SecretKey, access: SecretAccess?) throws -> String? {
+            if fails.withLock({ $0 }) { throw SecretStoreError.storeFailure(code: -25291) }
+            return try base.secret(for: key, access: access)
+        }
+        func setSecret(_ secret: String, for key: SecretKey, protection: SecretProtection) throws { try base.setSecret(secret, for: key, protection: protection) }
+        func removeSecret(for key: SecretKey) throws { try base.removeSecret(for: key) }
+        func revision(of key: SecretKey, access: SecretAccess?) throws -> SecretRevision? { try base.revision(of: key, access: access) }
+        func names(of kind: SecretKey.Kind) throws -> [String] { try base.names(of: kind) }
+    }
+
     // MARK: Passwords
 
     @Test func aPasswordRememberedMeanwhileStays() async throws {
@@ -120,18 +134,6 @@ import Testing
 
     /// A Keychain that can't be read while the form opens leaves the field empty, as with no password.
     @Test func aPasswordThatCouldNotBeReadIsKept() async throws {
-        final class Unreadable: SecretStore {
-            let base = InMemorySecretStore()
-            let fails = Mutex(true)
-            func secret(for key: SecretKey, access: SecretAccess?) throws -> String? {
-                if fails.withLock({ $0 }) { throw SecretStoreError.storeFailure(code: -25291) }
-                return try base.secret(for: key, access: access)
-            }
-            func setSecret(_ secret: String, for key: SecretKey, protection: SecretProtection) throws { try base.setSecret(secret, for: key, protection: protection) }
-            func removeSecret(for key: SecretKey) throws { try base.removeSecret(for: key) }
-            func revision(of key: SecretKey, access: SecretAccess?) throws -> SecretRevision? { try base.revision(of: key, access: access) }
-            func names(of kind: SecretKey.Kind) throws -> [String] { try base.names(of: kind) }
-        }
         let store = Unreadable()
         let rig = try Rig(store: store)
         try store.setSecret("saved", for: rig.passwordKey)
@@ -443,6 +445,83 @@ import Testing
         rig.library.delete(saved.id)
         #expect(!rig.secrets.hasSecret(for: .remoteDesktopPassword(for: direct)))
         #expect(!rig.secrets.hasSecret(for: .encryptedBefore(for: direct)))
+    }
+
+    /// Passwords filed by computer alone, which wait to be filed by address until the Keychain can be read.
+    @Test(arguments: [true, false])
+    func passwordsFiledByComputerStayWithTheirAddress(isReadableWhenSaving: Bool) async throws {
+        let store = Unreadable()
+        let rig = try Rig(store: store)
+        let old = [SecretKey(computerID: rig.computer.id, kind: .remoteDesktopPassword), SecretKey(computerID: rig.computer.id, kind: .tunnelPassword)]
+        for key in old { try store.setSecret("saved", for: key) }
+        let editor = try #require(rig.library.editor(for: rig.computer.id))
+        // Another name is no other address.
+        editor.configuration.name = "Studio Mac"
+        _ = try #require(await editor.save())
+        for key in old { #expect(try store.base.secret(for: key) == "saved") }
+
+        editor.address = "new-mac.local"
+        if !isReadableWhenSaving {
+            #expect(await editor.save() == nil)
+            #expect(editor.problem != nil && editor.hasChanges)
+            #expect(rig.saved?.host == "studio-mac.local")
+            for key in old { #expect(try store.base.secret(for: key) == "saved") }
+        }
+        store.fails.withLock { $0 = false }
+        let saved = try #require(await editor.save())
+        #expect(saved.host == "new-mac.local" && editor.problem == nil)
+        let again = try #require(rig.library.editor(for: saved.id))
+        #expect(again.password.isEmpty && again.tunnelPassword.isEmpty && !again.hasPassword)
+        for key in old + [rig.passwordKey, rig.sshKey] { #expect(!store.base.hasSecret(for: key)) }
+    }
+
+    /// A tunnel leaves the computer's own address as it was, and what is saved for it.
+    @Test func passwordsFiledByComputerStayWhenATunnelIsAdded() async throws {
+        let store = Unreadable()
+        let rig = try Rig(store: store)
+        try store.setSecret("saved", for: SecretKey(computerID: rig.computer.id, kind: .remoteDesktopPassword))
+        try store.setSecret("ssh-saved", for: SecretKey(computerID: rig.computer.id, kind: .tunnelPassword))
+        let editor = try #require(rig.library.editor(for: rig.computer.id))
+        store.fails.withLock { $0 = false }
+        editor.configuration.tunnel.isEnabled = true
+        editor.configuration.tunnel.host = "gateway.local"
+        editor.configuration.passwordProtection.requiresUserPresence = true
+        let saved = try #require(await editor.save())
+        _ = rig.library.editor(for: saved.id)
+        #expect(!store.base.hasSecret(for: .remoteDesktopPassword(for: saved)))
+        #expect(!store.base.hasSecret(for: .sshPassword(for: saved, server: saved.tunnelServer)))
+        #expect(store.base.protection(for: rig.passwordKey) == saved.passwordProtection)
+        #expect(store.base.protection(for: rig.sshKey) == saved.passwordProtection)
+        let granted = SecretAccess { _ in true }
+        #expect(try await store.unlockedSecret(for: rig.passwordKey, access: granted, reason: "") == "saved")
+        #expect(try await store.unlockedSecret(for: rig.sshKey, access: granted, reason: "") == "ssh-saved")
+    }
+
+    /// One saved by address since is the newer one, also when only the owner can read it.
+    @Test func aPasswordFiledByAddressIsKeptOverOneFiledByComputer() async throws {
+        let owner = CountingOwner()
+        let rig = try Rig(owner: owner.authentication) { $0.passwordProtection.requiresUserPresence = true }
+        let old = SecretKey(computerID: rig.computer.id, kind: .remoteDesktopPassword)
+        try rig.secrets.setSecret("old", for: old)
+        try rig.secrets.setSecret("new", for: rig.passwordKey, protection: rig.computer.passwordProtection)
+        _ = try #require(rig.library.editor(for: rig.computer.id))
+        #expect(!rig.secrets.hasSecret(for: old))
+        #expect(rig.secrets.protection(for: rig.passwordKey) == rig.computer.passwordProtection)
+        #expect(try await rig.secrets.unlockedSecret(for: rig.passwordKey, access: SecretAccess { _ in true }, reason: "") == "new")
+        #expect(owner.asked == 0)
+    }
+
+    /// It is never filed by address, so it doesn't hold up another one.
+    @Test func aPasswordFiledByComputerThatOnlyTheOwnerCanReadStaysAsItIs() async throws {
+        let rig = try Rig()
+        let old = SecretKey(computerID: rig.computer.id, kind: .remoteDesktopPassword)
+        let protection = SecretProtection(requiresUserPresence: true)
+        try rig.secrets.setSecret("saved", for: old, protection: protection)
+        let editor = try #require(rig.library.editor(for: rig.computer.id))
+        editor.address = "new-mac.local"
+        let saved = try #require(await editor.save())
+        #expect(rig.library.editor(for: saved.id)?.hasPassword == false)
+        #expect(rig.secrets.protection(for: old) == protection)
     }
 
     // MARK: Deleted or duplicated

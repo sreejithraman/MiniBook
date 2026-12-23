@@ -237,6 +237,7 @@
     "Tailscale looks connected on this device. Check that it’s connected on the SSH server too." : {},
     "Tailscale looks off on this device. Turn it on, and MiniBook tries again when you return." : {},
     "Terminal" : {},
+    "The address can’t change while the saved passwords can’t be read. Try again later." : {},
     "The away address uses the same port as the first one. Enter it without a port." : {},
     "The computer didn’t respond. Check that it’s awake, on the network, and has Screen Sharing turned on.%@" : {},
     "The computer sent something MiniBook didn’t expect." : {},

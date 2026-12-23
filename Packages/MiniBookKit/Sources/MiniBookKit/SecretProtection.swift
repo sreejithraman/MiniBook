@@ -147,7 +147,8 @@ public final class SecretAccess: Sendable {
     public var isGranted: Bool { state.withLock { $0.isGranted } }
 
     /// Asks the owner, unless they already agreed. Callers at the same time share one question.
-    /// `reason` is shown where the system shows one (Touch ID and the passcode screen).
+    /// `reason` is shown where the system shows one (Touch ID and the passcode screen). Returns whether
+    /// they agreed and ``invalidate()`` hasn't ended it since.
     public func authenticate(reason: String) async -> Bool {
         let task = state.withLock { state -> Task<Bool, Never>? in
             if state.isGranted { return nil }
@@ -159,11 +160,14 @@ public final class SecretAccess: Sendable {
         }
         guard let task else { return true }
         let granted = await task.value
-        state.withLock { state in
-            if state.pending == task { state.pending = nil }
-            if granted { state.isGranted = true }
+        return state.withLock { state in
+            // Otherwise another caller has noted the answer, or it came too late.
+            if state.pending == task {
+                state.pending = nil
+                state.isGranted = granted
+            }
+            return granted && state.isGranted
         }
-        return granted
     }
 
     /// Ends the agreement: protected secrets need the owner again.
