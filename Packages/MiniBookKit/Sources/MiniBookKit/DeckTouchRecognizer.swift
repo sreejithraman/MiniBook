@@ -21,10 +21,12 @@ import RemoteDesktopInteraction
 ///   becomes the trackpad's once it has slid ``minimumSlide``; lifted before then, it sends nothing.
 ///
 /// Keys go down in the order they were touched: a key is sent only after every key touched before
-/// it, which keeps fast, overlapping typing in order and a held modifier ahead of its letter. A
-/// modifier latches when tapped, so it is never held and never counted as moving with another
-/// finger. fn's latch lasts one key, but a finger kept on fn still means fn: each top-row key touched
-/// while it is down is its F-key, as on a MacBook, however the two fingers lift.
+/// it, which keeps fast, overlapping typing in order and a held modifier ahead of its letter.
+///
+/// A modifier, fn included, is tapped or held by the same rules, and a tap latches it. It is also
+/// held as soon as a key touched after it is sent, or is still to be sent when it lifts. Held, it
+/// applies to every key touched before it lifts, whichever finger lifts first: its key-up waits for
+/// those keys. It may drift while its chord is typed, and never counts as moving with another finger.
 ///
 /// Points are in the coordinates of the deck's surface, as ``DeckLayout`` gives them; times are the
 /// touches' timestamps.
@@ -52,7 +54,7 @@ struct DeckTouchRecognizer: Sendable, Hashable {
         case trackpad([TouchSample])
         case keyDown(MacKeyboardLayout.Key)
         case keyUp(MacKeyboardLayout.Key)
-        /// A modifier key was tapped, which latches it.
+        /// A modifier key was tapped, which latches it. One that is held goes down and up as any key.
         case modifierTapped(MacKeyboardLayout.Key)
     }
 
@@ -61,8 +63,6 @@ struct DeckTouchRecognizer: Sendable, Hashable {
         /// On a key, or between keys (`nil`), and not yet known to be typing.
         case pending(MacKeyboardLayout.Key?)
         case held(MacKeyboardLayout.Key)
-        /// A modifier whose tap was sent because a key touched after it was.
-        case tappedModifier(MacKeyboardLayout.Key)
     }
 
     private struct Finger: Sendable, Hashable {
@@ -78,9 +78,30 @@ struct DeckTouchRecognizer: Sendable, Hashable {
         var isPendingModifier: Bool {
             if case .pending(let key?) = role { DeckTouchRecognizer.isModifier(key) } else { false }
         }
+
+        var isPendingKey: Bool {
+            if case .pending(let key?) = role { !DeckTouchRecognizer.isModifier(key) } else { false }
+        }
+
+        var holdTime: Double { startTime + DeckTouchRecognizer.holdDelay }
+
+        /// On a key that can still be sent: a finger that has moved can only have tapped it.
+        func mayType(at time: Double) -> Bool {
+            isPendingKey && (!hasTravelled || time < holdTime)
+        }
+    }
+
+    /// A held modifier whose finger has lifted. It goes up once the keys touched before then are sent.
+    private struct LiftedModifier: Sendable, Hashable {
+        var key: MacKeyboardLayout.Key
+        /// The first finger to land after it lifted, which it does not apply to.
+        var end: Int
     }
 
     private var fingers: [Int: Finger] = [:]
+    private var liftedModifiers: [LiftedModifier] = []
+    /// When a finger that has moved can no longer send its key, which a lifted modifier waits for.
+    private var modifierDeadline: Double?
     private var nextOrder = 0
     private var hasGrown = false
     /// The trackpad had grown when the deck's view last claimed a touch. UIKit asks before it
@@ -100,12 +121,13 @@ struct DeckTouchRecognizer: Sendable, Hashable {
 
     var isTracking: Bool { !fingers.isEmpty }
 
-    /// When ``advance(to:)`` has a key to hold, if a finger stays where it is.
+    /// When ``advance(to:)`` has a key to hold, if a finger stays where it is, or a modifier to let go.
     var nextDeadline: Double? {
-        fingers.values.compactMap { finger -> Double? in
-            guard case .pending(let key?) = finger.role, !Self.isModifier(key), !finger.hasTravelled else { return nil }
-            return finger.startTime + Self.holdDelay
-        }.min()
+        let holds = fingers.values.compactMap { finger -> Double? in
+            guard case .pending(.some) = finger.role, !finger.hasTravelled else { return nil }
+            return finger.holdTime
+        }
+        return (holds + [modifierDeadline].compactMap(\.self)).min()
     }
 
     /// Whether a finger landing at `point` is the deck's to read: the trackpad's, or a key's, which
@@ -130,7 +152,7 @@ struct DeckTouchRecognizer: Sendable, Hashable {
             case .began:
                 let trackpadFinger = isTrackpad(sample.location) || (hitTested && claimedWhileGrown)
                 guard trackpadFinger || (acceptsKeys && keys.contains(sample.location)) || hitTested else { continue }
-                let role: Role = trackpadFinger ? .trackpad : .pending(acceptsKeys ? key(at: sample.location).map(typed) : nil)
+                let role: Role = trackpadFinger ? .trackpad : .pending(acceptsKeys ? key(at: sample.location) : nil)
                 fingers[sample.id] = Finger(role: role, start: sample.location, last: sample.location, startTime: sample.timestamp, order: nextOrder)
                 nextOrder += 1
                 if role == .trackpad { trackpad.append(sample) }
@@ -157,15 +179,32 @@ struct DeckTouchRecognizer: Sendable, Hashable {
                     trackpad.append(sample)
                 case .pending(let key?) where sample.phase == .ended:
                     if Self.isModifier(key) {
+                        if !hasKeyToType(after: finger, at: sample.timestamp), sample.timestamp < finger.holdTime {
+                            // Modifiers touched together are each tapped, so only keys, and what is
+                            // held with them, go first.
+                            let keysBefore = fingers.values.filter { $0.isPendingKey && $0.order < finger.order }
+                            if let last = keysBefore.map(\.order).max() { effects += sendKeys(touchedBefore: last + 1) }
+                            effects += letGoOfModifiers(before: finger.order)
+                            effects.append(.modifierTapped(key))
+                        } else if hasKeyToType(after: finger, at: sample.timestamp) || !finger.hasTravelled {
+                            effects += sendKeys(touchedBefore: finger.order)
+                            effects += letGoOfModifiers(before: finger.order)
+                            effects.append(.keyDown(key))
+                            liftedModifiers.append(LiftedModifier(key: key, end: nextOrder))
+                        }
+                    } else if finger.mayType(at: sample.timestamp) {
                         effects += sendKeys(touchedBefore: finger.order)
-                        effects.append(.modifierTapped(key))
-                    } else if !finger.hasTravelled || sample.timestamp - finger.startTime < Self.holdDelay {
-                        effects += sendKeys(touchedBefore: finger.order)
+                        effects += letGoOfModifiers(before: finger.order)
                         effects += [.keyDown(key), .keyUp(key)]
                     }
                 case .held(let key):
-                    effects.append(.keyUp(key))
-                case .pending, .tappedModifier:
+                    if sample.phase == .ended, Self.isModifier(key) {
+                        // Goes up below, unless keys touched while it was held are still to be sent.
+                        liftedModifiers.append(LiftedModifier(key: key, end: nextOrder))
+                    } else {
+                        effects.append(.keyUp(key))
+                    }
+                case .pending:
                     break
                 }
             }
@@ -179,6 +218,7 @@ struct DeckTouchRecognizer: Sendable, Hashable {
         if slid || movingTogether.count >= 2 || approachReachesKeys() {
             grow(at: time, into: &trackpad)
         }
+        effects += letGoOfModifiers(at: time)
         if fingers.isEmpty {
             hasGrown = false
             nextOrder = 0
@@ -191,22 +231,24 @@ struct DeckTouchRecognizer: Sendable, Hashable {
     /// Holds the keys whose fingers have stayed put for ``holdDelay`` by `time`.
     mutating func advance(to time: Double) -> [Effect] {
         let due = fingers.values.filter { finger in
-            guard case .pending(let key?) = finger.role else { return false }
-            return !Self.isModifier(key) && !finger.hasTravelled && finger.startTime + Self.holdDelay <= time
+            guard case .pending(.some) = finger.role else { return false }
+            return !finger.hasTravelled && finger.holdTime <= time
         }
-        guard let latest = due.map(\.order).max() else { return [] }
-        let effects = sendKeys(touchedBefore: latest + 1)
+        var effects = due.map(\.order).max().map { sendKeys(touchedBefore: $0 + 1) } ?? []
+        effects += letGoOfModifiers(at: time)
         updateAppearance()
         return effects
     }
 
     /// Forgets the fingers that are down: their gesture was abandoned, and what they do next is not
-    /// the deck's. Returns the key-ups for the keys they held.
+    /// the deck's. Returns the key-ups for the keys they held, the last touched first.
     mutating func reset() -> [Effect] {
-        let held = fingers.values.sorted { $0.order < $1.order }.compactMap { finger -> Effect? in
+        let held = fingers.values.sorted { $0.order > $1.order }.compactMap { finger -> Effect? in
             if case .held(let key) = finger.role { .keyUp(key) } else { nil }
-        }
+        } + liftedModifiers.map { .keyUp($0.key) }
         fingers = [:]
+        liftedModifiers = []
+        modifierDeadline = nil
         hasGrown = false
         nextOrder = 0
         updateAppearance()
@@ -223,21 +265,28 @@ struct DeckTouchRecognizer: Sendable, Hashable {
         keyFrames.first { $0.frame.contains(point) }?.key
     }
 
-    /// The key a finger landing now types: a top-row key's F-key while another finger is on fn.
-    /// Settled as it lands, so it holds whichever finger lifts first.
-    private func typed(_ key: MacKeyboardLayout.Key) -> MacKeyboardLayout.Key {
-        guard case .system = key.role else { return key }
-        let fnIsHeld = fingers.values.contains { finger in
-            switch finger.role {
-            case .pending(let held?), .tappedModifier(let held): return held.role == .modifier(.function)
-            default: return false
-            }
-        }
-        guard fnIsHeld else { return key }
-        var functionKey = key
-        functionKey.role = .function
-        functionKey.accessibilityName = key.label
-        return functionKey
+    /// A key touched while `modifier` was down is still to be sent.
+    private func hasKeyToType(after modifier: Finger, at time: Double) -> Bool {
+        fingers.values.contains { $0.order > modifier.order && $0.mayType(at: time) }
+    }
+
+    /// Lets go of the lifted modifiers that do not apply to the finger that landed as number `order`.
+    private mutating func letGoOfModifiers(before order: Int) -> [Effect] {
+        letGo(of: liftedModifiers.filter { $0.end <= order })
+    }
+
+    /// Lets go of the lifted modifiers that no finger still down can send a key with.
+    private mutating func letGoOfModifiers(at time: Double) -> [Effect] {
+        let typing = fingers.values.filter { $0.mayType(at: time) }
+        let effects = letGo(of: liftedModifiers.filter { modifier in !typing.contains { $0.order < modifier.end } })
+        let moved = typing.filter(\.hasTravelled)
+        modifierDeadline = liftedModifiers.isEmpty ? nil : moved.map(\.holdTime).min()
+        return effects
+    }
+
+    private mutating func letGo(of modifiers: [LiftedModifier]) -> [Effect] {
+        liftedModifiers.removeAll { modifiers.contains($0) }
+        return modifiers.map { .keyUp($0.key) }
     }
 
     fileprivate static func isModifier(_ key: MacKeyboardLayout.Key) -> Bool {
@@ -250,19 +299,15 @@ struct DeckTouchRecognizer: Sendable, Hashable {
         return fingers.values.contains { $0.role == .trackpad && $0.hasTravelled && distance(from: $0.last, to: keys) <= 0 }
     }
 
-    /// Sends every key whose finger went down before `order` and is still waiting: as a hold, or a
-    /// modifier's tap. A finger that has moved is not holding its key, and sends nothing.
+    /// Holds every key whose finger went down before `order` and is still waiting. A finger that has
+    /// moved is not holding its key, unless that is a modifier, and sends nothing.
     private mutating func sendKeys(touchedBefore order: Int) -> [Effect] {
         var effects: [Effect] = []
         for (id, finger) in fingers.sorted(by: { $0.value.order < $1.value.order }) where finger.order < order {
-            guard case .pending(let key?) = finger.role else { continue }
-            if Self.isModifier(key) {
-                fingers[id]?.role = .tappedModifier(key)
-                effects.append(.modifierTapped(key))
-            } else if !finger.hasTravelled {
-                fingers[id]?.role = .held(key)
-                effects.append(.keyDown(key))
-            }
+            guard case .pending(let key?) = finger.role, Self.isModifier(key) || !finger.hasTravelled else { continue }
+            fingers[id]?.role = .held(key)
+            effects += letGoOfModifiers(before: finger.order)
+            effects.append(.keyDown(key))
         }
         return effects
     }
@@ -281,7 +326,7 @@ struct DeckTouchRecognizer: Sendable, Hashable {
     private mutating func updateAppearance() {
         pressedKeys = Set(fingers.values.compactMap { finger -> String? in
             switch finger.role {
-            case .pending(let key?), .held(let key), .tappedModifier(let key): key.id
+            case .pending(let key?), .held(let key): key.id
             default: nil
             }
         })

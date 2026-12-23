@@ -4,6 +4,13 @@ What people using MiniBook will notice, newest first. Each TestFlight build's Wh
 made from the section for its version, so write entries as plain text for testers.
 [How the notes are made](Docs/testflight.md#what-to-test).
 
+## 1.2.1
+
+- On an iPhone Duo folded like a laptop, holding ⌘, ⌥, ⌃, ⇧, fn or Super on the Mac keyboard now
+  applies to every key you tap until you lift, not only the first, and to clicks on the trackpad. A
+  quick tap still applies to the next key only. Holding one and lifting without pressing anything
+  else no longer leaves it on. To try it: hold ⌘ and tap C, then V.
+
 ## 1.2.0
 
 - Privacy Policy in Settings now opens MiniBook's own page on sree.world instead of GitHub.

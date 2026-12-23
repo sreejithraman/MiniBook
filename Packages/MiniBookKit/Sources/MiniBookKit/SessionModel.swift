@@ -2786,7 +2786,8 @@ public final class SessionModel: Identifiable {
         for effect in effects {
             switch effect {
             case .trackpad(let samples): runTouches(samples, on: .deck)
-            case .keyDown(let key), .modifierTapped(let key): pressDeckKey(key)
+            case .keyDown(let key): holdDeckKey(key)
+            case .modifierTapped(let key): pressDeckKey(key)
             case .keyUp(let key): keyUp(key.key)
             }
         }
@@ -2795,7 +2796,7 @@ public final class SessionModel: Identifiable {
         scheduleTimer()
     }
 
-    /// Touch and accessibility activation share the same feedback boundary.
+    /// A tap: a modifier latches. Touch and accessibility activation share the same feedback boundary.
     public func pressDeckKey(_ key: MacKeyboardLayout.Key) {
         guard acceptsInput else { return }
         if isOmarchyMenuKey(key) {
@@ -2808,6 +2809,15 @@ public final class SessionModel: Identifiable {
         } else {
             guard beginKeyPress(key.key, source: .onScreen) else { return }
         }
+        onDeckKey?(key.key)
+    }
+
+    /// A finger holds a modifier as a hardware keyboard would, whatever the latch does. Every other key
+    /// is pressed as by a tap, until its key-up.
+    private func holdDeckKey(_ key: MacKeyboardLayout.Key) {
+        guard case .modifier = key.role, !isOmarchyMenuKey(key) else { return pressDeckKey(key) }
+        guard acceptsInput else { return }
+        keyDown(key.key)
         onDeckKey?(key.key)
     }
 
