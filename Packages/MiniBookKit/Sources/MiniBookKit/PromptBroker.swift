@@ -358,14 +358,18 @@ public final class PromptBroker: PromptHandler, FallbackPromptHandler, SecretAcc
             }
             staleSaved.remove(key)
         }
+        var stored: [SecretKey] = []
         for (key, credentials) in toRemember {
             guard let protection = protectionForRemembering.map({ $0(key) }) ?? computer.passwordProtection else { continue }
-            let isStored = (try? secrets.setSecret(credentials.password, for: key, protection: protection)) != nil
+            if (try? secrets.setSecret(credentials.password, for: key, protection: protection)) != nil { stored.append(key) }
             if key.kind == .remoteDesktopPassword {
                 if !credentials.username.isEmpty { savedUsername = credentials.username }
                 onRememberUsername?(credentials.username)
             }
-            guard isStored, let sent = sessionCredentials[key] else { continue }
+        }
+        // Once every user name is saved too: an SSH account may take the computer's.
+        for key in stored {
+            guard let sent = sessionCredentials[key] else { continue }
             sentSaved[key] = SentPassword(saved: savedPassword(key, sentAs: sent), wasRead: false)
             staleSaved.remove(key)
             toRemove[key] = nil

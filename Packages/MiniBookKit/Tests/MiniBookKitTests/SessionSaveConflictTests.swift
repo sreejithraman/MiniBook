@@ -340,6 +340,33 @@ import Testing
         #expect(try fixture.secrets.secret(for: key) == (changed == "password" ? "new" : changed == "user name" ? "old" : nil))
     }
 
+    /// Remembered together, in either order, the SSH account takes the user name saved with the other password.
+    @Test func anSSHPasswordRememberedWithTheUserNameAndTurnedDownLaterGoes() async throws {
+        for _ in 0 ..< 12 {
+            var fixture = try Fixture(savePassword: false)
+            fixture.computer.username = ""
+            fixture.computer.tunnel.isEnabled = true
+            fixture.repository.save(fixture.computer, now: Date())
+            let key = SecretKey.sshPassword(for: fixture.computer, server: fixture.computer.tunnelServer)
+            let model = fixture.makeModel()
+            func enter(_ password: String, in context: PromptContext, attempt: Int = 1, remember: Bool) async throws {
+                let request = CredentialRequest(context: context, kind: .usernameAndPassword, attempt: attempt)
+                let answer = Task { await model.prompts.resolve(.credentials(request)) }
+                try await waitUntil { model.prompts.pending != nil }
+                model.prompts.reply(.credentials(username: "demo", password: password), remember: remember)
+                _ = await answer.value
+            }
+            try await enter("ssh", in: .sshTunnel(host: "test.local"), remember: true)
+            try await enter("demo", in: .remoteDesktop(host: "test.local"), remember: true)
+            model.prompts.connectionSucceeded()
+            #expect(try fixture.secrets.secret(for: key) == "ssh")
+            try await enter("other", in: .sshTunnel(host: "test.local"), attempt: 2, remember: false)
+            model.prompts.connectionSucceeded()
+            #expect(try fixture.secrets.secret(for: key) == nil)
+            #expect(try fixture.secrets.secret(for: .remoteDesktopPassword(for: fixture.computer)) == "demo")
+        }
+    }
+
     /// The same for the password of an SSH account, whose name is the tunnel's.
     @Test(arguments: [nil, "password", "user name", "nameless"])
     func anSSHPasswordTurnedDownGoesUnlessItWasChanged(changed: String?) async throws {
