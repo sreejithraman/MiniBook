@@ -113,7 +113,7 @@ struct SettingsView: View {
                         LabeledContent { Text(verbatim: label) } label: { Text(verbatim: "Dev Build") }
                             .accessibilityIdentifier("dev-build")
                     }
-                    if let policy = URL(string: "https://github.com/sreejithraman/MiniBook/blob/main/Docs/privacy-policy.md") {
+                    if let policy = URL(string: "https://sree.world/minibook/privacy") {
                         Link(destination: policy) {
                             Label("Privacy Policy", systemImage: "hand.raised")
                         }
