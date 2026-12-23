@@ -28,7 +28,7 @@ const upright = (kind, screen, rest) => ({ kind, screen, landscape: kind === 'pa
 const alone = (tall, device) => ({ tall, device });
 
 // The words' places: above a device, or beside one that comes in from the right.
-const over = (text, size) => ({ text, x: 0.056, y: 0.052, size });
+const over = (text, size, y = 0.052) => ({ text, x: 0.056, y, size });
 const beside = (text, size) => ({ text, x: 0.05, y: 0.25, size, middle: true });
 
 const under = (text, size, y = 0.416) => ({ text, x: 0.056, y, size });
@@ -42,41 +42,41 @@ const closed = { kind: 'duo', open: 0, turn: [76, -84, 0], tip: 20, focus: [0, -
 
 export default {
   'duo/1-mac-and-omarchy': stacked(duo,
-    half(over('Mac on this side.', 0.1), onFloor(laptop('lap-mac', { at: [0.2, -1.85, 0], turn: [10, -18, 0] }), 15.8)),
-    half(over('Omarchy on this one.', 0.1), onFloor(laptop('lap-omarchy', { ...night, at: [-0.2, -1.85, 0], turn: [10, 18, 0] }), 15.8))),
+    half(over('Control your Mac', 0.096), onFloor(laptop('lap-mac', { at: [0.2, -1.85, 0], turn: [10, -18, 0] }), 15.8)),
+    half(over('or Omarchy from Duo.', 0.096), onFloor(laptop('lap-omarchy', { ...night, at: [-0.2, -1.85, 0], turn: [10, 18, 0] }), 15.8))),
   'duo/2-keys': stacked(duo,
-    half(beside('⌘ where\nyou left it.', 0.076), keys('lap-mac')),
-    half(beside('Super\nwhere you\nleft it.', 0.076), keys('lap-omarchy', night))),
+    half(beside('The Mac\nkeyboard.\n⌘ and all.', 0.072), keys('lap-mac')),
+    half(beside('Super\nincluded.', 0.072), keys('lap-omarchy', night))),
   'duo/3-spaces': stacked(duo,
-    half(beside('Spaces.', 0.072), map('lap-mac-apps')),
-    half(beside('Workspaces.', 0.072), map('lap-omarchy-map', night))),
+    half(beside('Tap into\nany Space.', 0.07), map('lap-mac-apps')),
+    half(beside('Drag tiles\nbetween\nworkspaces.', 0.07), map('lap-omarchy-map', night))),
   // One closed iPhone Duo with the seam through it. No screen shows.
   'duo/4-pocket': {
     size: duo,
     halves: [
-      { area: [0, 0, 0.5, 1], scene: { room: 'day', over: true, tall: 19.5, device: closed }, words: { text: 'Close it.', x: 0.488, y: 0.09, size: 0.1007, align: 'right' } },
-      { omarchy: true, area: [0.5, 0, 0.5, 1], scene: { room: 'night', over: true, tall: 19.5, device: { ...closed, ...night } }, words: { text: 'Pocket it.', x: 0.512, y: 0.092, size: 0.1007 } },
+      { area: [0, 0, 0.5, 1], scene: { room: 'day', over: true, tall: 19.5, device: closed }, words: { text: 'From lap', x: 0.488, y: 0.09, size: 0.1007, align: 'right' } },
+      { omarchy: true, area: [0.5, 0, 0.5, 1], scene: { room: 'night', over: true, tall: 19.5, device: { ...closed, ...night } }, words: { text: 'to pocket.', x: 0.512, y: 0.092, size: 0.1007 } },
     ],
   },
 
   'iphone/1-mac-and-omarchy': stacked(iphone,
-    half(over('Your Mac.', 0.107), alone(10.4, upright('phone', 'phone-mac', { at: [0, -6.2, 0] }))),
-    half(over('Your Omarchy.', 0.107), alone(10.4, upright('phone', 'phone-omarchy-tall', { ...night, at: [0, -6.2, 0] })))),
+    half(over('Control your Mac\nfrom your iPhone.', 0.1, 0.046), alone(10.4, upright('phone', 'phone-mac', { at: [0, -6.2, 0] }))),
+    half(over('Or your Omarchy.\nTiles and all.', 0.1, 0.046), alone(10.4, upright('phone', 'phone-omarchy-tall', { ...night, at: [0, -6.2, 0] })))),
   // What these show is at the foot of the phone, so the phone hangs from the top, over the words.
   'iphone/2-spaces': stacked(iphone,
-    half(under('Spaces.', 0.125), alone(11.4, upright('phone', 'phone-mac-map', { at: [0, 5, 0] }))),
-    half(under('Workspaces.', 0.125), alone(11.4, upright('phone', 'phone-omarchy-map', { ...night, at: [0, 5, 0] })))),
+    half(under('Tap a Space.', 0.125), alone(11.4, upright('phone', 'phone-mac-map', { at: [0, 5, 0] }))),
+    half(under('Drag a tile.', 0.125), alone(11.4, upright('phone', 'phone-omarchy-map', { ...night, at: [0, 5, 0] })))),
   'iphone/3-sideways': stacked(iphone,
-    half(over('Turn it.', 0.125), alone(18.8, upright('phone', 'phone-mac-wide', { landscape: true, at: [0, -2.2, 0] }))),
-    half(over('Tile it.', 0.125), alone(18.8, upright('phone', 'phone-omarchy-wide', { landscape: true, ...night, at: [0, -2.2, 0] })))),
+    half(over('Full screen.', 0.125), alone(18.8, upright('phone', 'phone-mac-wide', { landscape: true, at: [0, -2.2, 0] }))),
+    half(over('Fully tiled.', 0.125), alone(18.8, upright('phone', 'phone-omarchy-wide', { landscape: true, ...night, at: [0, -2.2, 0] })))),
   'iphone/4-keys': stacked(iphone,
-    half(under('⌘ where\nyou left it.', 0.1, 0.385), alone(12, upright('phone', 'phone-mac-keys', { at: [0, 5.4, 0] }))),
-    half(under('Super where\nyou left it.', 0.1, 0.385), alone(12, upright('phone', 'phone-omarchy-keys', { ...night, at: [0, 5.4, 0] })))),
+    half(under('Thumbs, meet ⌘.', 0.112, 0.405), alone(12, upright('phone', 'phone-mac-keys', { at: [0, 5.4, 0] }))),
+    half(under('And Super.', 0.112, 0.405), alone(12, upright('phone', 'phone-omarchy-keys', { ...night, at: [0, 5.4, 0] })))),
 
   'ipad/1-mac-and-omarchy': stacked(ipad,
-    half(beside('Your\nMac.', 0.076), tablet('pad-mac')),
-    half(beside('Your\nOmarchy.', 0.076), tablet('pad-omarchy', night))),
+    half(beside('Your iPad\ncontrols\nyour Mac.', 0.066), tablet('pad-mac')),
+    half(beside('And Omarchy.\nTiles and all.', 0.066), tablet('pad-omarchy', night))),
   'ipad/2-spaces': stacked(ipad,
-    half(beside('Spaces.', 0.07), tablet('pad-mac-map')),
-    half(beside('Workspaces.', 0.07), tablet('pad-omarchy-map', night))),
+    half(beside('Your Spaces,\na tap away.', 0.062), tablet('pad-mac-map')),
+    half(beside('Drag windows\nbetween\nworkspaces.', 0.062), tablet('pad-omarchy-map', night))),
 };
