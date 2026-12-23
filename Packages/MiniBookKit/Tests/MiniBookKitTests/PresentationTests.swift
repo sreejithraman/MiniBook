@@ -4,6 +4,7 @@
 
 import MiniBookKit
 import RemoteDesktopCore
+import RemoteDesktopTransport
 import Testing
 
 @Suite struct PresentationTests {
@@ -12,6 +13,27 @@ import Testing
         #expect(!message.contains("“”"))
         #expect(message.hasPrefix("The computer didn’t respond."))
         #expect(ConnectionFailure.unreachable(host: "studio.local", detail: "").message.hasPrefix("“studio.local” didn’t respond."))
+    }
+
+    @Test func aRefusalSaysSoAndWhatToTurnOn() {
+        #expect(ConnectionFailure.refused(host: "studio.local").message == "“studio.local” refused the connection. Check that Screen Sharing is turned on.")
+        #expect(ConnectionFailure.refused(host: "").message == "The computer refused the connection. Check that Screen Sharing is turned on.")
+        #expect(ConnectionFailure.refused(host: "studio.local").recoveryActions.contains(.showHelp(topic: .enableScreenSharing)))
+
+        let server = Endpoint(host: "studio.local", port: 22)
+        let refusal = SSHConnectionError.unreachable(.refused)
+        #expect(refusal.tunnelFailure(server: server).message == "The SSH tunnel couldn’t be set up. The SSH server at studio.local:22 refused the connection. Check that Remote Login is turned on.")
+        #expect(refusal.fileAccessMessage(server: server) == "“studio.local” refused the SSH connection. Check that Remote Login is turned on.")
+    }
+
+    /// The computer that refused was reached, so only another of its addresses can need Tailscale.
+    @Test func aRefusalSuggestsTailscaleOnlyForAnotherAddress() {
+        var computer = ComputerConfiguration(host: "studio.tail1234.ts.net")
+        let failure = ConnectionFailure.refused(host: computer.host)
+        #expect(!failure.mayInvolveTailscale(connectingTo: computer))
+        computer.host = "192.168.1.40"
+        computer.awayHost = "studio.tail1234.ts.net"
+        #expect(ConnectionFailure.refused(host: computer.host).mayInvolveTailscale(connectingTo: computer))
     }
 
     private static let tailscaleHint = "If you connect through Tailscale, check that it’s connected on both devices."

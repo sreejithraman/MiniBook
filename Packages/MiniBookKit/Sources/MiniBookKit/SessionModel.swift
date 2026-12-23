@@ -3912,7 +3912,7 @@ extension ConnectionFailure {
     /// or ask the user the same question again.
     var isWorthRetrying: Bool {
         switch self {
-        case .unreachable, .timedOut, .tunnelServerUnreachable, .busy: true
+        case .unreachable, .refused, .timedOut, .tunnelServerUnreachable, .busy: true
         default: false
         }
     }

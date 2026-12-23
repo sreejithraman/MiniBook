@@ -107,7 +107,7 @@ public enum ScenarioCatalog {
 
     public static let names = [
         "hp", "controls", "standard", "ssh", "vnc", "two-displays", "tone", "empty", "slow", "credentials", "bad-password",
-        "host-key", "host-key-changed", "session-select", "keyboard-interactive", "unreachable",
+        "host-key", "host-key-changed", "session-select", "keyboard-interactive", "unreachable", "refused",
         "unreachable-tailscale", "hp-unavailable",
         "fallback", "unreliable-network", "fit-to-device", "busy", "tunnel-failed", "local-network-denied", "drop",
         "remote-closed", "files-send-only", "file-drag", "remote-drag", "omarchy", "omarchy-crowded", "omarchy-new", "omarchy-asleep", "showcase",
@@ -224,6 +224,9 @@ public enum ScenarioCatalog {
             return ScenarioSetup(scenario)
         case "unreachable":
             scenario.failure = (.reachingHost, .unreachable(host: "studio-mac.local", detail: ""))
+            return ScenarioSetup(scenario)
+        case "refused":
+            scenario.failure = (.reachingHost, .refused(host: "studio-mac.local"))
             return ScenarioSetup(scenario)
         case "unreachable-tailscale":
             let host = "studio-mac.tail1234.ts.net"

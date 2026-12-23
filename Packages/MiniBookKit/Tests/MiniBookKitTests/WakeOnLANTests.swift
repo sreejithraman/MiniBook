@@ -374,7 +374,7 @@ private final class SleepingNetwork: Sendable {
         var deniesLocalNetwork = false
         /// Awake, and turning connections away (Screen Sharing off, say).
         var refuses = false
-        /// Woken, it is up at once but serves nothing.
+        /// Woken, it turns connections away until it answers.
         var refusesOnceWoken = false
     }
 
@@ -405,23 +405,20 @@ private final class SleepingNetwork: Sendable {
                     self.state.withLock { $0.looks += 1 }
                     try await Task.sleep(for: .seconds(60))
                 }
-                let (isAwake, denies, refuses) = self.state.withLock { state in
+                let (isAwake, denies, refuses, refusesOnceWoken) = self.state.withLock { state in
                     state.looks += 1
                     if !state.wakes.isEmpty, !state.isAwake {
                         state.wakeAfter -= 1
                         state.isAwake = state.wakeAfter <= 0
                     }
-                    return (state.isAwake, state.deniesLocalNetwork, state.refuses)
+                    return (state.isAwake, state.deniesLocalNetwork, state.refuses, state.refusesOnceWoken && !state.wakes.isEmpty)
                 }
                 if denies { throw TransportError.localNetworkDenied }
-                if refuses { throw TransportError.unreachable(detail: RouteConnector.refusalDetail) }
+                if refuses || (refusesOnceWoken && !isAwake) { throw TransportError.refused }
                 if !isAwake { throw TransportError.unreachable(detail: "host is down") }
             },
             wake: { address, hosts in
-                self.state.withLock { state in
-                    state.wakes.append((address, hosts))
-                    if state.refusesOnceWoken { state.refuses = true }
-                }
+                self.state.withLock { $0.wakes.append((address, hosts)) }
             }
         )
     }
@@ -511,11 +508,30 @@ private final class SleepingNetwork: Sendable {
         #expect(network.wakes.isEmpty)
     }
 
-    @Test func aRefusalAfterTheWakeEndsTheWait() async {
-        let network = SleepingNetwork(wakeAfter: .max, refusesOnceWoken: true)
+    /// The dial's redials take longer than the first look, so that look has to hear of a refusal
+    /// before them.
+    @Test func aRefusalIsHeardWithinTheFirstLook() async throws {
+        let network = SleepingNetwork()
+        var surroundings = network.surroundings
+        surroundings.reach = { _ in
+            Issue.record("a refusal comes back too late this way")
+            throw TransportError.refused
+        }
+        surroundings.look = { _ in throw TransportError.refused }
+        let connector = RouteConnector(
+            ladder: ConnectionLadder(registry: BackendRegistry(), transports: SimulatedTransportFactory()),
+            network: surroundings, clock: StuckClock()
+        )
+        await connector.wakeIfAsleep(makeComputer().routes(nearby: nil)) { _ in }
+        #expect(network.wakes.isEmpty)
+    }
+
+    /// A Mac on its way up may turn connections away before its services are back.
+    @Test func aRefusalWhileItWakesDoesNotEndTheWait() async {
+        let network = SleepingNetwork(wakeAfter: 3, refusesOnceWoken: true)
         await connector(network).wakeIfAsleep(makeComputer().routes(nearby: nil)) { _ in }
         #expect(network.wakes.count == 1)
-        #expect(network.looks == 2, "the first look after the wake")
+        #expect(network.looks == 4, "one look, the wake, then looks until it answers")
     }
 
     /// Spends no time on the first look, and all the rest on the wait after the wake.

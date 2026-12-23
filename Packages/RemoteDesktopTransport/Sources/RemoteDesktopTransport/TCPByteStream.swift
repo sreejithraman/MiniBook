@@ -20,8 +20,10 @@ public final class TCPByteStream: ByteStream {
     public let usesProxy: Bool
 
     /// Waits before each new attempt when the first finds no usable path: the first packet to an
-    /// on-demand VPN (Tailscale, say) wakes the tunnel before any route through it exists. Tests
-    /// shorten them for the task that connects.
+    /// on-demand VPN (Tailscale, say) wakes the tunnel before any route through it exists. A
+    /// refusal is redialled too: a computer that is waking or restarting the service may refuse for
+    /// a moment. It comes back within milliseconds, so one that lasts is reported after these 3 s.
+    /// Tests shorten them for the task that connects.
     @TaskLocal static var redialDelays: [Duration] = [.seconds(1), .seconds(2)]
 
     /// Keepalive: first probe after 30 s of silence, then every 10 s, giving up after 6, so a
@@ -47,18 +49,27 @@ public final class TCPByteStream: ByteStream {
     /// Connects to `endpoint`, failing after `timeout`, through the system's SOCKS proxy if any
     /// (see ``SystemSOCKSProxy``). The 30 s default covers waking a sleeping Mac with "Wake for
     /// network access": it accepts only once fully awake, 9–11 s after the first attempt (measured,
-    /// macOS 15.6); rootshell allows 3 × 10 s.
-    public static func connect(to endpoint: Endpoint, timeout: Duration = .seconds(30)) async throws -> TCPByteStream {
-        try await connect(to: endpoint, timeout: timeout, socksProxy: SystemSOCKSProxy.endpoint(forHost: endpoint.host, port: endpoint.port))
+    /// macOS 15.6); rootshell allows 3 × 10 s. Without `redialsRefusals` the first refusal is final.
+    public static func connect(to endpoint: Endpoint, timeout: Duration = .seconds(30), redialsRefusals: Bool = true) async throws -> TCPByteStream {
+        try await connect(
+            to: endpoint, timeout: timeout, redialsRefusals: redialsRefusals,
+            socksProxy: SystemSOCKSProxy.endpoint(forHost: endpoint.host, port: endpoint.port)
+        )
     }
 
-    static func connect(to endpoint: Endpoint, timeout: Duration, socksProxy: Endpoint?) async throws -> TCPByteStream {
+    static func connect(to endpoint: Endpoint, timeout: Duration, redialsRefusals: Bool = true, socksProxy: Endpoint?) async throws -> TCPByteStream {
         guard NWEndpoint.Port(rawValue: endpoint.port) != nil else {
             throw TransportError.unreachable(detail: String(localized: "invalid port \(endpoint.port)", bundle: #bundle))
         }
         let deadline = ContinuousClock.now + timeout
         if let socksProxy {
-            let (connection, queue) = try await dial(socksProxy, bypassingProxies: true, deadline: deadline)
+            let (connection, queue): (NWConnection, DispatchQueue)
+            do {
+                (connection, queue) = try await dial(socksProxy, bypassingProxies: true, redialsRefusals: redialsRefusals, deadline: deadline)
+            } catch TransportError.refused {
+                // The proxy's refusal says nothing about the computer.
+                throw TransportError.unreachable(detail: "the SOCKS proxy refused the connection")
+            }
             do {
                 try await negotiateSOCKS5(on: connection, queue: queue, to: endpoint, deadline: deadline)
                 transportLog.info("TCP to \(endpoint, privacy: .private) through the SOCKS proxy \(socksProxy, privacy: .private)")
@@ -71,7 +82,7 @@ public final class TCPByteStream: ByteStream {
                 throw error
             }
         }
-        let (connection, queue) = try await dial(endpoint, bypassingProxies: false, deadline: deadline)
+        let (connection, queue) = try await dial(endpoint, bypassingProxies: false, redialsRefusals: redialsRefusals, deadline: deadline)
         let peer = numericPeer(of: connection)
         // A direct connection reaches the port it asked for. Any other port is a proxy the system
         // chose: one from a PAC file, or the SOCKS proxy that needed the system's saved login.
@@ -81,7 +92,9 @@ public final class TCPByteStream: ByteStream {
     }
 
     /// Opens a connection and waits for it to be ready, trying again while the path is unusable.
-    private static func dial(_ endpoint: Endpoint, bypassingProxies: Bool, deadline: ContinuousClock.Instant) async throws -> (NWConnection, DispatchQueue) {
+    private static func dial(
+        _ endpoint: Endpoint, bypassingProxies: Bool, redialsRefusals: Bool, deadline: ContinuousClock.Instant
+    ) async throws -> (NWConnection, DispatchQueue) {
         guard let port = NWEndpoint.Port(rawValue: endpoint.port) else {
             throw TransportError.unreachable(detail: String(localized: "invalid port \(endpoint.port)", bundle: #bundle))
         }
@@ -119,7 +132,7 @@ public final class TCPByteStream: ByteStream {
                                 return
                             }
                             let reason = map(error)
-                            guard let delay = attempt.nextRedial(reason, delays: redialDelays) else {
+                            guard redialsRefusals || reason != .refused, let delay = attempt.nextRedial(reason, delays: redialDelays) else {
                                 attempt.finish(.failure(reason))
                                 return
                             }
@@ -267,7 +280,9 @@ public final class TCPByteStream: ByteStream {
         switch error {
         case .posix(let code):
             switch code {
-            case .ECONNREFUSED, .EHOSTUNREACH, .ENETUNREACH, .EHOSTDOWN, .ENETDOWN:
+            case .ECONNREFUSED:
+                .refused
+            case .EHOSTUNREACH, .ENETUNREACH, .EHOSTDOWN, .ENETDOWN:
                 .unreachable(detail: String(describing: code))
             case .ETIMEDOUT:
                 .timedOut
