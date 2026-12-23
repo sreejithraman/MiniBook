@@ -666,6 +666,21 @@ private let mapsEverySpace = MacSpacesScript.source != nil
         #expect(noWays == 2 && scripted.current.front == "com.apple.dt.Xcode")
     }
 
+    /// Through a tunnel to the Mac the page is there without Show Apps: what it has seen counts, but the Mac
+    /// is not asked for more.
+    @Test(.enabled(if: mapsEverySpace)) func whatThePageHasSeenOfTheShortcutsNeedsNoAsking() async throws {
+        var mac = Self.mac()
+        mac.canStep = false
+        let scripted = ScriptedMac(mac)
+        let desk = await desk(scripted)
+        #expect(await !desk.shouldExplainSteps(mayAsk: false))
+        await desk.lookAtMap()
+        #expect(await desk.shouldExplainSteps(mayAsk: false))
+        desk.stepsExplained()
+        #expect(await !desk.shouldExplainSteps(mayAsk: false))
+        #expect(!scripted.current.asked.contains(MacCommand.steps.commandLine))
+    }
+
     @Test(.enabled(if: mapsEverySpace)) func aSpaceThatCannotBeReachedIsGivenUp() async throws {
         let scripted = ScriptedMac(Self.mac())
         let desk = await desk(scripted)

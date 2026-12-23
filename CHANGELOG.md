@@ -18,11 +18,11 @@ made from the section for its version, so write entries as plain text for tester
 - Fixed: if you started sliding from the Mac's apps button and it was cancelled straight away, the Mac
   could still switch to the last app. Now the Mac's app switcher is closed first.
 - If Move Left a Space or Move Right a Space on your toolbar can't work because the shortcut is turned
-  off on the Mac, MiniBook now says so and where to turn it on, as the Apps page does. This needs Show
-  Apps turned on for that Mac.
+  off on the Mac, MiniBook now says so and where to turn it on, as the Apps page does. It can
+  only tell for a Mac whose apps you see on the Apps page.
 - On an Omarchy desktop, the button that changes workspace and the button for the Workspaces page no
-  longer look the same. The first shows # until MiniBook knows your workspace's number, and VoiceOver
-  calls it Workspace Switcher.
+  longer look the same. The first shows # until MiniBook knows your workspace's number, and until
+  then VoiceOver calls it Workspace Switcher.
 
 ## 1.2.0
 

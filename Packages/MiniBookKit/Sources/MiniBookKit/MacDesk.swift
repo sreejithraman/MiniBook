@@ -717,18 +717,22 @@ public final class MacDesk {
     @ObservationIgnored private var hasAskedAboutSteps = false
 
     /// Whether to tell the person that the Mac's shortcuts for the Space beside this one are off: they pressed
-    /// one with a button named after it. Goes by what the page has seen, and asks the Mac only without that.
-    /// `false` where it is not known. They may turn the shortcuts on once told, so the next press asks anew.
-    func shouldExplainSteps() async -> Bool {
-        if canStep == nil, MacSpacesScript.steps != nil, !hasAskedAboutSteps, let line, line.overdue == 0, !isGoingToSleep {
+    /// one with a button named after it. Goes by what the page has seen, and only without that asks the Mac, if
+    /// it `mayAsk`. `false` where it is not known, or the Mac's apps are no longer shown.
+    func shouldExplainSteps(mayAsk: Bool) async -> Bool {
+        guard let line else { return false }
+        if canStep == nil, mayAsk, MacSpacesScript.steps != nil, !hasAskedAboutSteps, line.overdue == 0, !isGoingToSleep {
             hasAskedAboutSteps = true
             guard case .output(let output) = await reply(to: .steps, on: line), line === self.line else { return false }
             canStep = MacCommand.canStep(from: output)
         }
-        guard canStep == false else { return false }
+        return canStep == false
+    }
+
+    /// The person was told that the shortcuts are off, and may turn them on: what was known no longer holds.
+    func stepsExplained() {
         canStep = nil
         hasAskedAboutSteps = false
-        return true
     }
 
     private func show(_ found: MacMap) {

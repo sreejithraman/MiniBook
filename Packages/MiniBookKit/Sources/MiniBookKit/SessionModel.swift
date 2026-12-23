@@ -1554,18 +1554,20 @@ public final class SessionModel: Identifiable {
 
     /// The Mac's own shortcuts are the only way to a Space without an app to lead there.
     private func explainSteps() {
+        macDesk.stepsExplained()
         show(SessionBanner(
             kind: .information, title: String(localized: "Space Shortcuts Are Off", bundle: #bundle),
             message: String(localized: "To go between Spaces from here, turn on “Move left a space” and “Move right a space” on the Mac, with their usual keys. They’re in System Settings › Keyboard › Keyboard Shortcuts › Mission Control.", bundle: #bundle)
         ))
     }
 
-    /// After a button away from the page was pressed, which waits for nothing. Only over the connection the
-    /// person turned on to see the Mac's apps with, and never one made for this.
+    /// After a button away from the page was pressed, which waits for nothing. The Mac is asked only over the
+    /// connection the person turned on to see its apps with, and never one made for this.
     private func explainStepsIfOff() {
-        guard showsAppsPage, wantsWindows else { return }
+        guard showsAppsPage else { return }
+        let mayAsk = wantsWindows
         Task { [weak self] in
-            guard await self?.macDesk.shouldExplainSteps() == true, let self, acceptsInput else { return }
+            guard await self?.macDesk.shouldExplainSteps(mayAsk: mayAsk) == true, let self, acceptsInput else { return }
             explainSteps()
         }
     }

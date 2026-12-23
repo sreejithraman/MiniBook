@@ -877,6 +877,25 @@ import Testing
         #expect(scripted.current.asked.count { $0.contains("CGWindowListCopyWindowInfo") } == maps, "the Spaces are the page's to ask for")
     }
 
+    /// Told on the page, too, a person may have turned them on by the time they use the toolbar.
+    @Test(.enabled(if: MacSpacesScript.settings != nil)) func whatThePageHasExplainedIsAskedAboutAnew() async throws {
+        let scripted = ScriptedMac(.fourSpaces)
+        scripted.change { $0.canStep = false }
+        let (model, _, _) = try await showingApps { scripted.run($0) }
+        defer { model.disconnect() }
+        model.macDesk.beginWatching()
+        try await waitUntil { model.macDesk.map != nil }
+        model.macDesk.endWatching()
+        model.step(.next)
+        #expect(model.banner?.title == "Space Shortcuts Are Off")
+        model.dismissBanner()
+        scripted.change { $0.canStep = true }
+        model.run(.shortcut(Self.spaceButtons[1]))
+        try await waitUntil { checks(scripted) == 1 }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(model.banner == nil)
+    }
+
     /// With no clear answer the keys are pressed and nothing is said, and the Mac is not asked again.
     @Test(arguments: ["", "null", "0", "sh: osascript: command not found", nil])
     func aPinnedSpaceButtonSaysNothingWithoutAClearAnswer(_ answer: String?) async throws {
@@ -908,6 +927,9 @@ import Testing
         #expect(model.prompts.pending == nil && model.banner == nil && scripted.current.asked.isEmpty)
 
         try await showApps(in: model)
+        model.macDesk.beginWatching()
+        try await waitUntil { model.macDesk.map != nil }
+        model.macDesk.endWatching()
         model.setShowsWindows(false)
         model.run(.shortcut(Self.spaceButtons[0]))
         try await Task.sleep(for: .milliseconds(100))
