@@ -172,7 +172,7 @@ import Testing
                     Issue.record("expected a tunnel failure, got \(error)")
                     return
                 }
-                #expect(detail.hasPrefix("The SSH server at 127.0.0.1:\(computer.tunnel.port) couldn’t be reached"))
+                #expect(detail == "The SSH server at 127.0.0.1:\(computer.tunnel.port) refused the connection. Check that Remote Login is turned on.")
             }
         }
     }
