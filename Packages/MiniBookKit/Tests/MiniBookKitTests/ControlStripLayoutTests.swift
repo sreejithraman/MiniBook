@@ -110,15 +110,14 @@ import Testing
         }
     }
 
-    /// A phone with its display zoomed. With a transfer's progress even one bar is too long for the row,
-    /// so the toolbar goes down the side.
+    /// A phone with its display zoomed. A transfer's progress is one button too many even for one bar.
     @Test func onTheNarrowestPhoneTheButtonsStillFit() {
         var contents = mac
-        for (isTransferring, edge) in [(false, DisplayEdge.bottom), (true, .right)] {
+        for isTransferring in [false, true] {
             contents.isTransferring = isTransferring
             let strip = ControlStripLayout(bounds: ControlStripLayout.bounds(in: CGSize(width: 320, height: 693), safe: ViewInsets(top: 47, bottom: 34)),
                                            position: .init(edge: .bottom), collapsed: false, contents: contents, rowMargin: 4)
-            #expect(strip.edge == edge)
+            #expect(strip.edge == .bottom && strip.plan.showsTransfer != isTransferring)
             #expect(strip.plan.length(of: contents) <= (strip.vertical ? strip.frame.height : strip.frame.width))
         }
     }

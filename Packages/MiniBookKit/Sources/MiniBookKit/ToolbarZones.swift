@@ -68,6 +68,8 @@ public struct ToolbarPlan: Sendable, Hashable {
     /// than most.
     public var isTight = false
     public var isJoined = false
+    /// The progress of a transfer, while there is one. Without it, More has Files.
+    public var showsTransfer = true
 
     public static let button: CGFloat = 44
     /// The Desktop zone with only its symbol.
@@ -112,6 +114,7 @@ public struct ToolbarPlan: Sendable, Hashable {
             rung { ($0.pinnedCount, $0.showsKeys, $0.isKeysFolded) = (0, false, false) }
         }
         rung { $0.isJoined = true }
+        if contents.isTransferring { rung { $0.showsTransfer = false } }
         return ladder
     }
 
@@ -133,7 +136,7 @@ public struct ToolbarPlan: Sendable, Hashable {
 
     /// The length of all the islands and the least gaps between them, or of the bar.
     public func length(of contents: ToolbarContents) -> CGFloat {
-        let sessionButtons = [showsDisplays, showsZoom, contents.isTransferring, true].count { $0 }
+        let sessionButtons = [showsDisplays, showsZoom, contents.isTransferring && showsTransfer, true].count { $0 }
         var session = CGFloat(sessionButtons) * Self.button
         if showsComputer { session += showsNames ? contents.computerLength : Self.button }
         let desktop = desktopLength(of: contents)

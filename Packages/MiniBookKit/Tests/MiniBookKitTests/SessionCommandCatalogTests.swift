@@ -218,6 +218,7 @@ import Testing
         var transferring = mac
         transferring.isTransferring = true
         #expect(!flat(Catalog.moreMenu(wide, in: transferring)).contains(.files))
+        #expect(flat(Catalog.moreMenu(ToolbarPlan(isJoined: true, showsTransfer: false), in: transferring)).contains(.files))
     }
 
     @Test func aWindowAndTheUpperPaneAreAlwaysFullScreen() {

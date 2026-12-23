@@ -594,7 +594,7 @@ public enum SessionCommandCatalog {
         if isAvailable(.editToolbar, in: context) { tools.append(.editToolbar) }
         tools.append(.keyboardShortcuts)
         // A transfer's progress is on the toolbar, and opens Files.
-        if !context.isTransferring { tools.append(.files) }
+        if !context.isTransferring || plan?.showsTransfer == false { tools.append(.files) }
         if isAvailable(.mute, in: context) { tools.append(.mute) }
         tools.append(.gestureGuide)
         groups.append(SessionCommandGroup(id: .tools, kind: .inline, commands: tools))

@@ -208,7 +208,7 @@ struct ControlStrip: View {
             ZoomControl(session: session, space: Self.space, length: length, vertical: vertical,
                         slider: $zoomSlider, isPressed: $isZoomPressed, tipArrowEdge: placement.map { tipEdge($0.edge) })
         }
-        if contents.isTransferring { StripTransferIndicator(session: session) }
+        if contents.isTransferring, plan.showsTransfer { StripTransferIndicator(session: session) }
         if plan.showsComputer { SessionMoreMenu(session: session, plan: plan) }
     }
 

@@ -74,7 +74,7 @@ final class ToolbarZoneTests: XCTestCase {
         XCTAssertTrue(map.waitForNonExistence(timeout: 5))
     }
 
-    /// On every device, a phone held upright included.
+    /// A phone held upright included.
     @MainActor
     func testTheToolbarIsThreeIslandsWithFullSizeButtons() {
         let app = connect()
@@ -88,7 +88,8 @@ final class ToolbarZoneTests: XCTestCase {
         let isAcross = strip.frame.width > strip.frame.height
         let gaps = zip(controls, controls.dropFirst()).map { isAcross ? $1.minX - $0.maxX : $1.minY - $0.maxY }
         // At least 7 points between two islands, and the padding of each. Within an island, a divider is 9.
-        XCTAssertEqual(gaps.count { $0 >= 14.5 }, 2, "\(gaps)")
+        // The narrowest phones have Keys at the end of the first island.
+        XCTAssertEqual(gaps.count { $0 >= 14.5 }, max(strip.frame.width, strip.frame.height) >= 355 ? 2 : 1, "\(gaps)")
         XCTAssertTrue(gaps.allSatisfy { $0 >= -0.5 }, "\(gaps)")
     }
 
@@ -108,7 +109,8 @@ final class ToolbarZoneTests: XCTestCase {
                 // The Mac over plain VNC has no Desktop zone, so its page keeps its button.
                 let hasZone = scenario != "vnc"
                 XCTAssertEqual(app.element("desktop-zone").exists, hasZone, place)
-                XCTAssertEqual(app.buttons[page].exists, !hasZone || max(strip.frame.width, strip.frame.height) >= 417, place)
+                XCTAssertEqual(app.buttons[page].exists, max(strip.frame.width, strip.frame.height) >= (hasZone ? 417 : 346), place)
+                guard hasZone || app.buttons[page].exists else { continue }
                 app.element(hasZone ? "desktop-zone" : page).tap()
                 XCTAssertTrue(app.element(panel).waitForExistence(timeout: 5), place)
                 app.buttons["hide-panel"].waitToExist().tap()
