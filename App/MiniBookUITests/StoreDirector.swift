@@ -7,8 +7,9 @@ import XCTest
 /// person or a script can bring the real app to a picture against a real computer without building
 /// again for each. Opt-in: skips itself unless `MINIBOOK_STORE_STAGE` names a folder.
 ///
-/// The folder holds `cue` (the next line, removed once taken) and `reply` (what came of it).
-/// Passwords come from the runner's environment and never pass through the folder.
+/// The folder holds `cue` (the next line, removed once taken) and `reply` (what came of it). Both
+/// begin with the cue's number. Passwords come from the runner's environment and never pass through
+/// the folder.
 final class StoreDirector: XCTestCase {
     @MainActor
     func testDirect() throws {
@@ -18,7 +19,6 @@ final class StoreDirector: XCTestCase {
         let app = XCUIApplication()
         let folder = URL(fileURLWithPath: stage)
         let cue = folder.appending(path: "cue"), reply = folder.appending(path: "reply")
-        try? "ready".write(to: reply, atomically: true, encoding: .utf8)
         var idle = Date()
         while Date().timeIntervalSince(idle) < 1800 {
             guard let line = try? String(contentsOf: cue, encoding: .utf8) else {
@@ -28,19 +28,48 @@ final class StoreDirector: XCTestCase {
             try? FileManager.default.removeItem(at: cue)
             idle = Date()
             let words = line.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
-            if words.first == "end" { break }
-            let answer = perform(words, app, environment)
-            try? answer.write(to: reply, atomically: true, encoding: .utf8)
+            guard words.count > 1 else { continue }
+            let ends = words[1] == "end"
+            if ends {
+                XCUIDevice.shared.orientation = .portrait
+                app.terminate()
+            }
+            let answer = ends ? "ended" : perform(Array(words.dropFirst()), app, environment)
+            try? "\(words[0])\t\(Self.redacted(answer, environment))".write(to: reply, atomically: true, encoding: .utf8)
+            if ends { return }
         }
-        XCUIDevice.shared.orientation = .portrait
-        app.terminate()
-        try? "ended".write(to: reply, atomically: true, encoding: .utf8)
     }
 
+    private static let secrets = ["MINIBOOK_TEST_PASSWORD", "MINIBOOK_TEST_HOST", "MINIBOOK_TEST_USER"]
+
+    /// What the app shows can have the computer's address and account in it.
+    private static func redacted(_ answer: String, _ environment: [String: String]) -> String {
+        secrets.compactMap { environment[$0] }.filter { !$0.isEmpty }.sorted { $0.count > $1.count }
+            .reduce(answer) { $0.replacingOccurrences(of: $1, with: "•••") }
+    }
+
+    /// Whether a cue begins with a name, and how many numbers follow. The others take any words.
+    private static let forms: [String: (named: Bool, numbers: ClosedRange<Int>)] = [
+        "tap": (true, 0...0), "hold": (true, 0...1), "slide": (true, 3...3), "secret": (true, 0...0), "field": (true, 0...1),
+        "panel": (true, 0...0), "more": (true, 0...0), "turn": (true, 0...0), "await": (true, 0...1), "value": (true, 0...0),
+        "point": (false, 2...2), "display": (false, 2...2), "drag": (false, 4...4), "pinch": (false, 1...1), "wait": (false, 0...1),
+        "front": (false, 0...0), "tree": (false, 0...0),
+    ]
+
     @MainActor
-    private func perform(_ line: [String], _ app: XCUIApplication, _ environment: [String: String]) -> String {
-        let command = line.first ?? "", rest = Array(line.dropFirst())
-        let numbers = rest.compactMap(Double.init)
+    private func perform(_ words: [String], _ app: XCUIApplication, _ environment: [String: String]) -> String {
+        let command = words[0], rest = Array(words.dropFirst())
+        var name = "", numbers: [Double] = []
+        // XCTest ends the run over an argument it can't use.
+        if let form = Self.forms[command] {
+            if form.named {
+                guard let first = rest.first, !first.isEmpty else { return "\(command) needs a name" }
+                name = first
+            }
+            let given = rest.dropFirst(form.named ? 1 : 0)
+            numbers = given.compactMap(Double.init).filter { (0...600).contains($0) }
+            guard numbers.count == given.count, form.numbers.contains(numbers.count) else { return "\(command) takes \(form.numbers) numbers from 0 to 600" }
+        }
         func find(_ name: String) -> XCUIElement {
             let byIdentifier = app.element(name)
             return byIdentifier.exists ? byIdentifier : app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", name)).firstMatch
@@ -52,69 +81,73 @@ final class StoreDirector: XCTestCase {
             return (element ?? window).coordinate(withNormalizedOffset: CGVector(dx: x, dy: y))
         }
         // Typing with nothing focused ends the run, so say so instead.
-        func type(_ text: String) -> String {
+        func type(_ text: String, secretly: Bool = false) -> String {
             let focused = app.descendants(matching: .any).matching(NSPredicate(format: "hasKeyboardFocus == true")).firstMatch
             guard focused.waitForExistence(timeout: 3) else { return "nothing focused" }
-            app.typeText(text)
+            guard !secretly || focused.elementType == .secureTextField else { return "not a password field" }
+            focused.typeText(text)
             return "done"
         }
-        // What is missing would end the run.
-        let words = ["tap": 1, "hold": 1, "slide": 1, "secret": 1, "field": 1, "panel": 1, "more": 1, "turn": 1, "await": 1, "value": 1]
-        let places = ["slide": 3, "point": 2, "display": 2, "drag": 4, "pinch": 1]
-        guard rest.count >= words[command] ?? 0, numbers.count >= places[command] ?? 0 else { return "\(command) needs more" }
         switch command {
         case "launch":
             app.launchArguments = rest
             app.launch()
         case "front": app.activate()
         case "tap":
-            let element = find(rest[0])
-            guard element.waitForExistence(timeout: 10) else { return "missing \(rest[0])" }
+            let element = find(name)
+            guard element.waitForExistence(timeout: 10) else { return "missing \(name)" }
             element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         case "hold":
-            let element = find(rest[0])
-            guard element.waitForExistence(timeout: 10) else { return "missing \(rest[0])" }
-            element.press(forDuration: numbers.last ?? 1)
+            let element = find(name)
+            guard element.waitForExistence(timeout: 10) else { return "missing \(name)" }
+            element.press(forDuration: numbers.first ?? 1)
         case "slide":
             // From one element to a point, and the finger stays there: the picture is taken meanwhile.
-            let element = find(rest[0])
-            guard element.waitForExistence(timeout: 10) else { return "missing \(rest[0])" }
+            let element = find(name)
+            guard element.waitForExistence(timeout: 10) else { return "missing \(name)" }
             element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
                 .press(forDuration: 0.4, thenDragTo: point(numbers[0], numbers[1]), withVelocity: .slow, thenHoldForDuration: numbers[2])
-        case "point":
-            point(numbers[0], numbers[1]).tap()
+        case "point": point(numbers[0], numbers[1]).tap()
         case "display": point(numbers[0], numbers[1], in: app.remoteDisplay).tap()
         case "drag":
             point(numbers[0], numbers[1]).press(forDuration: 0.1, thenDragTo: point(numbers[2], numbers[3]))
         case "pinch":
             // Above 1 zooms in. The desktop's own zoom keeps what is in the middle there.
+            guard numbers[0] > 0 else { return "pinch needs a scale above 0" }
             app.remoteDisplay.pinch(withScale: numbers[0], velocity: numbers[0] > 1 ? 0.5 : -0.5)
         case "type": return type(rest.joined(separator: "\t"))
-        case "secret": return type(environment[rest[0]] ?? "")
+        case "secret":
+            guard Self.secrets.contains(name), let secret = environment[name], !secret.isEmpty else { return "no \(name)" }
+            return type(secret, secretly: name == "MINIBOOK_TEST_PASSWORD")
         case "field":
             // A text field by its label, the last one of that name unless a place is given.
             let fields = app.descendants(matching: .any).matching(NSPredicate(
-                format: "label == %@ AND (elementType == %d OR elementType == %d)", rest[0],
+                format: "label == %@ AND (elementType == %d OR elementType == %d)", name,
                 XCUIElement.ElementType.textField.rawValue, XCUIElement.ElementType.secureTextField.rawValue
             ))
-            let field = fields.element(boundBy: numbers.last.map(Int.init) ?? max(fields.count - 1, 0))
-            guard field.exists else { return "missing \(rest[0])" }
+            let field = fields.element(boundBy: numbers.first.map { Int($0) } ?? max(fields.count - 1, 0))
+            guard field.exists else { return "missing \(name)" }
             field.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)).tap()
-        case "panel": app.showInputPanel(rest[0])
+        case "panel":
+            guard ["System Keyboard", "Trackpad", "Hidden"].contains(name) else { return "unknown panel \(name)" }
+            app.showInputPanel(name)
         case "more":
             app.showControls()
             app.buttons["more-menu"].tap()
-            let item = app.menuItem(rest[0])
-            guard item.waitForExistence(timeout: 5) else { return "missing \(rest[0])" }
+            let item = app.menuItem(name)
+            guard item.exists, item.isHittable else { return "missing \(name)" }
             item.tap()
-        case "turn": XCUIDevice.shared.orientation = rest[0] == "landscape" ? .landscapeLeft : rest[0] == "right" ? .landscapeRight : .portrait
+        case "turn":
+            let ways: [String: UIDeviceOrientation] = ["portrait": .portrait, "landscape": .landscapeLeft, "right": .landscapeRight]
+            guard let way = ways[name] else { return "turn takes portrait, landscape or right" }
+            XCUIDevice.shared.orientation = way
         case "wait": Thread.sleep(forTimeInterval: numbers.first ?? 1)
         case "await":
-            guard find(rest[0]).waitForExistence(timeout: numbers.first ?? 30) else { return "missing \(rest[0])" }
+            guard find(name).waitForExistence(timeout: numbers.first ?? 30) else { return "missing \(name)" }
         case "tree": return app.debugDescription
         case "value":
-            let element = find(rest[0])
-            return element.exists ? "\(element.value ?? "")" : "missing \(rest[0])"
+            let element = find(name)
+            return element.exists ? "\(element.value ?? "")" : "missing \(name)"
         default: return "unknown \(command)"
         }
         return "done"

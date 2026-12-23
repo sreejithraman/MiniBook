@@ -24,19 +24,21 @@
 #       Cuts the half-open iPhone Duo out of a screen capture of DeviceHub, from the region given in
 #       the capture's pixels, into captures/duo/laptop-pose.png.
 #
-#   Scripts/store-assets.sh direct <simulator udid>
+#   Scripts/store-assets.sh direct <simulator udid> [xcodebuild option...]
 #   Scripts/store-assets.sh cue <words...>
 #   Scripts/store-assets.sh shot <simulator udid> <name> [display]
-#       Brings the app to a picture by hand. "direct" runs the app and waits for lines; "cue" gives it
-#       one from another shell ("cue tap show-apps", "cue turn landscape", "cue end"), as listed in
+#       Brings the app to a picture by hand. "direct" waits for lines; "cue" gives it one from
+#       another shell ("cue launch", then "cue tap show-apps", "cue turn landscape", "cue end"), as in
 #       App/MiniBookUITests/StoreDirector.swift; "shot" captures the display into captures/studio/.
-#       Run direct through one-session.sh and Scripts/with-test-host.sh. SIMCTL replaces
-#       "xcrun simctl" for shot, where a machine shares its simulators through another tool.
+#       Run direct through one-session.sh and Scripts/with-test-host.sh. Where a
+#       machine shares its simulators through another tool, SIMCTL replaces "xcrun simctl" for shot, and
+#       direct can take the option xcodebuild needs to find the simulator.
 #
 #   Scripts/store-assets.sh studio [--draft] [name...]
 #       Makes the store's screenshots from captures/studio/: the devices photographed with a path
 #       tracer, and the words. Names are in Tools/store-assets/studio/pictures.mjs; "iphone", "duo"
-#       and "ipad" make a whole set. Needs Node and Google Chrome. About a minute a picture, and 15 for the open Duo.
+#       and "ipad" make a whole set. Drafts go in studio/drafts/. Needs Node 22.12 or later and Google
+#       Chrome. About a minute a picture, and 15 for the open Duo.
 #
 #   Scripts/store-assets.sh render [iphone|ipad|duo|creative|sheet|vectors]
 #       Makes the finished pictures from the captures: screenshots/, previews/, creative/, proofs/
@@ -134,24 +136,27 @@ capture() {
 stage_folder="$PWD/$out/stage"
 
 direct() {
-    (( $# == 1 )) || usage
+    (( $# )) || usage
+    local udid=$1; shift
     mkdir -p "$stage_folder"
     rm -f "$stage_folder"/cue "$stage_folder"/reply
     env TEST_RUNNER_MINIBOOK_STORE_STAGE="$stage_folder" TEST_RUNNER_MINIBOOK_TEST_HOST="${MINIBOOK_TEST_HOST:-}" \
         TEST_RUNNER_MINIBOOK_TEST_USER="${MINIBOOK_TEST_USER:-}" TEST_RUNNER_MINIBOOK_TEST_PASSWORD="${MINIBOOK_TEST_PASSWORD:-}" \
         xcodebuild test-without-building -project MiniBook.xcodeproj -scheme MiniBook \
-        -destination "platform=iOS Simulator,id=$1" -derivedDataPath DerivedData \
-        -only-testing:MiniBookUITests/StoreDirector/testDirect -parallel-testing-enabled NO -collect-test-diagnostics never 2>&1 \
+        -destination "platform=iOS Simulator,id=$udid" -derivedDataPath DerivedData \
+        -only-testing:MiniBookUITests/StoreDirector/testDirect -parallel-testing-enabled NO -collect-test-diagnostics never "$@" 2>&1 \
         | grep --line-buffered -E "Test Case .* (started|passed|failed|skipped)|error:|\*\* TEST"
 }
 
 cue() {
     (( $# )) || usage
-    rm -f "$stage_folder/reply"
-    ( IFS=$'\t'; printf '%s' "$*" ) > "$stage_folder/next"
+    # The number tells this cue's answer from that of one before it that took too long.
+    local number="$$-$RANDOM" answer
+    ( IFS=$'\t'; printf '%s\t%s' "$number" "$*" ) > "$stage_folder/next"
     mv "$stage_folder/next" "$stage_folder/cue"
     for _ in {1..900}; do
-        if [[ -f "$stage_folder/reply" ]]; then cat "$stage_folder/reply"; echo; return; fi
+        answer="$(cat "$stage_folder/reply" 2>/dev/null || true)"
+        if [[ "$answer" == "$number"$'\t'* ]]; then printf '%s\n' "${answer#*$'\t'}"; return; fi
         sleep 0.1
     done
     echo "error: no answer. Is \"direct\" running?" >&2

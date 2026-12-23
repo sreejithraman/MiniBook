@@ -27,13 +27,14 @@ showing a real capture, and sets a few words beside them. The finished pictures 
   computers. The last Duo is closed, so the seam can run through it.
 - The first picture of each set has to say "Mac and Omarchy" at the size of a search result.
 - Scenes and words are in `Tools/store-assets/studio/pictures.mjs`. Try a change with
-  `studio --draft <name>`, which takes about a minute.
+  `studio --draft <name>`, which takes about a minute and goes in `studio/drafts/`. The studio needs
+  Node 22.12 or later and Google Chrome.
 - The Spaces map, Omarchy's workspaces and the app switcher came with 1.2.0. Don't put these
   pictures on an earlier version.
 
 ### Captures for the studio
 
-They are real sessions, brought to the picture with `direct`, `cue` and `shot`, and go in
+They are real sessions, brought to the picture with `direct`, `cue` (first `cue launch`) and `shot`, and go in
 `captures/studio/` under the names `pictures.mjs` uses. The desktop fills the screen, with no black
 around it:
 
@@ -166,7 +167,7 @@ The laptop pose needs a person:
 ## Rendering
 
 ```
-Scripts/store-assets.sh render            # everything
+Scripts/store-assets.sh render            # everything but the studio's pictures
 Scripts/store-assets.sh render creative   # or iphone, ipad, duo, creative, sheet, vectors
 ```
 
@@ -182,5 +183,5 @@ draws the pages, and nothing else beyond Xcode. A capture that is missing is ski
   in place of a second iPhone.
 - `vectors/` holds the device frames and the flat icon as SVG, for work in a drawing app. A frame's
   viewBox is the device in screen pixels, and its screen is the element `#screen`.
-- `sheet.png` shows every finished picture together. Look at it, and at each picture at full
+- `sheet.png` shows every picture that `render` makes together. Look at it, and at each picture at full
   size, before uploading anything.

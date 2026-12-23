@@ -20,17 +20,9 @@ const stacked = (size, mac, omarchy) => ({
     { omarchy: true, area: [0, 0.5, 1, 0.5], scene: { room: 'night', ...omarchy.scene }, words: { ...omarchy.words, y: omarchy.words.y + 0.5 } },
   ],
 });
-/** The Mac to the left of the seam and Omarchy to the right. */
-const paired = (size, mac, omarchy) => ({
-  size,
-  halves: [
-    { area: [0, 0, 0.5, 1], scene: { room: 'day', ...mac.scene }, words: mac.words },
-    { omarchy: true, area: [0.5, 0, 0.5, 1], scene: { room: 'night', ...omarchy.scene }, words: { ...omarchy.words, x: omarchy.words.x + 0.5 } },
-  ],
-});
 const half = (words, scene) => ({ words, scene });
 
-const laptop = (screen, rest) => ({ kind: 'duo', screen, turn: [11, 0, 0], focus: [0, -1, 2.6], ...rest });
+const laptop = (screen, rest) => ({ kind: 'duo', screen, focus: [0, -1, 2.6], ...rest });
 const night = { finish: 'night' };
 const upright = (kind, screen, rest) => ({ kind, screen, landscape: kind === 'pad', ...rest });
 const alone = (tall, device) => ({ tall, device });

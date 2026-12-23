@@ -3,7 +3,8 @@
 //
 // node make.mjs <captures folder> <output folder> [--draft] [name…]
 // Photographs the devices in pictures.mjs with a path tracer, and sets the words over them. A name
-// is a picture's, or the start of some ("iphone"). A draft is about a third of the size.
+// is a picture's, or the start of some ("iphone"). A draft is 0.4 of the size, and
+// goes in the output folder's drafts/.
 // Scripts/store-assets.sh studio runs this.
 
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
@@ -69,7 +70,7 @@ for (const [name, picture] of wanted) {
       console.log(`    ${name}: ${error.message}. Trying again.`);
     }
   }
-  const file = path.join(output, `${name}.png`);
+  const file = path.join(output, draft ? 'drafts' : '', `${name}.png`);
   await mkdir(path.dirname(file), { recursive: true });
   await writeFile(file, png);
   console.log(`    ${file}  ${size.join('×')}  ${Math.round((Date.now() - started) / 1000)} s`);

@@ -162,7 +162,7 @@ async function photograph(renderer, page, scene, [w, h], samples, scale) {
   set.environment = null;
   set.traverse((o) => { if (o.name === 'floor') o.visible = false; else if (o.isMesh) o.material = white; });
   const mask = await trace(renderer, set, camera, 64), n = w * h, cover = Float32Array.from({ length: n }, (_, i) => Math.min(mask[i * 3], 1));
-  const falls = floor && cast(photo, blurred(bare, w, h, 24 * scale), cover, w, h, scale), smooth = floor && blurred(bare, w, h, 24 * scale);
+  const smooth = floor && blurred(bare, w, h, 24 * scale), falls = floor && cast(photo, smooth, cover, w, h, scale);
   // At a silhouette the photo has some floor in it: take the device's own light from beside it.
   const whole = falls && cover.map((part) => (part > 0.985 ? 1 : 0)), weight = falls && blur(whole.slice(), w, h, 1), own = falls && [0, 1, 2].map((c) => blur(Float32Array.from({ length: n }, (_, i) => whole[i] * Math.min(photo[i * 3 + c], 1.5)), w, h, 1));
   const { data } = page;
