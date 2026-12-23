@@ -230,6 +230,8 @@ extension SSHConnectionError {
             .localNetworkDenied
         case .unreachable(.timedOut):
             .tunnelServerUnreachable(detail: String(localized: "The SSH server at \(server) didn’t answer.", bundle: #bundle))
+        case .unreachable(.refused):
+            .tunnelServerUnreachable(detail: String(localized: "The SSH server at \(server) refused the connection. Check that Remote Login is turned on.", bundle: #bundle))
         case .unreachable(.unreachable(let detail)):
             .tunnelServerUnreachable(detail: detail.isEmpty
                 ? String(localized: "The SSH server at \(server) couldn’t be reached.", bundle: #bundle)
@@ -254,6 +256,8 @@ extension SSHConnectionError {
         switch self {
         case .unreachable(.localNetworkDenied):
             ConnectionFailure.localNetworkMessage
+        case .unreachable(.refused):
+            String(localized: "“\(server.host)” refused the SSH connection. Check that Remote Login is turned on.", bundle: #bundle)
         case .unreachable:
             String(localized: "“\(server.host)” didn’t answer over SSH. Check that Remote Login is turned on.", bundle: #bundle)
         case .hostKeyRejected:

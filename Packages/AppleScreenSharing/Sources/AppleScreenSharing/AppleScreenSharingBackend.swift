@@ -447,6 +447,7 @@ public struct AppleScreenSharingBackend: RemoteDesktopBackend {
         switch ARDError(error) {
         case .transport(.localNetworkDenied): return .localNetworkDenied
         case .transport(.timedOut): return .timedOut(phase: .reachingHost)
+        case .transport(.refused): return .refused(host: host)
         case .transport(.tunnel(let detail)): return .tunnelFailed(detail: detail)
         case .transport(.unreachable(let detail)), .transport(.other(let detail)), .transport(.unsupported(let detail)):
             return .unreachable(host: host, detail: detail)
@@ -597,8 +598,11 @@ public struct AppleScreenSharingBackend: RemoteDesktopBackend {
 extension ConnectionFailure {
     /// Fills in the host for failures raised below the layer that knows it, which leave it empty.
     func withHost(_ host: String) -> ConnectionFailure {
-        if case .unreachable("", let detail) = self { return .unreachable(host: host, detail: detail) }
-        return self
+        switch self {
+        case .unreachable("", let detail): .unreachable(host: host, detail: detail)
+        case .refused(""): .refused(host: host)
+        default: self
+        }
     }
 }
 

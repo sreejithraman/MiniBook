@@ -28,6 +28,8 @@ public enum HelpTopic: String, Sendable, Hashable {
 public enum ConnectionFailure: Error, Sendable, Hashable {
     /// The host name did not resolve or nothing answered.
     case unreachable(host: String, detail: String)
+    /// The computer is up and turned the connection away: the service is off, or on another port.
+    case refused(host: String)
     case timedOut(phase: ConnectionPhase)
     /// The server refused the credentials. `detail` is the server's text, if it sent any.
     case authenticationFailed(detail: String?)
@@ -67,7 +69,7 @@ public enum ConnectionFailure: Error, Sendable, Hashable {
 
     public var recoveryActions: [RecoveryAction] {
         switch self {
-        case .unreachable:
+        case .unreachable, .refused:
             [.retry, .editConnection, .showHelp(topic: .enableScreenSharing)]
         case .timedOut:
             [.retry, .editConnection]
