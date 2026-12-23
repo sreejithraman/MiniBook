@@ -312,15 +312,21 @@ public final class ComputerEditorModel: Identifiable {
     /// opened from there, by Siri or from a widget, may have changed it while the form was open. A
     /// computer deleted meanwhile is saved again, without the passwords that went with it. Returns
     /// the saved configuration, or `nil` when it is invalid, the owner didn't agree to the new
-    /// Password Security, or a password it applies to couldn't be read (``problem`` says so). Password Security applies to all of the
-    /// computer's passwords.
+    /// Password Security, a password it applies to couldn't be read, or one saved for the former
+    /// address couldn't be filed there (``problem`` says so). Password Security applies to all of the computer's passwords.
     @discardableResult
     public func save() async -> ComputerConfiguration? {
         guard canSave else { return nil }
         isSaving = true
         defer { isSaving = false }
         problem = nil
-        guard let changes = await changes() else {
+        let changes: Changes
+        do {
+            changes = try await self.changes()
+        } catch is AddressCannotChange {
+            problem = String(localized: "MiniBook couldn’t update the saved passwords, so the address hasn’t changed. Try again later.", bundle: #bundle)
+            return nil
+        } catch {
             problem = String(localized: "Password Security can’t change without unlocking the saved passwords.", bundle: #bundle)
             return nil
         }
@@ -358,19 +364,20 @@ public final class ComputerEditorModel: Identifiable {
         var secrets: [SecretKey: String]
     }
 
+    /// A password saved for the former address couldn't be filed there.
+    private struct AddressCannotChange: Error {}
+
     /// The changes to what is saved now, after asking the owner if a password must be read for them or
-    /// Password Security no longer asks for the owner. `nil` if they don't agree, or it can't be read.
-    private func changes() async -> Changes? {
+    /// Password Security no longer asks for the owner. Throws if they don't agree, or it can't be read.
+    private func changes() async throws -> Changes {
         let access = owner.makeAccess()
         do {
             return try changes(access: access)
         } catch SecretStoreError.authenticationRequired {
             let reason = String(localized: "Change how the saved passwords of “\(original.displayName)” are protected.", bundle: #bundle)
-            guard await access.authenticate(reason: reason) else { return nil }
+            guard await access.authenticate(reason: reason) else { throw SecretStoreError.authenticationRequired }
             // Not those from before: something else may have been saved while the owner was asked.
-            return try? changes(access: access)
-        } catch {
-            return nil
+            return try changes(access: access)
         }
     }
 
@@ -378,8 +385,11 @@ public final class ComputerEditorModel: Identifiable {
         let form = resolved()
         var result = form
         var before = original
+        // What a computer deleted meanwhile last required went with it.
+        var requiredOwner = !isNew
         if let saved = repository.record(id: original.id)?.configuration {
             before = saved
+            requiredOwner = saved.passwordProtection.requiresUserPresence
             result = saved
             // A key deleted while the form was open is no edit to it: another window may have chosen one since.
             result.takeChanges(from: Self.withoutAbsentKey(original, secrets: secrets), to: Self.withoutAbsentKey(form, secrets: secrets))
@@ -388,9 +398,15 @@ public final class ComputerEditorModel: Identifiable {
         // Nothing can be required on a device without a passcode.
         if owner.check() == .unavailable {
             result.passwordProtection.requiresUserPresence = false
-        } else if before.passwordProtection.requiresUserPresence, !result.passwordProtection.requiresUserPresence, !access.isGranted {
+        } else if requiredOwner, !result.passwordProtection.requiresUserPresence, !access.isGranted {
             // Only the owner may turn it off, whether or not a password has to be read for it.
             throw SecretStoreError.authenticationRequired
+        }
+        if !isNew, result.legacyPasswordKeys != before.legacyPasswordKeys {
+            // Kept as before until the change is saved, as far as this device can.
+            var former = before
+            if owner.check() == .unavailable { former.passwordProtection.requiresUserPresence = false }
+            do { try secrets.finishMigratingLegacySecrets(of: former) } catch { throw AddressCannotChange() }
         }
 
         // A password is filed by address, and one typed belongs to the address the form shows. It is
