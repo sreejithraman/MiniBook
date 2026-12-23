@@ -36,7 +36,7 @@
 #   Scripts/store-assets.sh studio [--draft] [name...]
 #       Makes the store's screenshots from captures/studio/: the devices photographed with a path
 #       tracer, and the words. Names are in Tools/store-assets/studio/pictures.mjs; "iphone", "duo"
-#       and "ipad" make a whole set. Needs Node and Google Chrome. About three minutes a picture.
+#       and "ipad" make a whole set. Needs Node and Google Chrome. About a minute a picture, and 15 for the open Duo.
 #
 #   Scripts/store-assets.sh render [iphone|ipad|duo|creative|sheet|vectors]
 #       Makes the finished pictures from the captures: screenshots/, previews/, creative/, proofs/

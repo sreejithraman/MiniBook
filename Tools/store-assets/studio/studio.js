@@ -201,7 +201,7 @@ function drawCells(context, [x0, y0, w, h], scale, words) {
   for (let j = 0; j * step < h; j++) for (let i = 0; i * step < w; i++) {
     if (noise(i, j) >= Math.max(0, (i * step) / w - 0.55) * 0.3) continue;
     const x = x0 + i * step, y = y0 + j * step;
-    if (x + step > words.left && x - step + size < words.right && y + step > words.top && y - step + size < words.bottom) continue;
+    if (x + 2 * step > words.left && x - 2 * step < words.right && y + step > words.top && y - step < words.bottom) continue;
     context.globalAlpha = 0.25 + 0.75 * noise(i * 3.1, j * 5.3);
     context.fillStyle = LIME[Math.floor(noise(i * 1.3, j * 2.9) * LIME.length)];
     context.fillRect(x, y, size, size);
