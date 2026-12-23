@@ -207,6 +207,64 @@ private func psnr(_ a: [UInt8], _ b: [UInt8]) -> Double {
         #expect(try last.get().source == 0xCAFE)
     }
 
+    /// Fails with `kVTInvalidSessionErr` once the session has been shut down.
+    private func status(_ session: VTDecompressionSession) -> OSStatus {
+        var properties: CFDictionary?
+        return VTSessionCopySupportedPropertyDictionary(session, supportedPropertyDictionaryOut: &properties)
+    }
+
+    /// VideoToolbox frees what a call is using when its session is shut down during the call, and
+    /// the process dies. So a session in use is shut down once the use is over, and not before.
+    @Test(.timeLimit(.minutes(1))) func aSessionInUseIsShutDownOnlyAfterwards() throws {
+        let decoder = VideoDecoder { _ in }
+        let all = pictures(in: try fixture("pattern444.h265"))
+        try decoder.decode(all[0])
+        let used = try #require(decoder.withSession { session, _, _ in
+            // From another thread, as the engine does it. It returns without waiting for this one.
+            let dropped = DispatchSemaphore(value: 0)
+            Thread.detachNewThread {
+                decoder.invalidate()
+                dropped.signal()
+            }
+            #expect(dropped.wait(timeout: .now() + 10) == .success)
+            #expect(status(session) == noErr)
+            #expect(throws: VideoDecoderError.needsKeyframe) { try decoder.decode(all[1]) }
+            return session
+        })
+        #expect(status(used) == kVTInvalidSessionErr)
+        try decoder.decode(all[0])
+    }
+
+    /// Shutting a session down waits for its pictures, which the handler of one of them must not do:
+    /// neither when it drops the session nor when it lets go of the decoder last.
+    @Test(.timeLimit(.minutes(1)), arguments: [true, false])
+    func theHandlerCanEndTheSession(byInvalidating: Bool) async throws {
+        /// Held by the handler, so it goes when the decoder has: not before its session is let go.
+        final class Witness: Sendable {}
+        let held = Mutex<VideoDecoder?>(nil)
+        let onlyHeldThere = DispatchSemaphore(value: 0)
+        weak var witness: Witness?
+        func start() throws {
+            let present = Witness()
+            witness = present
+            let decoder = VideoDecoder { [present] _ in
+                withExtendedLifetime(present) {
+                    _ = onlyHeldThere.wait(timeout: .now() + 10)
+                    let last = held.withLock { $0.take() }
+                    if byInvalidating { last?.invalidate() }
+                }
+            }
+            held.withLock { $0 = decoder }
+            try decoder.decode(pictures(in: try fixture("pattern444.h265"))[0])
+        }
+        try start()
+        #expect(witness != nil)
+        onlyHeldThere.signal()
+        let deadline = ContinuousClock.now + .seconds(10)
+        while witness != nil, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(witness == nil, "the handler is still waiting for its own picture")
+    }
+
     /// The engine may drop a decoder while its leg is feeding it.
     @Test(.timeLimit(.minutes(1))) func invalidatingWhileDecodingNeitherCrashesNorDeadlocks() async throws {
         let decoder = VideoDecoder { _ in }
