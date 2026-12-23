@@ -111,6 +111,11 @@ public final class SessionStore {
         return session
     }
 
+    /// Open sessions show their computers as chosen now. The rest of what was edited waits for the next session.
+    func showChosenKinds() {
+        for session in sessions { session.showChosenKind() }
+    }
+
     /// Ends the session with a computer, or whichever is open; returns the name of its computer.
     @discardableResult
     public func disconnect(from computer: ComputerConfiguration? = nil) -> String? {

@@ -100,7 +100,10 @@ final class ScreenshotTests: XCTestCase {
             app.element("address").waitToExist()
             // The tunnel is on for this computer; opening Connection shows the mode it forces.
             app.staticTexts["Connection"].waitToExist().tap()
-            app.switches["View Only"].waitToExist()
+            // On an iPad's short sheet the form has not made it until it is near.
+            let viewOnly = app.switches["View Only"]
+            for _ in 0..<4 where !viewOnly.waitForExistence(timeout: 1) { app.swipeUp() }
+            viewOnly.waitToExist()
         }
     }
 

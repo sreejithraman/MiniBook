@@ -30,6 +30,34 @@ final class ComputerKindTests: XCTestCase {
         assertValue(of: app.buttons["computer-Studio Mac"].waitToExist(), startsWith: "Omarchy, Connected 18 minutes ago")
     }
 
+    @MainActor
+    func testChoosingAnIconAndGoingBackToAutomatic() {
+        let app = XCUIApplication.minibook()
+        let card = app.buttons["computer-Studio Mac"].waitToExist()
+        XCTAssertEqual(openIcon(of: card, in: app).value as? String, "Automatic, Mac Studio")
+        choose("Omarchy", in: app)
+        XCTAssertTrue(card.waitForValue(containing: "Omarchy, Connected", timeout: 5), "got “\(card.value as? String ?? "")”")
+
+        XCTAssertEqual(openIcon(of: card, in: app).value as? String, "Omarchy")
+        choose("Automatic", in: app)
+        XCTAssertTrue(card.waitForValue(containing: "Mac Studio, Connected", timeout: 5), "got “\(card.value as? String ?? "")”")
+    }
+
+    @MainActor
+    private func openIcon(of card: XCUIElement, in app: XCUIApplication) -> XCUIElement {
+        card.press(forDuration: 1.0)
+        app.buttons["Edit"].waitToExist().tap()
+        return app.buttons["computer-icon"].waitToExist()
+    }
+
+    @MainActor
+    private func choose(_ title: String, in app: XCUIApplication) {
+        app.buttons["computer-icon"].tap()
+        app.buttons[title].waitToExist().tap()
+        app.buttons["Save"].tap()
+        XCTAssertTrue(app.buttons["Save"].waitForNonExistence(timeout: 5))
+    }
+
     private func assertValue(of element: XCUIElement, startsWith text: String, file: StaticString = #filePath, line: UInt = #line) {
         let value = element.value as? String ?? ""
         XCTAssertTrue(value.hasPrefix(text), "got “\(value)”", file: file, line: line)

@@ -34,6 +34,10 @@ Each layer depends only on the ones below it.
   The saved computers and the Keychain stay in the app's own container, which SwiftData has to be
   told: with an App Group it would copy the whole library there. Connecting from a widget or control
   runs the app's `ConnectComputerIntent` in the app, which opens it.
+- **What a computer is shown as is not what it is.** `ComputerRecord.kind` is learned, from a session,
+  from Bonjour or over an SSH connection the user already signed in to, and decides what a session
+  offers. `ComputerConfiguration.chosenKind` is the user's pick of picture. Anything drawn or spoken
+  uses `shownKind`, the pick over what was learned.
 - **One session at a time.** Siri, a widget or a control can ask for another computer while a session
   is open. `SessionStore` ends that session first: nothing would show it any more, and both would
   share this device's clipboard. A view with unsaved work (`holdsUnsavedWork`) asks before it is lost.

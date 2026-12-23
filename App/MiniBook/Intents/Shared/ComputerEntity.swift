@@ -46,7 +46,9 @@ extension Optional<ComputerKind> {
         case .macMini: "macmini"
         case .macStudio: "macstudio"
         case .macPro: "macpro.gen3"
-        case .iMac, .mac: "desktopcomputer"
+        case .iMac: "desktopcomputer"
+        // A desktop and a laptop: some Mac. A desktop alone looks like the plain display.
+        case .mac: "desktopcomputer.and.macbook"
         case .omarchy, nil: "display"
         }
     }

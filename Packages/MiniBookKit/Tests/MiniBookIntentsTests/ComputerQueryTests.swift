@@ -43,4 +43,10 @@ import Testing
         #expect(suggested.map(\.name) == ["Computer 15", "Computer 14"] + (1...13).map { "Computer \($0)" }, "Siri knows only the names suggested")
         #expect(suggested.first?.kind == .omarchy)
     }
+
+    /// Omarchy's is not a system symbol. A Mac of unknown model must not look like an unknown computer.
+    @Test func everyKindHasAPictureOfItsOwn() {
+        let kinds: [ComputerKind?] = [nil] + ComputerKind.allCases.filter { $0 != .omarchy }
+        #expect(Set(kinds.map(\.symbolName)).count == kinds.count)
+    }
 }

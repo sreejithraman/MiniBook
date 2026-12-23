@@ -4,13 +4,13 @@
 /// What a computer is, as far as MiniBook can tell: which kind of Mac, or the Linux desktop that
 /// WayShare shares. Unknown (`nil` where it is optional) for plain VNC servers, which say nothing
 /// about the machine behind them.
-public enum ComputerKind: String, Sendable, Hashable {
+public enum ComputerKind: String, Sendable, Hashable, CaseIterable {
     case macBook
     case iMac
     case macMini
     case macStudio
     case macPro
-    /// A Mac of unknown shape: one that spoke Apple's protocol but was never seen nearby.
+    /// A Mac of unknown shape: one that spoke Apple's protocol but hasn't said which it is, nearby or over SSH.
     case mac
     /// Omarchy's Hyprland desktop, shared by WayShare.
     case omarchy

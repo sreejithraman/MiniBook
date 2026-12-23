@@ -83,7 +83,12 @@ made from the section for its version, so write entries as plain text for tester
   coming.
 - Each computer now shows what it is beside its name: a MacBook, iMac, Mac mini, Mac Studio or Mac
   Pro, or the Omarchy logo for an Omarchy desktop. Macs on your network say which Mac they are, so
-  even one you haven't connected to yet gets its icon. VoiceOver reads it too.
+  even one you haven't connected to yet gets its icon. Over Tailscale or mobile data, MiniBook asks
+  the Mac which it is once you've signed in over SSH, with Show Apps or in Files. Until then it shows
+  a desktop and a laptop together, which means a Mac of some kind.
+- Or choose the icon yourself: edit a computer and tap Icon, under its name. Your choice shows in the
+  library, widgets, Siri, Shortcuts and Control Center, and VoiceOver reads it. It only changes the
+  picture, not what the computer can do. Automatic goes back to what MiniBook found out.
 - If your connection drops just as an image you copied on the remote computer is arriving, the image
   now reaches your device once MiniBook reconnects.
 - Connected to an Omarchy desktop through WayShare? Fold iPhone Duo like a laptop for a row of its

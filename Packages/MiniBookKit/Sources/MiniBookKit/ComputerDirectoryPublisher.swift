@@ -11,7 +11,7 @@ extension ComputerRepository {
         try ComputerDirectory(fetchAll().compactMap { computer in
             computer.configuration.map {
                 ComputerSummary(
-                    id: $0.id, name: $0.displayName, kind: computer.kindRaw.flatMap(ComputerKind.init(rawValue:)),
+                    id: $0.id, name: $0.displayName, kind: $0.chosenKind ?? computer.kindRaw.flatMap(ComputerKind.init(rawValue:)),
                     lastConnected: computer.lastConnected
                 )
             }

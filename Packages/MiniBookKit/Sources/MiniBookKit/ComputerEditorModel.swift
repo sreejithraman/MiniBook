@@ -35,7 +35,7 @@ public final class ComputerEditorModel: Identifiable {
 
     /// What the form would save if nothing were edited.
     private var original: ComputerConfiguration
-    /// What the computer was seen to be, for a new one found nearby.
+    /// What the computer was seen to be when the form opened: remembered, or nearby for a new one.
     private let kind: ComputerKind?
     private var originalPassword: String
     private var originalTunnelPassword: String
@@ -213,6 +213,12 @@ public final class ComputerEditorModel: Identifiable {
     /// The mode the picker shows: forced to Standard while the tunnel is on, without losing the
     /// user's own choice for when it is turned off again.
     public var effectiveMode: ComputerConfiguration.Mode { configuration.effectiveMode }
+
+    /// What Automatic shows: what the computer was seen to be, unless the form now has another
+    /// address, which may be another machine.
+    public var automaticKind: ComputerKind? {
+        resolved().remoteDesktopRoute == original.remoteDesktopRoute ? kind : nil
+    }
 
     // MARK: Intents
 

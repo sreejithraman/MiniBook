@@ -92,6 +92,7 @@ public final class SessionModel: Identifiable {
     @ObservationIgnored private var hasConnected = false
     /// Asks a Mac for its hardware address.
     @ObservationIgnored private(set) var wakeAddressLookup: Task<Void, Never>?
+    @ObservationIgnored private(set) var modelLookup: Task<Void, Never>?
     public private(set) var phase: SessionPhase = .connecting(nil) {
         didSet {
             switch phase {
@@ -395,7 +396,9 @@ public final class SessionModel: Identifiable {
         }
         files.onShellChanged = { [weak self] shell in
             self?.connectDesk()
-            if let shell { self?.learnWakeAddress(over: shell) }
+            guard let self, let shell else { return }
+            self.learnWakeAddress(over: shell)
+            self.learnModel(over: shell)
         }
         desk.onConnectionLost = { [weak self] loss, worked in self?.windowConnectionLost(loss, worked: worked) }
         macDesk.pressArrow = { [weak self] in _ = self?.perform($0.shortcut) }
@@ -459,6 +462,13 @@ public final class SessionModel: Identifiable {
     // MARK: Derived
 
     public var title: String { computer.displayName }
+    /// What to show the computer as. What the session offers goes by ``kind`` instead.
+    public var shownKind: ComputerKind? { computer.chosenKind ?? kind }
+
+    func showChosenKind() {
+        guard let saved = dependencies.repository?.record(id: computer.id)?.configuration, saved.chosenKind != computer.chosenKind else { return }
+        computer.chosenKind = saved.chosenKind
+    }
 
     /// The computer as it is saved now, for what the session has learned about it: another window may
     /// have edited it since the session took ``computer``. `nil` when it isn't saved, or no longer has
@@ -1235,6 +1245,20 @@ public final class SessionModel: Identifiable {
                   let self, self.savedComputer != nil, repository.learnWakeAddress(address, id: self.computer.id)
             else { return }
             self.computer.wakeAddress = address
+        }
+    }
+
+    /// Asks a saved Mac, once in a session, which Mac it is, if only that it is one is known. On another
+    /// port than Screen Sharing's own it may be a different machine than the one SSH reaches at that address.
+    private func learnModel(over shell: any SSHSessionHandle) {
+        guard kind == .mac, computer.endpoint.port == 5900, modelLookup == nil, let repository = dependencies.repository, savedComputer != nil else { return }
+        modelLookup = Task { [weak self] in
+            guard let output = try? await shell.run(ComputerKind.modelCommand),
+                  let seen = ComputerKind(modelOutput: String(decoding: output, as: UTF8.self)),
+                  let self, self.kind?.isMac == true, self.savedComputer != nil,
+                  let learned = repository.learnKind(seen, id: self.computer.id, atItsAddress: true), learned.isMac
+            else { return }
+            self.kind = learned
         }
     }
 

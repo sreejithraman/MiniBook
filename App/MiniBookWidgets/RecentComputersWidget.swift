@@ -114,10 +114,9 @@ private struct ComputerButton: View {
     var body: some View {
         Button(intent: ConnectComputerIntent(computer: ComputerEntity(computer))) {
             HStack(spacing: 6) {
-                Image(kind: computer.kind)
-                    .font(.body.weight(.medium))
-                    .foregroundStyle(.tint)
-                    .frame(width: 22)
+                KindPicture(kind: computer.kind)
+                    // Any larger, and no room is left for the name.
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 // One line: a name broken across two reads as two computers.
                 Text(computer.name)
                     .font(.subheadline.weight(.medium))
@@ -131,6 +130,19 @@ private struct ComputerButton: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(Text("Connect to \(computer.name)", comment: "A computer's button in the Computers widget, for VoiceOver."))
+    }
+}
+
+private struct KindPicture: View {
+    var kind: ComputerKind?
+    /// Room for the widest, a Mac of unknown model's.
+    @ScaledMetric(relativeTo: .body) private var width = 32
+
+    var body: some View {
+        Image(kind: kind)
+            .font(.body.weight(.medium))
+            .foregroundStyle(.tint)
+            .frame(width: width)
     }
 }
 

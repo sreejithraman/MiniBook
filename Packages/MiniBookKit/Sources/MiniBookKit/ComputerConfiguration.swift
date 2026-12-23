@@ -65,6 +65,8 @@ public struct ComputerConfiguration: Sendable, Hashable, Codable, Identifiable {
     private var awayAddress: String?
     /// Saved as text, so that a value this version can't read never costs the whole computer.
     private var wakeOnLAN: String?
+    /// Saved as text for the same reason: a kind added later must still load here.
+    private var icon: String?
 
     /// How the computer's saved passwords are kept (the remote-desktop one and its SSH ones), and
     /// the marks kept beside them. Never in iCloud Keychain, since the computer is not either.
@@ -93,6 +95,13 @@ public struct ComputerConfiguration: Sendable, Hashable, Codable, Identifiable {
     public var wakeAddress: HardwareAddress? {
         get { wakeOnLAN.flatMap(HardwareAddress.init) }
         set { wakeOnLAN = newValue?.description }
+    }
+
+    /// What the user says the computer is, for its picture and name only. `nil` is Automatic: what
+    /// MiniBook learned (``ComputerRecord/kind``), which alone decides how a session works.
+    public var chosenKind: ComputerKind? {
+        get { icon.flatMap(ComputerKind.init(rawValue:)) }
+        set { icon = newValue?.rawValue }
     }
 
     /// Whether a hardware address may be filled in for the computer: it never had one. One the
@@ -132,6 +141,7 @@ public struct ComputerConfiguration: Sendable, Hashable, Codable, Identifiable {
         take(\.passwordProtection.includedInBackups)
         take(\.awayAddress)
         take(\.wakeOnLAN)
+        take(\.icon)
     }
 
     /// Fit This Device: ask for a Retina (2x) display wherever the Mac makes one for the pane's
@@ -262,6 +272,8 @@ public struct ComputerRecord: Sendable, Hashable, Identifiable {
     public var remoteName: String?
     /// What the computer was last seen to be, by a session or nearby.
     public var kind: ComputerKind?
+    /// What to show it as: what the user chose, or else what it was seen to be.
+    public var shownKind: ComputerKind? { configuration.chosenKind ?? kind }
 
     public init(
         configuration: ComputerConfiguration, thumbnail: Data? = nil, lastConnected: Date? = nil, lastMode: SessionMode? = nil,
