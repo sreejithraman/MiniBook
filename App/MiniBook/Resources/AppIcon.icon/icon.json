@@ -3,8 +3,17 @@
     {
       "value": {
         "linear-gradient": [
-          "srgb:0.09412,0.12549,0.25098,1.00000",
-          "srgb:0.01961,0.02745,0.05490,1.00000"
+          "srgb:0.38824,0.70588,1.00000,1.00000",
+          "srgb:0.08627,0.37647,0.90196,1.00000"
+        ]
+      }
+    },
+    {
+      "appearance": "dark",
+      "value": {
+        "linear-gradient": [
+          "srgb:0.03922,0.13725,0.31373,1.00000",
+          "srgb:0.00784,0.02353,0.05882,1.00000"
         ]
       }
     }
@@ -13,14 +22,26 @@
     {
       "layers": [
         {
+          "name": "Screen",
           "glass": true,
-          "image-name": "Screen.svg",
-          "name": "Screen"
+          "image-name-specializations": [
+            {
+              "value": "ScreenLight.svg"
+            },
+            {
+              "appearance": "dark",
+              "value": "ScreenDark.svg"
+            },
+            {
+              "appearance": "tinted",
+              "value": "ScreenDark.svg"
+            }
+          ]
         }
       ],
       "shadow": {
         "kind": "layer-color",
-        "opacity": 0.9
+        "opacity": 0.5
       },
       "specular": true,
       "translucency": {
@@ -31,14 +52,21 @@
     {
       "layers": [
         {
+          "name": "Base",
           "glass": true,
-          "image-name": "Trackpad.svg",
-          "name": "Trackpad"
-        },
-        {
-          "glass": true,
-          "image-name": "Base.svg",
-          "name": "Base"
+          "image-name-specializations": [
+            {
+              "value": "BaseLight.svg"
+            },
+            {
+              "appearance": "dark",
+              "value": "BaseDark.svg"
+            },
+            {
+              "appearance": "tinted",
+              "value": "BaseDark.svg"
+            }
+          ]
         }
       ],
       "shadow": {
@@ -54,9 +82,34 @@
     {
       "layers": [
         {
+          "name": "Glow",
           "glass": false,
-          "image-name": "Glow.svg",
-          "name": "Glow"
+          "opacity-specializations": [
+            {
+              "value": 1
+            },
+            {
+              "appearance": "dark",
+              "value": 0.85
+            },
+            {
+              "appearance": "tinted",
+              "value": 0.35
+            }
+          ],
+          "image-name-specializations": [
+            {
+              "value": "GlowLight.svg"
+            },
+            {
+              "appearance": "dark",
+              "value": "GlowDark.svg"
+            },
+            {
+              "appearance": "tinted",
+              "value": "GlowDark.svg"
+            }
+          ]
         }
       ],
       "shadow": {

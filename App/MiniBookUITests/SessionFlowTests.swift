@@ -581,6 +581,48 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertTrue(notice.contains("Turing Software, LLC"))
     }
 
+    /// The system keeps the icon, so the choice is still there after a relaunch.
+    @MainActor
+    func testChoosesAnAppIcon() {
+        func openIcons() -> XCUIApplication {
+            let app = XCUIApplication.minibook()
+            app.buttons["computer-Studio Mac"].waitToExist()
+            openLibraryMenuItem(app, "Settings")
+            let icon = app.buttons["app-icon-mac"]
+            for _ in 0..<4 where !icon.isHittable { app.swipeUp() }
+            return app
+        }
+        func selected(in app: XCUIApplication) -> [String] {
+            ["mac", "both", "omarchy"].filter { app.buttons["app-icon-\($0)"].isSelected }
+        }
+        func choose(_ icon: String, in app: XCUIApplication) {
+            let button = app.buttons["app-icon-\(icon)"].waitToExist()
+            button.tap()
+            // The last alert can cover the icons for seconds after its button has gone, and take the tap.
+            if !button.wait(for: \.isSelected, toEqual: true, timeout: 3) { button.tap() }
+            // The system says that the icon has changed.
+            let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+            let confirm = springboard.alerts.buttons["OK"].waitToExist()
+            confirm.tap()
+            // A tap while the alert is still arriving is lost.
+            if !confirm.waitForNonExistence(timeout: 3) { confirm.tap() }
+            XCTAssertTrue(confirm.waitForNonExistence(timeout: 5), "the system’s alert stayed")
+            XCTAssertTrue(button.isSelected)
+        }
+
+        var app = openIcons()
+        // A run that stopped halfway leaves its icon.
+        if !app.buttons["app-icon-mac"].isSelected { choose("mac", in: app) }
+        for icons in [["omarchy", "both"], ["omarchy"], ["mac"]] {
+            for icon in icons { choose(icon, in: app) }
+            XCTAssertEqual(selected(in: app), Array(icons.suffix(1)))
+            // A new launch asks the system which icon it has.
+            app.terminate()
+            app = openIcons()
+            XCTAssertEqual(selected(in: app), Array(icons.suffix(1)), "the system kept another icon")
+        }
+    }
+
     @MainActor
     func testSettingsInputAndClipboard() {
         let app = XCUIApplication.minibook()

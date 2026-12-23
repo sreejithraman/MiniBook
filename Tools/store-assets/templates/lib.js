@@ -55,7 +55,9 @@
 
         const background = fill(icon);
         const layers = icon.groups.flatMap(group => group.layers).reverse().map(layer => {
-            const source = read(`Assets/${encodeURIComponent(layer["image-name"])}`);
+            // A layer with a dark look names its default picture first.
+            const picture = layer["image-name"] ?? layer["image-name-specializations"][0].value;
+            const source = read(`Assets/${encodeURIComponent(picture)}`);
             const shape = source.replace(/^[\s\S]*?<svg[^>]*>/, "").replace(/<\/svg>\s*$/, "");
             const colour = fill(layer);
             if (!colour) return `<g opacity="${layer.opacity ?? 1}">${shape}</g>`;

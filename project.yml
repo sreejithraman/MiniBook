@@ -94,6 +94,8 @@ targets:
         PRODUCT_NAME: MiniBook
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        # The icons Settings offers besides AppIcon (AppIconPicker).
+        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: AppIconBoth AppIconOmarchy
         # A PROVISIONING_PROFILE passed to xcodebuild would also be applied to the packages' resource
         # bundles, which take none, so command-line builds pass MINIBOOK_PROVISIONING_PROFILE instead.
         PROVISIONING_PROFILE: $(MINIBOOK_PROVISIONING_PROFILE)
