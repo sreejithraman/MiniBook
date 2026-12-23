@@ -406,26 +406,16 @@ private struct Seeded: RandomNumberGenerator {
         #expect(keys(send(&deck, sample(.ended, on("c"), at: 1.3, finger: 2))) == ["up c"])
     }
 
-    /// The modifier's key-up waits for a key that is held, which repeats with it, and for one that wanders
-    /// only as long as that can still be sent.
-    @Test func aLiftedModifierLastsAsLongAsTheKeysTouchedUnderIt() {
+    /// The modifier's key-up waits for a key only as long as that key can still be sent.
+    @Test func aLiftedModifierDoesNotOutlastAKeyThatIsHeldOrWandersOff() {
         var held = recognizer()
         _ = send(&held, sample(.began, on("leftCommand"), at: 0, finger: 1))
         _ = held.advance(to: 0.3)
         _ = send(&held, sample(.began, on("c"), at: 1, finger: 2))
         _ = send(&held, sample(.ended, on("leftCommand"), at: 1.1, finger: 1))
         #expect(held.nextDeadline == 1.3)
-        #expect(keys(held.advance(to: 1.3)) == ["down c"])
+        #expect(keys(held.advance(to: 1.3)) == ["down c", "up leftCommand"])
         #expect(held.nextDeadline == nil)
-        #expect(keys(send(&held, sample(.ended, on("c"), at: 2, finger: 2))) == ["up c", "up leftCommand"])
-
-        // Not for a key held since before it.
-        var before = recognizer()
-        _ = send(&before, sample(.began, on("space"), at: 0, finger: 1))
-        _ = before.advance(to: 0.3)
-        _ = send(&before, sample(.began, on("leftCommand"), at: 1, finger: 2))
-        _ = before.advance(to: 1.3)
-        #expect(keys(send(&before, sample(.ended, on("leftCommand"), at: 2, finger: 2))) == ["up leftCommand"])
 
         var wandered = recognizer()
         _ = send(&wandered, sample(.began, on("leftCommand"), at: 0, finger: 1))
@@ -459,16 +449,60 @@ private struct Seeded: RandomNumberGenerator {
 
     /// A quick ⌘-click, even with a finger that has drifted on ⌘.
     @Test(arguments: [0.0, 14])
-    func aTrackpadTouchUnderAModifierHoldsItAtOnce(drift: Double) {
+    func aTrackpadTapUnderAModifierIsMadeWithIt(drift: Double) {
         var deck = recognizer()
         _ = send(&deck, sample(.began, on("leftCommand"), at: 0, finger: 1))
         _ = send(&deck, sample(.moved, on("leftCommand", dx: drift), at: 0.05, finger: 1))
         let pad = ViewPoint(x: layout.trackpadRegions[0].midX, y: layout.trackpadRegions[0].midY)
-        let landed = send(&deck, sample(.began, pad, at: 0.1, finger: 2))
-        #expect(keys(landed) == ["down leftCommand"] && trackpad(landed).count == 1)
-        if case .trackpad = landed.first { Issue.record("the trackpad's touch went ahead of the modifier") }
-        _ = send(&deck, sample(.ended, pad, at: 0.15, finger: 2))
+        #expect(keys(send(&deck, sample(.began, pad, at: 0.1, finger: 2))).isEmpty)
+        let click = send(&deck, sample(.ended, pad, at: 0.15, finger: 2))
+        #expect(keys(click) == ["down leftCommand"] && trackpad(click).count == 1)
+        if case .trackpad = click.first { Issue.record("the click went ahead of the modifier") }
         #expect(keys(send(&deck, sample(.ended, on("leftCommand", dx: drift), at: 0.2, finger: 1))) == ["up leftCommand"])
+    }
+
+    /// A thumb that rests on the trackpad, or taps it a little later, leaves a modifier's tap a tap.
+    @Test func aModifierTappedWhileAFingerIsOnTheTrackpadLatches() {
+        let pad = ViewPoint(x: layout.trackpadRegions[0].midX, y: layout.trackpadRegions[0].midY)
+        for trackpadFirst in [true, false] {
+            var deck = recognizer()
+            let lands = [sample(.began, pad, at: 0, finger: 2), sample(.began, on("leftCommand"), at: 0, finger: 1)]
+            for touch in trackpadFirst ? lands : lands.reversed() { _ = send(&deck, touch) }
+            #expect(keys(send(&deck, sample(.ended, on("leftCommand"), at: 0.1, finger: 1))) == ["tap leftCommand"])
+            #expect(keys(send(&deck, sample(.ended, pad, at: 0.15, finger: 2))).isEmpty)
+        }
+    }
+
+    /// Scrolling already when ⇧ is touched says nothing about ⇧.
+    @Test func aModifierTappedDuringAnEarlierStrokeLatches() {
+        var deck = recognizer()
+        let pad = ViewPoint(x: layout.trackpadRegions[0].midX, y: layout.trackpadRegions[0].midY)
+        _ = send(&deck, sample(.began, pad, at: 0, finger: 1))
+        _ = send(&deck, sample(.moved, pad + ViewVector(dx: 20, dy: 0), at: 0.1, finger: 1))
+        _ = send(&deck, sample(.began, on("leftShift"), at: 0.2, finger: 2))
+        #expect(keys(send(&deck, sample(.moved, pad + ViewVector(dx: 40, dy: 0), at: 0.25, finger: 1))).isEmpty)
+        #expect(keys(send(&deck, sample(.ended, on("leftShift"), at: 0.3, finger: 2))) == ["tap leftShift"])
+    }
+
+    /// The modifier lifts first, or with the click's finger: its key-up follows the click.
+    @Test(arguments: [true, false])
+    func aHeldModifierLiftedDuringATrackpadTapStillGoesWithIt(together: Bool) {
+        var deck = recognizer()
+        let pad = ViewPoint(x: layout.trackpadRegions[0].midX, y: layout.trackpadRegions[0].midY)
+        _ = send(&deck, sample(.began, on("leftCommand"), at: 0, finger: 1))
+        _ = deck.advance(to: 0.3)
+        _ = send(&deck, sample(.began, pad, at: 1, finger: 2))
+        let modifier = sample(.ended, on("leftCommand"), at: 1.1, finger: 1), click = sample(.ended, pad, at: 1.1, finger: 2)
+        let effects: [DeckTouchRecognizer.Effect]
+        if together {
+            effects = send(&deck, modifier, click)
+        } else {
+            #expect(send(&deck, modifier).isEmpty)
+            #expect(deck.nextDeadline == 1.3, "a finger that stays is not tapping")
+            effects = send(&deck, click)
+        }
+        #expect(keys(effects) == ["up leftCommand"] && trackpad(effects).map(\.phase) == [.ended])
+        if case .trackpad = effects.last { Issue.record("the modifier went up ahead of the click") }
     }
 
     @Test func theKeysComeBackUnderAHeldModifierOnceTheTrackpadsFingerLifts() {

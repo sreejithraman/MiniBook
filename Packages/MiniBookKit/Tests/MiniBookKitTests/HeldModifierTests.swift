@@ -186,14 +186,17 @@ import Testing
     }
 
     /// Letting go of the modifier first, as ⌘C's fingers may, must not turn the rest into plain letters.
-    @Test func aKeyStillHeldAfterItsModifierLiftsRepeatsWithIt() async throws {
+    @Test func aKeyStillHeldAfterItsModifierLiftsStopsRepeating() async throws {
         let deck = try await Deck()
         defer { deck.model.disconnect() }
         try await deck.hold("leftCommand", .leftCommand, finger: 1)
         deck.touch(.began, "c", finger: 2)
+        try await waitUntil { deck.modifiers(of: .c).count >= 3 }
         deck.touch(.ended, "leftCommand", finger: 1)
-        try await waitUntil { deck.modifiers(of: .c).count >= 4 }
-        #expect(deck.modifiers(of: .c).allSatisfy { $0 == .leftCommand })
+        let sent = deck.keys.count
+        try await Task.sleep(for: KeyboardState.repeatInterval * 10)
+        #expect(deck.keys.count == sent)
+        #expect(deck.modifiers(of: .c).allSatisfy { $0 == .leftCommand } && deck.down == [.c])
         deck.touch(.ended, "c", finger: 2)
         #expect(deck.down.isEmpty)
     }
@@ -222,6 +225,9 @@ import Testing
         deck.touch(.began, "leftCommand", finger: 1)
         deck.tapTrackpad()
         try await waitUntil { deck.model.inputTally.clicks == 1 }
+        let sent = deck.session.receivedInput
+        let command = sent.firstIndex { $0.key?.key == .leftCommand }, click = sent.firstIndex { $0.pointer?.buttons == .primary }
+        #expect(try #require(command) < #require(click))
         #expect(deck.down == [.leftCommand])
         deck.touch(.ended, "leftCommand", finger: 1)
         #expect(deck.down.isEmpty)

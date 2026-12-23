@@ -2788,7 +2788,10 @@ public final class SessionModel: Identifiable {
             case .trackpad(let samples): runTouches(samples, on: .deck)
             case .keyDown(let key): holdDeckKey(key)
             case .modifierTapped(let key): pressDeckKey(key)
-            case .keyUp(let key): keyUp(key.key)
+            case .keyUp(let key):
+                // A key still held would go on repeating without the modifier: ⌘C, then "ccc".
+                if case .modifier = key.role { keyRepeat?.cancel() }
+                keyUp(key.key)
             }
         }
         if uiState.deckTrackpadGrowth != deckTouches.growth { uiState.deckTrackpadGrowth = deckTouches.growth }
