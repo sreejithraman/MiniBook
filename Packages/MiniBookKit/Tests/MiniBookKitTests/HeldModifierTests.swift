@@ -168,9 +168,9 @@ import Testing
         #expect(deck.down == [.leftOption], "a lock outlasts the other finger")
     }
 
-    /// The same key held and latched is one press for the computer.
+    /// Holding a latched modifier takes over from the latch, all in one press for the computer.
     @Test(arguments: [false, true])
-    func holdingALatchedModifierLeavesTheLatchAsItWas(locked: Bool) async throws {
+    func aHeldModifierIsOffAfterwardsHoweverItWasLatched(locked: Bool) async throws {
         let deck = try await Deck()
         defer { deck.model.disconnect() }
         deck.tap("leftCommand")
@@ -181,15 +181,45 @@ import Testing
         #expect(deck.down == [.leftCommand])
         deck.touch(.ended, "leftCommand", finger: 1)
         #expect(deck.modifiers(of: .a) == [.leftCommand] && deck.modifiers(of: .b) == [.leftCommand])
-        #expect(deck.keys.filter { $0.key == .leftCommand }.count == (locked ? 1 : 2))
-        #expect(deck.model.uiState.modifiers.state(of: .command) == (locked ? .locked : .off))
-        #expect(deck.down == (locked ? [.leftCommand] : []))
+        #expect(deck.keys.filter { $0.key == .leftCommand }.count == 2)
+        #expect(deck.model.uiState.modifiers.isEmpty && deck.down.isEmpty)
+    }
+
+    /// Letting go of the modifier first, as ⌘C's fingers may, must not turn the rest into plain letters.
+    @Test func aKeyStillHeldAfterItsModifierLiftsRepeatsWithIt() async throws {
+        let deck = try await Deck()
+        defer { deck.model.disconnect() }
+        try await deck.hold("leftCommand", .leftCommand, finger: 1)
+        deck.touch(.began, "c", finger: 2)
+        deck.touch(.ended, "leftCommand", finger: 1)
+        try await waitUntil { deck.modifiers(of: .c).count >= 4 }
+        #expect(deck.modifiers(of: .c).allSatisfy { $0 == .leftCommand })
+        deck.touch(.ended, "c", finger: 2)
+        #expect(deck.down.isEmpty)
+    }
+
+    /// The same modifier on the deck and on a hardware keyboard is up only when both have let go.
+    @Test(arguments: [true, false])
+    func aModifierHeldOnTwoKeyboardsIsOnePress(deckLiftsFirst: Bool) async throws {
+        let deck = try await Deck()
+        defer { deck.model.disconnect() }
+        deck.model.keyDown(.leftCommand, source: .hardware)
+        deck.touch(.began, "leftCommand", finger: 1)
+        try await waitUntil { deck.model.uiState.deckPressedKeys == ["leftCommand"] }
+        deck.tap("a")
+        if deckLiftsFirst { deck.touch(.ended, "leftCommand", finger: 1) } else { deck.model.keyUp(.leftCommand, source: .hardware) }
+        #expect(deck.down == [.leftCommand])
+        deck.tap("b")
+        if deckLiftsFirst { deck.model.keyUp(.leftCommand, source: .hardware) } else { deck.touch(.ended, "leftCommand", finger: 1) }
+        #expect(deck.log == Self.log((.down, .leftCommand), (.down, .a), (.up, .a), (.down, .b), (.up, .b), (.up, .leftCommand)))
+        #expect(deck.modifiers(of: .b) == [.leftCommand])
     }
 
     @Test func aHeldModifierGoesWithTrackpadClicks() async throws {
         let deck = try await Deck()
         defer { deck.model.disconnect() }
-        try await deck.hold("leftCommand", .leftCommand)
+        // At once, before the hold has begun by itself.
+        deck.touch(.began, "leftCommand", finger: 1)
         deck.tapTrackpad()
         try await waitUntil { deck.model.inputTally.clicks == 1 }
         #expect(deck.down == [.leftCommand])

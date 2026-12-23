@@ -406,15 +406,26 @@ private struct Seeded: RandomNumberGenerator {
         #expect(keys(send(&deck, sample(.ended, on("c"), at: 1.3, finger: 2))) == ["up c"])
     }
 
-    /// The modifier's key-up waits for a key only as long as that key can still be sent.
-    @Test func aLiftedModifierDoesNotOutlastAKeyThatIsHeldOrWandersOff() {
+    /// The modifier's key-up waits for a key that is held, which repeats with it, and for one that wanders
+    /// only as long as that can still be sent.
+    @Test func aLiftedModifierLastsAsLongAsTheKeysTouchedUnderIt() {
         var held = recognizer()
         _ = send(&held, sample(.began, on("leftCommand"), at: 0, finger: 1))
         _ = held.advance(to: 0.3)
         _ = send(&held, sample(.began, on("c"), at: 1, finger: 2))
         _ = send(&held, sample(.ended, on("leftCommand"), at: 1.1, finger: 1))
         #expect(held.nextDeadline == 1.3)
-        #expect(keys(held.advance(to: 1.3)) == ["down c", "up leftCommand"])
+        #expect(keys(held.advance(to: 1.3)) == ["down c"])
+        #expect(held.nextDeadline == nil)
+        #expect(keys(send(&held, sample(.ended, on("c"), at: 2, finger: 2))) == ["up c", "up leftCommand"])
+
+        // Not for a key held since before it.
+        var before = recognizer()
+        _ = send(&before, sample(.began, on("space"), at: 0, finger: 1))
+        _ = before.advance(to: 0.3)
+        _ = send(&before, sample(.began, on("leftCommand"), at: 1, finger: 2))
+        _ = before.advance(to: 1.3)
+        #expect(keys(send(&before, sample(.ended, on("leftCommand"), at: 2, finger: 2))) == ["up leftCommand"])
 
         var wandered = recognizer()
         _ = send(&wandered, sample(.began, on("leftCommand"), at: 0, finger: 1))
@@ -444,6 +455,33 @@ private struct Seeded: RandomNumberGenerator {
         #expect(keys(send(&deck, sample(.ended, pad, at: 1.1, finger: 2))).isEmpty)
         #expect(deck.pressedKeys == ["leftCommand"])
         #expect(keys(send(&deck, sample(.ended, on("leftCommand"), at: 1.5, finger: 1))) == ["up leftCommand"])
+    }
+
+    /// A quick ⌘-click, even with a finger that has drifted on ⌘.
+    @Test(arguments: [0.0, 14])
+    func aTrackpadTouchUnderAModifierHoldsItAtOnce(drift: Double) {
+        var deck = recognizer()
+        _ = send(&deck, sample(.began, on("leftCommand"), at: 0, finger: 1))
+        _ = send(&deck, sample(.moved, on("leftCommand", dx: drift), at: 0.05, finger: 1))
+        let pad = ViewPoint(x: layout.trackpadRegions[0].midX, y: layout.trackpadRegions[0].midY)
+        let landed = send(&deck, sample(.began, pad, at: 0.1, finger: 2))
+        #expect(keys(landed) == ["down leftCommand"] && trackpad(landed).count == 1)
+        if case .trackpad = landed.first { Issue.record("the trackpad's touch went ahead of the modifier") }
+        _ = send(&deck, sample(.ended, pad, at: 0.15, finger: 2))
+        #expect(keys(send(&deck, sample(.ended, on("leftCommand", dx: drift), at: 0.2, finger: 1))) == ["up leftCommand"])
+    }
+
+    @Test func theKeysComeBackUnderAHeldModifierOnceTheTrackpadsFingerLifts() {
+        var deck = recognizer()
+        _ = send(&deck, sample(.began, on("leftCommand"), at: 0, finger: 1))
+        _ = deck.advance(to: 0.3)
+        _ = send(&deck, sample(.began, on("g"), at: 1, finger: 2))
+        _ = send(&deck, sample(.moved, on("g", dx: 60), at: 1.1, finger: 2))
+        #expect(deck.growth == 1)
+        _ = send(&deck, sample(.ended, on("g", dx: 60), at: 1.2, finger: 2))
+        #expect(deck.growth == 0)
+        _ = send(&deck, sample(.began, on("c"), at: 1.5, finger: 3))
+        #expect(keys(send(&deck, sample(.ended, on("c"), at: 1.55, finger: 3))) == ["down c", "up c"])
     }
 
     @Test func aCancelledOrAbandonedModifierIsLetGoAndNeverLatched() {
@@ -522,6 +560,58 @@ private struct Seeded: RandomNumberGenerator {
         }
         #expect(down.isEmpty)
         #expect(deck.nextDeadline == nil && deck.pressedKeys.isEmpty)
+    }
+
+    /// Fingers that stay put: every key goes down in the order they landed, with each modifier whose finger
+    /// was down when it was touched, and none whose finger had lifted by then.
+    @Test(arguments: 0..<200)
+    func everyKeyHasTheModifiersHeldWhenItWasTouched(seed: UInt64) {
+        struct Touch { var id: String, landed: Int, lifted = Int.max }
+        var random = Seeded(state: seed)
+        var deck = recognizer()
+        var touches: [Int: Touch] = [:], fingers: [Int] = [], down: [String: Int] = [:]
+        var time = 0.0, step = 0, lastKey = 0
+        let modifiers = ["leftCommand", "leftShift", "function", "leftOption"]
+        let ids = modifiers + ["a", "s", "c", "f3", "space"]
+        func apply(_ effects: [DeckTouchRecognizer.Effect]) {
+            for effect in effects {
+                guard case .keyDown(let key) = effect else {
+                    if case .keyUp(let key) = effect { down[key.id] = nil }
+                    continue
+                }
+                // The first touch of this key not yet sent.
+                let finger = touches.filter { $0.value.id == key.id && $0.key > (sent[key.id] ?? 0) }.keys.min()!
+                sent[key.id] = finger
+                down[key.id] = finger
+                guard !modifiers.contains(key.id), let touch = touches[finger] else { continue }
+                #expect(finger > lastKey, "\(key.id) went down out of turn")
+                lastKey = finger
+                for modifier in modifiers {
+                    let held = touches.values.contains { $0.id == modifier && $0.landed < touch.landed && $0.lifted > touch.landed }
+                    #expect((down[modifier] != nil) == held, "\(modifier) with \(key.id)")
+                }
+            }
+        }
+        var sent: [String: Int] = [:]
+        for _ in 0..<150 {
+            step += 1
+            time += Double.random(in: 0.005...0.2, using: &random)
+            while let due = deck.nextDeadline, due <= time { apply(deck.advance(to: due)) }
+            if fingers.count < 5, Bool.random(using: &random) {
+                guard let id = ids.filter({ id in !fingers.contains { touches[$0]?.id == id } }).randomElement(using: &random) else { continue }
+                let finger = touches.count + 1
+                touches[finger] = Touch(id: id, landed: step)
+                fingers.append(finger)
+                apply(send(&deck, sample(.began, on(id), at: time, finger: finger)))
+            } else if let finger = fingers.randomElement(using: &random), let id = touches[finger]?.id {
+                fingers.removeAll { $0 == finger }
+                touches[finger]?.lifted = step
+                let effects = send(&deck, sample(.ended, on(id), at: time, finger: finger))
+                for case .modifierTapped(let key) in effects { sent[key.id] = finger }
+                apply(effects)
+            }
+        }
+        #expect(lastKey > 10)
     }
 
     @Test func aTouchBetweenTwoKeysTypesNothing() {

@@ -2812,12 +2812,13 @@ public final class SessionModel: Identifiable {
         onDeckKey?(key.key)
     }
 
-    /// A finger holds a modifier as a hardware keyboard would, whatever the latch does. Every other key
-    /// is pressed as by a tap, until its key-up.
+    /// A finger holds a modifier as a hardware keyboard would, and takes over from its latch: lifting
+    /// leaves it off. Every other key is pressed as by a tap, until its key-up.
     private func holdDeckKey(_ key: MacKeyboardLayout.Key) {
-        guard case .modifier = key.role, !isOmarchyMenuKey(key) else { return pressDeckKey(key) }
+        guard case .modifier(let modifier) = key.role, !isOmarchyMenuKey(key) else { return pressDeckKey(key) }
         guard acceptsInput else { return }
         keyDown(key.key)
+        send(updateLatch { $0.setState(.off, for: modifier, side: key.modifierSide) })
         onDeckKey?(key.key)
     }
 
@@ -3668,7 +3669,11 @@ public final class SessionModel: Identifiable {
 
     private func sendKeyPresses(_ events: [InputEvent]) {
         for event in events {
-            if case .key(let key) = event, let flag = key.key?.modifier, keyboard.latchedModifiers.contains(flag) { continue }
+            // A modifier down in several places, latched or on another keyboard, is one press there.
+            if case .key(let event) = event, let key = event.key, let flag = key.modifier {
+                let elsewhere = keyboard.pressCount(of: key) - (event.phase == .down ? 1 : 0)
+                if elsewhere > 0 || keyboard.latchedModifiers.contains(flag) { continue }
+            }
             deliver(event)
         }
     }
