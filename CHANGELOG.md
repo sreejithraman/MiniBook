@@ -6,6 +6,11 @@ made from the section for its version, so write entries as plain text for tester
 
 ## 1.2.1
 
+- If a computer is on but Screen Sharing or SSH is turned off, MiniBook now says that it refused the
+  connection and what to turn on, instead of saying that it didn't respond. Through an SSH tunnel it
+  can only tell this about SSH, not about Screen Sharing.
+- Computers set up to be woken are no longer sent a wake message when they're already on but refuse
+  the connection, so MiniBook tells you sooner.
 - On an iPhone Duo folded like a laptop, holding ⌘, ⌥, ⌃, ⇧, fn or Super on the Mac keyboard now
   applies to every key you tap until you lift, not only the first, and to clicks on the trackpad. A
   quick tap still applies to the next key only. Holding one and lifting without pressing anything

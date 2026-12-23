@@ -224,7 +224,7 @@ public struct ConnectionLadder: Sendable {
             next.backendID != step.backendID
         case .protocolViolation:
             next.backendID != step.backendID
-        case .unreachable, .timedOut, .authenticationFailed, .permissionDenied, .hostKeyRejected,
+        case .unreachable, .refused, .timedOut, .authenticationFailed, .permissionDenied, .hostKeyRejected,
              .localNetworkDenied, .tunnelFailed, .tunnelServerUnreachable, .cancelled:
             false
         case .serverNotAuthenticated, .identityUnverifiable:

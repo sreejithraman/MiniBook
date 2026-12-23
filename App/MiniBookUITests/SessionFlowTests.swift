@@ -143,6 +143,20 @@ final class SessionFlowTests: XCTestCase {
     }
 
     @MainActor
+    func testARefusedConnectionSaysWhatToTurnOn() {
+        let app = XCUIApplication.minibook(scenario: "refused", autoConnect: true)
+        app.element("connection-failure").waitToExist()
+        XCTAssertTrue(app.staticTexts["Connection Refused"].exists)
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Check that Screen Sharing is turned on")).firstMatch.exists)
+        XCTAssertTrue(app.buttons["Try Again"].exists)
+        XCTAssertTrue(app.buttons["How to Turn On Screen Sharing"].exists)
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = "connection-refused"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    @MainActor
     func testAnUnreachableTailscaleAddressOffersToOpenTailscale() {
         let app = XCUIApplication.minibook(scenario: "unreachable-tailscale", autoConnect: true)
         app.element("connection-failure").waitToExist()

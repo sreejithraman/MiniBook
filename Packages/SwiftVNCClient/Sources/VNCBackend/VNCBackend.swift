@@ -162,6 +162,7 @@ public struct VNCBackend: RemoteDesktopBackend {
         switch error {
         case .localNetworkDenied: .localNetworkDenied
         case .timedOut: .timedOut(phase: .reachingHost)
+        case .refused: .refused(host: host)
         case .tunnel(let detail): .tunnelFailed(detail: detail)
         case .unreachable(let detail), .other(let detail), .unsupported(let detail): .unreachable(host: host, detail: detail)
         case .addressInUse(let port): .busy(detail: String(localized: "Port \(port) is in use on this device.", bundle: #bundle))
