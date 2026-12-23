@@ -11,6 +11,10 @@ made from the section for its version, so write entries as plain text for tester
   can only tell this about SSH, not about Screen Sharing.
 - Computers set up to be woken are no longer sent a wake message when they're already on but refuse
   the connection, so MiniBook tells you sooner.
+- On an iPhone Duo folded like a laptop, holding ⌘, ⌥, ⌃, ⇧, fn or Super on the Mac keyboard now
+  applies to every key you tap until you lift, not only the first, and to clicks on the trackpad. A
+  quick tap still applies to the next key only. Holding one and lifting without pressing anything
+  else no longer leaves it on. To try it: hold ⌘ and tap C, then V.
 
 ## 1.2.0
 
