@@ -23,6 +23,13 @@ struct PasteMenu: View {
 private struct PasteMenuButton: UIViewRepresentable {
     let session: SessionModel
 
+    /// The button outlives a change of session, which must not leave the other one's password in its menu.
+    @MainActor final class Coordinator {
+        weak var session: SessionModel?
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
     func makeUIView(context: Context) -> UIButton {
         let command = SessionCommand.paste
         var configuration = UIButton.Configuration.plain()
@@ -35,8 +42,8 @@ private struct PasteMenuButton: UIViewRepresentable {
         let button = UIButton(configuration: configuration)
         button.configurationUpdateHandler = { $0.alpha = $0.isHighlighted ? 0.6 : 1 }
         button.showsMenuAsPrimaryAction = true
-        button.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak session] completion in
-            completion(session.map(Self.choices) ?? [])
+        button.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [coordinator = context.coordinator] completion in
+            completion(coordinator.session.map(Self.choices) ?? [])
         }])
         button.accessibilityLabel = command.title
         button.accessibilityHint = String(localized: "Pastes this device’s clipboard or a password")
@@ -45,6 +52,7 @@ private struct PasteMenuButton: UIViewRepresentable {
     }
 
     func updateUIView(_ button: UIButton, context: Context) {
+        context.coordinator.session = session
         button.isEnabled = context.environment.isEnabled
     }
 

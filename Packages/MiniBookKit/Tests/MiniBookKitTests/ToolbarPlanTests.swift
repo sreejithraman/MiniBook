@@ -97,6 +97,15 @@ import Testing
         }
     }
 
+    /// It has an Apps page, and no Desktop zone that opens it too.
+    @Test func aMacOverPlainVNCKeepsItsPageForLonger() {
+        let vnc = ToolbarContents(computerLength: 150, pinnedCount: 3, pageCount: 3, hasDesktopPage: true, hasPaste: true)
+        #expect(plan(378, vnc).showsDesktopPage && plan(378, vnc).showsKeys)
+        // The narrowest of today's phones.
+        #expect(plan(346, vnc).showsDesktopPage && plan(346, vnc).showsKeys && !plan(346, vnc).isKeysFolded)
+        #expect(!plan(345, vnc).showsDesktopPage)
+    }
+
     @Test func fewKeysGoStraightToTheKeysButton() {
         let vnc = ToolbarContents(computerLength: 150, pinnedCount: 3)
         #expect(ToolbarPlan.ladder(for: vnc, vertical: false).allSatisfy { !$0.showsKeys || $0.pinnedCount == 0 })
