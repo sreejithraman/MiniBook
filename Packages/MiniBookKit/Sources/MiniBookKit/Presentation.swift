@@ -164,13 +164,13 @@ extension ConnectionFailure {
     }
 
     /// Whether Tailscale being off could explain the failure: nothing answered at an address that
-    /// may be Tailscale's. An address that refused was reached; another of the computer's may not be.
+    /// may be Tailscale's. A refusal at one means that Tailscale is on.
     public func mayInvolveTailscale(connectingTo computer: ComputerConfiguration) -> Bool {
         guard isFailureToReachHost else { return false }
         // Through a tunnel this device only reaches the SSH server, which reaches the computer.
         guard computer.tunnel.isEnabled else {
-            let refusing: String? = if case .refused(let host) = self { host } else { nil }
-            return [computer.host, computer.awayHost].contains { $0 != refusing && TailscaleAddress.matches($0) }
+            if case .refused(let host) = self, TailscaleAddress.matches(host) { return false }
+            return TailscaleAddress.matches(computer.host) || TailscaleAddress.matches(computer.awayHost)
         }
         guard case .tunnelServerUnreachable = self else { return false }
         return TailscaleAddress.matches(computer.tunnelServer.host)

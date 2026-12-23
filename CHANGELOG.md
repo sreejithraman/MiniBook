@@ -10,7 +10,7 @@ made from the section for its version, so write entries as plain text for tester
   connection and what to turn on, instead of saying that it didn't respond. Through an SSH tunnel it
   can only tell this about SSH, not about Screen Sharing.
 - Computers set up to be woken are no longer sent a wake message when they're already on but refuse
-  the connection, so MiniBook tells you in about 3 seconds instead of 7.
+  the connection, so MiniBook tells you sooner.
 
 ## 1.2.0
 

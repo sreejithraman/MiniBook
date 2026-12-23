@@ -31,6 +31,8 @@ import Testing
         var computer = ComputerConfiguration(host: "studio.tail1234.ts.net")
         let failure = ConnectionFailure.refused(host: computer.host)
         #expect(!failure.mayInvolveTailscale(connectingTo: computer))
+        computer.awayHost = "100.101.102.103"
+        #expect(!failure.mayInvolveTailscale(connectingTo: computer), "Tailscale led to the computer")
         computer.host = "192.168.1.40"
         computer.awayHost = "studio.tail1234.ts.net"
         #expect(ConnectionFailure.refused(host: computer.host).mayInvolveTailscale(connectingTo: computer))

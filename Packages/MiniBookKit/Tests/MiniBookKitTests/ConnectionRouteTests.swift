@@ -251,6 +251,15 @@ private func unreachable() -> SimulationScenario {
         #expect(try await failure(of: model) == .refused(host: away))
     }
 
+    /// At home, the router may be what refuses at a public address.
+    @Test func aRefusalAtAPublicAddressDoesNotSpeakForTheComputer() async throws {
+        let publicName = "home.example.com"
+        let fixture = try fixture(StubNetwork(refusing: [publicName], down: [home]), awayHost: publicName)
+        let model = fixture.makeModel()
+        model.start()
+        #expect(try await failure(of: model) == .unreachable(host: home, detail: "down"))
+    }
+
     @Test func whenNothingAnswersTheSavedAddressIsNamed() async throws {
         let fixture = try fixture(StubNetwork(refusing: [home, away]))
         let model = fixture.makeModel()

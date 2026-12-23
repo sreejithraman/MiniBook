@@ -148,7 +148,8 @@ struct RouteConnector: Sendable {
     }
 
     /// What to tell the user when no address worked: what answered says more than what did not,
-    /// a refusal more than silence, and the address they saved more than the others. A machine
+    /// and the address they saved more than the others. A refusal over Tailscale is the computer's
+    /// own, so it says more than silence; one at a public address may be the home router's. A machine
     /// nearby may not be the computer, so it has its say only when nothing answered at the
     /// addresses they entered.
     private static func failureToShow(_ failures: [(route: ConnectionRoute, failure: ConnectionFailure)]) -> ConnectionFailure {
@@ -160,7 +161,9 @@ struct RouteConnector: Sendable {
             default: return false
             }
         }
-        let refused = entered.first { if case .refused = $0.failure { true } else { false } }
+        let refused = entered.first {
+            if case .refused(let host) = $0.failure { $0.route.kind == .saved || TailscaleAddress.matches(host) } else { false }
+        }
         guard let shown = entered.first(where: { !$0.failure.isFailureToReachHost }) ?? nearby ?? refused ?? entered.first else { return .cancelled }
         if shown.route.kind == .away, case .identityUnverifiable = shown.failure {
             let computer = shown.route.configuration
