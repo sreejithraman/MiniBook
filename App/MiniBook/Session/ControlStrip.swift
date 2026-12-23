@@ -129,11 +129,11 @@ struct ControlStrip: View {
                 }
             }
             if hasPinned, !plan.isKeysFolded {
-                Spacer(minLength: ToolbarPlan.islandGap)
+                Spacer(minLength: plan.islandGap)
                 island(vertical: vertical) { pinnedKeys(plan) }
             }
             if !plan.isJoined {
-                Spacer(minLength: ToolbarPlan.islandGap)
+                Spacer(minLength: plan.islandGap)
                 island(vertical: vertical) { inputZone(plan, contents: contents, vertical: vertical) }
             }
         }
@@ -208,7 +208,7 @@ struct ControlStrip: View {
             ZoomControl(session: session, space: Self.space, length: length, vertical: vertical,
                         slider: $zoomSlider, isPressed: $isZoomPressed, tipArrowEdge: placement.map { tipEdge($0.edge) })
         }
-        if contents.isTransferring { StripTransferIndicator(session: session) }
+        if contents.isTransferring, plan.showsTransfer { StripTransferIndicator(session: session) }
         if plan.showsComputer { SessionMoreMenu(session: session, plan: plan) }
     }
 
@@ -240,6 +240,7 @@ struct ControlStrip: View {
 
     @ViewBuilder
     private func inputZone(_ plan: ToolbarPlan, contents: ToolbarContents, vertical: Bool) -> some View {
+        if contents.hasPaste { PasteMenu(session: session).takesInput(of: session) }
         if plan.showsTouchMode { InputModeButton(session: session, inMenu: false) }
         if contents.hasKeyPreviewToggle { keyPreviewToggle }
         if session.offersInput {
@@ -496,12 +497,6 @@ struct SessionMoreMenu: View {
             }
         }
         .accessibilityIdentifier("more-menu")
-        // Paste is inside. The keys row has it beside this, with a dot of its own.
-        .overlay(alignment: .topTrailing) {
-            if plan != nil, session.offersDevicePaste {
-                ClipboardNewsDot(session: session).padding(.top, 9).padding(.trailing, 7)
-            }
-        }
     }
 
     private func items(_ commands: [SessionCommand], in context: SessionCommandContext) -> some View {
@@ -530,14 +525,9 @@ private struct SessionMenuItem: View {
         case .toggleInputMode:
             InputModeButton(session: session, inMenu: true)
         case .paste:
-            if plan == nil {
-                Menu(title, systemImage: symbol) { PastePasswordActions(session: session) }
-            } else {
-                Button(title, systemImage: symbol) { session.pasteDeviceClipboard() }
-                    .accessibilityIdentifier("paste-clipboard")
-                Menu("Paste Password", systemImage: "key") { PastePasswordActions(session: session) }
-                    .accessibilityIdentifier("paste-password-menu")
-            }
+            // Only on the keys row, which has the clipboard beside this.
+            Menu("Paste Password", systemImage: "key") { PastePasswordActions(session: session) }
+                .accessibilityIdentifier("paste-password-menu")
         case .fullScreen:
             Button(title, systemImage: symbol) { withAnimation(reduceMotion ? nil : .smooth) { _ = session.run(command) } }
                 .accessibilityIdentifier(command.identifier(isOn: isOn) ?? "")

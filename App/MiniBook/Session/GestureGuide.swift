@@ -60,7 +60,7 @@ struct GestureGuide: View {
                         instruction("command", "Modifier Keys", "Tap once for the next key, twice to lock, and again to release.")
                         instruction("square.and.pencil", "Compose Text", "Type or dictate on this device, then tap Send to type the finished text on the computer.")
                         if !session.computer.isDemo {
-                            instruction("doc.on.clipboard", "Paste", "Choose Paste in More to paste from this device, or tap the clipboard above the keyboard as you type. Tap ⌘V below the trackpad to paste from the computer’s clipboard.")
+                            instruction("list.clipboard", "Paste", "Tap the clipboard in the toolbar to paste from this device, or to enter the computer’s password or another one. As you type, tap the clipboard above the keyboard; passwords are in More beside it. Tap ⌘V below the trackpad to paste from the computer’s clipboard.")
                         }
                     }
                 }

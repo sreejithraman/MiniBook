@@ -11,7 +11,7 @@ import Testing
     private let bounds = CGRect(x: 18, y: 80, width: 560, height: 320)
     private let phone = CGRect(x: 8, y: 8, width: 386, height: 800)
     /// Six pinned keys, as on a Mac.
-    private let mac = ToolbarContents(computerLength: 150, desktopLength: 118, pinnedCount: 6)
+    private let mac = ToolbarContents(computerLength: 150, desktopLength: 118, pinnedCount: 6, hasPaste: true)
 
     private func layout(_ edge: DisplayEdge, in area: CGRect, fraction: Double = 0.5, collapsed: Bool = false,
                         contents: ToolbarContents? = nil) -> ControlStripLayout {
@@ -53,8 +53,8 @@ import Testing
 
     @Test func aBarAndTheHandleAreOnlyAsLongAsTheirButtonsAndCanBePlacedAlongTheEdge() {
         #expect(layout(.bottom, in: phone).isSplit && layout(.bottom, in: phone).frame.width == phone.width)
-        let bar = layout(.bottom, in: CGRect(x: 0, y: 0, width: 260, height: 260))
-        #expect(!bar.isSplit && bar.frame.width == 254 && bar.frame.midX == 130)
+        let bar = layout(.bottom, in: CGRect(x: 0, y: 0, width: 294, height: 294))
+        #expect(!bar.isSplit && bar.frame.width == 290 && bar.frame.midX == 147)
         let handle = layout(.bottom, in: phone, collapsed: true)
         #expect(layout(.bottom, in: phone, fraction: 0, collapsed: true).frame.minX == phone.minX)
         #expect(handle.drop(at: CGPoint(x: 60, y: 780), translation: CGSize(width: -200, height: 0)) == .init(edge: .bottom, fraction: 0))
@@ -110,15 +110,14 @@ import Testing
         }
     }
 
-    /// A phone with its display zoomed. With a transfer's progress even one bar is too long for the row,
-    /// so the toolbar goes down the side.
+    /// A phone with its display zoomed. A transfer's progress is one button too many even for one bar.
     @Test func onTheNarrowestPhoneTheButtonsStillFit() {
         var contents = mac
-        for (isTransferring, edge) in [(false, DisplayEdge.bottom), (true, .right)] {
+        for isTransferring in [false, true] {
             contents.isTransferring = isTransferring
             let strip = ControlStripLayout(bounds: ControlStripLayout.bounds(in: CGSize(width: 320, height: 693), safe: ViewInsets(top: 47, bottom: 34)),
                                            position: .init(edge: .bottom), collapsed: false, contents: contents, rowMargin: 4)
-            #expect(strip.edge == edge)
+            #expect(strip.edge == .bottom && strip.plan.showsTransfer != isTransferring)
             #expect(strip.plan.length(of: contents) <= (strip.vertical ? strip.frame.height : strip.frame.width))
         }
     }
@@ -127,7 +126,8 @@ import Testing
         var contents = mac
         contents.isTransferring = true
         #expect(layout(.bottom, in: bounds, collapsed: true, contents: contents).frame.width == 132)
-        #expect(layout(.bottom, in: phone, contents: contents).plan.showsKeys)
+        let open = layout(.bottom, in: phone, contents: contents)
+        #expect(open.edge == .bottom && !open.plan.isJoined)
     }
 
     @Test func aFoldLimitsTheRestingRowButIsNeverASnapEdge() {

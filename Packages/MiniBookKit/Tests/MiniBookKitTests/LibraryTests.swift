@@ -577,7 +577,7 @@ private enum StoreBeforeRemoteNames {
         #expect(environment.sessions.open(ComputerConfiguration(host: "demo")) === demo)
         #expect(demo.features.remoteActions.isEmpty)
         #expect(!demo.clipboard.isAvailable)
-        #expect(!demo.offersDevicePaste)
+        #expect(!demo.offersDevicePaste && !demo.hasPasteMenu)
         #expect(demo.uiState.inputPanel == .trackpad)
         #expect(!demo.hasLoginPassword)
         demo.insertText("Try the keyboard")

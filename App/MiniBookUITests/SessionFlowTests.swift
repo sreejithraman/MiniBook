@@ -256,7 +256,7 @@ final class SessionFlowTests: XCTestCase {
         app.showControls()
         app.buttons["more-menu"].waitToExist().tap()
         app.buttons["Compose Text…"].firstMatch.waitToExist()
-        XCTAssertFalse(app.buttons["paste-clipboard"].exists || app.buttons["paste-password-menu"].exists)
+        XCTAssertFalse(app.buttons["paste-menu"].exists || app.buttons["paste-password-menu"].exists)
         app.closeMore()
         app.buttons["gesture-guide"].waitToExist().tap()
         app.buttons["close-guide"].waitToExist().tap()
@@ -746,7 +746,7 @@ final class SessionFlowTests: XCTestCase {
     /// paste control on the keyboard bar, then with ⌘V on a hardware keyboard.
     ///
     /// The clipboard is set by this runner, so to the app it is another app's. The system paste
-    /// control hands it over without iOS asking. ⌘V and the strip's own paste glyph read it in the
+    /// control hands it over without iOS asking. ⌘V and the toolbar's Paste menu read it in the
     /// press; on iOS 26.1 such a read, triggered by XCUITest, can block the app's main thread until
     /// the test times out, so the ⌘V half runs on iOS 27 and later.
     @MainActor
@@ -756,7 +756,6 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
         // The simulated Mac puts something on the clipboard as it connects; let that land first.
         Thread.sleep(forTimeInterval: 2)
-        XCTAssertFalse(app.element("clipboard-changed").exists, "a remote copy is not news")
 
         // A plain key first: on a freshly booted simulator the first ⌘ combination XCUITest types is
         // dropped before it reaches the app.
@@ -767,12 +766,12 @@ final class SessionFlowTests: XCTestCase {
         app.showInputPanel("System Keyboard")
         app.revealAccessoryKey("accessory-paste")
         UIPasteboard.general.string = "from the phone"
-        app.element("clipboard-changed").waitToExist(10)
+        // The key is made again for the copy, which is noticed within a second.
+        Thread.sleep(forTimeInterval: 2)
         app.element("accessory-paste").waitToExist().tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 clipboard sends"))
         // ⌘ down, then V down: the paste reached the Mac as ⌘V.
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "3 key presses"))
-        XCTAssertTrue(app.element("clipboard-changed").waitForNonExistence(timeout: 5))
         app.element("accessory-dismiss").tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 10))
 
@@ -789,7 +788,6 @@ final class SessionFlowTests: XCTestCase {
         }
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "2 clipboard sends"), "\(app.remoteDisplay.value ?? "")")
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "5 key presses"), "\(app.remoteDisplay.value ?? "")")
-        XCTAssertFalse(app.element("clipboard-changed").exists)
     }
 
     @MainActor
@@ -1027,7 +1025,7 @@ final class SessionFlowTests: XCTestCase {
         let app = XCUIApplication.minibook(autoConnect: true)
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
         app.waitForTheMacsCopy()
-        // On a portrait phone this puts Paste where the input button was as the strip moves up.
+        // On a side edge other buttons, Paste among them, can come under the finger as the strip moves up.
         let grip = app.buttons["collapse-controls"].waitToExist()
         let side = app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.26))
         grip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.15, thenDragTo: side)
@@ -1037,6 +1035,7 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertTrue(app.element("deck-trackpad").waitForNonExistence(timeout: 5))
         control.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).doubleTap()
         app.element("deck-trackpad").waitToExist()
+        XCTAssertFalse(app.buttons["paste-clipboard"].exists)
         XCTAssertTrue((app.remoteDisplay.value as? String ?? "").contains("0 clipboard sends"))
     }
 

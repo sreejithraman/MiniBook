@@ -15,8 +15,10 @@ public struct ToolbarContents: Sendable, Hashable {
     public var pinnedCount: Int
     /// In the switch between the keyboard, the trackpad and so on. None while only watching.
     public var pageCount: Int
-    /// One of them is the desktop's own, which a tap on the Desktop zone shows too.
+    /// One of them is the desktop's own, which a tap on the Desktop zone, where there is one, shows too.
     public var hasDesktopPage: Bool
+    /// The Paste menu, which starts the Input zone at every length.
+    public var hasPaste: Bool
     /// A transfer's progress stands beside More.
     public var isTransferring: Bool
     /// The fixed row above the laptop keyboard: without Hide, and with the computer menu at any width,
@@ -26,14 +28,15 @@ public struct ToolbarContents: Sendable, Hashable {
     public var hasKeyPreviewToggle: Bool
 
     public init(computerLength: CGFloat = ToolbarPlan.button, desktopLength: CGFloat? = nil, hasDisplays: Bool = false,
-                pinnedCount: Int = 0, pageCount: Int = 2, hasDesktopPage: Bool = false, isTransferring: Bool = false,
-                isLaptopRow: Bool = false, hasKeyPreviewToggle: Bool = false) {
+                pinnedCount: Int = 0, pageCount: Int = 2, hasDesktopPage: Bool = false, hasPaste: Bool = false,
+                isTransferring: Bool = false, isLaptopRow: Bool = false, hasKeyPreviewToggle: Bool = false) {
         self.computerLength = computerLength
         self.desktopLength = desktopLength
         self.hasDisplays = hasDisplays
         self.pinnedCount = pinnedCount
         self.pageCount = pageCount
         self.hasDesktopPage = hasDesktopPage
+        self.hasPaste = hasPaste
         self.isTransferring = isTransferring
         self.isLaptopRow = isLaptopRow
         self.hasKeyPreviewToggle = hasKeyPreviewToggle
@@ -61,16 +64,21 @@ public struct ToolbarPlan: Sendable, Hashable {
     public var showsTouchMode = true
     /// The desktop's own page is in the switch, beside the Desktop zone that opens it too.
     public var showsDesktopPage = true
+    /// The Desktop zone is no longer than a button and the islands are closer together, for a phone narrower
+    /// than most.
+    public var isTight = false
     public var isJoined = false
+    /// The progress of a transfer, while there is one. Without it, More has Files.
+    public var showsTransfer = true
 
     public static let button: CGFloat = 44
     /// The Desktop zone with only its symbol.
-    public static let desktopSymbol: CGFloat = 52
+    static let desktopSymbol: CGFloat = 52
     public static let divider: CGFloat = 9
     /// At both ends of an island together.
     public static let padding: CGFloat = 8
-    /// The least room between two islands.
-    public static let islandGap: CGFloat = 12
+    /// The least room between two islands. With the shorter one, two still fit across 320 points.
+    public var islandGap: CGFloat { isTight ? 7 : 12 }
     /// Fewer pinned keys than this are not worth their room beside a Keys button.
     static let fewestPinned = 3
 
@@ -96,12 +104,17 @@ public struct ToolbarPlan: Sendable, Hashable {
             if !contents.isLaptopRow { $0.showsComputer = false }
         }
         rung { $0.showsZoom = false }
-        if contents.hasDesktopPage { rung { $0.showsDesktopPage = false } }
+        // A Mac over plain VNC has its page and no Desktop zone to open it from.
+        let zoneHasPage = contents.desktopLength != nil
+        if contents.hasDesktopPage, zoneHasPage { rung { $0.showsDesktopPage = false } }
+        rung { $0.isTight = true }
+        if contents.hasDesktopPage, !zoneHasPage { rung { $0.showsDesktopPage = false } }
         if pinned > 0 {
             rung { $0.isKeysFolded = true }
             rung { ($0.pinnedCount, $0.showsKeys, $0.isKeysFolded) = (0, false, false) }
         }
         rung { $0.isJoined = true }
+        if contents.isTransferring { rung { $0.showsTransfer = false } }
         return ladder
     }
 
@@ -116,23 +129,28 @@ public struct ToolbarPlan: Sendable, Hashable {
         return ladder[ladder.count - 1].length(of: contents)
     }
 
+    /// The Desktop zone's length. `nil` where there is no Desktop zone.
+    public func desktopLength(of contents: ToolbarContents) -> CGFloat? {
+        contents.desktopLength.map { showsNames ? $0 : isTight ? Self.button : Self.desktopSymbol }
+    }
+
     /// The length of all the islands and the least gaps between them, or of the bar.
     public func length(of contents: ToolbarContents) -> CGFloat {
-        let sessionButtons = [showsDisplays, showsZoom, contents.isTransferring, true].count { $0 }
+        let sessionButtons = [showsDisplays, showsZoom, contents.isTransferring && showsTransfer, true].count { $0 }
         var session = CGFloat(sessionButtons) * Self.button
         if showsComputer { session += showsNames ? contents.computerLength : Self.button }
-        let desktop = contents.desktopLength.map { showsNames ? $0 : Self.desktopSymbol }
+        let desktop = desktopLength(of: contents)
         let pinned = CGFloat(pinnedCount + (showsKeys ? 1 : 0)) * Self.button
         let pages = contents.pageCount - (contents.hasDesktopPage && !showsDesktopPage ? 1 : 0)
-        // Touch Mode, the preview switch and Hide or Collapse, around the pages.
-        let input = CGFloat(pages + [showsTouchMode, contents.hasKeyPreviewToggle, !contents.isLaptopRow].count { $0 }) * Self.button
+        // Paste, Touch Mode, the preview switch and Hide or Collapse, around the pages.
+        let input = CGFloat(pages + [contents.hasPaste, showsTouchMode, contents.hasKeyPreviewToggle, !contents.isLaptopRow].count { $0 }) * Self.button
 
         let first = [session, desktop, isKeysFolded ? pinned : nil].compactMap(\.self)
         let islands = [first, isKeysFolded || pinned == 0 ? [] : [pinned], [input]].filter { !$0.isEmpty }
         let zones = islands.flatMap(\.self)
         let capsules = isJoined ? 1 : islands.count
         return zones.reduce(0, +) + CGFloat(zones.count - capsules) * Self.divider + CGFloat(capsules) * Self.padding
-            + CGFloat(capsules - 1) * Self.islandGap
+            + CGFloat(capsules - 1) * islandGap
     }
 }
 

@@ -62,6 +62,7 @@ struct SessionScreen: View {
         .background {
             WindowModeProbe(override: launchOptions.isWindowedOverride) { session.setWindowed($0) }
         }
+        .background { TransferAnnouncer(session: session) }
 
         .sheet(item: pendingPrompt) { pending in
             PromptSheet(pending: pending, broker: session.prompts, computerName: session.title)

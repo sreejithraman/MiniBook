@@ -173,9 +173,11 @@ import Testing
         model.setPinnedCommands([.pictureInPicture, .dictate, .key(.escape)])
         let shown: [SessionCommand] = [.pictureInPicture, .key(.escape)]
         #expect(toolbar(model) == shown)
+        #expect(model.hasPasteMenu && model.offersDevicePaste)
         fixture.backend.sessions[0].simulateDisconnect(.connectionLost(detail: ""))
         try await waitUntil { if case .reconnecting = model.phase { true } else { false } }
         #expect(toolbar(model) == shown)
+        #expect(model.hasPasteMenu && !model.offersDevicePaste)
         #expect(shown.allSatisfy { !Catalog.isEnabled($0, in: model.commandContext) })
         try await waitUntil { model.phase == .connected }
         #expect(toolbar(model) == shown)
@@ -343,6 +345,7 @@ import Testing
         watching.computer.observeOnly = true
         let watcher = try await watching.connectedModel()
         defer { watcher.disconnect() }
+        #expect(!watcher.hasPasteMenu, "there is nothing to paste into")
         #expect(!watcher.canPresent(.toolbarEditor) && watcher.run(.editToolbar) == .unavailable)
     }
 

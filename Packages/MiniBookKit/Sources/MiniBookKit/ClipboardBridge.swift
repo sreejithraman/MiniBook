@@ -51,8 +51,8 @@ public enum PasteboardType {
 @Observable
 public final class ClipboardBridge {
     public let mode: ClipboardMode
-    /// This device's clipboard has changed since MiniBook last sent it or wrote to it. Drives the dot on
-    /// the paste control.
+    /// This device's clipboard has changed since MiniBook last sent it or wrote to it. The paste controls
+    /// follow it, to be up to date with each copy.
     public var hasUnsentChange: Bool { flaggedChangeCount != nil }
     /// The session can take this device's clipboard right now.
     public private(set) var isAvailable = false
@@ -89,7 +89,7 @@ public final class ClipboardBridge {
     /// that found that copy or an earlier one has nothing left to do; a look that found a later
     /// copy still has.
     @ObservationIgnored private var pastedChangeCount: Int?
-    /// The latest change count the dot stands for. A paste of an earlier copy leaves the dot.
+    /// The latest change not sent. A paste of an earlier copy leaves it.
     /// Observed so the keyboard's paste button also refreshes when one unsent copy replaces another.
     private var flaggedChangeCount: Int?
     /// A private pasteboard type, new for each write, that MiniBook's last write carries. The

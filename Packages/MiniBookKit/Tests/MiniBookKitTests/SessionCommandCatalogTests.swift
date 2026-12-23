@@ -158,7 +158,7 @@ import Testing
         let groups = Catalog.moreMenu(wide, in: mac)
         #expect(groups.map(\.kind) == [.inline, .section(nil), .inline, .section("On the Computer"), .inline])
         #expect(flat(groups) == [
-            .paste, .fullScreen, .composeText,
+            .fullScreen, .composeText,
             .disconnect,
             .collapseControls, .desktopOnly, .quality, .pictureInPicture, .highDynamicRange,
             .remoteAction(.missionControl), .remoteAction(.lockScreen), .curtain,
@@ -168,7 +168,7 @@ import Testing
 
     @Test func moreTakesWhatAShortToolbarHasNoRoomFor() {
         #expect(flat(Catalog.moreMenu(shortest, in: mac)) == [
-            .toggleInputMode, .desktopPage(.apps), .paste, .fullScreen, .composeText,
+            .toggleInputMode, .desktopPage(.apps), .fullScreen, .composeText,
             .connection, .disconnect,
             .collapseControls, .desktopOnly, .view, .quality, .pictureInPicture, .highDynamicRange,
             .remoteAction(.missionControl), .remoteAction(.lockScreen), .curtain,
@@ -202,17 +202,23 @@ import Testing
         }
     }
 
-    /// It echoes what it is sent on the screen, passwords too.
-    @Test func theDemoHasNoPasteInMore() {
+    /// The toolbar has a menu of its own for it. The keys row has only the clipboard, so More has the passwords.
+    @Test func onlyTheKeysRowHasPasteInMore() {
+        for context in [mac, omarchy, vnc] {
+            for plan in [wide, shortest] { #expect(!flat(Catalog.moreMenu(plan, in: context)).contains(.paste)) }
+            #expect(flat(Catalog.moreMenu(nil, in: context)).contains(.paste))
+        }
+        // The demo echoes what it is sent on the screen, passwords too.
         var demo = mac
         demo.capabilities.remove(.devicePaste)
-        for plan in [nil, wide, shortest] { #expect(!flat(Catalog.moreMenu(plan, in: demo)).contains(.paste)) }
+        #expect(!flat(Catalog.moreMenu(nil, in: demo)).contains(.paste))
     }
 
     @Test func aTransfersProgressOpensFilesInPlaceOfMore() {
         var transferring = mac
         transferring.isTransferring = true
         #expect(!flat(Catalog.moreMenu(wide, in: transferring)).contains(.files))
+        #expect(flat(Catalog.moreMenu(ToolbarPlan(isJoined: true, showsTransfer: false), in: transferring)).contains(.files))
     }
 
     @Test func aWindowAndTheUpperPaneAreAlwaysFullScreen() {
@@ -260,7 +266,7 @@ import Testing
     @Test func moreOnAPlainVNCServerHasNoComputerSection() {
         let groups = Catalog.moreMenu(wide, in: vnc)
         #expect(groups.map(\.kind) == [.inline, .section(nil), .inline, .inline])
-        #expect(flat(groups) == [.paste, .fullScreen, .composeText, .disconnect, .desktopOnly, .editToolbar, .keyboardShortcuts, .files, .gestureGuide])
+        #expect(flat(groups) == [.fullScreen, .composeText, .disconnect, .desktopOnly, .editToolbar, .keyboardShortcuts, .files, .gestureGuide])
     }
 
     @Test func dictateFollowsComposeTextWhereSpeechCanBeTyped() {
@@ -279,13 +285,13 @@ import Testing
         apps.desktop = .mac
         apps.capabilities.insert(.apps)
         let groups = Catalog.moreMenu(wide, in: apps)
-        #expect(flat(groups) == [.paste, .fullScreen, .composeText, .disconnect, .showApps, .desktopOnly, .editToolbar, .keyboardShortcuts, .files, .gestureGuide])
+        #expect(flat(groups) == [.fullScreen, .composeText, .disconnect, .showApps, .desktopOnly, .editToolbar, .keyboardShortcuts, .files, .gestureGuide])
         #expect(Catalog.workspaceStripActions(in: apps).isEmpty)
     }
 
     @Test func moreOnOmarchyFoldedLikeALaptop() {
         #expect(flat(Catalog.moreMenu(wide, in: omarchy)) == [
-            .paste, .composeText, .disconnect, .showWindows, .editToolbar, .keyboardShortcuts, .files, .gestureGuide,
+            .composeText, .disconnect, .showWindows, .editToolbar, .keyboardShortcuts, .files, .gestureGuide,
         ])
     }
 

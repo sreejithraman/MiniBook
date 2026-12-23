@@ -74,7 +74,7 @@ final class ToolbarZoneTests: XCTestCase {
         XCTAssertTrue(map.waitForNonExistence(timeout: 5))
     }
 
-    /// On every device, a phone held upright included.
+    /// A phone held upright included.
     @MainActor
     func testTheToolbarIsThreeIslandsWithFullSizeButtons() {
         let app = connect()
@@ -87,9 +87,37 @@ final class ToolbarZoneTests: XCTestCase {
         }
         let isAcross = strip.frame.width > strip.frame.height
         let gaps = zip(controls, controls.dropFirst()).map { isAcross ? $1.minX - $0.maxX : $1.minY - $0.maxY }
-        // At least 12 points between two islands, and the padding of each. Within an island, a divider is 9.
-        XCTAssertEqual(gaps.count { $0 >= 19.5 }, 2, "\(gaps)")
+        // At least 7 points between two islands, and the padding of each. Within an island, a divider is 9.
+        // The narrowest phones have Keys at the end of the first island.
+        XCTAssertEqual(gaps.count { $0 >= 14.5 }, max(strip.frame.width, strip.frame.height) >= 355 ? 2 : 1, "\(gaps)")
         XCTAssertTrue(gaps.allSatisfy { $0 >= -0.5 }, "\(gaps)")
+    }
+
+    /// A phone held upright has the desktop's page only on the Desktop zone, to have room for Paste.
+    @MainActor
+    func testPasteIsOnTheToolbarAndTheDesktopsPageIsOneTapAway() {
+        for (scenario, page, panel) in [(nil, "show-apps", "mac-apps"), ("omarchy", "show-workspaces", "workspace-map"),
+                                       ("vnc", "show-apps", "mac-apps")] {
+            let app = XCUIApplication.minibook(scenario: scenario, autoConnect: true)
+            defer { XCUIDevice.shared.orientation = .portrait }
+            let strip = app.element("control-strip"), paste = app.buttons["paste-menu"].waitToExist(30)
+            for isLandscape in [false, true] {
+                if isLandscape, !app.turnToLandscape() { break }
+                settle()
+                let place = "\(scenario ?? "mac"), landscape: \(isLandscape)"
+                XCTAssertTrue(paste.isHittable && strip.frame.insetBy(dx: -0.5, dy: -0.5).contains(paste.frame), place)
+                // The Mac over plain VNC has no Desktop zone, so its page keeps its button.
+                let hasZone = scenario != "vnc"
+                XCTAssertEqual(app.element("desktop-zone").exists, hasZone, place)
+                XCTAssertEqual(app.buttons[page].exists, max(strip.frame.width, strip.frame.height) >= (hasZone ? 417 : 346), place)
+                guard hasZone || app.buttons[page].exists else { continue }
+                app.element(hasZone ? "desktop-zone" : page).tap()
+                XCTAssertTrue(app.element(panel).waitForExistence(timeout: 5), place)
+                app.buttons["hide-panel"].waitToExist().tap()
+                XCTAssertTrue(app.element(panel).waitForNonExistence(timeout: 5), place)
+            }
+            app.terminate()
+        }
     }
 
     @MainActor
@@ -207,7 +235,7 @@ final class ToolbarZoneTests: XCTestCase {
         // A phone's side edge has room for the keys themselves, unless the clock is in its way.
         app.element("show-trackpad").waitToExist()
         let keys = app.element("pinned-key.41").waitForExistence(timeout: 3) ? "pinned-key.41" : "pinned-keys"
-        let zones = ["more-menu", "desktop-zone", keys, "show-trackpad"].map { app.element($0).waitToExist() }
+        let zones = ["more-menu", "desktop-zone", keys, "paste-menu", "show-trackpad"].map { app.element($0).waitToExist() }
         for (above, below) in zip(zones, zones.dropFirst()) { XCTAssertLessThan(above.frame.maxY, below.frame.minY) }
         app.buttons["collapse-controls"].tap()
         app.buttons["expand-controls"].waitToExist()
@@ -253,7 +281,7 @@ final class ToolbarZoneTests: XCTestCase {
         let app = connect(scenario: "controls", extra: ["-MiniBookFoldOverride", "docked"])
         let menu = app.buttons["connection-menu"].waitToExist()
         let row = app.element("laptop-controls").frame
-        for id in ["connection-menu", "more-menu", "desktop-zone", "show-mac-keyboard", "expand-trackpad"] {
+        for id in ["connection-menu", "more-menu", "desktop-zone", "paste-menu", "show-mac-keyboard", "expand-trackpad"] {
             XCTAssertTrue(row.insetBy(dx: -1, dy: -1).contains(app.element(id).frame), id)
         }
         XCTAssertFalse(app.buttons["hide-panel"].exists, "the lower pane always shows a panel")
