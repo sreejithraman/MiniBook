@@ -183,5 +183,5 @@ draws the pages, and nothing else beyond Xcode. A capture that is missing is ski
   in place of a second iPhone.
 - `vectors/` holds the device frames and the flat icon as SVG, for work in a drawing app. A frame's
   viewBox is the device in screen pixels, and its screen is the element `#screen`.
-- `sheet.png` shows every picture that `render` makes together. Look at it, and at each picture at full
+- `sheet.png` is an overview of what `render` makes. Look at it, and at each picture at full
   size, before uploading anything.

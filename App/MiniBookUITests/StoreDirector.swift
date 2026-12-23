@@ -19,8 +19,11 @@ final class StoreDirector: XCTestCase {
         let app = XCUIApplication()
         let folder = URL(fileURLWithPath: stage)
         let cue = folder.appending(path: "cue"), reply = folder.appending(path: "reply")
-        var idle = Date()
-        while Date().timeIntervalSince(idle) < 1800 {
+        func answer(_ number: String, _ text: String) {
+            try? "\(number)\t\(Self.redacted(text, environment))".write(to: reply, atomically: true, encoding: .utf8)
+        }
+        var idle = Date(), last: String?
+        while last == nil, Date().timeIntervalSince(idle) < 1800 {
             guard let line = try? String(contentsOf: cue, encoding: .utf8) else {
                 Thread.sleep(forTimeInterval: 0.1)
                 continue
@@ -29,15 +32,15 @@ final class StoreDirector: XCTestCase {
             idle = Date()
             let words = line.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
             guard words.count > 1 else { continue }
-            let ends = words[1] == "end"
-            if ends {
-                XCUIDevice.shared.orientation = .portrait
-                app.terminate()
+            if words[1] == "end" {
+                last = words[0]
+            } else {
+                answer(words[0], perform(Array(words.dropFirst()), app, environment))
             }
-            let answer = ends ? "ended" : perform(Array(words.dropFirst()), app, environment)
-            try? "\(words[0])\t\(Self.redacted(answer, environment))".write(to: reply, atomically: true, encoding: .utf8)
-            if ends { return }
         }
+        XCUIDevice.shared.orientation = .portrait
+        app.terminate()
+        if let last { answer(last, "ended") }
     }
 
     private static let secrets = ["MINIBOOK_TEST_PASSWORD", "MINIBOOK_TEST_HOST", "MINIBOOK_TEST_USER"]
@@ -48,13 +51,29 @@ final class StoreDirector: XCTestCase {
             .reduce(answer) { $0.replacingOccurrences(of: $1, with: "•••") }
     }
 
-    /// Whether a cue begins with a name, and how many numbers follow. The others take any words.
-    private static let forms: [String: (named: Bool, numbers: ClosedRange<Int>)] = [
-        "tap": (true, 0...0), "hold": (true, 0...1), "slide": (true, 3...3), "secret": (true, 0...0), "field": (true, 0...1),
-        "panel": (true, 0...0), "more": (true, 0...0), "turn": (true, 0...0), "await": (true, 0...1), "value": (true, 0...0),
-        "point": (false, 2...2), "display": (false, 2...2), "drag": (false, 4...4), "pinch": (false, 1...1), "wait": (false, 0...1),
-        "front": (false, 0...0), "tree": (false, 0...0),
+    private enum Number: String { case fraction, seconds, scale, place }
+
+    /// Whether a cue begins with a name, and the numbers that follow. A last one can be left out where
+    /// it says so. The other cues take any words.
+    private static let forms: [String: (named: Bool, numbers: [Number], canOmitLast: Bool)] = [
+        "tap": (true, [], false), "hold": (true, [.seconds], true), "slide": (true, [.fraction, .fraction, .seconds], false),
+        "secret": (true, [], false), "field": (true, [.place], true), "panel": (true, [], false), "more": (true, [], false),
+        "turn": (true, [], false), "await": (true, [.seconds], true), "value": (true, [], false),
+        "point": (false, [.fraction, .fraction], false), "display": (false, [.fraction, .fraction], false),
+        "drag": (false, [.fraction, .fraction, .fraction, .fraction], false), "pinch": (false, [.scale], false),
+        "wait": (false, [.seconds], true), "front": (false, [], false), "tree": (false, [], false),
     ]
+
+    private static func number(_ text: String, _ kind: Number) -> Double? {
+        guard let value = Double(text) else { return nil }
+        let fits = switch kind {
+        case .fraction: (0...1).contains(value)
+        case .seconds: (0...600).contains(value)
+        case .scale: (0.1...10).contains(value)
+        case .place: (0...100).contains(value) && value == value.rounded()
+        }
+        return fits ? value : nil
+    }
 
     @MainActor
     private func perform(_ words: [String], _ app: XCUIApplication, _ environment: [String: String]) -> String {
@@ -67,8 +86,9 @@ final class StoreDirector: XCTestCase {
                 name = first
             }
             let given = rest.dropFirst(form.named ? 1 : 0)
-            numbers = given.compactMap(Double.init).filter { (0...600).contains($0) }
-            guard numbers.count == given.count, form.numbers.contains(numbers.count) else { return "\(command) takes \(form.numbers) numbers from 0 to 600" }
+            numbers = zip(given, form.numbers).compactMap { Self.number($0, $1) }
+            let isWhole = given.count == form.numbers.count || form.canOmitLast && given.count == form.numbers.count - 1
+            guard isWhole, numbers.count == given.count else { return "\(command) takes \(form.numbers.isEmpty ? "no numbers" : form.numbers.map(\.rawValue).joined(separator: ", "))" }
         }
         func find(_ name: String) -> XCUIElement {
             let byIdentifier = app.element(name)
@@ -113,7 +133,6 @@ final class StoreDirector: XCTestCase {
             point(numbers[0], numbers[1]).press(forDuration: 0.1, thenDragTo: point(numbers[2], numbers[3]))
         case "pinch":
             // Above 1 zooms in. The desktop's own zoom keeps what is in the middle there.
-            guard numbers[0] > 0 else { return "pinch needs a scale above 0" }
             app.remoteDisplay.pinch(withScale: numbers[0], velocity: numbers[0] > 1 ? 0.5 : -0.5)
         case "type": return type(rest.joined(separator: "\t"))
         case "secret":
@@ -134,7 +153,10 @@ final class StoreDirector: XCTestCase {
         case "more":
             app.showControls()
             app.buttons["more-menu"].tap()
-            let item = app.menuItem(name)
+            // Its test helper fails the test when the item isn't there. Here that is only an answer.
+            let options = XCTExpectedFailure.Options()
+            options.isStrict = false
+            let item = XCTExpectFailure("an item to look for", options: options) { app.menuItem(name) }
             guard item.exists, item.isHittable else { return "missing \(name)" }
             item.tap()
         case "turn":
