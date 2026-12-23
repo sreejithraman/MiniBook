@@ -51,17 +51,15 @@ final class StoreDirector: XCTestCase {
             .reduce(answer) { $0.replacingOccurrences(of: $1, with: "•••") }
     }
 
-    private enum Number: String { case fraction, seconds, scale, place }
+    private enum Number: String { case fraction, seconds, scale }
 
-    /// Whether a cue begins with a name, and the numbers that follow. A last one can be left out where
-    /// it says so. The other cues take any words.
+    /// Whether a cue begins with a name, and the numbers that follow. Seconds at the end can be left
+    /// out, but for a slide. The other cues take any words.
     private static let forms: [String: (named: Bool, numbers: [Number], canOmitLast: Bool)] = [
         "tap": (true, [], false), "hold": (true, [.seconds], true), "slide": (true, [.fraction, .fraction, .seconds], false),
-        "secret": (true, [], false), "field": (true, [.place], true), "panel": (true, [], false), "more": (true, [], false),
-        "turn": (true, [], false), "await": (true, [.seconds], true), "value": (true, [], false),
-        "point": (false, [.fraction, .fraction], false), "display": (false, [.fraction, .fraction], false),
-        "drag": (false, [.fraction, .fraction, .fraction, .fraction], false), "pinch": (false, [.scale], false),
-        "wait": (false, [.seconds], true), "front": (false, [], false), "tree": (false, [], false),
+        "secret": (true, [], false), "field": (true, [], false), "turn": (true, [], false), "await": (true, [.seconds], true),
+        "point": (false, [.fraction, .fraction], false), "drag": (false, [.fraction, .fraction, .fraction, .fraction], false),
+        "pinch": (false, [.scale], false), "wait": (false, [.seconds], true), "tree": (false, [], false),
     ]
 
     private static func number(_ text: String, _ kind: Number) -> Double? {
@@ -70,7 +68,6 @@ final class StoreDirector: XCTestCase {
         case .fraction: (0...1).contains(value)
         case .seconds: (0...600).contains(value)
         case .scale: (0.1...10).contains(value)
-        case .place: (0...100).contains(value) && value == value.rounded()
         }
         return fits ? value : nil
     }
@@ -96,9 +93,9 @@ final class StoreDirector: XCTestCase {
         }
         // The app's own frame can keep another scene's size, so fractions are of its window. Some of
         // its windows can be empty.
-        func point(_ x: Double, _ y: Double, in element: XCUIElement? = nil) -> XCUICoordinate {
+        func point(_ x: Double, _ y: Double) -> XCUICoordinate {
             let window = app.windows.allElementsBoundByIndex.first { !$0.frame.isEmpty } ?? app.windows.firstMatch
-            return (element ?? window).coordinate(withNormalizedOffset: CGVector(dx: x, dy: y))
+            return window.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y))
         }
         // Typing with nothing focused ends the run, so say so instead.
         func type(_ text: String, secretly: Bool = false) -> String {
@@ -112,7 +109,6 @@ final class StoreDirector: XCTestCase {
         case "launch":
             app.launchArguments = rest
             app.launch()
-        case "front": app.activate()
         case "tap":
             let element = find(name)
             guard element.waitForExistence(timeout: 10) else { return "missing \(name)" }
@@ -128,7 +124,6 @@ final class StoreDirector: XCTestCase {
             element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
                 .press(forDuration: 0.4, thenDragTo: point(numbers[0], numbers[1]), withVelocity: .slow, thenHoldForDuration: numbers[2])
         case "point": point(numbers[0], numbers[1]).tap()
-        case "display": point(numbers[0], numbers[1], in: app.remoteDisplay).tap()
         case "drag":
             point(numbers[0], numbers[1]).press(forDuration: 0.1, thenDragTo: point(numbers[2], numbers[3]))
         case "pinch":
@@ -139,26 +134,14 @@ final class StoreDirector: XCTestCase {
             guard Self.secrets.contains(name), let secret = environment[name], !secret.isEmpty else { return "no \(name)" }
             return type(secret, secretly: name == "MINIBOOK_TEST_PASSWORD")
         case "field":
-            // A text field by its label, the last one of that name unless a place is given.
+            // A text field by its label, the last one of that name.
             let fields = app.descendants(matching: .any).matching(NSPredicate(
                 format: "label == %@ AND (elementType == %d OR elementType == %d)", name,
                 XCUIElement.ElementType.textField.rawValue, XCUIElement.ElementType.secureTextField.rawValue
             ))
-            let field = fields.element(boundBy: numbers.first.map { Int($0) } ?? max(fields.count - 1, 0))
+            let field = fields.element(boundBy: max(fields.count - 1, 0))
             guard field.exists else { return "missing \(name)" }
             field.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)).tap()
-        case "panel":
-            guard ["System Keyboard", "Trackpad", "Hidden"].contains(name) else { return "unknown panel \(name)" }
-            app.showInputPanel(name)
-        case "more":
-            app.showControls()
-            app.buttons["more-menu"].tap()
-            // Its test helper fails the test when the item isn't there. Here that is only an answer.
-            let options = XCTExpectedFailure.Options()
-            options.isStrict = false
-            let item = XCTExpectFailure("an item to look for", options: options) { app.menuItem(name) }
-            guard item.exists, item.isHittable else { return "missing \(name)" }
-            item.tap()
         case "turn":
             let ways: [String: UIDeviceOrientation] = ["portrait": .portrait, "landscape": .landscapeLeft, "right": .landscapeRight]
             guard let way = ways[name] else { return "turn takes portrait, landscape or right" }
@@ -167,9 +150,6 @@ final class StoreDirector: XCTestCase {
         case "await":
             guard find(name).waitForExistence(timeout: numbers.first ?? 30) else { return "missing \(name)" }
         case "tree": return app.debugDescription
-        case "value":
-            let element = find(name)
-            return element.exists ? "\(element.value ?? "")" : "missing \(name)"
         default: return "unknown \(command)"
         }
         return "done"
