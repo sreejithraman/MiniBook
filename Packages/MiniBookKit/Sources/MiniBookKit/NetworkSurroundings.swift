@@ -27,6 +27,9 @@ public struct NetworkSurroundings: Sendable {
     /// Returns once something accepts a TCP connection at the address, which is closed again
     /// without sending anything. Throws a ``TransportError`` when nothing does.
     public var reach: @Sendable (Endpoint) async throws -> Void
+    /// As ``reach``, but throws ``TransportError/refused`` at the first refusal, where ``reach``
+    /// tries again for a few seconds: it tells within a moment that a computer is awake.
+    public var look: @Sendable (Endpoint) async throws -> Void
     /// The full MagicDNS name (`….ts.net`) of the machine at a Tailscale address or short name.
     public var fullTailscaleName: @Sendable (String) async -> String?
     /// Sends a Wake-on-LAN packet for the hardware address over each Wi-Fi or Ethernet network this
@@ -39,12 +42,14 @@ public struct NetworkSurroundings: Sendable {
         hasTailscaleAddress: @escaping @Sendable () -> Bool = { false },
         changes: @escaping @Sendable () -> AsyncStream<Void> = { AsyncStream { $0.finish() } },
         reach: @escaping @Sendable (Endpoint) async throws -> Void = { _ in },
+        look: (@Sendable (Endpoint) async throws -> Void)? = nil,
         fullTailscaleName: @escaping @Sendable (String) async -> String? = { _ in nil },
         wake: @escaping @Sendable (HardwareAddress, [String]) async throws(WakeError) -> Void = { _, _ in }
     ) {
         self.hasTailscaleAddress = hasTailscaleAddress
         self.changes = changes
         self.reach = reach
+        self.look = look ?? reach
         self.fullTailscaleName = fullTailscaleName
         self.wake = wake
     }
@@ -66,6 +71,7 @@ public struct NetworkSurroundings: Sendable {
         hasTailscaleAddress: { TailscaleInterface.hasAddress() },
         changes: { pathChanges() },
         reach: { try await TCPByteStream.connect(to: $0).close() },
+        look: { try await TCPByteStream.connect(to: $0, redialsRefusals: false).close() },
         fullTailscaleName: { host in
             await withCheckedContinuation { continuation in
                 // The system's resolver blocks its thread.

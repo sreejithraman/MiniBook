@@ -21,6 +21,9 @@ public struct Endpoint: Sendable, Hashable, Codable, CustomStringConvertible {
 /// Failures below the remote-desktop protocols.
 public enum TransportError: Error, Sendable, Hashable {
     case unreachable(detail: String)
+    /// The machine at the address turned the connection away: it is up, but nothing there listens
+    /// on the port.
+    case refused
     case timedOut
     case closed
     case localNetworkDenied
@@ -35,6 +38,7 @@ extension TransportError {
     public var explanation: String {
         switch self {
         case .unreachable(let detail), .tunnel(let detail), .unsupported(let detail), .other(let detail): detail
+        case .refused: String(localized: "The connection was refused.", bundle: #bundle)
         case .timedOut: String(localized: "The connection timed out.", bundle: #bundle)
         case .closed: String(localized: "The connection was closed.", bundle: #bundle)
         case .localNetworkDenied: String(localized: "Local network access is off.", bundle: #bundle)

@@ -4,6 +4,14 @@ What people using MiniBook will notice, newest first. Each TestFlight build's Wh
 made from the section for its version, so write entries as plain text for testers.
 [How the notes are made](Docs/testflight.md#what-to-test).
 
+## 1.2.1
+
+- If a computer is on but Screen Sharing or SSH is turned off, MiniBook now says that it refused the
+  connection and what to turn on, instead of saying that it didn't respond. Through an SSH tunnel it
+  can only tell this about SSH, not about Screen Sharing.
+- Computers set up to be woken are no longer sent a wake message when they're already on but refuse
+  the connection, so MiniBook tells you sooner.
+
 ## 1.2.0
 
 - Privacy Policy in Settings now opens MiniBook's own page on sree.world instead of GitHub.

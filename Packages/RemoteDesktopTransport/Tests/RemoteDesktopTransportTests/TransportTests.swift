@@ -201,13 +201,42 @@ private final class CoalescingSOCKSProxy: Sendable {
         try await Task.sleep(for: .milliseconds(100))
         let start = ContinuousClock.now
         await TCPByteStream.$redialDelays.withValue([.milliseconds(100), .milliseconds(200)]) {
-            await #expect(throws: TransportError.self) {
+            await #expect(throws: TransportError.refused) {
                 _ = try await TCPByteStream.connect(to: Endpoint(host: "127.0.0.1", port: port), timeout: .seconds(10))
             }
         }
         // Three attempts, the redial delays apart: well inside the timeout.
         let elapsed = ContinuousClock.now - start
         #expect(elapsed >= .milliseconds(300) && elapsed < .seconds(3))
+    }
+
+    @Test func aRefusalIsReportedAtOnceToACallerThatWantsItSo() async throws {
+        let probe = try await GreetingServer()
+        let port = probe.port
+        probe.listener.cancel()
+        try await Task.sleep(for: .milliseconds(100))
+        await TCPByteStream.$redialDelays.withValue([.seconds(20)]) {
+            let start = ContinuousClock.now
+            await #expect(throws: TransportError.refused) {
+                _ = try await TCPByteStream.connect(to: Endpoint(host: "127.0.0.1", port: port), timeout: .seconds(30), redialsRefusals: false)
+            }
+            #expect(ContinuousClock.now - start < .seconds(10))
+        }
+    }
+
+    /// The proxy turned the connection away, which says nothing about the computer behind it.
+    @Test func aProxyThatRefusesIsNotTakenForTheComputer() async throws {
+        let probe = try await GreetingServer()
+        let port = probe.port
+        probe.listener.cancel()
+        try await Task.sleep(for: .milliseconds(100))
+        await TCPByteStream.$redialDelays.withValue([]) {
+            await #expect(throws: TransportError.unreachable(detail: "the SOCKS proxy refused the connection")) {
+                _ = try await TCPByteStream.connect(
+                    to: Endpoint(host: "127.0.0.1", port: 5900), timeout: .seconds(10), socksProxy: Endpoint(host: "127.0.0.1", port: port)
+                )
+            }
+        }
     }
 
     @Test func theConnectedPeerIsNumericAndKeepsItsScope() async throws {
@@ -299,6 +328,22 @@ private final class CoalescingSOCKSProxy: Sendable {
         #expect(stream.connectedPeer == nil)
         #expect(try await stream.read(upTo: 12) == Data("RFB 003.889\n".utf8))
         await stream.close()
+    }
+
+    /// Left to the system, a refusal may be the proxy's.
+    @Test func aRefusalThroughTheSystemsProxyIsNotTakenForTheComputers() async throws {
+        let closed = try await GreetingServer()
+        let port = closed.port
+        closed.listener.cancel()
+        try await Task.sleep(for: .milliseconds(100))
+        let proxy = try await CoalescingSOCKSProxy(destinationGreeting: Data(), requiresLogin: true)
+        await TCPByteStream.$redialDelays.withValue([]) {
+            await #expect(throws: TransportError.unreachable(detail: "refused, by the computer or by the SOCKS proxy")) {
+                _ = try await TCPByteStream.connect(
+                    to: Endpoint(host: "127.0.0.1", port: port), timeout: .seconds(10), socksProxy: Endpoint(host: "127.0.0.1", port: proxy.port)
+                )
+            }
+        }
     }
 
     @Test func aProxyInTheSystemSettingsIsFoundForEachDestination() {

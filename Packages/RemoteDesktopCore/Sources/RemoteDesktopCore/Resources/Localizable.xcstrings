@@ -4,7 +4,8 @@
     "Local network access is off." : {},
     "Port %u is in use on this device." : {},
     "The connection timed out." : {},
-    "The connection was closed." : {}
+    "The connection was closed." : {},
+    "The connection was refused." : {}
   },
   "version" : "1.0"
 }
