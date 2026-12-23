@@ -260,10 +260,11 @@ extension XCUIApplication {
         return true
     }
 
-    /// A tap on the picture beside the open menu, or the Paste menu, closes it, and does nothing else. iOS gives one on a
-    /// button to the button too.
+    /// A tap on the picture beside More's menu or Paste's closes it, and does nothing else. iOS gives
+    /// one on a button to the button too. The app's own frame is upright on an open iPhone Duo held
+    /// sideways, so the tap is placed on the picture.
     func closeMore() {
-        coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.2)).tap()
+        remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.2)).tap()
         XCTAssertTrue(buttons["Compose Text…"].firstMatch.waitForNonExistence(timeout: 5))
         XCTAssertTrue(pasteItem(.other).waitForNonExistence(timeout: 5))
     }

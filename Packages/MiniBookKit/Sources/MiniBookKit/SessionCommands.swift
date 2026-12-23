@@ -235,7 +235,7 @@ public enum SessionCommand: Sendable, Hashable {
     public func systemImage(isOn: Bool) -> String? {
         switch self {
         case .toggleInputMode: isOn ? "hand.tap" : "cursorarrow.motionlines"
-        case .paste: "doc.on.clipboard"
+        case .paste: "clipboard"
         case .zoom: "magnifyingglass"
         case .fullScreen: isOn ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"
         case .files: "folder"

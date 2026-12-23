@@ -36,7 +36,7 @@ private struct PasteMenuButton: UIViewRepresentable {
         configuration.contentInsets = .zero
         // A tall symbol: at the size of ``ControlStripGlyph`` it would stand out from the others.
         configuration.image = UIImage(systemName: command.systemImage ?? "",
-                                      withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .medium))
+                                      withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .medium))
         // The toolbar dims it itself.
         configuration.imageColorTransformer = UIConfigurationColorTransformer { _ in .label }
         let button = UIButton(configuration: configuration)
