@@ -216,7 +216,7 @@ struct LibraryView: View {
         let layout = landscape ? AnyLayout(HStackLayout(spacing: 32)) : AnyLayout(VStackLayout(spacing: 22))
         return layout {
             VStack(spacing: landscape ? 12 : 22) {
-                Image(.appIconPicture)
+                Image(AppIconChoice.shared.icon.picture)
                     .resizable()
                     .frame(width: 86, height: 86)
                     .accessibilityHidden(true)

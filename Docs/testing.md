@@ -250,7 +250,8 @@ Scripts/dev-build.sh release <slot>
 ```
 
 There are four, MiniBook Dev to MiniBook Dev 4, each with its own icon colour, so several branches
-can be installed at once. The label, which is the branch's name unless given, decides which app a
+can be installed at once. The colour is the default icon's: Both and Omarchy, chosen in Settings, look
+as they do in MiniBook. The label, which is the branch's name unless given, decides which app a
 build becomes: the same label updates the same app, and Settings → About shows it. Releasing a slot
 when its work is finished lets another label use the app; the computers saved in it stay.
 

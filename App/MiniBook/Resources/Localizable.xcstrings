@@ -53,6 +53,7 @@
     "Address" : {},
     "Add…" : {},
     "All Windows" : {},
+    "App Icon" : {},
     "App Switcher" : {},
     "Apps" : {},
     "Apps Use SSH" : {},
@@ -63,6 +64,9 @@
     "Away Address" : {},
     "Away from Home" : {},
     "Battery" : {},
+    "Both" : {
+      "comment" : "The app icon for a Mac and an Omarchy desktop, beside the icons named Mac and Omarchy."
+    },
     "Bring Here" : {},
     "Brings it to the front" : {},
     "Browse the Mac’s Files" : {},
@@ -116,6 +120,7 @@
     "Copy Command" : {},
     "Copy Public Key" : {},
     "Copy to %@" : {},
+    "Couldn’t Change the App Icon" : {},
     "Couldn’t Delete File" : {},
     "Couldn’t Reach Files" : {},
     "Couldn’t Send File" : {},
