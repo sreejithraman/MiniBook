@@ -173,8 +173,11 @@ public final class SecretAccess: Sendable {
 
     /// Ends the agreement: protected secrets need the owner again.
     public func invalidate() {
-        state.withLock { $0 = State() }
-        context?.invalidate()
+        state.withLock { state in
+            // Together, so that a new question gets the new context.
+            context?.invalidate()
+            state = State()
+        }
     }
 }
 

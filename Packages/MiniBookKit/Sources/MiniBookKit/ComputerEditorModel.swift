@@ -403,8 +403,9 @@ public final class ComputerEditorModel: Identifiable {
             throw SecretStoreError.authenticationRequired
         }
         if !isNew, result.legacyPasswordKeys != before.legacyPasswordKeys {
+            // Kept as before until the change is saved, as far as this device can.
             var former = before
-            former.passwordProtection = result.passwordProtection
+            if owner.check() == .unavailable { former.passwordProtection.requiresUserPresence = false }
             do { try secrets.finishMigratingLegacySecrets(of: former) } catch { throw AddressCannotChange() }
         }
 

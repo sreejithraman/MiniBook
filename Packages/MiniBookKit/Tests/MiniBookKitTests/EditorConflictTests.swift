@@ -40,21 +40,26 @@ import Testing
         }
     }
 
-    /// A Keychain that can't be read until ``fails`` is cleared, nor changed while ``failsToChange``.
+    /// A Keychain that can't be read until ``fails`` is cleared, nor changed while ``failsToSave`` and
+    /// ``failsToRemove``.
     private final class Unreadable: SecretStore {
         let base = InMemorySecretStore()
         let fails = Mutex(true)
-        let failsToChange = Mutex(false)
+        let failsToSave = Mutex(false)
+        let failsToRemove = Mutex(false)
+        /// How many secrets were saved behind the owner check.
+        let protectedSaves = Mutex(0)
         func secret(for key: SecretKey, access: SecretAccess?) throws -> String? {
             if fails.withLock({ $0 }) { throw SecretStoreError.storeFailure(code: -25291) }
             return try base.secret(for: key, access: access)
         }
         func setSecret(_ secret: String, for key: SecretKey, protection: SecretProtection) throws {
-            if failsToChange.withLock({ $0 }) { throw SecretStoreError.storeFailure(code: -25291) }
+            if failsToSave.withLock({ $0 }) { throw SecretStoreError.storeFailure(code: -25291) }
+            if protection.requiresUserPresence { protectedSaves.withLock { $0 += 1 } }
             try base.setSecret(secret, for: key, protection: protection)
         }
         func removeSecret(for key: SecretKey) throws {
-            if failsToChange.withLock({ $0 }) { throw SecretStoreError.storeFailure(code: -25291) }
+            if failsToRemove.withLock({ $0 }) { throw SecretStoreError.storeFailure(code: -25291) }
             try base.removeSecret(for: key)
         }
         func revision(of key: SecretKey, access: SecretAccess?) throws -> SecretRevision? { try base.revision(of: key, access: access) }
@@ -475,11 +480,11 @@ import Testing
             for key in old { #expect(try store.base.secret(for: key) == "saved") }
         }
         store.fails.withLock { $0 = false }
-        store.failsToChange.withLock { $0 = true }
+        store.failsToSave.withLock { $0 = true }
         #expect(await editor.save() == nil)
         #expect(editor.problem != nil && rig.saved?.host == "studio-mac.local")
         for key in old { #expect(try store.base.secret(for: key) == "saved") }
-        store.failsToChange.withLock { $0 = false }
+        store.failsToSave.withLock { $0 = false }
         let saved = try #require(await editor.save())
         #expect(saved.host == "new-mac.local" && editor.problem == nil)
         let again = try #require(rig.library.editor(for: saved.id))
@@ -523,6 +528,41 @@ import Testing
         #expect(store.base.protection(for: rig.passwordKey) == saved.passwordProtection && store.base.protection(for: rig.sshKey) == saved.passwordProtection)
         #expect(await again.unlockPasswords())
         #expect(again.password == "saved" && again.tunnelPassword == "saved")
+    }
+
+    /// Until the change is saved, they are kept as the computer still says.
+    @Test func passwordsFiledByComputerKeepThePasswordSecurityOfAChangeThatIsNotSaved() async throws {
+        let store = Unreadable()
+        let rig = try Rig(store: store) { $0.passwordProtection.requiresUserPresence = true }
+        let old = SecretKey(computerID: rig.computer.id, kind: .remoteDesktopPassword)
+        try store.setSecret("saved", for: old)
+        let editor = try #require(rig.library.editor(for: rig.computer.id))
+        store.fails.withLock { $0 = false }
+        store.failsToRemove.withLock { $0 = true }
+        editor.address = "new-mac.local"
+        editor.configuration.passwordProtection.requiresUserPresence = false
+        #expect(await editor.save() == nil)
+        #expect(editor.problem != nil && rig.saved == rig.computer)
+        #expect(store.base.hasSecret(for: old))
+        #expect(store.base.protection(for: rig.passwordKey) == rig.computer.passwordProtection)
+        store.failsToRemove.withLock { $0 = false }
+        let saved = try #require(await editor.save())
+        #expect(saved.host == "new-mac.local" && saved.passwordProtection == .standard)
+        for key in [old, rig.passwordKey, .remoteDesktopPassword(for: saved)] { #expect(!store.base.hasSecret(for: key)) }
+    }
+
+    /// Without a passcode nothing can be kept behind the owner check, and nothing has to be.
+    @Test func passwordsFiledByComputerAreFiledWithoutTheOwnerCheckOnADeviceWithoutAPasscode() async throws {
+        let store = Unreadable()
+        let rig = try Rig(owner: CountingOwner(check: .unavailable).authentication, store: store) { $0.passwordProtection.requiresUserPresence = true }
+        try store.setSecret("saved", for: SecretKey(computerID: rig.computer.id, kind: .remoteDesktopPassword))
+        let editor = try #require(rig.library.editor(for: rig.computer.id))
+        store.fails.withLock { $0 = false }
+        editor.configuration.tunnel.isEnabled = true
+        editor.configuration.tunnel.host = "gateway.local"
+        _ = try #require(await editor.save())
+        #expect(store.base.protection(for: rig.passwordKey) == .standard)
+        #expect(store.protectedSaves.withLock { $0 } == 0)
     }
 
     /// One saved by address since is the newer one, also when only the owner can read it.
