@@ -61,10 +61,12 @@ final class WakeOnLANTests: XCTestCase {
     private func openWakeAddress(in app: XCUIApplication) -> XCUIElement {
         let field = app.textFields["wake-address"]
         if !field.waitForExistence(timeout: 2) {
-            app.buttons["Connection"].waitToExist().tap()
+            let connection = app.buttons["Connection"].waitToExist()
+            for _ in 0..<4 where !connection.isHittable { app.swipeUp() }
+            connection.tap()
         }
-        field.waitToExist()
-        if !field.isHittable { app.swipeUp() }
-        return field
+        // On an iPad's short sheet the form has not made it until it is near.
+        for _ in 0..<4 where !field.waitForExistence(timeout: 1) || !field.isHittable { app.swipeUp() }
+        return field.waitToExist()
     }
 }
