@@ -1,5 +1,7 @@
 # MiniBook Privacy Policy
 
+Effective December 22, 2026.
+
 MiniBook is an independent fork of [Marionette](https://github.com/TuringSoftware/Marionette).
 This policy covers MiniBook for iPhone and iPad. “We” refers to the MiniBook maintainers.
 
@@ -24,3 +26,8 @@ We share no data with any third party, because we have none to share.
 
 We hold no data about you, so there is nothing for us to retain or delete, and no consent to revoke.
 You can delete anything you saved in the app, from within the app, at any time.
+
+## Questions
+
+To ask a privacy question, [open an issue on GitHub](https://github.com/sreejithraman/MiniBook/issues).
+Issues are public, so leave out anything private.
