@@ -35,14 +35,17 @@ public final class PromptBroker: PromptHandler, FallbackPromptHandler, SecretAcc
         var password: String
     }
 
-    /// A saved password as it was sent to a server.
+    /// A password as it is saved: another one of these is another password, or for another account.
+    private struct SavedPassword: Equatable {
+        var revision: SecretRevision
+        /// The account the saved computer names for it, if there is such a computer.
+        var username: String?
+    }
+
+    /// A saved password that was sent to a server.
     private struct SentPassword {
-        /// Which saving of it was sent; `nil` when that couldn't be told, and it is then left saved.
-        var revision: SecretRevision?
-        /// The account it was sent for.
-        var username: String
-        /// The computer named no account of its own then: this one was typed.
-        var isForTypedAccount: Bool
+        /// `nil` when it couldn't be told which one was sent, which is then left saved.
+        var saved: SavedPassword?
         /// Read from where it is saved, rather than typed this session and then saved.
         var wasRead: Bool
     }
@@ -75,7 +78,7 @@ public final class PromptBroker: PromptHandler, FallbackPromptHandler, SecretAcc
     /// Those of ``staleSaved`` that were turned down, removed once something else has worked (unless
     /// that is kept instead). One saved since in another window stays. So does one that requires the
     /// owner once their agreement is over: nothing then tells it from another.
-    private var toRemove: [SecretKey: SentPassword] = [:]
+    private var toRemove: [SecretKey: SavedPassword] = [:]
     /// What the user typed for a fallback rung, kept for that rung's reconnects only.
     private var fallbackCredentials: Credentials?
     /// Key passphrases that were sent, by key name; kept so a reconnect does not ask again.
@@ -159,11 +162,7 @@ public final class PromptBroker: PromptHandler, FallbackPromptHandler, SecretAcc
                 }
                 if !staleSaved.contains(key), let saved = await savedCredentials(key: key, request: request) {
                     sessionCredentials[key] = saved
-                    // Only if it is still what is saved, now that nothing waits.
-                    let revision = savedSecret(key) == saved.password ? savedRevision(key) : nil
-                    sentSaved[key] = SentPassword(
-                        revision: revision, username: saved.username, isForTypedAccount: usernameNow?(key) == "", wasRead: true
-                    )
+                    sentSaved[key] = SentPassword(saved: savedPassword(key, sentAs: saved), wasRead: true)
                     return .credentials(username: saved.username, password: saved.password)
                 }
             } else {
@@ -202,7 +201,7 @@ public final class PromptBroker: PromptHandler, FallbackPromptHandler, SecretAcc
     private func forgetSent(_ key: SecretKey, wasTurnedDown: Bool = true) {
         if let sent = sentSaved.removeValue(forKey: key) {
             staleSaved.insert(key)
-            if wasTurnedDown { toRemove[key] = sent }
+            if wasTurnedDown { toRemove[key] = sent.saved }
         }
         sessionCredentials[key] = nil
         toRemember[key] = nil
@@ -238,16 +237,19 @@ public final class PromptBroker: PromptHandler, FallbackPromptHandler, SecretAcc
         return secret
     }
 
-    /// Which saving of it that is, on the same terms.
-    private func savedRevision(_ key: SecretKey) -> SecretRevision? {
-        (try? secrets.revision(of: key, access: secretAccess)) ?? nil
+    /// The saved password, on the same terms.
+    private func savedPassword(_ key: SecretKey) -> SavedPassword? {
+        guard let revision = (try? secrets.revision(of: key, access: secretAccess)) ?? nil else { return nil }
+        return SavedPassword(revision: revision, username: usernameNow?(key))
     }
 
-    /// Whether what is saved for `key` is still what was sent, for the same account.
-    private func isStillSaved(_ sent: SentPassword, for key: SecretKey) -> Bool {
-        guard let revision = sent.revision, revision == savedRevision(key) else { return false }
-        guard let username = usernameNow?(key) else { return true }
-        return username == sent.username || username.isEmpty && sent.isForTypedAccount
+    /// The saved password if it is what `sent` holds, also for the same account: another window may
+    /// have changed either since the session took them.
+    private func savedPassword(_ key: SecretKey, sentAs sent: Credentials) -> SavedPassword? {
+        guard savedSecret(key) == sent.password, let saved = savedPassword(key) else { return nil }
+        // Without a user name of its own, a computer is sent the one typed.
+        guard let username = saved.username, !username.isEmpty else { return saved }
+        return username == sent.username ? saved : nil
     }
 
     private func present(_ prompt: SessionPrompt, fromFallbackRung: Bool) async -> PromptResponse {
@@ -351,25 +353,22 @@ public final class PromptBroker: PromptHandler, FallbackPromptHandler, SecretAcc
     public func connectionSucceeded() {
         for key in staleSaved {
             guard let working = sessionCredentials[key], toRemember[key] == nil else { continue }
-            if let sent = toRemove.removeValue(forKey: key), isStillSaved(sent, for: key), savedSecret(key) != working.password {
+            if let refused = toRemove.removeValue(forKey: key), refused == savedPassword(key), savedSecret(key) != working.password {
                 try? secrets.removeSecret(for: key)
             }
             staleSaved.remove(key)
         }
         for (key, credentials) in toRemember {
             guard let protection = protectionForRemembering.map({ $0(key) }) ?? computer.passwordProtection else { continue }
-            if (try? secrets.setSecret(credentials.password, for: key, protection: protection)) != nil {
-                let username = sessionCredentials[key]?.username ?? credentials.username
-                sentSaved[key] = SentPassword(
-                    revision: savedRevision(key), username: username, isForTypedAccount: usernameNow?(key) == "", wasRead: false
-                )
-                staleSaved.remove(key)
-                toRemove[key] = nil
-            }
+            let isStored = (try? secrets.setSecret(credentials.password, for: key, protection: protection)) != nil
             if key.kind == .remoteDesktopPassword {
                 if !credentials.username.isEmpty { savedUsername = credentials.username }
                 onRememberUsername?(credentials.username)
             }
+            guard isStored, let sent = sessionCredentials[key] else { continue }
+            sentSaved[key] = SentPassword(saved: savedPassword(key, sentAs: sent), wasRead: false)
+            staleSaved.remove(key)
+            toRemove[key] = nil
         }
         toRemember.removeAll()
         // A passphrase belongs to its key, not to this computer: every computer using the key gets it.

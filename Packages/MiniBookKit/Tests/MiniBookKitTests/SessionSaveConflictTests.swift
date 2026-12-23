@@ -202,6 +202,20 @@ import Testing
         #expect(!fixture.secrets.hasSecret(for: .remoteDesktopPassword(for: fixture.computer)))
     }
 
+    /// The user name was corrected after the session took it, and before the password was sent with it.
+    @Test func aPasswordSentWithAFormerUserNameStays() async throws {
+        let fixture = try Fixture(savePassword: false)
+        let key = SecretKey.remoteDesktopPassword(for: fixture.computer)
+        try fixture.secrets.setSecret("right for edited", for: key)
+        let model = fixture.makeModel()
+        var edited = fixture.computer
+        edited.username = "edited"
+        fixture.repository.save(edited, now: Date())
+        model.start()
+        try await signIn(model)
+        #expect(try fixture.secrets.secret(for: key) == "right for edited")
+    }
+
     /// The app was away before other credentials worked, and the owner's agreement with it: what is
     /// saved now may be another password.
     @Test(arguments: [true, false])
@@ -296,10 +310,12 @@ import Testing
         #expect(!prompts.hasLoginPassword)
     }
 
-    /// Remembered in this session, and turned down when it reconnected.
-    @Test(arguments: [true, false])
-    func aPasswordRememberedHereAndTurnedDownLaterGoes(isReplaced: Bool) async throws {
-        let fixture = try Fixture(savePassword: false)
+    /// Remembered in this session, with or without a user name before, and turned down when it reconnected.
+    @Test(arguments: [nil, "password", "user name"], ["demo", ""])
+    func aPasswordRememberedHereAndTurnedDownLaterGoesUnlessItWasChanged(changed: String?, username: String) async throws {
+        var fixture = try Fixture(savePassword: false)
+        fixture.computer.username = username
+        fixture.repository.save(fixture.computer, now: Date())
         let key = SecretKey.remoteDesktopPassword(for: fixture.computer)
         let model = fixture.makeModel()
         let prompts = model.prompts
@@ -315,9 +331,13 @@ import Testing
         #expect(try fixture.secrets.secret(for: key) == "old")
         let again = CredentialRequest(context: .remoteDesktop(host: fixture.computer.host), kind: .usernameAndPassword)
         #expect(await prompts.resolve(.credentials(again)) == .credentials(username: "demo", password: "old"))
-        if isReplaced { try fixture.secrets.setSecret("new", for: key) }
+        if changed == "password" { try fixture.secrets.setSecret("new", for: key) }
+        if changed == "user name" {
+            fixture.computer.username = ""
+            fixture.repository.save(fixture.computer, now: Date())
+        }
         try await signIn("other", attempt: 2, remember: false)
-        #expect(try fixture.secrets.secret(for: key) == (isReplaced ? "new" : nil))
+        #expect(try fixture.secrets.secret(for: key) == (changed == "password" ? "new" : changed == "user name" ? "old" : nil))
     }
 
     /// The same for the password of an SSH account, whose name is the tunnel's.
