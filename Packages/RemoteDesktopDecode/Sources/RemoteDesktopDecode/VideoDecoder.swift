@@ -76,16 +76,46 @@ public enum VideoDecoderError: Error, Sendable, Equatable {
 /// Decodes one HEVC or H.264 stream with VideoToolbox, in arrival order, for display.
 ///
 /// Call ``decode(_:)`` from one place at a time. ``invalidate()`` may be called from anywhere, any
-/// time, except from the output handler. Results are delivered to the output handler on a
-/// VideoToolbox thread, in the order the pictures were submitted; results of a session that has
-/// since been invalidated or replaced are not delivered, so a late failure of an old session never
-/// reaches the handler as if it were the current one's.
+/// time. Results are delivered to the output handler on a VideoToolbox thread, in the order the
+/// pictures were submitted. Results of a session that has since been invalidated or replaced are
+/// dropped, so that a late failure of an old session is not taken for the current one's. One already
+/// on its way may still arrive (see ``invalidate()``).
 public final class VideoDecoder: Sendable {
-    /// The VideoToolbox session and what it was made from. Guarded by `lock`, which is never held
-    /// across a call into VideoToolbox that may wait for the decoder.
-    private struct Session: @unchecked Sendable {
-        var session: VTDecompressionSession?
-        var format: CMVideoFormatDescription?
+    /// A VideoToolbox session, which is shut down when the last to use it lets go. VideoToolbox does
+    /// not keep what a call is using: shut down from another thread, it frees that during the call.
+    private final class LiveSession: @unchecked Sendable {
+        /// Whether this is a VideoToolbox thread delivering a picture. Shutting down waits for the
+        /// pictures in flight, that one included.
+        @TaskLocal static var isDelivering = false
+
+        let session: VTDecompressionSession
+        let format: CMVideoFormatDescription
+
+        init(_ session: VTDecompressionSession, format: CMVideoFormatDescription) {
+            self.session = session
+            self.format = format
+        }
+
+        deinit {
+            nonisolated(unsafe) let session = session
+            if Self.isDelivering {
+                DispatchQueue.global().async { Self.shutDown(session) }
+            } else {
+                Self.shutDown(session)
+            }
+        }
+
+        private static func shutDown(_ session: VTDecompressionSession) {
+            VTDecompressionSessionWaitForAsynchronousFrames(session)
+            VTDecompressionSessionInvalidate(session)
+        }
+    }
+
+    /// The session and what it was made from. Guarded by `lock`, which is never held across a call
+    /// into VideoToolbox that may wait for the decoder. Letting go of a session is one, so whoever
+    /// takes it out keeps it (`withExtendedLifetime`) until the lock is free.
+    private struct Session {
+        var live: LiveSession?
         var parameterSets: [Data] = []
         var codec: VideoCodec?
         var isHardwareAccelerated: Bool?
@@ -127,6 +157,10 @@ public final class VideoDecoder: Sendable {
 
     /// Drops the decoder session, after letting the pictures already submitted finish (their
     /// results are not delivered). The next picture decoded must be a keyframe.
+    ///
+    /// While ``decode(_:)`` is handing over a picture, this returns at once and that call ends the
+    /// session. In the output handler it returns at once too. A result already on its way to the
+    /// handler may then still arrive.
     public func invalidate() {
         let old = lock.withLock { state in
             defer {
@@ -134,11 +168,19 @@ public final class VideoDecoder: Sendable {
                 state = Session()
                 state.generation = generation
             }
-            return state.session
+            return state.live
         }
-        guard let old else { return }
-        VTDecompressionSessionWaitForAsynchronousFrames(old)
-        VTDecompressionSessionInvalidate(old)
+        withExtendedLifetime(old) {}
+    }
+
+    /// Calls `body` with the current session and its generation, if there is one. The session is not
+    /// shut down before `body` returns, even if it is dropped meanwhile.
+    func withSession<Result, Failure: Error>(
+        _ body: (VTDecompressionSession, CMVideoFormatDescription, UInt64) throws(Failure) -> Result
+    ) throws(Failure) -> Result? {
+        let (live, generation) = lock.withLock { ($0.live, $0.generation) }
+        guard let live else { return nil }
+        return try withExtendedLifetime(live) { () throws(Failure) in try body(live.session, live.format, generation) }
     }
 
     /// Submits one picture. Throws if it cannot be submitted; decode failures of a submitted picture
@@ -147,28 +189,31 @@ public final class VideoDecoder: Sendable {
         let (sets, slices) = Self.partition(picture.nalUnits, codec: picture.codec)
         if picture.isKeyframe {
             guard !sets.isEmpty else { throw .missingParameterSets }
-            let current = lock.withLock { ($0.parameterSets, $0.codec, $0.session != nil) }
+            let current = lock.withLock { ($0.parameterSets, $0.codec, $0.live != nil) }
             if sets != current.0 || picture.codec != current.1 || !current.2 {
                 try configure(codec: picture.codec, parameterSets: sets)
             }
         }
-        let (session, format, generation) = lock.withLock { ($0.session, $0.format, $0.generation) }
-        guard let session, let format else { throw .needsKeyframe }
-        guard !slices.isEmpty else { return }
-
-        let sample = try Self.makeSample(slices, format: format, timestamp: picture.timestamp)
-        let timestamp = picture.timestamp
-        let source = picture.source
-        let output = output
-        var info = VTDecodeInfoFlags()
-        // No `_1xRealTimePlayback`: a live screen has no use for real-time pacing (measured on Apple
-        // silicon, 2880 × 1800: a median 5.6 ms a picture with or without it).
-        let status = VTDecompressionSessionDecodeFrame(
-            session, sampleBuffer: sample, flags: [._EnableAsynchronousDecompression], infoFlagsOut: &info
-        ) { [weak self] status, flags, imageBuffer, _, _ in
-            guard let self, self.lock.withLock({ $0.generation }) == generation else { return }
-            output(Self.result(status: status, flags: flags, image: imageBuffer, timestamp: timestamp, source: source))
+        let submitted = try withSession { session, format, generation throws(VideoDecoderError) -> (status: OSStatus, generation: UInt64) in
+            guard !slices.isEmpty else { return (noErr, generation) }
+            let sample = try Self.makeSample(slices, format: format, timestamp: picture.timestamp)
+            let timestamp = picture.timestamp
+            let source = picture.source
+            let output = output
+            var info = VTDecodeInfoFlags()
+            // No `_1xRealTimePlayback`: a live screen has no use for real-time pacing (measured on Apple
+            // silicon, 2880 × 1800: a median 5.6 ms a picture with or without it).
+            let status = VTDecompressionSessionDecodeFrame(
+                session, sampleBuffer: sample, flags: [._EnableAsynchronousDecompression], infoFlagsOut: &info
+            ) { [weak self] status, flags, imageBuffer, _, _ in
+                LiveSession.$isDelivering.withValue(true) {
+                    guard let self, self.lock.withLock({ $0.generation }) == generation else { return }
+                    output(Self.result(status: status, flags: flags, image: imageBuffer, timestamp: timestamp, source: source))
+                }
+            }
+            return (status, generation)
         }
+        guard let (status, generation) = submitted else { throw .needsKeyframe }
         guard status != noErr else { return }
         if Self.skippedFrameStatuses.contains(status) { throw .pictureSkipped(status: status) }
         // A session that refuses a frame is not coming back; start again at the next keyframe,
@@ -200,9 +245,7 @@ public final class VideoDecoder: Sendable {
 
     /// Waits until every submitted picture has been delivered.
     public func finishPending() {
-        if let session = lock.withLock({ $0.session }) {
-            VTDecompressionSessionWaitForAsynchronousFrames(session)
-        }
+        withSession { session, _, _ in _ = VTDecompressionSessionWaitForAsynchronousFrames(session) }
     }
 
     private func configure(codec newCodec: VideoCodec, parameterSets sets: [Data]) throws(VideoDecoderError) {
@@ -245,14 +288,17 @@ public final class VideoDecoder: Sendable {
             }
         }
         VTSessionSetProperty(created, key: kVTDecompressionPropertyKey_RealTime, value: kCFBooleanTrue)
-        lock.withLock { state in
-            state.session = created
-            state.format = description
+        let live = LiveSession(created, format: description)
+        let old = lock.withLock { state in
+            let old = state.live
+            state.live = live
             state.parameterSets = sets
             state.codec = newCodec
             state.isHardwareAccelerated = hardware
             state.generation &+= 1
+            return old
         }
+        withExtendedLifetime(old) {}
     }
 
     /// The bits per colour component of a keyframe's stream, from its parameter sets; `nil` when it

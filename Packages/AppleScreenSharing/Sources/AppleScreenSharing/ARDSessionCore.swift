@@ -944,7 +944,7 @@ final class ARDSessionCore: Sendable, InputSink {
             defer { decoders = (0..<legs).map { LegDecoder(leg: $0, core: self) } }
             return decoders
         }
-        // Dropping a decoder waits for its pictures in flight, so it happens outside the lock.
+        // Dropping a decoder may wait for its pictures in flight, so it happens outside the lock.
         for old in retired { old.decoder.invalidate() }
         audioDecoder.withLock { $0.restart() }
     }
