@@ -42,7 +42,7 @@
 #
 #   Scripts/store-assets.sh render [iphone|ipad|duo|creative|sheet|vectors]
 #       Makes the finished pictures from the captures: screenshots/, previews/, creative/, proofs/
-#       (the creative assets under Apple's art safe area), sheet.png (everything on one sheet) and
+#       (the creative assets under Apple's art safe area), sheet.png (an overview) and
 #       vectors/ (the device frames and the icon as SVG). Without an argument, all of them.
 #       Needs Google Chrome; CHROME names another Chromium.
 set -euo pipefail
