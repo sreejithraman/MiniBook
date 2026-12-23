@@ -138,6 +138,7 @@ struct ComputerEditorView: View {
                 TextField("Name", text: $model.configuration.name, prompt: Text(model.namePlaceholder))
                     .accessibilityIdentifier("name")
             }
+            icon
         } footer: {
             if let problem = model.addressProblem ?? model.awayAddressProblem {
                 Label(problem, systemImage: "exclamationmark.circle")
@@ -149,6 +150,42 @@ struct ComputerEditorView: View {
             } else if !model.isTunnelEnabled {
                 Text("The away address, such as a Tailscale or VPN name, is used when the first doesn’t answer.")
             }
+        }
+    }
+
+    /// What the computer is shown as. Automatic has the picture of what MiniBook has learned, if anything.
+    private var icon: some View {
+        let automatic = model.automaticKind
+        let chosen = model.configuration.chosenKind
+        let title = chosen?.name ?? String(localized: "Automatic")
+        return FieldRow("Icon") {
+            Menu {
+                Picker("Icon", selection: $model.configuration.chosenKind) {
+                    Label { Text("Automatic") } icon: { Image(kind: automatic) }.tag(ComputerKind?.none)
+                    Section {
+                        ForEach(ComputerKind.allCases, id: \.self) { kind in
+                            Label { Text(verbatim: kind.name) } icon: { Image(kind: kind) }.tag(Optional(kind))
+                        }
+                    }
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+            } label: {
+                let picture = Image(kind: chosen ?? automatic)
+                let name = HStack(spacing: 6) {
+                    Text(verbatim: title)
+                    Image(systemName: "chevron.up.chevron.down").font(.footnote)
+                }
+                // Side by side, or stacked where the text is too large for that.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) { picture; name }
+                    VStack(alignment: .leading, spacing: 4) { picture; name }
+                }
+                .foregroundStyle(Color.supportingText)
+            }
+            .accessibilityLabel("Icon")
+            .accessibilityValue(chosen == nil ? [title, automatic?.name].compactMap(\.self).joined(separator: ", ") : title)
+            .accessibilityIdentifier("computer-icon")
         }
     }
 

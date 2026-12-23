@@ -61,6 +61,7 @@
     "Asking the Mac for its apps…" : {},
     "Asking the Mac for its Spaces…" : {},
     "Audio and Clipboard" : {},
+    "Automatic" : {},
     "Away Address" : {},
     "Away from Home" : {},
     "Battery" : {},
@@ -212,6 +213,9 @@
     "Hides this panel" : {},
     "High Dynamic Range" : {},
     "How to Turn On Screen Sharing" : {},
+    "Icon" : {
+      "comment" : "The picture that says what a computer is: a MacBook, an iMac, an Omarchy desktop."
+    },
     "If you use Tailscale, consider the Mac’s full name, ending in .ts.net. Tailscale’s VPN On Demand can connect automatically for these names when its rule for your current network is set to Do Nothing." : {},
     "Import" : {},
     "Import Existing Key" : {},

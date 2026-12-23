@@ -16,7 +16,7 @@ struct ComputerCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Thumbnail(data: item.record.thumbnail, kind: item.record.kind, isTunnelled: configuration.tunnel.isEnabled)
+            Thumbnail(data: item.record.thumbnail, kind: item.record.shownKind, isTunnelled: configuration.tunnel.isEnabled)
                 .overlay(alignment: .topTrailing) {
                     if item.isOnline || item.isActive {
                         Image(systemName: item.isActive ? "play.fill" : "wifi")
@@ -46,14 +46,14 @@ struct ComputerCard: View {
         .accessibilityElement(children: .combine)
         .accessibilityLabel(configuration.displayName)
         .accessibilityValue(
-            [item.record.kind?.name, subtitle, item.isOnline ? String(localized: "On this network") : nil].compactMap(\.self).joined(separator: ", ")
+            [item.record.shownKind?.name, subtitle, item.isOnline ? String(localized: "On this network") : nil].compactMap(\.self).joined(separator: ", ")
         )
         .accessibilityHint("Connects to this computer")
         .accessibilityAddTraits(.isButton)
     }
 
     private var kindIcon: Text {
-        Text(Image(kind: item.record.kind))
+        Text(Image(kind: item.record.shownKind))
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(.secondary)
     }

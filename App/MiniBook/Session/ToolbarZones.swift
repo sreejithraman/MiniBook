@@ -66,7 +66,7 @@ struct ComputerMenu: View {
                     if warns {
                         Image(systemName: "lock.open.fill").foregroundStyle(.yellow)
                     } else {
-                        Image(kind: session.kind)
+                        Image(kind: session.shownKind)
                     }
                 }
                 .font(.system(size: 17, weight: .medium))
@@ -87,7 +87,7 @@ struct ComputerMenu: View {
         .tint(.primary)
         .accessibilityLabel(session.title)
         .accessibilityValue(session.statusLine)
-        .accessibilityShowsLargeContentViewer { Label { Text(verbatim: session.title) } icon: { Image(kind: session.kind) } }
+        .accessibilityShowsLargeContentViewer { Label { Text(verbatim: session.title) } icon: { Image(kind: session.shownKind) } }
         .accessibilityIdentifier("connection-menu")
     }
 

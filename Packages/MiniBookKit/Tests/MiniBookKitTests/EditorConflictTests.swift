@@ -281,7 +281,7 @@ import Testing
             { $0.name = "Edited" }, { $0.host = "edited.local" }, { $0.port = 5999 }, { $0.backendID = BackendID.vnc }, { $0.username = "edited" },
             { $0.mode = .standard }, { $0.quality = .full }, { $0.display = .remoteDisplays }, { $0.audioEnabled = false },
             { $0.clipboardEnabled = false }, { $0.observeOnly = true }, { $0.prefersRetina = false }, { $0.hasSecondaryDisplay = true },
-            { $0.passwordProtection.requiresUserPresence = true }, { $0.passwordProtection.includedInBackups = false }, { $0.awayHost = "away.local" }, { $0.removeWakeAddress() },
+            { $0.passwordProtection.requiresUserPresence = true }, { $0.passwordProtection.includedInBackups = false }, { $0.awayHost = "away.local" }, { $0.removeWakeAddress() }, { $0.chosenKind = .iMac },
             { $0.tunnel.isEnabled = true }, { $0.tunnel.host = "edited" }, { $0.tunnel.port = 2222 }, { $0.tunnel.username = "edited" },
             { $0.tunnel.keyName = "Edited" },
         ]

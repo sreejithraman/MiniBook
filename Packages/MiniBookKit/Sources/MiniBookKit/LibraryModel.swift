@@ -107,7 +107,7 @@ public final class LibraryModel {
 
     public func editor(for id: UUID) -> ComputerEditorModel? {
         guard let record = repository.record(id: id) else { return nil }
-        return makeEditor(record.configuration, isNew: false)
+        return makeEditor(record.configuration, kind: record.kind, isNew: false)
     }
 
     public func editorForNewComputer() -> ComputerEditorModel {

@@ -30,7 +30,7 @@ struct ConnectingView: View {
 
     private var steps: some View {
         VStack(spacing: 20) {
-            Image(kind: session.kind)
+            Image(kind: session.shownKind)
                 .font(.system(size: 42, weight: .medium))
                 .foregroundStyle(.tint)
                 .frame(width: 90, height: 90)

@@ -4,7 +4,7 @@
 /// What a computer is, as far as MiniBook can tell: which kind of Mac, or the Linux desktop that
 /// WayShare shares. Unknown (`nil` where it is optional) for plain VNC servers, which say nothing
 /// about the machine behind them.
-public enum ComputerKind: String, Sendable, Hashable {
+public enum ComputerKind: String, Sendable, Hashable, CaseIterable {
     case macBook
     case iMac
     case macMini
