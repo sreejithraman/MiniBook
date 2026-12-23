@@ -78,6 +78,9 @@ enum MacCommand: Sendable, Hashable {
     /// Puts the pointer on a display, wherever that is now, unless it is there already, and answers
     /// ``there`` once it is.
     case point(MacMap.Display.ID)
+    /// Whether Control-Left and Control-Right move between Spaces (``MacMap/canStep``). Only that setting is
+    /// read, and nothing of the Spaces themselves.
+    case steps
 
     static let finder = "com.apple.finder"
     /// Big enough for the largest tile on a 3× screen.
@@ -122,6 +125,16 @@ enum MacCommand: Sendable, Hashable {
             }
             if (frame && !isThere()) $.CGWarpMouseCursorPosition({ x: frame[0] + frame[2] / 2, y: frame[1] + frame[3] / 2 });
             frame && isThere() ? "\(Self.there)" : "";
+            """))'"
+        case .steps:
+            return "exec sh -c '\(Self.javaScript("""
+            ObjC.bindFunction("alarm", ["unsigned int", ["unsigned int"]]);
+            $.alarm(\(MacMap.alarm));
+            var canStep = null;
+            try {
+            \(MacSpacesScript.steps ?? "")
+            } catch (error) { canStep = null; }
+            JSON.stringify(canStep);
             """))'"
         }
         script += """
@@ -199,6 +212,11 @@ enum MacCommand: Sendable, Hashable {
         guard sawAny, !apps.isEmpty else { return nil }
         let battery = batteryStart < lines.endIndex ? Self.battery(in: lines[(batteryStart + 1)...]) : nil
         return MacState(apps: apps, frontApp: front, battery: battery)
+    }
+
+    /// The answer to ``steps``. `nil` unless it is a clear one.
+    static func canStep(from output: Data) -> Bool? {
+        Bool(String(decoding: output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     /// One app, as `lsappinfo list` describes it over several lines.
@@ -692,7 +710,29 @@ public final class MacDesk {
         return reading
     }
 
+    /// The last answer to whether Control-Left and Control-Right move between Spaces, until somebody was
+    /// told that they do not.
+    @ObservationIgnored private var canStep: Bool?
+    /// A Mac that gave no clear answer is not asked again.
+    @ObservationIgnored private var hasAskedAboutSteps = false
+
+    /// Whether to tell the person that the Mac's shortcuts for the Space beside this one are off: they pressed
+    /// one with a button named after it. Goes by what the page has seen, and asks the Mac only without that.
+    /// `false` where it is not known. They may turn the shortcuts on once told, so the next press asks anew.
+    func shouldExplainSteps() async -> Bool {
+        if canStep == nil, MacSpacesScript.steps != nil, !hasAskedAboutSteps, let line, line.overdue == 0, !isGoingToSleep {
+            hasAskedAboutSteps = true
+            guard case .output(let output) = await reply(to: .steps, on: line), line === self.line else { return false }
+            canStep = MacCommand.canStep(from: output)
+        }
+        guard canStep == false else { return false }
+        canStep = nil
+        hasAskedAboutSteps = false
+        return true
+    }
+
     private func show(_ found: MacMap) {
+        canStep = found.canStep
         if map != found { map = found }
         if !hasMapReply { hasMapReply = true }
     }
@@ -847,7 +887,7 @@ public final class MacDesk {
         guard line.overdue == 0 else { return .none(.silent) }
         let isIcons = if case .icons = command { true } else { false }
         let holdsUpNothing = switch command {
-        case .icons, .map, .point: true
+        case .icons, .map, .point, .steps: true
         default: false
         }
         let (replies, reply) = AsyncStream<Reply>.makeStream()
@@ -1011,6 +1051,7 @@ final class ScriptedMac: Sendable {
                 let everySpace = MacSpacesScript.source.map(command.contains) ?? false
                 return Self.map(of: mac, everySpace: everySpace && mac.tellsEverySpace)
             }
+            if command == MacCommand.steps.commandLine { return Data("\(mac.canStep)\n".utf8) }
             if mac.holdsPointer, command.contains("CGWarpMouseCursorPosition") { return Data() }
             if command.contains("CGWarpMouseCursorPosition") {
                 guard let index = mac.displays.firstIndex(where: { command.contains("screen.id === \"\($0.id)\"") }) else { return Data() }

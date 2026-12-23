@@ -38,7 +38,7 @@ struct GestureGuide: View {
                             : "Touch and hold a key in the toolbar, or choose Edit Toolbar in More, to choose your own keys and record shortcuts.")
                     }
                     if session.acceptsInput, session.showsWorkspaceStrip {
-                        instruction("rectangle.split.3x1", "Change Workspace", "Press the workspace in the toolbar, slide along to another and lift. Tap it to see them all.")
+                        instruction("number.square", "Change Workspace", "Press the workspace in the toolbar, slide along to another and lift. Tap it to see them all.")
                     } else if session.acceptsInput, session.commandContext.desktop == .mac {
                         if session.desktopPage == nil {
                             instruction("rectangle.on.rectangle", "Switch Apps", "Press the apps button in the toolbar and slide to hold ⌘Tab, then lift on the app you want. Tap it to go to the last app.")

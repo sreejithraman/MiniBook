@@ -517,6 +517,7 @@
     "With its MAC address, MiniBook can wake the computer on the same network. On a Mac, find it in System Settings → Network → Details → Hardware, or sign in to Files over SSH to fill it in. For now the wake goes straight to the computer’s IP address; waking it by its network name is coming." : {},
     "Workspace" : {},
     "Workspace %lld" : {},
+    "Workspace Switcher" : {},
     "Workspaces" : {},
     "Zoom" : {},
     "“%@” couldn’t be read." : {},

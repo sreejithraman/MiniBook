@@ -11,6 +11,14 @@ made from the section for its version, so write entries as plain text for tester
   can only tell this about SSH, not about Screen Sharing.
 - Computers set up to be woken are no longer sent a wake message when they're already on but refuse
   the connection, so MiniBook tells you sooner.
+- Fixed: if you started sliding from the Mac's apps button and it was cancelled straight away, the Mac
+  could still switch to the last app. Now the Mac's app switcher is closed first.
+- If Move Left a Space or Move Right a Space on your toolbar can't work because the shortcut is turned
+  off on the Mac, MiniBook now says so and where to turn it on, as the Apps page does. This needs Show
+  Apps turned on for that Mac.
+- On an Omarchy desktop, the button that changes workspace and the button for the Workspaces page no
+  longer look the same. The first shows # until MiniBook knows your workspace's number, and VoiceOver
+  calls it Workspace Switcher.
 
 ## 1.2.0
 

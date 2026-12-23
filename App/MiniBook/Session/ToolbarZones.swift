@@ -192,7 +192,7 @@ struct DesktopZone: View {
 
     private var title: String {
         guard session.showsWorkspaceStrip else { return String(localized: "App Switcher") }
-        return session.desk.state?.currentWorkspace.map { String(localized: "Workspace \($0)") } ?? String(localized: "Workspaces")
+        return session.desk.state?.currentWorkspace.map { String(localized: "Workspace \($0)") } ?? String(localized: "Workspace Switcher")
     }
 
     private static func name(of session: SessionModel) -> String {
@@ -200,8 +200,10 @@ struct DesktopZone: View {
         return session.desk.state?.currentWorkspace == nil ? String(localized: "Workspaces") : String(localized: "Workspace")
     }
 
+    /// Not the symbol of the desktop's own page, whose button can be on the toolbar too. On an Omarchy
+    /// desktop it stands for the current workspace's number while nobody knows that.
     static func systemImage(for session: SessionModel) -> String {
-        session.showsWorkspaceStrip ? "rectangle.split.3x1" : "rectangle.on.rectangle"
+        session.showsWorkspaceStrip ? "number.square" : "rectangle.on.rectangle"
     }
 
     static func length(of session: SessionModel, textSize: DynamicTypeSize) -> CGFloat {

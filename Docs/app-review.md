@@ -22,6 +22,12 @@ Information → Notes** when a version with the feature is submitted.
 > The iOS app contains the names only as the text of the script, and calls no private API on the iPhone
 > or iPad. If they aren't available, the page shows only the Space on screen, which public APIs provide.
 >
+> The user can also add Move Left a Space and Move Right a Space to the toolbar. If the page hasn't
+> already told MiniBook whether the Mac's shortcuts for these are on, tapping one makes MiniBook read
+> only that setting, at most once per session, or again after it has told the user they are off. This
+> happens only if the user has turned on Show Apps and is already signed in. It doesn't run the script
+> above or call SkyLight.
+>
 > To try it: open a Mac in MiniBook, choose the Apps page beside the keyboard and trackpad, tap Show
 > Apps and sign in.
 
@@ -42,4 +48,4 @@ strings -a <MiniBook.app>/MiniBook | grep -E 'SkyLight|CGSMain|CGSCopy|SLSCopy|s
 
 The second command should find nothing. UI tests of such an app need
 `TEST_RUNNER_MINIBOOK_WITHOUT_SPACES=1`. Leave the paragraph about the three functions and two
-settings out of the notes above.
+settings, and the one about the toolbar, out of the notes above.
