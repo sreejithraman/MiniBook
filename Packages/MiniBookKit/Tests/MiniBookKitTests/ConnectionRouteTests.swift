@@ -11,13 +11,16 @@ import Testing
 private let home = "test.local"
 private let away = "test.tail1234.ts.net"
 
-/// A network on which some hosts accept connections, some refuse, and the rest never answer.
+/// A network on which some hosts accept connections, some refuse, some are down, and the rest
+/// never answer.
 private final class StubNetwork: Sendable {
     private let state: Mutex<(answering: Set<String>, refusing: Set<String>, asked: [String])>
     let (changes, change) = AsyncStream<Void>.makeStream()
     private let tailscale = Mutex(false)
+    private let down: Set<String>
 
-    init(answering: Set<String> = [], refusing: Set<String> = []) {
+    init(answering: Set<String> = [], refusing: Set<String> = [], down: Set<String> = []) {
+        self.down = down
         state = Mutex((answering, refusing, []))
     }
 
@@ -37,7 +40,8 @@ private final class StubNetwork: Sendable {
                     return (state.answering.contains(endpoint.host), state.refusing.contains(endpoint.host))
                 }
                 if answers { return }
-                if refuses { throw TransportError.unreachable(detail: "refused") }
+                if refuses { throw TransportError.refused }
+                if self.down.contains(endpoint.host) { throw TransportError.unreachable(detail: "down") }
                 try await Task.sleep(for: .seconds(60))
             }
         )
@@ -239,12 +243,20 @@ private func unreachable() -> SimulationScenario {
         #expect(fixture.backend.hosts == [home])
     }
 
+    /// Away from home with Screen Sharing off, the computer was reached, and it is what to put right.
+    @Test func aRefusalIsSaidRatherThanAnotherAddressBeingSilent() async throws {
+        let fixture = try fixture(StubNetwork(refusing: [away], down: [home]))
+        let model = fixture.makeModel()
+        model.start()
+        #expect(try await failure(of: model) == .refused(host: away))
+    }
+
     @Test func whenNothingAnswersTheSavedAddressIsNamed() async throws {
         let fixture = try fixture(StubNetwork(refusing: [home, away]))
         let model = fixture.makeModel()
         model.start()
         let failure = try await failure(of: model)
-        #expect(failure == .unreachable(host: home, detail: "refused"))
+        #expect(failure == .refused(host: home))
         #expect(fixture.backend.attempts == 0)
     }
 
@@ -416,7 +428,7 @@ private func unreachable() -> SimulationScenario {
             reach: { endpoint in
                 if watches.withLock({ $0 }) > 1 { return }
                 for await _ in gate { break }
-                throw TransportError.unreachable(detail: "refused")
+                throw TransportError.refused
             }
         )
         let model = fixture.makeModel()

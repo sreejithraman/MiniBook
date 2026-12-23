@@ -330,6 +330,22 @@ private final class CoalescingSOCKSProxy: Sendable {
         await stream.close()
     }
 
+    /// Left to the system, a refusal may be the proxy's.
+    @Test func aRefusalThroughTheSystemsProxyIsNotTakenForTheComputers() async throws {
+        let closed = try await GreetingServer()
+        let port = closed.port
+        closed.listener.cancel()
+        try await Task.sleep(for: .milliseconds(100))
+        let proxy = try await CoalescingSOCKSProxy(destinationGreeting: Data(), requiresLogin: true)
+        await TCPByteStream.$redialDelays.withValue([]) {
+            await #expect(throws: TransportError.unreachable(detail: "refused, by the computer or by the SOCKS proxy")) {
+                _ = try await TCPByteStream.connect(
+                    to: Endpoint(host: "127.0.0.1", port: port), timeout: .seconds(10), socksProxy: Endpoint(host: "127.0.0.1", port: proxy.port)
+                )
+            }
+        }
+    }
+
     @Test func aProxyInTheSystemSettingsIsFoundForEachDestination() {
         let settings = [
             "SOCKSEnable": 1, "SOCKSProxy": "10.0.0.9", "SOCKSPort": 1080,

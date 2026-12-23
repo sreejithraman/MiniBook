@@ -7,7 +7,8 @@ made from the section for its version, so write entries as plain text for tester
 ## 1.2.1
 
 - If a computer is on but Screen Sharing or SSH is turned off, MiniBook now says that it refused the
-  connection and what to turn on, instead of saying that it didn't respond.
+  connection and what to turn on, instead of saying that it didn't respond. Through an SSH tunnel it
+  can only tell this about SSH, not about Screen Sharing.
 - Computers set up to be woken are no longer sent a wake message when they're already on but refuse
   the connection, so MiniBook tells you in about 3 seconds instead of 7.
 

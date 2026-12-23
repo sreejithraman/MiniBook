@@ -148,8 +148,9 @@ struct RouteConnector: Sendable {
     }
 
     /// What to tell the user when no address worked: what answered says more than what did not,
-    /// and the address they saved more than the others. A machine nearby may not be the computer,
-    /// so it has its say only when nothing answered at the addresses they entered.
+    /// a refusal more than silence, and the address they saved more than the others. A machine
+    /// nearby may not be the computer, so it has its say only when nothing answered at the
+    /// addresses they entered.
     private static func failureToShow(_ failures: [(route: ConnectionRoute, failure: ConnectionFailure)]) -> ConnectionFailure {
         let entered = failures.filter { $0.route.kind != .nearby }.sorted { $0.route.kind == .saved && $1.route.kind != .saved }
         let nearby = failures.first { failure in
@@ -159,7 +160,8 @@ struct RouteConnector: Sendable {
             default: return false
             }
         }
-        guard let shown = entered.first(where: { !$0.failure.isFailureToReachHost }) ?? nearby ?? entered.first else { return .cancelled }
+        let refused = entered.first { if case .refused = $0.failure { true } else { false } }
+        guard let shown = entered.first(where: { !$0.failure.isFailureToReachHost }) ?? nearby ?? refused ?? entered.first else { return .cancelled }
         if shown.route.kind == .away, case .identityUnverifiable = shown.failure {
             let computer = shown.route.configuration
             return .identityUnverifiable(detail: String(localized: "What answered at “\(computer.host)” can’t prove that it’s “\(computer.displayName)”. Your password wasn’t sent.", bundle: #bundle))
@@ -196,28 +198,29 @@ struct RouteConnector: Sendable {
     func wakeIfAsleep(_ routes: [ConnectionRoute], progress: @Sendable (ConnectionPhase) -> Void) async {
         guard let plan = Self.wakePlan(for: routes) else { return }
         progress(.reachingHost)
-        guard await !answers(routes, within: Self.wakeGrace, countingRefusals: true), !Task.isCancelled else { return }
+        guard await !answers(routes, within: Self.wakeGrace, countingRefusalsAt: plan.hosts), !Task.isCancelled else { return }
         // Not sent (this device is on none of the computer's networks, or may not send):
         // connecting says what is wrong better than this.
         do { try await network.wake(plan.address, plan.hosts) } catch { return }
         for _ in 0..<Self.wakeChecks {
-            guard !Task.isCancelled, await !answers(routes, within: Self.wakeCheckInterval, countingRefusals: false) else { return }
+            guard !Task.isCancelled, await !answers(routes, within: Self.wakeCheckInterval, countingRefusalsAt: []) else { return }
         }
     }
 
     /// Whether any of the routes answers within `limit`, all of them asked at once. A computer
-    /// that accepts a connection is awake, and with `countingRefusals` one that turns it away. So is
-    /// one this device may not reach for want of Local Network access, as far as waking it goes:
+    /// that accepts a connection is awake, and at one of `hosts` one that turns it away. So is one
+    /// this device may not reach for want of Local Network access, as far as waking it goes:
     /// there is nothing to wait for. A look in which every route failed otherwise still takes
     /// `limit`, so that looking again is paced.
-    private func answers(_ routes: [ConnectionRoute], within limit: Duration, countingRefusals: Bool) async -> Bool {
+    private func answers(_ routes: [ConnectionRoute], within limit: Duration, countingRefusalsAt hosts: [String]) async -> Bool {
         await withTaskGroup(of: Bool?.self) { group in
             for endpoint in routes.map(\.configuration.endpoint) {
+                let countsRefusal = hosts.contains(endpoint.host)
                 group.addTask { [network] in
                     do {
-                        try await (countingRefusals ? network.look : network.reach)(endpoint)
+                        try await (countsRefusal ? network.look : network.reach)(endpoint)
                         return true
-                    } catch TransportError.refused where countingRefusals {
+                    } catch TransportError.refused where countsRefusal {
                         return true
                     } catch TransportError.localNetworkDenied {
                         return true

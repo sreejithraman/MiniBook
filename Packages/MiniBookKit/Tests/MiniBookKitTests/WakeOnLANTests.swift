@@ -508,6 +508,24 @@ private final class SleepingNetwork: Sendable {
         #expect(network.wakes.isEmpty)
     }
 
+    /// What refuses at an address elsewhere (the home's router, say) isn't the Mac asleep here.
+    @Test func aRefusalFromElsewhereDoesNotStopTheWake() async {
+        let network = SleepingNetwork()
+        var surroundings = network.surroundings
+        surroundings.look = { endpoint in
+            guard endpoint.host == "192.168.1.40" else { throw TransportError.refused }
+            throw TransportError.unreachable(detail: "host is down")
+        }
+        let connector = RouteConnector(
+            ladder: ConnectionLadder(registry: BackendRegistry(), transports: SimulatedTransportFactory()),
+            network: surroundings, clock: BriefClock()
+        )
+        var computer = makeComputer(host: "192.168.1.40")
+        computer.awayHost = "home.example.com"
+        await connector.wakeIfAsleep(computer.routes(nearby: nil)) { _ in }
+        #expect(network.wakes.count == 1)
+    }
+
     /// The dial's redials take longer than the first look, so that look has to hear of a refusal
     /// before them.
     @Test func aRefusalIsHeardWithinTheFirstLook() async throws {

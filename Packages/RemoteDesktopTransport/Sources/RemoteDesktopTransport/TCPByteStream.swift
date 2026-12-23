@@ -82,7 +82,12 @@ public final class TCPByteStream: ByteStream {
                 throw error
             }
         }
-        let (connection, queue) = try await dial(endpoint, bypassingProxies: false, redialsRefusals: redialsRefusals, deadline: deadline)
+        let (connection, queue): (NWConnection, DispatchQueue)
+        do {
+            (connection, queue) = try await dial(endpoint, bypassingProxies: false, redialsRefusals: redialsRefusals, deadline: deadline)
+        } catch TransportError.refused where socksProxy != nil {
+            throw TransportError.unreachable(detail: "refused, by the computer or by the SOCKS proxy")
+        }
         let peer = numericPeer(of: connection)
         // A direct connection reaches the port it asked for. Any other port is a proxy the system
         // chose: one from a PAC file, or the SOCKS proxy that needed the system's saved login.
