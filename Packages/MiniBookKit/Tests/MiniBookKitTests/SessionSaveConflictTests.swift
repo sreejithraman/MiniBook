@@ -159,6 +159,185 @@ import Testing
         #expect(fixture.repository.record(id: edited.id)?.configuration == edited)
     }
 
+    // MARK: A saved password that was turned down
+
+    private static let faceID = SecretProtection(requiresUserPresence: true, includedInBackups: false)
+
+    /// A session whose saved password, "wrong", was turned down, asking for another.
+    private func turnedDown(_ change: (inout Fixture) -> Void = { _ in }) async throws -> (Fixture, SessionModel) {
+        var fixture = try Fixture(savePassword: false)
+        change(&fixture)
+        fixture.repository.save(fixture.computer, now: Date())
+        try fixture.secrets.setSecret("wrong", for: .remoteDesktopPassword(for: fixture.computer), protection: fixture.computer.passwordProtection)
+        let model = fixture.makeModel()
+        model.start()
+        try await waitUntil {
+            if case .credentials(let request) = model.prompts.pending?.prompt { request.attempt == 2 } else { false }
+        }
+        return (fixture, model)
+    }
+
+    /// Signs in with what works, without remembering it.
+    private func signIn(_ model: SessionModel) async throws {
+        try await waitUntil { model.prompts.pending != nil }
+        model.prompts.reply(.credentials(username: "demo", password: "demo"), remember: false)
+        try await waitUntil { model.phase == .connected }
+        model.disconnect()
+    }
+
+    /// Another window saved a password in its place, also the same one again.
+    @Test(arguments: ["new", "wrong"], [true, false])
+    func aPasswordSavedInPlaceOfOneTurnedDownStays(saved: String, isProtected: Bool) async throws {
+        let (fixture, model) = try await turnedDown { if isProtected { $0.computer.passwordProtection = Self.faceID } }
+        let key = SecretKey.remoteDesktopPassword(for: fixture.computer)
+        try fixture.secrets.setSecret(saved, for: key, protection: fixture.computer.passwordProtection)
+        try await signIn(model)
+        #expect(try fixture.secrets.secret(for: key, access: await granted()) == saved)
+    }
+
+    @Test(arguments: [true, false])
+    func aPasswordTurnedDownGoes(isProtected: Bool) async throws {
+        let (fixture, model) = try await turnedDown { if isProtected { $0.computer.passwordProtection = Self.faceID } }
+        try await signIn(model)
+        #expect(!fixture.secrets.hasSecret(for: .remoteDesktopPassword(for: fixture.computer)))
+    }
+
+    /// The app was away before other credentials worked, and the owner's agreement with it: what is
+    /// saved now may be another password.
+    @Test(arguments: [true, false])
+    func aPasswordThatCannotBeToldFromTheOneTurnedDownStays(isReplaced: Bool) async throws {
+        let (fixture, model) = try await turnedDown { $0.computer.passwordProtection = Self.faceID }
+        let key = SecretKey.remoteDesktopPassword(for: fixture.computer)
+        if isReplaced { try fixture.secrets.setSecret("new", for: key, protection: Self.faceID) }
+        model.prompts.lockProtectedSecrets()
+        try await signIn(model)
+        #expect(try fixture.secrets.secret(for: key, access: await granted()) == (isReplaced ? "new" : "wrong"))
+    }
+
+    /// Only the user name was wrong, and was corrected in another window.
+    @Test func aPasswordTurnedDownForAnotherUserNameStays() async throws {
+        let (fixture, model) = try await turnedDown()
+        var edited = fixture.computer
+        edited.username = "edited"
+        fixture.repository.save(edited, now: Date())
+        try await signIn(model)
+        #expect(try fixture.secrets.secret(for: .remoteDesktopPassword(for: edited)) == "wrong")
+    }
+
+    /// Turned down, then entered again with Enter Password Again.
+    @Test(arguments: [true, false])
+    func enteringThePasswordAgainRemovesOnlyWhatWasTurnedDown(isReplaced: Bool) async throws {
+        let (fixture, model) = try await turnedDown()
+        let key = SecretKey.remoteDesktopPassword(for: fixture.computer)
+        if isReplaced { try fixture.secrets.setSecret("new", for: key) }
+        model.perform(.editCredentials)
+        try await signIn(model)
+        #expect(try fixture.secrets.secret(for: key) == (isReplaced ? "new" : nil))
+    }
+
+    /// Something else failed, such as the tunnel's login or the Mac's permission, which offers to enter
+    /// the password again too.
+    @Test(arguments: [true, false])
+    func aSavedPasswordThatWasNotTurnedDownStays(isSent: Bool) async throws {
+        let fixture = try Fixture(savePassword: false)
+        let key = SecretKey.remoteDesktopPassword(for: fixture.computer)
+        try fixture.secrets.setSecret("another", for: key)
+        let model = fixture.makeModel()
+        if isSent {
+            let request = CredentialRequest(context: .remoteDesktop(host: fixture.computer.host), kind: .usernameAndPassword)
+            #expect(await model.prompts.resolve(.credentials(request)) == .credentials(username: "demo", password: "another"))
+        }
+        model.perform(.editCredentials)
+        try await signIn(model)
+        #expect(try fixture.secrets.secret(for: key) == "another")
+    }
+
+    /// What was to be remembered couldn't be saved: the one turned down isn't offered again.
+    @Test func aPasswordTurnedDownIsNotOfferedAgainWhenTheNextCannotBeSaved() async throws {
+        final class Full: SecretStore {
+            let base = InMemorySecretStore()
+            func secret(for key: SecretKey, access: SecretAccess?) throws -> String? { try base.secret(for: key, access: access) }
+            func setSecret(_ secret: String, for key: SecretKey, protection: SecretProtection) throws { throw SecretStoreError.storeFailure(code: -34) }
+            func removeSecret(for key: SecretKey) throws { try base.removeSecret(for: key) }
+            func revision(of key: SecretKey, access: SecretAccess?) throws -> SecretRevision? { try base.revision(of: key, access: access) }
+            func names(of kind: SecretKey.Kind) throws -> [String] { try base.names(of: kind) }
+        }
+        let computer = ComputerConfiguration(host: "studio.local", username: "me")
+        let store = Full()
+        try store.base.setSecret("wrong", for: .remoteDesktopPassword(for: computer))
+        let prompts = PromptBroker(computer: computer, secrets: store)
+        func request(attempt: Int) -> SessionPrompt { .credentials(CredentialRequest(context: .remoteDesktop(host: "studio.local"), attempt: attempt)) }
+        #expect(await prompts.resolve(request(attempt: 1)) == .credentials(username: "me", password: "wrong"))
+        let answer = Task { await prompts.resolve(request(attempt: 2)) }
+        try await waitUntil { prompts.pending != nil }
+        prompts.reply(.credentials(username: "me", password: "right"), remember: true)
+        _ = await answer.value
+        prompts.connectionSucceeded()
+        prompts.loginRefused(in: .remoteDesktop(host: "studio.local"))
+        #expect(!prompts.hasLoginPassword)
+    }
+
+    /// Remembered in this session, and turned down when it reconnected.
+    @Test(arguments: [true, false])
+    func aPasswordRememberedHereAndTurnedDownLaterGoes(isReplaced: Bool) async throws {
+        let fixture = try Fixture(savePassword: false)
+        let key = SecretKey.remoteDesktopPassword(for: fixture.computer)
+        let model = fixture.makeModel()
+        let prompts = model.prompts
+        func signIn(_ password: String, attempt: Int, remember: Bool) async throws {
+            let request = CredentialRequest(context: .remoteDesktop(host: fixture.computer.host), kind: .usernameAndPassword, attempt: attempt)
+            let answer = Task { await prompts.resolve(.credentials(request)) }
+            try await waitUntil { prompts.pending != nil }
+            prompts.reply(.credentials(username: "demo", password: password), remember: remember)
+            _ = await answer.value
+            prompts.connectionSucceeded()
+        }
+        try await signIn("old", attempt: 1, remember: true)
+        #expect(try fixture.secrets.secret(for: key) == "old")
+        let again = CredentialRequest(context: .remoteDesktop(host: fixture.computer.host), kind: .usernameAndPassword)
+        #expect(await prompts.resolve(.credentials(again)) == .credentials(username: "demo", password: "old"))
+        if isReplaced { try fixture.secrets.setSecret("new", for: key) }
+        try await signIn("other", attempt: 2, remember: false)
+        #expect(try fixture.secrets.secret(for: key) == (isReplaced ? "new" : nil))
+    }
+
+    /// The same for the password of an SSH account, whose name is the tunnel's.
+    @Test(arguments: [nil, "password", "user name", "nameless"])
+    func anSSHPasswordTurnedDownGoesUnlessItWasChanged(changed: String?) async throws {
+        var fixture = try Fixture(savePassword: false)
+        fixture.computer.tunnel.isEnabled = true
+        // Without a user name, the account typed in the session is used.
+        if changed == "nameless" { fixture.computer.username = "" } else { fixture.computer.tunnel.username = "jump" }
+        fixture.repository.save(fixture.computer, now: Date())
+        let key = SecretKey.sshPassword(for: fixture.computer, server: fixture.computer.tunnelServer)
+        try fixture.secrets.setSecret("wrong", for: key)
+        let model = fixture.makeModel()
+        let prompts = model.prompts
+        func request(attempt: Int) -> SessionPrompt {
+            .credentials(CredentialRequest(context: .sshTunnel(host: "test.local"), kind: .passwordOnly, suggestedUsername: "jump", attempt: attempt))
+        }
+        #expect(await prompts.resolve(request(attempt: 1)) == .credentials(username: "jump", password: "wrong"))
+        let answer = Task { await prompts.resolve(request(attempt: 2)) }
+        try await waitUntil { prompts.pending != nil }
+        if changed == "password" { try fixture.secrets.setSecret("new", for: key) }
+        if changed == "user name" {
+            fixture.computer.tunnel.username = "edited"
+            fixture.repository.save(fixture.computer, now: Date())
+        }
+        prompts.reply(.credentials(username: "jump", password: "right"), remember: false)
+        _ = await answer.value
+        prompts.connectionSucceeded()
+        #expect(try fixture.secrets.secret(for: key) == (changed == "password" ? "new" : changed == "user name" ? "wrong" : nil))
+    }
+
+    private func granted() async -> SecretAccess {
+        let access = SecretAccess { _ in true }
+        _ = await access.authenticate(reason: "")
+        return access
+    }
+
+    // MARK: A computer moved or deleted
+
     /// What answers at the address must still prove to be the Mac this session was with.
     @Test(arguments: [true, false])
     func aSessionWhoseComputerIsMovedOrDeletedDoesNotTrustLess(isDeleted: Bool) async throws {
