@@ -1138,6 +1138,12 @@ final class SessionFlowTests: XCTestCase {
         app.element("mac-key-a").tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “aA”"))
         XCTAssertEqual(shift.value as? String, "Off", "a one-shot modifier is used up by the key")
+        // XCUITest has no gesture that keeps a finger down while another taps, so what a held modifier does
+        // to other keys is the package's `HeldModifierTests`'.
+        shift.press(forDuration: 0.8)
+        XCTAssertEqual(shift.value as? String, "Off", "a hold is not a tap")
+        app.element("mac-key-a").tap()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “aAa”"))
     }
 
     /// Finish launching the library before starting the renderer on a cold simulator.

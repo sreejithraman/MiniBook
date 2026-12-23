@@ -8,9 +8,9 @@ import MiniBookKit
 
 /// A Mac-layout keyboard for the input deck. Sends key codes, not text. The deck reads the touches
 /// on it (``SessionModel/handleTouches(_:on:hitTested:)``): a key goes down when its finger lifts or
-/// has held it, and is drawn pressed while a finger is on it. Modifiers latch as on the bar above the
-/// system keyboard; both share the session model's modifier state. VoiceOver presses a key with its
-/// own action.
+/// has held it, and is drawn pressed while a finger is on it. A modifier tapped latches as on the bar
+/// above the system keyboard; both share the session model's modifier state. VoiceOver presses a key
+/// with its own action, so there a modifier always latches.
 struct MacKeyboardView: View {
     let session: SessionModel
     /// The deck's layout: the keys are drawn where it reads them.

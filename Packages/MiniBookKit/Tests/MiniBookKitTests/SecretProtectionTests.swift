@@ -98,6 +98,63 @@ import Testing
         #expect(asked.withLock { $0 } == 3)
     }
 
+    /// The app leaves the screen just as the owner agrees.
+    @Test func anAgreementLastsUntilItIsInvalidated() async {
+        let asked = Mutex(0)
+        let holder = Mutex<SecretAccess?>(nil)
+        let access = SecretAccess { _ in
+            asked.withLock { $0 += 1 }
+            holder.withLock { $0 }?.invalidate()
+            return true
+        }
+        holder.withLock { $0 = access }
+        #expect(await !access.authenticate(reason: "a"))
+        #expect(!access.isGranted)
+        holder.withLock { $0 = nil }
+        #expect(await access.authenticate(reason: "b"))
+        #expect(access.isGranted)
+        #expect(asked.withLock { $0 } == 2)
+    }
+
+    /// The first question is put, then withdrawn and put again; the answers come in either order.
+    @Test(arguments: [[0, 1], [1, 0]])
+    func eachQuestionHasItsOwnAnswer(order: [Int]) async throws {
+        let answers = (0 ..< 2).map { _ in AsyncStream.makeStream(of: Bool.self) }
+        let asked = Mutex(0)
+        let access = SecretAccess { _ in
+            let index = asked.withLock { count in
+                defer { count += 1 }
+                return count
+            }
+            for await answer in answers[index].stream { return answer }
+            return false
+        }
+        let first = Task { await access.authenticate(reason: "a") }
+        try await waitUntil { asked.withLock { $0 } == 1 }
+        access.invalidate()
+        let second = [Task { await access.authenticate(reason: "b") }, Task { await access.authenticate(reason: "c") }]
+        try await waitUntil { asked.withLock { $0 } == 2 }
+        for index in order {
+            answers[index].continuation.yield(true)
+            if index == 0 {
+                #expect(await !first.value)
+            } else {
+                for task in second { #expect(await task.value) }
+            }
+            #expect(access.isGranted == (index == 1 || order == [1, 0]))
+        }
+        #expect(asked.withLock { $0 } == 2)
+    }
+
+    /// The context it was put with is over, and a check doesn't take the next one's.
+    @Test(.timeLimit(.minutes(1))) func aCheckIsOverWithItsContext() async {
+        let context = AuthenticationContext()
+        let check = context.makeCheck()
+        context.invalidate()
+        #expect(await !check("Test"))
+        #expect(context.current.interactionNotAllowed)
+    }
+
     @Test func aProtectedSecretIsReadOnlyWithTheOwnersAgreement() async throws {
         let secrets = InMemorySecretStore()
         let key = SecretKey(appWide: .keyPassphrase, name: "Work")
@@ -432,6 +489,37 @@ import Testing
         #expect(await editor.save() != nil)
         #expect(owner.asked == 1)
         #expect(try secrets.secret(for: .sshPassword(for: computer, server: computer.tunnelServer)) == "ssh-secret")
+    }
+
+    /// What the computer last required went with it.
+    @Test(arguments: [OwnerCheck.faceID, .unavailable])
+    func savingADeletedComputerAgainAsksTheOwner(check: OwnerCheck) async throws {
+        let owner = CountingOwner(check: check)
+        owner.agrees = false
+        let secrets = InMemorySecretStore()
+        let repository = ComputerRepository(container: try ComputerRepository.makeContainer(inMemory: true))
+        let computer = ComputerConfiguration(name: "Studio", host: "studio-mac.local", username: "alex")
+        repository.save(computer, now: Date())
+        let library = LibraryModel(
+            repository: repository, secrets: secrets, discovery: SimulatedDiscoveryProvider(computers: []), clock: FixedClock(), owner: owner.authentication
+        )
+        let editor = try #require(library.editor(for: computer.id))
+        let stricter = try #require(library.editor(for: computer.id))
+        library.delete(computer.id)
+        if check != .unavailable {
+            #expect(await editor.save() == nil)
+            #expect(editor.problem != nil && owner.asked == 1 && library.isEmpty)
+            owner.agrees = true
+        }
+        #expect(await editor.save() == computer)
+        #expect(owner.asked == (check == .unavailable ? 0 : 2))
+
+        // One that will require them needs no question.
+        library.delete(computer.id)
+        owner.agrees = false
+        stricter.configuration.passwordProtection.requiresUserPresence = true
+        #expect(await stricter.save() != nil)
+        #expect(owner.asked == (check == .unavailable ? 0 : 2))
     }
 
     /// The passcode was removed since: nobody can be asked, and nothing can be required.

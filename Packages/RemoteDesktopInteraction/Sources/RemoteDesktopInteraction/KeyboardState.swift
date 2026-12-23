@@ -62,6 +62,11 @@ public struct KeyboardState: Sendable, Hashable {
     /// No key is held. Caps lock and latched modifiers are not keys held here.
     public var isEmpty: Bool { presses.isEmpty }
 
+    /// On how many of the keyboards the key is down.
+    public func pressCount(of key: KeyCode) -> Int {
+        presses.count { $0.key == key }
+    }
+
     /// A key went down.
     ///
     /// Returns the events to send: nothing for an auto-repeat (the key is already down from that

@@ -2796,8 +2796,12 @@ public final class SessionModel: Identifiable {
         for effect in effects {
             switch effect {
             case .trackpad(let samples): runTouches(samples, on: .deck)
-            case .keyDown(let key), .modifierTapped(let key): pressDeckKey(key)
-            case .keyUp(let key): keyUp(key.key)
+            case .keyDown(let key): holdDeckKey(key)
+            case .modifierTapped(let key): pressDeckKey(key)
+            case .keyUp(let key):
+                // A key still held would go on repeating without the modifier: ⌘C, then "ccc".
+                if case .modifier = key.role { keyRepeat?.cancel() }
+                keyUp(key.key)
             }
         }
         if uiState.deckTrackpadGrowth != deckTouches.growth { uiState.deckTrackpadGrowth = deckTouches.growth }
@@ -2805,7 +2809,7 @@ public final class SessionModel: Identifiable {
         scheduleTimer()
     }
 
-    /// Touch and accessibility activation share the same feedback boundary.
+    /// A tap: a modifier latches. Touch and accessibility activation share the same feedback boundary.
     public func pressDeckKey(_ key: MacKeyboardLayout.Key) {
         guard acceptsInput else { return }
         if isOmarchyMenuKey(key) {
@@ -2818,6 +2822,16 @@ public final class SessionModel: Identifiable {
         } else {
             guard beginKeyPress(key.key, source: .onScreen) else { return }
         }
+        onDeckKey?(key.key)
+    }
+
+    /// A finger holds a modifier as a hardware keyboard would, and takes over from its latch: lifting
+    /// leaves it off. Every other key is pressed as by a tap, until its key-up.
+    private func holdDeckKey(_ key: MacKeyboardLayout.Key) {
+        guard case .modifier(let modifier) = key.role, !isOmarchyMenuKey(key) else { return pressDeckKey(key) }
+        guard acceptsInput else { return }
+        keyDown(key.key)
+        send(updateLatch { $0.setState(.off, for: modifier, side: key.modifierSide) })
         onDeckKey?(key.key)
     }
 
@@ -3674,7 +3688,11 @@ public final class SessionModel: Identifiable {
 
     private func sendKeyPresses(_ events: [InputEvent]) {
         for event in events {
-            if case .key(let key) = event, let flag = key.key?.modifier, keyboard.latchedModifiers.contains(flag) { continue }
+            // A modifier down in several places, latched or on another keyboard, is one press there.
+            if case .key(let event) = event, let key = event.key, let flag = key.modifier {
+                let elsewhere = keyboard.pressCount(of: key) - (event.phase == .down ? 1 : 0)
+                if elsewhere > 0 || keyboard.latchedModifiers.contains(flag) { continue }
+            }
             deliver(event)
         }
     }
