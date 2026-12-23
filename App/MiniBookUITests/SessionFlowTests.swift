@@ -596,7 +596,10 @@ final class SessionFlowTests: XCTestCase {
             ["mac", "both", "omarchy"].filter { app.buttons["app-icon-\($0)"].isSelected }
         }
         func choose(_ icon: String, in app: XCUIApplication) {
-            app.buttons["app-icon-\(icon)"].waitToExist().tap()
+            let button = app.buttons["app-icon-\(icon)"].waitToExist()
+            button.tap()
+            // The last alert can cover the icons for seconds after its button has gone, and take the tap.
+            if !button.wait(for: \.isSelected, toEqual: true, timeout: 3) { button.tap() }
             // The system says that the icon has changed.
             let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
             let confirm = springboard.alerts.buttons["OK"].waitToExist()
@@ -604,7 +607,7 @@ final class SessionFlowTests: XCTestCase {
             // A tap while the alert is still arriving is lost.
             if !confirm.waitForNonExistence(timeout: 3) { confirm.tap() }
             XCTAssertTrue(confirm.waitForNonExistence(timeout: 5), "the system’s alert stayed")
-            XCTAssertTrue(app.buttons["app-icon-\(icon)"].wait(for: \.isSelected, toEqual: true, timeout: 5))
+            XCTAssertTrue(button.isSelected)
         }
 
         var app = openIcons()
