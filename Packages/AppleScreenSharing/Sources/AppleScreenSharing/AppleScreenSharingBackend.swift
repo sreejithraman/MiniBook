@@ -121,6 +121,7 @@ public struct AppleScreenSharingBackend: RemoteDesktopBackend {
         let transport = request.transport
         let host = transport.peer.host
         var previousFailure: String?
+        var isPreviousAnswerTooLong = false
 
         for attempt in 1...3 {
             // A refused login leaves the connection unusable, so each attempt is a new connection.
@@ -170,7 +171,8 @@ public struct AppleScreenSharingBackend: RemoteDesktopBackend {
             }
 
             let prompt = SessionPrompt.credentials(CredentialRequest(
-                context: .remoteDesktop(host: host), attempt: attempt, previousFailure: previousFailure
+                context: .remoteDesktop(host: host), attempt: attempt, previousFailure: previousFailure,
+                isPreviousAnswerTooLong: isPreviousAnswerTooLong
             ))
             guard case .credentials(let username, let password) = await request.prompts.resolve(prompt) else {
                 await connection.close()
@@ -180,6 +182,7 @@ public struct AppleScreenSharingBackend: RemoteDesktopBackend {
             // The opening exchange is a few bytes; the time goes on the login's key agreement.
             // Choosing a session waits on people, so it runs outside the handshake's time limit.
             request.progress(.authenticating)
+            isPreviousAnswerTooLong = false
             let established: ARDConnection.Established
             var pictureTimeout = firstPictureTimeout
             do {
@@ -205,6 +208,7 @@ public struct AppleScreenSharingBackend: RemoteDesktopBackend {
                     continue
                 case .credentialTooLong:
                     previousFailure = String(localized: "The user name and password must each be shorter than 64 bytes.", bundle: #bundle)
+                    isPreviousAnswerTooLong = true
                     continue
                 case .timedOut:
                     throw .timedOut(phase: .negotiating)

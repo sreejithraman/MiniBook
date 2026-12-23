@@ -32,19 +32,23 @@ private final class PasswordList: PromptHandler {
     }
 }
 
-/// Signs in as "tester" and answers session-select prompts from a list, remembering them.
+/// Signs in once as "tester" and answers session-select prompts from a list, remembering what was asked.
 private final class SessionChoices: PromptHandler {
     let choices: Mutex<[SessionChoice?]>
     let asked = Mutex<[SessionSelectRequest]>([])
+    let password: String
+    let logins = Mutex<[CredentialRequest]>([])
 
-    init(_ choices: [SessionChoice?]) {
+    init(_ choices: [SessionChoice?], password: String = "s3cret") {
         self.choices = Mutex(choices)
+        self.password = password
     }
 
     func resolve(_ prompt: SessionPrompt) async -> PromptResponse {
         switch prompt {
         case .credentials(let request):
-            return request.attempt > 1 ? .cancel : .credentials(username: "tester", password: "s3cret")
+            logins.withLock { $0.append(request) }
+            return request.attempt > 1 ? .cancel : .credentials(username: "tester", password: password)
         case .sessionSelect(let request):
             asked.withLock { $0.append(request) }
             let next: SessionChoice?? = choices.withLock { $0.isEmpty ? nil : $0.removeFirst() }
@@ -242,6 +246,7 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
         #expect(asked.map(\.attempt) == [1, 2])
         #expect(asked.first?.previousFailure == nil)
         #expect(asked.last?.previousFailure != nil)
+        #expect(asked.last?.isPreviousAnswerTooLong == false)
         #expect(asked.first?.context == .remoteDesktop(host: "scripted-mac.test"))
         // A refused login ends the connection, so the second try is a second one.
         #expect(transport.macs.withLock { $0.count } == 2)
@@ -1321,6 +1326,19 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
         #expect(record.0.allSatisfy { $0.viewerName == "Grace’s iPhone" })
         #expect(record.1.map { [$0.username, $0.password] } == [["tester", "s3cret"]])
         await session.disconnect()
+    }
+
+    /// The Mac accepts a password of any length, but not to log in to a session of one's own: it is
+    /// asked for again without having been wrong.
+    @Test func aPasswordTooLongForASessionOfOnesOwnWasNotTurnedDown() async throws {
+        var macOptions = ScriptedMac.Options()
+        macOptions.consoleUser = "Ada"
+        macOptions.password = String(repeating: "p", count: 64)
+        let prompts = SessionChoices([.logInAsSelf], password: macOptions.password)
+        await #expect(throws: ConnectionFailure.cancelled) {
+            _ = try await AppleScreenSharingBackend().connect(request(ScriptedMacTransport(options: macOptions), prompts: prompts))
+        }
+        #expect(prompts.logins.withLock { $0.map(\.isPreviousAnswerTooLong) } == [false, true])
     }
 
     @Test func turningDownTheChoiceCancels() async {

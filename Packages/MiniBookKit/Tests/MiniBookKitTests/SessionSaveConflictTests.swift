@@ -214,11 +214,12 @@ import Testing
         #expect(try fixture.secrets.secret(for: key, access: await granted()) == (isReplaced ? "new" : "wrong"))
     }
 
-    /// Only the user name was wrong, and was corrected in another window.
-    @Test func aPasswordTurnedDownForAnotherUserNameStays() async throws {
+    /// Only the user name was wrong, and was corrected or cleared in another window.
+    @Test(arguments: ["edited", ""])
+    func aPasswordTurnedDownForAnotherUserNameStays(username: String) async throws {
         let (fixture, model) = try await turnedDown()
         var edited = fixture.computer
-        edited.username = "edited"
+        edited.username = username
         fixture.repository.save(edited, now: Date())
         try await signIn(model)
         #expect(try fixture.secrets.secret(for: .remoteDesktopPassword(for: edited)) == "wrong")
@@ -250,6 +251,24 @@ import Testing
         model.perform(.editCredentials)
         try await signIn(model)
         #expect(try fixture.secrets.secret(for: key) == "another")
+    }
+
+    /// The Mac accepted it, but logging in to a session of one's own takes only shorter ones.
+    @Test func aSavedPasswordThatWasOnlyTooLongStays() async throws {
+        let fixture = try Fixture(savePassword: false)
+        let key = SecretKey.remoteDesktopPassword(for: fixture.computer)
+        try fixture.secrets.setSecret("long", for: key)
+        let model = fixture.makeModel()
+        var request = CredentialRequest(context: .remoteDesktop(host: fixture.computer.host), kind: .usernameAndPassword)
+        #expect(await model.prompts.resolve(.credentials(request)) == .credentials(username: "demo", password: "long"))
+        request.attempt = 2
+        request.isPreviousAnswerTooLong = true
+        let answer = Task { [request] in await model.prompts.resolve(.credentials(request)) }
+        try await waitUntil { model.prompts.pending != nil }
+        model.prompts.reply(.credentials(username: "other", password: "short"), remember: false)
+        _ = await answer.value
+        model.prompts.connectionSucceeded()
+        #expect(try fixture.secrets.secret(for: key) == "long")
     }
 
     /// What was to be remembered couldn't be saved: the one turned down isn't offered again.

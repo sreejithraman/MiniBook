@@ -41,6 +41,8 @@ public final class PromptBroker: PromptHandler, FallbackPromptHandler, SecretAcc
         var revision: SecretRevision?
         /// The account it was sent for.
         var username: String
+        /// The computer named no account of its own then: this one was typed.
+        var isForTypedAccount: Bool
         /// Read from where it is saved, rather than typed this session and then saved.
         var wasRead: Bool
     }
@@ -159,11 +161,13 @@ public final class PromptBroker: PromptHandler, FallbackPromptHandler, SecretAcc
                     sessionCredentials[key] = saved
                     // Only if it is still what is saved, now that nothing waits.
                     let revision = savedSecret(key) == saved.password ? savedRevision(key) : nil
-                    sentSaved[key] = SentPassword(revision: revision, username: saved.username, wasRead: true)
+                    sentSaved[key] = SentPassword(
+                        revision: revision, username: saved.username, isForTypedAccount: usernameNow?(key) == "", wasRead: true
+                    )
                     return .credentials(username: saved.username, password: saved.password)
                 }
             } else {
-                forgetSent(key)
+                forgetSent(key, wasTurnedDown: !request.isPreviousAnswerTooLong)
             }
         case .keyPassphrase(let request):
             if request.attempt == 1 {
@@ -193,12 +197,12 @@ public final class PromptBroker: PromptHandler, FallbackPromptHandler, SecretAcc
         return await present(prompt, fromFallbackRung: onFallbackRung)
     }
 
-    /// What was sent is wrong. Forgets it so that it is not offered again; a saved one stays saved
-    /// until something else has worked.
-    private func forgetSent(_ key: SecretKey) {
+    /// What was sent is wrong, or of no use here. Forgets it so that it is not offered again; a saved
+    /// one that was turned down stays saved until something else has worked.
+    private func forgetSent(_ key: SecretKey, wasTurnedDown: Bool = true) {
         if let sent = sentSaved.removeValue(forKey: key) {
             staleSaved.insert(key)
-            toRemove[key] = sent
+            if wasTurnedDown { toRemove[key] = sent }
         }
         sessionCredentials[key] = nil
         toRemember[key] = nil
@@ -242,9 +246,8 @@ public final class PromptBroker: PromptHandler, FallbackPromptHandler, SecretAcc
     /// Whether what is saved for `key` is still what was sent, for the same account.
     private func isStillSaved(_ sent: SentPassword, for key: SecretKey) -> Bool {
         guard let revision = sent.revision, revision == savedRevision(key) else { return false }
-        // Without a user name of its own, a computer gets the one typed.
-        guard let username = usernameNow?(key), !username.isEmpty else { return true }
-        return username == sent.username
+        guard let username = usernameNow?(key) else { return true }
+        return username == sent.username || username.isEmpty && sent.isForTypedAccount
     }
 
     private func present(_ prompt: SessionPrompt, fromFallbackRung: Bool) async -> PromptResponse {
@@ -357,7 +360,9 @@ public final class PromptBroker: PromptHandler, FallbackPromptHandler, SecretAcc
             guard let protection = protectionForRemembering.map({ $0(key) }) ?? computer.passwordProtection else { continue }
             if (try? secrets.setSecret(credentials.password, for: key, protection: protection)) != nil {
                 let username = sessionCredentials[key]?.username ?? credentials.username
-                sentSaved[key] = SentPassword(revision: savedRevision(key), username: username, wasRead: false)
+                sentSaved[key] = SentPassword(
+                    revision: savedRevision(key), username: username, isForTypedAccount: usernameNow?(key) == "", wasRead: false
+                )
                 staleSaved.remove(key)
                 toRemove[key] = nil
             }
