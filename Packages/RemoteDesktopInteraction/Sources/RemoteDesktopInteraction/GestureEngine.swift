@@ -874,20 +874,11 @@ struct GestureEngine: Sendable, Hashable {
         secondaryClick(at: pending.position, &context, &out)
     }
 
-    /// Three fingers swiped: what a Mac does with the same swipe (with its default settings).
     private mutating func threeFingerSwipe(_ travel: ViewVector, _ context: inout InteractionContext, _ out: inout [InteractionEffect]) {
         firePendingSecondaryClick(&context, &out)
         lastTap = nil
         guard context.target != nil else { return }
-        let id: String
-        if abs(travel.dx) > abs(travel.dy) {
-            // Fingers going left bring in the space on the right, as on a Mac trackpad.
-            id = travel.dx < 0 ? "system.spaceRight" : "system.spaceLeft"
-        } else {
-            id = travel.dy < 0 ? "system.missionControl" : "system.appWindows"
-        }
-        guard let shortcut = ShortcutCatalog.all.first(where: { $0.id == id }) else { return }
-        out += shortcut.events.map { .input($0) }
+        out.append(.threeFingerSwipe(abs(travel.dx) > abs(travel.dy) ? (travel.dx < 0 ? .left : .right) : (travel.dy < 0 ? .up : .down)))
     }
 
     private mutating func settleZoom(_ context: inout InteractionContext, _ out: inout [InteractionEffect]) {

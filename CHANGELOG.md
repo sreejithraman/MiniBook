@@ -83,6 +83,9 @@ made from the section for its version, so write entries as plain text for tester
 - On an Omarchy desktop, Keyboard Shortcuts in More now lists Omarchy's own shortcuts, such as
   Keybindings, Clipboard Manager and Scratchpad, instead of a Mac's. With a keyboard attached to an iPad,
   so does the menu bar.
+- On an Omarchy desktop, swiping with three fingers on the trackpad now does what it does on Omarchy's own:
+  right for the next workspace, left for the previous one, up for the console and down for the Omarchy
+  menu. Before, it sent a Mac's shortcuts.
 - On an Omarchy desktop, the toolbar's Launcher button is now called Apps, as in Omarchy, with a grid
   instead of a magnifying glass.
 - On an Omarchy desktop, the button that changes workspace and the button for the Workspaces page no

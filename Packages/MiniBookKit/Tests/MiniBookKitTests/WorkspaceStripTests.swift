@@ -640,6 +640,44 @@ private final class HeldFiles: FileTransfer {
         last.disconnect()
     }
 
+    private func swipe(_ model: SessionModel, _ dx: Double, _ dy: Double) {
+        model.setDeckLayout(DeckLayout(in: ViewSize(width: 657, height: 420)), showsKeys: false)
+        for (phase, moved, time) in [(TouchSample.Phase.began, 0.0, 1.0), (.moved, 1, 1.1), (.ended, 1, 1.2)] {
+            model.handleTouches((1...3).map {
+                TouchSample(id: $0, phase: phase, location: ViewPoint(x: 200 + Double($0) * 50 + dx * moved, y: 200 + dy * moved), timestamp: time)
+            }, on: .deck)
+        }
+    }
+
+    @Test func threeFingersSwipeAsOnTheDesktopsOwnTrackpad() async throws {
+        let mac = try Fixture()
+        let onMac = try await docked(mac)
+        for (dx, dy) in [(-60.0, 0.0), (60, 0), (0, -60), (0, 60)] { swipe(onMac, dx, dy) }
+        #expect(keys(mac.backend.sessions[0]) == [.leftControl, .rightArrow, .leftControl, .leftArrow, .leftControl, .upArrow, .leftControl, .downArrow])
+        onMac.disconnect()
+
+        let omarchy = try Fixture([Self.omarchy()])
+        let model = try await docked(omarchy)
+        for (dx, dy) in [(-60.0, 0.0), (60, 0), (0, -60), (0, 60)] { swipe(model, dx, dy) }
+        #expect(keys(omarchy.backend.sessions[0]) == [
+            .leftShift, .leftCommand, .tab, .leftCommand, .tab, .leftCommand, .graveAccent, .leftCommand, .space,
+        ])
+        model.disconnect()
+    }
+
+    @Test func withSSHSwipesGoToTheWorkspaceNextDoor() async throws {
+        let (fixture, _) = try Self.withSSH()
+        let model = try await docked(fixture)
+        defer { model.disconnect() }
+        model.setShowsWindows(true)
+        try await trust(model)
+        for (dx, workspace) in [(-60.0, 1), (60, 2), (60, 3), (-60, 2)] {
+            swipe(model, dx, 0)
+            #expect(model.desk.state?.currentWorkspace == workspace)
+        }
+        #expect(keys(fixture.backend.sessions[0]).isEmpty)
+    }
+
     /// The combination was asked for, not what Omarchy does with it.
     @Test func aRecordedCombinationIsPressedEvenWhereAWindowActionHasItsKeys() async throws {
         let (fixture, _) = try Self.withSSH()

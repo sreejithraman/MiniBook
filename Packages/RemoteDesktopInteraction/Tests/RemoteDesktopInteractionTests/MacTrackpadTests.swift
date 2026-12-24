@@ -126,12 +126,9 @@ private extension [InteractionEffect] {
     }
 
     @Test(arguments: [
-        (0.0, -60.0, KeyCode.upArrow),      // up: Mission Control
-        (0.0, 60.0, KeyCode.downArrow),     // down: Application Windows
-        (-60.0, 0.0, KeyCode.rightArrow),   // left: the space on the right
-        (60.0, 0.0, KeyCode.leftArrow),     // right: the space on the left
+        (0.0, -60.0, SwipeDirection.up), (0.0, 60.0, .down), (-60.0, 0.0, .left), (60.0, 0.0, .right),
     ])
-    func threeFingerSwipesWorkTheSpaces(dx: Double, dy: Double, key: KeyCode) {
+    func threeFingerSwipesAreReportedOnce(dx: Double, dy: Double, direction: SwipeDirection) {
         var rig = Rig(macTrackpad())
         rig.down(0, 100, 150, at: 0)
         rig.down(1, 140, 150, at: 0.01)
@@ -139,10 +136,8 @@ private extension [InteractionEffect] {
         rig.send((0...2).map { sample($0, .moved, 100 + Double($0) * 40 + dx, 150 + dy, 0.1) })
         rig.send((0...2).map { sample($0, .ended, 100 + Double($0) * 40 + dx, 150 + dy, 0.2) })
 
-        let keys = rig.log.keys
-        #expect(keys.map(\.key) == [.leftControl, key, key, .leftControl])
-        #expect(keys.map(\.phase) == [.down, .down, .up, .up])
-        #expect(rig.log.gestures.isEmpty)
+        #expect(rig.log.filter { if case .threeFingerSwipe = $0 { true } else { false } } == [.threeFingerSwipe(direction)])
+        #expect(rig.log.keys.isEmpty && rig.log.gestures.isEmpty)
         #expect(rig.interpreter.isIdle)
     }
 
@@ -172,7 +167,7 @@ private extension [InteractionEffect] {
     /// other under a finger: only how the fingers move may count, not where on the surface they are.
     @Test(arguments: [ViewVector(dx: 700, dy: 40), ViewVector(dx: -90, dy: 2500)])
     func aStrokeGivesTheSameEventsWhereverOnTheSurfaceItIsMade(offset: ViewVector) {
-        func events(shiftedBy shift: ViewVector) -> [InputEvent] {
+        func events(shiftedBy shift: ViewVector) -> [InteractionEffect] {
             var rig = Rig(macTrackpad())
             func at(_ id: Int, _ phase: TouchSample.Phase, _ x: Double, _ y: Double, _ time: Double) -> TouchSample {
                 sample(id, phase, x + shift.dx, y + shift.dy, time)
@@ -202,12 +197,17 @@ private extension [InteractionEffect] {
             }
             rig.send([at(0, .ended, 196, 150, 10.2), at(1, .ended, 246, 150, 10.2), at(2, .ended, 296, 150, 10.2)])
             rig.runTimers(until: 12)
-            return rig.log.inputs
+            return rig.log.filter {
+                switch $0 {
+                case .input, .threeFingerSwipe: true
+                default: false
+                }
+            }
         }
         let plain = events(shiftedBy: .zero)
-        #expect(plain.contains { if case .scroll = $0 { true } else { false } })
-        #expect(plain.contains { if case .gesture = $0 { true } else { false } })
-        #expect(plain.contains { if case .key = $0 { true } else { false } })
+        #expect(plain.contains { if case .input(.scroll) = $0 { true } else { false } })
+        #expect(plain.contains { if case .input(.gesture) = $0 { true } else { false } })
+        #expect(plain.contains(.threeFingerSwipe(.right)))
         #expect(events(shiftedBy: offset) == plain)
     }
 }

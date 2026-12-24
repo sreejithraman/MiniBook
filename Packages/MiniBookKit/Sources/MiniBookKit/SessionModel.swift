@@ -3139,10 +3139,40 @@ public final class SessionModel: Identifiable {
             case .pointerMoved: showLocalPointer()
             case .feedback(let feedback): onFeedback?(feedback)
             case .pointerPushedPastEdge(let position): pointerPushedPastEdge(to: position)
+            case .threeFingerSwipe(let direction): swiped(direction)
             }
         }
         if hadButtons || !effects.isEmpty { showLocalPointer() }
         if pressed, heldButtons.isEmpty, pointerInterpreter.heldButtons.isEmpty { consumeOneShotModifiers() }
+    }
+
+    /// Three fingers swiped on a trackpad: what the desktop's own trackpad does, with its default settings.
+    private func swiped(_ direction: SwipeDirection) {
+        guard desktopKind == .omarchy else {
+            // Fingers going left bring in the space on the right.
+            let id = switch direction {
+            case .up: "system.missionControl"
+            case .down: "system.appWindows"
+            case .left: "system.spaceRight"
+            case .right: "system.spaceLeft"
+            }
+            ShortcutCatalog.shortcut(withID: id)?.events.forEach { deliver($0) }
+            return
+        }
+        switch direction {
+        // The other way round from a Mac: right is the next workspace.
+        case .left, .right:
+            let step = direction == .left ? -1 : 1
+            if let current = desk.state?.currentWorkspace {
+                if (1...10).contains(current + step) { goToWorkspace(current + step) }
+                return
+            }
+            press(direction == .left ? OmarchyShortcut.previousWorkspace : OmarchyShortcut.nextWorkspace)
+        case .up: press(OmarchyShortcut.console)
+        case .down: press(OmarchyShortcut.menu.shortcut)
+        }
+        // Not through `run`, which settles the touches this comes from.
+        desk.shortcutSent()
     }
 
     /// The display on the monitor, while the pointer is on it.
