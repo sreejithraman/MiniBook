@@ -24,6 +24,11 @@ made from the section for its version, so write entries as plain text for tester
 - Fixed: if you chose Sleep and then opened the same Mac again straight away, from the library or with
   Siri, a widget or a control, MiniBook could end on Disconnected. Now it connects again. If the Mac is
   set up to be woken, MiniBook waits up to ten seconds for it to fall asleep, then wakes it.
+- The Computers widget and the Connect control now let iOS hide your computers' names while your iPhone
+  or iPad is locked. For the widget, this follows what you allow when locked in Settings, under Face ID
+  & Passcode or Touch ID & Passcode. Connecting still asks you to unlock first.
+- If a shortcut connects to a computer you've since deleted, it now asks you to choose one that's saved
+  in MiniBook. Before, the question said only Computer.
 - On an iPhone Duo folded like a laptop, holding ⌘, ⌥, ⌃, ⇧, fn or Super on the Mac keyboard now
   applies to every key you tap until you lift, not only the first, and to clicks on the trackpad. A
   quick tap still applies to the next key only. Holding one and lifting without pressing anything
@@ -50,11 +55,6 @@ made from the section for its version, so write entries as plain text for tester
   time. MiniBook keeps them on your device, out of backups, and deletes them when you delete the Mac, change
   its address or turn Show Apps off.
 - The Mac's battery and Sleep are now on the Apps page also where there's only room for its row of keys.
-- The Computers widget and the Connect control now let iOS hide your computers' names while your iPhone
-  or iPad is locked. For the widget, this follows what you allow when locked in Settings, under Face ID
-  & Passcode or Touch ID & Passcode. Connecting still asks you to unlock first.
-- If a shortcut connects to a computer you've since deleted, it now asks you to choose one that's saved
-  in MiniBook. Before, the question said only Computer.
 
 ## 1.2.0
 
