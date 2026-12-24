@@ -21,6 +21,9 @@ made from the section for its version, so write entries as plain text for tester
   once the apps are back.
 - Fixed: if the session ended while the Mac was falling asleep, the connection for files stayed open
   until you tapped Close.
+- Fixed: if you chose Sleep and then opened the same Mac again straight away, with Siri, a widget or a
+  control, MiniBook could end on Disconnected. Now it connects again once the Mac has gone to sleep,
+  and wakes it if it's set up to be woken.
 - On an iPhone Duo folded like a laptop, holding ⌘, ⌥, ⌃, ⇧, fn or Super on the Mac keyboard now
   applies to every key you tap until you lift, not only the first, and to clicks on the trackpad. A
   quick tap still applies to the next key only. Holding one and lifting without pressing anything

@@ -274,6 +274,8 @@ public final class SessionModel: Identifiable {
     @ObservationIgnored private var mayWake = true
     /// How often the user has asked to connect again.
     @ObservationIgnored private var timesAsked = 0
+    /// The user has asked for the Mac since it was told to sleep, with the session still there.
+    @ObservationIgnored private var isWantedAfterSleep = false
     /// The app is in the background: nothing is drawn.
     @ObservationIgnored public private(set) var isInBackground = false
     /// Nobody can see the session: the app is in the background without Picture in Picture (or it is
@@ -1599,11 +1601,14 @@ public final class SessionModel: Identifiable {
     public func sleepMac() {
         guard canSleepMac, let session else { return }
         let asked = timesAsked
+        isWantedAfterSleep = false
         Task { [weak self] in
             await self?.macDesk.sleep {
                 // The user has asked for the Mac again since, which wakes it.
                 guard let self, self.timesAsked == asked else { return }
                 self.endAsleep(session)
+                // The session goes with the Mac's sleep. Only connecting as the user asked wakes it.
+                if self.isWantedAfterSleep, case .ended = self.phase { self.reconnect() }
             }
         }
     }
@@ -1698,6 +1703,12 @@ public final class SessionModel: Identifiable {
     /// Starts over after a failure or an ended session, as the user asked.
     public func reconnect() {
         startOver(asked: true)
+    }
+
+    /// The user asked for the computer while its session was up or on its way back, from the library, Siri,
+    /// a widget or a control. Nothing to do, unless the Mac is on its way to sleep.
+    func askedForAgain() {
+        isWantedAfterSleep = true
     }
 
     /// Starts over. Only when the user asks may a computer that lost its session be woken: a Mac

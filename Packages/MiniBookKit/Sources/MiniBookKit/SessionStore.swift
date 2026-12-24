@@ -80,7 +80,8 @@ public final class SessionStore {
     }
 
     /// Opens a session with a computer and presents it; an already open one is brought back instead,
-    /// and connects again if it failed or ended, as when the Mac was put to sleep from it.
+    /// and connects again if it failed or ended, as when the Mac was put to sleep from it, or once it is
+    /// asleep if it is still on its way there.
     /// One with another computer ends: nothing would show it any more, and it would go on sharing
     /// the clipboard.
     /// `kind` is what an unsaved computer was seen to be nearby; a saved one's is remembered.
@@ -93,7 +94,7 @@ public final class SessionStore {
             presented = existing
             switch existing.phase {
             case .failed, .ended: existing.reconnect()
-            default: break
+            default: existing.askedForAgain()
             }
             return existing
         }

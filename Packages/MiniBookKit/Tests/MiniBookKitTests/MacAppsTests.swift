@@ -1215,6 +1215,53 @@ import Testing
         #expect(sessions.presented === model && fixture.backend.attempts == 2)
     }
 
+    /// Siri, a widget or a control, before the Mac has answered that it was told to sleep, with the session
+    /// still up or already lost to it: the Mac is wanted after all, and woken.
+    @Test(arguments: [false, true])
+    func askingToConnectWhileTheMacFallsAsleepConnectsAgain(afterTheSessionIsLost: Bool) async throws {
+        let scripted = ScriptedMac(), isHeld = Mutex(true), wakes = Mutex(0)
+        var fixture = try Self.fixture()
+        fixture.computer.wakeAddress = HardwareAddress("3c:22:fb:5d:9a:10")
+        fixture.repository.save(fixture.computer, now: Date(timeIntervalSince1970: 0))
+        var server = ScriptedSSHConnector.Server()
+        server.shell = { command in
+            let answer = scripted.run(command)
+            while command.contains("pmset sleepnow"), isHeld.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(5)) }
+            return answer
+        }
+        fixture.ssh = SSHServices(connector: ScriptedSSHConnector(server), hostKeys: InMemoryKnownHostsStore(), keys: SSHKeyStore(secrets: fixture.secrets))
+        let network = NetworkSurroundings(
+            reach: { _ in
+                if scripted.current.isAsleep, wakes.withLock({ $0 }) == 0 { throw TransportError.unreachable(detail: "") }
+            },
+            wake: { _, _ in wakes.withLock { $0 += 1 } }
+        )
+        let sessions = SessionStore { [fixture] in
+            var dependencies = SessionModel.Dependencies(
+                ladder: fixture.ladder, secrets: fixture.secrets, pasteboard: fixture.pasteboard,
+                clock: fixture.clock, repository: fixture.repository, defaults: fixture.defaults
+            )
+            dependencies.network = network
+            // The redial by itself is still to come.
+            dependencies.reconnection = ReconnectionPolicy(attempts: 1, initialDelay: .seconds(600), maximumDelay: .seconds(600), jitter: 0)
+            return dependencies
+        }
+        let model = sessions.open(fixture.computer)
+        defer { model.disconnect() }
+        try await waitUntil { model.phase == .connected }
+        try await showApps(in: model)
+        model.sleepMac()
+        try await waitUntil { scripted.current.isAsleep }
+        if afterTheSessionIsLost {
+            fixture.backend.sessions[0].simulateDisconnect(.connectionLost(detail: ""))
+            try await waitUntil { if case .reconnecting = model.phase { true } else { false } }
+        }
+        sessions.request(fixture.computer)
+        isHeld.withLock { $0 = false }
+        try await waitUntil(timeout: .seconds(10)) { fixture.backend.attempts == 2 && model.phase == .connected }
+        #expect(sessions.presented === model && wakes.withLock { $0 } == 1)
+    }
+
     /// The session can be lost to the Mac falling asleep before the answer that it was told to.
     @Test func aReconnectUnderWayStopsOnceTheMacIsAsleep() async throws {
         let scripted = ScriptedMac(), isHeld = Mutex(true)
@@ -1336,6 +1383,18 @@ import Testing
         #expect(model.phase == .connected && fixture.backend.attempts == 1)
         fixture.backend.sessions[0].simulateDisconnect(.connectionLost(detail: ""))
         try await waitUntil { fixture.backend.attempts == 2 && model.phase == .connected }
+    }
+
+    /// Asked for before Sleep was chosen, the Mac is still put to sleep.
+    @Test func askingToConnectCountsOnlyForTheSleepOnItsWay() async throws {
+        let scripted = ScriptedMac()
+        let (model, fixture, _) = try await showingApps { scripted.run($0) }
+        defer { model.disconnect() }
+        model.askedForAgain()
+        model.sleepMac()
+        try await waitUntil { model.phase == .ended(.userInitiated) }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(model.phase == .ended(.userInitiated) && fixture.backend.attempts == 1)
     }
 
     /// Folded like a laptop, the Apps page brings back the apps shown in an earlier session.
