@@ -214,12 +214,12 @@ import Testing
     @Test func itLooksOnlyWhileWatched() async throws {
         let asked = Mutex(0)
         let scripted = ScriptedHyprland()
-        let desk = HyprlandDesk(clock: SystemClock())
+        let desk = HyprlandDesk(clock: TurnClock())
         desk.connect(Shell { command in
             asked.withLock { $0 += 1 }
             return scripted.run(command)
         })
-        try await Task.sleep(for: .milliseconds(50))
+        try await settle()
         #expect(asked.withLock { $0 } == 0 && desk.state == nil)
         desk.beginWatching()
         desk.beginWatching()
@@ -231,19 +231,23 @@ import Testing
     }
 
     @Test func aWorkspaceIsShownAtOnceAndAnOlderAnswerDoesNotUndoIt() async throws {
-        let scripted = ScriptedHyprland()
-        let desk = HyprlandDesk(clock: SystemClock())
+        let scripted = ScriptedHyprland(), isHeld = Mutex(false), held = Mutex(0)
+        let desk = HyprlandDesk(clock: TurnClock())
         desk.connect(Shell { command in
-            // The look takes long enough to answer after the change that follows it.
+            // The look is answered after the change that follows it was asked for.
             let answer = scripted.run(command)
-            if !command.contains("dispatch") { try await Task.sleep(for: .milliseconds(80)) }
+            guard !command.contains("dispatch"), isHeld.withLock({ $0 }) else { return answer }
+            held.withLock { $0 += 1 }
+            while isHeld.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(5)) }
             return answer
         })
         #expect(await desk.look())
+        isHeld.withLock { $0 = true }
         let look = Task { await desk.look() }
-        try await Task.sleep(for: .milliseconds(10))
+        try await waitUntil { held.withLock { $0 } == 1 }
         desk.focus(workspace: 2)
         #expect(desk.state?.currentWorkspace == 2)
+        isHeld.withLock { $0 = false }
         _ = await look.value
         #expect(desk.state?.currentWorkspace == 2)
         try await waitUntil { desk.state?.focusedWindow == "0xb1" }
@@ -253,17 +257,20 @@ import Testing
     @Test func anAnswerThatArrivedBeforeTheTapDoesNotUndoItEither() async throws {
         let scripted = ScriptedHyprland()
         let (gate, opener) = AsyncStream<Void>.makeStream()
-        let isGated = Mutex(false)
-        let desk = HyprlandDesk(clock: SystemClock())
+        let isGated = Mutex(false), isWaiting = Mutex(false)
+        let desk = HyprlandDesk(clock: TurnClock())
         desk.connect(Shell { command in
             let answer = scripted.run(command)
-            if !command.contains("dispatch"), isGated.withLock({ $0 }) { for await _ in gate { break } }
+            if !command.contains("dispatch"), isGated.withLock({ $0 }) {
+                isWaiting.withLock { $0 = true }
+                for await _ in gate { break }
+            }
             return answer
         })
         #expect(await desk.look())
         isGated.withLock { $0 = true }
         let look = Task { await desk.look() }
-        try await Task.sleep(for: .milliseconds(50))
+        try await waitUntil { isWaiting.withLock { $0 } }
         opener.finish()
         // Keeps the main actor busy while the answer queues for it.
         usleep(100_000)
@@ -277,7 +284,7 @@ import Testing
         let clients = [ScriptedHyprland.Client(address: "0xa1", app: "foot", title: "", workspace: 21),
                        ScriptedHyprland.Client(address: "0xb1", app: "zed", title: "", workspace: 22)]
         let scripted = ScriptedHyprland(.init(block: 2, current: 21, clients: clients))
-        let desk = HyprlandDesk(clock: SystemClock())
+        let desk = HyprlandDesk(clock: TurnClock())
         desk.connect(Shell { scripted.run($0) })
         #expect(await desk.look())
         #expect(desk.state?.currentWorkspace == 1)
@@ -292,7 +299,7 @@ import Testing
                        ScriptedHyprland.Client(address: "0xa2", app: "zed", title: "", workspace: 21)]
         let scripted = ScriptedHyprland(.init(block: 2, current: 21, clients: clients))
         let commands = Mutex<[String]>([])
-        let desk = HyprlandDesk(clock: SystemClock())
+        let desk = HyprlandDesk(clock: TurnClock())
         desk.connect(Shell { command in
             commands.withLock { $0.append(command) }
             return scripted.run(command)
@@ -329,7 +336,7 @@ import Testing
             Client(address: "0xd3", app: "zed", title: "Notes", workspace: 3, isOffScreen: true),
         ]))
         let commands = Mutex<[String]>([])
-        let desk = HyprlandDesk(clock: SystemClock())
+        let desk = HyprlandDesk(clock: TurnClock())
         desk.connect(Shell { command in
             commands.withLock { $0.append(command) }
             return scripted.run(command)
@@ -361,7 +368,7 @@ import Testing
     @Test func aBrokenConnectionIsReportedOnce() async throws {
         let isBroken = Mutex(false)
         let scripted = ScriptedHyprland()
-        let desk = HyprlandDesk(clock: SystemClock())
+        let desk = HyprlandDesk(clock: TurnClock())
         var lost: [Bool] = []
         desk.onConnectionLost = { [unowned desk] loss, worked in
             if loss == .closed { lost.append(worked) }
@@ -385,7 +392,7 @@ import Testing
     /// is a desktop at all.
     @Test func aShortcutDuringTheFirstLookDoesNotSpoilIt() async throws {
         let scripted = ScriptedHyprland()
-        let desk = HyprlandDesk(clock: SystemClock())
+        let desk = HyprlandDesk(clock: TurnClock())
         desk.connect(Shell { command in
             try await Task.sleep(for: HyprlandDesk.shortcutDelay + .milliseconds(200))
             return scripted.run(command)
@@ -402,7 +409,7 @@ import Testing
     @Test func oneBadAnswerChangesNothingAndTheNextGoodOneIsShown() async throws {
         let isBad = Mutex(false), refuses = Mutex(false)
         let scripted = ScriptedHyprland()
-        let desk = HyprlandDesk(clock: SystemClock())
+        let desk = HyprlandDesk(clock: TurnClock())
         desk.onConnectionLost = { _, _ in Issue.record("The connection is fine.") }
         desk.connect(Shell { command in
             if refuses.withLock({ $0 }) { throw TransportError.unreachable(detail: "refused") }
@@ -442,7 +449,7 @@ import Testing
     @Test func changesAreMadeInOrderHoweverFastTheyAreAskedFor() async throws {
         let order = Mutex<[String]>([])
         let scripted = ScriptedHyprland()
-        let desk = HyprlandDesk(clock: SystemClock())
+        let desk = HyprlandDesk(clock: TurnClock())
         desk.connect(Shell { command in
             let digit = command.firstMatch(of: /workspace = ..(\d)/).map { String($0.1) }
             // The first is the slowest.
@@ -459,17 +466,20 @@ import Testing
     }
 
     @Test func everybodyWhoLooksAtOnceSharesOneLook() async throws {
-        let asked = Mutex(0)
+        let asked = Mutex(0), isHeld = Mutex(true)
         let scripted = ScriptedHyprland()
-        let desk = HyprlandDesk(clock: SystemClock())
+        let desk = HyprlandDesk(clock: TurnClock())
         desk.connect(Shell { command in
             asked.withLock { $0 += 1 }
-            try await Task.sleep(for: .milliseconds(50))
+            while isHeld.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(5)) }
             return scripted.run(command)
         })
         async let first = desk.look()
         desk.beginWatching()
         async let second = desk.look()
+        try await waitUntil { asked.withLock { $0 } > 0 }
+        try await settle()
+        isHeld.withLock { $0 = false }
         #expect(await first)
         #expect(await second)
         #expect(asked.withLock { $0 } == 1)
@@ -840,15 +850,19 @@ private final class HeldFiles: FileTransfer {
 
     /// The server can take its time to show a key nobody has trusted yet.
     @Test func aSignInUnderWayWhenTheAppLeavesWaitsForItsReturn() async throws {
-        let (fixture, connector) = try Self.withSSH { $0.delay = .milliseconds(200) }
+        var (fixture, connector) = try Self.withSSH()
+        let unhurried = Unhurried(inner: connector)
+        fixture.ssh = SSHServices(connector: unhurried, hostKeys: InMemoryKnownHostsStore(), keys: SSHKeyStore(secrets: fixture.secrets))
         let model = try await docked(fixture)
         defer { model.disconnect() }
         model.setShowsWindows(true)
-        try await waitUntil { connector.logins.count == 1 }
+        try await waitUntil { unhurried.entered.withLock { $0 } == 1 }
         model.pictureInPictureChanged(isActive: true)
         model.sceneDidResignActive()
         model.sceneDidEnterBackground()
-        try await Task.sleep(for: .milliseconds(400))
+        unhurried.open()
+        try await waitUntil { connector.logins.count == 1 }
+        try await settle()
         #expect(model.prompts.pending == nil && !model.showsWindows)
         // Opened flat, there is nowhere to show them yet.
         model.setDeckDocked(false)
@@ -1115,18 +1129,22 @@ private final class HeldFiles: FileTransfer {
         let logins = connector.logins.count
         fixture.backend.sessions[0].simulateDisconnect(.connectionLost(detail: ""))
         try await waitUntil { fixture.backend.attempts == 2 && model.phase == .connected }
-        try await Task.sleep(for: .milliseconds(100))
+        try await settle()
         #expect(!model.showsWindows && connector.logins.count == logins)
     }
 
-    /// Gives up on a command at once, and is otherwise a real clock.
+    /// Gives up on a command soon where one hangs, and hurries a few other waits.
     private struct HastyClock: AppClock {
+        var hangs: @Sendable () -> Bool = { false }
         var now: Date { Date() }
         var uptime: Double { ProcessInfo.processInfo.systemUptime }
         func sleep(for duration: Duration) async throws {
-            let hurried: [Duration: Duration] = await [HyprlandDesk.patience: .milliseconds(30), HyprlandDesk.interval: .milliseconds(10), SessionModel.setupDelay: .milliseconds(10),
-                                                         SessionModel.terminalDelay: .milliseconds(10)]
-            try await Task.sleep(for: hurried[duration] ?? duration)
+            if await duration == HyprlandDesk.patience {
+                while !hangs() { try await Task.sleep(for: .milliseconds(5)) }
+                return try await TurnClock().sleep(for: .milliseconds(30))
+            }
+            let hurries = await [HyprlandDesk.interval, SessionModel.setupDelay, SessionModel.terminalDelay].contains(duration)
+            try await TurnClock().sleep(for: hurries ? .milliseconds(10) : duration)
         }
     }
 
@@ -1139,11 +1157,11 @@ private final class HeldFiles: FileTransfer {
         var (fixture, connector) = try Self.withSSH {
             $0.files = files
             $0.shell = { command in
-                if hangs.withLock({ $0 }) { try await Task.sleep(for: .seconds(60)) }
+                if hangs.withLock({ $0 }) { try await Task.sleep(for: .seconds(600)) }
                 return scripted.run(command)
             }
         }
-        fixture.clock = HastyClock()
+        fixture.clock = HastyClock { hangs.withLock { $0 } }
         let model = try await docked(fixture)
         defer { model.disconnect() }
         model.desk.beginWatching()
@@ -1153,7 +1171,7 @@ private final class HeldFiles: FileTransfer {
 
         hangs.withLock { $0 = true }
         try await waitUntil { model.desk.state == nil }
-        try await Task.sleep(for: .milliseconds(150))
+        try await settle()
         #expect(model.files.isSignedIn && connector.logins.count == 1)
 
         let file = FileManager.default.temporaryDirectory.appending(path: "strip-\(UUID().uuidString).txt")
@@ -1165,7 +1183,7 @@ private final class HeldFiles: FileTransfer {
         model.sceneDidEnterBackground()
         model.sceneWillEnterForeground()
         model.sceneDidBecomeActive()
-        try await Task.sleep(for: .milliseconds(150))
+        try await settle()
         #expect(model.files.isSignedIn && connector.handles[0].isClosed == false)
 
         files.finish()

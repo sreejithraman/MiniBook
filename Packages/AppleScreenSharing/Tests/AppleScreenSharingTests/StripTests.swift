@@ -52,9 +52,7 @@ import Testing
         offer.videos[0].tilesPerFrame = 4
         try peer.receiver.beginStream(offer)
         let sender = try SRTPSession(direction: .outbound, masterKey: offer.videos[0].keys.serverToViewer.bytes)
-        for index in 0..<4 where index != missing {
-            for packet in WayShareVideo.packets(index) { peer.channel.arrive(try sender.protect(packet)) }
-        }
+        peer.send(try (0..<4).filter { $0 != missing }.flatMap { WayShareVideo.packets($0) }.map { try sender.protect($0) })
         await until("the strip deadline", timeout: .seconds(1)) { peer.events.last == "loss" }
         let waiting = try #require(peer.receiver.videoStatistics(leg: 0).waitingForRestartSince)
         #expect(peer.receiver.videoStatistics(leg: 0).streamStartedAt == waiting)
@@ -64,7 +62,7 @@ import Testing
 
         // A delta that cannot be shown while waiting for the keyframe must not bring on another
         // request. Without strip 3 before it, it also expires.
-        for packet in WayShareVideo.packets(4) { peer.channel.arrive(try sender.protect(packet)) }
+        peer.send(try WayShareVideo.packets(4).map { try sender.protect($0) })
         if missing == 3 {
             await until("the delta expires", timeout: .seconds(1)) { peer.events.filter { $0 == "loss" }.count == 2 }
         }
@@ -72,12 +70,11 @@ import Testing
         #expect(peer.requests().isEmpty)
 
         // The next complete keyframe restores the prediction chain.
-        for index in 0..<4 {
-            for var packet in WayShareVideo.packets(index, start: 5) {
-                packet[3] &+= 10
-                peer.channel.arrive(try sender.protect(packet))
-            }
-        }
+        peer.send(try (0..<4).flatMap { WayShareVideo.packets($0, start: 5) }.map { data in
+            var packet = data
+            packet[3] &+= 10
+            return try sender.protect(packet)
+        })
         await peer.settle()
         #expect(peer.units.count == missing + 4)
         #expect(peer.units.suffix(4).compactMap { $0.strip?.index } == [0, 1, 2, 3])

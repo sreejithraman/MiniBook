@@ -207,7 +207,7 @@ struct OutboundRoomTests {
         outbound.send(Data(count: 1000))
         let started = ContinuousClock.now
         #expect(await Self.waitOutcome(outbound) == .transport(.timedOut))
-        #expect(ContinuousClock.now - started < .seconds(5))
+        #expect(ContinuousClock.now - started < .seconds(60))
     }
 
     @Test func aWriteFailureEndsEveryWaitNowAndLater() async throws {

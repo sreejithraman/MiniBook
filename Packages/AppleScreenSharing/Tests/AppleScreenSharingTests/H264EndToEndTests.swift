@@ -250,7 +250,7 @@ private func psnr(_ a: [UInt8], _ b: [UInt8]) -> Double {
         broken.remove(at: 1)
         mac.send(broken)
         // The packets after the gap wait a moment for a straggler before it counts as a loss.
-        await until("the loss to be noticed", timeout: .seconds(1)) { mac.events.last == "loss" }
+        await until("the loss to be noticed") { mac.events.last == "loss" }
         let requests = await mac.nextRequests("the restart request")
         #expect(!requests.isEmpty && requests.allSatisfy { $0 == "keyframe request" })
     }

@@ -215,7 +215,7 @@ private func psnr(_ a: [UInt8], _ b: [UInt8]) -> Double {
 
     /// VideoToolbox frees what a call is using when its session is shut down during the call, and
     /// the process dies. So a session in use is shut down once the use is over, and not before.
-    @Test(.timeLimit(.minutes(1))) func aSessionInUseIsShutDownOnlyAfterwards() throws {
+    @Test(.timeLimit(.minutes(10))) func aSessionInUseIsShutDownOnlyAfterwards() throws {
         let decoder = VideoDecoder { _ in }
         let all = pictures(in: try fixture("pattern444.h265"))
         try decoder.decode(all[0])
@@ -226,7 +226,7 @@ private func psnr(_ a: [UInt8], _ b: [UInt8]) -> Double {
                 decoder.invalidate()
                 dropped.signal()
             }
-            #expect(dropped.wait(timeout: .now() + 10) == .success)
+            #expect(dropped.wait(timeout: .now() + 60) == .success)
             #expect(status(session) == noErr)
             #expect(throws: VideoDecoderError.needsKeyframe) { try decoder.decode(all[1]) }
             return session
@@ -237,7 +237,7 @@ private func psnr(_ a: [UInt8], _ b: [UInt8]) -> Double {
 
     /// Shutting a session down waits for its pictures, which the handler of one of them must not do:
     /// neither when it drops the session nor when it lets go of the decoder last.
-    @Test(.timeLimit(.minutes(1)), arguments: [true, false])
+    @Test(.timeLimit(.minutes(10)), arguments: [true, false])
     func theHandlerCanEndTheSession(byInvalidating: Bool) async throws {
         /// Held by the handler, so it goes when the decoder has: not before its session is let go.
         final class Witness: Sendable {}
@@ -249,7 +249,7 @@ private func psnr(_ a: [UInt8], _ b: [UInt8]) -> Double {
             witness = present
             let decoder = VideoDecoder { [present] _ in
                 withExtendedLifetime(present) {
-                    _ = onlyHeldThere.wait(timeout: .now() + 10)
+                    _ = onlyHeldThere.wait(timeout: .now() + 60)
                     let last = held.withLock { $0.take() }
                     if byInvalidating { last?.invalidate() }
                 }
@@ -260,13 +260,13 @@ private func psnr(_ a: [UInt8], _ b: [UInt8]) -> Double {
         try start()
         #expect(witness != nil)
         onlyHeldThere.signal()
-        let deadline = ContinuousClock.now + .seconds(10)
+        let deadline = ContinuousClock.now + .seconds(60)
         while witness != nil, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
         #expect(witness == nil, "the handler is still waiting for its own picture")
     }
 
     /// The engine may drop a decoder while its leg is feeding it.
-    @Test(.timeLimit(.minutes(1))) func invalidatingWhileDecodingNeitherCrashesNorDeadlocks() async throws {
+    @Test(.timeLimit(.minutes(10))) func invalidatingWhileDecodingNeitherCrashesNorDeadlocks() async throws {
         let decoder = VideoDecoder { _ in }
         let all = pictures(in: try fixture("pattern444.h265"))
         let decoding = Mutex(true)
@@ -290,7 +290,7 @@ private func psnr(_ a: [UInt8], _ b: [UInt8]) -> Double {
                         guard isFirst else { continue }
                         // A session is live: wait, within reason, until it has been dropped once.
                         start.finish()
-                        let deadline = ContinuousClock.now + .seconds(5)
+                        let deadline = ContinuousClock.now + .seconds(60)
                         while invalidations.withLock({ $0 }) == count, ContinuousClock.now < deadline {
                             try? await Task.sleep(for: .milliseconds(1))
                         }

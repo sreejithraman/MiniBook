@@ -330,15 +330,10 @@ private let mapsEverySpace = MacSpacesScript.source != nil
         func close() async {}
     }
 
-    /// Runs ten times as fast, but looks only once unless something is asked for.
-    private struct FastClock: AppClock {
-        var interval: Duration = .seconds(600)
-        var pace = 10.0
-        var now: Date { Date() }
-        var uptime: Double { ProcessInfo.processInfo.systemUptime * pace }
-        func sleep(for duration: Duration) async throws {
-            try await Task.sleep(for: (duration == MacDesk.interval ? interval : duration) / pace)
-        }
+    /// A page looks only once unless something is asked for, and the Mac has all the time the test gives it to
+    /// answer. Every other wait is over soon.
+    private static let wait: @Sendable (Duration) -> StillClock.Wait = { [interval = MacDesk.interval, limits = [MacDesk.patience, MacDesk.iconPatience]] in
+        $0 == interval ? .endless : limits.contains($0) ? .held : .passes
     }
 
     /// Four Spaces: Safari and Mail on the first, Music full screen on the second, Xcode and another
@@ -354,7 +349,7 @@ private let mapsEverySpace = MacSpacesScript.source != nil
     }
 
     private func desk(
-        _ scripted: ScriptedMac, isWatched: Bool = true, clock: any AppClock = FastClock(), answer: (@Sendable (String) async throws -> Data)? = nil
+        _ scripted: ScriptedMac, isWatched: Bool = true, clock: any AppClock = StillClock(wait), answer: (@Sendable (String) async throws -> Data)? = nil
     ) async -> MacDesk {
         let desk = MacDesk(clock: clock)
         desk.connect(Shell(answer: answer ?? { scripted.run($0) }))
@@ -376,16 +371,17 @@ private let mapsEverySpace = MacSpacesScript.source != nil
 
     @Test func spacesAreAskedForOnlyWhileWatched() async throws {
         let scripted = ScriptedMac(Self.mac())
-        let desk = await desk(scripted, isWatched: false, clock: FastClock(interval: .milliseconds(200)))
+        let desk = await desk(scripted, isWatched: false, clock: StillClock { [interval = MacDesk.interval, wait = Self.wait] in $0 == interval ? .passes : wait($0) })
         await desk.lookAtMap()
         #expect(!scripted.current.asked.contains(where: Self.isMap) && desk.map == nil && !desk.hasMapReply)
         desk.beginWatching()
         try await waitUntil { scripted.current.asked.count(where: Self.isMap) > 2 }
         desk.endWatching()
         #expect(desk.map?.showsEverySpace == mapsEverySpace && desk.hasMapReply)
-        try await Task.sleep(for: .milliseconds(100))
+        // One asked for just before may still be on its way.
+        try await settle()
         let asked = scripted.current.asked.count
-        try await Task.sleep(for: .milliseconds(300))
+        try await settle()
         #expect(scripted.current.asked.count == asked)
     }
 
@@ -504,16 +500,16 @@ private let mapsEverySpace = MacSpacesScript.source != nil
     /// A desk on its way to Space 9 with the pointer held up, what it has pressed since, by the display that
     /// had the pointer, and how often it said that a Space was not reached.
     @MainActor private final class Trip {
-        let scripted: ScriptedMac, gate = PointerGate()
+        let scripted: ScriptedMac, clock: StillClock, gate = PointerGate()
         var desk: MacDesk!
         var pressed: [Int] = [], notReached = 0
-        init(_ scripted: ScriptedMac) { self.scripted = scripted }
+        init(_ scripted: ScriptedMac, clock: StillClock) { (self.scripted, self.clock) = (scripted, clock) }
     }
 
-    private func trip(pointerArrives: Bool = true, clock: FastClock = FastClock()) async throws -> Trip {
+    private func trip(pointerArrives: Bool = true) async throws -> Trip {
         let scripted = ScriptedMac(Self.twoDisplays())
-        let trip = Trip(scripted), gate = trip.gate
-        let desk = await desk(scripted, clock: clock) { command in
+        let trip = Trip(scripted, clock: StillClock(Self.wait)), gate = trip.gate
+        let desk = await desk(scripted, clock: trip.clock) { command in
             try await gate.pass(command)
             return !pointerArrives && Self.isPointing(command) && command.contains(#"screen.id === "D1""#) ? Data() : scripted.run(command)
         }
@@ -594,10 +590,12 @@ private let mapsEverySpace = MacSpacesScript.source != nil
     /// Asleep by itself, or cut off without a word. What it does once it wakes comes too late.
     @Test(.enabled(if: mapsEverySpace)) func aMacThatNeverAnswersIsGivenUp() async throws {
         let trip = try await trip(), desk = trip.desk!
+        #expect(desk.destination == 9 && trip.notReached == 0)
+        try await trip.clock.runOut(MacDesk.patience)
         try await waitUntil { desk.destination == nil }
         #expect(trip.notReached == 1)
         trip.gate.open()
-        try await Task.sleep(for: .milliseconds(100))
+        try await settle()
         #expect(trip.scripted.current.displays.map(\.current) == [1, 8] && trip.pressed.isEmpty)
     }
 
@@ -630,13 +628,13 @@ private let mapsEverySpace = MacSpacesScript.source != nil
         }
         #expect(desk.destination == nil)
         trip.gate.open()
-        try await Task.sleep(for: .milliseconds(150))
+        try await settle()
         #expect(scripted.current.displays.map(\.current) == [1, 8] && trip.pressed.isEmpty && trip.notReached == 0)
     }
 
-    /// Closed to see it happen. The clock keeps the usual time, so that a slow test is not late.
+    /// Closed to see it happen.
     @Test(.enabled(if: mapsEverySpace), arguments: [true, false]) func whatThePersonDoesNextLeavesATapThatWasJustMade(isClosed: Bool) async throws {
-        let trip = try await trip(clock: FastClock(pace: 1)), desk = trip.desk!
+        let trip = try await trip(), desk = trip.desk!
         if isClosed { desk.endWatching() } else { desk.personActed() }
         #expect(desk.destination == 9)
         trip.gate.open()
@@ -650,19 +648,19 @@ private let mapsEverySpace = MacSpacesScript.source != nil
         // An app that has windows on both displays would take the Mac there too.
         desk.go(to: 9, bringing: "com.apple.mail")
         if isClosed { desk.endWatching() } else { desk.personActed() }
-        try await Task.sleep(for: (isClosed ? MacDesk.closedPatience : MacDesk.busyPatience) / 10 + .milliseconds(50))
+        trip.clock.advance(by: (isClosed ? MacDesk.closedPatience : MacDesk.busyPatience) + .milliseconds(500))
         trip.gate.open()
         try await waitUntil { desk.destination == nil }
-        try await Task.sleep(for: .milliseconds(50))
+        try await settle()
         #expect(trip.scripted.current.displays.map(\.current) == [1, 8] && trip.pressed.isEmpty && trip.notReached == 1)
         #expect(!trip.scripted.current.asked.contains { $0.contains("open -b") })
     }
 
     /// Halfway there, with the page closed and the pointer moved away.
     @Test(.enabled(if: mapsEverySpace)) func theRestOfTheWayIsNotGoneLongAfterEither() async throws {
-        let scripted = ScriptedMac(Self.twoDisplays()), gate = PointerGate()
+        let scripted = ScriptedMac(Self.twoDisplays()), gate = PointerGate(), clock = StillClock(Self.wait)
         gate.open()
-        let desk = await desk(scripted) { command in
+        let desk = await desk(scripted, clock: clock) { command in
             try await gate.pass(command)
             return scripted.run(command)
         }
@@ -677,7 +675,7 @@ private let mapsEverySpace = MacSpacesScript.source != nil
         }
         desk.go(to: 10)
         try await waitUntil { presses == 1 }
-        try await Task.sleep(for: MacDesk.closedPatience / 10 + .milliseconds(50))
+        clock.advance(by: MacDesk.closedPatience + .milliseconds(500))
         gate.open()
         try await waitUntil { desk.destination == nil }
         #expect(presses == 1 && scripted.current.displays.map(\.current) == [1, 9])
@@ -686,16 +684,16 @@ private let mapsEverySpace = MacSpacesScript.source != nil
     /// The app of the window tapped has another where the Mac is, so that only keys lead there. They took long,
     /// with the person at the Mac already.
     @Test(.enabled(if: mapsEverySpace)) func anAppIsBroughtForwardOnceItsSpaceIsReachedHoweverLate() async throws {
-        let scripted = ScriptedMac(Self.mac())
-        let desk = await desk(scripted)
+        let scripted = ScriptedMac(Self.mac()), clock = StillClock(Self.wait)
+        let desk = await desk(scripted, clock: clock)
         await desk.lookAtMap()
         var notReached = 0
         desk.onNotReached = { notReached += 1 }
         press(on: desk) { step in
             scripted.press(step)
             desk.personActed()
-            // Longer than the patience for that, by the clock.
-            Thread.sleep(forTimeInterval: 0.15)
+            // Longer than the patience for that.
+            clock.advance(by: MacDesk.busyPatience)
         }
         desk.go(to: 3, bringing: "com.apple.Safari")
         try await waitUntil { desk.destination == nil && scripted.current.front == "com.apple.Safari" }
@@ -707,22 +705,22 @@ private let mapsEverySpace = MacSpacesScript.source != nil
         let scripted = ScriptedMac(Self.mac())
         let desk = await desk(scripted)
         await desk.lookAtMap()
-        var isHeldUp = true, asked = 0, presses = 0
+        var asked = 0, presses = 0
+        // Held up the first two times it asks, and the trip ends during the wait after the second.
         desk.areKeysHeldUp = {
             asked += 1
-            return isHeldUp
+            guard asked <= 2 else { return false }
+            #expect(presses == 0 && desk.destination == 3)
+            if asked == 2, isEnded { desk.endTrip() }
+            return true
         }
         press(on: desk) { step in
             presses += 1
             scripted.press(step)
         }
         desk.go(to: 3)
-        try await waitUntil { asked > 1 }
-        #expect(presses == 0 && desk.destination == 3)
-        if isEnded { desk.endTrip() }
-        isHeldUp = false
-        try await waitUntil { desk.destination == nil }
-        try await Task.sleep(for: .milliseconds(50))
+        try await waitUntil { asked >= 2 && desk.destination == nil }
+        try await settle()
         #expect(scripted.current.displays[0].current == (isEnded ? 1 : 3) && presses == (isEnded ? 0 : 2))
     }
 
@@ -731,7 +729,7 @@ private let mapsEverySpace = MacSpacesScript.source != nil
         let trip = try await trip(), desk = trip.desk!
         desk.endTrip()
         desk.go(to: 3)
-        try await Task.sleep(for: .milliseconds(60))
+        try await settle()
         #expect(trip.pressed.isEmpty && desk.destination == 3)
         trip.gate.open()
         try await waitUntil { desk.destination == nil }
@@ -819,7 +817,7 @@ private let mapsEverySpace = MacSpacesScript.source != nil
 
     /// Spaces slide one after another, long after the last key. Until then the old app may be in front.
     @Test func theAppInFrontIsNotAskedForUntilEverySlideIsOver() async throws {
-        let scripted = ScriptedMac(Self.mac()), clock = StillClock()
+        let scripted = ScriptedMac(Self.mac()), clock = StillClock { [interval = MacDesk.interval] in $0 == interval ? .endless : .held }
         let desk = await desk(scripted, clock: clock)
         defer { desk.endWatching() }
         #expect(await desk.look() && desk.state?.frontApp == "com.apple.Safari")
@@ -832,26 +830,6 @@ private let mapsEverySpace = MacSpacesScript.source != nil
         #expect(await desk.look() && desk.state?.frontApp == nil)
         clock.advance(by: MacDesk.slideDelay * 3)
         try await waitUntil { desk.state?.frontApp == "com.apple.Safari" }
-    }
-
-    /// Moves only when it is told to, and never on to the next of the looks a page takes by itself.
-    private final class StillClock: AppClock {
-        private let state = Mutex((seconds: 100.0, sleeps: [Double]()))
-        var now: Date { Date() }
-        var uptime: Double { state.withLock { $0.seconds } }
-        func advance(by duration: Duration) { state.withLock { $0.seconds += duration / .seconds(1) } }
-        func hasBegun(_ duration: Duration) -> Bool {
-            state.withLock { $0.sleeps.contains { abs($0 - duration / .seconds(1)) < 0.001 } }
-        }
-
-        func sleep(for duration: Duration) async throws {
-            let seconds = duration / .seconds(1), isNextLook = await duration == MacDesk.interval
-            let end = state.withLock { state in
-                state.sleeps.append(seconds)
-                return isNextLook ? .infinity : state.seconds + seconds
-            }
-            while uptime < end { try await Task.sleep(for: .milliseconds(2)) }
-        }
     }
 
     /// What the Mac saw during a slide is no newer for coming after it.
@@ -877,7 +855,9 @@ private let mapsEverySpace = MacSpacesScript.source != nil
     /// A slow Mac still has the old app in front once the slides should be over.
     @Test(.enabled(if: mapsEverySpace)) func theAppInFrontIsForgottenAgainOnArrival() async throws {
         let scripted = ScriptedMac(Self.mac()), isHeldUp = Mutex(false)
-        let desk = await desk(scripted) { command in
+        // The Spaces are not looked at again until the Mac has come to rest.
+        let clock = StillClock { [moving = MacDesk.movingDelay, wait = Self.wait] in $0 == moving ? .held : wait($0) }
+        let desk = await desk(scripted, clock: clock) { command in
             while command.contains("lsappinfo"), isHeldUp.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(5)) }
             return scripted.run(command)
         }
@@ -889,7 +869,11 @@ private let mapsEverySpace = MacSpacesScript.source != nil
         isHeldUp.withLock { $0 = true }
         scripted.press(.next)
         scripted.change { $0.isInMissionControl = false }
-        try await waitUntil { desk.destination == nil }
+        // A look begun while it still moved leads to one more.
+        try await waitUntil {
+            if clock.waits(for: MacDesk.movingDelay) > 0 { clock.advance(by: MacDesk.movingDelay) }
+            return desk.destination == nil
+        }
         #expect(desk.map?.isCurrent(2) == true && desk.state?.frontApp == nil)
         isHeldUp.withLock { $0 = false }
         try await waitUntil { desk.state?.frontApp == "com.apple.Music" }
@@ -1046,7 +1030,7 @@ private let mapsEverySpace = MacSpacesScript.source != nil
         desk.setPaused(true)
         desk.setPaused(false)
         desk.go(to: 2)
-        try await Task.sleep(for: .milliseconds(20))
+        try await settle()
         isHeldUp.withLock { $0 = false }
         try await waitUntil { desk.destination == nil }
         #expect(presses == 1 && scripted.current.displays[0].current == 2)
@@ -1211,14 +1195,23 @@ private let mapsEverySpace = MacSpacesScript.source != nil
 
     /// Nor does a Mac that never answers hold up the apps, or seem to be gone.
     @Test func spacesThatNeverComeHoldUpNothing() async throws {
-        let scripted = ScriptedMac(Self.mac()), losses = Mutex(0)
-        let desk = await desk(scripted) { command in
-            if Self.isMap(command) { try await Task.sleep(for: .seconds(60)) }
+        let scripted = ScriptedMac(Self.mac()), losses = Mutex(0), clock = StillClock(Self.wait), asked = Mutex(0)
+        let desk = await desk(scripted, clock: clock) { command in
+            if Self.isMap(command) {
+                asked.withLock { $0 += 1 }
+                try await Task.sleep(for: .seconds(600))
+            }
             return scripted.run(command)
         }
         desk.onConnectionLost = { _, _ in losses.withLock { $0 += 1 } }
         defer { desk.endWatching() }
-        try await waitUntil(timeout: .seconds(30)) { desk.hasMapReply }
+        // Every Space, and then only what documented calls tell.
+        for attempt in mapsEverySpace ? 1...2 : 1...1 {
+            try await waitUntil { asked.withLock { $0 } == attempt }
+            #expect(!desk.hasMapReply)
+            try await clock.runOut(MacDesk.patience)
+        }
+        try await waitUntil { desk.hasMapReply }
         #expect(await desk.look() && desk.state != nil && desk.map == nil && losses.withLock { $0 } == 0)
     }
 

@@ -1075,7 +1075,19 @@ final class ScriptedMac: Sendable {
                 }
             }
         }
-        guard clear.isEmpty else { throw Failure.unexpected("the viewer went on in clear after asking for records") }
+        // A viewer that has wayshare's keys seals what it sends right behind its switch, and a slow
+        // reader gets both at once. A Mac's viewer has no keys yet, so it must send nothing.
+        var behindTheSwitch: Data?
+        if !clear.isEmpty {
+            guard options.isWayshare, keys != nil else { throw Failure.unexpected("the viewer went on in clear after asking for records") }
+            let count = clear.count
+            behindTheSwitch = try clear.parse { (reader: inout WireReader) throws(WireError) in try reader.take(count) }
+        }
+        func nextChunk() async throws -> Data? {
+            defer { behindTheSwitch = nil }
+            if let behindTheSwitch { return behindTheSwitch }
+            return try await stream.read(upTo: 65536)
+        }
         if !options.isWayshare, wrapKey != nil { try await stream.write(try rekey()) }
 
         let writer = Task { [self, keys] in
@@ -1143,7 +1155,7 @@ final class ScriptedMac: Sendable {
         let inputKey = options.takesEncryptedInput && !options.isWayshare ? keys?.key : nil
         // The viewer's drag over the picture: its token, and whether its button has gone down.
         var viewerDrag: (token: UInt32, isHeld: Bool)?
-        while let chunk = try await stream.read(upTo: 65536) {
+        while let chunk = try await nextChunk() {
             if let opener {
                 ciphertext.append(chunk)
                 try opener.open(from: &ciphertext, into: &plaintext)

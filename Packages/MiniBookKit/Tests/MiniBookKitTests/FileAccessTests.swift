@@ -32,19 +32,32 @@ private struct StubFiles: FileTransfer {
     }
 }
 
-/// Takes a moment to connect and cannot be hurried by cancellation, like a handshake in flight.
-private final class Unhurried: SSHConnecting {
+/// Connects once it is opened, and cannot be hurried by cancellation, like a handshake in flight.
+final class Unhurried: SSHConnecting {
     let inner: ScriptedSSHConnector
     let entered = Mutex(0)
+    private let state = Mutex((isOpen: false, waiting: [CheckedContinuation<Void, Never>]()))
 
     init(inner: ScriptedSSHConnector) {
         self.inner = inner
     }
 
+    func open() {
+        let waiting = state.withLock { state in
+            defer { state = (true, []) }
+            return state.waiting
+        }
+        for continuation in waiting { continuation.resume() }
+    }
+
     func connect(_ login: SSHLogin, prompts: any PromptHandler, hostKeys: any HostKeyStore) async throws(SSHConnectionError) -> any SSHSessionHandle {
         entered.withLock { $0 += 1 }
         await withCheckedContinuation { continuation in
-            DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(30)) { continuation.resume() }
+            let isOpen = state.withLock { state in
+                if !state.isOpen { state.waiting.append(continuation) }
+                return state.isOpen
+            }
+            if isOpen { continuation.resume() }
         }
         return try await inner.connect(login, prompts: prompts, hostKeys: hostKeys)
     }
@@ -360,6 +373,7 @@ private final class Unhurried: SSHConnecting {
         try await waitUntil { unhurried.entered.withLock { $0 } == 2 }
         model.sessionEnded()
         #expect(model.state == .unavailable("Not connected."))
+        unhurried.open()
         try await waitUntil { rig.connector.handles.count == 2 && rig.connector.handles.allSatisfy(\.isClosed) }
         #expect(model.transfer == nil && rig.signedIn == 0)
         #expect(model.state == .unavailable("Not connected."))
@@ -376,8 +390,9 @@ private final class Unhurried: SSHConnecting {
         model.signIn()
         try await waitUntil { unhurried.entered.withLock { $0 } == 1 }
         model.signOut()
+        unhurried.open()
         try await waitUntil { rig.connector.logins.count == 1 }
-        try await Task.sleep(for: .milliseconds(50))
+        try await settle()
         #expect(prompts.seen.isEmpty && rig.connector.handles.isEmpty)
     }
 

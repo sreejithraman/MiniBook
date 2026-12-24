@@ -33,9 +33,9 @@ final class FakeChannel: DatagramChannel, @unchecked Sendable {
     var sent: [Data] { lock.withLock { sentPackets.map(\.payload) } }
     var sentWithTimes: [(payload: Data, at: ContinuousClock.Instant)] { lock.withLock { sentPackets } }
 
-    func arrive(_ payload: Data) {
+    func arrive(_ payload: Data, at instant: ContinuousClock.Instant = .now) {
         let handler = lock.withLock { onReceive }
-        handler?(Datagram(payload: payload, receivedAt: .now))
+        handler?(Datagram(payload: payload, receivedAt: instant))
     }
 }
 
@@ -72,8 +72,8 @@ final class EventLog: Sendable {
     let restartPointArrivals = Mutex<[ContinuousClock.Instant]>([])
     /// The receiver, for the handler to acknowledge pictures as a decoder would.
     let receiver = Mutex<MediaStreamReceiver?>(nil)
-    /// Holds the handler on its first picture, as a slow decoder would.
-    let stall = Mutex<Duration?>(nil)
+    /// Holds the handler on its first picture, as a slow decoder would, until it is signalled.
+    let stall = Mutex<DispatchSemaphore?>(nil)
 }
 
 /// The Mac's end of one picture leg: it sends protected pictures and reads the viewer's requests.
@@ -127,11 +127,11 @@ final class FakeMac {
         ) { event in
             switch event {
             case .picture(let leg, let unit, let arrival):
-                if let pause = log.stall.withLock({ value -> Duration? in
+                if let stall = log.stall.withLock({ value -> DispatchSemaphore? in
                     defer { value = nil }
                     return value
-                }) {
-                    Thread.sleep(forTimeInterval: Double(pause.components.seconds) + Double(pause.components.attoseconds) / 1e18)
+                }), stall.wait(timeout: .now() + 60) == .timedOut {
+                    Issue.record("the socket waited for the handler")
                 }
                 log.units.withLock { $0.append(unit) }
                 if unit.isKeyframe || unit.isRefresh { log.restartPointArrivals.withLock { $0.append(arrival) } }
@@ -186,7 +186,7 @@ final class FakeMac {
     /// Lets the receiver's queues and holds catch up with what was sent.
     func settle() async {
         try? await Task.sleep(for: .milliseconds(40))
-        receiver.waitUntilIdle()
+        await until("the receiver to be done") { receiver.isIdle }
     }
 
     /// One frame of sound, protected, of the given payload type.
@@ -258,8 +258,11 @@ final class FakeMac {
         }
     }
 
-    func send(_ packets: [Data]) {
-        for packet in packets { channel.arrive(packet) }
+    /// All at once, as from the network's own queue: held up between two of them, the receiver would take
+    /// the ones still to come for lost.
+    func send(_ packets: [Data], over channel: FakeChannel? = nil) {
+        let channel = channel ?? self.channel, now = ContinuousClock.now
+        receiver.burst { for packet in packets { channel.arrive(packet, at: now) } }
     }
 
     /// What the viewer has sent since the last call, decrypted and named.
@@ -297,9 +300,9 @@ final class FakeMac {
     }
 
     /// Waits for the viewer's next requests that are not acknowledgements.
-    func nextRequests(_ what: String, timeout: Duration = .seconds(2)) async -> [String] {
+    func nextRequests(_ what: String) async -> [String] {
         var found: [String] = []
-        await until(what, timeout: timeout) {
+        await until(what) {
             found += requests().filter { !$0.hasPrefix("ack") }
             return !found.isEmpty
         }
@@ -549,9 +552,7 @@ final class FakeMac {
         await mac.settle()
         #expect(mac.events.count == before)
         #expect(mac.requests().allSatisfy { $0 == "keyframe request" })
-        try await Task.sleep(for: .milliseconds(350))
-        let repeats = mac.requests()
-        #expect(!repeats.isEmpty && repeats.allSatisfy { $0 == "keyframe request" })
+        #expect(await mac.nextRequests("a repeat of it").allSatisfy { $0 == "keyframe request" })
 
         mac.send(mac.picture(keyframe: true))
         let restart = mac.currentTimestamp
@@ -598,6 +599,7 @@ final class FakeMac {
         keyframe.remove(at: 5)
         keyframe.remove(at: 2)
         mac.send(keyframe)
+        let reported = ContinuousClock.now
         mac.sendSenderReport(ntpSeconds: 0xAAAA_1234, ntpFraction: 0x5678_BBBB)
         var blocks: [[UInt32]] = []
         await until("a receiver report with a block", timeout: .milliseconds(2500)) {
@@ -609,9 +611,9 @@ final class FakeMac {
         // Two of seven were lost: the running total, and the fraction since the report before.
         #expect(block[1] & 0x00ff_ffff == 2)
         #expect(UInt32(mac.lastSequence) == block[2] & 0xffff)
-        // The middle of the sender's clock, and how long it has been held: under three seconds, not zero.
+        // The middle of the sender's clock, and how long it has been held, in 65536ths of a second.
         #expect(block[4] == 0x1234_5678)
-        #expect(block[5] > 0 && block[5] < 3 * 65536)
+        #expect(block[5] > 0 && Double(block[5]) / 65536 <= (ContinuousClock.now - reported) / .seconds(1))
     }
 
     @Test func packetsUnderAnotherKeyAreCountedAndIgnored() async throws {
@@ -707,11 +709,13 @@ final class FakeMac {
     @Test func aSlowHandlerDoesNotHoldUpTheSocket() async throws {
         let mac = try await FakeMac()
         defer { mac.receiver.stop() }
-        mac.log.stall.withLock { $0 = .milliseconds(300) }
+        let stall = DispatchSemaphore(value: 0)
+        mac.log.stall.withLock { $0 = stall }
         mac.send(mac.picture(keyframe: true))
-        let began = ContinuousClock.now
-        for _ in 0..<5 { mac.send(mac.picture()) }
-        #expect(ContinuousClock.now - began < .milliseconds(150))
+        await until("the first picture") { mac.log.stall.withLock { $0 == nil } }
+        for _ in 0..<5 { for packet in mac.picture() { mac.channel.arrive(packet) } }
+        #expect(mac.events.isEmpty)
+        stall.signal()
         await until("every picture", timeout: .seconds(2)) { mac.events.count == 6 }
     }
 
@@ -719,7 +723,7 @@ final class FakeMac {
         let mac = try await FakeMac()
         defer { mac.receiver.stop() }
         let packets = (0..<6).map { _ in mac.audioPacket() }
-        for index in [0, 2, 1, 3, 5, 4] { mac.audioChannel.arrive(packets[index]) }
+        mac.send([0, 2, 1, 3, 5, 4].map { packets[$0] }, over: mac.audioChannel)
         mac.audioChannel.arrive(mac.audioPacket(payloadType: 100))
         await mac.settle()
         let timestamps = mac.log.audio.withLock { $0 }

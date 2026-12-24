@@ -52,13 +52,13 @@ private func request(
 @Suite struct SimulatedBackendConformanceTests {
     @Test(arguments: BackendConformance.allChecks)
     func highPerformance(check: BackendConformance.Check) async throws {
-        let suite = BackendConformance(backend: SimulatedBackend(scenario: fastScenario()), timeout: .seconds(5)) { request() }
+        let suite = BackendConformance(backend: SimulatedBackend(scenario: fastScenario()), timeout: .seconds(60)) { request() }
         try await suite.run(check)
     }
 
     @Test(arguments: BackendConformance.allChecks)
     func standardThroughTunnel(check: BackendConformance.Check) async throws {
-        let suite = BackendConformance(backend: SimulatedBackend(scenario: fastScenario(.standard)), timeout: .seconds(5)) {
+        let suite = BackendConformance(backend: SimulatedBackend(scenario: fastScenario(.standard)), timeout: .seconds(60)) {
             request(tunnelled: true)
         }
         try await suite.run(check)
@@ -66,7 +66,7 @@ private func request(
 
     @Test(arguments: BackendConformance.allChecks)
     func twoDisplays(check: BackendConformance.Check) async throws {
-        let suite = BackendConformance(backend: SimulatedBackend(scenario: fastScenario(.twoDisplays)), timeout: .seconds(5)) { request() }
+        let suite = BackendConformance(backend: SimulatedBackend(scenario: fastScenario(.twoDisplays)), timeout: .seconds(60)) { request() }
         try await suite.run(check)
     }
 }

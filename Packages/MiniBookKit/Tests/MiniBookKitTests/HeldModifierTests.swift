@@ -378,8 +378,10 @@ import Testing
         func finger(_ phase: TouchSample.Phase, x: Double) {
             model.handleTouches([TouchSample(id: 1, phase: phase, location: ViewPoint(x: x, y: 150), timestamp: ProcessInfo.processInfo.systemUptime)], on: .stage)
         }
+        var isLong = false
+        model.onFeedback = { if $0 == .longPress { isLong = true } }
         finger(.began, x: 200)
-        try await Task.sleep(for: .seconds(GestureConfiguration().longPressDuration + 0.05))
+        try await waitUntil { isLong }
         deck.tapTrackpad(fingers: 2)
         for x in [220.0, 240, 260] { finger(.moved, x: x) }
         finger(.ended, x: 260)

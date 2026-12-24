@@ -32,6 +32,9 @@ package actor PipeBuffer {
         close()
     }
 
+    /// Whether everything written has been read and the reader wants more.
+    package var isAwaited: Bool { buffer.isEmpty && waiter != nil }
+
     package func read(upTo maxLength: Int) async throws -> Data? {
         while buffer.isEmpty {
             if let failure { throw failure }
@@ -70,6 +73,9 @@ package final class PipeEnd: VNCTransport {
     package func write(_ data: Data) async throws {
         await outgoing.append(data)
     }
+
+    /// Whether the other end has read everything written here and waits for more.
+    package var isAwaited: Bool { get async { await outgoing.isAwaited } }
 
     package func close() async {
         closed.withLock { $0 = true }
@@ -137,6 +143,9 @@ package final class ScriptedServer: Sendable {
         /// For ``sendTwoRectanglesWaitingForInput(generation:)``: whether the key came before the
         /// second rectangle was sent.
         package var inputArrivedBetweenRectangles: Bool?
+        /// For the same: whether the client has the first half of the first rectangle and waits for the
+        /// second, which goes out once this is false again.
+        package var isHoldingUpdate = false
 
         package var encodings: [Int32] { encodingLists.last ?? [] }
     }
@@ -151,7 +160,7 @@ package final class ScriptedServer: Sendable {
         case bytes(Data)
         /// Raw pixels, in the format the client asked for when they are sent.
         case update(x: Int, y: Int, width: Int, height: Int, generation: Int)
-        case pause(Duration)
+        case hold
         /// Keep reading client messages until a key event arrives, or the time is up.
         case awaitKey(Duration, then: Data)
         case resize(width: Int, height: Int, generation: Int)
@@ -363,8 +372,9 @@ package final class ScriptedServer: Sendable {
         steps.withLock { $0.append(.resize(width: width, height: height, generation: generation)) }
     }
 
-    /// An update of two rectangles, the first sent in two halves 200 ms apart, the second only once
-    /// a key event arrives (or after two seconds). Records whether the key came in between.
+    /// An update of two rectangles, the first sent in two halves, the second half once the test
+    /// clears ``Recorded/isHoldingUpdate``, the second rectangle only once a key event arrives (or after
+    /// ten seconds). Records whether the key came in between.
     package func sendTwoRectanglesWaitingForInput(generation: Int) {
         let (width, height) = (self.width, self.height)
         let first = Self.rawRectangle(x: 0, y: 0, width: width, height: height / 2, generation: generation)
@@ -372,7 +382,7 @@ package final class ScriptedServer: Sendable {
         let start = Data([0, 0] + Self.u16(2)) + first
         let half = start.count / 2
         steps.withLock {
-            $0 += [.bytes(start.prefix(half)), .pause(.milliseconds(200)), .bytes(start.dropFirst(half)), .awaitKey(.seconds(2), then: second)]
+            $0 += [.bytes(start.prefix(half)), .hold, .bytes(start.dropFirst(half)), .awaitKey(.seconds(10), then: second)]
         }
     }
 
@@ -570,8 +580,10 @@ package final class ScriptedServer: Sendable {
                 try await write(bytes)
             case .update(let x, let y, let width, let height, let generation):
                 try await write(raw(x: x, y: y, width: width, height: height, generation: generation))
-            case .pause(let duration):
-                try await Task.sleep(for: duration)
+            case .hold:
+                while await !end.isAwaited { try await Task.sleep(for: .milliseconds(1)) }
+                recorded.withLock { $0.isHoldingUpdate = true }
+                while recorded.withLock({ $0.isHoldingUpdate }) { try await Task.sleep(for: .milliseconds(1)) }
             case .awaitKey(let timeout, let then):
                 let keysBefore = recorded.withLock { $0.keys.count }
                 func keyArrived() -> Bool { recorded.withLock { $0.keys.count } > keysBefore }

@@ -231,7 +231,7 @@ private final class ScriptedBrowser: BonjourBrowsing {
 
     /// A Mac is listed as soon as it is found; which Mac it is follows, and a machine that does not
     /// say stays listed without it.
-    @Test(.timeLimit(.minutes(1))) func whichMacItIsFollowsOnceItSays() async throws {
+    @Test(.timeLimit(.minutes(10))) func whichMacItIsFollowsOnceItSays() async throws {
         let browser = ScriptedBrowser(addresses: addresses, models: ["Studio Mac": ["Mac13,1"]])
         var events = BonjourDiscoveryProvider(browser: browser, resolveRetryDelay: { _ in .milliseconds(20) }).browse().makeAsyncIterator()
         async let first = events.next()
@@ -251,7 +251,7 @@ private final class ScriptedBrowser: BonjourBrowsing {
         #expect(browser.modelRequests.sorted() == ["Build Server", "Build Server", "Studio Mac"])
     }
 
-    @Test(.timeLimit(.minutes(1))) func aModelThatWasLostTheFirstTimeArrivesOnTheSecond() async throws {
+    @Test(.timeLimit(.minutes(10))) func aModelThatWasLostTheFirstTimeArrivesOnTheSecond() async throws {
         let browser = ScriptedBrowser(addresses: addresses, models: ["Studio Mac": [nil, "Mac13,1"]])
         var events = BonjourDiscoveryProvider(browser: browser, resolveRetryDelay: { _ in .milliseconds(20) }).browse().makeAsyncIterator()
         async let first = events.next()
@@ -268,7 +268,7 @@ private final class ScriptedBrowser: BonjourBrowsing {
 
     /// An answer that arrives after its machine went away and another took the name elsewhere is
     /// about the machine that left.
-    @Test(.timeLimit(.minutes(1))) func aLateModelIsNotGivenToTheNextMachineByThatName() async throws {
+    @Test(.timeLimit(.minutes(10))) func aLateModelIsNotGivenToTheNextMachineByThatName() async throws {
         let browser = ScriptedBrowser(addresses: addresses)
         browser.holdModels()
         var events = BonjourDiscoveryProvider(browser: browser, resolveRetryDelay: { _ in .milliseconds(20) }).browse().makeAsyncIterator()

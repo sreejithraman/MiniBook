@@ -32,18 +32,25 @@ import Testing
 
     @Test func aPasswordFieldIsOfferedOnceItKeepsFocusAndUntilItLosesIt() async throws {
         var fixture = try Fixture()
-        fixture.secureInputSettleDelay = .milliseconds(300)
+        let delay = fixture.secureInputSettleDelay
+        let clock = StillClock(runs: true) { $0 == delay ? .held : .usual }
+        fixture.clock = clock
         let model = try await fixture.connectedModel()
         let session = fixture.backend.sessions[0]
         // A Mac reports secure input for a moment right after a viewer connects.
         session.simulateNotice(.remoteSecureInput(true))
+        try await waitUntil { clock.waits(for: delay) == 1 }
         session.simulateNotice(.remoteSecureInput(false))
-        try await Task.sleep(for: .milliseconds(500))
+        try await waitUntil { clock.waits(for: delay) == 0 }
+        clock.advance(by: delay)
+        try await settle()
         #expect(model.unlockOffer == nil, "a moment's focus is not offered")
 
         session.simulateNotice(.remoteSecureInput(true))
-        try await Task.sleep(for: .milliseconds(50))
+        try await waitUntil { clock.waits(for: delay) == 1 }
+        try await settle()
         #expect(model.unlockOffer == nil, "not straight away")
+        clock.advance(by: delay)
         try await waitUntil { model.unlockOffer != nil }
         #expect(model.unlockOffer == UnlockOffer(reason: .passwordField, ownerCheck: nil))
         #expect(model.unlockOffer?.title == "Fill Password")

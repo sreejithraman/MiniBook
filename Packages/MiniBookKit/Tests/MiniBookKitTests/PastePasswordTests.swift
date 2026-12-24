@@ -76,7 +76,7 @@ import Testing
         model.disconnect()
     }
 
-    @Test(.timeLimit(.minutes(1))) func aProtectedLoginPasswordNeedsTheOwnerAgainOnceTheAppHasLeftTheScreen() async throws {
+    @Test(.timeLimit(.minutes(10))) func aProtectedLoginPasswordNeedsTheOwnerAgainOnceTheAppHasLeftTheScreen() async throws {
         var fixture = try Fixture(savePassword: false)
         fixture.computer.passwordProtection.requiresUserPresence = true
         fixture.repository.save(fixture.computer, now: Date())

@@ -91,11 +91,13 @@ import Testing
         let displays = model.layout.displays
         // Long-press, then move: a drag with the primary button. The touch is stamped long ago, so
         // the long-press timer fires at once.
+        var isLong = false
+        model.onFeedback = { if $0 == .longPress { isLong = true } }
         var location = ViewPoint(x: 200, y: 150)
         var time = 1.0
         model.handleTouches([TouchSample(id: 1, phase: .began, location: location, timestamp: time)], on: .deck)
         time += 0.6
-        try await Task.sleep(for: .milliseconds(50))
+        try await waitUntil { isLong }
         for _ in 0..<120 {
             time += 0.01
             location.x += 5

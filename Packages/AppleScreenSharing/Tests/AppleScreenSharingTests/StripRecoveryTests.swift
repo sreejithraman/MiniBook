@@ -384,14 +384,16 @@ import Testing
         /// `change` alters the payload of each packet.
         func send(_ range: Range<Int>, without lost: Set<Int> = [], change: ((Data) throws -> Data)? = nil) throws {
             var first = strips[..<range.lowerBound].reduce(0) { $0 + $1.packets.count }
+            var sent: [Data] = []
             for index in range {
                 for packet in strips[index].packets {
                     var data = WayShareRecording.packets[first]
                     if let change { data = try data.dropLast(packet.payload.count) + change(Data(packet.payload)) }
-                    if !lost.contains(index) { peer.channel.arrive(try sender.protect(data)) }
+                    if !lost.contains(index) { sent.append(try sender.protect(data)) }
                     first += 1
                 }
             }
+            peer.send(sent)
         }
     }
 

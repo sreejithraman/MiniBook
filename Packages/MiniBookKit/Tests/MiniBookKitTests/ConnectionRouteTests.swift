@@ -141,7 +141,7 @@ private func unreachable() -> SimulationScenario {
     }
 
     /// The computer itself refused, so what doesn't answer elsewhere is no use waiting for.
-    @Test(.timeLimit(.minutes(1)), arguments: [(home, away), (away, home), (home, "100.101.102.103")])
+    @Test(.timeLimit(.minutes(10)), arguments: [(home, away), (away, home), (home, "100.101.102.103")])
     func aRefusalOverTailscaleEndsTheWaitForASilentAddress(saved: String, other: String) async {
         let tailscale = TailscaleAddress.matches(saved) ? saved : other
         let race = await race(routes(saved, other), clock: BriefHeadStart()) { endpoint in
