@@ -102,17 +102,12 @@ import Testing
         }
     }
 
-    @Test func onlyTheKeyboardBelowTheToolbarTakesKeysFromIt() async throws {
+    @Test func onlyThePageBelowTheToolbarTakesCommandsFromIt() async throws {
         let model = try await Deck().model
-        model.setDockedKeys([.escape, .tab, .returnOrEnter])
-        #expect(model.commandContext.keysBelow == (model.uiState.deckSurface == .keyboard ? [.escape, .tab, .returnOrEnter] : []))
-        model.setDeckPage(.keyboard)
-        #expect(model.commandContext.keysBelow == [.escape, .tab, .returnOrEnter])
-        model.setDeckPage(.trackpad)
-        #expect(model.commandContext.keysBelow.isEmpty)
-        model.setDeckPage(.keyboard)
+        model.setDockedCommands([.key(.escape), .key(.tab)])
+        #expect(model.commandContext.commandsBelow == [.key(.escape), .key(.tab)])
         model.setDeckDocked(false)
-        #expect(model.commandContext.keysBelow.isEmpty)
+        #expect(model.commandContext.commandsBelow.isEmpty, "a floating toolbar is not right above the deck")
     }
 
     @Test func aFingerOnTheTrackpadCountsAsUsingItAndOneOnAKeyDoesNot() async throws {

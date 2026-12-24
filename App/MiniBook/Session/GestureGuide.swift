@@ -41,9 +41,9 @@ struct GestureGuide: View {
                         instruction("number.square", "Change Workspace", "Press the workspace in the toolbar, slide along to another and lift. Tap it to see them all.")
                     } else if session.acceptsInput, session.commandContext.desktop == .mac {
                         if session.desktopPage == nil {
-                            instruction("rectangle.on.rectangle", "Switch Apps", "Press the apps button in the toolbar and slide to hold ⌘Tab, then lift on the app you want. Tap it to go to the last app.")
+                            instruction("macwindow", "Switch Apps", "Press the apps button in the toolbar and slide to hold ⌘Tab, then lift on the app you want. Tap it to go to the last app.")
                         } else {
-                            instruction("rectangle.on.rectangle", "Switch Apps", "Press the apps button in the toolbar and slide to hold ⌘Tab, then lift on the app you want. Tap it to see the Mac’s apps.")
+                            instruction("macwindow", "Switch Apps", "Press the apps button in the toolbar and slide to hold ⌘Tab, then lift on the app you want. Tap it to see the Mac’s apps.")
                         }
                     }
                 }

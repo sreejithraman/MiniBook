@@ -1,0 +1,61 @@
+// Copyright © 2026 Sree Raman
+// SPDX-License-Identifier: Apache-2.0
+
+import Foundation
+import Testing
+@testable import MiniBookKit
+
+@Suite struct DesktopColorTests {
+    @Test func onlySixHexDigitsAreAColor() {
+        #expect(DesktopColor(hex: "#7aa2f7")?.hex == "#7aa2f7")
+        for text in ["", "7aa2f7", "#7aa2f", "#7aa2f70", "#7aa2fg", "#+aa2f7", "blue"] { #expect(DesktopColor(hex: text) == nil) }
+    }
+
+    /// Whatever a theme has, from black to white: a symbol on its tile, and on a window lit on that tile.
+    @Test func everyThemeCanBeRead() throws {
+        for red in stride(from: 0.0, through: 1, by: 0.125) {
+            for green in stride(from: 0.0, through: 1, by: 0.125) {
+                for blue in stride(from: 0.0, through: 1, by: 0.125) {
+                    let color = DesktopColor(red: red, green: green, blue: blue)
+                    let (tile, glyph) = (color.accentTile, color.accentGlyph)
+                    func mixed(_ part: KeyPath<DesktopColor, Double>) -> Double { tile[keyPath: part] * 0.82 + glyph[keyPath: part] * 0.18 }
+                    let lit = DesktopColor(red: mixed(\.red), green: mixed(\.green), blue: mixed(\.blue))
+                    #expect(glyph.contrast(with: tile) >= 6 && glyph.contrast(with: lit) >= 4.5, "\(color.hex)")
+                }
+            }
+        }
+    }
+
+    @Test func aGrayThemeStaysGray() throws {
+        let tile = try #require(DesktopColor(hex: "#8a8a8a")).accentTile
+        #expect(abs(tile.red - tile.green) < 0.01 && abs(tile.green - tile.blue) < 0.01)
+    }
+
+    @Test func aMacsAccentIsReadFromItsAnswer() async throws {
+        for (number, color) in [(nil, nil), (4, "#0a84ff"), (5, "#bf5af2"), (-1, "#98989d"), (99, nil)] as [(Int?, String?)] {
+            var mac = ScriptedMac.Mac()
+            mac.accent = number
+            let state = try #require(MacCommand.state(from: ScriptedMac(mac).run(MacCommand.look.commandLine)))
+            #expect(state.accent?.hex == color)
+            #expect(state.apps.count == mac.apps.count)
+        }
+    }
+
+    @Test func anOmarchyThemesAccentIsReadFromItsAnswer() throws {
+        for (text, color) in [("", nil), ("#7DAEA3", "#7daea3"), ("teal", nil)] as [(String, String?)] {
+            let desk = ScriptedHyprland(ScriptedHyprland.Desk(accent: text))
+            #expect(try #require(HyprlandCommand.state(from: desk.run(HyprlandCommand.look.commandLine))).accent?.hex == color)
+        }
+    }
+}
+
+private extension DesktopColor {
+    /// The contrast of one on the other, as WCAG has it.
+    func contrast(with other: DesktopColor) -> Double {
+        func luminance(_ color: DesktopColor) -> Double {
+            0.2126 * Self.linear(color.red) + 0.7152 * Self.linear(color.green) + 0.0722 * Self.linear(color.blue)
+        }
+        let (one, two) = (luminance(self) + 0.05, luminance(other) + 0.05)
+        return max(one, two) / min(one, two)
+    }
+}

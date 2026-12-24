@@ -33,6 +33,8 @@ public struct HyprlandState: Sendable, Hashable {
     /// Where Omarchy gives every monitor workspaces 1 to 10 of its own, which ten of Hyprland's the
     /// screen with the focus has. `nil` if the numbers are Hyprland's, which all monitors share.
     var block: Int?
+    /// The accent of Omarchy's theme.
+    var accent: DesktopColor?
 
     /// Hyprland's own number for a workspace.
     func hyprlandNumber(of workspace: Int) -> Int { (block ?? 0) * 10 + workspace }
@@ -116,6 +118,7 @@ enum HyprlandCommand {
         printf "{\"clients\":"; hyprctl clients -j
         printf ",\"monitors\":"; hyprctl monitors -j
         printf ",\"window\":"; hyprctl activewindow -j
+        printf ",\"accent\":\"%s\"" "$(sed -n "s/^[[:space:]]*accent[[:space:]]*=[[:space:]]*.\(#[0-9a-fA-F]\{6\}\)[^0-9A-Za-z[:space:]].*/\1/p" "$HOME/.config/omarchy/current/theme/colors.toml" 2>/dev/null | head -n 1)"
         printf ",\"blocks\":\"%s\"}" "$(cut -f1,2 "${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/monitor-workspaces" 2>/dev/null | tr "\t\n" ":,")"
         """#
         return "exec sh -c '\(script)'"
@@ -203,6 +206,7 @@ enum HyprlandCommand {
         /// "0:eDP-1,1:HDMI-A-1," where Omarchy numbers workspaces per monitor: each monitor owns
         /// the ten after ten times its block.
         var blocks: String?
+        var accent: String?
 
         /// The windows that float where no monitor is, as Hyprland's own dialogs can after monitors
         /// come and go. One that is tiled comes into view when it gets the focus, however far a
@@ -266,7 +270,7 @@ enum HyprlandCommand {
             // Nobody means one they cannot see by the buttons for the window with the focus.
             focusedWindow: answer.window.address.flatMap { isAddress($0) && !lost.contains($0) ? $0 : nil },
             windows: Dictionary(grouping: shown, by: { number($0.workspace.id) ?? 0 }).mapValues(named),
-            offScreen: named(offScreen), block: block
+            offScreen: named(offScreen), block: block, accent: answer.accent.flatMap { DesktopColor(hex: $0) }
         )
     }
 
@@ -298,6 +302,7 @@ public final class HyprlandDesk: Desk {
     public var shownWorkspaces: [Int] { state?.shownWorkspaces ?? Array(1...5) }
 
     @ObservationIgnored var onConnectionLost: ((DeskLoss, Bool) -> Void)?
+    @ObservationIgnored var onAccent: ((DesktopColor?) -> Void)?
 
     @ObservationIgnored private let clock: any AppClock
     @ObservationIgnored private var line: Line?
@@ -474,6 +479,7 @@ public final class HyprlandDesk: Desk {
             line.isDoubtful = false
             line.isSuspect = false
             if state != found { state = found }
+            onAccent?(found.accent)
         case .nonsense:
             if line.isDoubtful { state = nil }
             line.isDoubtful = true
@@ -588,6 +594,8 @@ final class ScriptedHyprland: Sendable {
         var block: Int?
         var current = 1
         var focused: String? = "0xa1"
+        /// As its theme's file has it.
+        var accent = ""
         var clients = [
             Client(address: "0xa1", app: "foot", title: "~/app", workspace: 1),
             Client(address: "0xa2", app: "dev.zed.Zed", title: "Deck.swift", workspace: 1),
@@ -615,6 +623,7 @@ final class ScriptedHyprland: Sendable {
                 "monitors": [["name": "HEADLESS-1", "focused": true, "activeWorkspace": ["id": desk.current],
                               "x": 0, "y": 0, "width": 1920, "height": 1080, "scale": 1, "transform": 0] as [String: Any]],
                 "window": desk.focused.map { ["address": $0] } ?? [:],
+                "accent": desk.accent,
                 "blocks": desk.block.map { "0:HDMI-A-1,\($0):HEADLESS-1," } ?? "",
             ]
             return (try? JSONSerialization.data(withJSONObject: answer)) ?? Data()
