@@ -194,6 +194,8 @@ final class ARDSessionCore: Sendable, InputSink {
         var isControlRefused = false
         /// Curtain mode as the latest layout tells it; `nil` before the first.
         var curtainState: DisplayLayout.CurtainState?
+        /// The latest layout says that the lock screen is up. Only a Mac with Remote Management on does.
+        var isScreenLocked = false
         /// The latest layout says the session is on the Mac's own screen, not one of its own.
         var isOnConsole = false
         /// The fingers on the Mac's touch screen as the last report left them; `nil` when none.

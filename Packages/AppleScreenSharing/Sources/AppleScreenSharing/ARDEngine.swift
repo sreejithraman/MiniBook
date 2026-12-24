@@ -541,6 +541,7 @@ actor ARDEngine {
         let previous = layout
         layout = newLayout
         let isVirtual = newLayout.flags.contains(.onVirtualDisplay)
+        core.shared.withLock { $0.isScreenLocked = newLayout.flags.contains(.lockScreen) }
 
         if previous?.flags.intersection([.lockScreen, .loginWindow]) != newLayout.flags.intersection([.lockScreen, .loginWindow]) {
             core.events.send(.notice(.remoteScreenLocked(!newLayout.flags.intersection([.lockScreen, .loginWindow]).isEmpty)))

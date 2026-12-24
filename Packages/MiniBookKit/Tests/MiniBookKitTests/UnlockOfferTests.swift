@@ -30,6 +30,20 @@ import Testing
         model.disconnect()
     }
 
+    /// Nobody was listening yet when the Mac said so.
+    @Test func aMacAlreadyLockedOnConnectingIsOfferedThePassword() async throws {
+        var scenario = fastScenario()
+        scenario.isScreenLocked = true
+        let fixture = try Fixture([scenario])
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        #expect(model.unlockOffer == UnlockOffer(reason: .lockScreen, ownerCheck: nil))
+        #expect(text(sentTo: session).isEmpty)
+        session.simulateNotice(.remoteScreenLocked(false))
+        try await waitUntil { model.unlockOffer == nil }
+    }
+
     @Test func aPasswordFieldIsOfferedOnceItKeepsFocusAndUntilItLosesIt() async throws {
         var fixture = try Fixture()
         let delay = fixture.secureInputSettleDelay

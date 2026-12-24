@@ -1222,6 +1222,17 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
         await session.disconnect()
     }
 
+    /// The first layout says so, before anybody listens to the session's events. At the login window there may
+    /// be no password field.
+    @Test(arguments: [([.onConsole, .lockScreen], true), ([.onConsole, .curtain], false), ([.onConsole, .loginWindow], false)] as [(DisplayLayout.Flags, Bool)])
+    func aMacAlreadyLockedSaysSo(flags: DisplayLayout.Flags, isLocked: Bool) async throws {
+        var options = ScriptedMac.Options()
+        options.standardLayoutFlags = flags
+        let session = try await AppleScreenSharingBackend.patient.connect(request(ScriptedMacTransport(options: options)))
+        #expect(session.isRemoteScreenLocked == isLocked)
+        await session.disconnect()
+    }
+
     /// Without Remote Management a Mac's layout never offers curtain mode, and says why.
     @Test func curtainModeNeedsRemoteManagement() async throws {
         let transport = ScriptedMacTransport()

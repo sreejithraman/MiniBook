@@ -788,6 +788,7 @@ public final class SessionModel: Identifiable {
         setFeatures(SessionFeatures(session.capabilities))
         hasFirstFrame = false
         forgetPasswordRequest()
+        isRemoteScreenLocked = session.isRemoteScreenLocked
         if case .reconnecting = phase, !isResuming {
             // Nobody arrived: a poor connection must not keep waking a locked computer.
             sleepingScreen.pictureLost()

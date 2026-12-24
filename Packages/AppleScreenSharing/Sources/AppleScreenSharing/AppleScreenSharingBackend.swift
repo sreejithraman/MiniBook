@@ -664,6 +664,7 @@ public final class ARDSession: RemoteSession {
     public var state: SessionState { core.shared.withLock { $0.state } }
     public var layout: DesktopLayout { core.shared.withLock { $0.layout } }
     public var capabilities: SessionCapabilities { core.shared.withLock { $0.capabilities } }
+    public var isRemoteScreenLocked: Bool { core.shared.withLock { $0.isScreenLocked } }
     public var input: any InputSink { core }
 
     public func events() -> AsyncStream<SessionEvent> { core.events.subscribe() }
