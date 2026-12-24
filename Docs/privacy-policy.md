@@ -18,6 +18,10 @@ None. What you save in the app (computers, passwords, SSH keys and settings) sta
 and in your own Apple backups or iCloud Keychain only if you turn those on. Your sign-in, input,
 clipboard and files go only to the computers you choose to connect to.
 
+If you use Show Apps with a saved Mac, MiniBook also keeps the icons of the apps it saw running there, so
+that they show at once next time. They stay on your device, can only be read while it's unlocked, and are
+never in a backup. MiniBook deletes them when you delete the Mac, change its address or turn Show Apps off.
+
 ## Third parties
 
 We share no data with any third party, because we have none to share.
