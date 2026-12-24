@@ -35,10 +35,7 @@ extension ComputerIntentServices {
     @MainActor
     static func app(_ bootstrap: Bootstrap) -> ComputerIntentServices {
         ComputerIntentServices(
-            directory: { @MainActor in
-                await bootstrap.start()
-                return (try? bootstrap.environment?.repository.directory()) ?? ComputerDirectory()
-            },
+            directory: { await bootstrap.directory() },
             connect: { @MainActor id in
                 await bootstrap.start()
                 guard let environment = bootstrap.environment,
@@ -65,7 +62,7 @@ extension ComputerDirectoryPublisher {
             ControlCenter.shared.reloadAllControls()
             MiniBookShortcuts.updateAppShortcutParameters()
         }
-        repository.onChange = { [weak publisher] in publisher?.update() }
+        repository.onChange { [weak publisher] in publisher?.update() }
         publisher.update()
         // Whatever the last launch shared: installing an update makes Siri and Shortcuts forget the names.
         MiniBookShortcuts.updateAppShortcutParameters()

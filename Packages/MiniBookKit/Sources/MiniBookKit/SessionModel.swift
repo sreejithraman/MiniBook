@@ -2898,6 +2898,7 @@ public final class SessionModel: Identifiable {
     public func pressDeckKey(_ key: MacKeyboardLayout.Key) {
         guard acceptsInput else { return }
         if isOmarchyMenuKey(key) {
+            // Not through `run`, which settles the deck's touches: this may be one of them.
             press(OmarchyShortcut.menu.shortcut)
             desk.shortcutSent()
         } else if case .modifier(let modifier) = key.role {

@@ -8,6 +8,9 @@
     "Add one in MiniBook." : {
       "comment" : "What to do when the Computers widget has nothing to show."
     },
+    "Choose a computer that’s saved in MiniBook." : {
+      "comment" : "Siri or Shortcuts asks which computer to connect to, because none was chosen or the chosen one was deleted."
+    },
     "Choose Computer" : {
       "comment" : "Setting up a Connect control."
     },

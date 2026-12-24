@@ -121,14 +121,13 @@ final class LiveConnectionTests: XCTestCase {
             self.choose(app, picker: "Mode", option: "Standard")
         }
         _ = connect(app, host, expecting: "Standard")
-        for action in ["Mission Control", "App Exposé", "Show Desktop"] {
+        for action in ["Mission Control", "App Exposé", "Applications", "Show Desktop"] {
             for step in ["on", "off"] {
                 app.showControls()
                 let before = app.element("remote-picture").screenshot()
                 app.buttons["more-menu"].waitToExist().tap()
                 let item = app.menuItem(action)
                 XCTAssertTrue(item.isEnabled)
-                XCTAssertFalse(app.buttons["Launchpad"].exists, "macOS 26 replaced it")
                 XCTAssertFalse(app.buttons["Lock Screen"].exists, "not offered over Screen Sharing")
                 if action == "Mission Control", step == "on" { save(app, "live-more-mac-actions") }
                 item.tap()
