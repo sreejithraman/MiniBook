@@ -86,6 +86,8 @@ made from the section for its version, so write entries as plain text for tester
 - On an Omarchy desktop, swiping with three fingers on the trackpad now does what it does on Omarchy's own:
   right for the next workspace, left for the previous one, up for the console and down for the Omarchy
   menu. Before, it sent a Mac's shortcuts.
+- If SSH is turned off on an Omarchy desktop, MiniBook now says where to turn it on there, instead of
+  asking you to check Remote Login, which only a Mac has.
 - On an Omarchy desktop, the toolbar's Launcher button is now called Apps, as in Omarchy, with a grid
   instead of a magnifying glass.
 - On an Omarchy desktop, the button that changes workspace and the button for the Workspaces page no

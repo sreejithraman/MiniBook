@@ -67,7 +67,11 @@ struct FilesSheet: View {
                 ContentUnavailableView {
                     Label("Sign In to Use Files", systemImage: "folder.badge.person.crop")
                 } description: {
-                    Text("Remote Login must be turned on at “\(session.title)”.")
+                    if session.commandContext.desktop == .omarchy {
+                        Text("SSH must be turned on at “\(session.title)”, in the Omarchy menu: Setup › Security › SSHD.")
+                    } else {
+                        Text("Remote Login must be turned on at “\(session.title)”.")
+                    }
                 } actions: {
                     Button("Sign In over SSH") { files.signIn() }
                         .buttonStyle(.borderedProminent).tint(.prominentFill)

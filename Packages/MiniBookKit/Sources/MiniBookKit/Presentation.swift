@@ -234,7 +234,8 @@ extension ConnectionPhase {
 }
 
 extension RecoveryAction {
-    public var title: String {
+    /// `kind` is that of the computer it is about, if known.
+    public func title(on kind: ComputerKind?) -> String {
         switch self {
         case .retry: String(localized: "Try Again", bundle: #bundle)
         case .editCredentials: String(localized: "Enter Password Again", bundle: #bundle)
@@ -243,7 +244,7 @@ extension RecoveryAction {
         case .connectWithStandardMode: String(localized: "Connect in Standard Mode", bundle: #bundle)
         case .connectWithoutTunnel: String(localized: "Connect Without SSH Tunnel", bundle: #bundle)
         case .connectWithoutVerifying: String(localized: "Connect Anyway", bundle: #bundle)
-        case .showHelp(let topic): topic.title
+        case .showHelp(let topic): topic.title(on: kind)
         }
     }
 
@@ -262,9 +263,11 @@ extension RecoveryAction {
 }
 
 extension HelpTopic {
-    public var title: String {
+    /// `kind` is that of the computer the help is about, if known.
+    public func title(on kind: ComputerKind?) -> String {
         switch self {
         case .enableScreenSharing: String(localized: "How to Turn On Screen Sharing", bundle: #bundle)
+        case .enableRemoteLogin where kind == .omarchy: String(localized: "How to Turn On SSH", bundle: #bundle)
         case .enableRemoteLogin: String(localized: "How to Turn On Remote Login", bundle: #bundle)
         case .localNetworkPermission: String(localized: "About Local Network Access", bundle: #bundle)
         case .highPerformanceRequirements: String(localized: "About High Performance Mode", bundle: #bundle)
@@ -273,7 +276,7 @@ extension HelpTopic {
     }
 
     /// Short steps, one per element.
-    public var steps: [String] {
+    public func steps(on kind: ComputerKind?) -> [String] {
         switch self {
         case .enableScreenSharing:
             [
@@ -281,6 +284,12 @@ extension HelpTopic {
                 String(localized: "Turn on Screen Sharing.", bundle: #bundle),
                 String(localized: "Select the info button next to it to choose who may connect.", bundle: #bundle),
                 String(localized: "Use the Mac’s name or address shown there when you add it in MiniBook.", bundle: #bundle),
+            ]
+        case .enableRemoteLogin where kind == .omarchy:
+            [
+                String(localized: "On the computer, press Super-Space to open the Omarchy menu.", bundle: #bundle),
+                String(localized: "Choose Setup, then Security, then SSHD.", bundle: #bundle),
+                String(localized: "If it asks for a key, paste a public key from SSH Keys in MiniBook. Omarchy then accepts only keys, not passwords.", bundle: #bundle),
             ]
         case .enableRemoteLogin:
             [

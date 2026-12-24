@@ -888,7 +888,7 @@ public final class SessionModel: Identifiable {
         // the user entered; a nearby one is only where the saved server is for now.
         let fileComputer = route?.kind == .away ? route?.configuration : nil
         let nearbyHost = route?.kind == .nearby ? route?.configuration.host : nil
-        files.sessionConnected(computer: fileComputer ?? computer, nearbyHost: nearbyHost, tunnel: tunnel, builtIn: capabilities.fileTransfer.value)
+        files.sessionConnected(computer: fileComputer ?? computer, kind: shownKind, nearbyHost: nearbyHost, tunnel: tunnel, builtIn: capabilities.fileTransfer.value)
         if files.isSignedIn {
             for desk in desks { desk.suspectConnection() }
         }
