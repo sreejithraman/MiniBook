@@ -289,14 +289,7 @@ enum HyprlandCommand {
 /// anything that changes the desktop.
 @MainActor
 @Observable
-public final class HyprlandDesk {
-    /// Why the connection may be of no more use.
-    enum Loss: Sendable {
-        case closed
-        /// It may have ended unnoticed, and has not answered since.
-        case silent
-    }
-
+public final class HyprlandDesk: Desk {
     /// What the desktop looks like; `nil` without a connection, before the first answer, and when
     /// the answers stop making sense.
     public private(set) var state: HyprlandState?
@@ -304,9 +297,7 @@ public final class HyprlandDesk {
     /// The workspaces to offer: Omarchy's first five until it is known what there is.
     public var shownWorkspaces: [Int] { state?.shownWorkspaces ?? Array(1...5) }
 
-    /// Called each time asking for what is on screen shows that the connection may be gone, with
-    /// whether a desktop ever answered on it. Asking goes on until there is another, or none.
-    @ObservationIgnored var onConnectionLost: ((Loss, Bool) -> Void)?
+    @ObservationIgnored var onConnectionLost: ((DeskLoss, Bool) -> Void)?
 
     @ObservationIgnored private let clock: any AppClock
     @ObservationIgnored private var line: Line?
@@ -355,8 +346,6 @@ public final class HyprlandDesk {
         restart()
     }
 
-    /// The app was away, or the session had to reconnect: whatever ended that may have ended the
-    /// connection too.
     func suspectConnection() {
         line?.isSuspect = true
     }
@@ -372,7 +361,6 @@ public final class HyprlandDesk {
         if watchers == 0 { restart() }
     }
 
-    /// Nothing is asked while the app is in the background.
     func setPaused(_ paused: Bool) {
         guard isPaused != paused else { return }
         isPaused = paused
@@ -431,7 +419,6 @@ public final class HyprlandDesk {
         restart(after: Self.shortcutDelay)
     }
 
-    /// Looks once, or waits for the look under way, and says whether there is a Hyprland to see.
     func look() async -> Bool {
         guard let line else { return false }
         let look = line.look ?? Task {
@@ -501,7 +488,7 @@ public final class HyprlandDesk {
         case desktop(HyprlandState)
         /// Not Hyprland's answer, or none because just this command was refused.
         case nonsense
-        case none(Loss)
+        case none(DeskLoss)
     }
 
     /// Never waits longer than ``patience``, even for a command that ignores being cancelled.
