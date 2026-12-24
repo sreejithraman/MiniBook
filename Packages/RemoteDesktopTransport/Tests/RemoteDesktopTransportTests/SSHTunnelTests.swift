@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import Foundation
-import Network
 import RemoteDesktopCore
 @testable import RemoteDesktopTransport
 import SwiftSSH2TestSupport
@@ -111,7 +110,8 @@ private final class ScriptedPrompts: PromptHandler {
 
     @Test func aServerThatNeverSpeaksSSHTimesOut() async throws {
         // A tarpit, a proxy, or the user typing 5900 as the SSH port: TCP connects, then nothing.
-        let silent = try await SilentServer()
+        let silent = try SilentServer()
+        defer { withExtendedLifetime(silent) {} }
         let login = SSHLogin(server: Endpoint(host: "127.0.0.1", port: silent.port), username: "nobody")
         let start = ContinuousClock.now
         let outcome = await outcome(within: .seconds(10)) {
@@ -122,7 +122,8 @@ private final class ScriptedPrompts: PromptHandler {
     }
 
     @Test func cancellingAnSSHConnectThatHangsEndsItAtOnce() async throws {
-        let silent = try await SilentServer()
+        let silent = try SilentServer()
+        defer { withExtendedLifetime(silent) {} }
         let login = SSHLogin(server: Endpoint(host: "127.0.0.1", port: silent.port), username: "nobody")
         let attempt = Task { try await SSHConnection.establish(login, prompts: ScriptedPrompts([]), hostKeys: InMemoryHostKeyStore()) }
         try await Task.sleep(for: .milliseconds(300))
@@ -131,6 +132,47 @@ private final class ScriptedPrompts: PromptHandler {
         let ended = await outcome(within: .seconds(5)) { try await attempt.value }
         #expect(ended == .failed(.cancelled))
         #expect(ContinuousClock.now - start < .seconds(1))
+    }
+
+    /// Holds the first question the server asks, either until the asking is cancelled or, for one that
+    /// takes no notice of that, for good.
+    private final class HeldQuestion: PromptHandler {
+        let heedsCancelling: Bool
+        private let state = Mutex<(isAsked: Bool, held: CheckedContinuation<Void, Never>?)>((false, nil))
+
+        init(heedsCancelling: Bool) { self.heedsCancelling = heedsCancelling }
+        deinit { release() }
+
+        var isAsked: Bool { state.withLock { $0.isAsked } }
+        func release() { state.withLock { $0.held.take() }?.resume() }
+
+        func resolve(_ prompt: SessionPrompt) async -> PromptResponse {
+            guard case .keyboardInteractive = prompt else { return .trustHostKey(remember: false) }
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { continuation in
+                    state.withLock { $0 = (true, continuation) }
+                }
+            } onCancel: {
+                if heedsCancelling { release() }
+            }
+            return .cancel
+        }
+    }
+
+    /// The question is put from inside the login, which waits for the answer.
+    @Test(arguments: [true, false])
+    func cancellingWhileTheServersQuestionIsAskedEndsTheConnect(heedsCancelling: Bool) async throws {
+        let asking = try LocalSSHServer(asksQuestions: true)
+        defer { asking.stop() }
+        let prompts = HeldQuestion(heedsCancelling: heedsCancelling)
+        defer { prompts.release() }
+        // An account nobody can log in to, so that no real one sees a failed login.
+        let login = SSHLogin(server: Endpoint(host: "127.0.0.1", port: asking.port), username: "nobody")
+        let attempt = Task { try await SSHConnection.establish(login, prompts: prompts, hostKeys: InMemoryHostKeyStore()) }
+        let isAsked = try await becomesTrue { prompts.isAsked }
+        try #require(isAsked, "the server asked nothing")
+        attempt.cancel()
+        #expect(await outcome(within: .seconds(5)) { try await attempt.value } == .failed(.cancelled))
     }
 
     @Test func aTunnelToADestinationThatNeverAnswersTimesOutAndTheConnectionCarriesOn() async throws {
@@ -271,45 +313,6 @@ private final class ScriptedPrompts: PromptHandler {
             for try await _ in files.download(folder.appending(path: "remote/missing").path, to: copy) {}
         }
         await connection.close()
-    }
-}
-
-/// Accepts TCP connections and never says a word.
-private final class SilentServer: Sendable {
-    let listener: NWListener
-    let port: UInt16
-    private let held: Held
-
-    private final class Held: Sendable {
-        let connections = Mutex<[NWConnection]>([])
-    }
-
-    init() async throws {
-        let listener = try NWListener(using: .tcp, on: .any)
-        let held = Held()
-        self.listener = listener
-        self.held = held
-        listener.newConnectionHandler = { connection in
-            held.connections.withLock { $0.append(connection) }
-            connection.start(queue: .global())
-        }
-        port = try await withCheckedThrowingContinuation { continuation in
-            let resumed = Mutex(false)
-            listener.stateUpdateHandler = { state in
-                let result: Result<UInt16, any Error>? = switch state {
-                case .ready: .success(listener.port?.rawValue ?? 0)
-                case .failed(let error): .failure(error)
-                default: nil
-                }
-                if let result, resumed.withLock({ let was = $0; $0 = true; return !was }) { continuation.resume(with: result) }
-            }
-            listener.start(queue: .global())
-        }
-    }
-
-    deinit {
-        listener.cancel()
-        for connection in held.connections.withLock({ $0 }) { connection.cancel() }
     }
 }
 
