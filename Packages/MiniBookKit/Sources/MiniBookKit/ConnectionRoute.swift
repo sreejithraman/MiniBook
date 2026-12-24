@@ -68,6 +68,9 @@ struct RouteConnector: Sendable {
     /// How long an address has to answer before the next one is tried alongside it. At home the
     /// near address answers well within it.
     static let headStart: Duration = .milliseconds(500)
+    /// How long the other addresses still have once the computer itself has refused at one. It may
+    /// listen at another only, which can be slow, or wait for the user to allow Local Network access.
+    static let refusalGrace: Duration = .seconds(3)
 
     var ladder: ConnectionLadder
     var network: NetworkSurroundings
@@ -82,13 +85,14 @@ struct RouteConnector: Sendable {
 
     /// With a single route this is the ladder's own attempt. With several, the first to accept a
     /// TCP connection is used, and one that turns out not to lead to the computer gives way to the rest.
-    /// With `wakesFirst`, a computer that may be asleep on this network is woken first.
+    /// With `wakesFirst`, a computer that may be asleep on this network is woken first, and one told to
+    /// sleep just now is given `timeToSleep` to get there.
     func connect(
-        over routes: [ConnectionRoute], options: SessionOptions, isFirstContact: Bool, wakesFirst: Bool = false,
+        over routes: [ConnectionRoute], options: SessionOptions, isFirstContact: Bool, wakesFirst: Bool = false, timeToSleep: Duration = .zero,
         prompts: any PromptHandler & SecretAccessHolder, progress: @escaping @Sendable (ConnectionPhase) -> Void
     ) async throws(ConnectionFailure) -> Connection {
         if wakesFirst {
-            await wakeIfAsleep(routes, progress: progress)
+            await wakeIfAsleep(routes, timeToSleep: timeToSleep, progress: progress)
             if Task.isCancelled { throw .cancelled }
         }
         var remaining = routes
@@ -172,6 +176,13 @@ struct RouteConnector: Sendable {
         return shown.failure
     }
 
+    /// Whether the computer itself is what turns this device away at `host`, rather than another machine
+    /// with its address: over Tailscale. Without Tailscale here, an address like its own can be anyone's
+    /// (see ``TailscaleAddress/matches(_:)``).
+    private func isOverTailscale(_ host: String) -> Bool {
+        TailscaleAddress.matches(host) && network.hasTailscaleAddress()
+    }
+
     // MARK: Wake on LAN
 
     /// How long a computer that can be woken has to answer before it is taken to be asleep. A
@@ -198,13 +209,25 @@ struct RouteConnector: Sendable {
     /// before it is woken is awake, and is left to say so; one that refuses afterwards may still be
     /// on its way up, and gets the whole wait. One that never answers is then connected to as it
     /// would have been, and fails as it would have, at most ``wakeCheckInterval`` × ``wakeChecks`` later.
-    func wakeIfAsleep(_ routes: [ConnectionRoute], progress: @Sendable (ConnectionPhase) -> Void) async {
+    ///
+    /// A computer told to sleep still answers for a moment, and a connection made then is lost with it.
+    /// It is waited for to stop, up to `timeToSleep`.
+    func wakeIfAsleep(_ routes: [ConnectionRoute], timeToSleep: Duration = .zero, progress: @Sendable (ConnectionPhase) -> Void) async {
         guard let plan = Self.wakePlan(for: routes) else { return }
         progress(.reachingHost)
-        guard await !answers(routes, within: Self.wakeGrace, countingRefusalsAt: plan.hosts), !Task.isCancelled else { return }
+        let ownHosts = plan.hosts + routes.map(\.configuration.host).filter(isOverTailscale)
+        var isAwake = await answers(routes, within: Self.wakeGrace, countingRefusalsAt: ownHosts)
+        var left = timeToSleep
+        while isAwake, left > .zero, !Task.isCancelled {
+            try? await clock.sleep(for: Self.wakeGrace)
+            left -= Self.wakeGrace
+            isAwake = await answers(routes, within: Self.wakeGrace, countingRefusalsAt: ownHosts)
+        }
+        guard !isAwake, !Task.isCancelled else { return }
         // Not sent (this device is on none of the computer's networks, or may not send):
         // connecting says what is wrong better than this.
         do { try await network.wake(plan.address, plan.hosts) } catch { return }
+        progress(.waking)
         for _ in 0..<Self.wakeChecks {
             guard !Task.isCancelled, await !answers(routes, within: Self.wakeCheckInterval, countingRefusalsAt: []) else { return }
         }
@@ -257,9 +280,12 @@ struct RouteConnector: Sendable {
         case reached(Int)
         case failed(Int, ConnectionFailure)
         case headStartOver(Int)
+        case refusalStands
     }
 
-    /// Looks for the first route to accept a connection, each having a head start on the next.
+    /// Looks for the first route to accept a connection, each having a head start on the next. Once the
+    /// computer itself has refused, the others get ``refusalGrace``: what is silent then is left without a
+    /// failure of its own.
     func firstReachable(of routes: [ConnectionRoute]) async -> Race {
         await withTaskGroup(of: Event.self) { group in
             var started = 0
@@ -292,6 +318,16 @@ struct RouteConnector: Sendable {
                 case .failed(let index, let failure):
                     race.failures.append((routes[index], failure))
                     if index == started - 1 { startNext(&group) }
+                    if case .refused(let host) = failure, isOverTailscale(host) {
+                        while started < routes.count, !Task.isCancelled { startNext(&group) }
+                        group.addTask { [clock] in
+                            try? await clock.sleep(for: Self.refusalGrace)
+                            return .refusalStands
+                        }
+                    }
+                case .refusalStands:
+                    group.cancelAll()
+                    return race
                 case .headStartOver(let index):
                     if index == started - 1 { startNext(&group) }
                 }

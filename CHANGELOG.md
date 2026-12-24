@@ -11,6 +11,19 @@ made from the section for its version, so write entries as plain text for tester
   can only tell this about SSH, not about Screen Sharing.
 - Computers set up to be woken are no longer sent a wake message when they're already on but refuse
   the connection, so MiniBook tells you sooner.
+- If a computer refuses the connection over Tailscale, MiniBook now says so within about ten seconds. It
+  no longer waits up to half a minute for the computer's other address, nor sends it a wake message
+  first.
+- While MiniBook waits for a sleeping computer it has just woken, the connecting screen now says
+  Waking… instead of Contacting computer….
+- Fixed: if you chose Sleep on the Apps page just as the connection that shows the Mac's apps had ended,
+  the session ended although the Mac was still awake. Now it goes on, and you can choose Sleep again
+  once the apps are back.
+- Fixed: if the session ended while the Mac was falling asleep, the connection for files stayed open
+  until you tapped Close.
+- Fixed: if you chose Sleep and then opened the same Mac again straight away, from the library or with
+  Siri, a widget or a control, MiniBook could end on Disconnected. Now it connects again. If the Mac is
+  set up to be woken, MiniBook waits up to ten seconds for it to fall asleep, then wakes it.
 - On an iPhone Duo folded like a laptop, holding ⌘, ⌥, ⌃, ⇧, fn or Super on the Mac keyboard now
   applies to every key you tap until you lift, not only the first, and to clicks on the trackpad. A
   quick tap still applies to the next key only. Holding one and lifting without pressing anything

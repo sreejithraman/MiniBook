@@ -13,6 +13,8 @@ public enum SessionMode: String, Sendable, Hashable, Codable, CaseIterable {
 /// Steps of a connection attempt, in order, for progress display.
 public enum ConnectionPhase: Sendable, Hashable {
     case openingTunnel
+    /// The computer was asleep, and has been sent a wake: it is given time to come up.
+    case waking
     case reachingHost
     case negotiating
     case authenticating
