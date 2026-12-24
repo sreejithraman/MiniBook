@@ -618,11 +618,11 @@ import Testing
         var touches = DeckTouchRecognizer()
         let command = MacKeyboardLayout.ansi.key(withID: "leftCommand")!, shift = MacKeyboardLayout.ansi.key(withID: "leftShift")!
         touches.press(command, finger: -1, at: 0)
-        _ = touches.advance(to: 0.3)
-        touches.press(shift, finger: -2, at: 0.4)
+        #expect(touches.advance(to: 0.5) == [.keyDown(command)])
+        touches.press(shift, finger: -2, at: 0.6)
         touches.forgetModifiers()
-        #expect(touches.nextDeadline == nil && touches.makeWayForOtherInput(at: 0.5).isEmpty)
-        #expect(touches.lift(finger: -1, cancelled: false, at: 0.5).isEmpty && touches.lift(finger: -2, cancelled: false, at: 0.5).isEmpty)
+        #expect(touches.nextDeadline == nil && touches.makeWayForOtherInput(at: 0.7).isEmpty)
+        #expect(touches.lift(finger: -1, cancelled: false, at: 0.7).isEmpty && touches.lift(finger: -2, cancelled: false, at: 0.7).isEmpty)
     }
 
     enum BarInterruption: CaseIterable {
@@ -653,7 +653,7 @@ import Testing
         let sent = deck.keys.count
         model.touchAccessoryKey(.leftCommand, .ended)
         model.touchAccessoryKey(.leftShift, .ended)
-        try await Task.sleep(for: .seconds(DeckTouchRecognizer.holdDelay + 0.1))
+        try await Task.sleep(for: .seconds(DeckTouchRecognizer.holdDelay + DeckTouchRecognizer.scrollDelay + 0.1))
         #expect(deck.keys.count == sent && model.uiState.modifiers.isEmpty)
     }
 

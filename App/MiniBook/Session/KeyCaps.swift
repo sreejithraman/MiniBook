@@ -141,7 +141,7 @@ private struct KeyTouch: UIGestureRecognizerRepresentable {
     }
 }
 
-/// Use the system's pressed state so a scroll cancels both highlighting and the key.
+/// Use the system's pressed state so a scroll cancels the highlighting.
 struct KeyCapButtonStyle: ButtonStyle {
     var tone: KeyTone = .control
     @Environment(\.colorScheme) private var colorScheme

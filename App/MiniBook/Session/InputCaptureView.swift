@@ -454,9 +454,10 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
     /// Only once whatever caused it has shown: a sheet over the session borrows the focus and returns it.
     private func keyboardWasTaken() {
         DispatchQueue.main.async { [weak self] in
-            guard let self, !isFirstResponder, wantsKeyboardFocus, showsSoftwareKeyboard, !isCovered,
-                  window?.windowScene?.activationState == .foregroundActive, session?.uiState.isKeyboardRequested == true else { return }
-            session?.setInputPanel(.hidden)
+            guard let self, let session, !isFirstResponder, wantsKeyboardFocus, showsSoftwareKeyboard, !isCovered,
+                  window?.windowScene?.activationState == .foregroundActive,
+                  session.phase == .connected, session.uiState.isKeyboardRequested else { return }
+            session.setInputPanel(.hidden)
         }
     }
 

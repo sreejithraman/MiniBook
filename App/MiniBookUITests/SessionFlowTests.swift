@@ -453,7 +453,7 @@ final class SessionFlowTests: XCTestCase {
     /// The iPad's keyboard has a Hide key of its own, which only iOS hears.
     @MainActor
     func testTheKeyboardsOwnHideKeyTurnsSystemKeyboardOff() throws {
-        var app = XCUIApplication()
+        var app = XCUIApplication(), isHidden = false
         // The simulator counts as having a hardware keyboard, with which the key may only minimize this one
         // and leave the bar. A stay on the Home Screen ends that: in a new simulator with a hardware key
         // typed after it, in one that has run other tests without.
@@ -468,11 +468,15 @@ final class SessionFlowTests: XCTestCase {
             app.activate()
             XCTAssertTrue(bar.waitForExistence(timeout: 10), "leaving the app keeps System Keyboard on")
             if types { app.typeKey("a", modifierFlags: []) }
+            // iOS may minimize the keyboard for that, a moment later.
+            Thread.sleep(forTimeInterval: 1.5)
             guard hide.isHittable else { continue }
             hide.tap()
-            if bar.waitForNonExistence(timeout: 5) { break }
+            isHidden = bar.waitForNonExistence(timeout: 5)
+            if isHidden { break }
+            XCTAssertFalse(hide.isHittable, "the keyboard came back by itself")
         }
-        try XCTSkipIf(app.buttons["accessory-dismiss"].exists, "iOS only minimized the keyboard")
+        try XCTSkipUnless(isHidden, "iOS only minimized the keyboard")
 
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "has keyboard focus"), "a hardware keyboard goes on working")
         let button = app.buttons["show-system-keyboard"].waitToExist()
