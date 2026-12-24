@@ -290,7 +290,7 @@ import Testing
         final class Full: SecretStore {
             let base = InMemorySecretStore()
             func secret(for key: SecretKey, access: SecretAccess?) throws -> String? { try base.secret(for: key, access: access) }
-            func setSecret(_ secret: String, for key: SecretKey, protection: SecretProtection) throws { throw SecretStoreError.storeFailure(code: -34) }
+            func setSecret(_ secret: String, for key: SecretKey, protection: SecretProtection, access: SecretAccess?) throws { throw SecretStoreError.storeFailure(code: -34) }
             func removeSecret(for key: SecretKey) throws { try base.removeSecret(for: key) }
             func revision(of key: SecretKey, access: SecretAccess?) throws -> SecretRevision? { try base.revision(of: key, access: access) }
             func names(of kind: SecretKey.Kind) throws -> [String] { try base.names(of: kind) }

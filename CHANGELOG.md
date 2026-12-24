@@ -23,6 +23,10 @@ made from the section for its version, so write entries as plain text for tester
 - On an Omarchy desktop, the button that changes workspace and the button for the Workspaces page no
   longer look the same. The first shows # until MiniBook knows your workspace's number, and until
   then VoiceOver calls it Workspace Switcher.
+- If a computer's settings or one of its passwords can't be saved, MiniBook now says which, and keeps
+  what you typed so that you can try again.
+- If you turn on Require Face ID for a computer and type a new password over the saved one before
+  saving, MiniBook asks for Face ID once.
 
 ## 1.2.0
 

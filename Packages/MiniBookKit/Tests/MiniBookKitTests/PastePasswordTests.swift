@@ -205,10 +205,12 @@ import Testing
         fixture.computer.passwordProtection.requiresUserPresence = true
         fixture.repository.save(fixture.computer, now: Date())
         let model = try await fixture.connectedModel()
+        #expect(owner.asked == 1, "to sign in with the saved password")
+        model.prompts.secretAccess.invalidate()
         fixture.repository.save(before, now: Date())
         owner.agrees = false
         #expect(await model.prompts.loginPassword() == nil)
-        #expect(owner.asked == 1)
+        #expect(owner.asked == 2)
         model.disconnect()
     }
 

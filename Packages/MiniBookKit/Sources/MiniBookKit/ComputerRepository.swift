@@ -59,6 +59,9 @@ public final class ComputerRepository {
     private var context: ModelContext { container.mainContext }
     /// Called after a change to the list of computers is saved, but not one to a picture or MAC address alone.
     public var onChange: (() -> Void)?
+    /// Writes changes to disk, which tests make fail, as they do reading them.
+    var commit: (ModelContext) throws -> Void = { try $0.save() }
+    var fetch: (ModelContext, FetchDescriptor<SavedComputer>) throws -> [SavedComputer] = { try $0.fetch($1) }
 
     public init(container: ModelContainer) {
         self.container = container
@@ -92,17 +95,46 @@ public final class ComputerRepository {
 
     /// Inserts or updates.
     public func save(_ configuration: ComputerConfiguration, now: Date) {
-        if let existing = model(id: configuration.id) {
+        _ = set(configuration, in: model(id: configuration.id), now: now)
+        saveChanges()
+    }
+
+    /// The saved computer, for ``saveOrUndo(_:in:now:)``; `nil` when there is none. Throws when it can't be read.
+    func saved(id: UUID) throws -> (computer: SavedComputer, configuration: ComputerConfiguration)? {
+        guard let computer = try fetch(context, Self.descriptor(id: id)).first else { return nil }
+        return (computer, try JSONDecoder().decode(ComputerConfiguration.self, from: computer.configurationData))
+    }
+
+    /// Updates `existing`, or inserts a computer without one. When it fails, everything stays as it was.
+    func saveOrUndo(_ configuration: ComputerConfiguration, in existing: SavedComputer?, now: Date) throws {
+        let before = existing.map { ($0.configurationData, $0.name, $0.remoteName, $0.kindRaw) }
+        let computer = set(configuration, in: existing, now: now)
+        do {
+            try commit(context)
+        } catch {
+            if let before {
+                (computer.configurationData, computer.name, computer.remoteName, computer.kindRaw) = before
+            } else {
+                context.delete(computer)
+            }
+            throw error
+        }
+        onChange?()
+    }
+
+    private func set(_ configuration: ComputerConfiguration, in existing: SavedComputer?, now: Date) -> SavedComputer {
+        if let existing {
             if existing.configuration?.remoteDesktopRoute != configuration.remoteDesktopRoute {
                 // Another address may be another machine, with a name of its own.
                 existing.remoteName = nil
                 existing.kindRaw = nil
             }
             existing.configuration = configuration
-        } else {
-            context.insert(SavedComputer(configuration: configuration, createdAt: now))
+            return existing
         }
-        saveChanges()
+        let computer = SavedComputer(configuration: configuration, createdAt: now)
+        context.insert(computer)
+        return computer
     }
 
     public func delete(id: UUID) {
@@ -165,13 +197,17 @@ public final class ComputerRepository {
     }
 
     private func saveChanges() {
-        guard (try? context.save()) != nil else { return }
+        guard (try? commit(context)) != nil else { return }
         onChange?()
     }
 
     private func model(id: UUID) -> SavedComputer? {
+        try? fetch(context, Self.descriptor(id: id)).first
+    }
+
+    private static func descriptor(id: UUID) -> FetchDescriptor<SavedComputer> {
         var descriptor = FetchDescriptor<SavedComputer>(predicate: #Predicate { $0.id == id })
         descriptor.fetchLimit = 1
-        return try? context.fetch(descriptor).first
+        return descriptor
     }
 }
