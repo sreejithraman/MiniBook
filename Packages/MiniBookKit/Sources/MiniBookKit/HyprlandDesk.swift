@@ -164,7 +164,9 @@ enum HyprlandCommand {
     }
 
     private struct Answer: Decodable {
-        struct Place: Decodable { var id: Int }
+        /// Only a numbered workspace has a number. A scratchpad's or a named one's was negative before
+        /// Hyprland 0.57, which leaves it out.
+        struct Place: Decodable { var id: Int? }
         struct Client: Decodable {
             var address: String
             var mapped: Bool?
@@ -240,16 +242,16 @@ enum HyprlandCommand {
         guard let answer = try? JSONDecoder().decode(Answer.self, from: output) else { return nil }
         let monitor = answer.monitors.first(where: \.focused)
         let block = answer.block(of: monitor)
-        // Scratchpads have negative numbers. Another monitor's workspaces are not on this screen.
-        func number(_ id: Int) -> Int? {
-            guard id > 0 else { return nil }
+        // Another monitor's workspaces are not on this screen.
+        func number(_ id: Int?) -> Int? {
+            guard let id, id > 0 else { return nil }
             guard let block else { return id }
             let slot = id - block * 10
             return (1...10).contains(slot) ? slot : nil
         }
         let clients = answer.clients
             // An address goes back into a command line, so it has to be one.
-            .filter { $0.workspace.id > 0 && $0.mapped != false && isAddress($0.address) }
+            .filter { ($0.workspace.id ?? 0) > 0 && $0.mapped != false && isAddress($0.address) }
             .sorted { ($0.at ?? []).lexicographicallyPrecedes($1.at ?? []) }
         func named(_ clients: [Answer.Client]) -> [HyprlandState.Window] {
             let apps = clients.map { $0.isMessage ? String(localized: "Hyprland Message", bundle: #bundle) : appName(class: $0.class ?? "") }
@@ -261,7 +263,7 @@ enum HyprlandCommand {
                 return HyprlandState.Window(id: client.address, label: label, title: fullTitle, app: app == fullTitle ? nil : app, isMessage: client.isMessage)
             }
         }
-        let currentWorkspace = (monitor?.activeWorkspace.id).flatMap(number)
+        let currentWorkspace = number(monitor?.activeWorkspace.id)
         // Lost on another monitor's workspace is as lost as on this one's. They are brought to the
         // current one, so without it they stay on their own.
         let offScreen = currentWorkspace == nil ? [] : answer.offScreen(clients)

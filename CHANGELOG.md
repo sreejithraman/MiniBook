@@ -76,6 +76,8 @@ made from the section for its version, so write entries as plain text for tester
 - Fixed: on a Mac with two displays, a quick second tap on another Space could be ignored while the
   pointer was still moving to the first one's display. The Mac now goes to the last Space you tapped,
   and MiniBook tells you if it couldn't get there.
+- Fixed: on the latest Omarchy, your workspaces and windows disappeared from MiniBook as soon as a window
+  was in the scratchpad, minimized to the dock or in the console. (Omarchy with Hyprland 0.57 or later.)
 - On an Omarchy desktop, the button that changes workspace and the button for the Workspaces page no
   longer look the same. The first shows # until MiniBook knows your workspace's number, and until
   then VoiceOver calls it Workspace Switcher.

@@ -79,6 +79,26 @@ import Testing
         #expect(state.shownWorkspaces == [1, 2, 3, 4, 5])
     }
 
+    /// Hyprland 0.57 numbers only numbered workspaces. A window in the scratchpad, in the Quake console,
+    /// minimised to the dock or on a named workspace comes without one, and is no reason to lose the rest.
+    @Test(arguments: [("special", "special:scratchpad"), ("special", "special:minimized"), ("special", "special:qconsole"), ("named", "web")])
+    func windowsOnWorkspacesWithoutANumberAreLeftOut(type: String, name: String) throws {
+        func state(on current: String) throws -> HyprlandState {
+            try #require(HyprlandCommand.state(from: Data("""
+            {"clients":[{"address":"0xa","mapped":true,"at":[10,10],"size":[800,600],"workspace":{"address":"1","id":1,"type":"normal","name":"1"},"floating":false,"class":"foot","title":"a"},
+            {"address":"0xb","mapped":true,"at":[-9000,10],"size":[800,600],"workspace":{"address":"\(name)","type":"\(type)","name":"\(name)"},"floating":true,"class":"foot","title":"b"}],
+            "monitors":[{"name":"DP-1","focused":true,"activeWorkspace":\(current),"x":0,"y":0,"width":1920,"height":1080,"scale":1.0,"transform":0}],
+            "window":{"address":"0xb"},"accent":"#7aa2f7"}
+            """.utf8)))
+        }
+        let known = try state(on: #"{"address":"1","id":1,"type":"normal","name":"1"}"#)
+        #expect(known.currentWorkspace == 1 && known.windows.mapValues { $0.map(\.id) } == [1: ["0xa"]])
+        #expect(known.offScreen.isEmpty && known.accent != nil)
+        // Nor does a named workspace on screen take the others along.
+        let elsewhere = try state(on: #"{"address":"web","type":"named","name":"web"}"#)
+        #expect(elsewhere.currentWorkspace == nil && elsewhere.windows[1]?.count == 1)
+    }
+
     /// Hyprland's "not responding" dialogs were found tens of thousands of points to the left of the
     /// only monitor, where they filled the map with windows that could not be seen.
     @Test(arguments: [
