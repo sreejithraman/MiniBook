@@ -7,7 +7,8 @@ made from the section for its version, so write entries as plain text for tester
 ## 1.2.1
 
 - On an iPhone Duo folded like a laptop, the keyboard and trackpad have a quieter look: flat keys that
-  light up under your finger, and F1 to F12 shown only while fn is on.
+  light up under your finger. Where a Mac's top row has its own keys, such as brightness, their F1 to
+  F12 names show only while fn is on.
 - What is on in the toolbar and on the keyboard is now marked in the app icon's colors: blue for a Mac,
   green for an Omarchy desktop. The mark slides as you switch between the keyboard, trackpad and other
   pages, and a small dot shows what else is on.

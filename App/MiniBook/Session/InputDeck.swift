@@ -214,6 +214,7 @@ private struct TrackpadSurface: View {
     var body: some View {
         RoundedRectangle(cornerRadius: 14)
             .fill(.primary.opacity(0.035))
+            .flatOutline(cornerRadius: 14)
             .overlay { if hasHint, !isUsed { TrackpadHint().transition(.opacity) } }
             .animation(.easeOut(duration: 0.3), value: isUsed)
             .allowsHitTesting(false)

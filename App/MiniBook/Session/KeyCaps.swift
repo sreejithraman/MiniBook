@@ -101,17 +101,20 @@ struct KeyCap<Label: View>: View {
 
 extension View {
     /// Draws the edge of a flat tile for those who ask for more contrast than its faint fill has.
-    func flatOutline(_ isFlat: Bool = true) -> some View { modifier(FlatOutline(isFlat: isFlat)) }
+    func flatOutline(_ isFlat: Bool = true, cornerRadius: CGFloat = KeyTone.cornerRadius) -> some View {
+        modifier(FlatOutline(isFlat: isFlat, cornerRadius: cornerRadius))
+    }
 }
 
 private struct FlatOutline: ViewModifier {
     let isFlat: Bool
+    let cornerRadius: CGFloat
     @Environment(\.colorSchemeContrast) private var contrast
 
     func body(content: Content) -> some View {
         content.overlay {
             if isFlat, contrast == .increased {
-                RoundedRectangle(cornerRadius: KeyTone.cornerRadius).strokeBorder(.primary.opacity(0.6)).allowsHitTesting(false)
+                RoundedRectangle(cornerRadius: cornerRadius).strokeBorder(.primary.opacity(0.6)).allowsHitTesting(false)
             }
         }
     }

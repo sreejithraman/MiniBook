@@ -466,6 +466,7 @@ private struct IslandSurface: ViewModifier {
             content.toolbarGlass()
         } else {
             content.background(KeyTone.flatFill, in: .rect(cornerRadius: KeyTone.cornerRadius + 4))
+                .flatOutline(cornerRadius: KeyTone.cornerRadius + 4)
         }
     }
 }
