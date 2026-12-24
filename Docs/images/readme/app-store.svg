@@ -1,0 +1,8 @@
+<!-- Copyright © 2026 MiniBook contributors -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<svg xmlns="http://www.w3.org/2000/svg" width="184" height="44" viewBox="0 0 184 44">
+  <title>Free on the App Store</title>
+  <rect x=".5" y=".5" width="183" height="43" rx="11" fill="#1b1d28" stroke="#888e99"/>
+  <text x="92" y="27.5" text-anchor="middle" fill="white"
+        font-family="system-ui, sans-serif" font-size="15" font-weight="600">Free on the App Store</text>
+</svg>
