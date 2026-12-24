@@ -1216,10 +1216,11 @@ import Testing
     }
 
     /// Siri, a widget or a control, before the Mac has answered that it was told to sleep, with the session
-    /// still up or already lost to it: the Mac is wanted after all, and woken.
-    @Test(arguments: [false, true])
-    func askingToConnectWhileTheMacFallsAsleepConnectsAgain(afterTheSessionIsLost: Bool) async throws {
-        let scripted = ScriptedMac(), isHeld = Mutex(true), wakes = Mutex(0)
+    /// still up or already lost to it: the Mac is wanted after all, and woken. It answers for a moment
+    /// after it was told. With the app away by then, it is left alone until the return.
+    @Test(arguments: [(false, false), (true, false), (false, true)])
+    func askingToConnectWhileTheMacFallsAsleepConnectsAgain(afterTheSessionIsLost: Bool, leavingTheApp: Bool) async throws {
+        let scripted = ScriptedMac(), isHeld = Mutex(true), wakes = Mutex(0), answersLeft = Mutex(1)
         var fixture = try Self.fixture()
         fixture.computer.wakeAddress = HardwareAddress("3c:22:fb:5d:9a:10")
         fixture.repository.save(fixture.computer, now: Date(timeIntervalSince1970: 0))
@@ -1232,7 +1233,8 @@ import Testing
         fixture.ssh = SSHServices(connector: ScriptedSSHConnector(server), hostKeys: InMemoryKnownHostsStore(), keys: SSHKeyStore(secrets: fixture.secrets))
         let network = NetworkSurroundings(
             reach: { _ in
-                if scripted.current.isAsleep, wakes.withLock({ $0 }) == 0 { throw TransportError.unreachable(detail: "") }
+                guard scripted.current.isAsleep, wakes.withLock({ $0 }) == 0 else { return }
+                if answersLeft.withLock({ $0 -= 1; return $0 }) < 0 { throw TransportError.unreachable(detail: "") }
             },
             wake: { _, _ in wakes.withLock { $0 += 1 } }
         )
@@ -1257,8 +1259,19 @@ import Testing
             try await waitUntil { if case .reconnecting = model.phase { true } else { false } }
         }
         sessions.request(fixture.computer)
+        if leavingTheApp {
+            model.sceneDidResignActive()
+            model.sceneDidEnterBackground()
+        }
         isHeld.withLock { $0 = false }
-        try await waitUntil(timeout: .seconds(10)) { fixture.backend.attempts == 2 && model.phase == .connected }
+        if leavingTheApp {
+            try await waitUntil { model.phase == .ended(.userInitiated) }
+            try await Task.sleep(for: .milliseconds(100))
+            #expect(model.phase == .ended(.userInitiated) && fixture.backend.attempts == 1)
+            model.sceneWillEnterForeground()
+            model.sceneDidBecomeActive()
+        }
+        try await waitUntil(timeout: .seconds(20)) { fixture.backend.attempts == 2 && model.phase == .connected }
         #expect(sessions.presented === model && wakes.withLock { $0 } == 1)
     }
 
@@ -1390,6 +1403,7 @@ import Testing
         let scripted = ScriptedMac()
         let (model, fixture, _) = try await showingApps { scripted.run($0) }
         defer { model.disconnect() }
+        // Opened again while it was simply connected.
         model.askedForAgain()
         model.sleepMac()
         try await waitUntil { model.phase == .ended(.userInitiated) }

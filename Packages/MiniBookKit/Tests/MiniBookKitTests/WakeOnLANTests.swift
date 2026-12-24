@@ -547,6 +547,23 @@ private final class SleepingNetwork: Sendable {
         #expect(network.wakes.count == (isOnTailscale ? 0 : 1))
     }
 
+    /// A Mac told to sleep a moment ago answers until it does. One that stays up is connected to.
+    @Test(arguments: [3, Int.max])
+    func aMacStillFallingAsleepIsWokenOnceItIs(looksAnswered: Int) async {
+        let network = SleepingNetwork(), looks = Mutex(0)
+        var surroundings = network.surroundings
+        surroundings.look = { _ in
+            if looks.withLock({ $0 += 1; return $0 }) > looksAnswered { throw TransportError.unreachable(detail: "host is down") }
+        }
+        let connector = RouteConnector(
+            ladder: ConnectionLadder(registry: BackendRegistry(), transports: SimulatedTransportFactory()),
+            network: surroundings, clock: BriefClock()
+        )
+        await connector.wakeIfAsleep(makeComputer().routes(nearby: nil), timeToSleep: .seconds(9.5)) { _ in }
+        #expect(network.wakes.count == (looksAnswered == 3 ? 1 : 0))
+        #expect(looks.withLock { $0 } == (looksAnswered == 3 ? 4 : 11))
+    }
+
     /// The wait is explained once there is one: not before the Mac has had its moment to answer, nor
     /// when nothing was sent.
     @Test func theWaitForAWokenMacIsShownAsWaking() async {

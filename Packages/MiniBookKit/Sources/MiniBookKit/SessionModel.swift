@@ -274,8 +274,14 @@ public final class SessionModel: Identifiable {
     @ObservationIgnored private var mayWake = true
     /// How often the user has asked to connect again.
     @ObservationIgnored private var timesAsked = 0
-    /// The user has asked for the Mac since it was told to sleep, with the session still there.
+    /// ``sleepMac()`` has not come to an end yet.
+    @ObservationIgnored private var isSleepOnItsWay = false
+    /// The user has asked for the Mac since ``sleepMac()``, with the session still there.
     @ObservationIgnored private var isWantedAfterSleep = false
+    /// The ``AppClock/uptime`` when the Mac was last put to sleep from here.
+    @ObservationIgnored private var asleepAt: Double?
+    /// How long a Mac may go on answering once it was told to sleep.
+    static let timeToSleep = 10.0
     /// The app is in the background: nothing is drawn.
     @ObservationIgnored public private(set) var isInBackground = false
     /// Nobody can see the session: the app is in the background without Picture in Picture (or it is
@@ -583,6 +589,7 @@ public final class SessionModel: Identifiable {
         }
         // Never on a redial of a session that ended, however it ended: see ``mayWake``.
         let wakesFirst = mayWake && reconnectAttempt == nil
+        let timeToSleep = asleepAt.map { Duration.seconds(max(0, $0 + Self.timeToSleep - clock.uptime)) } ?? .zero
         let needsPane = configuration.display == .fitToDevice
         let needsScreen = isHDREnabled && configuration.mode != .standard
         connectTask = Task { [weak self] in
@@ -608,7 +615,7 @@ public final class SessionModel: Identifiable {
             let routes = configuration.routes(nearby: self?.nearbyEndpoint)
             do throws(ConnectionFailure) {
                 let connection = try await connector.connect(
-                    over: routes, options: options, isFirstContact: isFirstContact, wakesFirst: wakesFirst, prompts: broker
+                    over: routes, options: options, isFirstContact: isFirstContact, wakesFirst: wakesFirst, timeToSleep: timeToSleep, prompts: broker
                 ) { progress.yield($0) }
                 guard let self, self.attempt == token, !Task.isCancelled else {
                     if connection.outcome.session.info.mode == .highPerformance { streams.ended(with: computerID, at: clock.uptime) }
@@ -1602,15 +1609,26 @@ public final class SessionModel: Identifiable {
         guard canSleepMac, let session else { return }
         let asked = timesAsked
         isWantedAfterSleep = false
+        isSleepOnItsWay = true
         Task { [weak self] in
             await self?.macDesk.sleep {
                 // The user has asked for the Mac again since, which wakes it.
                 guard let self, self.timesAsked == asked else { return }
                 self.endAsleep(session)
-                // The session goes with the Mac's sleep. Only connecting as the user asked wakes it.
-                if self.isWantedAfterSleep, case .ended = self.phase { self.reconnect() }
+                self.connectIfWantedAfterSleep()
             }
+            guard let self else { return }
+            isSleepOnItsWay = false
+            // Still up, or back: there is nothing to connect again.
+            if case .ended = phase {} else { isWantedAfterSleep = false }
         }
+    }
+
+    /// The session goes with the Mac's sleep, and only connecting as the user asks wakes it. In the
+    /// background that waits for the return to the app.
+    private func connectIfWantedAfterSleep() {
+        guard isWantedAfterSleep, !mustNotDial, case .ended = phase else { return }
+        reconnect()
     }
 
     /// The Mac that `asleep` was a session with has been put to sleep. The session may have been lost
@@ -1639,6 +1657,7 @@ public final class SessionModel: Identifiable {
         }
         let ssh = takeTunnel()
         phase = .ended(.userInitiated)
+        asleepAt = dependencies.clock.uptime
         Task {
             await ending?.disconnect()
             await ssh?.close()
@@ -1708,7 +1727,7 @@ public final class SessionModel: Identifiable {
     /// The user asked for the computer while its session was up or on its way back, from the library, Siri,
     /// a widget or a control. Nothing to do, unless the Mac is on its way to sleep.
     func askedForAgain() {
-        isWantedAfterSleep = true
+        if isSleepOnItsWay { isWantedAfterSleep = true }
     }
 
     /// Starts over. Only when the user asks may a computer that lost its session be woken: a Mac
@@ -1718,6 +1737,7 @@ public final class SessionModel: Identifiable {
         if asked {
             mayWake = true
             timesAsked += 1
+            isWantedAfterSleep = false
         }
         heldReconnect = nil
         endResuming()
@@ -1866,6 +1886,7 @@ public final class SessionModel: Identifiable {
         clipboard.setActive(true)
         updateDormancy()
         dialHeldReconnect()
+        connectIfWantedAfterSleep()
         desk.suspectConnection()
         desk.setPaused(false)
         macDesk.suspectConnection()
