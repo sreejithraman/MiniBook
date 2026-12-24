@@ -337,15 +337,15 @@ table's "Judged by" column names what told:
 
 - The volume and brightness keys go by that setting. Without a reading, as where a Mac reports no
   display brightness, they are not sent.
-- Mission Control, App Exposé, Launchpad and Spotlight go by the Dock's and Spotlight's windows on
+- Mission Control, App Exposé, Applications and Spotlight go by the Dock's and Spotlight's windows on
   the Mac's screen, and Show Desktop by the apps' windows too. A window becoming active isn't a
   change.
 - Do Not Disturb goes by the Mac's own record of it, which needs "Allow full disk access for remote
   users" in its Remote Login settings.
 
 The rest, and a key without a reading, go by the picture once it is still again. A screen that never
-comes to rest makes the row "unknown", which fails a row that has to act, or has to do nothing. Key codes need sealed input;
-without it they are not sent, and the table says why.
+comes to rest makes the row "unknown", which fails a row that has to act, or has to do nothing. Key
+codes need sealed input; without it they are not sent, and the table says why.
 
 ### Keeping credentials out of logs
 

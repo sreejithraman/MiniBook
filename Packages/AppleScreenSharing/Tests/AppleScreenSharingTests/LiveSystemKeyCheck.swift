@@ -293,6 +293,7 @@ struct LiveSystemKeyCheck {
             Probe(key: "Mission Control", form: .action(.missionControl), shows: .panels, expected: true),
             Probe(key: "App Exposé", form: .action(.appExpose), shows: .panels, expected: true),
             Probe(key: "Show Desktop", form: .action(.showDesktop), shows: .windows, undo: [], toggles: true, expected: true),
+            Probe(key: "Applications", form: .action(.launchpad), shows: .panels, expected: true),
         ]
     }()
 
