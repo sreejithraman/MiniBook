@@ -241,7 +241,7 @@ public enum SessionCommand: Sendable, Hashable {
         case .toggleInputMode: isOn ? "hand.tap" : "cursorarrow.motionlines"
         case .inputPanel: "keyboard"
         case .paste: "list.clipboard"
-        case .zoom: "magnifyingglass"
+        case .zoom: "plus.magnifyingglass"
         case .fullScreen: isOn ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"
         case .files: "folder"
         case .mute: isOn ? "speaker.slash" : "speaker.wave.2"

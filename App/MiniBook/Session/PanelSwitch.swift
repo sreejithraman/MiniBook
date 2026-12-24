@@ -62,7 +62,6 @@ struct PanelSwitchFace: View {
     let choose: (DeckPage) -> Void
     @Environment(\.sessionAccent) private var accent
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Namespace private var segments
 
     static let segment: CGFloat = 44
 
@@ -77,9 +76,7 @@ struct PanelSwitchFace: View {
             ForEach(pages, id: \.self) { page in
                 let isShown = page == shown
                 page.glyph
-                    .foregroundStyle(page == target ? .black : isShown && target == nil ? accent.glyph : .primary)
                     .overlay(alignment: .bottom) { if isShown, target != nil, page != target { ToolbarDot() } }
-                    .matchedGeometryEffect(id: page, in: segments)
                     .accessibilityElement(children: .ignore)
                     .accessibilityAddTraits(isShown ? [.isButton, .isSelected] : .isButton)
                     .accessibilityLabel(page.title(isDocked: isDocked))
@@ -89,15 +86,36 @@ struct PanelSwitchFace: View {
                     .accessibilityIdentifier(isDocked ? page.dockedIdentifier : page.controlIdentifier)
             }
         }
-        .background {
-            if let marked {
-                ToolbarTile(fill: target == nil ? accent.tile : .white)
-                    .matchedGeometryEffect(id: marked, in: segments, isSource: false)
-                    .transition(.opacity)
+        .overlay {
+            if let index = marked.flatMap(pages.firstIndex) {
+                // Over the symbols, with its own copy of them: each changes colour just where the tile's edge is.
+                GeometryReader { proxy in
+                    ZStack(alignment: .topLeading) {
+                        sliding(ToolbarTile(fill: target == nil ? accent.tile : .white), to: index, in: proxy.size)
+                        layout { ForEach(pages, id: \.self) { $0.glyph } }
+                            .frame(width: proxy.size.width, height: proxy.size.height)
+                            .foregroundStyle(target == nil ? accent.glyph : .black)
+                            .mask(alignment: .topLeading) { sliding(ToolbarTile(fill: .black), to: index, in: proxy.size) }
+                    }
+                }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+                .transition(.opacity)
             }
         }
-        .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: marked)
         .contentShape(.rect)
+    }
+
+    /// The buttons are narrower where the toolbar has little room.
+    private func sliding(_ tile: ToolbarTile, to index: Int, in size: CGSize) -> some View {
+        let count = CGFloat(pages.count)
+        let button = CGSize(width: vertical ? size.width : size.width / count, height: vertical ? size.height / count : size.height)
+        let distance = CGFloat(index) * (vertical ? button.height : button.width)
+        // Only the way there takes time: halfway between their colours, the tile and its symbol would be one.
+        return tile.frame(width: button.width, height: button.height)
+            .animation(reduceMotion ? nil : .snappy(duration: 0.22)) {
+                $0.offset(x: vertical ? 0 : distance, y: vertical ? distance : 0)
+            }
     }
 
     /// The page under a finger. Well away from the switch is none, to change one's mind.

@@ -19,6 +19,7 @@ made from the section for its version, so write entries as plain text for tester
 - On an iPhone Duo folded like a laptop, the toolbar no longer repeats what is right below it, such as
   esc, tab and return on the keyboard, or Spotlight on the Apps page. They come back when you switch to a
   page without them. The toolbar also dims while you type, until you touch it or pause.
+- Zoom in the toolbar now has a plus in its magnifying glass, so it no longer looks like Spotlight.
 - The hint on the trackpad now goes away once you've used it.
 - If a computer is on but Screen Sharing or SSH is turned off, MiniBook now says that it refused the
   connection and what to turn on, instead of saying that it didn't respond. Through an SSH tunnel it
