@@ -128,8 +128,9 @@ Scripts/ui-test.sh --device <udid> --set <device set> -only-testing:MiniBookUITe
 ```
 
 It then makes, boots, shuts down and deletes no simulator, and leaves DeviceHub and this Mac's
-clipboard settings alone. Without a fresh clone, what an earlier run left on the simulator stays.
-Another run is refused only on the same simulator.
+clipboard settings alone. The simulator has to be booted already: `xcodebuild` boots one that isn't.
+Without a fresh clone, what an earlier run left on the simulator stays. Another run is refused only on
+the same simulator, but runs from one checkout share its build, so start a second with `--no-build`.
 
 What the script cannot control on its own simulators, it checks:
 
@@ -147,8 +148,7 @@ What the script cannot control on its own simulators, it checks:
   the simulators it was showing. Simulator.app syncs too: the script warns while it is open.
 - The script waits for the Mac's load to fall below one and a half times its number of cores before
   it starts the tests.
-- The iPhone Duo is not in the script's matrix. Tests skip their hardware keys on its simulator
-  (see below).
+- The iPhone Duo is not in the script's matrix, because its simulator loses hardware keys (see below).
 
 ```
 Scripts/screenshots.sh                  # every screen, light and dark, on each simulator in the review matrix
@@ -219,9 +219,9 @@ iOS 27.2 simulator. `simctl` has no command for either action.
   `Scripts/screenshots.sh` captures only its outer display. `-MiniBookFoldOverride` lays the
   session out as the app expects the system to when the device is partly open; these screenshots
   say "Simulated fold" on screen and in their file names.
-- Hardware key presses from XCUITest (`typeKey`) never arrive on the iPhone Duo simulator (iOS 27.1),
-  in Safari either. `typeText` works. A test that needs such a key checks what it can, then skips
-  (`requireHardwareKeys`). Run it on another simulator too.
+- Hardware key presses from XCUITest (`typeKey`) never arrive on the iPhone Duo simulator with iOS 27.1,
+  in Safari either. `typeText` works. A test that needs such a key checks what it can there, then
+  skips (`requireHardwareKeys`). Run it on another simulator too. Later versions haven't been checked.
 - XCUITest has no gesture that keeps one finger down while another taps. Its private event synthesiser
   adds taps of its own and moves fingers it was told to keep still, so chords on the Mac keyboard are
   covered by the package's `HeldModifierTests`.
