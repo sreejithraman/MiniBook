@@ -163,6 +163,8 @@ final class SystemSurfaceChecks: XCTestCase {
     @MainActor
     func test4Widget() {
         let springboard = springboard
+        // iOS suspends Shortcuts behind other apps, and looking into a suspended app fails the test.
+        shortcuts.terminate()
         dismissDialog()
         XCUIDevice.shared.press(.home)
         // A long press on an empty part of the Home Screen starts editing it.
@@ -319,7 +321,9 @@ final class SystemSurfaceChecks: XCTestCase {
         search.tap()
         search.typeText("MiniBook")
         capture("5-control-gallery", of: springboard)
-        springboard.buttons["world.sree.minibook.connect-computer"].waitToExist().tap()
+        // Until its preview has loaded, the control has another name and a tap on it does nothing.
+        springboard.buttons.matching(NSPredicate(format: "identifier == 'world.sree.minibook.connect-computer' AND label == 'Connect'"))
+            .firstMatch.waitToExist().tap()
         springboard.buttons["Choose"].waitToExist().tap()
         capture("5-control-choose", of: springboard)
         label("Studio Mac", in: springboard).waitToExist().tap()
