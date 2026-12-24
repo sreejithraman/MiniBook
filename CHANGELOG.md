@@ -80,6 +80,8 @@ made from the section for its version, so write entries as plain text for tester
   was in the scratchpad, minimized to the dock or in the console. (Omarchy with Hyprland 0.57 or later.)
 - Fixed: with more than one monitor on Omarchy 4.6 or later, the second one's workspaces were numbered
   from 11 in MiniBook. They are 1 to 10 again, as in Omarchy's own bar.
+- On an Omarchy desktop, the toolbar's Launcher button is now called Apps, as in Omarchy, with a grid
+  instead of a magnifying glass.
 - On an Omarchy desktop, the button that changes workspace and the button for the Workspaces page no
   longer look the same. The first shows # until MiniBook knows your workspace's number, and until
   then VoiceOver calls it Workspace Switcher.

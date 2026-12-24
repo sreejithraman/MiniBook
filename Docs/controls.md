@@ -25,7 +25,7 @@
   Omarchy desktop the button shows the workspace you're on. Slide to another, or tap to see them all.
 - **Reach the keys you use most.** Escape, Tab, Return, Spotlight, Mission Control and Screenshot are
   on the toolbar where there's room, and behind the ⌘ button where there isn't. An Omarchy desktop
-  has its launcher, terminal, full screen and close window there.
+  has Apps, Terminal, Full Screen and Close Window there.
 - **Choose your own keys.** Touch and hold one of those keys, or choose **More → Edit Toolbar**. Add,
   remove and reorder them, or tap **Record Shortcut** to make a button of any key combination. Macs,
   Omarchy desktops and other computers each keep their own set, on this device. At the largest text

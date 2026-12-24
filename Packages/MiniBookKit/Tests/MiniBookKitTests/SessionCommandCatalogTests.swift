@@ -128,7 +128,7 @@ import Testing
         #expect(Catalog.pinnedCommands(in: omarchy) == [
             .key(.escape), .key(.returnOrEnter), .omarchy(.apps), .omarchy(.terminal), .omarchy(.fullScreen), .omarchy(.close),
         ])
-        #expect(Catalog.pinnedCommands(in: omarchy).map(\.title) == ["Escape", "Return", "Launcher", "Terminal", "Full Screen", "Close Window"])
+        #expect(Catalog.pinnedCommands(in: omarchy).map(\.title) == ["Escape", "Return", "Apps", "Terminal", "Full Screen", "Close Window"])
         #expect(Catalog.pinnedCommands(in: vnc) == [.key(.escape), .key(.tab), .key(.returnOrEnter)])
         for context in [mac, omarchy, vnc] {
             let commands = Catalog.pinnedCommands(in: context)
@@ -458,7 +458,7 @@ import Testing
     @Test func theWorkspaceMapHasOmarchysActions() {
         let actions = Catalog.workspaceMapActions(in: omarchy)
         #expect(actions == [.omarchy(.menu), .omarchy(.apps), .omarchy(.fullScreen), .omarchy(.float), .omarchy(.close)])
-        #expect(actions.map(\.mapTitle) == ["Omarchy Menu", "Apps", "Full Screen", "Float Window", "Close Window"])
+        #expect(actions.map(\.title) == ["Omarchy Menu", "Apps", "Full Screen", "Float Window", "Close Window"])
         #expect(actions.map(\.mapIdentifier) == ["map-menu", "map-apps", "map-fullScreen", "map-float", "map-close"])
         #expect(Catalog.workspaceMapActions(in: mac).isEmpty)
     }

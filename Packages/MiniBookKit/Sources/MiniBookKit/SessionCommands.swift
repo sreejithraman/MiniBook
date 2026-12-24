@@ -212,9 +212,8 @@ public enum SessionCommand: Sendable, Hashable {
         case .modifier(.shift): String(localized: "Shift", bundle: #bundle)
         case .modifier(.command): String(localized: "Command", bundle: #bundle)
         case .modifier(.function): String(localized: "Function", bundle: #bundle)
-        // Among keys, "Apps" and "Selection" do not say enough.
-        case .omarchy(.apps): String(localized: "Launcher", bundle: #bundle)
         case .omarchy(let shortcut): shortcut.shortcut.title
+        // Among keys, "Selection" does not say enough.
         case .shortcut(let shortcut) where shortcut.id == "screenshots.selection": String(localized: "Screenshot", bundle: #bundle)
         case .shortcut(let shortcut) where shortcut.id == "screenshots.screen": String(localized: "Screenshot of Entire Screen", bundle: #bundle)
         case .shortcut(let shortcut) where shortcut.id == "screenshots.toolbar": String(localized: "Screenshot Options", bundle: #bundle)
@@ -266,7 +265,7 @@ public enum SessionCommand: Sendable, Hashable {
         case .omarchy(.close): "xmark"
         case .omarchy(.float): "macwindow"
         case .omarchy(.terminal): "terminal"
-        case .omarchy(.apps): "magnifyingglass"
+        case .omarchy(.apps): "square.grid.2x2"
         // Omarchy's own mark, in the app's assets.
         case .omarchy(.menu): nil
         case .shortcut(let shortcut): Self.shortcutSymbols[shortcut.id]
@@ -339,11 +338,6 @@ public enum SessionCommand: Sendable, Hashable {
     /// The identifier on the map of Omarchy's workspaces.
     public var mapIdentifier: String? {
         if case .omarchy(let shortcut) = self { "map-\(shortcut)" } else { nil }
-    }
-
-    /// The name on that map, which has no keys for "Apps" to be mistaken among.
-    public var mapTitle: String {
-        if case .omarchy(let shortcut) = self { shortcut.shortcut.title } else { title }
     }
 
     public var availability: CommandAvailability {
