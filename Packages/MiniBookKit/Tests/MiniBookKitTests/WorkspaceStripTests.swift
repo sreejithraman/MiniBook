@@ -162,7 +162,7 @@ import Testing
     /// Omarchy's do and note what they were asked.
     @Test(arguments: ["/bin/sh", "/bin/zsh"], [
         ("accent = \"#7aa2f7\"\ncursor = \"#c0caf5\"", "#7aa2f7"), ("\taccent\t=  '#7aa2f7' # blue", "#7aa2f7"),
-        ("accent_2 = \"#000000\"\naccent=\"#7aa2f7\"", "#7aa2f7"), ("accent = \"#7aa2f7ff\"", nil), ("accent = \"teal\"", nil),
+        ("accent_2 = \"#000000\"\naccent=\"#7aa2f7\"", "#7aa2f7"), ("accent = \"#7aa2f7ff\"", nil), ("accent = \"#7aa2f7 x\"", nil), ("accent = \"teal\"", nil),
     ] as [(String, String?)]) func theCommandLineWorksInARealShell(shell: String, theme: (file: String, accent: String?)) throws {
         let home = FileManager.default.temporaryDirectory.appending(path: "omarchy-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: home) }

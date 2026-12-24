@@ -70,7 +70,9 @@ struct MacAppsPage: View {
         let map = cardsHeight > 0 && session.macDesk.state != nil ? session.macDesk.map : nil
         // With the Mac's shortcuts for them off, the map's buttons only say so.
         let hasSteps = map.map { !$0.showsEverySpace && $0.canStep } ?? false
-        return (shortcuts(for: session, cardsHeight: cardsHeight).map(\.shortcut) + (hasSteps ? MacSpaceStep.allCases.map(\.shortcut) : []))
+        // Over SSH, Hide and Quit are for an app and not its keys, which can still be wanted.
+        let keys = shortcuts(for: session, cardsHeight: cardsHeight).filter { session.macDesk.state == nil || ![.hide, .quit].contains($0) }
+        return (keys.map(\.shortcut) + (hasSteps ? MacSpaceStep.allCases.map(\.shortcut) : []))
             .map(SessionCommand.shortcut)
     }
 
