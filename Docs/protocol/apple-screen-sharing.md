@@ -675,6 +675,11 @@ Keys are X11 keysyms in `KeyEvent` (`0x04`) or inside `0x10` blocks.
   keysyms instead.)
 - Keysyms are typed as the characters they name, so dead keys do not compose: Option-E then E gives
   "ee", not "é".
+- **Option is dropped from a letter or digit sent as its keysym** *(live, macOS 27.3, sealed input,
+  2026-12-24)*: with Option held, `c` types "c" with no modifier, and Option-Control-C arrives as
+  Control-C. Command with Option, and Option with an arrow, arrive whole, and the keysym `ç` types "ç"
+  with Option. Sent as a key code (flags `03`), Option-C types "ç" and Option-E is the dead key, but a
+  key code is a place on the Mac's keyboard layout, not a letter. MiniBook sends keysyms.
 - Typed text with quotes, `&` and non-ASCII letters arrives intact; Return, ⌘N, ⌘Q and ⌘⇧3 act.
 
 ### System keys

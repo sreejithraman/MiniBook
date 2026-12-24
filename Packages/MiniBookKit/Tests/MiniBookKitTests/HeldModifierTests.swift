@@ -466,6 +466,21 @@ import Testing
         #expect(deck.session.receivedInput.last == .text("q"))
     }
 
+    @Test func shiftHeldOnTheBarGoesWithTheLettersOfTheSystemKeyboard() async throws {
+        let deck = try await Deck(docked: false)
+        let model = deck.model
+        defer { model.disconnect() }
+        try await deck.holdBar(.leftShift)
+        model.insertText("a")
+        model.insertText("3")
+        model.touchAccessoryKey(.leftShift, .ended)
+        deck.tapBar(.leftShift)
+        model.insertText("b")
+        model.insertText("b")
+        #expect(["A", "#", "B", "b"].allSatisfy { deck.session.receivedInput.contains(.text($0)) } && !deck.session.receivedInput.contains(.text("a")))
+        #expect(deck.down.isEmpty && model.uiState.modifiers.isEmpty)
+    }
+
     @Test func fnHeldOnTheBarGoesWithEveryKey() async throws {
         let deck = try await Deck(docked: false)
         defer { deck.model.disconnect() }

@@ -77,9 +77,10 @@ public struct KeyTranslator: Sendable {
     /// `modifiers` are latched.
     ///
     /// Without modifiers (or with only Shift) text goes out as text, except that a newline is a
-    /// Return key stroke and a tab is a Tab key stroke. With Control, Option, Command or fn latched
-    /// the user means a shortcut, so each character becomes a key stroke on the US layout; characters
-    /// that layout cannot type are sent as text.
+    /// Return key stroke and a tab is a Tab key stroke. Shift applies to a single character, which is a
+    /// key of the software keyboard; more is a word, its capitals already chosen. With Control, Option,
+    /// Command or fn latched the user means a shortcut, so each character becomes a key stroke on the US
+    /// layout; characters that layout cannot type are sent as text.
     public func events(forInsertedText text: String, modifiers: KeyModifiers) -> [InputEvent] {
         let chord = modifiers.hasControl || modifiers.hasOption || modifiers.hasCommand || modifiers.contains(.function)
         var events: [InputEvent] = []
@@ -111,7 +112,7 @@ public struct KeyTranslator: Sendable {
                     events += stroke(key, modifiers: modifiers)
                 }
             } else {
-                pending.append(character)
+                pending += modifiers.hasShift && !chord && text.count == 1 ? Self.shifted(character) : String(character)
             }
         }
         flush()
@@ -174,6 +175,13 @@ public struct KeyTranslator: Sendable {
     /// What `key` types on a US keyboard, or `nil` for keys that type nothing.
     public static func character(for key: KeyCode, shift: Bool) -> Character? {
         charactersByKey[key].map { shift ? $0.shifted : $0.plain }
+    }
+
+    /// What Shift makes of a character typed without it.
+    private static func shifted(_ character: Character) -> String {
+        if let key = key(for: character)?.key, let shifted = self.character(for: key, shift: true) { return String(shifted) }
+        let uppercased = character.uppercased()
+        return uppercased.count == 1 ? uppercased : String(character)
     }
 
     /// The modifier keys to press for a set of flags, in the order a person presses them

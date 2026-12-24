@@ -52,6 +52,8 @@ made from the section for its version, so write entries as plain text for tester
 - Fixed: with quick, overlapping fingers, a modifier could be lost. On the Mac keyboard, one you tap while
   another key is still down now applies to the next key. One you hold and lift a moment early still
   applies to the key or trackpad click you had already started, including a two-finger tap.
+- Fixed: ⇧ in the bar above the iOS keyboard did nothing to letters, numbers and punctuation. Now it
+  makes them capitals and symbols, as on a Mac keyboard.
 - Fixed: a very quick key combination on the bar above the iOS keyboard, such as ⌘ with →, could send the
   arrow without ⌘ and leave ⌘ on for the next key. Swiping the bar still works as before.
 - Fixed: on an iPad, the iOS keyboard's own key for hiding it left System Keyboard on in MiniBook, and a
