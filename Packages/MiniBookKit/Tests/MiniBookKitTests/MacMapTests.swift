@@ -349,13 +349,16 @@ private let mapsEverySpace = MacSpacesScript.source != nil
     }
 
     private func desk(
-        _ scripted: ScriptedMac, isWatched: Bool = true, clock: any AppClock = StillClock(wait), answer: (@Sendable (String) async throws -> Data)? = nil
+        _ scripted: ScriptedMac, isWatched: Bool = true, looksOnce: Bool = true, clock: any AppClock = StillClock(wait), answer: (@Sendable (String) async throws -> Data)? = nil
     ) async -> MacDesk {
         let desk = MacDesk(clock: clock)
         desk.connect(Shell(answer: answer ?? { scripted.run($0) }))
         press(on: desk) { scripted.press($0) }
         _ = await desk.look()
-        if isWatched { desk.beginWatching() }
+        guard isWatched else { return desk }
+        desk.beginWatching()
+        // A test's own look would join the page's first one, begun before what the test changes.
+        if looksOnce, let clock = clock as? StillClock { try? await waitUntil { clock.hasBegun(MacDesk.interval) } }
         return desk
     }
 
@@ -1094,8 +1097,9 @@ private let mapsEverySpace = MacSpacesScript.source != nil
         var mac = Self.mac()
         mac.canStep = false
         let scripted = ScriptedMac(mac)
-        let desk = await desk(scripted)
+        let desk = await desk(scripted, isWatched: false)
         #expect(await !desk.shouldExplainSteps(mayAsk: false))
+        desk.beginWatching()
         await desk.lookAtMap()
         #expect(await desk.shouldExplainSteps(mayAsk: false))
         desk.stepsExplained()
@@ -1196,7 +1200,7 @@ private let mapsEverySpace = MacSpacesScript.source != nil
     /// Nor does a Mac that never answers hold up the apps, or seem to be gone.
     @Test func spacesThatNeverComeHoldUpNothing() async throws {
         let scripted = ScriptedMac(Self.mac()), losses = Mutex(0), clock = StillClock(Self.wait), asked = Mutex(0)
-        let desk = await desk(scripted, clock: clock) { command in
+        let desk = await desk(scripted, looksOnce: false, clock: clock) { command in
             if Self.isMap(command) {
                 asked.withLock { $0 += 1 }
                 try await Task.sleep(for: .seconds(600))

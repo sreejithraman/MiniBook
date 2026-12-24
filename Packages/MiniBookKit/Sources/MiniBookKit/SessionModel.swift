@@ -3437,8 +3437,8 @@ public final class SessionModel: Identifiable {
 
     private func hold(_ shortcut: ActiveShortcut) {
         activeShortcut = shortcut
-        activeShortcut?.timer = Task { [weak self] in
-            try? await Task.sleep(for: Shortcut.holdDuration)
+        activeShortcut?.timer = Task { [weak self, clock = dependencies.clock] in
+            try? await clock.sleep(for: Shortcut.holdDuration)
             guard !Task.isCancelled, let self else { return }
             if shortcut.keepsControl, var active = activeShortcut {
                 // Without letting go of Control, as anything else sent does.
@@ -3446,7 +3446,7 @@ public final class SessionModel: Identifiable {
                 send(active.keyUp)
                 active.keyUp = []
                 activeShortcut = active
-                try? await Task.sleep(for: Self.controlHold - Shortcut.holdDuration)
+                try? await clock.sleep(for: Self.controlHold - Shortcut.holdDuration)
                 guard !Task.isCancelled else { return }
             }
             finishShortcut()

@@ -309,6 +309,12 @@ final class FakeMac {
         return found
     }
 
+    /// The requests since the last time from the first acknowledgement on. On a busy machine the viewer
+    /// may have waited long enough for the first picture to ask for it.
+    func answers() -> [String] {
+        Array(requests().drop { $0 == "keyframe request" })
+    }
+
     /// Sends the viewer a sender report, as the Mac does once a second.
     func sendSenderReport(ntpSeconds: UInt32, ntpFraction: UInt32) {
         var packet = Data([0x80, 200, 0, 6])
@@ -341,7 +347,7 @@ final class FakeMac {
         mac.send(mac.picture())
         await mac.settle()
         #expect(mac.events == ["keyframe \(first)", "picture \(first + 400)", "picture \(first + 800)"])
-        #expect(mac.requests() == ["ack \(first)", "ack \(first + 400)", "ack \(first + 800)"])
+        #expect(mac.answers() == ["ack \(first)", "ack \(first + 400)", "ack \(first + 800)"])
         let statistics = mac.receiver.videoStatistics(leg: 0)
         #expect(statistics.packets == 19)
         #expect(statistics.expectedPackets == 19)
@@ -359,7 +365,7 @@ final class FakeMac {
         mac.send(mac.picture())
         await mac.settle()
         #expect(mac.events.count == 2)
-        #expect(mac.requests().isEmpty)
+        #expect(mac.answers().isEmpty)
         // With nothing acknowledged, a loss can only be mended by a keyframe.
         var broken = mac.picture(fragments: 8)
         broken.remove(at: 1)
@@ -372,7 +378,7 @@ final class FakeMac {
         defer { mac.receiver.stop() }
         mac.send(mac.picture(keyframe: true))
         await mac.settle()
-        #expect(mac.requests() == ["ack \(mac.currentTimestamp)"])
+        #expect(mac.answers() == ["ack \(mac.currentTimestamp)"])
     }
 
     @Test func picturesBeforeTheFirstKeyframeAreNotDelivered() async throws {
@@ -407,7 +413,7 @@ final class FakeMac {
         mac.send(next)
         await mac.settle()
         #expect(mac.events == ["keyframe \(first)", "picture \(first + 400)"])
-        #expect(mac.requests() == ["ack \(first)", "ack \(first + 400)"])
+        #expect(mac.answers() == ["ack \(first)", "ack \(first + 400)"])
         #expect(mac.receiver.videoStatistics(leg: 0).losses == 0)
     }
 
