@@ -389,6 +389,8 @@ public final class ComputerEditorModel: Identifiable {
         var stored: [SecretKey: String]
         /// Of those edited, the ones that couldn't be read.
         var unread: Set<SecretKey>
+        /// Those the saved computer didn't have. One may be there from before, kept in any way.
+        var added: Set<SecretKey>
         /// How those stored are kept, as far as this device can.
         var formerProtection: SecretProtection
         var access: SecretAccess
@@ -412,11 +414,11 @@ public final class ComputerEditorModel: Identifiable {
     private func commit(_ changes: Changes) throws {
         var done: [SecretKey: String] = [:]
         do {
-            if changes.tightened != changes.formerProtection {
-                for (key, secret) in changes.stored.sorted(by: { $0.key.account < $1.key.account }) {
-                    try write(secret, for: key, protection: changes.tightened, access: changes.access)
-                    done[key] = secret
-                }
+            for (key, secret) in changes.stored.sorted(by: { $0.key.account < $1.key.account }) {
+                let isAdded = changes.added.contains(key)
+                guard isAdded || changes.tightened != changes.formerProtection else { continue }
+                try write(secret, for: key, protection: changes.tightened, access: changes.access)
+                if !isAdded { done[key] = secret }
             }
             try repository.saveOrUndo(changes.result, in: changes.computer, now: clock.now)
         } catch {
@@ -494,7 +496,8 @@ public final class ComputerEditorModel: Identifiable {
         // Kept as before until the change is saved, as far as this device can.
         var former = before
         if owner.check() == .unavailable { former.passwordProtection.requiresUserPresence = false }
-        if !isNew, result.legacyPasswordKeys != before.legacyPasswordKeys { try secrets.finishMigratingLegacySecrets(of: former) }
+        let appliesToAll = result.passwordProtection != before.passwordProtection || isUnfinished
+        if !isNew, appliesToAll || result.legacyPasswordKeys != before.legacyPasswordKeys { try secrets.finishMigratingLegacySecrets(of: former) }
 
         // A password is filed by address, and one typed belongs to the address the form shows. It is
         // not stored for another, set in another window, which may be another machine. Nor is one
@@ -508,31 +511,32 @@ public final class ComputerEditorModel: Identifiable {
         edit(tunnelPassword, shown: originalTunnelPassword, filed: tunnelPasswordKey) { .sshPassword(for: $0, server: $0.tunnelServer) }
 
         // New Password Security applies to the others and to the marks as well, also to those of a former
-        // address until they are removed.
-        let appliesToAll = result.passwordProtection != before.passwordProtection || isUnfinished
+        // address until they are removed, and to those there are at a new one or for a computer deleted meanwhile.
         let current = result.passwordKeys.union(result.markKeys)
+        let formerKeys = before.passwordKeys.union(before.markKeys)
+        let added = computer == nil ? current : current.subtracting(formerKeys)
         var stored: [SecretKey: String] = [:]
         var unread: Set<SecretKey> = []
-        for key in appliesToAll ? current.union(before.passwordKeys).union(before.markKeys).union(edited.keys) : Set(edited.keys) {
+        for key in (appliesToAll ? current.union(formerKeys) : added).union(edited.keys) {
             do {
                 stored[key] = try secrets.secret(for: key, access: access)
-            } catch where edited[key] != nil && !appliesToAll {
+            } catch where edited[key] != nil && !appliesToAll && !added.contains(key) {
                 // Replaced, so it needn't be read.
                 unread.insert(key)
-            } catch SecretStoreError.authenticationRequired where (edited[key] != nil || !current.contains(key)) && owner.availableCheck == nil {
+            } catch SecretStoreError.authenticationRequired where (edited[key] != nil || !current.contains(key) || added.contains(key)) && owner.availableCheck == nil {
                 // Nor when there is nobody to ask for it, as for one that will be removed.
                 unread.insert(key)
             }
         }
         let changes = Changes(
             before: before, computer: computer?.computer, result: result, edited: edited, stored: stored, unread: unread,
-            formerProtection: former.passwordProtection, access: access
+            added: added, formerProtection: former.passwordProtection, access: access
         )
         // Those stored are locked first, so only the owner can let them be changed again after that.
         let changesAgain = result.passwordKeys.contains { key in
-            stored[key] != nil && edited[key] != "" && (edited[key] != nil || changes.tightened != result.passwordProtection)
+            (appliesToAll || added.contains(key)) && stored[key] != nil && edited[key] != "" && (edited[key] != nil || changes.tightened != result.passwordProtection)
         }
-        if appliesToAll, changesAgain, result.passwordProtection.requiresUserPresence, !access.isGranted {
+        if changesAgain, result.passwordProtection.requiresUserPresence, !access.isGranted {
             throw SecretStoreError.authenticationRequired
         }
         return changes

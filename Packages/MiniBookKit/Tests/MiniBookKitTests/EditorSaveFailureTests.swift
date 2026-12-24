@@ -114,19 +114,21 @@ import Testing
 
     private enum Edit: CaseIterable {
         case nothing, typesOne, typesBoth, typesAndClears, moves, movesAndTypes, leavesTunnel, typesAndLeavesTunnel, clearsAndLeavesTunnel
+        /// To an address that has a password of the computer's from before, kept in another way.
+        case returns, returnsAndTypes
         var isTunnelled: Bool { [.typesOne, .typesAndClears, .leavesTunnel, .typesAndLeavesTunnel, .clearsAndLeavesTunnel].contains(self) }
         @MainActor func apply(to editor: ComputerEditorModel) {
-            if [.typesOne, .typesBoth, .typesAndClears, .movesAndTypes, .typesAndLeavesTunnel].contains(self) { editor.password = "typed" }
+            if [.typesOne, .typesBoth, .typesAndClears, .movesAndTypes, .typesAndLeavesTunnel, .returnsAndTypes].contains(self) { editor.password = "typed" }
             if self == .clearsAndLeavesTunnel { editor.password = "" }
             if self == .typesBoth { editor.tunnelPassword = "typed too" }
             if self == .typesAndClears { editor.tunnelPassword = "" }
-            if [.moves, .movesAndTypes].contains(self) { editor.address = "other-mac.local" }
+            if [.moves, .movesAndTypes, .returns, .returnsAndTypes].contains(self) { editor.address = "other-mac.local" }
             if [.leavesTunnel, .typesAndLeavesTunnel, .clearsAndLeavesTunnel].contains(self) { editor.configuration.tunnel.isEnabled = false }
         }
         /// What it makes of the passwords, `nil` for one it clears.
         func edited(from before: ComputerConfiguration, to after: ComputerConfiguration) -> [SecretKey: String?] {
             var edited: [SecretKey: String?] = [:]
-            if [.typesOne, .typesBoth, .typesAndClears, .movesAndTypes, .typesAndLeavesTunnel].contains(self) {
+            if [.typesOne, .typesBoth, .typesAndClears, .movesAndTypes, .typesAndLeavesTunnel, .returnsAndTypes].contains(self) {
                 edited[.remoteDesktopPassword(for: after)] = .some("typed")
             }
             if self == .clearsAndLeavesTunnel { edited[.remoteDesktopPassword(for: before)] = .some(nil) }
@@ -137,6 +139,8 @@ import Testing
     }
 
     private struct Run {
+        /// How a password from before is kept.
+        var leftover: SecretProtection?
         /// The changes of passwords that fail, counted from 0.
         var failing: [Int] = []
         var savesComputer = true
@@ -151,11 +155,17 @@ import Testing
         let container = try ComputerRepository.makeContainer(inMemory: true)
         for edit in Edit.allCases {
             // Once without a failure, to count the changes. Then each fails alone, and with all that follow.
-            var runs = [Run()]
+            var runs = [.returns, .returnsAndTypes].contains(edit) ? [.standard, SecretProtection(requiresUserPresence: true, includedInBackups: false)].map { Run(leftover: $0) } : [Run()]
             while !runs.isEmpty {
                 let run = runs.removeFirst()
                 let rig = try await Rig(before, isTunnelled: edit.isTunnelled, in: container)
                 defer { rig.repository.delete(id: rig.computer.id) }
+                if let leftover = run.leftover {
+                    var there = rig.computer
+                    there.host = "other-mac.local"
+                    try rig.store.setSecret("left over", for: .remoteDesktopPassword(for: there), protection: leftover)
+                    try rig.store.setSecret("1", for: .encryptedBefore(for: there), protection: leftover.withoutUserPresence)
+                }
                 let editor = try rig.editor()
                 #expect(await editor.unlockPasswords())
                 edit.apply(to: editor)
@@ -165,12 +175,13 @@ import Testing
                 let edited = edit.edited(from: rig.computer, to: place)
                 let allKeys = rig.computer.passwordKeys.union(place.passwordKeys)
                 let original = allKeys.reduce(into: [SecretKey: String]()) { $0[$1] = rig.password($1) }
-                #expect(original.count == (edit.isTunnelled ? 3 : 2) && Set(original.values).count == (edit.isTunnelled ? 3 : 1))
+                #expect(original.count == (edit.isTunnelled || run.leftover != nil ? 3 : 2))
                 func isSame(_ one: String?, _ other: String?) -> Bool { one.map { Array($0.utf8) } == other.map { Array($0.utf8) } }
                 func check() {
                     guard run.readsComputer, let saved = rig.saved else { return }
                     for key in allKeys {
-                        if let kept = rig.store.base.protection(for: key) {
+                        // One for another address isn't in use.
+                        if run.leftover == nil || saved.passwordKeys.contains(key), let kept = rig.store.base.protection(for: key) {
                             #expect(kept.requiresUserPresence || !saved.passwordProtection.requiresUserPresence, label)
                             #expect(!kept.includedInBackups || saved.passwordProtection.includedInBackups, label)
                         }
@@ -179,7 +190,7 @@ import Testing
                         // With the same address and Password Security, what is saved doesn't tell whether it was.
                         #expect(saved == place, label)
                         // Typed over one only the owner reads, with the same Password Security, it goes in without them.
-                        if before == after, before.requiresUserPresence, password == nil, edited[key] != nil { continue }
+                        if run.leftover == nil, before == after, before.requiresUserPresence, password == nil, edited[key] != nil { continue }
                         #expect(edited[key].map { isSame(password, $0) } ?? (password == nil && !saved.passwordKeys.contains(key)), label)
                     }
                 }
@@ -199,8 +210,8 @@ import Testing
                 if run.failing.isEmpty, run.savesComputer, run.readsComputer {
                     #expect(result != nil, label)
                     let count = rig.store.count
-                    runs = (0 ..< count).flatMap { [Run(failing: [$0]), Run(failing: Array($0 ..< 99))] }
-                        + [Run(savesComputer: false), Run(failing: Array(0 ..< 99), savesComputer: false), Run(readsComputer: false)]
+                    runs += (0 ..< count).flatMap { [Run(leftover: run.leftover, failing: [$0]), Run(leftover: run.leftover, failing: Array($0 ..< 99))] }
+                        + [Run(leftover: run.leftover, savesComputer: false), Run(leftover: run.leftover, failing: Array(0 ..< 99), savesComputer: false), Run(leftover: run.leftover, readsComputer: false)]
                 }
                 // Saving again finishes it, once everything works. The first may fail as well.
                 rig.failToSaveComputers(false) { check() }
@@ -212,12 +223,114 @@ import Testing
                 #expect(result != nil && editor.problem == nil, label)
                 let saved = try #require(rig.saved)
                 #expect(saved == place, label)
+                for key in saved.markKeys {
+                    if let kept = rig.store.base.protection(for: key) { #expect(kept == after.withoutUserPresence, label) }
+                }
                 for key in saved.passwordKeys {
                     #expect(isSame(rig.password(key), edited[key] ?? original[key]), label)
                     if let kept = rig.store.base.protection(for: key) { #expect(kept == after, label) }
                 }
             }
         }
+    }
+
+    /// Passwords filed by computer alone that couldn't be filed by address when the editor opened are filed
+    /// before Password Security changes, or it doesn't.
+    @Test(arguments: protections, protections)
+    func passwordsFiledByComputerTakeANewPasswordSecurity(before: SecretProtection, after: SecretProtection) async throws {
+        guard before != after else { return }
+        // Once without a failure, to count the changes. Then each fails alone, or the computer isn't saved.
+        var runs = [Run()]
+        while !runs.isEmpty {
+            let run = runs.removeFirst()
+            let rig = try await Rig(before)
+            let legacy = [SecretKey.Kind.remoteDesktopPassword, .tunnelPassword].map { SecretKey(computerID: rig.computer.id, kind: $0) }
+            for (key, old) in zip(rig.keys, legacy) {
+                try rig.store.removeSecret(for: key)
+                try rig.store.setSecret("saved", for: old, protection: .standard)
+            }
+            rig.store.fail(0 ... 99)
+            let editor = try rig.editor()
+            #expect(legacy.allSatisfy { rig.password($0) == "saved" })
+            editor.configuration.passwordProtection = after
+            rig.store.fail(run.failing)
+            let label: Comment = "\(run)"
+            func check() {
+                for (key, old) in zip(rig.keys, legacy) { #expect(rig.password(key) == "saved" || rig.password(old) == "saved", label) }
+                guard let saved = rig.saved else { return }
+                // One still filed by computer was kept as it is before, but not once the computer has changed.
+                for key in saved == rig.computer ? rig.keys : rig.keys + legacy {
+                    guard let kept = rig.store.base.protection(for: key) else { continue }
+                    let required = saved.passwordProtection
+                    #expect((kept.requiresUserPresence || !required.requiresUserPresence) && (!kept.includedInBackups || required.includedInBackups), label)
+                }
+            }
+            rig.store.afterChange.withLock { $0 = { check() } }
+            rig.failToSaveComputers(!run.savesComputer) { check() }
+            let result = await editor.save()
+            check()
+            #expect((result == nil) == (editor.problem != nil), label)
+            if run.failing.isEmpty, run.savesComputer {
+                runs += (0 ..< rig.store.count).map { Run(failing: [$0]) } + [Run(savesComputer: false)]
+            }
+            rig.store.fail([])
+            rig.failToSaveComputers(false) { check() }
+            if result == nil { #expect(await editor.save() != nil, label) }
+            #expect(rig.keys.allSatisfy { rig.password($0) == "saved" && rig.store.base.protection(for: $0) == after }, label)
+            #expect(legacy.allSatisfy { rig.password($0) == nil }, label)
+        }
+    }
+
+    /// One deleted meanwhile comes back with the form's Password Security, whatever is still there for it.
+    @Test(arguments: [true, false])
+    func aComputerSavedAgainAfterItWasDeletedKeepsItsPasswordsAsItSays(failsToSave: Bool) async throws {
+        let rig = try await Rig(requiresOwner: true)
+        let editor = try rig.editor()
+        rig.repository.delete(id: rig.computer.id)
+        for key in rig.keys { try rig.store.setSecret("left over", for: key, protection: .standard) }
+        editor.configuration.name = "Renamed"
+        func check() {
+            guard let saved = rig.saved else { return }
+            #expect(rig.keys.allSatisfy { rig.store.base.protection(for: $0) == saved.passwordProtection })
+        }
+        rig.store.fail(failsToSave ? [1] : [])
+        rig.failToSaveComputers(false) { check() }
+        #expect(await (editor.save() == nil) == failsToSave)
+        #expect((rig.saved == nil) == failsToSave)
+        rig.store.fail([])
+        if failsToSave { #expect(await editor.save() != nil) }
+        check()
+        #expect(rig.saved?.name == "Renamed" && rig.keys.allSatisfy { rig.password($0) == "left over" })
+    }
+
+    /// Only one that is locked there asks for the owner.
+    @Test(arguments: [true, false])
+    func anAddressWithALockedPasswordAsksForTheOwner(isLocked: Bool) async throws {
+        let rig = try await Rig()
+        var there = rig.computer
+        there.host = "other-mac.local"
+        let key = SecretKey.remoteDesktopPassword(for: there)
+        if isLocked { try rig.store.setSecret("left over", for: key, protection: SecretProtection(requiresUserPresence: true)) }
+        let editor = try rig.editor()
+        editor.address = there.host
+        rig.owner.agrees = false
+        #expect(await (editor.save() == nil) == isLocked)
+        #expect(rig.owner.asked == (isLocked ? 1 : 0) && rig.saved?.host == (isLocked ? rig.computer.host : there.host))
+        guard isLocked else { return }
+        rig.owner.agrees = true
+        #expect(await editor.save() != nil)
+        #expect(rig.password(key) == "left over" && rig.store.base.protection(for: key) == .standard)
+
+        // Without a passcode there is nobody to ask, and nobody can read it.
+        let other = try await Rig()
+        there = other.computer
+        there.host = "other-mac.local"
+        try other.store.setSecret("left over", for: .remoteDesktopPassword(for: there), protection: SecretProtection(requiresUserPresence: true))
+        other.owner.check = .unavailable
+        other.owner.agrees = false
+        let another = try other.editor()
+        another.address = there.host
+        #expect(await another.save()?.host == there.host)
     }
 
     // MARK: Trying again
