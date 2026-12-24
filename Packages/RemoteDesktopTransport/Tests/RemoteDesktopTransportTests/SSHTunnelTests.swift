@@ -26,6 +26,11 @@ private final class ScriptedPrompts: PromptHandler {
     }
 }
 
+/// Connects with limits only for a server that never answers: on a busy Mac a real one can take its time.
+private func patiently(_ login: SSHLogin, prompts: any PromptHandler, hostKeys: any HostKeyStore) async throws(SSHConnectionError) -> SSHConnection {
+    try await SSHConnection.establish(login, prompts: prompts, hostKeys: hostKeys, connectTimeout: .seconds(120), handshakeTimeout: .seconds(120))
+}
+
 @Suite(.serialized, .timeLimit(.minutes(10)), .closesConnectionsWhenCancelled) struct SSHConnectionTests {
     static let server = Result { try LocalSSHServer() }
     var server: LocalSSHServer { get throws { try Self.server.get() } }
@@ -41,7 +46,7 @@ private final class ScriptedPrompts: PromptHandler {
     @Test func firstConnectionAsksAboutTheHostKeyAndLaterOnesDoNot() async throws {
         let store = InMemoryHostKeyStore()
         let prompts = ScriptedPrompts([.trustHostKey(remember: true)])
-        let first = try await SSHConnection.establish(try login(), prompts: prompts, hostKeys: store)
+        let first = try await patiently(try login(), prompts: prompts, hostKeys: store)
         guard case .hostKey(let challenge) = try #require(prompts.seen.first), prompts.seen.count == 1 else {
             Issue.record("expected exactly one host-key prompt, saw \(prompts.seen)")
             return
@@ -53,14 +58,14 @@ private final class ScriptedPrompts: PromptHandler {
         await first.close()
 
         let silent = ScriptedPrompts([])
-        let second = try await SSHConnection.establish(try login(), prompts: silent, hostKeys: store)
+        let second = try await patiently(try login(), prompts: silent, hostKeys: store)
         #expect(silent.seen.isEmpty)
         await second.close()
     }
 
     @Test func trustingOnceDoesNotRemember() async throws {
         let store = InMemoryHostKeyStore()
-        let connection = try await SSHConnection.establish(try login(), prompts: ScriptedPrompts([.trustHostKey(remember: false)]), hostKeys: store)
+        let connection = try await patiently(try login(), prompts: ScriptedPrompts([.trustHostKey(remember: false)]), hostKeys: store)
         await connection.close()
         #expect(await store.knownKey(for: Endpoint(host: "127.0.0.1", port: try server.port)) == nil)
     }
@@ -72,7 +77,7 @@ private final class ScriptedPrompts: PromptHandler {
 
         let declining = ScriptedPrompts([.cancel])
         await #expect(throws: SSHConnectionError.hostKeyRejected) {
-            _ = try await SSHConnection.establish(try login(), prompts: declining, hostKeys: store)
+            _ = try await patiently(try login(), prompts: declining, hostKeys: store)
         }
         guard case .hostKey(let challenge) = try #require(declining.seen.first) else {
             Issue.record("expected a host-key prompt")
@@ -91,7 +96,7 @@ private final class ScriptedPrompts: PromptHandler {
         login.address = login.server
         login.server = saved
         let prompts = ScriptedPrompts([.trustHostKey(remember: true)])
-        let first = try await SSHConnection.establish(login, prompts: prompts, hostKeys: store)
+        let first = try await patiently(login, prompts: prompts, hostKeys: store)
         guard case .hostKey(let challenge) = try #require(prompts.seen.first) else {
             Issue.record("expected a host-key prompt")
             return
@@ -104,7 +109,7 @@ private final class ScriptedPrompts: PromptHandler {
         await first.close()
 
         let silent = ScriptedPrompts([])
-        try await SSHConnection.establish(login, prompts: silent, hostKeys: store).close()
+        try await patiently(login, prompts: silent, hostKeys: store).close()
         #expect(silent.seen.isEmpty)
     }
 
@@ -167,7 +172,7 @@ private final class ScriptedPrompts: PromptHandler {
         defer { prompts.release() }
         // An account nobody can log in to, so that no real one sees a failed login.
         let login = SSHLogin(server: Endpoint(host: "127.0.0.1", port: asking.port), username: "nobody")
-        let attempt = Task { try await SSHConnection.establish(login, prompts: prompts, hostKeys: InMemoryHostKeyStore()) }
+        let attempt = Task { try await patiently(login, prompts: prompts, hostKeys: InMemoryHostKeyStore()) }
         let isAsked = try await becomesTrue { prompts.isAsked }
         try #require(isAsked, "the server asked nothing")
         attempt.cancel()
@@ -176,7 +181,7 @@ private final class ScriptedPrompts: PromptHandler {
 
     @Test func aTunnelToADestinationThatNeverAnswersTimesOutAndTheConnectionCarriesOn() async throws {
         let echo = try EchoServer()
-        let connection = try await SSHConnection.establish(try login(), prompts: ScriptedPrompts([.trustHostKey(remember: false)]), hostKeys: InMemoryHostKeyStore())
+        let connection = try await patiently(try login(), prompts: ScriptedPrompts([.trustHostKey(remember: false)]), hostKeys: InMemoryHostKeyStore())
         let stream = try await connection.openStream(toHost: "127.0.0.1", port: echo.port)
         // 203.0.113.0/24 routes nowhere, so the SSH server's own connect hangs.
         let start = ContinuousClock.now
@@ -196,7 +201,7 @@ private final class ScriptedPrompts: PromptHandler {
 
     @Test func filesGetTheirOwnConnectionWhenASessionRidesOnTheTunnel() async throws {
         let echo = try EchoServer()
-        let connection = try await SSHConnection.establish(try login(), prompts: ScriptedPrompts([.trustHostKey(remember: false)]), hostKeys: InMemoryHostKeyStore())
+        let connection = try await patiently(try login(), prompts: ScriptedPrompts([.trustHostKey(remember: false)]), hostKeys: InMemoryHostKeyStore())
         #expect(!connection.carriesStreams)
         let stream = try await connection.openStream(toHost: "127.0.0.1", port: echo.port)
         #expect(connection.carriesStreams)
@@ -214,7 +219,7 @@ private final class ScriptedPrompts: PromptHandler {
 
     @Test func tunnelProviderCarriesStreamsAndRefusesDatagrams() async throws {
         let echo = try EchoServer()
-        let connection = try await SSHConnection.establish(try login(), prompts: ScriptedPrompts([.trustHostKey(remember: false)]), hostKeys: InMemoryHostKeyStore())
+        let connection = try await patiently(try login(), prompts: ScriptedPrompts([.trustHostKey(remember: false)]), hostKeys: InMemoryHostKeyStore())
         let provider = SSHTunnelTransportProvider(connection: connection, peer: Endpoint(host: "mac.example", port: echo.port), hostFromServer: "127.0.0.1")
         #expect(provider.isTunnelled)
         #expect(!provider.supportsDatagrams)
@@ -245,7 +250,7 @@ private final class ScriptedPrompts: PromptHandler {
         defer { stalled.stop() }
         let echo = try EchoServer()
         defer { withExtendedLifetime(echo) {} }
-        let connection = try await SSHConnection.establish(login(to: stalled), prompts: ScriptedPrompts([.trustHostKey(remember: false)]), hostKeys: InMemoryHostKeyStore())
+        let connection = try await patiently(login(to: stalled), prompts: ScriptedPrompts([.trustHostKey(remember: false)]), hostKeys: InMemoryHostKeyStore())
         // With a stream open, files get a connection of their own.
         let stream = try await connection.openStream(toHost: "127.0.0.1", port: echo.port)
         let files = SFTPFileTransfer(connection: connection)
@@ -277,7 +282,7 @@ private final class ScriptedPrompts: PromptHandler {
     }
 
     @Test func sftpFileTransferBrowsesUploadsAndDownloads() async throws {
-        let connection = try await SSHConnection.establish(try login(), prompts: ScriptedPrompts([.trustHostKey(remember: false)]), hostKeys: InMemoryHostKeyStore())
+        let connection = try await patiently(try login(), prompts: ScriptedPrompts([.trustHostKey(remember: false)]), hostKeys: InMemoryHostKeyStore())
         let files = SFTPFileTransfer(connection: connection)
         #expect(files.canBrowse)
         let home = NSHomeDirectory()
