@@ -272,6 +272,8 @@ public final class SessionModel: Identifiable {
     /// while the app was in the background, until the user asks to connect again: a Mac that
     /// stopped answering meanwhile may have been put to sleep on purpose.
     @ObservationIgnored private var mayWake = true
+    /// How often the user has asked to connect again.
+    @ObservationIgnored private var timesAsked = 0
     /// The app is in the background: nothing is drawn.
     @ObservationIgnored public private(set) var isInBackground = false
     /// Nobody can see the session: the app is in the background without Picture in Picture (or it is
@@ -1596,8 +1598,13 @@ public final class SessionModel: Identifiable {
     /// left open or dialled again until the user connects.
     public func sleepMac() {
         guard canSleepMac, let session else { return }
+        let asked = timesAsked
         Task { [weak self] in
-            await self?.macDesk.sleep { self?.endAsleep(session) }
+            await self?.macDesk.sleep {
+                // The user has asked for the Mac again since, which wakes it.
+                guard let self, self.timesAsked == asked else { return }
+                self.endAsleep(session)
+            }
         }
     }
 
@@ -1606,8 +1613,8 @@ public final class SessionModel: Identifiable {
     private func endAsleep(_ asleep: any RemoteSession) {
         switch phase {
         case .connected where session === asleep: break
-        case .reconnecting, .ended, .failed: break
-        default: return
+        case .connecting, .reconnecting, .ended, .failed: break
+        case .connected, .closed: return
         }
         connectTask?.cancel()
         connectTask = nil
@@ -1697,7 +1704,10 @@ public final class SessionModel: Identifiable {
     /// that stopped answering in a session may have been put to sleep from it.
     private func startOver(asked: Bool) {
         guard session == nil, connectTask == nil else { return }
-        if asked { mayWake = true }
+        if asked {
+            mayWake = true
+            timesAsked += 1
+        }
         heldReconnect = nil
         endResuming()
         networkRetries = 0

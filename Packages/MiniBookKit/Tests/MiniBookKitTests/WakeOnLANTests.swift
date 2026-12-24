@@ -527,21 +527,24 @@ private final class SleepingNetwork: Sendable {
     }
 
     /// Over Tailscale only the computer itself can refuse, so it is awake, wherever this device is.
-    @Test func aRefusalOverTailscaleStopsTheWake() async {
+    /// Off Tailscale, an address like its own may be anyone's.
+    @Test(.timeLimit(.minutes(1)), arguments: [true, false])
+    func onlyARefusalOverTailscaleStopsTheWake(isOnTailscale: Bool) async {
         let network = SleepingNetwork()
         var surroundings = network.surroundings
+        surroundings.hasTailscaleAddress = { isOnTailscale }
         surroundings.look = { endpoint in
             guard endpoint.host == "192.168.1.40" else { throw TransportError.refused }
-            try await Task.sleep(for: .seconds(60))
+            try await Task.sleep(for: .seconds(600))
         }
         let connector = RouteConnector(
             ladder: ConnectionLadder(registry: BackendRegistry(), transports: SimulatedTransportFactory()),
-            network: surroundings, clock: SystemClock()
+            network: surroundings, clock: isOnTailscale ? StuckClock() : BriefClock()
         )
         var computer = makeComputer(host: "192.168.1.40")
-        computer.awayHost = "studio.tail1234.ts.net"
+        computer.awayHost = "100.101.102.103"
         await connector.wakeIfAsleep(computer.routes(nearby: nil)) { _ in }
-        #expect(network.wakes.isEmpty)
+        #expect(network.wakes.count == (isOnTailscale ? 0 : 1))
     }
 
     /// The wait is explained once there is one: not before the Mac has had its moment to answer, nor

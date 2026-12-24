@@ -401,6 +401,29 @@ import Testing
         #expect(await sleeps(desk) == 0 && !scripted.current.isAsleep)
     }
 
+    /// Asked for while the Mac is being asked whether it still answers.
+    @Test func aChangeAskedForJustAfterSleepStillComesFirst() async throws {
+        let scripted = ScriptedMac(), isHeld = Mutex(false), held = Mutex(0)
+        let desk = MacDesk(clock: SystemClock())
+        desk.connect(Shell { command in
+            let isLook = command == MacCommand.look.commandLine
+            if isLook, isHeld.withLock({ $0 }) { held.withLock { $0 += 1 } }
+            while isLook, isHeld.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(5)) }
+            if command.contains("open -b") { try await Task.sleep(for: .milliseconds(100)) }
+            return scripted.run(command)
+        })
+        #expect(await desk.look())
+        isHeld.withLock { $0 = true }
+        async let count = sleeps(desk)
+        try await waitUntil { held.withLock { $0 } == 1 }
+        desk.activate("com.apple.mail")
+        isHeld.withLock { $0 = false }
+        #expect(await count == 1)
+        let asked = scripted.current.asked
+        let change = try #require(asked.firstIndex { $0.contains("open -b") })
+        #expect(change < (try #require(asked.firstIndex { $0.contains("pmset sleepnow") })))
+    }
+
     /// The Mac can be asleep before its answer gets out. Until that is settled it is asked nothing,
     /// which could wake it.
     @Test func aMacThatFallsAsleepWithoutAnAnswerIsAskedNothingMore() async throws {
@@ -1243,6 +1266,31 @@ import Testing
         model.sceneDidBecomeActive()
         try await Task.sleep(for: .milliseconds(100))
         #expect(fixture.backend.attempts == attempts && connector.logins.count == logins)
+    }
+
+    /// The user wants the Mac after all, and sees what comes of that rather than of the sleep.
+    @Test func connectingAgainBeforeTheMacHasSaidItIsAsleepIsLeftAlone() async throws {
+        let scripted = ScriptedMac(), isHeld = Mutex(true), answered = Mutex(false)
+        let (model, fixture, _) = try await showingApps(from: [Self.mac(), Self.unreachable]) { command in
+            let answer = scripted.run(command)
+            guard command.contains("pmset sleepnow") else { return answer }
+            while isHeld.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(5)) }
+            answered.withLock { $0 = true }
+            return answer
+        }
+        defer { model.disconnect() }
+        model.sleepMac()
+        try await waitUntil { scripted.current.isAsleep }
+        fixture.backend.sessions[0].simulateDisconnect(.remoteClosed(detail: nil))
+        try await waitUntil { if case .ended = model.phase { true } else { false } }
+        model.reconnect()
+        try await waitUntil { if case .failed = model.phase { true } else { false } }
+        isHeld.withLock { $0 = false }
+        try await waitUntil { answered.withLock { $0 } && !model.macDesk.isGoingToSleep }
+        guard case .failed = model.phase else {
+            Issue.record("expected the failure, got \(model.phase)")
+            return
+        }
     }
 
     private static var unreachable: SimulationScenario {

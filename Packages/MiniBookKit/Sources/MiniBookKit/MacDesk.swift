@@ -555,15 +555,21 @@ public final class MacDesk {
         isGoingToSleep = true
         endTrip()
         defer { isGoingToSleep = false }
-        while let change = line.change { await change.value }
-        guard line === self.line, state != nil, line.overdue == 0 else { return }
+        guard await isReady(line) else { return }
         if case .none(let loss) = await reply(to: .look, on: line) {
             if line === self.line { lost(line, loss) }
             return
         }
-        guard line === self.line else { return }
+        // More may have been asked for, or got stuck, meanwhile.
+        guard await isReady(line) else { return }
         if case .refused = await reply(to: .sleep, on: line) { return }
         asleep()
+    }
+
+    /// Waits for the changes on their way, and says whether another request would still be sent.
+    private func isReady(_ line: Line) async -> Bool {
+        while let change = line.change { await change.value }
+        return line === self.line && state != nil && line.overdue == 0
     }
 
     /// A shortcut that may have changed what is running was sent, or a change was asked for whose

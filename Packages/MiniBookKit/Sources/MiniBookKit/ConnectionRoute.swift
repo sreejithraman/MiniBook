@@ -68,6 +68,9 @@ struct RouteConnector: Sendable {
     /// How long an address has to answer before the next one is tried alongside it. At home the
     /// near address answers well within it.
     static let headStart: Duration = .milliseconds(500)
+    /// How long the other addresses still have once the computer itself has refused at one. It may
+    /// listen at another only, which can be slow, or wait for the user to allow Local Network access.
+    static let refusalGrace: Duration = .seconds(3)
 
     var ladder: ConnectionLadder
     var network: NetworkSurroundings
@@ -162,7 +165,7 @@ struct RouteConnector: Sendable {
             }
         }
         let refused = entered.first {
-            if case .refused = $0.failure { $0.route.kind == .saved || isComputersOwnRefusal($0.failure) } else { false }
+            if case .refused(let host) = $0.failure { $0.route.kind == .saved || TailscaleAddress.matches(host) } else { false }
         }
         guard let shown = entered.first(where: { !$0.failure.isFailureToReachHost }) ?? nearby ?? refused ?? entered.first else { return .cancelled }
         if shown.route.kind == .away, case .identityUnverifiable = shown.failure {
@@ -172,10 +175,11 @@ struct RouteConnector: Sendable {
         return shown.failure
     }
 
-    /// Whether the computer itself turned this device away, rather than whatever has its address here: a
-    /// Tailscale address leads to one machine from anywhere.
-    private static func isComputersOwnRefusal(_ failure: ConnectionFailure) -> Bool {
-        if case .refused(let host) = failure { TailscaleAddress.matches(host) } else { false }
+    /// Whether the computer itself is what turns this device away at `host`, rather than another machine
+    /// with its address: over Tailscale. Without Tailscale here, an address like its own can be anyone's
+    /// (see ``TailscaleAddress/matches(_:)``).
+    private func isOverTailscale(_ host: String) -> Bool {
+        TailscaleAddress.matches(host) && network.hasTailscaleAddress()
     }
 
     // MARK: Wake on LAN
@@ -207,7 +211,7 @@ struct RouteConnector: Sendable {
     func wakeIfAsleep(_ routes: [ConnectionRoute], progress: @Sendable (ConnectionPhase) -> Void) async {
         guard let plan = Self.wakePlan(for: routes) else { return }
         progress(.reachingHost)
-        let ownHosts = plan.hosts + routes.map(\.configuration.host).filter(TailscaleAddress.matches)
+        let ownHosts = plan.hosts + routes.map(\.configuration.host).filter(isOverTailscale)
         guard await !answers(routes, within: Self.wakeGrace, countingRefusalsAt: ownHosts), !Task.isCancelled else { return }
         // Not sent (this device is on none of the computer's networks, or may not send):
         // connecting says what is wrong better than this.
@@ -269,8 +273,8 @@ struct RouteConnector: Sendable {
     }
 
     /// Looks for the first route to accept a connection, each having a head start on the next. Once the
-    /// computer itself has refused, the others get one more head start: what is silent then is left
-    /// without a failure of its own.
+    /// computer itself has refused, the others get ``refusalGrace``: what is silent then is left without a
+    /// failure of its own.
     func firstReachable(of routes: [ConnectionRoute]) async -> Race {
         await withTaskGroup(of: Event.self) { group in
             var started = 0
@@ -303,10 +307,10 @@ struct RouteConnector: Sendable {
                 case .failed(let index, let failure):
                     race.failures.append((routes[index], failure))
                     if index == started - 1 { startNext(&group) }
-                    if Self.isComputersOwnRefusal(failure) {
+                    if case .refused(let host) = failure, isOverTailscale(host) {
                         while started < routes.count, !Task.isCancelled { startNext(&group) }
                         group.addTask { [clock] in
-                            try? await clock.sleep(for: Self.headStart)
+                            try? await clock.sleep(for: Self.refusalGrace)
                             return .refusalStands
                         }
                     }

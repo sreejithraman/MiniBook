@@ -126,11 +126,11 @@ private func unreachable() -> SimulationScenario {
 
     /// A race between two addresses that never moves on by the clock alone.
     private func race(
-        _ routes: [ConnectionRoute], clock: any AppClock = StuckClock(), reach: @escaping @Sendable (Endpoint) async throws -> Void
+        _ routes: [ConnectionRoute], clock: any AppClock = StuckClock(), isOnTailscale: Bool = true, reach: @escaping @Sendable (Endpoint) async throws -> Void
     ) async -> RouteConnector.Race {
         await RouteConnector(
             ladder: ConnectionLadder(registry: BackendRegistry(), transports: SimulatedTransportFactory()),
-            network: NetworkSurroundings(reach: reach), clock: clock
+            network: NetworkSurroundings(hasTailscaleAddress: { isOnTailscale }, reach: reach), clock: clock
         ).firstReachable(of: routes)
     }
 
@@ -144,7 +144,7 @@ private func unreachable() -> SimulationScenario {
     @Test(.timeLimit(.minutes(1)), arguments: [(home, away), (away, home), (home, "100.101.102.103")])
     func aRefusalOverTailscaleEndsTheWaitForASilentAddress(saved: String, other: String) async {
         let tailscale = TailscaleAddress.matches(saved) ? saved : other
-        let race = await race(routes(saved, other), clock: SystemClock()) { endpoint in
+        let race = await race(routes(saved, other), clock: BriefHeadStart()) { endpoint in
             if endpoint.host == tailscale { throw TransportError.refused }
             try await Task.sleep(for: .seconds(600))
         }
@@ -163,10 +163,10 @@ private func unreachable() -> SimulationScenario {
 
     /// Another machine can have the saved address here, and a router refuse at a public one: neither
     /// is the computer's word, and the address that is slow to answer may be the way to it.
-    @Test(arguments: [(home, away), ("192.168.1.40", away), (home, "home.example.com")])
-    func aRefusalThatMayBeAnothersWaitsForTheOtherAddress(saved: String, other: String) async {
-        let refusing = other == away ? saved : other
-        let race = await race(routes(saved, other), clock: BriefHeadStart()) { endpoint in
+    /// Nor is one at an address like Tailscale's while this device isn't on it: a carrier may use the same.
+    @Test(arguments: [(home, away, home), (home, "home.example.com", "home.example.com"), (home, "100.101.102.103", "100.101.102.103")])
+    func aRefusalThatMayBeAnothersWaitsForTheOtherAddress(saved: String, other: String, refusing: String) async {
+        let race = await race(routes(saved, other), clock: BriefHeadStart(), isOnTailscale: !refusing.hasPrefix("100.")) { endpoint in
             if endpoint.host == refusing { throw TransportError.refused }
             try await Task.sleep(for: .milliseconds(300))
         }
@@ -309,7 +309,9 @@ private func unreachable() -> SimulationScenario {
 
     /// The same, where the saved address says nothing at all: that isn't waited out.
     @Test func aRefusalIsSaidWithoutWaitingForASilentAddress() async throws {
-        let fixture = try fixture(StubNetwork(refusing: [away]))
+        let network = StubNetwork(refusing: [away])
+        network.isTailscaleUp = true
+        let fixture = try fixture(network)
         let model = fixture.makeModel()
         model.start()
         #expect(try await failure(of: model) == .refused(host: away))
