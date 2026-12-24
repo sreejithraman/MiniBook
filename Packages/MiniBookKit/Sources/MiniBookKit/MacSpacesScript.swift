@@ -39,17 +39,23 @@ enum MacSpacesScript {
     /// Sets `canStep` and `followsApps` from the Mac's settings, which have no documented names. Both
     /// are on unless somebody turned them off: “Move left a space” and “Move right a space” with their
     /// usual keys, and “When switching to an application, switch to a Space with open windows”.
-    static let settings: String? = """
+    static let settings: String? = steps.map { """
+    \($0)
+    followsApps = ObjC.unwrap($.NSUserDefaults.standardUserDefaults.objectForKey("AppleSpacesSwitchOnActivate")) !== false;
+    """ }
+
+    /// Sets `canStep` alone.
+    static let steps: String? = """
     var keys = ObjC.deepUnwrap($.NSUserDefaults.alloc.initWithSuiteName("com.apple.symbolichotkeys").dictionaryForKey("AppleSymbolicHotKeys")) || {};
     function isArrow(number, code) {
         var key = keys[number], parameters = key && key.value && key.value.parameters;
         return !key || !!key.enabled && (!parameters || parameters[1] === code && (parameters[2] & 0x1E0000) === 0x40000);
     }
     canStep = isArrow(79, 123) && isArrow(81, 124);
-    followsApps = ObjC.unwrap($.NSUserDefaults.standardUserDefaults.objectForKey("AppleSpacesSwitchOnActivate")) !== false;
     """
     #else
     static let source: String? = nil
     static let settings: String? = nil
+    static let steps: String? = nil
     #endif
 }

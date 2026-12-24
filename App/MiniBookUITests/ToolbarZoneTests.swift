@@ -262,6 +262,24 @@ final class ToolbarZoneTests: XCTestCase {
         }
     }
 
+    /// Before the desktop has said which workspace is on screen, the zone has no number to tell it from the
+    /// button of the Workspaces page.
+    @MainActor
+    func testTheWorkspaceSwitcherAndTheWorkspacesPageHaveNamesOfTheirOwn() throws {
+        let app = connect(scenario: "omarchy")
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let page = app.buttons["show-workspaces"]
+        if !page.exists { _ = app.turnToLandscape() }
+        settle()
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "omarchy-toolbar"
+        shot.lifetime = .keepAlways
+        add(shot)
+        XCTAssertEqual(app.element("desktop-zone").label, "Workspace Switcher")
+        try XCTSkipUnless(page.waitForExistence(timeout: 5), "This toolbar has no room for the page's button")
+        XCTAssertEqual(page.label, "Workspaces")
+    }
+
     /// Between the islands a touch is the desktop's.
     @MainActor
     func testATapBetweenIslandsReachesTheDesktop() throws {

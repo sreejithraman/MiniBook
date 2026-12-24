@@ -1554,10 +1554,22 @@ public final class SessionModel: Identifiable {
 
     /// The Mac's own shortcuts are the only way to a Space without an app to lead there.
     private func explainSteps() {
+        macDesk.stepsExplained()
         show(SessionBanner(
             kind: .information, title: String(localized: "Space Shortcuts Are Off", bundle: #bundle),
             message: String(localized: "To go between Spaces from here, turn on “Move left a space” and “Move right a space” on the Mac, with their usual keys. They’re in System Settings › Keyboard › Keyboard Shortcuts › Mission Control.", bundle: #bundle)
         ))
+    }
+
+    /// After a button away from the page was pressed, which waits for nothing. The Mac is asked only over the
+    /// connection the person turned on to see its apps with, and never one made for this.
+    private func explainStepsIfOff() {
+        guard showsAppsPage else { return }
+        let mayAsk = wantsWindows
+        Task { [weak self] in
+            guard await self?.macDesk.shouldExplainSteps(mayAsk: mayAsk) == true, let self, acceptsInput else { return }
+            explainSteps()
+        }
     }
 
     /// Whether the Mac can be put to sleep from here: only over SSH.
@@ -3278,6 +3290,7 @@ public final class SessionModel: Identifiable {
             // Not with a latched Shift, which would stay down too, or a Control held on a keyboard.
             keepsControl: desktopKind == .mac && shortcut.modifiers == .leftControl && !keyboard.modifiers.hasControl && modifiersUp.count == 1
         ))
+        if ["system.spaceLeft", "system.spaceRight"].contains(shortcut.id) { explainStepsIfOff() }
         return true
     }
 
@@ -3358,10 +3371,15 @@ public final class SessionModel: Identifiable {
         send([.key(KeyEvent(key: .leftCommand, phase: .up))])
     }
 
-    /// Lets go of ⌘ on the app that was in front, so that nothing switches.
+    /// Closes the Mac's switcher with Escape while ⌘ is still down, so that letting go of ⌘ switches
+    /// nothing, however soon that is. Back on the app that was in front first, in case it stays open.
     public func cancelAppSwitch() {
+        guard appSwitchOffset != nil else { return }
         moveAppSwitch(to: 0)
-        finishAppSwitch()
+        // Before Escape, which would end the slide as anything else sent does.
+        appSwitchOffset = nil
+        send(translator.stroke(.escape, modifiers: .leftCommand))
+        send([.key(KeyEvent(key: .leftCommand, phase: .up))])
     }
 
     /// One quick ⌘Tab.

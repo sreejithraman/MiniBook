@@ -166,13 +166,20 @@ import Testing
 
     /// The script is one single-quoted argument, so nothing in it may end the quotes.
     @Test func commandsAreOneArgumentForAnyShell() {
-        let commands: [MacCommand] = [.look, .activate("com.apple.mail"), .hide("com.apple.mail"), .quit("com.apple.mail"), .sleep, .icons(["com.apple.mail", "com.apple.finder"])]
+        let commands: [MacCommand] = [.look, .activate("com.apple.mail"), .hide("com.apple.mail"), .quit("com.apple.mail"), .sleep, .icons(["com.apple.mail", "com.apple.finder"]), .steps]
         for command in commands {
             #expect(command.commandLine.hasPrefix("exec sh -c '") && command.commandLine.hasSuffix("'"))
             #expect(command.commandLine.count { $0 == "'" } == 2)
         }
         #expect(MacCommand.activate("com.apple.mail").commandLine.contains(#"open -b "com.apple.mail""#))
         #expect(!MacCommand.icons([#"a"); doShellScript("reboot"#]).commandLine.contains("reboot"))
+    }
+
+    /// App Review is told so.
+    @Test func checkingTheSpaceShortcutsReadsNothingElse() {
+        let script = MacCommand.steps.commandLine
+        for other in ["SkyLight", "CGS", "SLS", "CGWindow", "NSScreen", "NSRunningApplication", "AppleSpacesSwitchOnActivate"] { #expect(!script.contains(other)) }
+        #expect(script.contains("AppleSymbolicHotKeys") == (MacSpacesScript.settings != nil))
     }
 
     #if os(macOS)
@@ -239,6 +246,7 @@ import Testing
         #expect(state.apps.contains { $0.id == MacCommand.finder })
         let icons = MacCommand.icons(from: try run(.icons([MacCommand.finder]), in: "/bin/zsh", home: home), asked: [MacCommand.finder])
         #expect(icons[MacCommand.finder].map { $0.count > 1000 } == true)
+        #expect((MacCommand.canStep(from: try run(.steps, in: "/bin/zsh", home: home)) != nil) == (MacSpacesScript.settings != nil))
     }
     #endif
 }
@@ -831,6 +839,114 @@ import Testing
         #expect(!model.canPerform(.quit) && !model.canPerform(.hide))
         model.perform(MacShortcut.quit)
         #expect(!keys(fixture.backend.sessions[0]).contains(.q))
+    }
+
+    /// How often the setting alone was asked for.
+    private func checks(_ scripted: ScriptedMac) -> Int { scripted.current.asked.count { $0 == MacCommand.steps.commandLine } }
+
+    private nonisolated static let spaceButtons = ["system.spaceLeft", "system.spaceRight"].compactMap(ShortcutCatalog.shortcut(withID:))
+
+    /// The page learned that the shortcuts are off, and is closed when a pinned button is tapped.
+    @Test(.enabled(if: MacSpacesScript.settings != nil), arguments: spaceButtons)
+    func aPinnedSpaceButtonSaysThatTheMacsShortcutsAreOff(_ button: Shortcut) async throws {
+        var mac = ScriptedMac.Mac.fourSpaces
+        mac.canStep = false
+        let scripted = ScriptedMac(mac)
+        let (model, fixture, _) = try await showingApps { scripted.run($0) }
+        defer { model.disconnect() }
+        func arrows() -> Int { keys(fixture.backend.sessions[0]).count { $0 == button.key } }
+        model.macDesk.beginWatching()
+        try await waitUntil { model.macDesk.map != nil }
+        model.macDesk.endWatching()
+        let maps = scripted.current.asked.count { $0.contains("CGWindowListCopyWindowInfo") }
+
+        #expect(model.run(.shortcut(button)) == .done && arrows() == 1, "the key does not wait for the check")
+        try await waitUntil { model.banner?.title == "Space Shortcuts Are Off" }
+        #expect(checks(scripted) == 0, "the page had already asked")
+        // Once told, a person may have turned them on: that is asked about anew, until they are.
+        model.dismissBanner()
+        model.run(.shortcut(button))
+        try await waitUntil { model.banner != nil }
+        model.dismissBanner()
+        scripted.change { $0.canStep = true }
+        for _ in 0..<3 {
+            model.run(.shortcut(button))
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(model.banner == nil && checks(scripted) == 2 && arrows() == 5)
+        #expect(scripted.current.asked.count { $0.contains("CGWindowListCopyWindowInfo") } == maps, "the Spaces are the page's to ask for")
+    }
+
+    /// Told on the page, too, a person may have turned them on by the time they use the toolbar.
+    @Test(.enabled(if: MacSpacesScript.settings != nil)) func whatThePageHasExplainedIsAskedAboutAnew() async throws {
+        let scripted = ScriptedMac(.fourSpaces)
+        scripted.change { $0.canStep = false }
+        let (model, _, _) = try await showingApps { scripted.run($0) }
+        defer { model.disconnect() }
+        model.macDesk.beginWatching()
+        try await waitUntil { model.macDesk.map != nil }
+        model.macDesk.endWatching()
+        model.step(.next)
+        #expect(model.banner?.title == "Space Shortcuts Are Off")
+        model.dismissBanner()
+        scripted.change { $0.canStep = true }
+        model.run(.shortcut(Self.spaceButtons[1]))
+        try await waitUntil { checks(scripted) == 1 }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(model.banner == nil)
+    }
+
+    /// With no clear answer the keys are pressed and nothing is said, and the Mac is not asked again.
+    @Test(arguments: ["", "null", "0", "sh: osascript: command not found", nil])
+    func aPinnedSpaceButtonSaysNothingWithoutAClearAnswer(_ answer: String?) async throws {
+        let scripted = ScriptedMac(.fourSpaces)
+        let (model, fixture, _) = try await showingApps { command in
+            let known = scripted.run(command)
+            guard command == MacCommand.steps.commandLine else { return known }
+            guard let answer else { throw TransportError.tunnel(detail: "channel refused") }
+            return Data(answer.utf8)
+        }
+        defer { model.disconnect() }
+        for button in Self.spaceButtons { #expect(model.run(.shortcut(button)) == .done) }
+        try await waitUntil { MacSpacesScript.settings == nil || checks(scripted) == 1 }
+        try await Task.sleep(for: .milliseconds(100))
+        model.run(.shortcut(Self.spaceButtons[0]))
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(model.banner == nil && checks(scripted) <= 1 && model.macDesk.state != nil)
+        #expect(keys(fixture.backend.sessions[0]).count { $0 == .leftArrow || $0 == .rightArrow } == 3)
+    }
+
+    /// Only over a connection the person asked to see apps with, which is never made for this.
+    @Test func aPinnedSpaceButtonNeverSignsIn() async throws {
+        let scripted = ScriptedMac(.fourSpaces)
+        scripted.change { $0.canStep = false }
+        let model = try await Self.fixture(ssh: scripted).connectedModel()
+        defer { model.disconnect() }
+        for _ in 0..<2 { model.run(.shortcut(Self.spaceButtons[0])) }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(model.prompts.pending == nil && model.banner == nil && scripted.current.asked.isEmpty)
+
+        try await showApps(in: model)
+        model.macDesk.beginWatching()
+        try await waitUntil { model.macDesk.map != nil }
+        model.macDesk.endWatching()
+        model.setShowsWindows(false)
+        model.run(.shortcut(Self.spaceButtons[0]))
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(model.prompts.pending == nil && model.banner == nil && checks(scripted) == 0)
+    }
+
+    /// A recorded combination is only those keys, which an app may have a use of its own for.
+    @Test func aRecordedControlArrowIsNotExplained() async throws {
+        let scripted = ScriptedMac(.fourSpaces)
+        scripted.change { $0.canStep = false }
+        let (model, _, _) = try await showingApps { scripted.run($0) }
+        defer { model.disconnect() }
+        for key in [KeyCode.leftArrow, .digit1] {
+            #expect(model.run(try #require(RecordedShortcut(key, modifiers: .leftControl)).command) == .done)
+        }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(model.banner == nil && checks(scripted) == 0)
     }
 
     /// Pressed twice in a row, Control starts Dictation on a Mac.

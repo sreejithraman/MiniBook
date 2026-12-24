@@ -173,6 +173,7 @@ import Testing
             case .leftCommand: "⌘"
             case .leftShift: "⇧"
             case .tab: "⇥"
+            case .escape: "⎋"
             default: "?"
             }
             return name + (key.phase == .down ? "↓" : "↑")
@@ -208,13 +209,17 @@ import Testing
         #expect(model.appSwitchOffset == nil && !model.hasHeldKeys)
     }
 
-    @Test func aCancelledSlideGoesBackToTheAppInFrontFirst() async throws {
+    /// Escape closes the Mac's switcher, but only with ⌘ still down, and not before the way back: another
+    /// Tab would open it again.
+    @Test func aCancelledSlideGoesBackToTheAppInFrontAndClosesTheSwitcher() async throws {
         let (model, session) = try await connected()
         defer { model.disconnect() }
         model.beginAppSwitch()
         model.moveAppSwitch(to: 2)
         model.cancelAppSwitch()
-        #expect(keys(session).suffix(7) == ["⇧↓", "⇥↓", "⇥↑", "⇥↓", "⇥↑", "⇧↑", "⌘↑"])
+        #expect(keys(session).suffix(9) == ["⇧↓", "⇥↓", "⇥↑", "⇥↓", "⇥↑", "⇧↑", "⎋↓", "⎋↑", "⌘↑"])
+        // With Option or Shift it is another shortcut.
+        #expect(session.receivedInput.compactMap(\.key).filter { $0.key == .escape }.map(\.modifiers) == [.leftCommand, .leftCommand])
         #expect(model.appSwitchOffset == nil && !model.hasHeldKeys)
         let count = keys(session).count
         model.cancelAppSwitch()
@@ -222,12 +227,33 @@ import Testing
         #expect(keys(session).count == count)
     }
 
-    @Test func leavingTheAppLetsGoOfCommandWithoutSwitching() async throws {
+    /// As the finger comes back to where it began, too.
+    @Test func aSlideCancelledOnTheAppInFrontStillClosesTheSwitcher() async throws {
         let (model, session) = try await connected()
         defer { model.disconnect() }
         model.beginAppSwitch()
-        model.releaseAllInput()
-        #expect(keys(session) == ["⌘↓", "⇥↓", "⇥↑", "⇧↓", "⇥↓", "⇥↑", "⇧↑", "⌘↑"])
+        model.moveAppSwitch(to: 0)
+        let count = keys(session).count
+        model.cancelAppSwitch()
+        #expect(keys(session).dropFirst(count) == ["⎋↓", "⎋↑", "⌘↑"])
+    }
+
+    @Test func disconnectingDuringASlideSwitchesNothingAndLeavesNoKeyDown() async throws {
+        let (model, session) = try await connected()
+        model.beginAppSwitch()
+        model.disconnect()
+        #expect(keys(session).suffix(3) == ["⎋↓", "⎋↑", "⌘↑"] && session.receivedInput.last == .releaseAll)
+        #expect(keys(session).count { $0.hasSuffix("↓") } == keys(session).count { $0.hasSuffix("↑") })
+        #expect(model.appSwitchOffset == nil && !model.hasHeldKeys)
+    }
+
+    @Test(arguments: [false, true]) func leavingTheAppLetsGoOfCommandWithoutSwitching(byScene: Bool) async throws {
+        let (model, session) = try await connected()
+        defer { model.disconnect() }
+        model.beginAppSwitch()
+        if byScene { model.sceneDidResignActive() } else { model.releaseAllInput() }
+        #expect(keys(session) == ["⌘↓", "⇥↓", "⇥↑", "⇧↓", "⇥↓", "⇥↑", "⇧↑", "⎋↓", "⎋↑", "⌘↑"])
+        #expect(session.receivedInput.last == .releaseAll)
         #expect(model.appSwitchOffset == nil)
     }
 
@@ -270,7 +296,7 @@ import Testing
         model.keyDown(key, source: .hardware)
         #expect(model.appSwitchOffset == nil)
         let sent = session.receivedInput.dropFirst(count).compactMap(\.key)
-        #expect(sent.map(\.key) == [.leftShift, .tab, .tab, .tab, .tab, .leftShift, .leftCommand, key])
+        #expect(sent.map(\.key) == [.leftShift, .tab, .tab, .tab, .tab, .leftShift, .escape, .escape, .leftCommand, key])
         #expect(sent.last?.modifiers.hasCommand == false)
         model.moveAppSwitch(to: 3)
         model.finishAppSwitch()
@@ -284,7 +310,7 @@ import Testing
         let count = session.receivedInput.count
         model.perform(try #require(ShortcutCatalog.shortcut(withID: "system.spotlight")))
         let sent = session.receivedInput.dropFirst(count).compactMap(\.key)
-        #expect(sent.map(\.key) == [.leftShift, .tab, .tab, .leftShift, .leftCommand, .leftCommand, .space])
+        #expect(sent.map(\.key) == [.leftShift, .tab, .tab, .leftShift, .escape, .escape, .leftCommand, .leftCommand, .space])
         #expect(model.appSwitchOffset == nil)
     }
 

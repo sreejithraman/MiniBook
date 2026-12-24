@@ -111,7 +111,7 @@ public enum ScenarioCatalog {
         "unreachable-tailscale", "hp-unavailable",
         "fallback", "unreliable-network", "fit-to-device", "busy", "tunnel-failed", "local-network-denied", "drop",
         "remote-closed", "files-send-only", "file-drag", "remote-drag", "omarchy", "omarchy-crowded", "omarchy-new", "omarchy-asleep", "showcase",
-        "mac-apps", "mac-spaces-one", "mac-spaces-eight", "mac-spaces-displays", "mac-spaces-backup",
+        "mac-apps", "mac-spaces-one", "mac-spaces-eight", "mac-spaces-displays", "mac-spaces-backup", "mac-spaces-off",
         "locked",
     ]
 
@@ -327,9 +327,10 @@ public enum ScenarioCatalog {
             }
             setup.hyprland = ScriptedHyprland(desk)
             return setup
-        case "mac-apps", "mac-spaces-one", "mac-spaces-eight", "mac-spaces-displays", "mac-spaces-backup":
+        case "mac-apps", "mac-spaces-one", "mac-spaces-eight", "mac-spaces-displays", "mac-spaces-backup", "mac-spaces-off":
             // A Mac with Remote Login on: its Spaces and running apps on the Apps page, once signed in
-            // over SSH. The backup's tells only what is on screen.
+            // over SSH. The backup's tells only what is on screen, and "mac-spaces-off" has the shortcuts
+            // that move between them turned off.
             // Screen Sharing's own file transfer sends, but cannot browse.
             scenario.fileTransferCanBrowse = false
             var setup = ScenarioSetup(scenario)
@@ -341,6 +342,7 @@ public enum ScenarioCatalog {
             default: ScriptedMac.Mac.fourSpaces
             }
             mac.tellsEverySpace = name != "mac-spaces-backup"
+            mac.canStep = name != "mac-spaces-off"
             setup.mac = ScriptedMac(mac)
             return setup
         case "locked":
