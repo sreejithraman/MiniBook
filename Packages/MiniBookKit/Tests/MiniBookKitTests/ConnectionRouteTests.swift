@@ -42,7 +42,8 @@ private final class StubNetwork: Sendable {
                 if answers { return }
                 if refuses { throw TransportError.refused }
                 if self.down.contains(endpoint.host) { throw TransportError.unreachable(detail: "down") }
-                try await Task.sleep(for: .seconds(60))
+                // Silent for good. On a busy Mac the app's own waits can outlast any set time.
+                while true { try await Task.sleep(for: .seconds(60)) }
             }
         )
     }
