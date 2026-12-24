@@ -340,7 +340,7 @@ private struct WorkspaceCard: View {
 
     private func tile(_ window: HyprlandState.Window) -> some View {
         let isFocused = window.id == state.focusedWindow
-        return Button { focus(window) } label: { WindowTile(window: window, isFocused: isFocused) }
+        return Button { focus(window) } label: { WindowTile(window: window, isFocused: isFocused, isOnTile: isCurrent) }
             .buttonStyle(StripButtonStyle())
             .opacity(window.id == draggedWindow ? 0.35 : 1)
             .gesture(dragging(window))
@@ -458,6 +458,8 @@ private extension [HyprlandState.Window] {
 private struct WindowTile: View {
     let window: HyprlandState.Window
     let isFocused: Bool
+    /// On the lit tile of the workspace on screen, where the others step back from the one with the focus.
+    var isOnTile = false
     @Environment(\.sessionAccent) private var accent
 
     var body: some View {
@@ -468,7 +470,7 @@ private struct WindowTile: View {
             .padding(.horizontal, 6)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .foregroundStyle(isFocused ? accent.glyph : .primary)
-            .background(isFocused ? accent.highlight : .primary.opacity(0.1), in: .rect(cornerRadius: KeyTone.cornerRadius))
+            .background(isFocused ? accent.highlight : .primary.opacity(isOnTile ? 0.05 : 0.1), in: .rect(cornerRadius: KeyTone.cornerRadius))
             .flatOutline()
             .contentShape(.rect)
     }

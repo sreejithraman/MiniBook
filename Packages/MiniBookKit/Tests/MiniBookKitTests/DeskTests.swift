@@ -16,7 +16,7 @@ import Testing
 
     /// A computer that would answer as either desktop, so that asking for the wrong one shows.
     private final class Computer: Sendable {
-        private let hyprland = ScriptedHyprland(), mac = ScriptedMac()
+        let hyprland = ScriptedHyprland(ScriptedHyprland.Desk(accent: "#7daea3")), mac = ScriptedMac()
         private let commands = Mutex<[String]>([])
         private let isQuiet = Mutex(false)
 
@@ -125,6 +125,23 @@ import Testing
         model.setShowsWindows(false)
         #expect(await !model.desk.look())
         #expect(await !model.macDesk.look())
+    }
+
+    @Test(arguments: Kind.allCases) func theThemesColorOutlivesTheConnection(_ kind: Kind) async throws {
+        let shown = try await shown(kind), model = shown.model
+        defer { model.disconnect() }
+        #expect(model.desktopAccent?.hex == (kind == .workspaces ? "#7daea3" : nil))
+        if kind == .apps {
+            shown.computer.mac.change { $0.accent = 1 }
+            #expect(await model.macDesk.look())
+            #expect(model.desktopAccent?.hex == "#ff9f0a")
+        }
+        let accent = model.desktopAccent
+        model.desk.connect(nil)
+        model.macDesk.connect(nil)
+        #expect(!shown.isSeen && accent != nil && model.desktopAccent == accent)
+        model.setShowsWindows(false)
+        #expect(model.desktopAccent == nil)
     }
 
     /// The toolbar's Desktop zone watches the workspaces on every computer. App Review was told that a Mac

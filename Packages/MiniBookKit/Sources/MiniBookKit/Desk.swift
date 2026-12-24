@@ -10,6 +10,9 @@ protocol Desk: AnyObject {
     /// whether a desktop ever answered on it. Asking goes on until there is another, or none.
     var onConnectionLost: ((DeskLoss, Bool) -> Void)? { get set }
 
+    /// Called with each answer of a desktop's, with its theme's colour or `nil` where it has none to tell.
+    var onAccent: ((DesktopColor?) -> Void)? { get set }
+
     func connect(_ shell: (any SSHSessionHandle)?)
 
     /// The app was away, or the session had to reconnect: whatever ended that may have ended the

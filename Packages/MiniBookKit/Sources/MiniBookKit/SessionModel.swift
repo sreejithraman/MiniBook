@@ -415,7 +415,9 @@ public final class SessionModel: Identifiable {
         }
         for desk in desks {
             desk.onConnectionLost = { [weak self] loss, worked in self?.windowConnectionLost(loss, worked: worked) }
+            desk.onAccent = { [weak self] in self?.desktopAccent = $0 }
         }
+        desktopAccent = savedDefaults?.string(forKey: desktopAccentKey).flatMap { DesktopColor(hex: $0) }
         macDesk.savedIcons = { [weak self] in self?.savedIcons }
         macDesk.pressArrow = { [weak self] in _ = self?.perform($0.shortcut) }
         macDesk.areKeysHeldUp = { [weak self] in self?.isPasteOnItsWay ?? false }
@@ -1224,6 +1226,21 @@ public final class SessionModel: Identifiable {
         savePreferences(dockedInputPanel: showsPageAboveTrackpad ? nil : uiState.inputPanel)
     }
 
+    /// The colour of the computer's theme, as far as it told over SSH. Kept for this computer, so that the
+    /// next session has it from the start, until the windows or apps are turned off. `nil` where it has none, or was never asked.
+    public private(set) var desktopAccent: DesktopColor? {
+        get { knownAccent }
+        set {
+            guard knownAccent != newValue else { return }
+            knownAccent = newValue
+            savedDefaults?.set(newValue?.hex, forKey: desktopAccentKey)
+        }
+    }
+
+    private var knownAccent: DesktopColor?
+
+    private var desktopAccentKey: String { "session.desktopAccent.\(computer.id.uuidString)" }
+
     /// The map or the apps were the last page chosen for this computer folded like a laptop.
     @ObservationIgnored private var foldsToWorkspaceMap = false
 
@@ -1292,6 +1309,7 @@ public final class SessionModel: Identifiable {
             cancelWindowSignIn()
             wantsWindows = false
             savedDefaults?.set(false, forKey: wantsWindowsKey)
+            desktopAccent = nil
             connectDesk()
             macDesk.forgetIcons()
             dependencies.appIcons?.removeAll(of: computer.id)

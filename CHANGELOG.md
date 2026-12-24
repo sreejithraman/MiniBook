@@ -10,7 +10,8 @@ made from the section for its version, so write entries as plain text for tester
   light up under your finger. Where a Mac's top row has its own keys, such as brightness, their F1 to
   F12 names show only while fn is on.
 - What is on in the toolbar and on the keyboard is now marked in the app icon's colors: blue for a Mac,
-  green for an Omarchy desktop. The mark slides as you switch between the keyboard, trackpad and other
+  green for an Omarchy desktop. Once MiniBook can see the computer's windows or apps over SSH, it uses the
+  computer's own colors instead: the accent of the Omarchy theme, or the Mac's accent color. The mark slides as you switch between the keyboard, trackpad and other
   pages, and a small dot shows what else is on.
 - The map of a Mac's Spaces and apps, and an Omarchy desktop's workspaces, are marked the same way: the
   workspace or app you're on is a lit tile that slides to the next one, and the Space you're on has a

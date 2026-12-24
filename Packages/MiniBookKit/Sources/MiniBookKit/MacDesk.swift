@@ -48,6 +48,8 @@ public struct MacState: Sendable, Hashable {
     public var frontApp: App.ID?
     /// `nil` on a Mac without one.
     public var battery: Battery?
+    /// The accent colour chosen in System Settings.
+    var accent: DesktopColor?
 
     public init(apps: [App], frontApp: App.ID? = nil, battery: Battery? = nil) {
         self.apps = apps
@@ -60,7 +62,7 @@ public struct MacState: Sendable, Hashable {
 }
 
 /// What is asked of a Mac over SSH, and how its answer reads. Only tools that need no permission in
-/// System Settings › Privacy & Security are used: `lsappinfo`, `open`, `pmset`, and `osascript` for
+/// System Settings › Privacy & Security are used: `lsappinfo`, `open`, `pmset`, `defaults`, and `osascript` for
 /// AppKit's running applications and icons and the window server's list of windows, which ask for
 /// nothing either.
 enum MacCommand: Sendable, Hashable {
@@ -94,6 +96,7 @@ enum MacCommand: Sendable, Hashable {
     /// More than anyone keeps open; the rest are left out rather than overflow the page.
     static let mostApps = 100
 
+    private static let accentMarker = "minibook-accent"
     private static let appsMarker = "minibook-apps"
     private static let batteryMarker = "minibook-battery"
     static let there = "minibook-there"
@@ -143,6 +146,7 @@ enum MacCommand: Sendable, Hashable {
             """))'"
         }
         script += """
+        printf "\(Self.accentMarker)\\n"; defaults read -g AppleAccentColor 2>/dev/null
         printf "\(Self.appsMarker)\\n"; lsappinfo list 2>/dev/null
         printf "\(Self.batteryMarker)\\n"; pmset -g batt 2>/dev/null
         """
@@ -220,7 +224,11 @@ enum MacCommand: Sendable, Hashable {
         // A Mac always has its login window and Finder running for whoever is at its screen.
         guard sawAny, !apps.isEmpty else { return nil }
         let battery = batteryStart < lines.endIndex ? Self.battery(in: lines[(batteryStart + 1)...]) : nil
-        return MacState(apps: apps, frontApp: front, battery: battery)
+        var state = MacState(apps: apps, frontApp: front, battery: battery)
+        if let accent = lines[..<appsStart].lastIndex(where: { $0 == accentMarker }) {
+            state.accent = lines[(accent + 1)..<appsStart].first.flatMap { Int($0) }.flatMap(DesktopColor.init(macAccent:))
+        }
+        return state
     }
 
     /// The answer to ``steps``. `nil` unless it is a clear one.
@@ -402,6 +410,7 @@ public final class MacDesk: Desk {
     public private(set) var isGoingToSleep = false
 
     @ObservationIgnored var onConnectionLost: ((DeskLoss, Bool) -> Void)?
+    @ObservationIgnored var onAccent: ((DesktopColor?) -> Void)?
 
     @ObservationIgnored private let clock: any AppClock
     @ObservationIgnored private var line: Line?
@@ -685,6 +694,7 @@ public final class MacDesk: Desk {
                 line.isDoubtful = false
                 line.isSuspect = false
                 if state != found { state = found }
+                onAccent?(found.accent)
                 fetchIcons(for: found, on: line)
             } else {
                 if line.isDoubtful { state = nil }
@@ -1190,6 +1200,8 @@ final class ScriptedMac: Sendable {
         var front: String? = "com.apple.Safari"
         /// Percent, and whether it is charging. `nil` for a Mac without a battery.
         var battery: (percent: Int, isCharging: Bool)? = (82, false)
+        /// The accent colour's number. `nil` for Multicolor.
+        var accent: Int?
         var isAsleep = false
         /// The Spaces of each display, and the windows on them.
         var displays = [Display()]
@@ -1351,7 +1363,7 @@ final class ScriptedMac: Sendable {
     }
 
     private static func answer(for mac: Mac) -> String {
-        var text = "minibook-apps\n"
+        var text = "minibook-accent\n" + (mac.accent.map { "\($0)\n" } ?? "") + "minibook-apps\n"
         // Not an app of the Dock's: it is left out.
         text += """
          1) "loginwindow" ASN:0x0-0x1001: 

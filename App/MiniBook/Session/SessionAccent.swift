@@ -4,8 +4,8 @@
 import MiniBookKit
 import SwiftUI
 
-/// The colours that mark what is on in a session's controls: those of the app icon for that kind of
-/// computer, a lit screen in a dark body. One treatment does for the toolbar and the flat keys alike: a deep
+/// The colours that mark what is on in a session's controls: those of the computer's theme, or else of the app
+/// icon for that kind of computer, a lit screen in a dark body. One treatment does for the toolbar and the flat keys alike: a deep
 /// tile with the symbol on it lit.
 struct SessionAccent: Equatable {
     /// Behind ``glyph``. Opaque, so that they keep their contrast on glass over any picture.
@@ -29,8 +29,19 @@ struct SessionAccent: Equatable {
     )
 }
 
+extension SessionAccent {
+    /// As light and as strong as our own, whatever the theme's colour is.
+    init(_ color: DesktopColor) {
+        self.init(tile: Color(color.accentTile), glyph: Color(color.accentGlyph), solid: Color(color.accentSolid))
+    }
+}
+
+private extension Color {
+    init(_ color: DesktopColor) { self.init(red: color.red, green: color.green, blue: color.blue) }
+}
+
 extension SessionModel {
-    var accent: SessionAccent { shownKind == .omarchy ? .omarchy : .mac }
+    var accent: SessionAccent { desktopAccent.map(SessionAccent.init) ?? (shownKind == .omarchy ? .omarchy : .mac) }
 }
 
 extension EnvironmentValues {
