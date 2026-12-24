@@ -321,9 +321,9 @@ public final class SessionUIState {
     /// The ids of the Mac keyboard's keys under a finger, held or waiting to see what the finger
     /// does: drawn pressed.
     public internal(set) var deckPressedKeys: Set<String> = []
-    /// What the docked keyboard, with the row of workspaces above it, has a key for as it is laid out.
-    /// Reported by the view layer, which knows the room there is.
-    var dockedKeys: Set<KeyCode> = []
+    /// What each page of the docked deck, with the row of workspaces above it, has a key or a button for as
+    /// it was last laid out. Reported by the view layer, which knows the room there is.
+    var dockedCommands: [DeckPage: Set<SessionCommand>] = [:]
     /// A finger has used the deck's trackpad in this session.
     public internal(set) var hasUsedDeckTrackpad = false
     /// A finger holds a modifier in the bar above the system keyboard, which then does not scroll: a thumb

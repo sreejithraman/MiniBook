@@ -104,13 +104,14 @@ private struct DeckPanel: View {
             // Where the map does not fit, the strip has its place.
             let hasStrip = session.showsWorkspaceStrip && (docked || wantsMap) && cardsHeight == nil
             let hasTools = trackpadOnly && cardsHeight == nil && area.size.height >= 120
+            let tools = hasTools ? TrackpadTools.commands(for: session, width: area.size.width, hasStrip: hasStrip) : []
             VStack(spacing: hasStrip ? DeckLayout.keySpacing : 8) {
                 if hasStrip {
                     WorkspaceStrip(session: session)
                 }
-                touchSurface(cardsHeight: cardsHeight, hasStrip: hasStrip)
+                touchSurface(cardsHeight: cardsHeight, hasStrip: hasStrip, tools: tools)
                 if hasTools {
-                    TrackpadTools(session: session, hasStrip: hasStrip)
+                    TrackpadTools(session: session, commands: tools)
                 }
             }
         }
@@ -133,7 +134,27 @@ private struct DeckPanel: View {
         session.showsWindows || session.isOpeningWindows ? MacMapLayout.height(inDeckOf: height) : nil
     }
 
-    private func touchSurface(cardsHeight: Double?, hasStrip: Bool) -> some View {
+    /// What there is a key or a button for between the toolbar and the trackpad.
+    private func commands(on layout: DeckLayout, cardsHeight: Double?, hasStrip: Bool) -> Set<SessionCommand> {
+        let context = session.commandContext
+        var commands: [SessionCommand] = []
+        if hasStrip {
+            commands += SessionCommandCatalog.workspaceStripLeading(in: context) + SessionCommandCatalog.workspaceStripActions(in: context)
+        }
+        if surface == .keyboard {
+            // An F-key that is a MacBook's own needs fn, and is not the same as one on the toolbar.
+            commands += layout.keyFrames.map(\.key).filter { if case .system = $0.role { false } else { true } }.map { .key($0.key) }
+            // Every layout has them all.
+            commands += ModifierLatch.Modifier.allCases.map(SessionCommand.modifier)
+        } else if let cardsHeight, session.trackpadPage == .apps {
+            commands += MacAppsPage.shortcuts(for: session, cardsHeight: cardsHeight).map { .shortcut($0.shortcut) }
+        } else if cardsHeight != nil {
+            commands += SessionCommandCatalog.workspaceMapActions(in: context)
+        }
+        return Set(commands)
+    }
+
+    private func touchSurface(cardsHeight: Double?, hasStrip: Bool, tools: [SessionCommand]) -> some View {
         GeometryReader { proxy in
             let whole = ViewRect(x: 0, y: 0, width: proxy.size.width, height: proxy.size.height)
             // The strip takes the function row's place. fn and the digits still reach F1 to F12.
@@ -143,9 +164,7 @@ private struct DeckPanel: View {
             let growth = session.uiState.deckTrackpadGrowth
             let showsKeys = surface == .keyboard
             let sharesSurface = showsKeys || cardsHeight != nil
-            // An F-key that is a MacBook's own needs fn, and is not the same as one on the toolbar.
-            let keys = !docked || !showsKeys ? [] : Set(layout.keyFrames.map(\.key).filter { if case .system = $0.role { false } else { true } }.map(\.key))
-                .union(hasStrip ? [.escape] : [])
+            let commands = !docked ? [] : self.commands(on: layout, cardsHeight: cardsHeight, hasStrip: hasStrip).union(tools)
             let trackpad = sharesSurface ? layout.trackpadRegions : [whole]
             ZStack(alignment: .topLeading) {
                 if sharesSurface {
@@ -190,7 +209,9 @@ private struct DeckPanel: View {
             }
             .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: growth)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: showsKeys)
-            .onChange(of: keys, initial: true) { if docked, showsKeys { session.setDockedKeys(keys) } }
+            .onChange(of: commands, initial: true) {
+                if docked { session.setDockedCommands(commands, on: showsKeys ? .keyboard : session.trackpadPage) }
+            }
             .onChange(of: session.uiState.hasUsedDeckTrackpad, initial: true) { _, used in if used { hasUsedTrackpad = true } }
         }
     }
@@ -212,9 +233,9 @@ private struct TrackpadSurface: View {
     @AppStorage(TrackpadHint.usedKey) private var isUsed = false
 
     var body: some View {
-        RoundedRectangle(cornerRadius: 14)
+        RoundedRectangle(cornerRadius: KeyTone.surfaceRadius)
             .fill(.primary.opacity(0.035))
-            .flatOutline(cornerRadius: 14)
+            .flatOutline(cornerRadius: KeyTone.surfaceRadius)
             .overlay { if hasHint, !isUsed { TrackpadHint().transition(.opacity) } }
             .animation(.easeOut(duration: 0.3), value: isUsed)
             .allowsHitTesting(false)

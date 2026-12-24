@@ -17,6 +17,8 @@ enum KeyTone {
     case active
 
     static let cornerRadius: CGFloat = 9
+    /// Of what is larger than a key: the trackpad, and the cards and panels above it.
+    static let surfaceRadius: CGFloat = 14
     /// A key at rest on the deck: a flat tile in one faint tone, whatever it types.
     static let flatFill = Color.primary.opacity(0.075)
 

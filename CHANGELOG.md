@@ -12,9 +12,12 @@ made from the section for its version, so write entries as plain text for tester
 - What is on in the toolbar and on the keyboard is now marked in the app icon's colors: blue for a Mac,
   green for an Omarchy desktop. The mark slides as you switch between the keyboard, trackpad and other
   pages, and a small dot shows what else is on.
-- On an iPhone Duo folded like a laptop, the toolbar no longer repeats keys that are on the keyboard
-  below it, such as esc, tab and return. They come back when you switch to the trackpad. The toolbar
-  also dims while you type, until you touch it or pause.
+- The map of a Mac's Spaces and apps, and an Omarchy desktop's workspaces, are marked the same way: the
+  workspace or app you're on is a lit tile that slides to the next one, and the Space you're on has a
+  thin lit edge.
+- On an iPhone Duo folded like a laptop, the toolbar no longer repeats what is right below it, such as
+  esc, tab and return on the keyboard, or Spotlight on the Apps page. They come back when you switch to a
+  page without them. The toolbar also dims while you type, until you touch it or pause.
 - The hint on the trackpad now goes away once you've used it.
 - If a computer is on but Screen Sharing or SSH is turned off, MiniBook now says that it refused the
   connection and what to turn on, instead of saying that it didn't respond. Through an SSH tunnel it

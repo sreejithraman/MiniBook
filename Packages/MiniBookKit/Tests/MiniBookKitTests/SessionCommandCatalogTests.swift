@@ -144,15 +144,23 @@ import Testing
         }
     }
 
-    @Test func theToolbarLeavesOutKeysOnTheKeyboardBelowIt() {
+    @Test func theToolbarLeavesOutWhatThePageBelowItHas() {
         var context = mac
-        context.keysBelow = [.tab, .returnOrEnter]
+        context.commandsBelow = [.key(.tab), .key(.returnOrEnter), .modifier(.command)]
         #expect(Catalog.pinnedCommands(in: context).map(\.title) == ["Escape", "Spotlight", "Mission Control", "Screenshot"],
                 "a keyboard without room for esc leaves it on the toolbar")
         context.pinned = [.modifier(.command), .key(.tab), .key(.escape)]
         #expect(Catalog.pinnedCommands(in: context) == [.key(.escape)])
-        context.keysBelow = []
+        context.commandsBelow = []
         #expect(Catalog.pinnedCommands(in: context) == context.pinned)
+
+        // The Apps page's own Spotlight and Mission Control are the same keys as the catalog's.
+        context.pinned = nil
+        context.commandsBelow = [.shortcut(MacShortcut.spotlight.shortcut), .shortcut(MacShortcut.missionControl.shortcut)]
+        #expect(Catalog.pinnedCommands(in: context).map(\.title) == ["Escape", "Tab", "Return", "Screenshot"])
+        var desktop = omarchy
+        desktop.commandsBelow = Set(Catalog.workspaceMapActions(in: desktop))
+        #expect(Catalog.pinnedCommands(in: desktop).map(\.title) == ["Escape", "Return", "Terminal"])
     }
 
     @Test func keysTrimmedFromTheToolbarAreBehindTheKeysButton() {

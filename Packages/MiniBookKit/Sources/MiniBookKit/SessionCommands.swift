@@ -492,14 +492,14 @@ public struct SessionCommandContext: Sendable, Hashable {
     public var desktopPage: DeckPage?
     /// What the person pinned to this kind of desktop's toolbar. `nil` until they choose.
     public var pinned: [SessionCommand]?
-    /// The keys of the Mac keyboard right below the toolbar. Empty while something else is there.
-    public var keysBelow: Set<KeyCode>
+    /// What the page of the deck right below the toolbar has a key or a button for.
+    public var commandsBelow: Set<SessionCommand>
 
     public init(desktop: DesktopKind = .mac, capabilities: CommandCapabilities = [], whenConnected: CommandCapabilities = [],
                 remoteActions: [RemoteAction] = [],
                 isWindowed: Bool = false, isDeckDocked: Bool = false, canCollapseControls: Bool = false,
                 accessoryPage: AccessoryPage = .keys, isTransferring: Bool = false, desktopPage: DeckPage? = nil,
-                pinned: [SessionCommand]? = nil, keysBelow: Set<KeyCode> = []) {
+                pinned: [SessionCommand]? = nil, commandsBelow: Set<SessionCommand> = []) {
         self.desktop = desktop
         self.capabilities = capabilities
         self.whenConnected = whenConnected
@@ -511,16 +511,15 @@ public struct SessionCommandContext: Sendable, Hashable {
         self.isTransferring = isTransferring
         self.desktopPage = desktopPage
         self.pinned = pinned
-        self.keysBelow = keysBelow
+        self.commandsBelow = commandsBelow
     }
 
-    /// The keyboard below the toolbar has a key for `command`.
+    /// The page below the toolbar has a key or a button for `command`.
     func isBelow(_ command: SessionCommand) -> Bool {
-        switch command {
-        case .key(let key): keysBelow.contains(key)
-        // Every layout of the Mac keyboard has them all.
-        case .modifier: !keysBelow.isEmpty
-        default: false
+        guard case .shortcut(let shortcut) = command else { return commandsBelow.contains(command) }
+        // The Apps page and the catalog each have a name of their own for the same keys.
+        return commandsBelow.contains {
+            if case .shortcut(let below) = $0 { below.modifiers == shortcut.modifiers && below.key == shortcut.key } else { false }
         }
     }
 }
@@ -567,8 +566,8 @@ public enum SessionCommandCatalog {
     }
 
     /// The pinned commands in reach on the toolbar, most wanted first: the last give way first when
-    /// space runs out. One this computer cannot run is left out, and stays saved, as does a key that is
-    /// on the keyboard right below.
+    /// space runs out. One this computer cannot run is left out, and stays saved, as does one that the
+    /// page right below has.
     public static func pinnedCommands(in context: SessionCommandContext) -> [SessionCommand] {
         guard context.capabilities.contains(.controls) else { return [] }
         // While a dropped connection comes back, what needs one is only disabled: the toolbar keeps its shape.
@@ -775,7 +774,7 @@ extension SessionModel {
             canCollapseControls: uiState.canCollapseControls && deckPage != nil,
             accessoryPage: uiState.accessoryPage, isTransferring: transfers.hasActivity, desktopPage: desktopPage,
             pinned: uiState.pinned[desktopKind]?.commands,
-            keysBelow: uiState.isDeckDocked && uiState.deckSurface == .keyboard ? uiState.dockedKeys : []
+            commandsBelow: uiState.isDeckDocked ? deckPage.flatMap { uiState.dockedCommands[$0] } ?? [] : []
         )
     }
 

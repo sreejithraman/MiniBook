@@ -2988,9 +2988,10 @@ public final class SessionModel: Identifiable {
         deckTouches.acceptsKeys = acceptsInput && !layout.keyFrames.isEmpty
     }
 
-    /// What the docked keyboard has a key for, so that the toolbar right above it need not have them too.
-    public func setDockedKeys(_ keys: Set<KeyCode>) {
-        if uiState.dockedKeys != keys { uiState.dockedKeys = keys }
+    /// What a page of the docked deck has a key or a button for, so that the toolbar right above it need
+    /// not have them too.
+    public func setDockedCommands(_ commands: Set<SessionCommand>, on page: DeckPage) {
+        if uiState.dockedCommands[page] != commands { uiState.dockedCommands[page] = commands }
     }
 
     /// Whether a finger landing at `point` of the deck's surface is the trackpad's: anywhere while

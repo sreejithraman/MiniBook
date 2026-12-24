@@ -12,8 +12,10 @@ struct SessionAccent: Equatable {
     let tile: Color
     /// The top of the icon's screen.
     let glyph: Color
-    /// The bottom of it, for lines and faint washes.
+    /// The bottom of it, for faint washes.
     let solid: Color
+    /// Marks one thing on a ``tile`` that is lit as a whole, such as a window of the current workspace.
+    var highlight: Color { glyph.opacity(0.18) }
 
     /// From `AppIcon`'s `ScreenDark.svg`.
     static let mac = SessionAccent(
