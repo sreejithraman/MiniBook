@@ -834,6 +834,19 @@ final class ScreenshotTests: XCTestCase {
         }
     }
 
+    /// Folded like a laptop, a small iPhone has room for the page's keys only.
+    @MainActor
+    func testMacAppsOnAShortDeck() {
+        capture("60c-session-mac-apps-short-deck", scenario: "mac-apps", autoConnect: true, extra: ["-MiniBookFoldOverride", "docked"]) { app in
+            app.element("desktop-zone").waitToExist(30).tap()
+            app.buttons["mac-apps-hide"].waitToExist()
+            app.buttons["more-menu"].waitToExist().tap()
+            app.element("show-windows").waitToExist().tap()
+            app.buttons["Trust"].firstMatch.waitToExist().tap()
+            app.element("mac-battery").waitToExist()
+        }
+    }
+
     /// A Mac's Spaces: one, eight, on two displays, and only what is on screen.
     @MainActor
     func testMacSpaces() {

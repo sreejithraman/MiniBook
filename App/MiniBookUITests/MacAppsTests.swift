@@ -54,6 +54,25 @@ final class MacAppsTests: XCTestCase {
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
     }
 
+    /// Folded like a laptop, an iPhone SE has room for the page's keys only. Larger devices have the apps too.
+    @MainActor
+    func testTheBatteryAndSleepAreInReachOnAShortDeck() {
+        let app = XCUIApplication.minibook(scenario: "mac-apps", autoConnect: true, extra: ["-MiniBookFoldOverride", "docked"])
+        app.element("desktop-zone").waitToExist(30).tap()
+        app.buttons["mac-apps-hide"].waitToExist()
+        app.buttons["more-menu"].waitToExist().tap()
+        app.element("show-windows").waitToExist().tap()
+        app.buttons["Trust"].firstMatch.waitToExist().tap()
+        XCTAssertTrue(app.element("mac-battery").waitForExistence(timeout: 10))
+        let page = app.element("mac-apps").frame
+        for id in ["mac-battery", "mac-apps-hide", "mac-apps-quit", "mac-apps-spotlight", "mac-apps-missionControl", "mac-sleep"] {
+            XCTAssertTrue(page.insetBy(dx: -1, dy: -1).contains(app.element(id).frame), id)
+        }
+        app.buttons["mac-sleep"].tap()
+        app.buttons["mac-sleep-confirm"].firstMatch.waitToExist().tap()
+        XCTAssertTrue(app.staticTexts["Disconnected"].waitForExistence(timeout: 20))
+    }
+
     /// This Mac has no SSH server: the page says how to turn Remote Login on, and its keys work.
     @MainActor
     func testWithoutSSHThePageExplainsRemoteLoginAndPressesKeys() {
