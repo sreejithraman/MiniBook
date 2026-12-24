@@ -17,16 +17,13 @@ private func makeFrame(size: PixelSize = PixelSize(width: 64, height: 32), damag
     )
 }
 
-/// Returns once `mailbox` has a consumer waiting for a frame, or records an issue after 5 s.
+/// Returns once `mailbox` has a consumer waiting for a frame, or records an issue after 5,000 looks.
 private func consumerIsWaiting(on mailbox: FrameMailbox, sourceLocation: SourceLocation = #_sourceLocation) async {
-    let deadline = ContinuousClock.now + .seconds(5)
-    while !mailbox.hasWaitingConsumer {
-        guard ContinuousClock.now < deadline else {
-            Issue.record("no consumer started waiting", sourceLocation: sourceLocation)
-            return
-        }
+    for _ in 0..<5_000 {
+        if mailbox.hasWaitingConsumer { return }
         try? await Task.sleep(for: .milliseconds(1))
     }
+    Issue.record("no consumer started waiting", sourceLocation: sourceLocation)
 }
 
 @Suite struct FrameMailboxTests {

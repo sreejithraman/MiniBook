@@ -72,7 +72,7 @@ private final class ScriptedPrompts: PromptHandler {
 }
 
 /// Gives up after as many tries as fit in `timeout`: on a busy Mac those take longer, as everything waited for does.
-private func until(_ what: String, timeout: Duration = .seconds(5), _ condition: () -> Bool) async {
+private func until(_ what: String, timeout: Duration = .seconds(30), _ condition: () -> Bool) async {
     for _ in 0..<Int(timeout / .milliseconds(10)) {
         if condition() { return }
         try? await Task.sleep(for: .milliseconds(10))
@@ -91,7 +91,7 @@ private func until(_ what: String, timeout: Duration = .seconds(5), _ condition:
     @Test(arguments: BackendConformance.allChecks)
     func conformsToTheSessionContract(check: BackendConformance.Check) async throws {
         let transport = ScriptedTransport()
-        let suite = BackendConformance(backend: VNCBackend(), timeout: .seconds(10)) {
+        let suite = BackendConformance(backend: VNCBackend(), timeout: .seconds(60)) {
             ConnectionRequest(transport: transport, prompts: StaticPromptHandler(username: "", password: ""))
         }
         try await suite.run(check)
@@ -155,7 +155,7 @@ private func until(_ what: String, timeout: Duration = .seconds(5), _ condition:
 
     /// A picture made in a buffer used before is given only what changed since that buffer's last
     /// use: more pictures than there are buffers, each changing a few pixels somewhere else.
-    @Test(.timeLimit(.minutes(1))) func smallChangesShowInPicturesMadeInReusedBuffers() async throws {
+    @Test(.timeLimit(.minutes(10))) func smallChangesShowInPicturesMadeInReusedBuffers() async throws {
         let transport = ScriptedTransport()
         let session = try await connect(transport)
         let display = try #require(session.layout.displays.first)
@@ -454,14 +454,23 @@ private func until(_ what: String, timeout: Duration = .seconds(5), _ condition:
         await until("the held keys") { server.recorded.withLock { $0.keys.count >= 4 } }
         #expect(ContinuousClock.now - started >= .milliseconds(400))
         #expect(server.recorded.withLock { $0.keys }.map(\.keysym) == [0x61, 0x61, 0x62, 0x62])
+        await session.disconnect()
+
+        // However slow the machine, what follows the input overtakes it while it is held.
+        backend.inputSettlingTimeForMacs = .seconds(3600)
+        let waiting = try await backend.connect(ConnectionRequest(transport: transport, prompts: StaticPromptHandler(username: "", password: "")))
+        waiting.input.send(.text("ab"))
+        try await #require(waiting.capabilities.clipboard.value).sendToRemote([ClipboardItem(text: "copied after")])
+        await until("the copy") { transport.latest.recorded.withLock { !$0.clipboard.isEmpty } }
+        #expect(transport.latest.recorded.withLock { $0.keys }.isEmpty, "input reached a Mac that would have dropped it")
+        await waiting.disconnect()
+
         // Any other server gets it at once: held, this would never arrive.
-        backend.inputSettlingTimeForMacs = .seconds(600)
         let plain = ScriptedTransport()
         let other = try await backend.connect(ConnectionRequest(transport: plain, prompts: StaticPromptHandler(username: "", password: "")))
         other.input.send(.text("c"))
         await until("the key") { plain.latest.recorded.withLock { $0.keys.count >= 2 } }
         await other.disconnect()
-        await session.disconnect()
     }
 
     /// A held key repeats only through downs marked as repeats; others are dropped.
@@ -585,7 +594,7 @@ private func until(_ what: String, timeout: Duration = .seconds(5), _ condition:
 
     /// A request beside the one outstanding would freeze the colour depth, so a return from the
     /// background shows what the client already has.
-    @Test(.timeLimit(.minutes(1))) func returningFromTheBackgroundShowsThePictureWithoutAskingTheServer() async throws {
+    @Test(.timeLimit(.minutes(10))) func returningFromTheBackgroundShowsThePictureWithoutAskingTheServer() async throws {
         let transport = ScriptedTransport()
         let session = try await connect(transport)
         let display = try #require(session.layout.displays.first)
@@ -602,7 +611,7 @@ private func until(_ what: String, timeout: Duration = .seconds(5), _ condition:
         await session.disconnect()
     }
 
-    @Test(.timeLimit(.minutes(1))) func anEndJustAfterReturningFromTheBackgroundCanBeRecovered() async throws {
+    @Test(.timeLimit(.minutes(10))) func anEndJustAfterReturningFromTheBackgroundCanBeRecovered() async throws {
         let transport = ScriptedTransport()
         var backend = VNCBackend()
         backend.resumeGraceTime = .seconds(30)

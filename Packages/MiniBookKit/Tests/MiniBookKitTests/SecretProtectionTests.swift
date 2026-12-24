@@ -73,15 +73,18 @@ import Testing
         #expect(!computer.passwordProtection.synchronizes)
     }
 
-    @Test func peopleAskedAtOnceAreAskedOnce() async {
-        let asked = Mutex(0)
+    @Test func peopleAskedAtOnceAreAskedOnce() async throws {
+        let asked = Mutex(0), isHeld = Mutex(true)
         let access = SecretAccess { _ in
             asked.withLock { $0 += 1 }
-            try? await Task.sleep(for: .milliseconds(50))
+            while isHeld.withLock({ $0 }) { try? await Task.sleep(for: .milliseconds(5)) }
             return true
         }
         async let first = access.authenticate(reason: "a")
         async let second = access.authenticate(reason: "b")
+        try await waitUntil { asked.withLock { $0 } > 0 }
+        try await settle()
+        isHeld.withLock { $0 = false }
         #expect(await [first, second] == [true, true])
         #expect(await access.authenticate(reason: "c"))
         #expect(asked.withLock { $0 } == 1)
@@ -147,7 +150,7 @@ import Testing
     }
 
     /// The context it was put with is over, and a check doesn't take the next one's.
-    @Test(.timeLimit(.minutes(1))) func aCheckIsOverWithItsContext() async {
+    @Test(.timeLimit(.minutes(10))) func aCheckIsOverWithItsContext() async {
         let context = AuthenticationContext()
         let check = context.makeCheck()
         context.invalidate()

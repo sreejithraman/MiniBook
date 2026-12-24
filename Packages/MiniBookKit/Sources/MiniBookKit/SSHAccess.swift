@@ -68,16 +68,20 @@ public struct LiveSSHSessionHandle: SSHSessionHandle {
 
 public struct LiveSSHConnector: SSHConnecting {
     public var connectTimeout: Duration
+    public var handshakeTimeout: Duration
 
-    public init(connectTimeout: Duration = .seconds(30)) {
+    public init(connectTimeout: Duration = .seconds(30), handshakeTimeout: Duration = .seconds(15)) {
         self.connectTimeout = connectTimeout
+        self.handshakeTimeout = handshakeTimeout
     }
 
     public func connect(
         _ login: SSHLogin, prompts: any PromptHandler, hostKeys: any HostKeyStore
     ) async throws(SSHConnectionError) -> any SSHSessionHandle {
         LiveSSHSessionHandle(
-            connection: try await SSHConnection.establish(login, prompts: prompts, hostKeys: hostKeys, connectTimeout: connectTimeout)
+            connection: try await SSHConnection.establish(
+                login, prompts: prompts, hostKeys: hostKeys, connectTimeout: connectTimeout, handshakeTimeout: handshakeTimeout
+            )
         )
     }
 }

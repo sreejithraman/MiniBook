@@ -860,10 +860,19 @@ public final class MediaStreamReceiver: Sendable {
         }
     }
 
-    /// Waits until every leg has dealt with what has arrived so far. For tests.
-    func waitUntilIdle() {
-        audioInbox.queue.sync {}
-        for inbox in videoInboxes { inbox.queue.sync {} }
+    /// Whether every leg has dealt with what has arrived so far, and holds none of it. For tests.
+    var isIdle: Bool {
+        ([.audio] + videoInboxes.indices.map(LegID.video)).allSatisfy { id in
+            inbox(id).queue.sync { state.withLock { $0[id].releaseScheduledFor == nil } }
+        }
+    }
+
+    /// What arrives during `body` is dealt with as one burst, however slowly it is handed over. For tests.
+    func burst(_ body: () -> Void) {
+        let queues = [audioInbox.queue] + videoInboxes.map(\.queue)
+        for queue in queues { queue.suspend() }
+        defer { for queue in queues { queue.resume() } }
+        body()
     }
 
     // MARK: Reporting

@@ -147,7 +147,7 @@ public func sendAll(_ bytes: UnsafeRawBufferPointer, to descriptor: Int32, unles
 }
 
 /// Whether `condition` holds within `limit`, looked at every 10 ms.
-public func becomesTrue(within limit: Duration = .seconds(10), _ condition: () -> Bool) async throws -> Bool {
+public func becomesTrue(within limit: Duration = .seconds(60), _ condition: () -> Bool) async throws -> Bool {
     let deadline = ContinuousClock.now + limit
     while !condition() {
         guard ContinuousClock.now < deadline else { return false }

@@ -107,10 +107,11 @@ private func flaws(in output: [Float], chunks: Int, leadIn: Int = 0, firstChunkI
 /// as many renders as it takes, never read from a single render.
 private func renderUntilPlayed(_ player: AudioPlayer, sourceLocation: SourceLocation = #_sourceLocation) async throws -> [Float] {
     var output: [Float] = []
-    let deadline = ContinuousClock.now + .seconds(5)
+    var renders = 0
     // The engine reports frames played a moment after rendering them, so a few silent renders
     // can follow; a second of audio is more than any test queues.
-    while !player.hasPlayedEverything, ContinuousClock.now < deadline {
+    while !player.hasPlayedEverything, renders < 5_000 {
+        renders += 1
         if output.count < 48_000 {
             let pulled = try #require(player.renderOffline(frameCount: pullFrames), sourceLocation: sourceLocation)
             #expect(pulled.count == pullFrames, sourceLocation: sourceLocation)

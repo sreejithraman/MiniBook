@@ -298,6 +298,34 @@ private func timed(
         let jitter = (0..<200).map { _ in generator.upTo(.milliseconds(60)) }
         #expect(jitter.allSatisfy { $0 >= .zero && $0 <= .milliseconds(60) } && jitter.max()! > .milliseconds(50))
     }
+
+    @Test func aDatagramIsDueOnceItHasCrossedPlusTheDelayAndJitter() {
+        let link = Bottleneck(), start = ContinuousClock.now + .seconds(1)
+        let conditions = NetworkImpairment(queueLimit: .milliseconds(15), delay: .milliseconds(80))
+        // 1000 bytes with headers at 800 kbit/s: 10 ms each, and the third would queue for 20 ms.
+        let due = (0..<3).map { _ in
+            conditions.due(bytes: 972, arrival: start, rate: 800_000, link: link, jitter: { .milliseconds(5) })
+        }
+        #expect(due == [start + .milliseconds(95), start + .milliseconds(105), nil])
+        #expect(conditions.due(bytes: 972, arrival: start, rate: nil, link: link, jitter: { .zero }) == start + .milliseconds(80))
+    }
+
+    @Test func aStreamsBytesAreDueOnceTheyHaveCrossedPlusTheDelayAndStalls() {
+        let start = ContinuousClock.now + .seconds(1)
+        var freeAt = start, last = start, generator = SeededGenerator(seed: 1)
+        func due(_ bytes: Int, _ conditions: StreamImpairment) -> (after: Duration, stalls: Int) {
+            let (due, stalls) = ImpairedByteStream.due(
+                bytes: bytes, at: start, conditions: conditions, freeAt: &freeAt, last: &last, generator: &generator
+            )
+            return (due - start, stalls)
+        }
+        let paced = StreamImpairment(bandwidth: 800_000, delay: .milliseconds(50))
+        #expect(due(1000, paced) == (.milliseconds(60), 0))
+        #expect(due(20_000, paced) == (.milliseconds(260), 0))
+        // Two segments, each lost once; what follows them never arrives sooner.
+        #expect(due(2000, StreamImpairment(stallChance: 1, stallDuration: .milliseconds(300))) == (.milliseconds(600), 2))
+        #expect(due(1000, StreamImpairment()) == (.milliseconds(600), 0))
+    }
 }
 
 /// One end of an in-memory byte pipe; what is written to one end is read from the other.

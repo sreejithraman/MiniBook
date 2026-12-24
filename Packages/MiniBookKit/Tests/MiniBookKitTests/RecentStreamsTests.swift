@@ -132,8 +132,8 @@ private final class PausingClock: AppClock {
     func advance(by seconds: Double) { state.withLock { $0.offset += seconds } }
 
     func sleep(for duration: Duration) async throws {
-        guard duration == OwnStreamWait.pause else { return try await Task.sleep(for: duration) }
+        guard duration == OwnStreamWait.pause else { return try await TurnClock().sleep(for: duration) }
         state.withLock { $0 = ($0.pauses + 1, $0.offset + pauseTakes) }
-        if isStuck { try await Task.sleep(for: .seconds(60)) }
+        if isStuck { try await Task.sleep(for: .seconds(600)) }
     }
 }

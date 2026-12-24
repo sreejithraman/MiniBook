@@ -38,7 +38,7 @@ private func finger(_ id: Int, _ x: Double, _ y: Double, _ phase: TouchEvent.Con
         options.takesTouches = true
         configure(&options)
         let transport = ScriptedMacTransport(options: options)
-        var backend = AppleScreenSharingBackend()
+        var backend = AppleScreenSharingBackend.patient
         backend.sessionTiming.inputSettlingTime = .zero
         // These count pointer events, and a nudge would add to them.
         backend.sessionTiming.pointerNudgeDelay = nil

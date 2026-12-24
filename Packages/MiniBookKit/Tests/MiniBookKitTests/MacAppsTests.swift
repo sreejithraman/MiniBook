@@ -280,17 +280,8 @@ import Testing
         func close() async {}
     }
 
-    /// Gives up on a look sooner, and is otherwise a real clock.
-    private struct HastyClock: AppClock {
-        var now: Date { Date() }
-        var uptime: Double { ProcessInfo.processInfo.systemUptime }
-        func sleep(for duration: Duration) async throws {
-            try await Task.sleep(for: duration == MacDesk.patience ? .seconds(1) : duration)
-        }
-    }
-
     private func desk(_ scripted: ScriptedMac) -> MacDesk {
-        let desk = MacDesk(clock: SystemClock())
+        let desk = MacDesk(clock: TurnClock())
         desk.connect(Shell { scripted.run($0) })
         return desk
     }
@@ -298,7 +289,7 @@ import Testing
     @Test func itLooksOnlyWhileWatched() async throws {
         let scripted = ScriptedMac()
         let desk = desk(scripted)
-        try await Task.sleep(for: .milliseconds(50))
+        try await settle()
         #expect(scripted.current.asked.isEmpty && desk.state == nil)
         desk.beginWatching()
         try await waitUntil { desk.state != nil }
@@ -336,7 +327,7 @@ import Testing
         let asked = scripted.current.asked.count
         desk.quit(MacCommand.finder)
         desk.activate(#"com.apple.mail"; reboot; echo ""#)
-        try await Task.sleep(for: .milliseconds(50))
+        try await settle()
         #expect(scripted.current.asked.count == asked)
     }
 
@@ -363,7 +354,7 @@ import Testing
     @Test func sleepThatWasNotSentCanBeAskedForAgain() async throws {
         let refuses = Mutex(true)
         let scripted = ScriptedMac()
-        let desk = MacDesk(clock: SystemClock())
+        let desk = MacDesk(clock: TurnClock())
         desk.connect(Shell { command in
             if command.contains("pmset sleepnow"), refuses.withLock({ $0 }) { throw TransportError.tunnel(detail: "channel refused") }
             return scripted.run(command)
@@ -377,7 +368,7 @@ import Testing
     /// Nor was one whose connection was replaced, or stuck, before the request's turn came.
     @Test func sleepIsNotSentOverAConnectionThatIsGone() async throws {
         let scripted = ScriptedMac(), isHeld = Mutex(true)
-        let desk = MacDesk(clock: SystemClock())
+        let desk = MacDesk(clock: TurnClock())
         let shell = Shell { command in
             while command.contains("open -b"), isHeld.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(5)) }
             return scripted.run(command)
@@ -395,7 +386,7 @@ import Testing
     /// A connection that had already ended is no sign that the Mac fell asleep.
     @Test func aMacWhoseConnectionHadEndedIsNotTakenToBeAsleep() async throws {
         let scripted = ScriptedMac(), isClosed = Mutex(false)
-        let desk = MacDesk(clock: SystemClock())
+        let desk = MacDesk(clock: TurnClock())
         desk.connect(Shell { command in
             if isClosed.withLock({ $0 }) { throw TransportError.closed }
             return scripted.run(command)
@@ -409,7 +400,7 @@ import Testing
     /// Found by a change that was on its way first.
     @Test func aConnectionThatEndsWithTheChangeBeforeSleepIsNotAMacAsleep() async throws {
         let scripted = ScriptedMac()
-        let desk = MacDesk(clock: SystemClock())
+        let desk = MacDesk(clock: TurnClock())
         desk.connect(Shell { command in
             if command.contains("open -b") { throw TransportError.closed }
             return scripted.run(command)
@@ -422,7 +413,7 @@ import Testing
     /// Asked for while the Mac is being asked whether it still answers.
     @Test func aChangeAskedForJustAfterSleepStillComesFirst() async throws {
         let scripted = ScriptedMac(), isHeld = Mutex(false), held = Mutex(0)
-        let desk = MacDesk(clock: SystemClock())
+        let desk = MacDesk(clock: TurnClock())
         desk.connect(Shell { command in
             let isLook = command == MacCommand.look.commandLine
             if isLook, isHeld.withLock({ $0 }) { held.withLock { $0 += 1 } }
@@ -446,14 +437,15 @@ import Testing
     /// which could wake it.
     @Test func aMacThatFallsAsleepWithoutAnAnswerIsAskedNothingMore() async throws {
         let scripted = ScriptedMac(), later = Mutex(0)
-        let desk = MacDesk(clock: SleepyClock())
+        // Only the waits between looks move the time on, so it could look several times before it gives up waiting.
+        let desk = MacDesk(clock: StillClock { [interval = MacDesk.interval] in $0 == interval ? .passes : .held })
         desk.connect(Shell { command in
             guard command.contains("pmset sleepnow") else {
                 if scripted.current.isAsleep { later.withLock { $0 += 1 } }
                 return scripted.run(command)
             }
             _ = scripted.run(command)
-            try await Task.sleep(for: .seconds(60))
+            try await Task.sleep(for: .seconds(600))
             return Data()
         })
         desk.beginWatching()
@@ -461,16 +453,6 @@ import Testing
         try await waitUntil { desk.state != nil }
         #expect(await sleeps(desk) == 1)
         #expect(later.withLock { $0 } == 0)
-    }
-
-    /// Looks far more often than it gives up waiting.
-    private struct SleepyClock: AppClock {
-        var now: Date { Date() }
-        var uptime: Double { ProcessInfo.processInfo.systemUptime }
-        func sleep(for duration: Duration) async throws {
-            let hurried: [Duration: Duration] = await [MacDesk.patience: .milliseconds(400), MacDesk.interval: .milliseconds(10)]
-            try await Task.sleep(for: hurried[duration] ?? duration)
-        }
     }
 
     /// The answer printed straight after the change could still show the app as it was.
@@ -485,7 +467,7 @@ import Testing
     @Test func iconsThatDidNotComeAreAskedForAgain() async throws {
         let refusals = Mutex(1)
         let scripted = ScriptedMac()
-        let desk = MacDesk(clock: SystemClock())
+        let desk = MacDesk(clock: TurnClock())
         desk.connect(Shell { command in
             if command.contains("URLForApplicationWithBundleIdentifier"), refusals.withLock({ count in
                 guard count > 0 else { return false }
@@ -497,7 +479,8 @@ import Testing
             return scripted.run(command)
         })
         #expect(await desk.look())
-        try await Task.sleep(for: .milliseconds(50))
+        try await waitUntil { refusals.withLock { $0 } == 0 }
+        try await settle()
         #expect(desk.icons.isEmpty)
         #expect(await desk.look())
         try await waitUntil { desk.icons.count == 7 }
@@ -507,7 +490,7 @@ import Testing
     @Test func iconsThatNeverComeAreAskedForAFewTimesAndHoldUpNothing() async throws {
         let scripted = ScriptedMac()
         let requests = Mutex(0)
-        let desk = MacDesk(clock: SystemClock())
+        let desk = MacDesk(clock: TurnClock())
         desk.connect(Shell { command in
             if command.contains("URLForApplicationWithBundleIdentifier") {
                 requests.withLock { $0 += 1 }
@@ -515,9 +498,10 @@ import Testing
             }
             return scripted.run(command)
         })
-        for _ in 0..<6 {
+        try await waitUntil { _ = await desk.look(); return requests.withLock { $0 } == MacDesk.iconAttempts }
+        for _ in 0..<3 {
+            try await settle()
             #expect(await desk.look())
-            try await Task.sleep(for: .milliseconds(20))
         }
         #expect(requests.withLock { $0 } == MacDesk.iconAttempts)
         #expect(desk.icons.isEmpty)
@@ -527,7 +511,8 @@ import Testing
     @Test func slowIconsDoNotHoldUpLooks() async throws {
         let scripted = ScriptedMac(), isDrawing = Mutex(true), asked = Mutex(false)
         defer { isDrawing.withLock { $0 = false } }
-        let desk = MacDesk(clock: HastyClock())
+        let clock = StillClock()
+        let desk = MacDesk(clock: clock)
         desk.connect(Shell { command in
             // Drawing goes on whether or not anybody still waits for it.
             if command.contains("URLForApplicationWithBundleIdentifier") {
@@ -537,13 +522,11 @@ import Testing
             return scripted.run(command)
         })
         #expect(await desk.look())
-        try await waitUntil(timeout: .seconds(30)) { asked.withLock { $0 } }
-        let start = ContinuousClock.now
+        try await waitUntil { asked.withLock { $0 } && clock.hasBegun(MacDesk.iconPatience) }
         // Past a look's patience, not an icon's.
-        try await Task.sleep(for: .milliseconds(1200))
+        clock.advance(by: MacDesk.patience + .seconds(1))
         #expect(await desk.look())
         #expect(await desk.look() && desk.icons.isEmpty)
-        #expect(ContinuousClock.now - start < MacDesk.iconPatience)
     }
 
     /// A few at a time, once each, and for apps opened later too.
@@ -560,7 +543,7 @@ import Testing
         desk.activate("com.apple.Terminal")
         try await waitUntil { desk.icons["com.apple.Terminal"] != nil }
         #expect(await desk.look())
-        try await Task.sleep(for: .milliseconds(50))
+        try await settle()
         #expect(iconRequests() == 3)
         // A new connection keeps them.
         desk.connect(Shell { scripted.run($0) })
@@ -570,7 +553,7 @@ import Testing
     @Test func aBrokenConnectionIsReportedOnceAMacHadAnswered() async throws {
         let isBroken = Mutex(false)
         let scripted = ScriptedMac()
-        let desk = MacDesk(clock: SystemClock())
+        let desk = MacDesk(clock: TurnClock())
         let losses = Mutex<[Bool]>([])
         desk.onConnectionLost = { _, worked in losses.withLock { $0.append(worked) } }
         desk.connect(Shell { command in
@@ -590,7 +573,7 @@ import Testing
     @Test func oneBadAnswerChangesNothing() async throws {
         let isBad = Mutex(false)
         let scripted = ScriptedMac()
-        let desk = MacDesk(clock: SystemClock())
+        let desk = MacDesk(clock: TurnClock())
         desk.connect(Shell { command in isBad.withLock { $0 } ? Data("zsh: command not found: lsappinfo".utf8) : scripted.run(command) })
         #expect(await desk.look())
         isBad.withLock { $0 = true }
@@ -826,7 +809,7 @@ import Testing
         #expect(!model.canPerform(.hide) && !model.canPerform(.quit) && model.canPerform(.appSwitcher))
         model.perform(MacShortcut.quit)
         try await waitUntil { scripted.current.apps[1].isHidden }
-        try await Task.sleep(for: .milliseconds(100))
+        try await settle()
         #expect(keys(fixture.backend.sessions[0]).isEmpty)
         #expect(!scripted.current.asked.contains { $0.contains("terminate") })
     }
@@ -905,7 +888,12 @@ import Testing
         try await Task.sleep(for: MacDesk.busyPatience + .milliseconds(100))
         isHeldUp.withLock { $0 = false }
         try await waitUntil { model.macDesk.destination == nil }
-        try await Task.sleep(for: .milliseconds(800))
+        // Control stays down for a moment after the last arrow.
+        try await waitUntil {
+            let keys = fixture.backend.sessions.last?.receivedInput.compactMap(\.key) ?? []
+            return keys.count(where: { $0.phase == .down }) == keys.count(where: { $0.phase == .up })
+        }
+        try await settle()
         for each in fixture.backend.sessions {
             #expect(keys(each).contains(.rightArrow) == (interruption == .movedPointer && each === session))
             let keys = each.receivedInput.compactMap(\.key)
@@ -1026,7 +1014,8 @@ import Testing
         scripted.change { $0.canStep = true }
         for _ in 0..<3 {
             model.run(.shortcut(button))
-            try await Task.sleep(for: .milliseconds(50))
+            try await waitUntil { checks(scripted) == 2 }
+            try await settle()
         }
         #expect(model.banner == nil && checks(scripted) == 2 && arrows() == 5)
         #expect(scripted.current.asked.count { $0.contains("CGWindowListCopyWindowInfo") } == maps, "the Spaces are the page's to ask for")
@@ -1047,7 +1036,7 @@ import Testing
         scripted.change { $0.canStep = true }
         model.run(.shortcut(Self.spaceButtons[1]))
         try await waitUntil { checks(scripted) == 1 }
-        try await Task.sleep(for: .milliseconds(100))
+        try await settle()
         #expect(model.banner == nil)
     }
 
@@ -1064,9 +1053,9 @@ import Testing
         defer { model.disconnect() }
         for button in Self.spaceButtons { #expect(model.run(.shortcut(button)) == .done) }
         try await waitUntil { MacSpacesScript.settings == nil || checks(scripted) == 1 }
-        try await Task.sleep(for: .milliseconds(100))
+        try await settle()
         model.run(.shortcut(Self.spaceButtons[0]))
-        try await Task.sleep(for: .milliseconds(50))
+        try await settle()
         #expect(model.banner == nil && checks(scripted) <= 1 && model.macDesk.state != nil)
         #expect(keys(fixture.backend.sessions[0]).count { $0 == .leftArrow || $0 == .rightArrow } == 3)
     }
@@ -1078,7 +1067,7 @@ import Testing
         let model = try await Self.fixture(ssh: scripted).connectedModel()
         defer { model.disconnect() }
         for _ in 0..<2 { model.run(.shortcut(Self.spaceButtons[0])) }
-        try await Task.sleep(for: .milliseconds(100))
+        try await settle()
         #expect(model.prompts.pending == nil && model.banner == nil && scripted.current.asked.isEmpty)
 
         try await showApps(in: model)
@@ -1087,7 +1076,7 @@ import Testing
         model.macDesk.endWatching()
         model.setShowsWindows(false)
         model.run(.shortcut(Self.spaceButtons[0]))
-        try await Task.sleep(for: .milliseconds(100))
+        try await settle()
         #expect(model.prompts.pending == nil && model.banner == nil && checks(scripted) == 0)
     }
 
@@ -1100,7 +1089,7 @@ import Testing
         for key in [KeyCode.leftArrow, .digit1] {
             #expect(model.run(try #require(RecordedShortcut(key, modifiers: .leftControl)).command) == .done)
         }
-        try await Task.sleep(for: .milliseconds(100))
+        try await settle()
         #expect(model.banner == nil && checks(scripted) == 0)
     }
 
@@ -1170,11 +1159,12 @@ import Testing
     }
 
     /// A session showing apps whose Mac answers with `shell`, and pauses before it reconnects by itself.
-    private func showingApps(from scenarios: [SimulationScenario]? = nil, reconnectingAfter delay: Duration = .milliseconds(10), shell: @escaping @Sendable (String) async throws -> Data) async throws -> (SessionModel, Fixture, ScriptedSSHConnector) {
+    private func showingApps(from scenarios: [SimulationScenario]? = nil, reconnectingAfter delay: Duration = .milliseconds(10), clock: any AppClock = TurnClock(), shell: @escaping @Sendable (String) async throws -> Data) async throws -> (SessionModel, Fixture, ScriptedSSHConnector) {
         var fixture = try Self.fixture()
         if let scenarios { fixture.backend = RecordingBackend(scenarios) }
         fixture.reconnection.initialDelay = delay
         fixture.reconnection.maximumDelay = delay
+        fixture.clock = clock
         var server = ScriptedSSHConnector.Server()
         server.shell = shell
         let connector = ScriptedSSHConnector(server)
@@ -1296,7 +1286,7 @@ import Testing
         isHeld.withLock { $0 = false }
         if asked == .beforeLeavingTheApp {
             try await waitUntil { model.phase == .ended(.userInitiated) }
-            try await Task.sleep(for: .milliseconds(100))
+            try await settle()
             #expect(model.phase == .ended(.userInitiated) && fixture.backend.attempts == 1)
             model.sceneWillEnterForeground()
             model.sceneDidBecomeActive()
@@ -1327,14 +1317,15 @@ import Testing
         model.sceneDidEnterBackground()
         model.sceneWillEnterForeground()
         model.sceneDidBecomeActive()
-        try await Task.sleep(for: .milliseconds(100))
+        try await settle()
         #expect(model.phase == .ended(.remoteClosed(detail: nil)) && fixture.backend.attempts == 1)
     }
 
     /// The session can be lost to the Mac falling asleep before the answer that it was told to.
     @Test func aReconnectUnderWayStopsOnceTheMacIsAsleep() async throws {
-        let scripted = ScriptedMac(), isHeld = Mutex(true)
-        let (model, fixture, _) = try await showingApps(reconnectingAfter: .seconds(2)) { command in
+        let scripted = ScriptedMac(), isHeld = Mutex(true), delay = Duration.seconds(30)
+        let clock = StillClock(runs: true) { $0 == delay ? .held : .usual }
+        let (model, fixture, _) = try await showingApps(reconnectingAfter: delay, clock: clock) { command in
             let answer = scripted.run(command)
             while command.contains("pmset sleepnow"), isHeld.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(5)) }
             return answer
@@ -1343,10 +1334,11 @@ import Testing
         model.sleepMac()
         try await waitUntil { scripted.current.isAsleep }
         fixture.backend.sessions[0].simulateDisconnect(.connectionLost(detail: ""))
-        try await waitUntil { if case .reconnecting = model.phase { true } else { false } }
+        try await waitUntil { if case .reconnecting = model.phase { clock.waits(for: delay) == 1 } else { false } }
         isHeld.withLock { $0 = false }
         try await waitUntil { model.phase == .ended(.userInitiated) }
-        try await Task.sleep(for: .milliseconds(2300))
+        clock.advance(by: delay)
+        try await settle()
         #expect(fixture.backend.attempts == 1 && model.phase == .ended(.userInitiated))
     }
 
@@ -1380,7 +1372,7 @@ import Testing
         model.sceneDidEnterBackground()
         model.sceneWillEnterForeground()
         model.sceneDidBecomeActive()
-        try await Task.sleep(for: .milliseconds(100))
+        try await settle()
         #expect(fixture.backend.attempts == attempts && connector.logins.count == logins)
     }
 
@@ -1463,7 +1455,7 @@ import Testing
         model.askedForAgain()
         model.sleepMac()
         try await waitUntil { model.phase == .ended(.userInitiated) }
-        try await Task.sleep(for: .milliseconds(100))
+        try await settle()
         #expect(model.phase == .ended(.userInitiated) && fixture.backend.attempts == 1)
     }
 

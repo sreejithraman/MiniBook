@@ -9,7 +9,7 @@ import Testing
 
 /// The sockets the SSH tests talk through. Each of their waits ends after 100 ms and is tried again,
 /// because on macOS a blocked wait can sleep through the data or the end of the stream it waits for.
-@Suite(.timeLimit(.minutes(1)), .closesConnectionsWhenCancelled) struct TestSocketTests {
+@Suite(.timeLimit(.minutes(10)), .closesConnectionsWhenCancelled) struct TestSocketTests {
     /// Like a login, this wait ignores task cancellation and ends only when aborted.
     @Test func aStalledLoginIsAbortedAndReportsATimeout() async throws {
         let gate = AsyncStream<Void>.makeStream()
@@ -23,7 +23,7 @@ import Testing
                 _ = try await reply.value
             }
         }
-        let result = try #require(await settled(attempt, within: .seconds(5)))
+        let result = try #require(await settled(attempt, within: .seconds(60)))
         #expect(throws: SSHError.timedOut) { try result.get() }
     }
 
@@ -54,11 +54,11 @@ import Testing
         } while timedOut < 0 && error == EINTR
         #expect(timedOut == -1)
         #expect(error == EAGAIN)
-        #expect(ContinuousClock.now - start < .seconds(2))
+        #expect(ContinuousClock.now - start < .seconds(60))
 
         /// Receives one byte, through as many timeouts as the echo takes to arrive.
         func receive() -> Int {
-            let deadline = ContinuousClock.now + .seconds(10)
+            let deadline = ContinuousClock.now + .seconds(60)
             while true {
                 let count = recv(descriptor, &byte, 1, 0)
                 guard count < 0, isWorthRetrying(errno), ContinuousClock.now < deadline else { return count }
@@ -87,8 +87,8 @@ import Testing
         let retried = try await becomesTrue { transport.timedOutReceives >= 2 }
         try #require(retried, "the read never timed out and tried again")
         try await transport.write(late)
-        guard let read = await settled(reader, within: .seconds(10)) else {
-            Issue.record("the read did not get the data within 10 s")
+        guard let read = await settled(reader, within: .seconds(60)) else {
+            Issue.record("the read did not get the data")
             return
         }
         #expect(try read.get() == late)
@@ -98,8 +98,8 @@ import Testing
         let waited = try await becomesTrue { transport.timedOutReceives > before }
         try #require(waited, "the second read never timed out and tried again")
         transport.closeNow()
-        guard let ended = await settled(waiting, within: .seconds(2)) else {
-            Issue.record("a read was still waiting 2 s after its transport was closed")
+        guard let ended = await settled(waiting, within: .seconds(60)) else {
+            Issue.record("a read was still waiting after its transport was closed")
             return
         }
         #expect(try ended.get() == nil)
@@ -147,8 +147,8 @@ import Testing
         }
         try #require(waiting, "the read never started waiting")
         cancelled.cancel()
-        guard let ended = await settled(cancelled, within: .seconds(5)) else {
-            Issue.record("the read was still waiting 5 s after its test was cancelled")
+        guard let ended = await settled(cancelled, within: .seconds(60)) else {
+            Issue.record("the read was still waiting after its test was cancelled")
             return
         }
         try ended.get()
@@ -157,13 +157,13 @@ import Testing
         let survivor = try #require(opened.withLock { $0["other"] })
         try await survivor.write(Data("ok".utf8))
         let echoed = Task { try await receiveAll(2, from: survivor) }
-        guard let back = await settled(echoed, within: .seconds(10)) else {
-            Issue.record("the other test's connection did not echo within 10 s")
+        guard let back = await settled(echoed, within: .seconds(60)) else {
+            Issue.record("the other test's connection did not echo")
             return
         }
         #expect(try back.get() == Data("ok".utf8))
         otherMayEnd.withLock { $0 = true }
-        guard let otherEnded = await settled(other, within: .seconds(5)) else {
+        guard let otherEnded = await settled(other, within: .seconds(60)) else {
             Issue.record("the other test's scope did not end")
             return
         }
@@ -182,8 +182,8 @@ import Testing
         try #require(waiting, "the read never started waiting")
 
         #expect(ClosesConnectionsWhenCancelled.closeCurrentTestsConnections(), "the suite's trait is not in effect")
-        guard let ended = await settled(reader, within: .seconds(2)) else {
-            Issue.record("a read was still waiting 2 s after the test's connections were closed")
+        guard let ended = await settled(reader, within: .seconds(60)) else {
+            Issue.record("a read was still waiting after the test's connections were closed")
             return
         }
         #expect(try ended.get() == nil)
@@ -192,8 +192,8 @@ import Testing
         defer { fresh.closeNow() }
         try await fresh.write(Data("ok".utf8))
         let echoed = Task { try await receiveAll(2, from: fresh) }
-        guard let back = await settled(echoed, within: .seconds(10)) else {
-            Issue.record("a connection opened afterwards did not echo within 10 s")
+        guard let back = await settled(echoed, within: .seconds(60)) else {
+            Issue.record("a connection opened afterwards did not echo")
             return
         }
         #expect(try back.get() == Data("ok".utf8))

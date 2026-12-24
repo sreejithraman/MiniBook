@@ -41,6 +41,10 @@ Pass a filter to run just one module or test, e.g. `Scripts/test.sh --filter Swi
 The script clears the live host unless given `--live` and limits concurrency to the Mac's core
 count. Override `SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH` to tune it on a busy machine.
 
+The tests share the Mac with whatever else it runs. Wait for an event, not a length of time, and
+give the app a clock that counts turns or stands still (`TurnClock` and `StillClock` in
+`MiniBookKitTests`) or limits only a silent server reaches (`AppleScreenSharingBackend.patient`).
+
 A test that hunts a rare race runs a short version by default. `MINIBOOK_STRESS=1` runs it in full,
 for example 300 SSH commands instead of 30:
 
@@ -412,8 +416,7 @@ step, including file drags, gestures and raw messages, is listed above `runInput
 - For High Performance, the Mac's media engine logs the stream configuration, each RTCP report it
   reads and its rate controller's state: `--predicate 'process == "avconferenced"'`.
 - On a busy host (several simulators booted alongside a Mac VM) logins slow down and High
-  Performance sessions time out; check the load before trusting a live timing result. Timing tests
-  in the packages can time out under the same load and pass when run again alone.
+  Performance sessions time out; check the load before trusting a live timing result.
 - Check what the Mac received on the Mac (`pbpaste`, files on disk, typed text), not in the client.
 - A wrong account and a wrong password look alike, and so does an account that may not use Screen
   Sharing.

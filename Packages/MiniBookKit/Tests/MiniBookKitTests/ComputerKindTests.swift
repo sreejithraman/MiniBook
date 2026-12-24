@@ -428,7 +428,7 @@ import Testing
 
 /// Which Mac it is, asked over SSH once someone has signed in for its files or apps.
 @MainActor
-@Suite(.timeLimit(.minutes(2))) struct ModelOverSSHTests {
+@Suite(.timeLimit(.minutes(10))) struct ModelOverSSHTests {
     private struct Refused: Error {}
 
     private final class Asked: Sendable {

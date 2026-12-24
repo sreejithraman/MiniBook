@@ -78,6 +78,9 @@ jobs:
       - name: Preview What to Test for this version
         run: Scripts/changelog.py notes
 
+      - name: Check the string catalog check
+        run: .github/scripts/test_string_catalogs.py
+
       - name: Check pull request selection
         run: .github/scripts/test-ci.sh
 
@@ -172,6 +175,10 @@ jobs:
         with:
           path: ${{ runner.temp }}/compilation-cache
           key: ${{ steps.cas.outputs.cache-primary-key }}
+
+      # Only a build with Apple's SDK says which strings the source has.
+      - name: Check that the string catalogs match the source
+        run: Scripts/sync-string-catalogs.py --check
 
       # Before the upload: a re-run of a failed job would upload the same artifact name again.
       - name: Test the packages

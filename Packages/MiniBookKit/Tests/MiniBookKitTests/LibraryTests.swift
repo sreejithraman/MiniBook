@@ -626,7 +626,7 @@ private enum StoreBeforeRemoteNames {
         #expect(!reopened.uiState.areControlsCollapsed && reopened.uiState.controlStripPosition == nil)
     }
 
-    @Test(.timeLimit(.minutes(1))) func aFailedSessionCanAskForTheEditor() async {
+    @Test(.timeLimit(.minutes(10))) func aFailedSessionCanAskForTheEditor() async {
         let environment = await AppEnvironment.make(arguments: ["MiniBook", "-MiniBookScenario", "unreachable"], pasteboard: InMemoryPasteboard())
         let session = environment.sessions.open(environment.autoConnectComputer)
         session.windowScreenChanged(showsHDR: false)

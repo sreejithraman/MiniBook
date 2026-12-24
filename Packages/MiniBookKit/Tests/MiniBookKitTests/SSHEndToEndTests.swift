@@ -10,8 +10,11 @@ import Synchronization
 import Testing
 @testable import MiniBookKit
 
+/// Its limits are only for a server that never answers: on a busy Mac this one can take its time.
+private let patientConnector = LiveSSHConnector(connectTimeout: .seconds(120), handshakeTimeout: .seconds(120))
+
 /// The live connector against a private OpenSSH server on a loopback port (public-key logins only).
-@Suite(.serialized, .timeLimit(.minutes(2)), .closesConnectionsWhenCancelled) struct SSHEndToEndTests {
+@Suite(.serialized, .timeLimit(.minutes(10)), .closesConnectionsWhenCancelled) struct SSHEndToEndTests {
     static let server = Result { try LocalSSHServer() }
     var server: LocalSSHServer { get throws { try Self.server.get() } }
 
@@ -30,7 +33,7 @@ import Testing
         }
 
         var factory: LiveTransportFactory {
-            LiveTransportFactory(ssh: SSHServices(connector: LiveSSHConnector(connectTimeout: .seconds(5)), hostKeys: hostKeys, keys: keys))
+            LiveTransportFactory(ssh: SSHServices(connector: patientConnector, hostKeys: hostKeys, keys: keys))
         }
 
         func cleanUp() { try? FileManager.default.removeItem(at: folder) }
@@ -42,7 +45,7 @@ import Testing
         let keys = SSHKeyStore(secrets: InMemorySecretStore(), hardware: SimulatedHardwareKeys())
         let info = try keys.generate(named: "Enclave", storage: SSHKeyStorage(isInSecureEnclave: true, protection: SecretProtection(requiresUserPresence: true)))
         try server.authorize(try #require(info.authorizedKeysLine))
-        let services = SSHServices(connector: LiveSSHConnector(connectTimeout: .seconds(5)), hostKeys: InMemoryKnownHostsStore(), keys: keys)
+        let services = SSHServices(connector: patientConnector, hostKeys: InMemoryKnownHostsStore(), keys: keys)
         let target = SSHTarget(server: Endpoint(host: "127.0.0.1", port: server.port), username: server.username, keyName: "Enclave")
 
         let asked = Mutex(0)

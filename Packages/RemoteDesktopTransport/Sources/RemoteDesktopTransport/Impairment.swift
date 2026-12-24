@@ -220,6 +220,21 @@ final class Bottleneck: Sendable {
     }
 }
 
+extension NetworkImpairment {
+    /// When a datagram that reaches `link` at `arrival` comes out of this network, or `nil` if the
+    /// link's queue is full.
+    func due(
+        bytes: Int, arrival: ContinuousClock.Instant, rate: Int?, link: Bottleneck, jitter: () -> Duration
+    ) -> ContinuousClock.Instant? {
+        var crossed = arrival
+        if let rate {
+            guard let end = link.cross(bytes: bytes + Bottleneck.datagramOverhead, arrival: arrival, rate: rate, queueLimit: queueLimit) else { return nil }
+            crossed = end
+        }
+        return crossed + delay + jitter()
+    }
+}
+
 /// Runs work at given instants, in order of instant and then of scheduling, on one serial queue.
 final class DelayLine: Sendable {
     private struct Entry {
@@ -428,16 +443,16 @@ public final class ImpairedDatagramChannel: DatagramChannel {
         }
         for datagram in datagrams {
             var due = datagram.receivedAt
-            if holds, let rate = conditions.inboundBandwidth {
-                guard let crossed = inboundLink.cross(
-                    bytes: datagram.payload.count + Bottleneck.datagramOverhead, arrival: due, rate: rate, queueLimit: conditions.queueLimit
+            if holds {
+                guard let delayed = conditions.due(
+                    bytes: datagram.payload.count, arrival: due, rate: conditions.inboundBandwidth, link: inboundLink,
+                    jitter: { state.withLock { $0.generator.upTo(conditions.jitter) } }
                 ) else {
                     ledger.update { $0.overflowedInbound += 1 }
                     continue
                 }
-                due = crossed
+                due = delayed
             }
-            if holds { due += conditions.delay + state.withLock { $0.generator.upTo(conditions.jitter) } }
             let payload = datagram.payload
             arrivals.schedule(at: due) {
                 // Stamped when it reaches the socket, as a real late datagram would be.
@@ -471,16 +486,16 @@ public final class ImpairedDatagramChannel: DatagramChannel {
             return
         }
         var due = ContinuousClock.now
-        if holds, let rate = conditions.outboundBandwidth {
-            guard let crossed = outboundLink.cross(
-                bytes: payload.count + Bottleneck.datagramOverhead, arrival: due, rate: rate, queueLimit: conditions.queueLimit
+        if holds {
+            guard let delayed = conditions.due(
+                bytes: payload.count, arrival: due, rate: conditions.outboundBandwidth, link: outboundLink,
+                jitter: { state.withLock { $0.outboundGenerator.upTo(conditions.jitter) } }
             ) else {
                 ledger.update { $0.overflowedOutbound += 1 }
                 return
             }
-            due = crossed
+            due = delayed
         }
-        if holds { due += conditions.delay + state.withLock { $0.outboundGenerator.upTo(conditions.jitter) } }
         departures.schedule(at: due) { [base] in base.send(payload) }
     }
 
@@ -546,11 +561,10 @@ public final class ImpairedByteStream: ByteStream {
 
     /// When `bytes` passed now finish crossing a link that is free from `freeAt`, plus delay and
     /// any stall; never earlier than `last`, as TCP delivers in order.
-    private static func due(
-        bytes: Int, conditions: StreamImpairment, freeAt: inout ContinuousClock.Instant,
+    static func due(
+        bytes: Int, at now: ContinuousClock.Instant = .now, conditions: StreamImpairment, freeAt: inout ContinuousClock.Instant,
         last: inout ContinuousClock.Instant, generator: inout SeededGenerator
     ) -> (due: ContinuousClock.Instant, stalls: Int) {
-        let now = ContinuousClock.now
         var crossed = now
         if let rate = conditions.bandwidth {
             crossed = max(now, freeAt) + .seconds(Double(bytes * 8) / Double(max(1, rate)))
