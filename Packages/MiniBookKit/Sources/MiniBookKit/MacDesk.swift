@@ -116,7 +116,7 @@ enum MacCommand: Sendable, Hashable {
         case .quit(let id):
             script += Self.eachRunning(id, "terminate") + Self.settle
         case .sleep:
-            return "exec sh -c 'pmset sleepnow >/dev/null 2>&1'"
+            return "exec sh -c 'pmset sleepnow >/dev/null 2>&1 || echo \(Self.turnedDown)'"
         case .icons(let ids):
             return "exec sh -c '\(Self.iconScript(ids))'"
         case .map(let everySpace):
@@ -156,6 +156,8 @@ enum MacCommand: Sendable, Hashable {
     /// The Mac brings an app forward, hides it or quits it after the command has returned. Looking at
     /// once would see it as it was, and undo on screen what was asked.
     private static let settle = "sleep 0.3\n"
+    /// What a Mac that won't go to sleep answers. The exit status doesn't reach here.
+    static let turnedDown = "refused"
 
     /// Sends every running copy of an app an `NSRunningApplication` message.
     private static func eachRunning(_ id: MacState.App.ID, _ message: String) -> String {
@@ -566,8 +568,9 @@ public final class MacDesk: Desk {
 
     /// Puts the Mac to sleep, after the changes on their way, and calls `asleep` at once if it was asked
     /// to. One that gives no answer was: it can fall asleep before it does. A connection that had already
-    /// ended gives none either, so it has to answer something else first.
-    func sleep(then asleep: () -> Void) async {
+    /// ended gives none either, so it has to answer something else first. Calls `failed` where the Mac turned
+    /// it down or could not be asked over a connection that still works.
+    func sleep(then asleep: () -> Void, orElse failed: () -> Void = {}) async {
         guard state != nil, !isGoingToSleep, let line else { return }
         isGoingToSleep = true
         endTrip()
@@ -579,8 +582,11 @@ public final class MacDesk: Desk {
         }
         // More may have been asked for, or got stuck, meanwhile.
         guard await isReady(line) else { return }
-        if case .refused = await reply(to: .sleep, on: line) { return }
-        asleep()
+        switch await reply(to: .sleep, on: line) {
+        case .refused: failed()
+        case .output(let output) where String(decoding: output, as: UTF8.self).contains(MacCommand.turnedDown): failed()
+        case .output, .none: asleep()
+        }
     }
 
     /// Waits for the changes on their way, and says whether another request would still be sent.

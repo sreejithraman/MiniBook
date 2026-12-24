@@ -351,19 +351,44 @@ import Testing
         #expect(scripted.current.asked.count { $0.contains("pmset sleepnow") } == 1)
     }
 
-    /// A Mac that was never told to sleep can be told again.
-    @Test func sleepThatWasNotSentCanBeAskedForAgain() async throws {
+    /// A Mac that was never told to sleep, or that turned it down, can be told again.
+    @Test(arguments: [false, true]) func sleepThatDidNotHappenCanBeAskedForAgain(byTheMac: Bool) async throws {
         let refuses = Mutex(true)
         let scripted = ScriptedMac()
         let desk = MacDesk(clock: TurnClock())
         desk.connect(Shell { command in
-            if command.contains("pmset sleepnow"), refuses.withLock({ $0 }) { throw TransportError.tunnel(detail: "channel refused") }
+            if command.contains("pmset sleepnow"), refuses.withLock({ $0 }) {
+                if byTheMac { return Data("refused\n".utf8) }
+                throw TransportError.tunnel(detail: "channel refused")
+            }
             return scripted.run(command)
         })
         #expect(await desk.look())
         #expect(await sleeps(desk) == 0 && !desk.isGoingToSleep)
         refuses.withLock { $0 = false }
         #expect(await sleeps(desk) == 1 && scripted.current.isAsleep)
+    }
+
+    /// `pmset` says so only with its exit status, which the connection doesn't pass on.
+    @Test func aMacThatTurnsSleepDownSaysSo() throws {
+        func output(pmset status: Int) throws -> String {
+            let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: folder) }
+            let pmset = folder.appending(path: "pmset")
+            try Data("#!/bin/sh\necho Sleeping now...\nexit \(status)\n".utf8).write(to: pmset)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: pmset.path)
+            let process = Process(), pipe = Pipe()
+            process.executableURL = URL(fileURLWithPath: "/bin/sh")
+            process.arguments = ["-c", MacCommand.sleep.commandLine]
+            process.environment = ["PATH": "\(folder.path):/usr/bin:/bin"]
+            process.standardOutput = pipe
+            try process.run()
+            process.waitUntilExit()
+            return String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        }
+        #expect(try output(pmset: 0).isEmpty)
+        #expect(try output(pmset: 71) == "refused\n")
     }
 
     /// Nor was one whose connection was replaced, or stuck, before the request's turn came.
@@ -1428,13 +1453,14 @@ import Testing
         #expect(model.phase == .connected && !scripted.current.isAsleep)
     }
 
-    /// Asked to sleep over a connection that could not carry it, the Mac is up: the session goes on,
-    /// and reconnects by itself when lost.
-    @Test func aMacThatWasNeverToldToSleepKeepsItsSession() async throws {
+    /// Asked to sleep over a connection that could not carry it, or turning it down, the Mac is up: the
+    /// session goes on and says so, and reconnects by itself when lost.
+    @Test(arguments: [false, true]) func aMacThatDoesNotGoToSleepKeepsItsSession(byTheMac: Bool) async throws {
         let scripted = ScriptedMac(), refusals = Mutex(0)
         let (model, fixture, _) = try await showingApps { command in
             if command.contains("pmset sleepnow") {
                 refusals.withLock { $0 += 1 }
+                if byTheMac { return Data("refused\n".utf8) }
                 throw TransportError.tunnel(detail: "channel refused")
             }
             return scripted.run(command)
@@ -1443,6 +1469,7 @@ import Testing
         model.sleepMac()
         try await waitUntil { refusals.withLock { $0 } == 1 && model.canSleepMac }
         #expect(model.phase == .connected && fixture.backend.attempts == 1)
+        #expect(model.banner?.title == "Couldn’t Put the Mac to Sleep")
         fixture.backend.sessions[0].simulateDisconnect(.connectionLost(detail: ""))
         try await waitUntil { fixture.backend.attempts == 2 && model.phase == .connected }
     }

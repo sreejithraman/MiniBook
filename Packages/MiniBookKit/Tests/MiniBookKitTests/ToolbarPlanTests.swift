@@ -180,8 +180,12 @@ import Testing
         }
     }
 
-    private func connected() async throws -> (SessionModel, SimulatedSession) {
-        let fixture = try Fixture()
+    /// The time the Mac takes to show its switcher, if a test passes it itself.
+    private func untilTheSwitcherShows() -> StillClock { StillClock(runs: true) { $0 == SessionModel.switcherDelay ? .held : .usual } }
+
+    private func connected(clock: (any AppClock)? = nil) async throws -> (SessionModel, SimulatedSession) {
+        var fixture = try Fixture()
+        if let clock { fixture.clock = clock }
         let model = try await fixture.connectedModel()
         return (model, try #require(fixture.backend.sessions.first))
     }
@@ -209,15 +213,17 @@ import Testing
         #expect(model.appSwitchOffset == nil && !model.hasHeldKeys)
     }
 
-    /// Escape closes the Mac's switcher, but only with ⌘ still down, and not before the way back: another
-    /// Tab would open it again.
-    @Test func aCancelledSlideGoesBackToTheAppInFrontAndClosesTheSwitcher() async throws {
-        let (model, session) = try await connected()
+    /// Escape closes the Mac's switcher, but only with ⌘ still down.
+    @Test func aCancelledSlideClosesTheSwitcher() async throws {
+        let clock = untilTheSwitcherShows()
+        let (model, session) = try await connected(clock: clock)
         defer { model.disconnect() }
         model.beginAppSwitch()
         model.moveAppSwitch(to: 2)
+        try await clock.runOut(SessionModel.switcherDelay)
+        try await settle()
         model.cancelAppSwitch()
-        #expect(keys(session).suffix(9) == ["⇧↓", "⇥↓", "⇥↑", "⇥↓", "⇥↑", "⇧↑", "⎋↓", "⎋↑", "⌘↑"])
+        #expect(keys(session).dropFirst(5) == ["⎋↓", "⎋↑", "⌘↑"])
         // With Option or Shift it is another shortcut.
         #expect(session.receivedInput.compactMap(\.key).filter { $0.key == .escape }.map(\.modifiers) == [.leftCommand, .leftCommand])
         #expect(model.appSwitchOffset == nil && !model.hasHeldKeys)
@@ -225,6 +231,44 @@ import Testing
         model.cancelAppSwitch()
         model.finishAppSwitch()
         #expect(keys(session).count == count)
+    }
+
+    /// The Mac takes no Escape before its switcher shows, and would switch as ⌘ comes up.
+    @Test func aSlideCancelledBeforeTheSwitcherShowsKeepsCommandDownUntilItDoes() async throws {
+        let clock = untilTheSwitcherShows()
+        let (model, session) = try await connected(clock: clock)
+        defer { model.disconnect() }
+        model.beginAppSwitch()
+        model.cancelAppSwitch()
+        #expect(model.appSwitchOffset == nil)
+        // The slide is over for the finger.
+        model.moveAppSwitch(to: 2)
+        model.finishAppSwitch()
+        model.cancelAppSwitch()
+        try await settle()
+        #expect(keys(session) == ["⌘↓", "⇥↓", "⇥↑"])
+        try await clock.runOut(SessionModel.switcherDelay)
+        try await waitUntil { keys(session).last == "⌘↑" }
+        #expect(keys(session).dropFirst(3) == ["⎋↓", "⎋↑", "⌘↑"])
+        #expect(model.appSwitchOffset == nil && !model.hasHeldKeys)
+    }
+
+    /// Its ⌘ is still down, and the switcher on its way.
+    @Test func aNewSlideTakesOverFromOneBeingCancelled() async throws {
+        let clock = untilTheSwitcherShows()
+        let (model, session) = try await connected(clock: clock)
+        defer { model.disconnect() }
+        model.beginAppSwitch()
+        model.moveAppSwitch(to: 2)
+        model.cancelAppSwitch()
+        model.beginAppSwitch()
+        #expect(model.appSwitchOffset == 1)
+        #expect(keys(session).dropFirst(5) == ["⇧↓", "⇥↓", "⇥↑", "⇧↑"])
+        try await clock.runOut(SessionModel.switcherDelay)
+        try await settle()
+        #expect(model.appSwitchOffset == 1)
+        model.finishAppSwitch()
+        #expect(keys(session).dropFirst(9) == ["⌘↑"])
     }
 
     /// As the finger comes back to where it began, too.
@@ -235,6 +279,7 @@ import Testing
         model.moveAppSwitch(to: 0)
         let count = keys(session).count
         model.cancelAppSwitch()
+        try await waitUntil { keys(session).last == "⌘↑" }
         #expect(keys(session).dropFirst(count) == ["⎋↓", "⎋↑", "⌘↑"])
     }
 
@@ -247,14 +292,46 @@ import Testing
         #expect(model.appSwitchOffset == nil && !model.hasHeldKeys)
     }
 
-    @Test(arguments: [false, true]) func leavingTheAppLetsGoOfCommandWithoutSwitching(byScene: Bool) async throws {
-        let (model, session) = try await connected()
+    private static let calledOff = ["⌘↓", "⇥↓", "⇥↑", "⎋↓", "⎋↑", "⌘↑"]
+
+    @Test func lettingGoOfEverythingEndsTheSlideAtOnce() async throws {
+        let (model, session) = try await connected(clock: untilTheSwitcherShows())
         defer { model.disconnect() }
         model.beginAppSwitch()
-        if byScene { model.sceneDidResignActive() } else { model.releaseAllInput() }
-        #expect(keys(session) == ["⌘↓", "⇥↓", "⇥↑", "⇧↓", "⇥↓", "⇥↑", "⇧↑", "⎋↓", "⎋↑", "⌘↑"])
-        #expect(session.receivedInput.last == .releaseAll)
+        model.releaseAllInput()
+        #expect(keys(session) == Self.calledOff && session.receivedInput.last == .releaseAll)
         #expect(model.appSwitchOffset == nil)
+    }
+
+    /// A swipe up from the bottom begins on the toolbar as often as not. The app still runs for the moment
+    /// this takes, unless it goes to the background sooner.
+    @Test(arguments: [false, true]) func leavingTheAppLetsGoOfCommandWithoutSwitching(toTheBackground: Bool) async throws {
+        let clock = untilTheSwitcherShows()
+        let (model, session) = try await connected(clock: clock)
+        defer { model.disconnect() }
+        model.beginAppSwitch()
+        model.sceneDidResignActive()
+        #expect(model.appSwitchOffset == nil)
+        try await settle()
+        #expect(keys(session) == ["⌘↓", "⇥↓", "⇥↑"])
+        if toTheBackground {
+            model.sceneDidEnterBackground()
+        } else {
+            try await clock.runOut(SessionModel.switcherDelay)
+            try await waitUntil { session.receivedInput.last == .releaseAll }
+        }
+        #expect(keys(session) == Self.calledOff && session.receivedInput.last == .releaseAll)
+    }
+
+    @Test func leavingTheAppOnceTheSwitcherShowsLetsGoAtOnce() async throws {
+        let clock = untilTheSwitcherShows()
+        let (model, session) = try await connected(clock: clock)
+        defer { model.disconnect() }
+        model.beginAppSwitch()
+        try await clock.runOut(SessionModel.switcherDelay)
+        try await settle()
+        model.sceneDidResignActive()
+        #expect(keys(session) == Self.calledOff && session.receivedInput.last == .releaseAll)
     }
 
     @Test func aLatchedShiftDoesNotTurnTheSlideAround() async throws {
@@ -296,7 +373,7 @@ import Testing
         model.keyDown(key, source: .hardware)
         #expect(model.appSwitchOffset == nil)
         let sent = session.receivedInput.dropFirst(count).compactMap(\.key)
-        #expect(sent.map(\.key) == [.leftShift, .tab, .tab, .tab, .tab, .leftShift, .escape, .escape, .leftCommand, key])
+        #expect(sent.map(\.key) == [.escape, .escape, .leftCommand, key])
         #expect(sent.last?.modifiers.hasCommand == false)
         model.moveAppSwitch(to: 3)
         model.finishAppSwitch()
@@ -310,7 +387,7 @@ import Testing
         let count = session.receivedInput.count
         model.perform(try #require(ShortcutCatalog.shortcut(withID: "system.spotlight")))
         let sent = session.receivedInput.dropFirst(count).compactMap(\.key)
-        #expect(sent.map(\.key) == [.leftShift, .tab, .tab, .leftShift, .escape, .escape, .leftCommand, .leftCommand, .space])
+        #expect(sent.map(\.key) == [.escape, .escape, .leftCommand, .leftCommand, .space])
         #expect(model.appSwitchOffset == nil)
     }
 
