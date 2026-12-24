@@ -17,7 +17,9 @@ struct MacSpacesMap: View {
     let act: (() -> Void) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isScrolling = false
-    /// The Space on screen changed meanwhile.
+    /// Since the map last turned the page itself.
+    @State private var isTurnedByHand = false
+    /// The pages are of another size than when scrolling began.
     @State private var isBehind = false
 
     var body: some View {
@@ -41,19 +43,13 @@ struct MacSpacesMap: View {
 
     private struct PageID: Hashable { var page: Int }
 
-    /// Where the pages are to be: at the Space on screen, also where there are other pages than before.
-    private struct Aim: Hashable {
-        var space: MacMap.Space.ID?
-        var layout: MacMapLayout
-        var page: Int
-    }
-
     private func grid(in size: ViewSize) -> some View {
         let places = map.displays.flatMap { display in display.spaces.map { Place(display: display, space: $0) } }
         let display = map.displays[0].size
         let layout = MacMapLayout(spaces: places.count, aspect: display.width / display.height, in: size)
-        let shown = places.firstIndex { session.macDesk.isShown($0.space.id, on: $0.display) }
-        let aim = Aim(space: shown.map { places[$0].id }, layout: layout, page: shown.map(layout.page) ?? 0)
+        let followed = session.followedDisplay(on: map).id
+        let shown = places.firstIndex { $0.display.id == followed && session.macDesk.isShown($0.space.id, on: $0.display) }
+        let aim = MacMapPaging(space: shown.map { places[$0].id }, layout: layout, page: shown.map(layout.page) ?? 0)
         return ScrollViewReader { reader in
             ScrollView(.horizontal) {
                 HStack(alignment: .top, spacing: MacMapLayout.spacing) {
@@ -71,21 +67,25 @@ struct MacSpacesMap: View {
             .scrollDisabled(layout.pages == 1)
             .clipShape(.rect(cornerRadius: 12))
             .onChange(of: aim, initial: true) { old, new in
-                // Under a finger, or on its way from one, it stays.
-                if isScrolling { isBehind = true } else { go(to: new, animated: old != new && old.layout == new.layout, with: reader) }
+                switch new.turn(from: old, isScrolling: isScrolling, isTurnedByHand: isTurnedByHand) {
+                case .now(let isAnimated): go(to: new, animated: isAnimated, with: reader)
+                case .afterScrolling: isBehind = true
+                case nil: break
+                }
             }
             .onScrollPhaseChange { _, phase in
                 isScrolling = phase == .tracking || phase == .interacting || phase == .decelerating
+                if isScrolling { isTurnedByHand = true }
                 guard phase == .idle, isBehind else { return }
                 go(to: aim, animated: true, with: reader)
             }
             // It may go under a finger.
-            .onDisappear { (isScrolling, isBehind) = (false, false) }
+            .onDisappear { (isScrolling, isTurnedByHand, isBehind) = (false, false, false) }
         }
     }
 
-    private func go(to aim: Aim, animated: Bool, with reader: ScrollViewProxy) {
-        isBehind = false
+    private func go(to aim: MacMapPaging, animated: Bool, with reader: ScrollViewProxy) {
+        (isTurnedByHand, isBehind) = (false, false)
         guard aim.layout.pages > 1 else { return }
         withAnimation(animated && !reduceMotion ? .snappy : nil) { reader.scrollTo(PageID(page: aim.page), anchor: .leading) }
     }

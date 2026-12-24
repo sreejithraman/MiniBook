@@ -128,3 +128,32 @@ public struct MacMapLayout: Sendable, Hashable {
         return targets
     }
 }
+
+/// The page of the map with the Space on screen, and when the map turns to it by itself.
+public struct MacMapPaging: Sendable, Hashable {
+    /// The Space shown on the display that the map follows.
+    public var space: MacMap.Space.ID?
+    public var layout: MacMapLayout
+    public var page: Int
+
+    public init(space: MacMap.Space.ID?, layout: MacMapLayout, page: Int) {
+        self.space = space
+        self.layout = layout
+        self.page = page
+    }
+
+    public enum Turn: Sendable, Hashable {
+        case now(isAnimated: Bool)
+        case afterScrolling
+    }
+
+    /// `nil` where the page stays. Under a finger, or on its way from one, it does whatever the Mac shows by
+    /// then: somebody is looking for another Space. So it does once they turned to it, until another Space is
+    /// on screen: one more on another display is no reason. Pages of another size have to be lined up again.
+    public func turn(from old: Self, isScrolling: Bool, isTurnedByHand: Bool) -> Turn? {
+        let isSameSize = old.layout.card == layout.card && old.layout.columns == layout.columns && old.layout.rows == layout.rows
+        if isScrolling { return isSameSize ? nil : .afterScrolling }
+        if isTurnedByHand, isSameSize, old.space == space { return nil }
+        return .now(isAnimated: old != self && old.layout == layout)
+    }
+}

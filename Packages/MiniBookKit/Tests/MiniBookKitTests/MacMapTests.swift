@@ -168,6 +168,116 @@ private let mapsEverySpace = MacSpacesScript.source != nil
     }
 }
 
+/// Which of the Mac's displays the session shows, and what turns the map to the Space on it.
+@MainActor @Suite struct MacMapFollowingTests {
+    private typealias Frame = (x: Int, y: Int, width: Int, height: Int)
+
+    private static func map(_ frames: Frame...) -> MacMap {
+        let displays = frames.enumerated().map { index, frame in
+            #"{"id":"D\#(index)","name":"","isBuiltIn":false,"frame":[\#(frame.x),\#(frame.y),\#(frame.width),\#(frame.height)]}"#
+        }
+        let answer = #"{"displays":[\#(displays.joined(separator: ","))],"windows":[],"isMoving":false,"canStep":true,"followsApps":true}"#
+        guard case .map(let map) = MacMap.reading(from: Data(answer.utf8)) else { fatalError("no map") }
+        return map
+    }
+
+    /// Displays in pixels, with their pixels for each point.
+    private static func layout(_ displays: (frame: Frame, scale: Double)...) -> DesktopLayout {
+        DesktopLayout(generation: 1, displays: displays.enumerated().map { index, display in
+            RemoteDisplay(
+                id: DisplayID(UInt32(index + 40)), name: "", kind: .physical,
+                frameInDesktop: PixelRect(x: display.frame.x, y: display.frame.y, width: display.frame.width, height: display.frame.height), scale: display.scale
+            )
+        })
+    }
+
+    private static func matches(_ map: MacMap, _ layout: DesktopLayout) -> [String?] {
+        layout.displays.map { map.display(shownAs: $0.id, in: layout)?.id }
+    }
+
+    @Test func displaysAreToldApartBySize() {
+        let map = Self.map((0, 0, 1512, 982), (1512, -200, 2560, 1440))
+        #expect(Self.matches(map, Self.layout(((0, 0, 3024, 1964), 2), ((3024, 0, 2560, 1440), 1))) == ["D0", "D1"])
+        // In the session's own order, and one of them half a point short.
+        #expect(Self.matches(map, Self.layout(((3024, 0, 2560, 1440), 1), ((0, 0, 3023, 1964), 2))) == ["D1", "D0"])
+        // Each a stream of its own.
+        #expect(Self.matches(map, Self.layout(((0, 0, 2560, 1440), 1), ((0, 0, 3024, 1964), 2))) == ["D1", "D0"])
+        // Only one is shown.
+        #expect(Self.matches(map, Self.layout(((0, 0, 5120, 2880), 2))) == ["D1"])
+    }
+
+    @Test func displaysOfOneSizeAreToldApartByWhereTheyAre() {
+        let beside = Self.map((0, 0, 1920, 1080), (-1920, 0, 1920, 1080), (1920, 100, 1920, 1080))
+        #expect(Self.matches(beside, Self.layout(((1920, 0, 1920, 1080), 1), ((0, 0, 1920, 1080), 1), ((3840, 100, 1920, 1080), 1))) == ["D0", "D1", "D2"])
+        let above = Self.map((0, 0, 1920, 1080), (300, -1080, 1920, 1080))
+        #expect(Self.matches(above, Self.layout(((0, 1080, 1920, 1080), 1), ((300, 0, 1920, 1080), 1))) == ["D0", "D1"])
+    }
+
+    @Test func displaysThatCouldBeAnotherAreNone() {
+        let twins = Self.map((0, 0, 1920, 1080), (1920, 0, 1920, 1080))
+        // One of two alike, in streams without a place, and arranged another way since.
+        #expect(Self.matches(twins, Self.layout(((0, 0, 1920, 1080), 1))) == [nil])
+        #expect(Self.matches(twins, Self.layout(((0, 0, 1920, 1080), 1), ((0, 0, 1920, 1080), 1))) == [nil, nil])
+        #expect(Self.matches(twins, Self.layout(((0, 0, 1920, 1080), 1), ((0, 1080, 1920, 1080), 1))) == [nil, nil])
+        // One picture of both, as plain VNC has it, and a size the Mac does not have.
+        #expect(Self.matches(twins, Self.layout(((0, 0, 3840, 1080), 1))) == [nil])
+        #expect(Self.matches(twins, Self.layout(((0, 0, 1280, 800), 1), ((1280, 0, 1920, 1080), 1))) == [nil, nil])
+        #expect(twins.display(shownAs: DisplayID(1), in: Self.layout(((0, 0, 1920, 1080), 1))) == nil)
+    }
+
+    /// The one shown here, and with another on a monitor or in a window beside it the one with the pointer.
+    @Test func theMapFollowsTheDisplayThePersonIsOn() async throws {
+        var scenario = fastScenario(.twoDisplays)
+        scenario.playsTone = false
+        let model = try await Fixture([scenario]).connectedModel()
+        defer { model.disconnect() }
+        let map = Self.map((0, 0, 320, 200), (320, 0, 480, 270)), displays = model.layout.displays
+        func followed() -> String { model.followedDisplay(on: map).id }
+        #expect(followed() == "D0")
+        model.selectDisplay(displays[1].id)
+        #expect(followed() == "D1")
+        // The monitor's picture is the only one.
+        model.externalScreenChanged(ExternalScreen(size: ViewSize(width: 1920, height: 1080), scale: 1), preferredMode: .externalOnly)
+        #expect(followed() == "D1")
+        model.setExternalDisplayMode(.dual)
+        #expect(model.externalDisplay?.id == displays[0].id && followed() == "D1")
+        model.uiState.pointerDisplay = displays[0].id
+        #expect(model.pointerDisplay?.id == displays[0].id && followed() == "D0")
+        model.externalScreenDisconnected()
+        #expect(followed() == "D1")
+        // Not one the Mac tells of: the first, as before there was one to follow.
+        #expect(model.followedDisplay(on: Self.map((0, 0, 800, 270), (800, 0, 300, 200))).id == "D0")
+    }
+
+    @Test func theSimulatedSessionShowsTheDisplaysTheMacTellsOf() async throws {
+        let setup = try #require(ScenarioCatalog.setup(named: "mac-spaces-displays")), scripted = try #require(setup.mac)
+        let command = MacCommand.map(everySpace: true).commandLine
+        guard case .map(let map) = MacMap.reading(from: scripted.run(command)) else { throw CancellationError() }
+        let model = try await Fixture(setup.scenarios).connectedModel()
+        defer { model.disconnect() }
+        #expect(model.layout.displays.map { map.display(shownAs: $0.id, in: model.layout)?.id } == ["D0", "D1"])
+    }
+
+    @Test func thePageTurnsToTheSpaceOnScreenButNotUnderAFinger() {
+        let size = ViewSize(width: 361, height: 200)
+        func paging(_ space: Int, _ page: Int, spaces: Int = 8, in size: ViewSize = size) -> MacMapPaging {
+            MacMapPaging(space: space, layout: MacMapLayout(spaces: spaces, aspect: 1.6, in: size), page: page)
+        }
+        let here = paging(1, 0)
+        func turn(_ new: MacMapPaging, isScrolling: Bool = false, isTurnedByHand: Bool = false) -> MacMapPaging.Turn? {
+            new.turn(from: here, isScrolling: isScrolling, isTurnedByHand: isTurnedByHand)
+        }
+        let more = paging(1, 0, spaces: 20), other = paging(1, 0, in: ViewSize(width: 700, height: 100))
+        #expect(turn(here) == .now(isAnimated: false) && turn(paging(8, 1)) == .now(isAnimated: true))
+        #expect(turn(paging(8, 1), isScrolling: true) == nil)
+        #expect(turn(paging(8, 1), isTurnedByHand: true) == .now(isAnimated: true))
+        // One more Space is no reason either, but pages of another size are.
+        #expect(here.layout.pages != more.layout.pages)
+        #expect(turn(more, isScrolling: true) == nil && turn(more, isTurnedByHand: true) == nil && turn(more) == .now(isAnimated: false))
+        #expect(turn(other, isScrolling: true) == .afterScrolling && turn(other, isTurnedByHand: true) == .now(isAnimated: false))
+    }
+}
+
 @Suite struct MacMapScriptTests {
     @Test func theScriptsAreOneArgumentForAnyShell() {
         for command in [MacCommand.map(everySpace: true), .map(everySpace: false), .point("37D8832A-2D66-02CA-B9F7-8F30A301B230")] {
@@ -185,6 +295,9 @@ private let mapsEverySpace = MacSpacesScript.source != nil
 
     @MainActor @Test func aScriptThatHangsEndsBeforeItIsGivenUp() {
         #expect(.seconds(MacMap.alarm) < MacDesk.patience)
+        for command in [MacCommand.map(everySpace: false), .point("D1"), .steps] {
+            #expect(command.commandLine.contains("$.alarm(\(MacMap.alarm));"))
+        }
     }
 
     #if os(macOS)
@@ -220,10 +333,11 @@ private let mapsEverySpace = MacSpacesScript.source != nil
     /// Runs ten times as fast, but looks only once unless something is asked for.
     private struct FastClock: AppClock {
         var interval: Duration = .seconds(600)
+        var pace = 10.0
         var now: Date { Date() }
-        var uptime: Double { ProcessInfo.processInfo.systemUptime * 10 }
+        var uptime: Double { ProcessInfo.processInfo.systemUptime * pace }
         func sleep(for duration: Duration) async throws {
-            try await Task.sleep(for: (duration == MacDesk.interval ? interval : duration) / 10)
+            try await Task.sleep(for: (duration == MacDesk.interval ? interval : duration) / pace)
         }
     }
 
@@ -361,6 +475,287 @@ private let mapsEverySpace = MacSpacesScript.source != nil
         desk.go(to: 8)
         try await waitUntil { desk.destination == nil }
         #expect(scripted.current.displays.map(\.current) == [1, 9])
+    }
+
+    /// The Mac of ``mac()`` with Spaces 8, 9 and 10 on a second display.
+    private static func twoDisplays() -> ScriptedMac.Mac {
+        var mac = mac()
+        mac.displays.append(.init(
+            id: "D1", name: "Studio Display", frame: (1512, 0, 2560, 1440), spaces: [.init(id: 8), .init(id: 9), .init(id: 10)], current: 8
+        ))
+        return mac
+    }
+
+    /// Holds up the pointer on its way to the second display.
+    private final class PointerGate: Sendable {
+        private let state = Mutex((isHeld: true, waiting: 0))
+        var hasBegun: Bool { state.withLock { $0.waiting > 0 } }
+        func open() { state.withLock { $0.isHeld = false } }
+        func close() { state.withLock { $0.isHeld = true } }
+        func pass(_ command: String) async throws {
+            guard isPointing(command), command.contains(#"screen.id === "D1""#) else { return }
+            state.withLock { $0.waiting += 1 }
+            while state.withLock({ $0.isHeld }) { try await Task.sleep(for: .milliseconds(5)) }
+        }
+    }
+
+    private nonisolated static func isPointing(_ command: String) -> Bool { command.contains("CGWarpMouseCursorPosition") }
+
+    /// A desk on its way to Space 9 with the pointer held up, what it has pressed since, by the display that
+    /// had the pointer, and how often it said that a Space was not reached.
+    @MainActor private final class Trip {
+        let scripted: ScriptedMac, gate = PointerGate()
+        var desk: MacDesk!
+        var pressed: [Int] = [], notReached = 0
+        init(_ scripted: ScriptedMac) { self.scripted = scripted }
+    }
+
+    private func trip(pointerArrives: Bool = true, clock: FastClock = FastClock()) async throws -> Trip {
+        let scripted = ScriptedMac(Self.twoDisplays())
+        let trip = Trip(scripted), gate = trip.gate
+        let desk = await desk(scripted, clock: clock) { command in
+            try await gate.pass(command)
+            return !pointerArrives && Self.isPointing(command) && command.contains(#"screen.id === "D1""#) ? Data() : scripted.run(command)
+        }
+        trip.desk = desk
+        await desk.lookAtMap()
+        press(on: desk) { [weak trip] step in
+            trip?.pressed.append(scripted.current.pointer)
+            scripted.press(step)
+        }
+        desk.onNotReached = { [weak trip] in trip?.notReached += 1 }
+        desk.go(to: 9)
+        try await waitUntil { gate.hasBegun }
+        return trip
+    }
+
+    /// Without a step for the Space tapped first, and also where the pointer did not get there.
+    @Test(.enabled(if: mapsEverySpace), arguments: [true, false]) func aTapWhileThePointerIsOnItsWayGoesThereInstead(pointerArrives: Bool) async throws {
+        let trip = try await trip(pointerArrives: pointerArrives), desk = trip.desk!
+        desk.go(to: 3)
+        #expect(desk.destination == 3)
+        trip.gate.open()
+        try await waitUntil { desk.destination == nil }
+        #expect(trip.scripted.current.displays.map(\.current) == [3, 8] && trip.pressed == [0, 0] && trip.notReached == 0)
+    }
+
+    @Test(.enabled(if: mapsEverySpace)) func theLastOfManyTapsCounts() async throws {
+        let trip = try await trip(), desk = trip.desk!
+        for space in [3, 10, 4, 9] { desk.go(to: space) }
+        trip.gate.open()
+        try await waitUntil { desk.destination == nil }
+        #expect(trip.scripted.current.displays.map(\.current) == [1, 9] && trip.pressed == [1])
+        // Turned back on the way, before the rest of the keys for the one before.
+        var steps: [MacSpaceStep] = []
+        press(on: desk) { step in
+            trip.scripted.press(step)
+            steps.append(step)
+            if steps.count == 1 { desk.go(to: 1) }
+        }
+        desk.go(to: 4)
+        try await waitUntil { desk.destination == nil }
+        #expect(trip.scripted.current.displays.map(\.current) == [1, 9] && steps == [.next, .previous])
+    }
+
+    /// Tapped again after another, with only some of its keys pressed so far.
+    @Test(.enabled(if: mapsEverySpace)) func aSpaceTappedAgainAfterAnotherIsStillGoneTo() async throws {
+        let scripted = ScriptedMac(Self.mac()), isTurnedBack = Mutex(false)
+        var target: MacDesk?
+        let tapAgain: @MainActor @Sendable () -> Void = { target?.go(to: 4) }
+        let desk = await desk(scripted) { command in
+            if Self.isMap(command), isTurnedBack.withLock({ defer { $0 = false }; return $0 }) { await tapAgain() }
+            return scripted.run(command)
+        }
+        target = desk
+        await desk.lookAtMap()
+        var presses = 0
+        press(on: desk) { step in
+            scripted.press(step)
+            presses += 1
+            guard presses == 1 else { return }
+            desk.go(to: 1)
+            isTurnedBack.withLock { $0 = true }
+        }
+        desk.go(to: 4)
+        try await waitUntil { desk.destination == nil }
+        #expect(scripted.current.displays[0].current == 4 && presses == 3)
+    }
+
+    @Test(.enabled(if: mapsEverySpace)) func aPointerThatDoesNotGetThereIsToldOf() async throws {
+        let trip = try await trip(pointerArrives: false), desk = trip.desk!
+        trip.gate.open()
+        try await waitUntil { desk.destination == nil }
+        #expect(trip.scripted.current.displays.map(\.current) == [1, 8] && trip.pressed.isEmpty && trip.notReached == 1)
+        desk.go(to: 3)
+        try await waitUntil { desk.destination == nil }
+        #expect(trip.scripted.current.displays[0].current == 3 && trip.notReached == 1)
+    }
+
+    /// Asleep by itself, or cut off without a word. What it does once it wakes comes too late.
+    @Test(.enabled(if: mapsEverySpace)) func aMacThatNeverAnswersIsGivenUp() async throws {
+        let trip = try await trip(), desk = trip.desk!
+        try await waitUntil { desk.destination == nil }
+        #expect(trip.notReached == 1)
+        trip.gate.open()
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(trip.scripted.current.displays.map(\.current) == [1, 8] && trip.pressed.isEmpty)
+    }
+
+    /// Nor where nothing says where it is, as with Mission Control open all the while.
+    @Test(.enabled(if: mapsEverySpace)) func aMacThatDoesNotSayWhereItIsIsToldOf() async throws {
+        let scripted = ScriptedMac(Self.mac())
+        let desk = await desk(scripted)
+        await desk.lookAtMap()
+        var notReached = 0
+        desk.onNotReached = { notReached += 1 }
+        scripted.change { $0.isInMissionControl = true }
+        desk.go(to: 3)
+        try await waitUntil { desk.destination == nil }
+        #expect(notReached == 1 && scripted.current.displays[0].current == 1)
+    }
+
+    enum Ending: CaseIterable { case disconnected, reconnected, background, sleep, otherApp, ownArrow }
+
+    @Test(.enabled(if: mapsEverySpace), arguments: Ending.allCases) func nothingIsPressedAfterTheWayEnded(by ending: Ending) async throws {
+        let trip = try await trip(), desk = trip.desk!, scripted = trip.scripted
+        switch ending {
+        case .disconnected: desk.connect(nil)
+        case .reconnected: desk.connect(Shell { scripted.run($0) })
+        case .background:
+            desk.setPaused(true)
+            desk.setPaused(false)
+        case .sleep: await desk.sleep {}
+        case .otherApp: desk.activate("com.apple.Safari")
+        case .ownArrow: desk.personActed(isStep: true)
+        }
+        #expect(desk.destination == nil)
+        trip.gate.open()
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(scripted.current.displays.map(\.current) == [1, 8] && trip.pressed.isEmpty && trip.notReached == 0)
+    }
+
+    /// Closed to see it happen. The clock keeps the usual time, so that a slow test is not late.
+    @Test(.enabled(if: mapsEverySpace), arguments: [true, false]) func whatThePersonDoesNextLeavesATapThatWasJustMade(isClosed: Bool) async throws {
+        let trip = try await trip(clock: FastClock(pace: 1)), desk = trip.desk!
+        if isClosed { desk.endWatching() } else { desk.personActed() }
+        #expect(desk.destination == 9)
+        trip.gate.open()
+        try await waitUntil { desk.destination == nil }
+        #expect(trip.scripted.current.displays.map(\.current) == [1, 9] && trip.pressed == [1] && trip.notReached == 0)
+    }
+
+    /// The page is closed, or something else is being done on the Mac, for so long that nobody expects it.
+    @Test(.enabled(if: mapsEverySpace), arguments: [true, false]) func aSpaceIsNotGoneToLongAfter(isClosed: Bool) async throws {
+        let trip = try await trip(), desk = trip.desk!
+        // An app that has windows on both displays would take the Mac there too.
+        desk.go(to: 9, bringing: "com.apple.mail")
+        if isClosed { desk.endWatching() } else { desk.personActed() }
+        try await Task.sleep(for: (isClosed ? MacDesk.closedPatience : MacDesk.busyPatience) / 10 + .milliseconds(50))
+        trip.gate.open()
+        try await waitUntil { desk.destination == nil }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(trip.scripted.current.displays.map(\.current) == [1, 8] && trip.pressed.isEmpty && trip.notReached == 1)
+        #expect(!trip.scripted.current.asked.contains { $0.contains("open -b") })
+    }
+
+    /// Halfway there, with the page closed and the pointer moved away.
+    @Test(.enabled(if: mapsEverySpace)) func theRestOfTheWayIsNotGoneLongAfterEither() async throws {
+        let scripted = ScriptedMac(Self.twoDisplays()), gate = PointerGate()
+        gate.open()
+        let desk = await desk(scripted) { command in
+            try await gate.pass(command)
+            return scripted.run(command)
+        }
+        await desk.lookAtMap()
+        var presses = 0
+        press(on: desk) { step in
+            presses += 1
+            scripted.press(step)
+            gate.close()
+            desk.endWatching()
+            desk.pointerMoved(on: "D0")
+        }
+        desk.go(to: 10)
+        try await waitUntil { presses == 1 }
+        try await Task.sleep(for: MacDesk.closedPatience / 10 + .milliseconds(50))
+        gate.open()
+        try await waitUntil { desk.destination == nil }
+        #expect(presses == 1 && scripted.current.displays.map(\.current) == [1, 9])
+    }
+
+    /// A trip that ended left the pointer on its way to the other display.
+    @Test(.enabled(if: mapsEverySpace)) func anEarlierTripDoesNotTakeThePointerAway() async throws {
+        let trip = try await trip(), desk = trip.desk!
+        desk.endTrip()
+        desk.go(to: 3)
+        try await Task.sleep(for: .milliseconds(60))
+        #expect(trip.pressed.isEmpty && desk.destination == 3)
+        trip.gate.open()
+        try await waitUntil { desk.destination == nil }
+        #expect(trip.scripted.current.displays.map(\.current) == [3, 8] && trip.pressed == [0, 0])
+    }
+
+    /// The keys moved another display's Spaces. A Mac that is only slow is seen to get there with the next look.
+    @Test(.enabled(if: mapsEverySpace)) func aMacThatEndsUpSomewhereElseIsToldOf() async throws {
+        let scripted = ScriptedMac(Self.twoDisplays()), isSlow = Mutex(false)
+        let desk = await desk(scripted) { command in
+            let answer = scripted.run(command)
+            if Self.isMap(command), isSlow.withLock({ defer { $0 = false }; return $0 }) { scripted.press(.next) }
+            return answer
+        }
+        await desk.lookAtMap()
+        var notReached = 0
+        desk.onNotReached = { notReached += 1 }
+        press(on: desk) { step in
+            scripted.change { $0.pointer = 0 }
+            scripted.press(step)
+        }
+        desk.go(to: 9)
+        try await waitUntil { desk.destination == nil }
+        #expect(scripted.current.displays.map(\.current) == [2, 8] && notReached == 1)
+        press(on: desk) { _ in isSlow.withLock { $0 = true } }
+        desk.go(to: 9)
+        try await waitUntil { desk.destination == nil }
+        #expect(scripted.current.displays.map(\.current) == [2, 9] && notReached == 1)
+    }
+
+    /// The keys would move the Spaces of the display it was moved to.
+    @Test(.enabled(if: mapsEverySpace), arguments: ["D0", "D1", nil]) func aPointerMovedOnTheWayIsPutBack(to display: String?) async throws {
+        let trip = try await trip(), desk = trip.desk!, scripted = trip.scripted
+        press(on: desk) { step in
+            trip.pressed.append(scripted.current.pointer)
+            scripted.press(step)
+            guard trip.pressed.count == 1 else { return }
+            if display != "D1" { scripted.change { $0.pointer = 0 } }
+            desk.pointerMoved(on: display)
+        }
+        desk.go(to: 10)
+        trip.gate.open()
+        try await waitUntil { desk.destination == nil }
+        #expect(scripted.current.displays.map(\.current) == [1, 10] && trip.pressed == [1, 1])
+        // Once for each of the two Spaces tapped, and again only where it was moved away.
+        #expect(scripted.current.asked.count(where: Self.isPointing) == (display == "D1" ? 2 : 3))
+    }
+
+    @Test(.enabled(if: mapsEverySpace)) func aPointerThatIsNeverLeftThereIsNotFoughtOver() async throws {
+        let scripted = ScriptedMac(Self.twoDisplays()), moves = Mutex(0)
+        var target: MacDesk?
+        let move: @MainActor @Sendable () -> Void = { target?.pointerMoved(on: "D0") }
+        let desk = await desk(scripted) { command in
+            let answer = scripted.run(command)
+            if Self.isPointing(command) {
+                moves.withLock { $0 += 1 }
+                await move()
+            }
+            return answer
+        }
+        target = desk
+        await desk.lookAtMap()
+        var notReached = 0
+        desk.onNotReached = { notReached += 1 }
+        desk.go(to: 9)
+        try await waitUntil { desk.destination == nil }
+        #expect(moves.withLock { $0 } == MacDesk.mostPointings && notReached == 1 && scripted.current.displays.map(\.current) == [1, 8])
     }
 
     /// The app in front stays behind with its Space, though it may have a window on the next.
@@ -692,6 +1087,26 @@ private let mapsEverySpace = MacSpacesScript.source != nil
         try await waitUntil { desk.destination == nil }
         // Keys that are only late would go too far if they were sent again.
         #expect(desk.map?.isCurrent(1) == true && presses == 3)
+    }
+
+    /// The card of what is on screen has nowhere to go.
+    @Test func withoutEverySpaceTheCardIsHereAlready() async throws {
+        var mac = Self.mac()
+        mac.tellsEverySpace = false
+        let scripted = ScriptedMac(mac)
+        let desk = await desk(scripted)
+        // The first answers in a row are waited for.
+        for _ in 0..<MacDesk.mapAttempts { await desk.lookAtMap() }
+        var notReached = 0
+        desk.onNotReached = { notReached += 1 }
+        let space = try #require(desk.map?.displays[0].spaces[0].id)
+        #expect(desk.map?.showsEverySpace == false)
+        desk.go(to: space)
+        #expect(desk.destination == nil)
+        desk.go(to: space, bringing: "com.apple.mail")
+        #expect(desk.destination == nil && desk.state?.frontApp == "com.apple.mail")
+        try await waitUntil { scripted.current.front == "com.apple.mail" }
+        #expect(notReached == 0)
     }
 
     /// The first backup: the calls are gone, or fail.

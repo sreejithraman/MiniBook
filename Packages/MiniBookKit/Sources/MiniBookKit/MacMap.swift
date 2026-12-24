@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import Foundation
+import RemoteDesktopCore
 public import RemoteDesktopInteraction
 
 /// A Mac's Spaces with the windows on them, at one moment. Where the Mac tells only what documented
@@ -104,6 +105,61 @@ public enum MacSpaceStep: Sendable, CaseIterable {
         case .next:
             Shortcut(id: "mac.nextSpace", title: String(localized: "Next Space", bundle: #bundle), category: .windows, modifiers: .leftControl, key: .rightArrow)
         }
+    }
+}
+
+// MARK: The session's displays
+
+extension MacMap {
+    /// The Mac's display that a session shows as this one. Neither names the other's, so it is told by its
+    /// size in points and by the side of it that the others are on. `nil` where that fits none or several,
+    /// as where one picture has all displays on it.
+    func display(shownAs id: DisplayID, in layout: DesktopLayout) -> Display? {
+        let shown = layout.displays
+        guard let index = shown.firstIndex(where: { $0.id == id }) else { return nil }
+        var candidates = shown.map { display in displays.indices.filter { Self.isSameSize(display, displays[$0].size) } }
+        // Each needs a place left for every other display. One that has none may have been another's.
+        var isSettled = false
+        while !isSettled {
+            isSettled = true
+            for a in shown.indices {
+                let left = candidates[a].filter { place in
+                    shown.indices.allSatisfy { b in
+                        b == a || candidates[b].contains { other in
+                            other != place && Self.agree(
+                                Sides(of: ViewRect(shown[a].frameInDesktop), from: ViewRect(shown[b].frameInDesktop)),
+                                Sides(of: displays[place].frame, from: displays[other].frame)
+                            )
+                        }
+                    }
+                }
+                if left != candidates[a] { (candidates[a], isSettled) = (left, false) }
+            }
+        }
+        return candidates[index].count == 1 ? displays[candidates[index][0]] : nil
+    }
+
+    private static func isSameSize(_ display: RemoteDisplay, _ size: ViewSize) -> Bool {
+        // A pixel, where the Mac sends fewer than it has points.
+        let shown = display.pointSize, slack = display.scale > 0 ? max(1, 1 / display.scale) : 1
+        return abs(shown.width - size.width) <= slack && abs(shown.height - size.height) <= slack
+    }
+
+    /// Which sides of a display another is on: before it or above it is less than zero.
+    private struct Sides {
+        var x: Int, y: Int
+
+        init(of display: ViewRect, from other: ViewRect) {
+            x = display.maxX <= other.minX + 1 ? -1 : other.maxX <= display.minX + 1 ? 1 : 0
+            y = display.maxY <= other.minY + 1 ? -1 : other.maxY <= display.minY + 1 ? 1 : 0
+        }
+    }
+
+    /// Pixels do not lie quite as points do where displays differ in density, so one side in common is
+    /// enough, and none the other way. Displays in pictures of their own may all be in one place.
+    private static func agree(_ shown: Sides, _ own: Sides) -> Bool {
+        if shown.x == 0, shown.y == 0 { return true }
+        return shown.x * own.x >= 0 && shown.y * own.y >= 0 && (shown.x * own.x > 0 || shown.y * own.y > 0)
     }
 }
 
@@ -337,6 +393,10 @@ private extension MacMap.Window {
 }
 
 private extension ViewRect {
+    init(_ rect: PixelRect) {
+        self.init(x: Double(rect.x), y: Double(rect.y), width: Double(rect.width), height: Double(rect.height))
+    }
+
     /// `nil` unless it is four numbers a desktop could have.
     init?(_ numbers: [Double]) {
         guard numbers.count == 4, numbers.allSatisfy({ $0.isFinite && abs($0) <= 1_000_000 }), numbers[2] >= 0, numbers[3] >= 0 else { return nil }

@@ -341,6 +341,13 @@ public enum ScenarioCatalog {
             case "mac-spaces-displays": ScriptedMac.Mac.twoDisplays
             default: ScriptedMac.Mac.fourSpaces
             }
+            // The session shows the displays that the Mac tells of.
+            if name == "mac-spaces-displays" {
+                scenario.displays = mac.displays.enumerated().map { index, display in
+                    .init(name: display.name, pixelSize: PixelSize(width: Int(display.frame.width), height: Int(display.frame.height)), scale: 1)
+                }
+                setup.scenarios = [scenario]
+            }
             mac.tellsEverySpace = name != "mac-spaces-backup"
             mac.canStep = name != "mac-spaces-off"
             setup.mac = ScriptedMac(mac)
