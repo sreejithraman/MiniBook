@@ -11,6 +11,19 @@ made from the section for its version, so write entries as plain text for tester
   can only tell this about SSH, not about Screen Sharing.
 - Computers set up to be woken are no longer sent a wake message when they're already on but refuse
   the connection, so MiniBook tells you sooner.
+- If a computer refuses the connection over Tailscale, MiniBook now says so within about ten seconds. It
+  no longer waits up to half a minute for the computer's other address, nor sends it a wake message
+  first.
+- While MiniBook waits for a sleeping computer it has just woken, the connecting screen now says
+  Waking… instead of Contacting computer….
+- Fixed: if you chose Sleep on the Apps page just as the connection that shows the Mac's apps had ended,
+  the session ended although the Mac was still awake. Now it goes on, and you can choose Sleep again
+  once the apps are back.
+- Fixed: if the session ended while the Mac was falling asleep, the connection for files stayed open
+  until you tapped Close.
+- Fixed: if you chose Sleep and then opened the same Mac again straight away, from the library or with
+  Siri, a widget or a control, MiniBook could end on Disconnected. Now it connects again. If the Mac is
+  set up to be woken, MiniBook waits up to ten seconds for it to fall asleep, then wakes it.
 - On an iPhone Duo folded like a laptop, holding ⌘, ⌥, ⌃, ⇧, fn or Super on the Mac keyboard now
   applies to every key you tap until you lift, not only the first, and to clicks on the trackpad. A
   quick tap still applies to the next key only. Holding one and lifting without pressing anything
@@ -33,9 +46,13 @@ made from the section for its version, so write entries as plain text for tester
   what you typed so that you can try again.
 - If you turn on Require Face ID for a computer and type a new password over the saved one before
   saving, MiniBook asks for Face ID once.
-- More now has Applications, under On the Computer, which opens the Mac's Applications panel, or Launchpad
-  on macOS 15 and earlier. In Edit Toolbar you can put it on the toolbar too. If your Mac has macOS 15
-  or earlier, let us know whether it opens there: we could only try it on macOS 27.
+- App icons on the Apps page now show at once when you connect to a saved Mac again, instead of loading each
+  time. MiniBook keeps them on your device, out of backups, and deletes them when you delete the Mac, change
+  its address or turn Show Apps off.
+- The Mac's battery and Sleep are now on the Apps page also where there's only room for its row of keys.
+- More now has Applications, under On the Computer, which opens the Mac's Applications panel. In Edit
+  Toolbar you can put it on the toolbar too. On macOS 15 and earlier it should open Launchpad instead,
+  but we haven't been able to try that. If you have such a Mac, let us know what it does.
 - In More, Show Apps and Show Windows now say that they use SSH, and Curtain Mode says why it isn't
   available. Both were meant to before, but iOS left them out.
 - For a computer set to View Only, Keyboard Shortcuts in More is now dimmed, like everything else there

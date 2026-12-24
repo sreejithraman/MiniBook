@@ -9,7 +9,8 @@ import UIKit
 /// A map of a Mac's Spaces with its running apps below, above the deck's trackpad. A tap brings an app
 /// to the front, and holding one hides or quits it. All of that is asked for over SSH; without it the
 /// page says how to turn Remote Login on. The keys below work either way, on the app in front. A Mac
-/// that tells nothing of its Spaces has its apps on all of the page, under its battery and Sleep.
+/// that tells nothing of its Spaces has its apps on all of the page, under its battery and Sleep. A deck
+/// with room for only the keys has those two beside them.
 struct MacAppsPage: View {
     let session: SessionModel
     /// The same whatever the page shows, so that the keys and the trackpad below stay put. Zero in a
@@ -230,23 +231,25 @@ struct MacAppsPage: View {
 
     // MARK: Keys
 
-    /// Under the map are the battery and Sleep, which are above the apps without it. The apps to switch
-    /// to are right there.
+    /// The battery and Sleep are here unless they are above the apps. With the apps in view there is no need
+    /// for the key that switches between them.
     private var actions: some View {
-        let isUnderMap = showsMap && session.macDesk.state != nil
+        let state = session.macDesk.state
+        let hasStatus = state != nil && (showsMap || cardsHeight == 0)
         return HStack(spacing: Self.spacing) {
-            if isUnderMap {
-                if let battery = session.macDesk.state?.battery {
-                    MacBattery(battery: battery, showsState: false).padding(.horizontal, 4).fixedSize()
-                }
-            } else {
+            if hasStatus, let battery = state?.battery {
+                // One key more than under the map leaves less width for it.
+                let isStacked = !showsMap
+                MacBattery(battery: battery, showsState: false, isStacked: isStacked).padding(.horizontal, isStacked ? 0 : 4).fixedSize()
+            }
+            if state == nil || !showsMap {
                 action(.appSwitcher, title: "Switch", icon: "command")
             }
             action(.hide, title: "Hide", icon: "eye.slash")
             action(.quit, title: "Quit", icon: "xmark")
             action(.spotlight, title: "Spotlight", icon: "magnifyingglass")
             action(.missionControl, title: "Mission Control", icon: "rectangle.3.group")
-            if isUnderMap { MacSleepButton(session: session) { keyLabel("Sleep", icon: "moon.zzz") } }
+            if hasStatus { MacSleepButton(session: session) { keyLabel("Sleep", icon: "moon.zzz") } }
         }
         .buttonStyle(KeyCapButtonStyle())
         .frame(height: WorkspaceMapLayout.actionsHeight)
@@ -328,16 +331,20 @@ private struct MacBattery: View {
     let battery: MacState.Battery
     /// Says that it is charging in words, beside the symbol.
     let showsState: Bool
+    /// The symbol is above the percentage.
+    var isStacked = false
 
     var body: some View {
         HStack(spacing: 8) {
-            Label {
-                Text(Double(battery.percent) / 100, format: .percent)
-                    .monospacedDigit()
-            } icon: {
-                Image(systemName: symbol(for: battery))
+            let symbol = Image(systemName: symbol(for: battery))
+            let percent = Text(Double(battery.percent) / 100, format: .percent).monospacedDigit()
+            Group {
+                if isStacked {
+                    VStack(spacing: 2) { symbol; percent }
+                } else {
+                    Label { percent } icon: { symbol }.labelIconToTitleSpacing(4)
+                }
             }
-            .labelIconToTitleSpacing(4)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Battery")
             .accessibilityValue(value(of: battery))

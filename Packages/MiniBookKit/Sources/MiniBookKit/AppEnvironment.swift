@@ -116,7 +116,8 @@ public final class AppEnvironment {
         defaults: UserDefaults,
         repository: ComputerRepository,
         network: NetworkSurroundings = .quiet,
-        dictation: (any DictationEngine)? = nil
+        dictation: (any DictationEngine)? = nil,
+        appIcons: AppIconStore? = nil
     ) {
         self.options = options
         self.registry = registry
@@ -133,8 +134,10 @@ public final class AppEnvironment {
         let library = LibraryModel(repository: repository, secrets: secrets, discovery: discovery, clock: clock, owner: owner, network: network)
         self.library = library
         let ladder = ConnectionLadder(registry: registry, transports: transports)
+        repository.onForgotten = { appIcons?.removeAll(of: $0) }
         let isUITestMode = options.isUITestMode
         let recentStreams = RecentStreams()
+        let recentSleeps = RecentSleeps()
         let microphone = DictationMicrophone()
         sessions = SessionStore {
             var dependencies = SessionModel.Dependencies(
@@ -143,6 +146,8 @@ public final class AppEnvironment {
             dependencies.owner = owner
             dependencies.network = network
             dependencies.recentStreams = recentStreams
+            dependencies.recentSleeps = recentSleeps
+            dependencies.appIcons = appIcons
             dependencies.nearbyEndpoint = library.nearbyEndpoint(of:)
             dependencies.dictation = dictation
             dependencies.dictationMicrophone = microphone
@@ -197,6 +202,7 @@ public final class AppEnvironment {
             hostKeys: FileHostKeyStore(fileURL: FileHostKeyStore.defaultFileURL),
             keys: SSHKeyStore(secrets: secrets)
         )
+        let repository = ComputerRepository(container: container)
         return AppEnvironment(
             options: options,
             registry: registry,
@@ -207,9 +213,11 @@ public final class AppEnvironment {
             pasteboard: pasteboard,
             clock: SystemClock(),
             defaults: .standard,
-            repository: ComputerRepository(container: container),
+            repository: repository,
             network: .live,
-            dictation: SpeechDictation()
+            dictation: SpeechDictation(),
+            // They would outlast computers that are gone with this run.
+            appIcons: repository.isPersistent ? AppIconStore() : nil
         )
     }
 
@@ -272,7 +280,7 @@ public final class AppEnvironment {
             clock: clock,
             defaults: defaults,
             repository: repository,
-            network: .simulated(tailscale: setup.tailscale),
+            network: .simulated(tailscale: setup.tailscale, isAsleep: setup.isAsleep),
             // Simulated sessions hear a scripted sentence, so dictation can be shown and tested
             // without a microphone.
             dictation: ScriptedDictation.demo

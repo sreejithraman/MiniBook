@@ -526,6 +526,63 @@ private final class SleepingNetwork: Sendable {
         #expect(network.wakes.count == 1)
     }
 
+    /// Over Tailscale only the computer itself can refuse, so it is awake, wherever this device is.
+    /// Off Tailscale, an address like its own may be anyone's.
+    @Test(.timeLimit(.minutes(1)), arguments: [true, false])
+    func onlyARefusalOverTailscaleStopsTheWake(isOnTailscale: Bool) async {
+        let network = SleepingNetwork()
+        var surroundings = network.surroundings
+        surroundings.hasTailscaleAddress = { isOnTailscale }
+        surroundings.look = { endpoint in
+            guard endpoint.host == "192.168.1.40" else { throw TransportError.refused }
+            try await Task.sleep(for: .seconds(600))
+        }
+        let connector = RouteConnector(
+            ladder: ConnectionLadder(registry: BackendRegistry(), transports: SimulatedTransportFactory()),
+            network: surroundings, clock: isOnTailscale ? StuckClock() : BriefClock()
+        )
+        var computer = makeComputer(host: "192.168.1.40")
+        computer.awayHost = "100.101.102.103"
+        await connector.wakeIfAsleep(computer.routes(nearby: nil)) { _ in }
+        #expect(network.wakes.count == (isOnTailscale ? 0 : 1))
+    }
+
+    /// A Mac told to sleep a moment ago answers until it does. One that stays up is connected to.
+    @Test(arguments: [3, Int.max])
+    func aMacStillFallingAsleepIsWokenOnceItIs(looksAnswered: Int) async {
+        let network = SleepingNetwork(), looks = Mutex(0)
+        var surroundings = network.surroundings
+        surroundings.look = { _ in
+            if looks.withLock({ $0 += 1; return $0 }) > looksAnswered { throw TransportError.unreachable(detail: "host is down") }
+        }
+        let connector = RouteConnector(
+            ladder: ConnectionLadder(registry: BackendRegistry(), transports: SimulatedTransportFactory()),
+            network: surroundings, clock: BriefClock()
+        )
+        await connector.wakeIfAsleep(makeComputer().routes(nearby: nil), timeToSleep: .seconds(9.5)) { _ in }
+        #expect(network.wakes.count == (looksAnswered == 3 ? 1 : 0))
+        #expect(looks.withLock { $0 } == (looksAnswered == 3 ? 4 : 11))
+    }
+
+    /// The wait is explained once there is one: not before the Mac has had its moment to answer, nor
+    /// when nothing was sent.
+    @Test func theWaitForAWokenMacIsShownAsWaking() async {
+        func phases(_ network: SleepingNetwork, failing: Bool = false) async -> [ConnectionPhase] {
+            var surroundings = network.surroundings
+            if failing { surroundings.wake = { _, _ throws(WakeError) in throw .notPermitted } }
+            let connector = RouteConnector(
+                ladder: ConnectionLadder(registry: BackendRegistry(), transports: SimulatedTransportFactory()),
+                network: surroundings, clock: BriefClock()
+            )
+            let phases = Mutex<[ConnectionPhase]>([])
+            await connector.wakeIfAsleep(makeComputer().routes(nearby: nil)) { phase in phases.withLock { $0.append(phase) } }
+            return phases.withLock { $0 }
+        }
+        #expect(await phases(SleepingNetwork()) == [.reachingHost, .waking])
+        #expect(await phases(SleepingNetwork(isAwake: true)) == [.reachingHost])
+        #expect(await phases(SleepingNetwork(), failing: true) == [.reachingHost])
+    }
+
     /// The dial's redials take longer than the first look, so that look has to hear of a refusal
     /// before them.
     @Test func aRefusalIsHeardWithinTheFirstLook() async throws {
@@ -640,6 +697,20 @@ private final class SleepingNetwork: Sendable {
         #expect(network.wakes.map(\.address) == [mac])
         #expect(fixture.backend.attempts >= 1)
         model.disconnect()
+    }
+
+    @Test func aSessionSaysThatItsMacIsWaking() async throws {
+        let network = SleepingNetwork(wakeAfter: .max)
+        var fixture = try Fixture()
+        fixture.computer.wakeAddress = mac
+        fixture.repository.save(fixture.computer, now: Date(timeIntervalSince1970: 0))
+        fixture.network = network.surroundings
+        let model = fixture.makeModel()
+        model.start()
+        defer { model.disconnect() }
+        try await waitUntil(timeout: .seconds(10)) { model.phase == .connecting(.waking) }
+        #expect(model.statusLine == "Waking…")
+        #expect(network.wakes.count == 1 && fixture.backend.attempts == 0)
     }
 
     /// A Mac that stops answering in a session may have been put to sleep from it: reconnecting
@@ -799,6 +870,8 @@ private final class SleepingNetwork: Sendable {
         fixture.repository.save(fixture.computer, now: Date(timeIntervalSince1970: 0))
         let commands = Commands()
         let model = try await signedInModel(&fixture, shell: Self.macOutput, commands: commands)
+        // Wherever it decides not to, before or after it is scheduled.
+        await model.wakeAddressLookup?.value
         // Not even asked: the address is looked up only for a computer that never had one.
         #expect(commands.all.isEmpty)
         #expect(fixture.repository.record(id: fixture.computer.id)?.configuration.wakeAddress == own)
