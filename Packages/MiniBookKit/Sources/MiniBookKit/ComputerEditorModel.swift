@@ -20,7 +20,7 @@ public final class ComputerEditorModel: Identifiable {
     public var tunnelPortText: String
     /// The hardware address for waking the computer, as typed; empty for none.
     public var wakeAddressText: String
-    private let originalWakeAddressText: String
+    private var originalWakeAddressText: String
     public var password: String
     public var tunnelPassword: String
     /// A password is saved that only the device owner can read. The field stays empty, and
@@ -39,6 +39,11 @@ public final class ComputerEditorModel: Identifiable {
     private let kind: ComputerKind?
     private var originalPassword: String
     private var originalTunnelPassword: String
+    /// Where those are filed: the fields stay about them when the address changes.
+    private var passwordKey: SecretKey
+    private var tunnelPasswordKey: SecretKey
+    /// The last save left passwords kept more strictly than the computer says.
+    private var isUnfinished = false
     private let repository: ComputerRepository
     private let secrets: any SecretStore
     private let clock: any AppClock
@@ -80,16 +85,19 @@ public final class ComputerEditorModel: Identifiable {
         wakeAddressText = configuration.wakeAddress?.description ?? ""
         originalWakeAddressText = configuration.wakeAddress?.description ?? ""
         secrets.migrateLegacySecrets(of: configuration)
-        let (savedPassword, passwordLocked) = Self.load(.remoteDesktopPassword(for: configuration), from: secrets)
-        let (savedTunnelPassword, tunnelPasswordLocked) = Self.load(.sshPassword(for: configuration, server: configuration.tunnelServer), from: secrets)
+        let asksOwner = configuration.passwordProtection.requiresUserPresence
+        let passwordKey = SecretKey.remoteDesktopPassword(for: configuration)
+        let tunnelPasswordKey = SecretKey.sshPassword(for: configuration, server: configuration.tunnelServer)
+        (self.passwordKey, self.tunnelPasswordKey) = (passwordKey, tunnelPasswordKey)
+        let (savedPassword, passwordLocked) = Self.load(passwordKey, from: secrets, asksOwner: asksOwner)
+        let (savedTunnelPassword, tunnelPasswordLocked) = Self.load(tunnelPasswordKey, from: secrets, asksOwner: asksOwner)
         isPasswordLocked = passwordLocked
         isTunnelPasswordLocked = tunnelPasswordLocked
         password = savedPassword
         tunnelPassword = savedTunnelPassword
         originalPassword = savedPassword
         originalTunnelPassword = savedTunnelPassword
-        let shown: Set<SecretKey> = [.remoteDesktopPassword(for: configuration), .sshPassword(for: configuration, server: configuration.tunnelServer)]
-        hasOtherPassword = configuration.passwordKeys.subtracting(shown).contains { secrets.hasSecret(for: $0) }
+        hasOtherPassword = configuration.passwordKeys.subtracting([passwordKey, tunnelPasswordKey]).contains { secrets.hasSecret(for: $0) }
         original = resolved()
     }
 
@@ -111,10 +119,12 @@ public final class ComputerEditorModel: Identifiable {
         }
     }
 
-    /// A saved password, without asking anyone: empty and locked when only the owner can read it.
-    private static func load(_ key: SecretKey, from secrets: any SecretStore) -> (password: String, isLocked: Bool) {
+    /// A saved password, without asking anyone: empty and locked when only the owner can read it, or the
+    /// computer asks for them (`asksOwner`).
+    private static func load(_ key: SecretKey, from secrets: any SecretStore, asksOwner: Bool) -> (password: String, isLocked: Bool) {
         do {
-            return (try secrets.secret(for: key) ?? "", false)
+            let password = try secrets.secret(for: key) ?? ""
+            return asksOwner && !password.isEmpty ? ("", true) : (password, false)
         } catch SecretStoreError.authenticationRequired {
             return ("", true)
         } catch {
@@ -150,8 +160,8 @@ public final class ComputerEditorModel: Identifiable {
 
     public var hasChanges: Bool {
         // Typing in the MAC address field counts, even what isn't an address yet.
-        resolved() != original || wakeAddressText != originalWakeAddressText || password != originalPassword || tunnelPassword != originalTunnelPassword
-            || hasUnusableText
+        resolved() != original || wakeAddressText != originalWakeAddressText || !password.isSamePassword(as: originalPassword)
+            || !tunnelPassword.isSamePassword(as: originalTunnelPassword) || hasUnusableText
     }
 
     /// Text ``resolved()`` leaves out, which was never saved like that.
@@ -229,18 +239,17 @@ public final class ComputerEditorModel: Identifiable {
         guard isPasswordLocked || isTunnelPasswordLocked else { return true }
         let access = owner.makeAccess()
         let reason = String(localized: "Show the saved passwords of “\(original.displayName)”.", bundle: #bundle)
-        func unlock(_ key: SecretKey) async -> String? {
-            (try? await secrets.unlockedSecret(for: key, access: access, reason: reason)) ?? nil
-        }
+        guard await access.authenticate(reason: reason) else { return false }
+        func unlock(_ key: SecretKey) -> String? { (try? secrets.secret(for: key, access: access)) ?? nil }
         if isPasswordLocked {
-            guard let saved = await unlock(.remoteDesktopPassword(for: original)) else { return false }
+            guard let saved = unlock(passwordKey) else { return false }
             isPasswordLocked = false
             // Unlocking is not editing: the form has no more changes than before.
             if password.isEmpty { password = saved }
             originalPassword = saved
         }
         if isTunnelPasswordLocked {
-            guard let saved = await unlock(.sshPassword(for: original, server: original.tunnelServer)) else { return false }
+            guard let saved = unlock(tunnelPasswordKey) else { return false }
             isTunnelPasswordLocked = false
             if tunnelPassword.isEmpty { tunnelPassword = saved }
             originalTunnelPassword = saved
@@ -311,9 +320,9 @@ public final class ComputerEditorModel: Identifiable {
     /// Stores what was edited. Everything else stays as it is saved now: another window, or a session
     /// opened from there, by Siri or from a widget, may have changed it while the form was open. A
     /// computer deleted meanwhile is saved again, without the passwords that went with it. Returns
-    /// the saved configuration, or `nil` when it is invalid, the owner didn't agree to the new
-    /// Password Security, a password it applies to couldn't be read, or one saved for the former
-    /// address couldn't be filed there (``problem`` says so). Password Security applies to all of the computer's passwords.
+    /// the saved configuration, or `nil` when it is invalid, or not everything was saved: ``problem``
+    /// then says what, and saving again finishes it. Password Security applies to all of the
+    /// computer's passwords.
     @discardableResult
     public func save() async -> ComputerConfiguration? {
         guard canSave else { return nil }
@@ -323,49 +332,128 @@ public final class ComputerEditorModel: Identifiable {
         let changes: Changes
         do {
             changes = try await self.changes()
-        } catch is AddressCannotChange {
-            problem = String(localized: "MiniBook couldn’t update the saved passwords, so the address hasn’t changed. Try again later.", bundle: #bundle)
-            return nil
-        } catch {
+            // Nothing waits from here on, so what is saved is still what the changes were made to.
+            try commit(changes)
+        } catch SecretStoreError.authenticationRequired {
             problem = String(localized: "Password Security can’t change without unlocking the saved passwords.", bundle: #bundle)
             return nil
+        } catch {
+            problem = String(localized: "MiniBook couldn’t save your changes. Try again later.", bundle: #bundle)
+            return nil
         }
-
-        // Nothing waits from here on, so what is saved is still what the changes were made to.
         let (before, result) = (changes.before, changes.result)
-        repository.save(result, now: clock.now)
         if isNew, result.remoteDesktopRoute == original.remoteDesktopRoute {
             repository.setKind(kind, id: result.id)
         }
-        for (key, secret) in changes.secrets {
-            if secret.isEmpty {
-                try? secrets.removeSecret(for: key)
-            } else {
-                // Marks go where the passwords go, so that a device those reach knows them too.
-                let protection = result.passwordProtection
-                try? secrets.setSecret(secret, for: key, protection: result.markKeys.contains(key) ? protection.withoutUserPresence : protection)
-            }
-        }
+        let isLoosened = loosen(changes)
+        var failed = update(changes)
         // Another address may be another machine: it has proved nothing yet, what it encrypts is its
         // own affair, and it isn't what was signed in to at the former one.
         for key in before.passwordKeys.union(before.markKeys).subtracting(result.passwordKeys.union(result.markKeys)) {
-            try? secrets.removeSecret(for: key)
+            // One cleared may only go now.
+            if (try? secrets.removeSecret(for: key)) != nil { failed.remove(key) }
         }
         onSave()
-        return result
+
+        isUnfinished = !(isLoosened && failed.isEmpty)
+        guard isUnfinished else { return result }
+        // From here on the form only has the changes that are left.
+        configuration = resolved()
+        (original, originalWakeAddressText) = (configuration, wakeAddressText)
+        func finish(_ password: String, _ shown: inout String, _ filed: inout SecretKey, new: SecretKey) {
+            let key = password.isEmpty ? filed : new
+            guard changes.edited[key] != nil, !failed.contains(key) else { return }
+            (shown, filed) = (password, key)
+        }
+        finish(password, &originalPassword, &passwordKey, new: .remoteDesktopPassword(for: original))
+        finish(tunnelPassword, &originalTunnelPassword, &tunnelPasswordKey, new: .sshPassword(for: original, server: original.tunnelServer))
+        problem = failed.isEmpty && changes.formerProtection.requiresUserPresence && !result.passwordProtection.requiresUserPresence
+            ? String(
+                localized: "Your changes were saved, but “\(owner.check().requirementTitle)” still applies to some passwords. MiniBook will try again when you next connect.",
+                bundle: #bundle
+            )
+            : String(localized: "Your other changes were saved, but MiniBook couldn’t update every saved password. Try again later.", bundle: #bundle)
+        return nil
     }
 
     /// What ``save()`` stores.
     private struct Changes {
         /// The computer as it is saved now, or as the form opened with it when it isn't.
         var before: ComputerConfiguration
+        /// Where it is saved, `nil` when it isn't.
+        var computer: SavedComputer?
         var result: ComputerConfiguration
-        /// The passwords and marks to store, empty for one to remove.
-        var secrets: [SecretKey: String]
+        /// The passwords typed, and those cleared, which are empty.
+        var edited: [SecretKey: String]
+        /// The passwords and marks that are stored and could be read.
+        var stored: [SecretKey: String]
+        /// Of those edited, the ones that couldn't be read.
+        var unread: Set<SecretKey>
+        /// How those stored are kept, as far as this device can.
+        var formerProtection: SecretProtection
+        var access: SecretAccess
+
+        /// As strict as both the former Password Security and the new one.
+        var tightened: SecretProtection { formerProtection.tightened(with: result.passwordProtection) }
     }
 
-    /// A password saved for the former address couldn't be filed there.
-    private struct AddressCannotChange: Error {}
+    private func write(_ secret: String, for key: SecretKey, protection: SecretProtection, access: SecretAccess?) throws {
+        // Marks go where the passwords go, so that a device those reach knows them too.
+        let isMark = [.provenIdentity, .encryptedBefore].contains(key.kind)
+        try secrets.setSecret(secret, for: key, protection: isMark ? protection.withoutUserPresence : protection, access: access)
+    }
+
+    // The app can end at any point. So the passwords are kept more strictly before the computer is saved, and
+    // less strictly only after, and none is replaced or removed until then: wherever it stops, none is lost
+    // or kept less strictly than the saved computer says.
+
+    /// Saves the computer once its passwords are kept as strictly as it says, or leaves everything as it was.
+    /// One that can't be put back as it was stays stricter.
+    private func commit(_ changes: Changes) throws {
+        var done: [SecretKey: String] = [:]
+        do {
+            if changes.tightened != changes.formerProtection {
+                for (key, secret) in changes.stored.sorted(by: { $0.key.account < $1.key.account }) {
+                    try write(secret, for: key, protection: changes.tightened, access: changes.access)
+                    done[key] = secret
+                }
+            }
+            try repository.saveOrUndo(changes.result, in: changes.computer, now: clock.now)
+        } catch {
+            for (key, secret) in done { try? write(secret, for: key, protection: changes.formerProtection, access: changes.access) }
+            throw error
+        }
+    }
+
+    /// Keeps the passwords as the saved computer says where that is less strict. Whether all are.
+    private func loosen(_ changes: Changes) -> Bool {
+        guard changes.tightened != changes.result.passwordProtection || isUnfinished else { return true }
+        var isDone = true
+        for key in changes.result.passwordKeys.union(changes.result.markKeys) where changes.edited[key] == nil {
+            guard let secret = changes.stored[key] else { continue }
+            do { try write(secret, for: key, protection: changes.result.passwordProtection, access: changes.access) } catch { isDone = false }
+        }
+        return isDone
+    }
+
+    /// Stores the passwords typed, then removes those cleared. Returns those it couldn't.
+    private func update(_ changes: Changes) -> Set<SecretKey> {
+        var failed: Set<SecretKey> = []
+        for (key, secret) in changes.edited.sorted(by: { !$0.value.isEmpty && $1.value.isEmpty }) {
+            do {
+                if secret.isEmpty {
+                    try secrets.removeSecret(for: key)
+                } else {
+                    // One typed over a password that couldn't be read replaces it without the owner.
+                    let access = changes.unread.contains(key) ? nil : changes.access
+                    try write(secret, for: key, protection: changes.result.passwordProtection, access: access)
+                }
+            } catch {
+                failed.insert(key)
+            }
+        }
+        return failed
+    }
 
     /// The changes to what is saved now, after asking the owner if a password must be read for them or
     /// Password Security no longer asks for the owner. Throws if they don't agree, or it can't be read.
@@ -387,7 +475,8 @@ public final class ComputerEditorModel: Identifiable {
         var before = original
         // What a computer deleted meanwhile last required went with it.
         var requiredOwner = !isNew
-        if let saved = repository.record(id: original.id)?.configuration {
+        let computer = try repository.saved(id: original.id)
+        if let saved = computer?.configuration {
             before = saved
             requiredOwner = saved.passwordProtection.requiresUserPresence
             result = saved
@@ -402,30 +491,50 @@ public final class ComputerEditorModel: Identifiable {
             // Only the owner may turn it off, whether or not a password has to be read for it.
             throw SecretStoreError.authenticationRequired
         }
-        if !isNew, result.legacyPasswordKeys != before.legacyPasswordKeys {
-            // Kept as before until the change is saved, as far as this device can.
-            var former = before
-            if owner.check() == .unavailable { former.passwordProtection.requiresUserPresence = false }
-            do { try secrets.finishMigratingLegacySecrets(of: former) } catch { throw AddressCannotChange() }
-        }
+        // Kept as before until the change is saved, as far as this device can.
+        var former = before
+        if owner.check() == .unavailable { former.passwordProtection.requiresUserPresence = false }
+        if !isNew, result.legacyPasswordKeys != before.legacyPasswordKeys { try secrets.finishMigratingLegacySecrets(of: former) }
 
         // A password is filed by address, and one typed belongs to the address the form shows. It is
         // not stored for another, set in another window, which may be another machine. Nor is one
         // that was only shown, whichever address was edited. One cleared is the one that was shown.
-        var stored: [SecretKey: String] = [:]
-        func edit(_ password: String, shown: String, key: (ComputerConfiguration) -> SecretKey) {
-            guard password != shown else { return }
-            if password.isEmpty { stored[key(original)] = "" } else if key(form) == key(result) { stored[key(form)] = password }
+        var edited: [SecretKey: String] = [:]
+        func edit(_ password: String, shown: String, filed: SecretKey, key: (ComputerConfiguration) -> SecretKey) {
+            guard !password.isSamePassword(as: shown) else { return }
+            if password.isEmpty { edited[filed] = "" } else if key(form) == key(result) { edited[key(form)] = password }
         }
-        edit(password, shown: originalPassword) { .remoteDesktopPassword(for: $0) }
-        edit(tunnelPassword, shown: originalTunnelPassword) { .sshPassword(for: $0, server: $0.tunnelServer) }
+        edit(password, shown: originalPassword, filed: passwordKey) { .remoteDesktopPassword(for: $0) }
+        edit(tunnelPassword, shown: originalTunnelPassword, filed: tunnelPasswordKey) { .sshPassword(for: $0, server: $0.tunnelServer) }
 
-        // New Password Security applies to the others and to the marks as well: they are stored again.
-        if result.passwordProtection != before.passwordProtection {
-            for key in result.passwordKeys.union(result.markKeys) where stored[key] == nil {
+        // New Password Security applies to the others and to the marks as well, also to those of a former
+        // address until they are removed.
+        let appliesToAll = result.passwordProtection != before.passwordProtection || isUnfinished
+        let current = result.passwordKeys.union(result.markKeys)
+        var stored: [SecretKey: String] = [:]
+        var unread: Set<SecretKey> = []
+        for key in appliesToAll ? current.union(before.passwordKeys).union(before.markKeys).union(edited.keys) : Set(edited.keys) {
+            do {
                 stored[key] = try secrets.secret(for: key, access: access)
+            } catch where edited[key] != nil && !appliesToAll {
+                // Replaced, so it needn't be read.
+                unread.insert(key)
+            } catch SecretStoreError.authenticationRequired where (edited[key] != nil || !current.contains(key)) && owner.availableCheck == nil {
+                // Nor when there is nobody to ask for it, as for one that will be removed.
+                unread.insert(key)
             }
         }
-        return Changes(before: before, result: result, secrets: stored)
+        let changes = Changes(
+            before: before, computer: computer?.computer, result: result, edited: edited, stored: stored, unread: unread,
+            formerProtection: former.passwordProtection, access: access
+        )
+        // Those stored are locked first, so only the owner can let them be changed again after that.
+        let changesAgain = result.passwordKeys.contains { key in
+            stored[key] != nil && edited[key] != "" && (edited[key] != nil || changes.tightened != result.passwordProtection)
+        }
+        if appliesToAll, changesAgain, result.passwordProtection.requiresUserPresence, !access.isGranted {
+            throw SecretStoreError.authenticationRequired
+        }
+        return changes
     }
 }
