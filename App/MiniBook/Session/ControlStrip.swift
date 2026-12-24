@@ -533,13 +533,12 @@ private struct SessionMenuItem: View {
                 .accessibilityIdentifier(command.identifier(isOn: isOn) ?? "")
         case .pinnedKeys:
             if let plan {
-                Menu(title, systemImage: symbol) {
+                submenu(title, symbol, enabled: enabled) {
                     ForEach(SessionCommandCatalog.foldedCommands(plan, in: context), id: \.self) { key in
                         PinnedMenuItem(session: session, command: key)
                         .accessibilityIdentifier(key.pinnedIdentifier)
                     }
                 }
-                .disabled(!enabled)
                 .accessibilityIdentifier(command.identifier() ?? "")
             }
         case .connection:
@@ -555,15 +554,8 @@ private struct SessionMenuItem: View {
                 .disabled(!enabled)
                 .accessibilityIdentifier(command.identifier() ?? "")
         case .showWindows, .showApps:
-            Toggle(isOn: binding(isOn)) {
-                Label {
-                    Text(title)
-                    Text("Uses SSH")
-                } icon: {
-                    Image(systemName: symbol)
-                }
-            }
-            .accessibilityIdentifier(command.identifier() ?? "")
+            Toggle(isOn: binding(isOn)) { explained(title, Text("Uses SSH"), symbol) }
+                .accessibilityIdentifier(command.identifier() ?? "")
         case .view:
             Menu(title, systemImage: symbol) { SessionViewMenu(session: session, includesZoom: SessionCommandCatalog.viewMenuIncludesZoom(plan)) }
                 .accessibilityIdentifier(command.identifier() ?? "")
@@ -589,7 +581,7 @@ private struct SessionMenuItem: View {
         case .curtain:
             curtainControl
         case .keyboardShortcuts:
-            Menu(title, systemImage: symbol) {
+            submenu(title, symbol, enabled: enabled) {
                 ForEach(ShortcutCatalog.Category.allCases, id: \.self) { category in
                     Section(category.title) {
                         ForEach(ShortcutCatalog.shortcuts(in: category)) { shortcut in
@@ -598,10 +590,9 @@ private struct SessionMenuItem: View {
                     }
                 }
             }
-            .disabled(!enabled)
         case .disconnect:
             Button(title, systemImage: symbol, role: .destructive) { session.run(command) }
-        case .zoom, .key, .modifier, .omarchy, .shortcut, .recorded:
+        case .inputPanel, .zoom, .key, .modifier, .omarchy, .shortcut, .recorded:
             EmptyView()
         }
     }
@@ -621,16 +612,26 @@ private struct SessionMenuItem: View {
         case .unavailable(.notSupportedByBackend):
             EmptyView()
         case .unavailable(let reason):
-            // A menu shows the second text as a subtitle, which wraps.
-            Button {} label: {
-                Label {
-                    Text(command.title)
-                    Text(reason.explanation)
-                } icon: {
-                    Image(systemName: command.systemImage ?? "")
-                }
-            }
-            .disabled(true)
+            Button {} label: { explained(command.title, Text(reason.explanation), command.systemImage ?? "") }
+                .disabled(true)
+        }
+    }
+
+    /// A menu shows the second text as a subtitle, which wraps, though not one inside a `Label`.
+    @ViewBuilder
+    private func explained(_ title: String, _ explanation: Text, _ symbol: String) -> some View {
+        Text(title)
+        explanation
+        Image(systemName: symbol)
+    }
+
+    /// iOS doesn't dim a menu inside a menu. One that cannot be opened is a button, which it dims.
+    @ViewBuilder
+    private func submenu(_ title: String, _ symbol: String, enabled: Bool, @ViewBuilder content: () -> some View) -> some View {
+        if enabled {
+            Menu(title, systemImage: symbol, content: content)
+        } else {
+            Button(title, systemImage: symbol) {}.disabled(true)
         }
     }
 }

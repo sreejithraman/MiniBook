@@ -467,7 +467,7 @@ import Testing
         let asked = Asked()
         let (fixture, _) = try fixture(asked: asked) { "Mac16,10\n" }
         var published: [ComputerKind?] = []
-        fixture.repository.onChange = { published.append(try? fixture.repository.directory().computers.first?.kind) }
+        fixture.repository.onChange { published.append(try? fixture.repository.directory().computers.first?.kind) }
         let first = try await signIn(fixture)
         await first.modelLookup?.value
         #expect(first.kind == .macMini && first.shownKind == .macMini && first.showsAppsPage)

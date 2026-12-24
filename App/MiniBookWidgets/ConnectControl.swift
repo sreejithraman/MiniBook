@@ -16,6 +16,7 @@ struct ConnectControl: ControlWidget {
                 if let computer {
                     Label {
                         Text(computer.name)
+                            .privacySensitive()
                     } icon: {
                         Image(kind: computer.kind)
                     }

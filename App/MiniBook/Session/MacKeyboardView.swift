@@ -74,7 +74,7 @@ struct MacKeyboardView: View {
     private func keyCap(_ key: MacKeyboardLayout.Key, pressed: Bool) -> some View {
         if session.isOmarchyMenuKey(key) {
             KeyCap(
-                accessibilityName: OmarchyShortcut.menu.shortcut.title,
+                accessibilityName: SessionCommand.omarchy(.menu).title,
                 pressed: pressed,
                 onPress: { session.pressDeckKey(key) },
                 hold: .tapOnly

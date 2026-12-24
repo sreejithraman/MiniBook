@@ -93,9 +93,9 @@ extension XCUIApplication {
 
     /// An item of the open More menu, scrolled into view: a phone is too short for the whole menu.
     func menuItem(_ title: String, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
-        // A key pinned to the toolbar can have the same name.
+        // A key pinned to the toolbar can have the same name. What stands under an item is in its label too.
         func row(_ title: String) -> XCUIElement {
-            buttons.matching(NSPredicate(format: "label == %@ AND NOT identifier BEGINSWITH 'pinned-'", title)).firstMatch
+            buttons.matching(NSPredicate(format: "(label == %@ OR label BEGINSWITH %@) AND NOT identifier BEGINSWITH 'pinned-'", title, title + ", ")).firstMatch
         }
         let item = row(title)
         let landmarks = ["Touch Mode", "Full Screen", "Compose Text…", "Desktop Only", "Mission Control", "Lock Screen", "Keyboard Shortcuts"]
@@ -285,6 +285,23 @@ extension XCUIApplication {
         let key = buttons["pinned-\(id)"]
         if !key.exists { buttons["pinned-keys"].waitToExist().tap() }
         key.waitToExist().tap()
+    }
+
+    /// Sets a computer in the library to be only watched.
+    func makeViewOnly(_ name: String) {
+        buttons["computer-\(name)"].waitToExist().press(forDuration: 1.0)
+        buttons["Edit"].waitToExist().tap()
+        element("address").waitToExist()
+        let connection = staticTexts["Connection"]
+        for _ in 0..<4 where !connection.isHittable { swipeUp() }
+        connection.waitToExist().tap()
+        // On an iPad's short sheet the form has not made it until it is near.
+        let viewOnly = switches["View Only"]
+        for _ in 0..<4 where !viewOnly.waitForExistence(timeout: 1) || !viewOnly.isHittable { swipeUp() }
+        viewOnly.switches.firstMatch.tap()
+        XCTAssertEqual(viewOnly.value as? String, "1")
+        buttons["Save"].tap()
+        XCTAssertTrue(buttons["Save"].waitForNonExistence(timeout: 5))
     }
 
     /// Opens the toolbar's editor from More.

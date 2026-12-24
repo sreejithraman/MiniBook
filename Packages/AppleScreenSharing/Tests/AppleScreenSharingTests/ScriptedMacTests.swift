@@ -1119,10 +1119,9 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
         #expect(session.info.mode == mode)
         let mac = transport.latest
         let actions = try #require(session.capabilities.remoteActions.value)
-        // Launchpad's keysym opens something else since macOS 26, and none locks the screen.
-        #expect(actions.supportedActions == [.missionControl, .appExpose, .showDesktop])
-        for action in [RemoteAction.missionControl, .appExpose, .showDesktop, .showDesktop] { try await actions.perform(action) }
-        await #expect(throws: ARDError.self) { try await actions.perform(.launchpad) }
+        // No keysym locks the screen.
+        #expect(actions.supportedActions == [.missionControl, .appExpose, .launchpad, .showDesktop])
+        for action in [RemoteAction.missionControl, .appExpose, .launchpad, .showDesktop, .showDesktop] { try await actions.perform(action) }
         await #expect(throws: ARDError.self) { try await actions.perform(.lockScreen) }
         // Nothing is left held: letting go of everything sends no more of them.
         session.input.send(.releaseAll)
@@ -1131,7 +1130,7 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
             mac.record.withLock { $0.messages.filter { if case .key = $0 { true } else { false } } }
         }
         await until("the keys") { keys().contains(.key(keysym: 0x61, isDown: true)) }
-        #expect(keys() == [0x1008_fd02, 0x1008_fd03, 0x1008_fd01, 0x1008_fd01, 0x61].map { .key(keysym: $0, isDown: true) })
+        #expect(keys() == [0x1008_fd02, 0x1008_fd03, 0x1008_fd00, 0x1008_fd01, 0x1008_fd01, 0x61].map { .key(keysym: $0, isDown: true) })
         await session.disconnect()
         await #expect(throws: ARDError.closedByPeer) { try await actions.perform(.missionControl) }
     }

@@ -17,7 +17,11 @@ struct ConnectComputerIntent: OpenIntent {
     /// Its picture of the computer's screen opens with it.
     static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
 
-    @Parameter(title: LocalizedStringResource("Computer", comment: "The computer a Shortcuts action acts on."))
+    @Parameter(
+        title: LocalizedStringResource("Computer", comment: "The computer a Shortcuts action acts on."),
+        // Also what someone reads when the computer they chose has been deleted: iOS asks for another.
+        requestValueDialog: IntentDialog(LocalizedStringResource("Choose a computer that’s saved in MiniBook.", comment: "Siri or Shortcuts asks which computer to connect to, because none was chosen or the chosen one was deleted."))
+    )
     var target: ComputerEntity
 
     static var parameterSummary: some ParameterSummary {

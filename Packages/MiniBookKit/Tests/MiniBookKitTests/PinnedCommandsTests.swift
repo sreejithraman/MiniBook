@@ -148,6 +148,18 @@ import Testing
         #expect(Catalog.pinnedCommands(in: context) == [.key(.tab)])
     }
 
+    /// macOS 26 put an Applications panel in Launchpad's place, and nothing says which this Mac has.
+    @Test func aMacsApplicationsAreInMoreAndCanBePinned() {
+        let applications = SessionCommand.remoteAction(.launchpad)
+        #expect(applications.title == "Applications" && applications.id == "remote.launchpad")
+        var context = mac
+        context.remoteActions = [.missionControl, .appExpose, .launchpad, .showDesktop]
+        #expect(Catalog.moreMenu(ToolbarPlan(), in: context).flatMap(\.commands).contains(applications))
+        #expect(Catalog.tray(in: context).first { $0.id == .computer }?.commands.contains(applications) == true)
+        context.pinned = [applications]
+        #expect(Catalog.pinnedCommands(in: context) == [applications])
+    }
+
     @Test func theToolbarKeepsItsShapeWhileAConnectionComesBack() {
         var context = mac
         context.capabilities.formUnion([.dictation, .dictationControl])

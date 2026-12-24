@@ -95,7 +95,7 @@ import Testing
             let contents = ToolbarContents(computerLength: 120, desktopLength: 90, pinnedCount: pinned.count, pageCount: 2)
             let plans = [nil] + [250, 400, 1000].map { ToolbarPlan.fitting($0, contents: contents) }
             var shown = plans.flatMap { Catalog.moreMenu($0, in: context).flatMap(\.commands) }
-            shown += pinned + Catalog.workspaceStripActions(in: context)
+            shown += pinned + Catalog.workspaceStripActions(in: context) + Catalog.workspaceMapActions(in: context)
             shown += [AccessoryPage.keys, .functionKeys, .moreKeys].flatMap { Catalog.keysRow($0, compact: true, in: context) }.flatMap(\.self)
             for command in shown { #expect(Catalog.isAvailable(command, in: context), "\(command.id)") }
         }
@@ -103,7 +103,7 @@ import Testing
 
     @Test func idsAreUniqueAndStable() {
         let commands: [SessionCommand] = [
-            .toggleInputMode, .paste, .zoom, .fullScreen, .files, .mute, .view, .quality, .composeText, .dictate, .showWindows, .showApps,
+            .toggleInputMode, .inputPanel, .paste, .zoom, .fullScreen, .files, .mute, .view, .quality, .composeText, .dictate, .showWindows, .showApps,
             .collapseControls, .desktopOnly, .pictureInPicture, .highDynamicRange, .curtain, .keyboardShortcuts,
             .gestureGuide, .disconnect, .pinnedKeys, .connection, .editToolbar, .desktopPage(.apps), .desktopPage(.workspaces),
         ] + ShortcutCatalog.all.map(SessionCommand.shortcut) + RemoteAction.allCases.map(SessionCommand.remoteAction)
@@ -295,6 +295,46 @@ import Testing
         ])
     }
 
+    // MARK: Menu bar
+
+    @Test func theMenuBarHasWhatEverySessionHasInPlace() {
+        let always: [[SessionCommand]] = [
+            [.desktopOnly, .fullScreen, .collapseControls],
+            [.toggleInputMode, .inputPanel, .editToolbar, .composeText],
+            [.zoom],
+            [.files, .mute],
+            [.disconnect],
+        ]
+        #expect(Catalog.menuBarSession(in: nil) == always)
+        var watching = omarchy
+        watching.capabilities = [.localPicture, .sheets]
+        #expect(Catalog.menuBarSession(in: watching) == always)
+        #expect(Catalog.menuBarComputer(in: watching).isEmpty)
+    }
+
+    @Test func theMenuBarAddsWhatASessionOffers() {
+        var dictating = mac
+        dictating.capabilities.formUnion([.dictation, .dictationControl])
+        #expect(Catalog.menuBarSession(in: dictating) == [
+            [.desktopOnly, .fullScreen, .collapseControls],
+            [.toggleInputMode, .inputPanel, .editToolbar, .composeText, .dictate, .paste],
+            [.zoom],
+            [.view, .quality, .highDynamicRange, .pictureInPicture, .files, .mute],
+            [.disconnect],
+        ])
+    }
+
+    /// More says why the curtain cannot be used, and the menu bar leaves it out.
+    @Test func theMenuBarsMacMenuHasTheCurtainOnlyWhereItCanBeUsed() {
+        let actions: [SessionCommand] = [.remoteAction(.missionControl), .remoteAction(.lockScreen)]
+        #expect(Catalog.menuBarComputer(in: mac) == actions + [.curtain])
+        var other = mac
+        other.capabilities.remove(.curtainControl)
+        #expect(Catalog.menuBarComputer(in: other) == actions)
+        other.whenConnected = .curtainControl
+        #expect(Catalog.menuBarComputer(in: other) == actions + [.curtain], "it stays while a dropped connection comes back")
+    }
+
     // MARK: Keys row
 
     @Test func theKeysPageFitsEscapeTabCommandAndTheArrowsFirstOnAPhone() {
@@ -382,7 +422,15 @@ import Testing
         #expect(SessionCommand.collapseControls.title == "Hide Controls" && SessionCommand.collapseControls.systemImage == "chevron.right.2")
     }
 
-    // MARK: Workspace strip
+    // MARK: Workspaces
+
+    @Test func theWorkspaceMapHasOmarchysActions() {
+        let actions = Catalog.workspaceMapActions(in: omarchy)
+        #expect(actions == [.omarchy(.menu), .omarchy(.apps), .omarchy(.fullScreen), .omarchy(.float), .omarchy(.close)])
+        #expect(actions.map(\.mapTitle) == ["Omarchy Menu", "Apps", "Full Screen", "Float Window", "Close Window"])
+        #expect(actions.map(\.mapIdentifier) == ["map-menu", "map-apps", "map-fullScreen", "map-float", "map-close"])
+        #expect(Catalog.workspaceMapActions(in: mac).isEmpty)
+    }
 
     @Test func theWorkspaceStripOffersWindowsUntilTheyAreShown() {
         #expect(Catalog.workspaceStripLeading(in: omarchy) == [.key(.escape)])
@@ -431,6 +479,8 @@ import Testing
         #expect(standard.phase != .connected)
         #expect(SessionCommandCatalog.isAvailable(.curtain, in: standard.commandContext))
         #expect(!SessionCommandCatalog.isEnabled(.curtain, in: standard.commandContext))
+        #expect(SessionCommandCatalog.menuBarComputer(in: standard.commandContext).contains(.curtain))
+        #expect(!SessionCommandCatalog.menuBarComputer(in: highPerformance.commandContext).contains(.curtain))
     }
 
     @Test func aViewOnlySessionShowsTheComputersActionsDisabled() async throws {
