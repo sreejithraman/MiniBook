@@ -66,7 +66,8 @@ public final class SessionModel: Identifiable {
         /// How long the last words may take to settle after dictation is stopped.
         public var dictationFinishTimeout: Duration = .seconds(3)
         /// How long a secure text field must keep focus on the remote machine before the session
-        /// offers to fill it. A Mac reports one for a moment right after a viewer connects.
+        /// offers to fill it. A Mac reports one for a moment as a field gets focus (some 20 ms), as it
+        /// locks (up to 0.85 s) and, on some, right after a viewer connects.
         public var secureInputSettleDelay: Duration = .milliseconds(500)
 
         public init(
@@ -124,6 +125,8 @@ public final class SessionModel: Identifiable {
         didSet { if isRemoteSecureInputActive { cancelDictation() } }
     }
     @ObservationIgnored private var secureInputSettling: Task<Void, Never>?
+    /// When a password field that had kept focus just lost it, unanswered.
+    @ObservationIgnored private var secureInputLost: Double?
     /// A password was typed for what the remote machine is asking for now, or the login password is
     /// on its way: ``unlockOffer`` waits for the next time it asks.
     private var isPasswordRequestAnswered = false
@@ -1634,6 +1637,12 @@ public final class SessionModel: Identifiable {
                 guard let self, self.timesAsked == asked else { return }
                 self.endAsleep(session)
                 self.connectIfWantedAfterSleep()
+            } orElse: {
+                guard let self, self.session === session else { return }
+                self.show(SessionBanner(
+                    kind: .information, title: String(localized: "Couldn’t Put the Mac to Sleep", bundle: #bundle),
+                    message: String(localized: "Try again, or choose Sleep from the Mac’s Apple menu.", bundle: #bundle)
+                ))
             }
             if !isAsleep { sleeps.forget(id) }
             guard let self else { return }
@@ -1825,7 +1834,9 @@ public final class SessionModel: Identifiable {
         }
         // Its next step would press Control again.
         macDesk.endTrip()
-        releaseAllInput(notifyingRemote: true)
+        // A slide holds nothing but ⌘, which can need a moment more; see ``switcherDelay``.
+        cancelAppSwitch()
+        if cancelledSwitchOffset == nil { releaseAllInput(notifyingRemote: true) }
         captureThumbnail()
     }
 
@@ -1849,6 +1860,7 @@ public final class SessionModel: Identifiable {
 
     public func sceneDidEnterBackground() {
         isInBackground = true
+        if cancelledSwitchOffset != nil { releaseAllInput(notifyingRemote: true) }
         // The microphone is not left listening for a screen nobody sees.
         cancelDictation()
         // Not even Picture in Picture shows the windows' names.
@@ -3477,9 +3489,22 @@ public final class SessionModel: Identifiable {
     /// ⌘Tab was pressed there, and a ⌘ is still down.
     @ObservationIgnored private var isSwitchingApps = false
 
+    /// How long after ⌘Tab a Mac has surely drawn its switcher. Until it has, 0.15 to 0.2 seconds on an idle
+    /// Mac (macOS 27.3), it takes no Escape, and switches as ⌘ comes up.
+    nonisolated static let switcherDelay: Duration = .milliseconds(500)
+    /// Runs until then.
+    @ObservationIgnored private var switcherOpening: Task<Void, Never>?
+    /// Where a slide was that was cancelled before then. ⌘ is still down.
+    @ObservationIgnored private var cancelledSwitchOffset: Int?
+
     /// Holds ⌘ and presses Tab, as a quick ⌘Tab does: lifting now goes to the app used before.
     public func beginAppSwitch() {
         guard acceptsInput, appSwitchOffset == nil else { return }
+        if let cancelledSwitchOffset {
+            self.cancelledSwitchOffset = nil
+            appSwitchOffset = cancelledSwitchOffset
+            return moveAppSwitch(to: 1)
+        }
         // Shift held or latched would go the other way, and Option or Control make another shortcut of
         // it. A scroll still coasting would end it.
         cancelGestures()
@@ -3488,6 +3513,13 @@ public final class SessionModel: Identifiable {
         send([.key(KeyEvent(key: .leftCommand, phase: .down))])
         appSwitchOffset = 0
         moveAppSwitch(to: 1)
+        switcherOpening = Task { [weak self, clock = dependencies.clock] in
+            try? await clock.sleep(for: Self.switcherDelay)
+            guard !Task.isCancelled, let self else { return }
+            switcherOpening = nil
+            guard cancelledSwitchOffset != nil else { return }
+            if isActive { closeSwitcher() } else { releaseAllInput() }
+        }
     }
 
     /// Goes to the app `offset` along from the one in front, with a Tab, or Shift-Tab back, for each
@@ -3508,17 +3540,33 @@ public final class SessionModel: Identifiable {
     /// Lets go of ⌘, which brings the chosen app to the front.
     public func finishAppSwitch() {
         guard appSwitchOffset != nil else { return }
-        appSwitchOffset = nil
+        forgetAppSwitch()
         send([.key(KeyEvent(key: .leftCommand, phase: .up))])
     }
 
-    /// Closes the Mac's switcher with Escape while ⌘ is still down, so that letting go of ⌘ switches
-    /// nothing, however soon that is. Back on the app that was in front first, in case it stays open.
+    /// Ends the slide without switching, once the Mac's switcher is there to close. Anything else sent
+    /// meanwhile lets go of ⌘ first.
     public func cancelAppSwitch() {
-        guard appSwitchOffset != nil else { return }
-        moveAppSwitch(to: 0)
-        // Before Escape, which would end the slide as anything else sent does.
+        guard let offset = appSwitchOffset else { return }
+        guard switcherOpening != nil else { return closeSwitcher() }
         appSwitchOffset = nil
+        cancelledSwitchOffset = offset
+    }
+
+    private func forgetAppSwitch() {
+        switcherOpening?.cancel()
+        switcherOpening = nil
+        cancelledSwitchOffset = nil
+        appSwitchOffset = nil
+    }
+
+    /// Closes the Mac's switcher with Escape while ⌘ is still down, so that letting go of ⌘ switches
+    /// nothing. Without stepping back to the app in front first: just after a Shift-Tab, a Mac now and then
+    /// misses the Escape.
+    private func closeSwitcher() {
+        guard appSwitchOffset != nil || cancelledSwitchOffset != nil else { return }
+        // Before Escape, which would end the slide as anything else sent does.
+        forgetAppSwitch()
         send(translator.stroke(.escape, modifiers: .leftCommand))
         send([.key(KeyEvent(key: .leftCommand, phase: .up))])
     }
@@ -3534,7 +3582,7 @@ public final class SessionModel: Identifiable {
     /// End a chord, or a slide along the apps, before another input can inherit its modifiers or reuse
     /// one of its keys.
     private func finishShortcut(notifyingRemote: Bool = true) {
-        if notifyingRemote { cancelAppSwitch() } else { appSwitchOffset = nil }
+        if notifyingRemote { closeSwitcher() } else { forgetAppSwitch() }
         guard let shortcut = activeShortcut else { return }
         activeShortcut = nil
         shortcut.timer?.cancel()
@@ -3688,11 +3736,17 @@ public final class SessionModel: Identifiable {
         secureInputSettling?.cancel()
         secureInputSettling = nil
         guard isActive else {
+            secureInputLost = isRemoteSecureInputActive && !isPasswordRequestAnswered ? dependencies.clock.uptime : nil
             isRemoteSecureInputActive = false
             passwordRequestChanged()
             return
         }
         guard !isRemoteSecureInputActive else { return }
+        // As a Mac locks, its field loses focus for a millisecond or so. The offer would blink.
+        if let secureInputLost, dependencies.clock.uptime - secureInputLost < 0.1 {
+            isRemoteSecureInputActive = true
+            return
+        }
         let token = attempt
         secureInputSettling = Task { [weak self, clock = dependencies.clock, delay = dependencies.secureInputSettleDelay] in
             try? await clock.sleep(for: delay)
@@ -3711,6 +3765,7 @@ public final class SessionModel: Identifiable {
     private func forgetPasswordRequest() {
         secureInputSettling?.cancel()
         secureInputSettling = nil
+        secureInputLost = nil
         isRemoteScreenLocked = false
         isRemoteSecureInputActive = false
         isPasswordRequestAnswered = false

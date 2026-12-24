@@ -329,6 +329,8 @@ struct LiveSystemKeyCheck {
         var log = try Log(folder: results)
 
         for (index, probe) in Self.probes.enumerated() where rows.contains(index + 1) {
+            // A connection made within milliseconds of the last one's end can be closed with it.
+            if index + 1 != rows.min() { try await Task.sleep(for: .seconds(1)) }
             // Each key in a session of its own: in one long session what a key left open, and the
             // pictures of a busy host, run on into the next key's.
             let session = try await Self.connect(mode, retries: mode == .highPerformance && index + 1 != rows.min() ? 5 : 0)
@@ -631,9 +633,11 @@ struct LiveSystemKeyCheck {
         /// The windows on the screen. Which of them is active, or in front, isn't in it: a window
         /// becoming active is not a key's doing.
         struct Windows: Equatable, Decodable {
-            /// The layers of the Dock's windows, which Mission Control and App Exposé add to.
+            /// The layers of the windows of the Dock and, since macOS 27, WindowManager, which Mission
+            /// Control and App Exposé add to.
             var dock: [Int]
-            /// The same for Spotlight and the Applications panel, which have none while closed.
+            /// The same for Spotlight and the Applications panel, which have none while closed. Both are
+            /// Siri's (`com.apple.campo`) since macOS 27.
             var spotlight: [Int]
             /// The apps' own windows, by number: x, y, width and height. Only for Show Desktop, which
             /// moves them; an app opening one is no other key's doing.
@@ -664,8 +668,8 @@ struct LiveSystemKeyCheck {
             ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly, 0))).forEach(function (window) {
                 var app = $.NSRunningApplication.runningApplicationWithProcessIdentifier(window.kCGWindowOwnerPID);
                 var id = app.isNil() ? "" : ObjC.unwrap(app.bundleIdentifier), layer = window.kCGWindowLayer, bounds = window.kCGWindowBounds;
-                if (id === "com.apple.dock") found.dock.push(layer);
-                else if (id === "com.apple.Spotlight" || id === "com.apple.apps.launcher") found.spotlight.push(layer);
+                if (id === "com.apple.dock" || id === "com.apple.WindowManager") found.dock.push(layer);
+                else if (id === "com.apple.Spotlight" || id === "com.apple.apps.launcher" || id === "com.apple.campo") found.spotlight.push(layer);
                 else if (layer === 0) found.apps[window.kCGWindowNumber] = [bounds.X, bounds.Y, bounds.Width, bounds.Height];
             });
             found.dock.sort(); found.spotlight.sort();

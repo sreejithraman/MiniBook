@@ -178,7 +178,8 @@ import Testing
         #expect(model.appSwitchOffset == nil && model.uiState.modifiers.isEmpty)
         deck.touch(.ended, id, finger: 1)
         model.keyUp(.leftCommand, source: .hardware)
-        #expect(deck.down.isEmpty && !model.hasHeldKeys)
+        try await waitUntil { deck.down.isEmpty }
+        #expect(!model.hasHeldKeys)
 
         // As the Mac takes them: Tab with ⌘ opens the switcher, and ⌘ coming up while it is open switches.
         var isOpen = false, switches = 0, closes = 0, commands: Set<KeyCode> = []
@@ -463,6 +464,21 @@ import Testing
         #expect(model.uiState.modifiers.isEmpty && deck.down.isEmpty)
         model.insertText("q")
         #expect(deck.session.receivedInput.last == .text("q"))
+    }
+
+    @Test func shiftHeldOnTheBarGoesWithTheLettersOfTheSystemKeyboard() async throws {
+        let deck = try await Deck(docked: false)
+        let model = deck.model
+        defer { model.disconnect() }
+        try await deck.holdBar(.leftShift)
+        model.insertText("a")
+        model.insertText("3")
+        model.touchAccessoryKey(.leftShift, .ended)
+        deck.tapBar(.leftShift)
+        model.insertText("b")
+        model.insertText("b")
+        #expect(["A", "#", "B", "b"].allSatisfy { deck.session.receivedInput.contains(.text($0)) } && !deck.session.receivedInput.contains(.text("a")))
+        #expect(deck.down.isEmpty && model.uiState.modifiers.isEmpty)
     }
 
     @Test func fnHeldOnTheBarGoesWithEveryKey() async throws {

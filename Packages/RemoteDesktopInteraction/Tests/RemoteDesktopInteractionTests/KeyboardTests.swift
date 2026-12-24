@@ -248,6 +248,13 @@ private func keys(_ events: [InputEvent]) -> [KeyEvent] {
         #expect(translator.events(forInsertedText: "", modifiers: []).isEmpty)
     }
 
+    /// The system keyboard has a Shift of its own and doesn't know of ours.
+    @Test(arguments: [("a", "A"), ("3", "#"), ("/", "?"), ("é", "É"), ("?", "?"), ("ß", "ß"), ("👋", "👋"), ("hello", "hello")])
+    func shiftGoesWithAKeyOfTheSystemKeyboardButNotWithAWordItInserts(typed: String, sent: String) {
+        #expect(translator.events(forInsertedText: typed, modifiers: .leftShift) == [.text(sent)])
+        #expect(translator.events(forInsertedText: typed, modifiers: .rightShift) == [.text(sent)])
+    }
+
     @Test func newlinesAndTabsAreKeys() {
         let events = translator.events(forInsertedText: "ab\ncd\t", modifiers: [])
         #expect(events == [
