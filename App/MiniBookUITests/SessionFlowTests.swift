@@ -494,10 +494,11 @@ final class SessionFlowTests: XCTestCase {
     func testSwipingTheKeyboardBarKeepsControlsInPlaceAndSendsNoKeys() throws {
         let app = XCUIApplication.minibook(autoConnect: true)
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
-        try XCTSkipUnless(app.windows.firstMatch.frame.width < 540, "The compact keyboard scrolls")
+        let width = app.windowFrame.width
+        try XCTSkipUnless(width < 540, "The compact keyboard scrolls")
         app.showInputPanel("System Keyboard")
         let command = app.element("modifier-command").waitToExist()
-        if app.windows.firstMatch.frame.width >= 375 {
+        if width >= 375 {
             XCTAssertTrue(app.element("key-Right Arrow").waitToExist().isHittable)
         }
         command.press(forDuration: 0.05, thenDragTo: app.element("key-Escape"))
@@ -1067,6 +1068,8 @@ final class SessionFlowTests: XCTestCase {
         let side = app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.26))
         grip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.15, thenDragTo: side)
         app.showInputPanel("Trackpad")
+        // Until the panel has settled, the app takes another tap for the second of a double tap.
+        app.element("deck-trackpad").waitToExist().waitForFrame("open") { !$0.isEmpty }
         let control = app.buttons["show-trackpad"]
         control.tap()
         XCTAssertTrue(app.element("deck-trackpad").waitForNonExistence(timeout: 5))
