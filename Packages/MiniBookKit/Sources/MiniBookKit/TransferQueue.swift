@@ -82,6 +82,21 @@ public final class TransferQueue {
         public var direction: Item.Direction?
     }
 
+    /// How many transfers have finished and failed in all the runs that have ended. What an earlier copy
+    /// lacks is what has not been told yet, even where two runs ended alike or one right after the other,
+    /// which ``activity`` does not show.
+    public struct Tally: Sendable, Hashable {
+        fileprivate(set) var finished = 0
+        fileprivate(set) var failed = 0
+
+        /// How the runs that ended since `earlier` did, as one; `nil` when there is nothing to say.
+        public func outcome(since earlier: Self) -> Activity.Phase? {
+            if failed > earlier.failed { return .failed(count: failed - earlier.failed) }
+            if finished > earlier.finished { return .finished(count: finished - earlier.finished) }
+            return nil
+        }
+    }
+
     /// The transfers queued since the queue was last idle, by how they ended.
     private struct Run {
         var total = 0
@@ -115,6 +130,7 @@ public final class TransferQueue {
     /// Whether there is an ``activity`` at all. Kept apart so that a view which only shows or hides
     /// something for it is not drawn again at every step of progress.
     public private(set) var hasActivity = false
+    public private(set) var tally = Tally()
     /// How long ``activity`` goes on saying how the transfers ended.
     @ObservationIgnored public var activityLinger: Duration = .seconds(4)
     @ObservationIgnored private var run = Run()
@@ -290,6 +306,8 @@ public final class TransferQueue {
             activity = nil
             return
         }
+        tally.finished += ended.finished
+        tally.failed += ended.failed
         activity = Activity(phase: ended.failed > 0 ? .failed(count: ended.failed) : .finished(count: ended.finished), fraction: 1, direction: direction)
         let linger = activityLinger
         lingerTask = Task { [weak self] in

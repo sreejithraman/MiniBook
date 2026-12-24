@@ -2894,7 +2894,7 @@ public final class SessionModel: Identifiable {
     public func pressDeckKey(_ key: MacKeyboardLayout.Key) {
         guard acceptsInput else { return }
         if isOmarchyMenuKey(key) {
-            perform(OmarchyShortcut.menu)
+            run(.omarchy(.menu))
         } else if case .modifier(let modifier) = key.role {
             tapModifier(modifier, side: key.modifierSide)
         } else if case .system(let system) = key.role, !keyboard.modifiers.contains(.function) {

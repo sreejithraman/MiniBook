@@ -55,6 +55,15 @@ made from the section for its version, so write entries as plain text for tester
   time. MiniBook keeps them on your device, out of backups, and deletes them when you delete the Mac, change
   its address or turn Show Apps off.
 - The Mac's battery and Sleep are now on the Apps page also where there's only room for its row of keys.
+- More now has Applications, under On the Computer, which opens the Mac's Applications panel. In Edit
+  Toolbar you can put it on the toolbar too. On macOS 15 and earlier it should open Launchpad instead,
+  but we haven't been able to try that. If you have such a Mac, let us know what it does.
+- In More, Show Apps and Show Windows now say that they use SSH, and Curtain Mode says why it isn't
+  available. Both were meant to before, but iOS left them out.
+- For a computer set to View Only, Keyboard Shortcuts in More is now dimmed, like everything else there
+  that you can't use.
+- VoiceOver now tells you about every file that couldn't be sent or received. A second one that failed
+  shortly after the first could go unsaid.
 
 ## 1.2.0
 
