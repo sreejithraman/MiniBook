@@ -285,19 +285,16 @@ import Testing
         let model = try await fixture.connectedModel()
         defer { model.disconnect() }
         let session = fixture.backend.sessions[0]
-        var consumed = 0
-        model.trackAccessoryModifier(.command) { consumed += 1 }
+        model.touchAccessoryKey(.leftCommand, .began)
         model.insertText("w")
-        model.trackAccessoryModifier(.command, onChord: nil)
+        model.touchAccessoryKey(.leftCommand, .ended)
         model.insertText("q")
-        #expect(consumed == 1)
         #expect(session.receivedInput.compactMap(\.key).map(\.key) == [.leftCommand, .w, .w, .leftCommand])
         #expect(session.receivedInput.last == .text("q"))
-        model.trackAccessoryModifier(.shift) { consumed += 1 }
-        model.trackAccessoryModifier(.shift, onChord: nil)
+        model.touchAccessoryKey(.leftShift, .began)
+        model.touchAccessoryKey(.leftShift, .cancelled)
         model.keyDown(.leftArrow)
         model.keyUp(.leftArrow)
-        #expect(consumed == 1)
         #expect(session.receivedInput.last?.key?.modifiers == [])
         #expect(model.uiState.modifiers.isEmpty)
     }
@@ -512,9 +509,10 @@ import Testing
         for step in 1...5 { fingers(.moved, step) }
         fingers(.ended, 6)
 
-        model.trackAccessoryModifier(.command) { Issue.record("Momentum committed Command") }
-        model.cancelGestures()
-        model.trackAccessoryModifier(.command, onChord: nil)
+        // A finger that stops the coasting scroll, without pressing anything, while one is on ⌘.
+        model.touchAccessoryKey(.leftCommand, .began)
+        fingers(.began, 7)
+        model.touchAccessoryKey(.leftCommand, .cancelled)
         let input = fixture.backend.sessions[0].receivedInput
         #expect(input.contains { if case .scroll(let scroll) = $0 { scroll.momentumPhase == .cancelled } else { false } })
         #expect(input.compactMap(\.key).isEmpty)
@@ -527,21 +525,22 @@ import Testing
         defer { model.disconnect() }
         let session = fixture.backend.sessions[0]
         let point = ViewPoint(x: 200, y: 150)
-        var consumed = 0
-        model.trackAccessoryModifier(.command) { consumed += 1 }
+        model.touchAccessoryKey(.leftCommand, .began)
         model.pointerMoved(to: point)
-        #expect(consumed == 0)
+        #expect(session.receivedInput.compactMap(\.key).isEmpty)
         model.pencil(TouchSample(id: 0, phase: .began, location: point, timestamp: 1))
         model.pencil(TouchSample(id: 0, phase: .ended, location: point, timestamp: 1.1))
         let input = session.receivedInput
         let down = try #require(input.firstIndex { $0.key?.key == .leftCommand && $0.key?.phase == .down })
         let click = try #require(input.firstIndex { $0.pointer?.buttons == .primary })
         #expect(down < click)
-        #expect(input.last?.key?.key == .leftCommand)
-        #expect(input.last?.key?.phase == .up)
+        #expect(input.last?.key == nil, "held until its finger lifts")
+        model.touchAccessoryKey(.leftCommand, .ended)
+        #expect(session.receivedInput.last?.key?.key == .leftCommand)
+        #expect(session.receivedInput.last?.key?.phase == .up)
         #expect(model.uiState.modifiers.isEmpty)
 
-        model.trackAccessoryModifier(.option) { consumed += 1 }
+        model.touchAccessoryKey(.leftOption, .began)
         model.pointerScrolled(by: ViewVector(dx: 0, dy: -10), at: point, phase: .none)
         let scroll = try #require(session.receivedInput.compactMap { event -> ScrollEvent? in
             if case .scroll(let scroll) = event { return scroll }
@@ -551,13 +550,13 @@ import Testing
         model.releaseAllInput()
 
         model.keyDown(.leftCommand, source: .hardware)
-        model.trackAccessoryModifier(.shift) { consumed += 1 }
+        model.touchAccessoryKey(.leftShift, .began)
         model.pasteFromHardwareKeyboard(nil, changeCount: nil)
         model.keyUp(.leftCommand, source: .hardware)
         let paste = try #require(session.receivedInput.compactMap(\.key).first { $0.key == .v })
         #expect(paste.modifiers.hasShift && paste.modifiers.hasCommand)
-        #expect(model.uiState.modifiers.isEmpty)
-        #expect(consumed == 3)
+        model.touchAccessoryKey(.leftShift, .ended)
+        #expect(model.uiState.modifiers.isEmpty && !model.hasHeldKeys)
     }
 
     @Test func thePencilClicksWhereItTouches() async throws {

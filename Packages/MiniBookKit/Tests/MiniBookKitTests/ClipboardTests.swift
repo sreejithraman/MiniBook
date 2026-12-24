@@ -700,6 +700,63 @@ import Testing
         model.disconnect()
     }
 
+    /// The first is refused in the end. What was done after it still waits, and the second goes with what was
+    /// down when it was made.
+    @Test func aPasteWaitsForTheOneBeforeIt() async throws {
+        let fixture = try fixture(mode: .explicit), sync = FailsTheFirstSend()
+        let model = try await connected(fixture)
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        model.clipboard.connected(sync, isEncrypted: true)
+        model.keyDown(.leftShift, source: .hardware)
+        model.paste("first", changeCount: nil)
+        try await waitUntil { sync.isHoldingASend }
+        model.keyUp(.leftShift, source: .hardware)
+        model.tapModifier(.option)
+        model.paste("second", changeCount: nil)
+        model.insertText("q")
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(session.receivedInput.compactMap(\.key?.key) == [.leftShift])
+        sync.failTheHeldSend()
+        try await waitUntil { session.receivedInput.last == .text("q") }
+        let keys = session.receivedInput.compactMap(\.key)
+        #expect(keys.filter { $0.key == .v }.map(\.modifiers) == [[.leftCommand, .leftOption], [.leftCommand, .leftOption]])
+        #expect(Set(keys.compactMap(\.key)).allSatisfy { key in keys.last { $0.key == key }?.phase == .up })
+    }
+
+    @Test func aPasteCutOffByTheEndOfItsSessionLeavesNothingDown() async throws {
+        let fixture = try fixture(mode: .explicit), sync = FailsTheFirstSend()
+        let model = try await connected(fixture)
+        let session = fixture.backend.sessions[0]
+        model.clipboard.connected(sync, isEncrypted: true)
+        model.keyDown(.leftShift, source: .hardware)
+        model.paste("first", changeCount: nil)
+        try await waitUntil { sync.isHoldingASend }
+        model.disconnect()
+        sync.failTheHeldSend()
+        try await Task.sleep(for: .milliseconds(50))
+        let keys = session.receivedInput.compactMap(\.key)
+        #expect(keys.map(\.key) == [.leftShift, .leftShift] && keys.last?.phase == .up)
+    }
+
+    @Test func aPasteOfALostSessionHoldsUpNothingInTheNext() async throws {
+        let fixture = try fixture(mode: .explicit), sync = FailsTheFirstSend()
+        let model = try await connected(fixture)
+        defer { model.disconnect() }
+        model.clipboard.connected(sync, isEncrypted: true)
+        model.paste("first", changeCount: nil)
+        try await waitUntil { sync.isHoldingASend }
+        model.insertText("old")
+        fixture.backend.sessions[0].simulateDisconnect(.connectionLost(detail: ""))
+        try await waitUntil { fixture.backend.sessions.count == 2 && model.phase == .connected }
+        let next = fixture.backend.sessions[1]
+        model.insertText("new")
+        #expect(next.receivedInput == [.text("new")])
+        sync.failTheHeldSend()
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(next.receivedInput == [.text("new")])
+    }
+
     @Test func keysTypedStraightAfterAPasteFollowIt() async throws {
         let fixture = try fixture(mode: .explicit)
         let model = try await connected(fixture)

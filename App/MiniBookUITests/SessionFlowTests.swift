@@ -470,12 +470,19 @@ final class SessionFlowTests: XCTestCase {
         app.element("key-Escape").tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "3 key presses"))
 
+        // Held and lifted, it is a press of its own and is not left on.
+        command.press(forDuration: 0.8)
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "4 key presses"))
+        XCTAssertEqual(command.value as? String, "Off")
+        app.typeText("d")
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “d”"))
+
         app.showAccessoryPage("Function Keys")
         app.element("key-F5").waitToExist().tap()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "4 key presses"))
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "5 key presses"))
         app.showAccessoryPage("More Keys")
         app.element("key-Page Down").waitToExist().tap()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "5 key presses"))
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "6 key presses"))
         app.element("accessory-page-keys").tap()
         app.element("key-Escape").waitToExist()
 
@@ -493,8 +500,9 @@ final class SessionFlowTests: XCTestCase {
         if app.windows.firstMatch.frame.width >= 375 {
             XCTAssertTrue(app.element("key-Right Arrow").waitToExist().isHittable)
         }
-        command.press(forDuration: 0.6, thenDragTo: app.element("key-Escape"))
+        command.press(forDuration: 0.05, thenDragTo: app.element("key-Escape"))
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "0 key presses"))
+        XCTAssertEqual(command.value as? String, "Off")
         app.revealAccessoryKey("accessory-paste")
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "0 key presses"))
         app.showAccessoryPage("Function Keys")

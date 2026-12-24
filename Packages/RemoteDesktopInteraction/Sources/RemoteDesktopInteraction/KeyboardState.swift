@@ -53,6 +53,13 @@ public struct KeyboardState: Sendable, Hashable {
         return modifiers
     }
 
+    /// Modifiers latched or held on screen, without those of a hardware keyboard.
+    public var onScreenModifiers: KeyModifiers {
+        presses.reduce(into: latchedModifiers) { modifiers, press in
+            if press.source == .onScreen, let flag = press.key.modifier { modifiers.formUnion(flag) }
+        }
+    }
+
     /// ``hardwareModifiers`` and ``latchedModifiers`` together: what a key pressed now would carry,
     /// and what belongs in ``InteractionContext/modifiers``.
     public var modifiers: KeyModifiers {

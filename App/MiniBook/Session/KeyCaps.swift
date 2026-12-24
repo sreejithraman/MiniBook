@@ -36,18 +36,13 @@ struct KeyCap<Label: View>: View {
     /// Whether a finger is on the key, when something else reads the touches (the Mac keyboard's
     /// deck). `nil`: the key reads its own.
     var pressed: Bool?
-    var onPress: () -> Void
-    enum Hold {
-        case tapOnly
-        case remoteKey(release: () -> Void)
-        case modifier(track: ((() -> Void)?) -> Void)
-    }
-    let hold: Hold
+    /// Presses the key without a finger on it, as VoiceOver does.
+    let press: () -> Void
+    /// A finger going down on the key, lifting, or being taken by a scroll, when the key reads its own.
+    var onTouch: (TouchSample.Phase) -> Void = { _ in }
     @ViewBuilder var label: Label
 
-    @State private var holdTask: Task<Void, Never>?
-    @State private var held = false
-    @State private var consumedTap = false
+    @State private var isTouched = false
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -56,15 +51,17 @@ struct KeyCap<Label: View>: View {
             if let pressed {
                 laptopKey(down: pressed)
                     .accessibilityElement()
-                    .accessibilityAction { activate() }
+                    .accessibilityAction { press() }
             } else {
+                // Its action, which means the finger lifted on it, comes ahead of the end of its press.
                 Button {
-                    if !consumedTap { activate() }
-                    consumedTap = false
+                    if isTouched { endTouch(.ended) } else { press() }
                 } label: { label }
-                .buttonStyle(KeyCapButtonStyle(tone: tone, pressing: setPressing))
-                .accessibilityAction { activate() }
-                .onDisappear { setPressing(false) }
+                .buttonStyle(KeyCapButtonStyle(tone: tone) { down in
+                    if down { beginTouch() } else { endTouch(.cancelled) }
+                })
+                .accessibilityAction { press() }
+                .onDisappear { endTouch(.cancelled) }
             }
         }
         .accessibilityLabel(accessibilityName)
@@ -95,39 +92,19 @@ struct KeyCap<Label: View>: View {
             .contentShape(.rect)
     }
 
-    /// A tap fires on release. A stationary hold starts key repeat and consumes the
-    /// eventual button action, even if the finger lifts before the first repeat.
-    private func setPressing(_ pressing: Bool) {
-        if case .tapOnly = hold { return }
-        if pressing { consumedTap = false }
-        if case .modifier(let track) = hold {
-            if pressing { track { consumedTap = true } }
-            else { track(nil) }
-            return
-        }
-        holdTask?.cancel()
-        holdTask = nil
-        if pressing {
-            holdTask = Task {
-                try? await Task.sleep(for: .milliseconds(240))
-                guard !Task.isCancelled else { return }
-                held = true
-                consumedTap = true
-                onPress()
-            }
-        } else if held, case .remoteKey(let release) = hold {
-            held = false
-            release()
-        }
+    private func beginTouch() {
+        isTouched = true
+        onTouch(.began)
     }
 
-    private func activate() {
-        onPress()
-        if case .remoteKey(let release) = hold { release() }
+    private func endTouch(_ phase: TouchSample.Phase) {
+        guard isTouched else { return }
+        isTouched = false
+        onTouch(phase)
     }
 }
 
-/// Use the system's pressed state so a scroll cancels both highlighting and key repeat.
+/// Use the system's pressed state so a scroll cancels both highlighting and the key.
 struct KeyCapButtonStyle: ButtonStyle {
     var tone: KeyTone = .control
     var pressing: ((Bool) -> Void)?
@@ -162,11 +139,11 @@ struct ModifierKeyCap: View {
             accessibilityName: name,
             accessibilityValue: state == .off ? String(localized: "Off") : state == .oneShot ? String(localized: "On for the next key") : String(localized: "Locked"),
             pressed: pressed,
-            onPress: {
+            press: {
                 if let deckKey { session.pressDeckKey(deckKey) }
                 else { session.tapModifier(modifier, side: side) }
             },
-            hold: .modifier { session.trackAccessoryModifier(modifier, onChord: $0) }
+            onTouch: { session.touchAccessoryKey(modifier.key ?? .function, $0) }
         ) {
             VStack(spacing: 0) {
                 Text(isSuper ? String(localized: "super") : deckKey?.label ?? modifier.symbol)
@@ -193,7 +170,7 @@ struct ModifierKeyCap: View {
     }
 }
 
-/// A key that sends one key code: down while pressed, up when let go.
+/// A key of the bar above the system keyboard that sends one key code: on a tap, or for as long as it is held.
 struct SessionKeyCap: View {
     let session: SessionModel
     let key: KeyCode
@@ -206,8 +183,11 @@ struct SessionKeyCap: View {
         KeyCap(
             tone: tone,
             accessibilityName: name,
-            onPress: { session.keyDown(key) },
-            hold: .remoteKey { session.keyUp(key) }
+            press: {
+                session.keyDown(key)
+                session.keyUp(key)
+            },
+            onTouch: { session.touchAccessoryKey(key, $0) }
         ) {
             AnyView(
                 Group {
