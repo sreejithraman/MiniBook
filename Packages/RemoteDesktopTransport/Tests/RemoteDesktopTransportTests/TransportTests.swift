@@ -8,6 +8,27 @@ import RemoteDesktopCore
 import Synchronization
 import Testing
 
+/// Starts `listener` and returns its port. On a busy Mac one can stay in `.setup` for good, which
+/// has to fail the test: a time limit only cancels it, and then waits.
+private func startedPort(of listener: NWListener) async throws -> UInt16 {
+    let (states, continuation) = AsyncStream<NWListener.State>.makeStream()
+    listener.stateUpdateHandler = { continuation.yield($0) }
+    listener.start(queue: .global())
+    let limit = Task {
+        try await Task.sleep(for: .seconds(20))
+        continuation.finish()
+    }
+    defer { limit.cancel() }
+    for await state in states {
+        switch state {
+        case .ready: return listener.port?.rawValue ?? 0
+        case .failed(let error): throw error
+        default: break
+        }
+    }
+    throw TransportError.other(detail: "the test's listener is still \(listener.state)")
+}
+
 /// A loopback TCP server that echoes what it receives and hangs up on "bye".
 private final class EchoServer: Sendable {
     let listener: NWListener
@@ -20,24 +41,7 @@ private final class EchoServer: Sendable {
             connection.start(queue: .global())
             Self.pump(connection)
         }
-        port = try await withCheckedThrowingContinuation { continuation in
-            let resumed = Mutex(false)
-            listener.stateUpdateHandler = { state in
-                switch state {
-                case .ready:
-                    if resumed.withLock({ let was = $0; $0 = true; return !was }) {
-                        continuation.resume(returning: listener.port?.rawValue ?? 0)
-                    }
-                case .failed(let error):
-                    if resumed.withLock({ let was = $0; $0 = true; return !was }) {
-                        continuation.resume(throwing: error)
-                    }
-                default:
-                    break
-                }
-            }
-            listener.start(queue: .global())
-        }
+        port = try await startedPort(of: listener)
     }
 
     private static func pump(_ connection: NWConnection) {
@@ -129,18 +133,7 @@ private final class GreetingServer: Sendable {
             connection.start(queue: .global())
             connection.send(content: greeting, completion: .idempotent)
         }
-        self.port = try await withCheckedThrowingContinuation { continuation in
-            let resumed = Mutex(false)
-            listener.stateUpdateHandler = { state in
-                let result: Result<UInt16, any Error>? = switch state {
-                case .ready: .success(listener.port?.rawValue ?? 0)
-                case .failed(let error): .failure(error)
-                default: nil
-                }
-                if let result, resumed.withLock({ let was = $0; $0 = true; return !was }) { continuation.resume(with: result) }
-            }
-            listener.start(queue: .global())
-        }
+        self.port = try await startedPort(of: listener)
     }
 
     deinit {

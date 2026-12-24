@@ -374,6 +374,56 @@ import Testing
         #expect(await count == 0 && !scripted.current.isAsleep)
     }
 
+    /// A connection that had already ended is no sign that the Mac fell asleep.
+    @Test func aMacWhoseConnectionHadEndedIsNotTakenToBeAsleep() async throws {
+        let scripted = ScriptedMac(), isClosed = Mutex(false)
+        let desk = MacDesk(clock: SystemClock())
+        desk.connect(Shell { command in
+            if isClosed.withLock({ $0 }) { throw TransportError.closed }
+            return scripted.run(command)
+        })
+        #expect(await desk.look())
+        isClosed.withLock { $0 = true }
+        #expect(await sleeps(desk) == 0 && !desk.isGoingToSleep && !scripted.current.isAsleep)
+        #expect(desk.state == nil, "there is nothing to put to sleep until it is back")
+    }
+
+    /// Found by a change that was on its way first.
+    @Test func aConnectionThatEndsWithTheChangeBeforeSleepIsNotAMacAsleep() async throws {
+        let scripted = ScriptedMac()
+        let desk = MacDesk(clock: SystemClock())
+        desk.connect(Shell { command in
+            if command.contains("open -b") { throw TransportError.closed }
+            return scripted.run(command)
+        })
+        #expect(await desk.look())
+        desk.activate("com.apple.mail")
+        #expect(await sleeps(desk) == 0 && !scripted.current.isAsleep)
+    }
+
+    /// Asked for while the Mac is being asked whether it still answers.
+    @Test func aChangeAskedForJustAfterSleepStillComesFirst() async throws {
+        let scripted = ScriptedMac(), isHeld = Mutex(false), held = Mutex(0)
+        let desk = MacDesk(clock: SystemClock())
+        desk.connect(Shell { command in
+            let isLook = command == MacCommand.look.commandLine
+            if isLook, isHeld.withLock({ $0 }) { held.withLock { $0 += 1 } }
+            while isLook, isHeld.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(5)) }
+            if command.contains("open -b") { try await Task.sleep(for: .milliseconds(100)) }
+            return scripted.run(command)
+        })
+        #expect(await desk.look())
+        isHeld.withLock { $0 = true }
+        async let count = sleeps(desk)
+        try await waitUntil { held.withLock { $0 } == 1 }
+        desk.activate("com.apple.mail")
+        isHeld.withLock { $0 = false }
+        #expect(await count == 1)
+        let asked = scripted.current.asked
+        let change = try #require(asked.firstIndex { $0.contains("open -b") })
+        #expect(change < (try #require(asked.firstIndex { $0.contains("pmset sleepnow") })))
+    }
+
     /// The Mac can be asleep before its answer gets out. Until that is settled it is asked nothing,
     /// which could wake it.
     @Test func aMacThatFallsAsleepWithoutAnAnswerIsAskedNothingMore() async throws {
@@ -1102,8 +1152,9 @@ import Testing
     }
 
     /// A session showing apps whose Mac answers with `shell`, and pauses before it reconnects by itself.
-    private func showingApps(reconnectingAfter delay: Duration = .milliseconds(10), shell: @escaping @Sendable (String) async throws -> Data) async throws -> (SessionModel, Fixture, ScriptedSSHConnector) {
+    private func showingApps(from scenarios: [SimulationScenario]? = nil, reconnectingAfter delay: Duration = .milliseconds(10), shell: @escaping @Sendable (String) async throws -> Data) async throws -> (SessionModel, Fixture, ScriptedSSHConnector) {
         var fixture = try Self.fixture()
+        if let scenarios { fixture.backend = RecordingBackend(scenarios) }
         fixture.reconnection.initialDelay = delay
         fixture.reconnection.maximumDelay = delay
         var server = ScriptedSSHConnector.Server()
@@ -1181,6 +1232,91 @@ import Testing
         try await waitUntil { model.phase == .ended(.userInitiated) }
         try await Task.sleep(for: .milliseconds(2300))
         #expect(fixture.backend.attempts == 1 && model.phase == .ended(.userInitiated))
+    }
+
+    /// Nor does the connection for its apps stay open where the session had ended by then, by the Mac's
+    /// hand or after the last try to get it back. Nothing dials the Mac again until the user does.
+    @Test(arguments: [DisconnectReason.remoteClosed(detail: nil), .connectionLost(detail: "")])
+    func nothingIsLeftOpenToAMacThatFellAsleepAfterItsSession(reason: DisconnectReason) async throws {
+        let scripted = ScriptedMac(), isHeld = Mutex(true)
+        let (model, fixture, connector) = try await showingApps(from: [Self.mac(), Self.unreachable]) { command in
+            let answer = scripted.run(command)
+            while command.contains("pmset sleepnow"), isHeld.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(5)) }
+            return answer
+        }
+        defer { model.disconnect() }
+        let logins = connector.logins.count
+        model.sleepMac()
+        try await waitUntil { scripted.current.isAsleep }
+        fixture.backend.sessions[0].simulateDisconnect(reason)
+        try await waitUntil {
+            switch model.phase {
+            case .ended, .failed: true
+            default: false
+            }
+        }
+        #expect(model.files.isSignedIn, "a file may still be on its way over it")
+        let attempts = fixture.backend.attempts
+        isHeld.withLock { $0 = false }
+        try await waitUntil { !model.files.isSignedIn }
+        #expect(model.phase == .ended(.userInitiated))
+        model.sceneDidResignActive()
+        model.sceneDidEnterBackground()
+        model.sceneWillEnterForeground()
+        model.sceneDidBecomeActive()
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(fixture.backend.attempts == attempts && connector.logins.count == logins)
+    }
+
+    /// The user wants the Mac after all, and sees what comes of that rather than of the sleep.
+    @Test func connectingAgainBeforeTheMacHasSaidItIsAsleepIsLeftAlone() async throws {
+        let scripted = ScriptedMac(), isHeld = Mutex(true), answered = Mutex(false)
+        let (model, fixture, _) = try await showingApps(from: [Self.mac(), Self.unreachable]) { command in
+            let answer = scripted.run(command)
+            guard command.contains("pmset sleepnow") else { return answer }
+            while isHeld.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(5)) }
+            answered.withLock { $0 = true }
+            return answer
+        }
+        defer { model.disconnect() }
+        model.sleepMac()
+        try await waitUntil { scripted.current.isAsleep }
+        fixture.backend.sessions[0].simulateDisconnect(.remoteClosed(detail: nil))
+        try await waitUntil { if case .ended = model.phase { true } else { false } }
+        model.reconnect()
+        try await waitUntil { if case .failed = model.phase { true } else { false } }
+        isHeld.withLock { $0 = false }
+        try await waitUntil { answered.withLock { $0 } && !model.macDesk.isGoingToSleep }
+        guard case .failed = model.phase else {
+            Issue.record("expected the failure, got \(model.phase)")
+            return
+        }
+    }
+
+    private static var unreachable: SimulationScenario {
+        var scenario = fastScenario()
+        scenario.failure = (.reachingHost, .unreachable(host: "test.local", detail: ""))
+        return scenario
+    }
+
+    /// Asked to sleep over a connection that had just ended, the Mac is up: its session goes on, and its
+    /// apps come back.
+    @Test func sleepOverAConnectionThatHadEndedKeepsTheSession() async throws {
+        let scripted = ScriptedMac(), isClosed = Mutex(false)
+        let (model, _, connector) = try await showingApps { command in
+            if isClosed.withLock({ $0 }) { throw TransportError.closed }
+            return scripted.run(command)
+        }
+        defer { model.disconnect() }
+        model.setDeckPage(.apps)
+        model.macDesk.beginWatching()
+        defer { model.macDesk.endWatching() }
+        // The next connection works.
+        connector.server.shell = { scripted.run($0) }
+        isClosed.withLock { $0 = true }
+        model.sleepMac()
+        try await waitUntil { connector.logins.count == 2 && model.canSleepMac }
+        #expect(model.phase == .connected && !scripted.current.isAsleep)
     }
 
     /// Asked to sleep over a connection that could not carry it, the Mac is up: the session goes on,
