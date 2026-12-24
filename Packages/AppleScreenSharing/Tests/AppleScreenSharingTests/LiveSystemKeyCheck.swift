@@ -158,8 +158,9 @@ struct LiveSystemKeyCheck {
         private(set) var last: Picture
         /// The most any look differed from the reference.
         private(set) var peak = 0.0
-        /// When the quiet began.
-        private(set) var lastMove = Duration.zero
+        /// When the quiet began, and until when it is known to have lasted.
+        private var lastMove = Duration.zero
+        private var lastSeen = Duration.zero
         /// The last look that counted as a move. Later ones are compared with it, so that a fade too
         /// slow to show between two looks still adds up.
         private var moved: Picture
@@ -174,25 +175,27 @@ struct LiveSystemKeyCheck {
             moved = last
         }
 
-        /// Takes the picture and compares it. That can take longer than `quiet` on a busy host, and
-        /// what the screen does meanwhile is only seen afterwards, so it is no part of the quiet.
+        /// Comparing can take longer than `quiet` on a busy host. What the screen does meanwhile only
+        /// shows at the next look, so an unmoved picture tells of the time it was taken, no later.
         mutating func look(at frame: DisplayFrame, clock: () -> Duration) {
-            let start = clock()
+            lastSeen = clock()
             last = Picture(frame)
             peak = max(peak, change(reference, last, menuBar: menuBar))
-            // A blinking caret stays under 2.
-            if change(moved, last, menuBar: menuBar) > 2 {
-                moved = last
-                lastMove = clock()
-            } else {
-                lastMove += clock() - start
-            }
+            // A blinking caret stays under 3.
+            guard change(moved, last, menuBar: menuBar) > 3 else { return }
+            moved = last
+            lastMove = clock()
         }
+
+        /// No frame came until `time`.
+        mutating func nothingCame(until time: Duration) { lastSeen = time }
 
         /// When to stop if nothing more comes.
         var end: Duration { expectsChange && peak <= visibleChange ? limit : min(limit, lastMove + quiet) }
 
-        func isStill(at time: Duration) -> Bool { time - lastMove >= quiet }
+        var isStill: Bool { lastSeen - lastMove >= quiet }
+
+        func isDone(at time: Duration) -> Bool { time >= limit || isStill && lastSeen >= end }
     }
 
     /// A frame with the colours of every second pixel each way, read once to be compared more than
@@ -231,14 +234,18 @@ struct LiveSystemKeyCheck {
     static func watch(_ frames: FrameMailbox, from reference: Picture, showing: Picture? = nil, expectsChange: Bool = false, menuBar: Bool = false, quiet: Duration, limit: Duration) async -> (last: Picture, peak: Double, isStill: Bool) {
         let start = ContinuousClock.now
         var settling = Settling(from: reference, showing: showing, expectsChange: expectsChange, menuBar: menuBar, quiet: quiet, limit: limit)
-        while true {
-            let left = settling.end - (ContinuousClock.now - start)
-            guard left > .zero, let frame = await LiveAppleScreenSharingTests.frame(from: frames, within: left) else { break }
+        while !settling.isDone(at: ContinuousClock.now - start) {
+            // At least a moment, for a frame that came while the last was compared.
+            let left = max(settling.end - (ContinuousClock.now - start), .milliseconds(50))
+            guard let frame = await LiveAppleScreenSharingTests.frame(from: frames, within: left) else {
+                settling.nothingCame(until: ContinuousClock.now - start)
+                break
+            }
             settling.look(at: frame) { ContinuousClock.now - start }
             // A few looks a second are enough to catch something drawn; every frame is too slow.
             try? await Task.sleep(for: .milliseconds(150))
         }
-        return (settling.last, settling.peak, settling.isStill(at: ContinuousClock.now - start))
+        return (settling.last, settling.peak, settling.isStill)
     }
 
     /// A change above this is something drawn: Mission Control, a panel or a HUD. On a macOS 27.3
@@ -357,9 +364,9 @@ struct LiveSystemKeyCheck {
             try await Task.sleep(for: .seconds(3))
             // The first frame is the whole screen; after it, frames come only with changes.
             let first = Picture(try #require(await LiveAppleScreenSharingTests.frame(from: frames, within: .seconds(10))))
-            let (before, _, wasStill) = await Self.watch(frames, from: first, menuBar: probe.showsInMenuBar, quiet: .seconds(1), limit: .seconds(20))
             // Two readings alike: windows can still be finding their places after a login.
             let stateBefore = await steady()
+            let (before, _, wasStill) = await Self.watch(frames, from: first, menuBar: probe.showsInMenuBar, quiet: .seconds(1), limit: .seconds(20))
             // Read just before the key goes, so that nothing else's change counts as the key's.
             let original = probe.watches?.read()
             var settingBefore = original
@@ -970,22 +977,23 @@ struct LiveSystemKeyCheck {
         #expect(settling.end == .seconds(9))
         settling.look(at: Self.frame(41)) { .seconds(8) }
         #expect(settling.end == .seconds(9), "a caret's blink")
-        #expect(settling.isStill(at: .seconds(9)))
+        #expect(!settling.isDone(at: .seconds(8)))
+        settling.nothingCame(until: .seconds(9))
+        #expect(settling.isStill && settling.isDone(at: .seconds(9)))
         #expect(settling.peak == 41)
     }
 
     @Test func aFadeOfStepsTooSmallToCountStillAddsUp() {
         var settling = LiveSystemKeyCheck.Settling(from: Self.picture(0), quiet: .seconds(4), limit: .seconds(60))
         for level in UInt8(1)...30 { settling.look(at: Self.frame(level)) { .seconds(Int(level)) } }
-        #expect(settling.lastMove == .seconds(30))
-        #expect(settling.end == .seconds(34))
+        #expect(settling.end == .seconds(32), "every fourth step counts, the last at 28")
     }
 
     @Test func aScreenThatKeepsMovingEndsAtTheLimitAndIsNotStill() {
         var settling = LiveSystemKeyCheck.Settling(from: Self.picture(0), quiet: .seconds(2), limit: .seconds(5))
         for second in 1...4 { settling.look(at: Self.frame(second.isMultiple(of: 2) ? 0 : 8)) { .seconds(second) } }
         #expect(settling.end == .seconds(5))
-        #expect(!settling.isStill(at: .seconds(5)))
+        #expect(settling.isDone(at: .seconds(5)) && !settling.isStill)
     }
 
     /// On a busy host one look can take longer than the quiet it waits for.
@@ -998,8 +1006,23 @@ struct LiveSystemKeyCheck {
         look(40, from: 0, to: 3)
         #expect(settling.end == .seconds(4), "a move")
         look(40, from: 3, to: 6)
-        #expect(settling.end == .seconds(7), "no move, but nobody was watching")
-        #expect(!settling.isStill(at: .seconds(6)))
+        #expect(!settling.isDone(at: .seconds(6)), "unmoved at 3, but nobody has looked since")
+        look(41, from: 6, to: 9)
+        #expect(settling.isStill && settling.isDone(at: .seconds(9)), "still unmoved at 6, a caret or not")
+    }
+
+    @Test func aCaretThatNeverStopsBlinkingIsNoMovement() async {
+        let frames = FrameMailbox()
+        let caret = Task {
+            var isOn = false
+            while (try? await Task.sleep(for: .milliseconds(20))) != nil {
+                isOn.toggle()
+                frames.publish(Self.frame(isOn ? 42 : 40))
+            }
+        }
+        let seen = await LiveSystemKeyCheck.watch(frames, from: Self.picture(40), quiet: .milliseconds(500), limit: .seconds(600))
+        caret.cancel()
+        #expect(seen.isStill)
     }
 
     @Test func watchingEndsOnceWhatTheKeyDrewIsStill() async {
