@@ -1602,15 +1602,17 @@ public final class SessionModel: Identifiable {
     }
 
     /// The Mac that `asleep` was a session with has been put to sleep. The session may have been lost
-    /// meanwhile, and be on its way back.
+    /// meanwhile, and be on its way back, or over with the connection for Files still open.
     private func endAsleep(_ asleep: any RemoteSession) {
         switch phase {
         case .connected where session === asleep: break
-        case .reconnecting: break
+        case .reconnecting, .ended, .failed: break
         default: return
         }
         connectTask?.cancel()
         connectTask = nil
+        networkWatch?.cancel()
+        networkWatch = nil
         attempt += 1
         heldReconnect = nil
         endResuming()
