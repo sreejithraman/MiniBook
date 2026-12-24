@@ -200,8 +200,11 @@ import Testing
         let deck = try await Deck()
         defer { deck.model.disconnect() }
         deck.touch(.began, "function", finger: 1)
+        // The top row shows its F-keys by this.
+        try await waitUntil { deck.model.isFunctionOn }
         for id in ["f3", "leftArrow", "f6", "rightArrow"] { deck.tap(id) }
         deck.touch(.ended, "function", finger: 1)
+        #expect(!deck.model.isFunctionOn)
         #expect(deck.keys.filter { $0.phase == .down }.map(\.key) == [.f3, .home, .f6, .end])
         #expect(deck.down.isEmpty && deck.model.uiState.modifiers.isEmpty)
         deck.tap("leftArrow")

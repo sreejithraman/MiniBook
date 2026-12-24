@@ -425,6 +425,8 @@ private struct FadesWhileTyping: ViewModifier {
         content
             .opacity(isFaded && mayFade ? 0.35 : 1)
             .animation(reduceMotion ? nil : .easeOut(duration: isFaded ? 0.5 : 0.15), value: isFaded)
+            // The gaps between the islands bring it back too.
+            .contentShape(.rect)
             // Beside the controls' own gestures: the touch that brings the row back also does its work.
             .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in wake() }, including: isFaded ? .all : .subviews)
             .onChange(of: pressed) { old, new in
@@ -454,7 +456,8 @@ private struct PreviousTarget: Equatable {
     var page: DeckPage?
 }
 
-/// Glass over the picture. On the deck it is a tile like the keys, around those that mark its controls.
+/// Glass over the picture, and on the deck a flat tile as its keys are. Its corners are around those of a
+/// ``ToolbarTile`` in it.
 private struct IslandSurface: ViewModifier {
     let isFloating: Bool
 

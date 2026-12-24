@@ -95,7 +95,7 @@ struct MacKeyboardView: View {
             ) {
                 if case .system(let system) = key.role {
                     SystemKeyLegend(systemImage: system.systemImage, functionLabel: key.label,
-                                    isFunction: session.uiState.modifiers.isActive(.function))
+                                    isFunction: session.isFunctionOn)
                 } else {
                     // Dimmed, a lone symbol such as delete's needs more size than a word such as esc.
                     let isSymbol = key.label.count == 1

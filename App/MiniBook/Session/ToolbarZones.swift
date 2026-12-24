@@ -550,7 +550,8 @@ struct PinnedKeysButton: View {
             .frame(maxWidth: .infinity, alignment: isLarge ? .leading : .center)
             // Room for a name on two lines, so that every key is as tall.
             .frame(minHeight: isLarge ? 44 : cell * 0.9)
-            .background(.white.opacity(isOn ? 0.3 : 0.12), in: .rect(cornerRadius: 12))
+            .background(.white.opacity(0.12), in: .rect(cornerRadius: 12))
+            .overlay(alignment: .bottom) { if isOn { ToolbarDot() } }
             .contentShape(.rect)
         }
         .buttonStyle(StripButtonStyle())

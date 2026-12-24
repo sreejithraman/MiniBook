@@ -150,7 +150,7 @@ private struct DeckPanel: View {
             ZStack(alignment: .topLeading) {
                 if sharesSurface {
                     ForEach(layout.trackpadRegions, id: \.self) { region in
-                        TrackpadSurface(hasHint: region.width >= 240 && region.height >= 136).placed(at: region)
+                        TrackpadSurface(hasHint: region.width >= 240).placed(at: region)
                     }
                     Group {
                         if let cardsHeight, session.trackpadPage == .apps {
@@ -172,7 +172,7 @@ private struct DeckPanel: View {
                         TrackpadSurface().opacity(growth)
                     }
                 } else {
-                    TrackpadSurface(hasHint: proxy.size.width >= 240 && proxy.size.height >= 136).transition(.opacity)
+                    TrackpadSurface(hasHint: proxy.size.width >= 240).transition(.opacity)
                 }
                 InputCapture(
                     session: session,
@@ -226,14 +226,22 @@ private struct TrackpadHint: View {
     static let usedKey = "trackpad.hasBeenUsed"
 
     var body: some View {
-        VStack(spacing: 6) {
-            Image(systemName: "hand.draw")
-                .font(.title2)
-                .padding(.bottom, 4)
-            Text("Tap to click")
-                .font(.subheadline.weight(.medium))
-            Text("Slide two fingers to scroll")
-                .font(.footnote)
+        ViewThatFits(in: .vertical) {
+            VStack(spacing: 6) {
+                Image(systemName: "hand.draw")
+                    .font(.title2)
+                    .padding(.bottom, 4)
+                Text("Tap to click")
+                    .font(.subheadline.weight(.medium))
+                Text("Slide two fingers to scroll")
+                    .font(.footnote)
+            }
+            .padding(.vertical, 16)
+            // Below the keys there is often room for only a line.
+            Label("Tap to click", systemImage: "hand.draw")
+                .font(.footnote.weight(.medium))
+                .padding(.vertical, 8)
+            Color.clear
         }
         .multilineTextAlignment(.center)
         .foregroundStyle(Color.supportingText)

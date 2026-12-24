@@ -1275,7 +1275,7 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 clicks"))
     }
 
-    /// The first touch on the row, dimmed by the typing, also does its work.
+    /// Typing dims the row. The touch that brings it back also does its work.
     @MainActor
     func testTheLaptopRowLeavesOutTheKeyboardsKeysAndStillTakesATapWhileTyping() {
         let app = openSessionForControls(docked: true)

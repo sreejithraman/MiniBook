@@ -21,7 +21,7 @@ enum KeyTone {
     static let flatFill = Color.primary.opacity(0.075)
 
     func fill(isPressed: Bool, isFlat: Bool, accent: SessionAccent, in colorScheme: ColorScheme) -> AnyShapeStyle {
-        if self == .active { return AnyShapeStyle(accent.tile) }
+        if self == .active { return AnyShapeStyle(isPressed ? accent.tile.mix(with: accent.solid, by: 0.4) : accent.tile) }
         if isFlat { return AnyShapeStyle(isPressed ? Color.primary.opacity(0.26) : Self.flatFill) }
         let dark = colorScheme == .dark
         return switch (self, isPressed) {
@@ -93,8 +93,27 @@ struct KeyCap<Label: View>: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .foregroundStyle(tone.legend(isPressed: down, accent: accent))
             .background(tone.fill(isPressed: down, isFlat: true, accent: accent, in: colorScheme), in: .rect(cornerRadius: KeyTone.cornerRadius))
+            .flatOutline()
             .animation(reduceMotion || down ? nil : .easeOut(duration: 0.22), value: down)
             .contentShape(.rect)
+    }
+}
+
+extension View {
+    /// Draws the edge of a flat tile for those who ask for more contrast than its faint fill has.
+    func flatOutline(_ isFlat: Bool = true) -> some View { modifier(FlatOutline(isFlat: isFlat)) }
+}
+
+private struct FlatOutline: ViewModifier {
+    let isFlat: Bool
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    func body(content: Content) -> some View {
+        content.overlay {
+            if isFlat, contrast == .increased {
+                RoundedRectangle(cornerRadius: KeyTone.cornerRadius).strokeBorder(.primary.opacity(0.6)).allowsHitTesting(false)
+            }
+        }
     }
 }
 
@@ -162,6 +181,7 @@ struct KeyCapButtonStyle: ButtonStyle {
             .foregroundStyle(tone == .active ? accent.glyph : Color.primary)
             .background(tone.fill(isPressed: isPressed, isFlat: isFlat, accent: accent, in: colorScheme),
                         in: .rect(cornerRadius: isFlat ? KeyTone.cornerRadius : 6))
+            .flatOutline(isFlat)
             .shadow(color: .black.opacity(isFlat || colorScheme == .dark ? 0 : 0.25), radius: 0, y: 1)
             .contentShape(.rect)
     }

@@ -40,7 +40,7 @@ struct ToolbarTile: View {
     let fill: Color
 
     var body: some View {
-        RoundedRectangle(cornerRadius: KeyTone.cornerRadius).fill(fill).padding(4)
+        RoundedRectangle(cornerRadius: KeyTone.cornerRadius).fill(fill).flatOutline().padding(4)
     }
 }
 

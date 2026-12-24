@@ -3549,10 +3549,13 @@ public final class SessionModel: Identifiable {
         return held.hasShift || capitalized ? shifted : key.label
     }
 
+    /// fn is latched or held, on screen or on a hardware keyboard, so the top row sends its F-keys.
+    public var isFunctionOn: Bool { keyboard.modifiers.contains(.function) }
+
     /// What assistive technologies call a deck key: a top-row key is its F-key while fn is in
     /// effect, because that is what it then sends.
     public func deckAccessibilityName(for key: MacKeyboardLayout.Key) -> String {
-        if case .system = key.role, keyboard.modifiers.contains(.function) { return key.label }
+        if case .system = key.role, isFunctionOn { return key.label }
         return key.accessibilityName
     }
 
