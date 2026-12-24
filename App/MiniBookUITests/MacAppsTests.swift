@@ -66,7 +66,9 @@ final class MacAppsTests: XCTestCase {
         XCTAssertTrue(app.element("mac-battery").waitForExistence(timeout: 10))
         let page = app.element("mac-apps").frame
         for id in ["mac-battery", "mac-apps-hide", "mac-apps-quit", "mac-apps-spotlight", "mac-apps-missionControl", "mac-sleep"] {
-            XCTAssertTrue(page.insetBy(dx: -1, dy: -1).contains(app.element(id).frame), id)
+            let frame = app.element(id).frame
+            XCTAssertTrue(page.insetBy(dx: -1, dy: -1).contains(frame), id)
+            if id != "mac-battery" { XCTAssertTrue(frame.width >= 43.5 && frame.height >= 43.5, "\(id) is \(frame.size)") }
         }
         app.buttons["mac-sleep"].tap()
         app.buttons["mac-sleep-confirm"].firstMatch.waitToExist().tap()

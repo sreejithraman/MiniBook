@@ -238,7 +238,9 @@ struct MacAppsPage: View {
         let hasStatus = state != nil && (showsMap || cardsHeight == 0)
         return HStack(spacing: Self.spacing) {
             if hasStatus, let battery = state?.battery {
-                MacBattery(battery: battery, showsState: false).padding(.horizontal, 4).fixedSize()
+                // One key more than under the map leaves less width for it.
+                let isStacked = !showsMap
+                MacBattery(battery: battery, showsState: false, isStacked: isStacked).padding(.horizontal, isStacked ? 0 : 4).fixedSize()
             }
             if state == nil || !showsMap {
                 action(.appSwitcher, title: "Switch", icon: "command")
@@ -329,16 +331,20 @@ private struct MacBattery: View {
     let battery: MacState.Battery
     /// Says that it is charging in words, beside the symbol.
     let showsState: Bool
+    /// The symbol is above the percentage.
+    var isStacked = false
 
     var body: some View {
         HStack(spacing: 8) {
-            Label {
-                Text(Double(battery.percent) / 100, format: .percent)
-                    .monospacedDigit()
-            } icon: {
-                Image(systemName: symbol(for: battery))
+            let symbol = Image(systemName: symbol(for: battery))
+            let percent = Text(Double(battery.percent) / 100, format: .percent).monospacedDigit()
+            Group {
+                if isStacked {
+                    VStack(spacing: 2) { symbol; percent }
+                } else {
+                    Label { percent } icon: { symbol }.labelIconToTitleSpacing(4)
+                }
             }
-            .labelIconToTitleSpacing(4)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Battery")
             .accessibilityValue(value(of: battery))
