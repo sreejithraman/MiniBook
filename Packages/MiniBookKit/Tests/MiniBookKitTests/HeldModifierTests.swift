@@ -600,6 +600,19 @@ import Testing
         #expect(!model.uiState.isAccessoryModifierHeld)
     }
 
+    /// A finger may rest on the bar before it scrolls it, and the bar tells of it at once.
+    @Test(arguments: ["leftCommand", "f"])
+    func aFingerRestingOnTheBarHoldsItsKeyOnlyLater(id: String) throws {
+        var touches = DeckTouchRecognizer()
+        let key = try #require(MacKeyboardLayout.ansi.key(withID: id))
+        touches.press(key, finger: -1, at: 0)
+        #expect(touches.advance(to: 0.45).isEmpty)
+        #expect(touches.lift(finger: -1, cancelled: true, at: 0.46).isEmpty)
+        touches.press(key, finger: -1, at: 1)
+        #expect(touches.advance(to: 1.5) == [.keyDown(key)])
+        #expect(touches.lift(finger: -1, cancelled: true, at: 1.6) == [.keyUp(key)])
+    }
+
     /// Dictated words are words, whatever is held.
     @Test func forgettingModifiersLeavesTheirFingersNothingToDo() {
         var touches = DeckTouchRecognizer()
