@@ -59,6 +59,9 @@ public final class ComputerRepository {
     private var context: ModelContext { container.mainContext }
     /// Called after a change to the list of computers is saved, but not one to a picture or MAC address alone.
     public var onChange: (() -> Void)?
+    /// Called when a computer is deleted, or saved with another address, where another machine may be: what
+    /// was kept of the one before goes.
+    var onForgotten: ((UUID) -> Void)?
     /// Writes changes to disk, which tests make fail, as they do reading them.
     var commit: (ModelContext) throws -> Void = { try $0.save() }
     var fetch: (ModelContext, FetchDescriptor<SavedComputer>) throws -> [SavedComputer] = { try $0.fetch($1) }
@@ -95,8 +98,11 @@ public final class ComputerRepository {
 
     /// Inserts or updates.
     public func save(_ configuration: ComputerConfiguration, now: Date) {
-        _ = set(configuration, in: model(id: configuration.id), now: now)
+        let existing = model(id: configuration.id)
+        let isMoved = existing.map { Self.isMoved($0, by: configuration) } ?? false
+        _ = set(configuration, in: existing, now: now)
         saveChanges()
+        if isMoved { onForgotten?(configuration.id) }
     }
 
     /// The saved computer, for ``saveOrUndo(_:in:now:)``; `nil` when there is none. Throws when it can't be read.
@@ -108,6 +114,7 @@ public final class ComputerRepository {
     /// Updates `existing`, or inserts a computer without one. When it fails, everything stays as it was.
     func saveOrUndo(_ configuration: ComputerConfiguration, in existing: SavedComputer?, now: Date) throws {
         let before = existing.map { ($0.configurationData, $0.name, $0.remoteName, $0.kindRaw) }
+        let isMoved = existing.map { Self.isMoved($0, by: configuration) } ?? false
         let computer = set(configuration, in: existing, now: now)
         do {
             try commit(context)
@@ -120,11 +127,16 @@ public final class ComputerRepository {
             throw error
         }
         onChange?()
+        if isMoved { onForgotten?(configuration.id) }
+    }
+
+    private static func isMoved(_ computer: SavedComputer, by configuration: ComputerConfiguration) -> Bool {
+        computer.configuration?.remoteDesktopRoute != configuration.remoteDesktopRoute
     }
 
     private func set(_ configuration: ComputerConfiguration, in existing: SavedComputer?, now: Date) -> SavedComputer {
         if let existing {
-            if existing.configuration?.remoteDesktopRoute != configuration.remoteDesktopRoute {
+            if Self.isMoved(existing, by: configuration) {
                 // Another address may be another machine, with a name of its own.
                 existing.remoteName = nil
                 existing.kindRaw = nil
@@ -141,6 +153,7 @@ public final class ComputerRepository {
         guard let existing = model(id: id) else { return }
         context.delete(existing)
         saveChanges()
+        onForgotten?(id)
     }
 
     /// Notes a successful connection. A blank `remoteName` keeps the one from before, and so does
