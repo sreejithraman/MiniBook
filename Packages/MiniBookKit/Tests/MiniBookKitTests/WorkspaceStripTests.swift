@@ -185,6 +185,17 @@ import Testing
         ("accent_2 = \"#000000\"\naccent=\"#7aa2f7\"", nil, "#7aa2f7"), ("accent = \"#7aa2f7ff\"", nil, nil), ("accent = \"#7aa2f7 x\"", nil, nil), ("accent = \"teal\"", nil, nil),
         (nil, "accent = \"#7daea3\"", "#7daea3"), ("accent = \"#7aa2f7\"", "accent = \"#7daea3\"", "#7aa2f7"), ("cursor = \"#c0caf5\"", "accent = \"#7daea3\"", nil), (nil, nil, nil),
     ] as [(String?, String?, String?)]) func theCommandLineWorksInARealShell(shell: String, theme: (file: String?, older: String?, accent: String?)) throws {
+        try checkCommandLine(shell: shell, theme: theme, blocks: (2, nil), current: 1)
+    }
+
+    /// Omarchy 4.6 keeps the monitors' blocks in another file than 4.5, whose own stays behind. Omarchy 4.0
+    /// has none, as its monitors share their workspaces.
+    @Test(arguments: [(2, nil, 1), (nil, 2, 1), (2, 7, 1), (nil, nil, 21)] as [(Int?, Int?, Int)])
+    func theMonitorsBlockIsReadWhereverOmarchyKeepsIt(block: Int?, older: Int?, current: Int) throws {
+        try checkCommandLine(shell: "/bin/sh", theme: (nil, nil, nil), blocks: (block, older), current: current)
+    }
+
+    private func checkCommandLine(shell: String, theme: (file: String?, older: String?, accent: String?), blocks: (block: Int?, older: Int?), current: Int) throws {
         let home = FileManager.default.temporaryDirectory.appending(path: "omarchy-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: home) }
         let tools = home.appending(path: "bin"), omarchy = home.appending(path: ".local/state/omarchy")
@@ -207,7 +218,11 @@ import Testing
             ("monitors", #"[{"name":"DP-1","focused":true,"activeWorkspace":{"id":21}}]"#),
             ("activewindow", #"{"address":"0xa"}"#),
         ] { try Data(answer.utf8).write(to: home.appending(path: "\(name).json")) }
-        try Data("0\tHDMI-A-1\tOne monitor\n2\tDP-1\tAnother monitor\n".utf8).write(to: omarchy.appending(path: "monitor-workspaces"))
+        try FileManager.default.createDirectory(at: omarchy.appending(path: "monitors"), withIntermediateDirectories: true)
+        for (file, block) in [("monitor-workspaces", blocks.older), ("monitors/workspaces", blocks.block)] {
+            guard let block else { continue }
+            try Data("0\tHDMI-A-1\tOne monitor\n1\t\tOne unplugged\n\(block)\tDP-1\tAnother monitor\n".utf8).write(to: omarchy.appending(path: file))
+        }
         for (file, place) in [(theme.file, ".local/state"), (theme.older, ".config")] {
             guard let file else { continue }
             let folder = home.appending(path: "\(place)/omarchy/current/theme")
@@ -224,7 +239,7 @@ import Testing
         let output = try pipe.fileHandleForReading.readToEnd() ?? Data()
         process.waitUntilExit()
         let state = try #require(HyprlandCommand.state(from: output))
-        #expect(state.currentWorkspace == 1 && state.windows[1]?.map(\.title) == [#"it is a "test""#])
+        #expect(state.currentWorkspace == current && state.windows[current]?.map(\.title) == [#"it is a "test""#])
         #expect(state.accent?.hex == theme.accent)
         #expect(try String(contentsOf: home.appending(path: "dispatched"), encoding: .utf8) == #"hl.dsp.focus({ window = "address:0xa" })"#)
     }
