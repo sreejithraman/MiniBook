@@ -78,7 +78,7 @@ final class MacSpacesTests: XCTestCase {
         let map = app.scrollViews.containing(.button, identifier: "space-1").firstMatch, first = app.buttons["space-1"], last = app.buttons["space-8"]
         func isWhole(_ card: XCUIElement) -> Bool { map.frame.insetBy(dx: -1, dy: -1).contains(card.frame) }
         func show(_ display: String) {
-            app.buttons["more-menu"].waitToExist().tap()
+            app.openViewMenu()
             app.buttons[display].firstMatch.waitToExist().tap()
             XCTAssertTrue(app.buttons[display].waitForNonExistence(timeout: 5))
             Thread.sleep(forTimeInterval: 1)
