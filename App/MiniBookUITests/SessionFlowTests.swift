@@ -157,6 +157,18 @@ final class SessionFlowTests: XCTestCase {
     }
 
     @MainActor
+    func testConnectingToASleepingMacSaysThatItIsWaking() {
+        let app = XCUIApplication.minibook(scenario: "waking", autoConnect: true)
+        let progress = app.progressIndicators["Connection Progress"].waitToExist()
+        XCTAssertTrue(progress.waitForValue(containing: "Waking…"))
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = "waking"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        app.remoteDisplay.waitToExist(60)
+    }
+
+    @MainActor
     func testAnUnreachableTailscaleAddressOffersToOpenTailscale() {
         let app = XCUIApplication.minibook(scenario: "unreachable-tailscale", autoConnect: true)
         app.element("connection-failure").waitToExist()

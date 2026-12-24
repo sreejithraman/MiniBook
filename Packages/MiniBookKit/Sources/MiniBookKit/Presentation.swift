@@ -40,7 +40,8 @@ extension ConnectionPhase {
     public var order: Int {
         switch self {
         case .openingTunnel: 0
-        case .reachingHost: 1
+        // Not a step of every attempt, so the bar waits for it where it is.
+        case .waking, .reachingHost: 1
         case .negotiating: 2
         case .authenticating: 3
         case .waitingForRemoteUser: 4
@@ -52,6 +53,7 @@ extension ConnectionPhase {
     public var title: String {
         switch self {
         case .openingTunnel: String(localized: "Opening SSH tunnel…", bundle: #bundle)
+        case .waking: String(localized: "Waking…", bundle: #bundle)
         case .reachingHost: String(localized: "Contacting computer…", bundle: #bundle)
         case .negotiating: String(localized: "Negotiating…", bundle: #bundle)
         case .authenticating: String(localized: "Signing in…", bundle: #bundle)
@@ -221,7 +223,7 @@ extension ConnectionPhase {
     fileprivate var timedOutMessage: String {
         switch self {
         case .openingTunnel: String(localized: "The computer stopped responding while opening the SSH tunnel.", bundle: #bundle)
-        case .reachingHost: String(localized: "The computer stopped responding while being contacted.", bundle: #bundle)
+        case .waking, .reachingHost: String(localized: "The computer stopped responding while being contacted.", bundle: #bundle)
         case .negotiating: String(localized: "The computer stopped responding while negotiating.", bundle: #bundle)
         case .authenticating: String(localized: "The computer stopped responding while signing in.", bundle: #bundle)
         case .waitingForRemoteUser: String(localized: "The computer stopped responding while waiting for permission.", bundle: #bundle)

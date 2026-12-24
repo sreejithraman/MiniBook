@@ -259,7 +259,8 @@ public final class SocketTransport: SSHTransport, @unchecked Sendable {
 }
 
 /// A private OpenSSH server on a loopback port, running as the current user with its own host key
-/// and authorized keys. Only public-key logins work without root, which is what it is used for.
+/// and authorized keys. Only public-key logins work without root, which is what it is used for; it can
+/// also ask a question, but not take an answer.
 public final class LocalSSHServer: @unchecked Sendable {
     public let directory: URL
     public let port: UInt16
@@ -275,8 +276,8 @@ public final class LocalSSHServer: @unchecked Sendable {
 
     /// Set `sftpNeverAnswers` for a server whose SFTP subsystem starts, takes what it is sent and
     /// never replies, as a stalled file server would; ``sftpStarted`` then says when a client has
-    /// reached it.
-    public init(sftpNeverAnswers: Bool = false) throws {
+    /// reached it. With `asksQuestions` it takes no key, and asks for a password as a question of its own.
+    public init(sftpNeverAnswers: Bool = false, asksQuestions: Bool = false) throws {
         directory = FileManager.default.temporaryDirectory.appending(path: "swiftssh2-\(UUID().uuidString.prefix(8))")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         port = freePort()
@@ -314,10 +315,10 @@ public final class LocalSSHServer: @unchecked Sendable {
         PidFile \(path("sshd.pid"))
         AuthorizedKeysFile \(path("authorized_keys"))
         StrictModes no
-        UsePAM no
+        UsePAM \(asksQuestions ? "yes" : "no")
         PasswordAuthentication no
-        KbdInteractiveAuthentication no
-        PubkeyAuthentication yes
+        KbdInteractiveAuthentication \(asksQuestions ? "yes" : "no")
+        PubkeyAuthentication \(asksQuestions ? "no" : "yes")
         AllowTcpForwarding yes
         # File-mode assertions need a known mask even when the test runner uses 077.
         Subsystem sftp \(sftp)
@@ -371,7 +372,18 @@ public final class LocalSSHServer: @unchecked Sendable {
 
     public func stop() {
         try? lifeline.fileHandleForWriting.close()
-        if process.isRunning { process.waitUntilExit() }
+        // Not `waitUntilExit()`: on a busy Mac it can sleep through the exit, for good.
+        let deadline = ContinuousClock.now + .seconds(10)
+        while !hasExited, ContinuousClock.now < deadline { usleep(5_000) }
+    }
+
+    /// Asked of the system, as `isRunning` waits for the same news as `waitUntilExit()`.
+    private var hasExited: Bool {
+        let keeper = process.processIdentifier
+        guard keeper > 0 else { return true }
+        var info = siginfo_t()
+        // An error is that the exit has been collected.
+        return waitid(P_PID, id_t(keeper), &info, WEXITED | WNOHANG | WNOWAIT) != 0 || info.si_pid == keeper
     }
 
     /// A connected session, not logged in.
@@ -453,6 +465,45 @@ public final class LocalSSHServer: @unchecked Sendable {
     }
 }
 
+/// Takes TCP connections on a loopback port and never says a word. The system completes them by
+/// itself, so there is nothing to start and wait for: an `NWListener` on a busy Mac can stay in
+/// `.setup` for good.
+public final class SilentServer: Sendable {
+    public let port: UInt16
+    private let listener: Int32
+
+    public init() throws {
+        (listener, port) = try loopbackListener()
+    }
+
+    deinit {
+        close(listener)
+    }
+}
+
+/// A listening socket on a free loopback port.
+private func loopbackListener() throws -> (descriptor: Int32, port: UInt16) {
+    let listener = socket(AF_INET, SOCK_STREAM, 0)
+    guard listener >= 0 else { throw TestFailure("could not make a socket") }
+    var one: Int32 = 1
+    setsockopt(listener, SOL_SOCKET, SO_REUSEADDR, &one, socklen_t(MemoryLayout<Int32>.size))
+    var address = sockaddr_in()
+    address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+    address.sin_family = sa_family_t(AF_INET)
+    address.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+    var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+    let isListening = withUnsafeMutablePointer(to: &address) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+            bind(listener, $0, length) == 0 && listen(listener, 8) == 0 && getsockname(listener, $0, &length) == 0
+        }
+    }
+    guard isListening else {
+        close(listener)
+        throw TestFailure("could not listen")
+    }
+    return (listener, UInt16(bigEndian: address.sin_port))
+}
+
 /// A loopback TCP server that echoes what it receives. Every wait is bounded by
 /// ``waitSliceMilliseconds`` and then retried, so a missed wakeup cannot leave the listener or a
 /// connection waiting for ever.
@@ -461,26 +512,14 @@ public final class EchoServer: @unchecked Sendable {
     private let stopped = StopFlag()
 
     public init() throws {
-        let listener = socket(AF_INET, SOCK_STREAM, 0)
-        guard listener >= 0 else { throw TestFailure("echo server could not make a socket") }
-        var one: Int32 = 1
-        setsockopt(listener, SOL_SOCKET, SO_REUSEADDR, &one, socklen_t(MemoryLayout<Int32>.size))
-        var address = sockaddr_in()
-        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-        address.sin_family = sa_family_t(AF_INET)
-        address.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+        let (listener, port) = try loopbackListener()
+        self.port = port
         // Non-blocking, so that `accept` never waits: the loop below waits in `poll`, a slice at a time.
         let flags = fcntl(listener, F_GETFL)
-        guard withUnsafePointer(to: &address, { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(listener, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }) == 0,
-              listen(listener, 8) == 0,
-              flags >= 0, fcntl(listener, F_SETFL, flags | O_NONBLOCK) == 0
-        else {
+        guard flags >= 0, fcntl(listener, F_SETFL, flags | O_NONBLOCK) == 0 else {
             close(listener)
             throw TestFailure("echo server could not listen")
         }
-        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
-        _ = withUnsafeMutablePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(listener, $0, &length) } }
-        port = UInt16(bigEndian: address.sin_port)
         let queue = DispatchQueue(label: "test.echo", attributes: .concurrent)
         queue.async { [stopped] in
             defer { close(listener) }

@@ -78,6 +78,9 @@ public struct ScenarioSetup: Sendable {
     public var discoveryDenied = false
     /// Tailscale on the simulated device.
     public var tailscale = TailscaleStatus.unknown
+    /// Nothing answers a look for the primary computer on the network, before a wake or after. It can be
+    /// connected to all the same.
+    public var isAsleep = false
     /// What looking for computers on the network finds.
     public var discovered = SimulatedDiscoveryProvider.sampleComputers
     /// Gives the environment a pretend SSH server, so "Sign In over SSH" is offered for files.
@@ -107,7 +110,7 @@ public enum ScenarioCatalog {
 
     public static let names = [
         "hp", "controls", "standard", "ssh", "vnc", "two-displays", "tone", "empty", "slow", "credentials", "bad-password",
-        "host-key", "host-key-changed", "session-select", "keyboard-interactive", "unreachable", "refused",
+        "host-key", "host-key-changed", "session-select", "keyboard-interactive", "unreachable", "refused", "waking",
         "unreachable-tailscale", "hp-unavailable",
         "fallback", "unreliable-network", "fit-to-device", "busy", "tunnel-failed", "local-network-denied", "drop",
         "remote-closed", "files-send-only", "file-drag", "remote-drag", "omarchy", "omarchy-crowded", "omarchy-new", "omarchy-asleep", "showcase",
@@ -228,6 +231,11 @@ public enum ScenarioCatalog {
         case "refused":
             scenario.failure = (.reachingHost, .refused(host: "studio-mac.local"))
             return ScenarioSetup(scenario)
+        case "waking":
+            var setup = ScenarioSetup(scenario)
+            setup.primaryComputer = { $0.wakeAddress = HardwareAddress("3c:22:fb:5d:9a:10") }
+            setup.isAsleep = true
+            return setup
         case "unreachable-tailscale":
             let host = "studio-mac.tail1234.ts.net"
             scenario.failure = (.reachingHost, .unreachable(host: host, detail: ""))

@@ -153,6 +153,9 @@ public final class SSHSession: @unchecked Sendable {
     private(set) var arrivals: UInt64 = 0
     private var tasks: [Task<Void, Never>] = []
     private var keyboardResponder: (@Sendable (SSHKeyboardInteractiveChallenge) async -> [String])?
+    /// The questions the queue is waiting for the answers to. Not only touched on the queue: it is how
+    /// ``abort()`` ends that wait.
+    private let questions = Mutex(Questions())
     private var isClosed = false
 
     /// Bytes queued for the transport above which channel writes wait, so a fast producer cannot
@@ -169,6 +172,11 @@ public final class SSHSession: @unchecked Sendable {
     /// How long closing waits for the peer's part before going ahead regardless: a dead peer
     /// never answers.
     static let closeGrace = Duration.seconds(2)
+
+    private struct Questions {
+        var asked: Question?
+        var isAborted = false
+    }
 
     private struct Parked {
         let id: UInt64
@@ -366,6 +374,10 @@ public final class SSHSession: @unchecked Sendable {
     /// waiting on the server. For a server that has stopped answering; ``disconnect()`` still
     /// tidies up afterwards.
     public func abort() {
+        questions.withLock { questions in
+            questions.isAborted = true
+            return questions.asked
+        }?.giveUp()
         queue.async { self.transportDidEnd(.disconnected) }
         let transport = transport
         Task { await transport.close() }
@@ -649,15 +661,9 @@ public final class SSHSession: @unchecked Sendable {
                     // libssh2 wants the answers before this callback returns. The session's queue has
                     // nothing else to do during authentication, so it waits here for the responder.
                     guard let responder = session.keyboardResponder else { return }
-                    let answers = AnswerBox()
-                    let done = DispatchSemaphore(value: 0)
-                    Task {
-                        answers.values = await responder(challenge)
-                        done.signal()
-                    }
-                    done.wait()
+                    let answers = session.answers(to: challenge, from: responder)
                     for index in 0..<Int(count) {
-                        let answer = index < answers.values.count ? answers.values[index] : ""
+                        let answer = index < answers.count ? answers[index] : ""
                         // libssh2 frees these with free().
                         responses[index].text = strdup(answer)
                         responses[index].length = UInt32(answer.utf8.count)
@@ -679,9 +685,44 @@ public final class SSHSession: @unchecked Sendable {
         }
     }
 
+    /// Waits for the responder's answers; none once the session is aborted.
+    private func answers(to challenge: SSHKeyboardInteractiveChallenge, from responder: @escaping @Sendable (SSHKeyboardInteractiveChallenge) async -> [String]) -> [String] {
+        let question = Question()
+        let isAborted = questions.withLock { questions in
+            questions.asked = question
+            return questions.isAborted
+        }
+        defer { questions.withLock { $0.asked = nil } }
+        return isAborted ? [] : question.answers { await responder(challenge) }
+    }
+
     /// Carries the responder's answers from its task back to the waiting callback.
-    private final class AnswerBox: @unchecked Sendable {
-        var values: [String] = []
+    private final class Question: Sendable {
+        private let state = Mutex<(answers: [String]?, asking: Task<Void, Never>?)>((nil, nil))
+        private let isOver = DispatchSemaphore(value: 0)
+
+        /// Blocks until `ask` returns or ``giveUp()`` is called.
+        func answers(_ ask: @escaping @Sendable () async -> [String]) -> [String] {
+            state.withLock { state in
+                guard state.answers == nil else { return }
+                state.asking = Task { self.finish(await ask()) }
+            }
+            isOver.wait()
+            return state.withLock { $0.answers ?? [] }
+        }
+
+        /// Withdraws the question, and waits no longer for a responder that takes no notice.
+        func giveUp() {
+            state.withLock { $0.asking }?.cancel()
+            finish([])
+        }
+
+        private func finish(_ answers: [String]) {
+            state.withLock { state in
+                if state.answers == nil { state.answers = answers }
+            }
+            isOver.signal()
+        }
     }
 
     // MARK: Channels
