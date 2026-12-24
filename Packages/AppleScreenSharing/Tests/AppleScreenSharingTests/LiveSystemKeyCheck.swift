@@ -158,6 +158,7 @@ struct LiveSystemKeyCheck {
         private(set) var last: Picture
         /// The most any look differed from the reference.
         private(set) var peak = 0.0
+        /// When the quiet began.
         private(set) var lastMove = Duration.zero
         /// The last look that counted as a move. Later ones are compared with it, so that a fade too
         /// slow to show between two looks still adds up.
@@ -173,13 +174,19 @@ struct LiveSystemKeyCheck {
             moved = last
         }
 
-        mutating func look(at picture: Picture, after time: Duration) {
-            last = picture
-            peak = max(peak, change(reference, picture, menuBar: menuBar))
+        /// Takes the picture and compares it. That can take longer than `quiet` on a busy host, and
+        /// what the screen does meanwhile is only seen afterwards, so it is no part of the quiet.
+        mutating func look(at frame: DisplayFrame, clock: () -> Duration) {
+            let start = clock()
+            last = Picture(frame)
+            peak = max(peak, change(reference, last, menuBar: menuBar))
             // A blinking caret stays under 2.
-            guard change(moved, picture, menuBar: menuBar) > 2 else { return }
-            moved = picture
-            lastMove = time
+            if change(moved, last, menuBar: menuBar) > 2 {
+                moved = last
+                lastMove = clock()
+            } else {
+                lastMove += clock() - start
+            }
         }
 
         /// When to stop if nothing more comes.
@@ -188,14 +195,33 @@ struct LiveSystemKeyCheck {
         func isStill(at time: Duration) -> Bool { time - lastMove >= quiet }
     }
 
-    /// A frame with its colours read once, to compare it more than once.
+    /// A frame with the colours of every second pixel each way, read once to be compared more than
+    /// once: whole frames of a large screen take seconds in a debug build.
     struct Picture {
         var frame: DisplayFrame
-        var colours: [UInt8]
+        var width: Int
+        var height: Int
+        var colours: [UInt8] = []
 
         init(_ frame: DisplayFrame) {
             self.frame = frame
-            colours = LiveAppleScreenSharingTests.colours(of: frame)
+            width = frame.pixelSize.width / 2
+            height = frame.pixelSize.height / 2
+            colours.reserveCapacity(width * height * 3)
+            frame.surface.withUnsafeBuffer { buffer in
+                CVPixelBufferLockBaseAddress(buffer, .readOnly)
+                defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+                let base = CVPixelBufferGetBaseAddress(buffer)!.assumingMemoryBound(to: UInt8.self)
+                let stride = CVPixelBufferGetBytesPerRow(buffer)
+                for y in 0..<height {
+                    for x in 0..<width {
+                        let pixel = base + y * 2 * stride + x * 8
+                        colours.append(pixel[0])
+                        colours.append(pixel[1])
+                        colours.append(pixel[2])
+                    }
+                }
+            }
         }
     }
 
@@ -208,7 +234,7 @@ struct LiveSystemKeyCheck {
         while true {
             let left = settling.end - (ContinuousClock.now - start)
             guard left > .zero, let frame = await LiveAppleScreenSharingTests.frame(from: frames, within: left) else { break }
-            settling.look(at: Picture(frame), after: ContinuousClock.now - start)
+            settling.look(at: frame) { ContinuousClock.now - start }
             // A few looks a second are enough to catch something drawn; every frame is too slow.
             try? await Task.sleep(for: .milliseconds(150))
         }
@@ -226,15 +252,15 @@ struct LiveSystemKeyCheck {
                          .key(KeyEvent(key: .space, modifiers: .leftCommand, phase: .up)),
                          .key(KeyEvent(key: .leftCommand, phase: .up))]
         return [
-            Probe(key: "Mission Control", form: .keysym(0x1008_fd02), shows: .windows),
-            Probe(key: "Mission Control", form: .keyCode(160), shows: .windows),
-            Probe(key: "Mission Control", form: .events("the app's Mission Control key", [.key(KeyEvent(key: .missionControl, phase: .down)), .key(KeyEvent(key: .missionControl, phase: .up))]), shows: .windows, expected: true),
-            Probe(key: "App windows", form: .keysym(0x1008_fd03), shows: .windows),
-            Probe(key: "Launchpad", form: .keysym(0x1008_fd00), shows: .windows),
-            Probe(key: "Launchpad", form: .keyCode(131), shows: .windows),
+            Probe(key: "Mission Control", form: .keysym(0x1008_fd02), shows: .panels),
+            Probe(key: "Mission Control", form: .keyCode(160), shows: .panels),
+            Probe(key: "Mission Control", form: .events("the app's Mission Control key", [.key(KeyEvent(key: .missionControl, phase: .down)), .key(KeyEvent(key: .missionControl, phase: .up))]), shows: .panels, expected: true),
+            Probe(key: "App windows", form: .keysym(0x1008_fd03), shows: .panels),
+            Probe(key: "Launchpad", form: .keysym(0x1008_fd00), shows: .panels),
+            Probe(key: "Launchpad", form: .keyCode(131), shows: .panels),
             Probe(key: "Show Desktop", form: .keysym(0x1008_fd01), shows: .windows, undo: [], toggles: true),
-            Probe(key: "Spotlight", form: .events("⌘Space", spotlight), shows: .windows, expected: true),
-            Probe(key: "Spotlight", form: .keyCode(177), shows: .windows),
+            Probe(key: "Spotlight", form: .events("⌘Space", spotlight), shows: .panels, expected: true),
+            Probe(key: "Spotlight", form: .keyCode(177), shows: .panels),
             Probe(key: "Dictation", form: .keyCode(176)),
             Probe(key: "Dictation", form: .events("the app's Dictation key", [.key(KeyEvent(key: .dictation, phase: .down)), .key(KeyEvent(key: .dictation, phase: .up))]), expected: true, needsKeyCodes: true),
             Probe(key: "Do Not Disturb", form: .keyCode(178), shows: .doNotDisturb, undo: [], toggles: true),
@@ -255,10 +281,10 @@ struct LiveSystemKeyCheck {
             Probe(key: "Volume up", form: .keysym(0x1008_ff13), watches: .volume, undo: []),
             Probe(key: "Volume up", form: .keyCode(72), watches: .volume, undo: []),
             // Nothing is bound to F3 by default: what a key that does nothing measures.
-            Probe(key: "F3 (control)", form: .events("F3", [.key(KeyEvent(key: .f3, phase: .down)), .key(KeyEvent(key: .f3, phase: .up))]), shows: .windows, expected: false),
+            Probe(key: "F3 (control)", form: .events("F3", [.key(KeyEvent(key: .f3, phase: .down)), .key(KeyEvent(key: .f3, phase: .up))]), shows: .panels, expected: false),
             // More's actions. App Exposé and Show Desktop need a window open on the Mac.
-            Probe(key: "Mission Control", form: .action(.missionControl), shows: .windows, expected: true),
-            Probe(key: "App Exposé", form: .action(.appExpose), shows: .windows, expected: true),
+            Probe(key: "Mission Control", form: .action(.missionControl), shows: .panels, expected: true),
+            Probe(key: "App Exposé", form: .action(.appExpose), shows: .panels, expected: true),
             Probe(key: "Show Desktop", form: .action(.showDesktop), shows: .windows, undo: [], toggles: true, expected: true),
         ]
     }()
@@ -291,6 +317,7 @@ struct LiveSystemKeyCheck {
         // MINIBOOK_SYSTEM_KEY_UNDO=0 leaves what the keys did, to set a toggle back by hand, or to see
         // what the end of the session does to it.
         let undoes = LiveHost.environment["MINIBOOK_SYSTEM_KEY_UNDO"] != "0"
+        try #require(undoes || rows.count == 1, "MINIBOOK_SYSTEM_KEY_UNDO=0 takes one row in MINIBOOK_SYSTEM_KEYS: what it leaves would be the next one's start")
         var log = try Log(folder: results)
 
         for (index, probe) in Self.probes.enumerated() where rows.contains(index + 1) {
@@ -317,11 +344,22 @@ struct LiveSystemKeyCheck {
                 try await skip("the session offers no actions")
                 continue
             }
+            func steady() async -> State? {
+                guard let shows = probe.shows else { return nil }
+                return await Self.steady(limit: .seconds(10), read: shows.read)
+            }
+            /// The Mac's state once it is no longer `state`, or as it still is after `limit`.
+            func changed(from state: State?, limit: Duration) async -> State? {
+                guard let state, let shows = probe.shows else { return nil }
+                return await Self.poll(until: { $0 != state }, limit: limit, read: shows.read)
+            }
             // A Mac discards input for a moment after a login.
             try await Task.sleep(for: .seconds(3))
             // The first frame is the whole screen; after it, frames come only with changes.
             let first = Picture(try #require(await LiveAppleScreenSharingTests.frame(from: frames, within: .seconds(10))))
             let (before, _, wasStill) = await Self.watch(frames, from: first, menuBar: probe.showsInMenuBar, quiet: .seconds(1), limit: .seconds(20))
+            // Two readings alike: windows can still be finding their places after a login.
+            let stateBefore = await steady()
             // Read just before the key goes, so that nothing else's change counts as the key's.
             let original = probe.watches?.read()
             var settingBefore = original
@@ -339,14 +377,6 @@ struct LiveSystemKeyCheck {
                         continue
                     }
                 }
-            }
-            // Two readings alike: windows can still be finding their places after a login.
-            var previous: State?
-            let stateBefore = await Self.poll(until: { defer { previous = $0 }; return $0 == previous }, limit: .seconds(10)) { probe.shows?.read() }
-            /// The Mac's state once it is no longer `state`, or as it still is after `limit`.
-            func changed(from state: State?, limit: Duration) async -> State? {
-                guard let state, let shows = probe.shows else { return nil }
-                return await Self.poll(until: { $0 != state }, limit: limit, read: shows.read)
             }
             func press() async throws {
                 switch probe.form {
@@ -379,7 +409,7 @@ struct LiveSystemKeyCheck {
             peak = max(peak, upPeak)
             let settingAfter = probe.watches?.read()
             // Once the screen is still, so that it is what the key left, not a step on the way.
-            let stateAfter = stateBefore == nil ? nil : probe.shows?.read()
+            let stateAfter = stateBefore == nil ? nil : await steady()
 
             var result = Result(
                 row: index + 1,
@@ -413,7 +443,8 @@ struct LiveSystemKeyCheck {
             }
             await session.disconnect()
             if !undoes, let stateAfter {
-                result.disconnect = await changed(from: stateAfter, limit: .seconds(5)).map { (stateAfter, $0) }
+                _ = await changed(from: stateAfter, limit: .seconds(5))
+                result.disconnect = await steady().map { (stateAfter, $0) }
             }
             try log.add(result, original: original)
             // After the Mac is put back, so a failed write leaves nothing on.
@@ -443,6 +474,26 @@ struct LiveSystemKeyCheck {
                 if isDone(now) { return now }
             }
             guard ContinuousClock.now < deadline else { return last }
+            try? await Task.sleep(for: .milliseconds(300))
+        }
+    }
+
+    /// The reading once two in a row are alike; `nil` when that takes longer than `limit`, or when
+    /// there is no reading.
+    static func steady(limit: Duration, read: () -> State?) async -> State? {
+        let deadline = ContinuousClock.now + limit
+        var last: State?
+        var failures = 0
+        while true {
+            if let now = read() {
+                if now == last { return now }
+                last = now
+            } else {
+                failures += 1
+                // A shell can fail once.
+                if failures == 2 { return nil }
+            }
+            guard ContinuousClock.now < deadline else { return nil }
             try? await Task.sleep(for: .milliseconds(300))
         }
     }
@@ -576,26 +627,31 @@ struct LiveSystemKeyCheck {
             var dock: [Int]
             /// The same for Spotlight and the Applications panel, which have none while closed.
             var spotlight: [Int]
-            /// The apps' own windows, by number: x, y, width and height. Show Desktop moves them.
-            var apps: [String: [Double]]
+            /// The apps' own windows, by number: x, y, width and height. Only for Show Desktop, which
+            /// moves them; an app opening one is no other key's doing.
+            var apps: [String: [Double]]?
         }
 
         enum Kind: CustomStringConvertible {
-            case windows, doNotDisturb
+            /// The Dock's and Spotlight's windows, and those with the apps' own.
+            case panels, windows
+            case doNotDisturb
 
             /// `nil` without a shell to the Mac, or where it gives no reading.
             func read() -> State? {
                 switch self {
-                case .windows: shell(Self.windowsScript).flatMap(State.init(windows:))
+                case .panels: shell(Self.windowsScript).flatMap { State(windows: $0, apps: false) }
+                case .windows: shell(Self.windowsScript).flatMap { State(windows: $0, apps: true) }
                 case .doNotDisturb: shell("cat \"$HOME/Library/DoNotDisturb/DB/Assertions.json\"").flatMap(State.init(assertions:))
                 }
             }
 
-            /// Only documented calls, and no titles, which would need a permission. It ends itself
-            /// if it hangs.
+            /// Only documented calls, and no titles, which would need a permission. It fails where it
+            /// can't tell whose a window is, and ends itself if it hangs.
             static let windowsScript = """
             osascript -l JavaScript -e 'ObjC.import("AppKit"); ObjC.import("CoreGraphics");
             ObjC.bindFunction("alarm", ["unsigned int", ["unsigned int"]]); $.alarm(15);
+            if (Number($.NSRunningApplication.runningApplicationsWithBundleIdentifier("com.apple.dock").count) === 0) throw new Error("no Dock");
             var found = {dock: [], spotlight: [], apps: {}};
             ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly, 0))).forEach(function (window) {
                 var app = $.NSRunningApplication.runningApplicationWithProcessIdentifier(window.kCGWindowOwnerPID);
@@ -610,6 +666,7 @@ struct LiveSystemKeyCheck {
 
             var description: String {
                 switch self {
+                case .panels: "the Dock and Spotlight"
                 case .windows: "the Mac's windows"
                 case .doNotDisturb: "Do Not Disturb"
                 }
@@ -618,13 +675,14 @@ struct LiveSystemKeyCheck {
 
         var kind: Kind {
             switch self {
-            case .windows: .windows
+            case .windows(let windows): windows.apps == nil ? .panels : .windows
             case .doNotDisturb: .doNotDisturb
             }
         }
 
-        init?(windows reading: String) {
-            guard let windows = try? JSONDecoder().decode(Windows.self, from: Data(reading.utf8)) else { return nil }
+        init?(windows reading: String, apps: Bool) {
+            guard var windows = try? JSONDecoder().decode(Windows.self, from: Data(reading.utf8)), windows.apps != nil else { return nil }
+            if !apps { windows.apps = nil }
             self = .windows(windows)
         }
 
@@ -644,7 +702,7 @@ struct LiveSystemKeyCheck {
 
         var description: String {
             switch self {
-            case .windows(let windows): "Dock \(windows.dock.count), Spotlight \(windows.spotlight.count), apps \(windows.apps.count)"
+            case .windows(let windows): "Dock \(windows.dock.count), Spotlight \(windows.spotlight.count)" + (windows.apps.map { ", apps \($0.count)" } ?? "")
             case .doNotDisturb(let isOn): isOn ? "on" : "off"
             }
         }
@@ -671,19 +729,22 @@ struct LiveSystemKeyCheck {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: path)
         process.arguments = [command]
-        let output = Pipe()
-        process.standardOutput = output
+        // To a file: a pipe stays open while anything the shell started has it, and holds only so much.
+        let file = FileManager.default.temporaryDirectory.appending(path: "minibook-reading-\(UUID().uuidString)")
+        FileManager.default.createFile(atPath: file.path, contents: nil, attributes: [.posixPermissions: 0o600])
+        defer { try? FileManager.default.removeItem(at: file) }
+        process.standardOutput = FileHandle(forWritingAtPath: file.path)
         process.standardError = FileHandle.nullDevice
         guard (try? process.run()) != nil else { return nil }
         // A shell that hangs (an SSH prompt, a host gone) gives no reading rather than stopping the run.
-        let end = DispatchWorkItem { process.terminate() }
-        DispatchQueue.global().asyncAfter(deadline: .now() + patience, execute: end)
-        // Read as it comes: a long answer fills the pipe, and its writer would wait for good.
-        let text = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        process.waitUntilExit()
-        end.cancel()
-        return process.terminationStatus == 0 ? text : nil
+        let deadline = Date().addingTimeInterval(patience)
+        while process.isRunning, Date() < deadline { usleep(50_000) }
+        guard !process.isRunning else {
+            process.terminate()
+            return nil
+        }
+        guard process.terminationStatus == 0 else { return nil }
+        return try? String(contentsOf: file, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     // MARK: Evidence
@@ -692,7 +753,7 @@ struct LiveSystemKeyCheck {
     /// below the menu bar, whose clock ticks: a HUD fills a tile where it is a speck of the screen.
     /// `menuBar` looks there too.
     static func change(_ first: Picture, _ second: Picture, menuBar: Bool) -> Double {
-        let width = first.frame.pixelSize.width, height = first.frame.pixelSize.height
+        let width = first.width, height = first.height
         guard second.frame.pixelSize == first.frame.pixelSize else { return .infinity }
         let a = first.colours, b = second.colours
         let top = height / 25
@@ -822,8 +883,8 @@ struct LiveSystemKeyCheck {
 
     /// A slow fade can stay under what a picture shows, and a window becoming active can pass it.
     @Test func theMacsOwnStateOutweighsThePicture() throws {
-        let closed = try #require(State(windows: Self.desktop))
-        let open = try #require(State(windows: Self.desktop.replacing("[]", with: "[23]")))
+        let closed = try #require(State(windows: Self.desktop, apps: true))
+        let open = try #require(State(windows: Self.desktop.replacing("[]", with: "[23]"), apps: true))
         let spotlight = LiveSystemKeyCheck.probes[7]
         var result = Result(row: 8, probe: spotlight, change: 6, peak: 9, state: (closed, open), restored: true)
         #expect(result.acted == true, "a fade too slow for the picture")
@@ -838,8 +899,8 @@ struct LiveSystemKeyCheck {
     }
 
     @Test func theTableSaysWhatTheEndOfTheSessionDidToWhatAKeyLeft() throws {
-        let closed = try #require(State(windows: Self.desktop))
-        let open = try #require(State(windows: Self.desktop.replacing("[20]", with: "[18, 20]")))
+        let closed = try #require(State(windows: Self.desktop, apps: true))
+        let open = try #require(State(windows: Self.desktop.replacing("[20]", with: "[18, 20]"), apps: true))
         func row(_ after: State) -> String {
             LiveSystemKeyCheck.table([Result(row: 3, probe: LiveSystemKeyCheck.probes[2], state: (closed, open), restored: false, disconnect: (open, after))])
         }
@@ -860,12 +921,16 @@ struct LiveSystemKeyCheck {
     }
 
     @Test func theWindowsReadingChangesWithWhatAKeyOpensOrMovesOnly() throws {
-        let closed = try #require(State(windows: Self.desktop))
-        #expect(State(windows: #"{"spotlight": [], "apps": {"7": [100, 90, 640, 480], "41": [0, 30, 800, 600]}, "dock": [20]}"#) == closed, "another order")
-        #expect(State(windows: Self.desktop.replacing("[20]", with: "[18, 20]")) != closed, "Mission Control")
-        #expect(State(windows: Self.desktop.replacing("[0, 30,", with: "[-795, 30,")) != closed, "Show Desktop")
+        let closed = try #require(State(windows: Self.desktop, apps: true))
+        #expect(State(windows: #"{"spotlight": [], "apps": {"7": [100, 90, 640, 480], "41": [0, 30, 800, 600]}, "dock": [20]}"#, apps: true) == closed, "another order")
+        #expect(State(windows: Self.desktop.replacing("[20]", with: "[18, 20]"), apps: true) != closed, "Mission Control")
+        #expect(State(windows: Self.desktop.replacing("[0, 30,", with: "[-795, 30,"), apps: true) != closed, "Show Desktop")
         #expect(closed.description == "Dock 1, Spotlight 0, apps 2")
-        for reading in ["", "null", "{}", "execution error"] { #expect(State(windows: reading) == nil, "\(reading)") }
+        let panels = State(windows: Self.desktop, apps: false)
+        #expect(State(windows: Self.desktop.replacing("[0, 30,", with: "[-795, 30,"), apps: false) == panels, "an app's window, for any other key")
+        #expect(State(windows: Self.desktop.replacing("[20]", with: "[18, 20]"), apps: false) != panels)
+        #expect(panels?.description == "Dock 1, Spotlight 0")
+        for reading in ["", "null", "{}", "execution error"] { #expect(State(windows: reading, apps: false) == nil, "\(reading)") }
     }
 
     @Test func doNotDisturbIsOnWhileTheMacRecordsWhatTurnedItOn() {
@@ -884,16 +949,26 @@ struct LiveSystemKeyCheck {
         #expect(await LiveSystemKeyCheck.poll(until: { _ in true }, limit: .zero) { nil } == nil)
     }
 
+    @Test func aStateCountsOnceItReadsTheSameTwice() async {
+        func steady(_ readings: [State?], limit: Duration = .seconds(60)) async -> State? {
+            var left = readings
+            return await LiveSystemKeyCheck.steady(limit: limit) { left.removeFirst() }
+        }
+        #expect(await steady([.doNotDisturb(false), .doNotDisturb(true), nil, .doNotDisturb(true)]) == .doNotDisturb(true))
+        #expect(await steady([nil, nil]) == nil, "no shell to the Mac")
+        #expect(await steady([.doNotDisturb(false)], limit: .zero) == nil, "never settled")
+    }
+
     // MARK: Settling
 
     @Test func aSlowFadeIsWaitedForUntilItShowsAndRests() {
         var settling = LiveSystemKeyCheck.Settling(from: Self.picture(0), expectsChange: true, quiet: .seconds(2), limit: .seconds(20))
         #expect(settling.end == .seconds(20), "a first frame can be late")
-        settling.look(at: Self.picture(6), after: .seconds(1))
+        settling.look(at: Self.frame(6)) { .seconds(1) }
         #expect(settling.end == .seconds(20), "a pause with little to see is not the end")
-        settling.look(at: Self.picture(40), after: .seconds(7))
+        settling.look(at: Self.frame(40)) { .seconds(7) }
         #expect(settling.end == .seconds(9))
-        settling.look(at: Self.picture(41), after: .seconds(8))
+        settling.look(at: Self.frame(41)) { .seconds(8) }
         #expect(settling.end == .seconds(9), "a caret's blink")
         #expect(settling.isStill(at: .seconds(9)))
         #expect(settling.peak == 41)
@@ -901,16 +976,30 @@ struct LiveSystemKeyCheck {
 
     @Test func aFadeOfStepsTooSmallToCountStillAddsUp() {
         var settling = LiveSystemKeyCheck.Settling(from: Self.picture(0), quiet: .seconds(4), limit: .seconds(60))
-        for level in UInt8(1)...30 { settling.look(at: Self.picture(level), after: .seconds(Int(level))) }
+        for level in UInt8(1)...30 { settling.look(at: Self.frame(level)) { .seconds(Int(level)) } }
         #expect(settling.lastMove == .seconds(30))
         #expect(settling.end == .seconds(34))
     }
 
     @Test func aScreenThatKeepsMovingEndsAtTheLimitAndIsNotStill() {
         var settling = LiveSystemKeyCheck.Settling(from: Self.picture(0), quiet: .seconds(2), limit: .seconds(5))
-        for second in 1...4 { settling.look(at: Self.picture(second.isMultiple(of: 2) ? 0 : 8), after: .seconds(second)) }
+        for second in 1...4 { settling.look(at: Self.frame(second.isMultiple(of: 2) ? 0 : 8)) { .seconds(second) } }
         #expect(settling.end == .seconds(5))
         #expect(!settling.isStill(at: .seconds(5)))
+    }
+
+    /// On a busy host one look can take longer than the quiet it waits for.
+    @Test func timeSpentComparingIsNotQuiet() {
+        var settling = LiveSystemKeyCheck.Settling(from: Self.picture(0), expectsChange: false, quiet: .seconds(1), limit: .seconds(20))
+        func look(_ level: UInt8, from start: Int, to end: Int) {
+            var times = [Duration.seconds(start), .seconds(end)]
+            settling.look(at: Self.frame(level)) { times.removeFirst() }
+        }
+        look(40, from: 0, to: 3)
+        #expect(settling.end == .seconds(4), "a move")
+        look(40, from: 3, to: 6)
+        #expect(settling.end == .seconds(7), "no move, but nobody was watching")
+        #expect(!settling.isStill(at: .seconds(6)))
     }
 
     @Test func watchingEndsOnceWhatTheKeyDrewIsStill() async {
@@ -930,6 +1019,9 @@ struct LiveSystemKeyCheck {
         #expect(LiveSystemKeyCheck.shell("head -c 300000 /dev/zero | tr '\\0' x", through: shell.path)?.count == 300_000)
         #expect(LiveSystemKeyCheck.shell("echo no; exit 1", through: shell.path) == nil)
         #expect(LiveSystemKeyCheck.shell("exec sleep 30", through: shell.path, patience: 0.2) == nil)
+        let start = ContinuousClock.now
+        #expect(LiveSystemKeyCheck.shell("sleep 30; true", through: shell.path, patience: 0.2) == nil)
+        #expect(ContinuousClock.now - start < .seconds(25), "what it started is not waited for")
         #expect(LiveSystemKeyCheck.shell("echo", through: nil) == nil)
     }
 
