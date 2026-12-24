@@ -113,7 +113,7 @@ private func heard(_ text: String, final isFinal: Bool = true, _ start: Double, 
         #expect(session.receivedInput.filter { if case .text = $0 { true } else { false } } == [.text("Meet me at the café"), .text(" at noon.")])
     }
 
-    /// ⌘ comes up for the words, so the switch is over, and they go to the app they were said to.
+    /// ⌘ comes up for the words, so the switch is over. The Mac still switches if its switcher wasn't up yet.
     @Test func aPhraseDuringAnAppSwitchEndsItWithoutSwitching() async throws {
         let engine = ManualDictation()
         var fixture = try Fixture()

@@ -85,6 +85,27 @@ import Testing
         }
     }
 
+    /// Its offer was gone, and comes back only as for any field.
+    @Test func anAnsweredFieldThatLosesFocusForAnInstantIsNotOfferedAgainAtOnce() async throws {
+        var fixture = try Fixture()
+        let delay = fixture.secureInputSettleDelay
+        let clock = StillClock(runs: true) { $0 == delay ? .held : .usual }
+        fixture.clock = clock
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        clock.stop()
+        session.simulateNotice(.remoteSecureInput(true))
+        try await clock.runOut(delay)
+        try await waitUntil { model.unlockOffer != nil }
+        model.typePassword("typed by hand")
+        #expect(model.unlockOffer == nil)
+        session.simulateNotice(.remoteSecureInput(false))
+        session.simulateNotice(.remoteSecureInput(true))
+        try await waitUntil { clock.waits(for: delay) == 1 || model.unlockOffer != nil }
+        #expect(model.unlockOffer == nil)
+    }
+
     @Test func aLockedScreensFieldIsOfferedAsTheLockScreen() async throws {
         let fixture = try Fixture()
         let model = try await fixture.connectedModel()

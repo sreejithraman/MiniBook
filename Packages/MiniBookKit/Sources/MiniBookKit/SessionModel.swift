@@ -125,7 +125,7 @@ public final class SessionModel: Identifiable {
         didSet { if isRemoteSecureInputActive { cancelDictation() } }
     }
     @ObservationIgnored private var secureInputSettling: Task<Void, Never>?
-    /// When a password field last lost the focus it had kept.
+    /// When a password field that had kept focus just lost it, unanswered.
     @ObservationIgnored private var secureInputLost: Double?
     /// A password was typed for what the remote machine is asking for now, or the login password is
     /// on its way: ``unlockOffer`` waits for the next time it asks.
@@ -3736,7 +3736,7 @@ public final class SessionModel: Identifiable {
         secureInputSettling?.cancel()
         secureInputSettling = nil
         guard isActive else {
-            if isRemoteSecureInputActive { secureInputLost = dependencies.clock.uptime }
+            secureInputLost = isRemoteSecureInputActive && !isPasswordRequestAnswered ? dependencies.clock.uptime : nil
             isRemoteSecureInputActive = false
             passwordRequestChanged()
             return
