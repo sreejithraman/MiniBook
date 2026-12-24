@@ -337,7 +337,8 @@ extension RemoteAction {
         switch self {
         case .missionControl: String(localized: "Mission Control", bundle: #bundle)
         case .appExpose: String(localized: "App Exposé", bundle: #bundle)
-        case .launchpad: String(localized: "Launchpad", bundle: #bundle)
+        // Right for Launchpad too: a Mac doesn't say which of the two it has.
+        case .launchpad: String(localized: "Applications", bundle: #bundle)
         case .showDesktop: String(localized: "Show Desktop", bundle: #bundle)
         case .lockScreen: String(localized: "Lock Screen", bundle: #bundle)
         }
