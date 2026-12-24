@@ -70,6 +70,22 @@ final class MoreMenuTests: XCTestCase {
         XCTAssertTrue(app.buttons["Files…"].firstMatch.isEnabled)
     }
 
+    /// A Mac's shortcuts do something else on Omarchy, which has its own.
+    @MainActor
+    func testKeyboardShortcutsAreTheDesktopsOwn() {
+        for (scenario, own, others) in [(nil, "Spotlight  ⌘Space", "Keybindings"), ("omarchy", "Keybindings  Super-K", "Spotlight")] {
+            let app = XCUIApplication.minibook(scenario: scenario, autoConnect: true)
+            app.element("desktop-zone").waitToExist(30)
+            app.showControls()
+            app.buttons["more-menu"].waitToExist().tap()
+            app.menuItem("Keyboard Shortcuts").tap()
+            app.buttons[own].firstMatch.waitToExist()
+            keep("shortcuts-\(scenario ?? "mac")")
+            XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", others)).firstMatch.exists)
+            app.terminate()
+        }
+    }
+
     @MainActor
     private func keep(_ name: String) {
         let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
