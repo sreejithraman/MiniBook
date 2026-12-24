@@ -211,8 +211,11 @@ public protocol SecretStore: Sendable {
     /// Reads a secret without ever asking anyone: one that requires the device owner throws
     /// ``SecretStoreError/authenticationRequired`` unless `access` holds their agreement.
     func secret(for key: SecretKey, access: SecretAccess?) throws -> String?
-    /// Stores a secret, replacing any of the same key, kept as `protection` says.
-    func setSecret(_ secret: String, for key: SecretKey, protection: SecretProtection) throws
+    /// Stores a secret, replacing any of the same key, kept as `protection` says. With `access`, what
+    /// there was is still there if this throws, and one that requires the device owner throws
+    /// ``SecretStoreError/authenticationRequired`` unless `access` holds their agreement. Without, it
+    /// is replaced even so, and may be gone if the new one can't be stored.
+    func setSecret(_ secret: String, for key: SecretKey, protection: SecretProtection, access: SecretAccess?) throws
     func removeSecret(for key: SecretKey) throws
     /// Which saving of the secret is stored; `nil` when there is none. One that requires the device
     /// owner needs their agreement for this too, as in ``secret(for:access:)``.
@@ -225,6 +228,11 @@ extension SecretStore {
     /// Reads a secret that needs no owner.
     public func secret(for key: SecretKey) throws -> String? {
         try secret(for: key, access: nil)
+    }
+
+    /// Stores a secret in place of any other, also one that requires the device owner.
+    public func setSecret(_ secret: String, for key: SecretKey, protection: SecretProtection) throws {
+        try setSecret(secret, for: key, protection: protection, access: nil)
     }
 
     /// Stores a secret on this device only, out of backups and iCloud Keychain.
@@ -246,6 +254,26 @@ extension SecretStore {
     /// Whether a secret is stored, without reading it or asking anyone.
     public func hasSecret(for key: SecretKey) -> Bool {
         (try? isStored(key)) ?? false
+    }
+
+    /// Whether a secret is stored that only the device owner can read, or the store can't say.
+    func requiresOwner(for key: SecretKey) -> Bool {
+        do {
+            _ = try secret(for: key, access: nil)
+            return false
+        } catch {
+            return true
+        }
+    }
+
+    /// Whether a secret is certainly stored that only the device owner can read.
+    func isLocked(_ key: SecretKey) -> Bool {
+        do {
+            _ = try secret(for: key, access: nil)
+            return false
+        } catch {
+            return error as? SecretStoreError == .authenticationRequired
+        }
     }
 
     /// ``hasSecret(for:)``, throwing when the store can't say.
@@ -293,6 +321,11 @@ extension SecretStore {
     }
 }
 
+extension String {
+    /// Whether it is the same password. Strings that only look the same are equal, but sent as other bytes.
+    func isSamePassword(as other: String) -> Bool { utf8.elementsEqual(other.utf8) }
+}
+
 public final class InMemorySecretStore: SecretStore {
     private struct Stored {
         var secret: String
@@ -314,7 +347,8 @@ public final class InMemorySecretStore: SecretStore {
         return stored
     }
 
-    public func setSecret(_ secret: String, for key: SecretKey, protection: SecretProtection) throws {
+    public func setSecret(_ secret: String, for key: SecretKey, protection: SecretProtection, access: SecretAccess?) throws {
+        if let access { _ = try stored(key, access: access) }
         storage.withLock { $0[key] = Stored(secret: secret, protection: protection) }
     }
 

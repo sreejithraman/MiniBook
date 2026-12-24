@@ -11,9 +11,15 @@ import Security
 /// that needs the owner is read with the context of a ``SecretAccess`` they agreed through.
 public struct KeychainSecretStore: SecretStore {
     public var service: String
+    private let items: KeychainItems
 
     public init(service: String = "world.sree.minibook") {
+        self.init(service: service, items: .live)
+    }
+
+    init(service: String, items: KeychainItems) {
         self.service = service
+        self.items = items
     }
 
     /// SSH key descriptions are filed under a service of their own, so that listing them reads
@@ -39,7 +45,7 @@ public struct KeychainSecretStore: SecretStore {
         query[kSecReturnData] = true
         query[kSecMatchLimit] = kSecMatchLimitOne
         var result: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        let status = items.copyMatching(query as CFDictionary, &result)
         switch status {
         case errSecSuccess:
             return (result as? Data).flatMap { String(data: $0, encoding: .utf8) }
@@ -52,20 +58,8 @@ public struct KeychainSecretStore: SecretStore {
         }
     }
 
-    public func setSecret(_ secret: String, for key: SecretKey, protection: SecretProtection) throws {
-        // Whether an item synchronises and what guards it are fixed when it is added, so it is
-        // replaced. If the new one cannot be added, the old one is put back as it was, when it
-        // could be read without asking anyone.
-        let previous = try storedItem(key)
-        try removeSecret(for: key)
-        var attributes: [CFString: Any] = [
-            kSecClass: kSecClassGenericPassword,
-            kSecAttrService: service(for: key.kind),
-            kSecAttrAccount: key.account,
-            kSecUseDataProtectionKeychain: true,
-            kSecAttrSynchronizable: protection.synchronizes,
-            kSecValueData: Data(secret.utf8),
-        ]
+    public func setSecret(_ secret: String, for key: SecretKey, protection: SecretProtection, access: SecretAccess?) throws {
+        var attributes: [CFString: Any] = [kSecAttrSynchronizable: protection.synchronizes, kSecValueData: Data(secret.utf8)]
         let accessible = protection.includedInBackups ? kSecAttrAccessibleAfterFirstUnlock : kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         if protection.requiresUserPresence {
             guard let control = SecAccessControlCreateWithFlags(nil, accessible, .userPresence, nil) else {
@@ -75,11 +69,41 @@ public struct KeychainSecretStore: SecretStore {
         } else {
             attributes[kSecAttrAccessible] = accessible
         }
-        let status = SecItemAdd(attributes as CFDictionary, nil)
-        guard status == errSecSuccess else {
-            if let previous { SecItemAdd(previous as CFDictionary, nil) }
+        // In one step, so that a failure leaves the item as it was.
+        let status = items.update(query(key, context: access?.context?.current) as CFDictionary, attributes as CFDictionary)
+        switch status {
+        case errSecSuccess:
+            return
+        case errSecItemNotFound:
+            try add(attributes, for: key)
+        case errSecInteractionNotAllowed, errSecAuthFailed, errSecUserCanceled, errSecDuplicateItem:
+            // One only the owner can change, or one in iCloud Keychain beside one that isn't.
+            guard access == nil else {
+                throw status == errSecDuplicateItem ? SecretStoreError.storeFailure(code: status) : .authenticationRequired
+            }
+            // Put back if the new one cannot be added, when it could be read without asking anyone.
+            let previous = try storedItem(key)
+            try removeSecret(for: key)
+            do {
+                try add(attributes, for: key)
+            } catch {
+                if let previous { _ = items.add(previous as CFDictionary, nil) }
+                throw error
+            }
+        default:
             throw SecretStoreError.storeFailure(code: status)
         }
+    }
+
+    private func add(_ attributes: [CFString: Any], for key: SecretKey) throws {
+        let item: [CFString: Any] = [
+            kSecClass: kSecClassGenericPassword,
+            kSecAttrService: service(for: key.kind),
+            kSecAttrAccount: key.account,
+            kSecUseDataProtectionKeychain: true,
+        ]
+        let status = items.add(item.merging(attributes) { $1 } as CFDictionary, nil)
+        guard status == errSecSuccess else { throw SecretStoreError.storeFailure(code: status) }
     }
 
     /// The stored item for `key`, as attributes that add it again unchanged; `nil` when there is
@@ -90,7 +114,7 @@ public struct KeychainSecretStore: SecretStore {
         match[kSecReturnData] = true
         match[kSecMatchLimit] = kSecMatchLimitOne
         var result: CFTypeRef?
-        let status = SecItemCopyMatching(match as CFDictionary, &result)
+        let status = items.copyMatching(match as CFDictionary, &result)
         switch status {
         case errSecSuccess:
             guard let found = result as? [CFString: Any], let data = found[kSecValueData] else { return nil }
@@ -116,7 +140,7 @@ public struct KeychainSecretStore: SecretStore {
     }
 
     public func removeSecret(for key: SecretKey) throws {
-        let status = SecItemDelete(query(key) as CFDictionary)
+        let status = items.delete(query(key) as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else {
             throw SecretStoreError.storeFailure(code: status)
         }
@@ -129,11 +153,10 @@ public struct KeychainSecretStore: SecretStore {
         query[kSecReturnPersistentRef] = true
         query[kSecMatchLimit] = kSecMatchLimitOne
         var result: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        let status = items.copyMatching(query as CFDictionary, &result)
         switch status {
         case errSecSuccess:
-            // An item saved again gets another reference, except in iCloud Keychain: there only the
-            // date tells.
+            // An item saved again gets another date, and one removed in between another reference too.
             guard let found = result as? [CFString: Any],
                   let reference = found[kSecValuePersistentRef] as? Data, let modified = found[kSecAttrModificationDate] as? Date
             else { throw SecretStoreError.storeFailure(code: errSecInternalError) }
@@ -158,7 +181,7 @@ public struct KeychainSecretStore: SecretStore {
             kSecMatchLimit: kSecMatchLimitAll,
         ]
         var result: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        let status = items.copyMatching(query as CFDictionary, &result)
         switch status {
         case errSecSuccess:
             let prefix = SecretKey(appWide: kind, name: "").account
@@ -170,4 +193,16 @@ public struct KeychainSecretStore: SecretStore {
             throw SecretStoreError.storeFailure(code: status)
         }
     }
+}
+
+/// The Keychain's own functions, which tests stand in for.
+struct KeychainItems: Sendable {
+    var copyMatching: @Sendable (CFDictionary, UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus
+    var add: @Sendable (CFDictionary, UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus
+    var update: @Sendable (CFDictionary, CFDictionary) -> OSStatus
+    var delete: @Sendable (CFDictionary) -> OSStatus
+
+    static let live = KeychainItems(
+        copyMatching: { SecItemCopyMatching($0, $1) }, add: { SecItemAdd($0, $1) }, update: { SecItemUpdate($0, $1) }, delete: { SecItemDelete($0) }
+    )
 }

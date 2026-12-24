@@ -130,10 +130,19 @@ public final class PromptBroker: PromptHandler, FallbackPromptHandler, SecretAcc
         isHeldToOwner || computer.passwordProtection.requiresUserPresence || ownerIsRequiredNow?() == true
     }
 
-    /// ``requiresOwner``, kept for the rest of the session.
-    private func holdToOwner() -> Bool {
-        if requiresOwner { isHeldToOwner = true }
+    /// ``requiresOwner``, kept for the rest of the session. A password it uses may also be kept more
+    /// strictly than the computer says, after a change that couldn't be finished.
+    private func holdToOwner(using key: SecretKey? = nil) -> Bool {
+        let used = Set(sentSaved.keys).union(key.map { [$0] } ?? [])
+        if requiresOwner || used.contains(where: { secrets.requiresOwner(for: $0) }) { isHeldToOwner = true }
         return isHeldToOwner
+    }
+
+    /// Whether the password for `key` may be used, asking the device owner if they are required. Only until
+    /// the caller next waits: the app may leave the screen then.
+    private func unlock(_ key: SecretKey, reason: String) async -> Bool {
+        guard holdToOwner(using: key) else { return true }
+        return await secretAccess.authenticate(reason: reason) && secretAccess.isGranted
     }
 
     // MARK: PromptHandler
@@ -220,11 +229,18 @@ public final class PromptBroker: PromptHandler, FallbackPromptHandler, SecretAcc
         return passphrase
     }
 
-    /// The saved password for `key`, asking the device owner if it requires them. A password they
-    /// did not unlock is as good as none: the user is asked for it.
+    /// The saved password for `key`, asking the device owner if it or the computer requires them. A
+    /// password they did not unlock is as good as none: the user is asked for it.
     private func savedCredentials(key: SecretKey, request: CredentialRequest) async -> Credentials? {
-        guard let password = (try? await secrets.unlockedSecret(for: key, access: secretAccess, reason: unlockReason)) ?? nil, !password.isEmpty else {
+        guard secrets.hasSecret(for: key) else { return nil }
+        let wasLocked = secrets.isLocked(key)
+        guard await unlock(key, reason: unlockReason),
+              let password = (try? secrets.secret(for: key, access: secretAccess)) ?? nil, !password.isEmpty else {
             return nil
+        }
+        // Turning Password Security off couldn't be finished for this one: now the owner has agreed.
+        if wasLocked, let protection = protectionForRemembering?(key), !protection.requiresUserPresence {
+            try? secrets.setSecret(password, for: key, protection: protection, access: secretAccess)
         }
         let username = key.kind == .remoteDesktopPassword ? savedUsername : (request.suggestedUsername ?? savedUsername)
         if request.kind == .usernameAndPassword, username.isEmpty { return nil }
@@ -246,7 +262,7 @@ public final class PromptBroker: PromptHandler, FallbackPromptHandler, SecretAcc
     /// The saved password if it is what `sent` holds, also for the same account: another window may
     /// have changed either since the session took them.
     private func savedPassword(_ key: SecretKey, sentAs sent: Credentials) -> SavedPassword? {
-        guard savedSecret(key) == sent.password, let saved = savedPassword(key) else { return nil }
+        guard savedSecret(key)?.isSamePassword(as: sent.password) == true, let saved = savedPassword(key) else { return nil }
         // Without a user name of its own, a computer is sent the one typed.
         guard let username = saved.username, !username.isEmpty else { return saved }
         return username == sent.username ? saved : nil
@@ -336,10 +352,10 @@ public final class PromptBroker: PromptHandler, FallbackPromptHandler, SecretAcc
     public func loginPassword() async -> String? {
         guard hasLoginPassword else { return nil }
         let reason = String(localized: "Paste the password for “\(computer.displayName)”.", bundle: #bundle)
-        if holdToOwner(), !(await secretAccess.authenticate(reason: reason)) { return nil }
         let key = secretKey(for: .remoteDesktop(host: ""))
+        guard await unlock(key, reason: reason) else { return nil }
         if let known = sessionCredentials[key] { return known.password }
-        guard let password = (try? await secrets.unlockedSecret(for: key, access: secretAccess, reason: reason)) ?? nil, !password.isEmpty else {
+        guard let password = (try? secrets.secret(for: key, access: secretAccess)) ?? nil, !password.isEmpty else {
             return nil
         }
         return password
@@ -353,7 +369,8 @@ public final class PromptBroker: PromptHandler, FallbackPromptHandler, SecretAcc
     public func connectionSucceeded() {
         for key in staleSaved {
             guard let working = sessionCredentials[key], toRemember[key] == nil else { continue }
-            if let refused = toRemove.removeValue(forKey: key), refused == savedPassword(key), savedSecret(key) != working.password {
+            if let refused = toRemove.removeValue(forKey: key), refused == savedPassword(key),
+               savedSecret(key)?.isSamePassword(as: working.password) != true {
                 try? secrets.removeSecret(for: key)
             }
             staleSaved.remove(key)

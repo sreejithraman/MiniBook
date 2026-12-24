@@ -53,10 +53,10 @@ import Testing
             if fails.withLock({ $0 }) { throw SecretStoreError.storeFailure(code: -25291) }
             return try base.secret(for: key, access: access)
         }
-        func setSecret(_ secret: String, for key: SecretKey, protection: SecretProtection) throws {
+        func setSecret(_ secret: String, for key: SecretKey, protection: SecretProtection, access: SecretAccess?) throws {
             if failsToSave.withLock({ $0 }) { throw SecretStoreError.storeFailure(code: -25291) }
             if protection.requiresUserPresence { protectedSaves.withLock { $0 += 1 } }
-            try base.setSecret(secret, for: key, protection: protection)
+            try base.setSecret(secret, for: key, protection: protection, access: access)
         }
         func removeSecret(for key: SecretKey) throws {
             if failsToRemove.withLock({ $0 }) { throw SecretStoreError.storeFailure(code: -25291) }
@@ -206,7 +206,7 @@ import Testing
                 if key.kind == kind, isGranted.withLock({ $0 }) { throw SecretStoreError.storeFailure(code: -25291) }
                 return try base.secret(for: key, access: access)
             }
-            func setSecret(_ secret: String, for key: SecretKey, protection: SecretProtection) throws { try base.setSecret(secret, for: key, protection: protection) }
+            func setSecret(_ secret: String, for key: SecretKey, protection: SecretProtection, access: SecretAccess?) throws { try base.setSecret(secret, for: key, protection: protection, access: access) }
             func removeSecret(for key: SecretKey) throws { try base.removeSecret(for: key) }
             func revision(of key: SecretKey, access: SecretAccess?) throws -> SecretRevision? { try base.revision(of: key, access: access) }
             func names(of kind: SecretKey.Kind) throws -> [String] { try base.names(of: kind) }

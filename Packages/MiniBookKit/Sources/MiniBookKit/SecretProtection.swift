@@ -66,6 +66,11 @@ public struct SecretProtection: Sendable, Hashable, Codable {
     /// On this device only, readable without the owner: what the app keeps for itself.
     public static let thisDeviceOnly = SecretProtection(includedInBackups: false, synchronizes: false)
 
+    /// As strict as both: with the owner check if either has it, and only in the places both allow.
+    func tightened(with other: SecretProtection) -> SecretProtection {
+        SecretProtection(requiresUserPresence: presence || other.presence, includedInBackups: backups && other.backups, synchronizes: sync && other.sync)
+    }
+
     /// The same places, readable without the owner: for marks kept beside a password, which the app
     /// reads without asking.
     public var withoutUserPresence: SecretProtection {
