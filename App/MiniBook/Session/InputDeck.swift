@@ -142,13 +142,9 @@ private struct DeckPanel: View {
             commands += SessionCommandCatalog.workspaceStripLeading(in: context) + SessionCommandCatalog.workspaceStripActions(in: context)
         }
         if surface == .keyboard {
-            commands += layout.keyFrames.map { key, _ in
-                switch key.role {
+            commands += layout.keyFrames.map(\.key).map { key in
                 // An F-key that is a MacBook's own needs fn, and is not the same as one on the toolbar.
-                case .system(.missionControl): .shortcut(MacShortcut.missionControl.shortcut)
-                case .system(let system): .shortcut(system.shortcut)
-                default: .key(key.key)
-                }
+                if case .system(let system) = key.role { .shortcut(system.shortcut) } else { .key(key.key) }
             }
             // Every layout has them all.
             commands += ModifierLatch.Modifier.allCases.map(SessionCommand.modifier)

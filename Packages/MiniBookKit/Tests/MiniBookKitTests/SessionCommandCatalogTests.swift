@@ -160,9 +160,19 @@ import Testing
         #expect(Catalog.pinnedCommands(in: context).map(\.title) == ["Escape", "Tab", "Return", "Screenshot"])
         context.pinned = try [.recorded(#require(RecordedShortcut(.space, modifiers: .leftCommand))), .recorded(#require(RecordedShortcut(.space, modifiers: .leftOption)))]
         #expect(Catalog.pinnedCommands(in: context) == Array(try #require(context.pinned).dropFirst()))
+
+        // The Mac keyboard's own key for Mission Control is not Control-Up, which may do something else there.
+        let controlUp = try SessionCommand.recorded(#require(RecordedShortcut(.upArrow, modifiers: .leftControl)))
+        context.pinned = try [.shortcut(#require(ShortcutCatalog.shortcut(withID: "system.missionControl"))), controlUp]
+        context.commandsBelow = [.shortcut(MacSystemKey.missionControl.shortcut)]
+        #expect(Catalog.pinnedCommands(in: context) == [controlUp])
         var desktop = omarchy
         desktop.commandsBelow = Set(Catalog.workspaceMapActions(in: desktop))
         #expect(Catalog.pinnedCommands(in: desktop).map(\.title) == ["Escape", "Return", "Terminal"])
+        // Recorded, the menu's keys do what its button does, and Close Window's may not.
+        let recorded = try [OmarchyShortcut.menu, .close].map { try SessionCommand.recorded(#require(SessionCommand.omarchy($0).combination)) }
+        desktop.pinned = recorded
+        #expect(Catalog.pinnedCommands(in: desktop) == [recorded[1]])
     }
 
     @Test func keysTrimmedFromTheToolbarAreBehindTheKeysButton() {

@@ -516,13 +516,23 @@ public struct SessionCommandContext: Sendable, Hashable {
 
     /// The page below the toolbar has a key or a button for `command`.
     func isBelow(_ command: SessionCommand) -> Bool {
+        if commandsBelow.contains(command) { return true }
+        // A Mac keyboard's own key opens it whatever its shortcut there is, so only the name is the same.
+        if case .shortcut(let shortcut) = command, shortcut.id == "system.missionControl",
+           commandsBelow.contains(.shortcut(MacSystemKey.missionControl.shortcut)) { return true }
+        guard let keys = command.combination else { return false }
         switch command {
+        // The Apps page, the catalog and whoever recorded them each have a name of their own for the same keys.
         case .shortcut, .recorded:
-            // The Apps page, the catalog and whoever recorded them each have a name of their own for the same keys.
-            command.combination.map { keys in
-                commandsBelow.contains { if case .shortcut = $0 { $0.combination == keys } else { false } }
-            } ?? false
-        default: commandsBelow.contains(command)
+            return commandsBelow.contains { below in
+                switch below {
+                case .shortcut: below.combination == keys
+                // The others can act on a window over SSH instead of pressing their keys.
+                case .omarchy(let shortcut): shortcut.windowAction == nil && below.combination == keys
+                default: false
+                }
+            }
+        default: return false
         }
     }
 }

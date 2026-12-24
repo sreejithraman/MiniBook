@@ -118,7 +118,7 @@ enum HyprlandCommand {
         printf "{\"clients\":"; hyprctl clients -j
         printf ",\"monitors\":"; hyprctl monitors -j
         printf ",\"window\":"; hyprctl activewindow -j
-        printf ",\"accent\":\"%s\"" "$(sed -n "s/^[[:space:]]*accent[[:space:]]*=[[:space:]]*.\(#[0-9a-fA-F]\{6\}\).*/\1/p" "$HOME/.config/omarchy/current/theme/colors.toml" 2>/dev/null | head -n 1)"
+        printf ",\"accent\":\"%s\"" "$(sed -n "s/^[[:space:]]*accent[[:space:]]*=[[:space:]]*.\(#[0-9a-fA-F]\{6\}\)[^0-9A-Za-z].*/\1/p" "$HOME/.config/omarchy/current/theme/colors.toml" 2>/dev/null | head -n 1)"
         printf ",\"blocks\":\"%s\"}" "$(cut -f1,2 "${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/monitor-workspaces" 2>/dev/null | tr "\t\n" ":,")"
         """#
         return "exec sh -c '\(script)'"
