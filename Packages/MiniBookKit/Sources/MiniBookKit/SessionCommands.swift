@@ -492,12 +492,14 @@ public struct SessionCommandContext: Sendable, Hashable {
     public var desktopPage: DeckPage?
     /// What the person pinned to this kind of desktop's toolbar. `nil` until they choose.
     public var pinned: [SessionCommand]?
+    /// The keys of the Mac keyboard right below the toolbar. Empty while something else is there.
+    public var keysBelow: Set<KeyCode>
 
     public init(desktop: DesktopKind = .mac, capabilities: CommandCapabilities = [], whenConnected: CommandCapabilities = [],
                 remoteActions: [RemoteAction] = [],
                 isWindowed: Bool = false, isDeckDocked: Bool = false, canCollapseControls: Bool = false,
                 accessoryPage: AccessoryPage = .keys, isTransferring: Bool = false, desktopPage: DeckPage? = nil,
-                pinned: [SessionCommand]? = nil) {
+                pinned: [SessionCommand]? = nil, keysBelow: Set<KeyCode> = []) {
         self.desktop = desktop
         self.capabilities = capabilities
         self.whenConnected = whenConnected
@@ -509,6 +511,17 @@ public struct SessionCommandContext: Sendable, Hashable {
         self.isTransferring = isTransferring
         self.desktopPage = desktopPage
         self.pinned = pinned
+        self.keysBelow = keysBelow
+    }
+
+    /// The keyboard below the toolbar has a key for `command`.
+    func isBelow(_ command: SessionCommand) -> Bool {
+        switch command {
+        case .key(let key): keysBelow.contains(key)
+        // Every layout of the Mac keyboard has them all.
+        case .modifier: !keysBelow.isEmpty
+        default: false
+        }
     }
 }
 
@@ -554,13 +567,14 @@ public enum SessionCommandCatalog {
     }
 
     /// The pinned commands in reach on the toolbar, most wanted first: the last give way first when
-    /// space runs out. One this computer cannot run is left out, and stays saved.
+    /// space runs out. One this computer cannot run is left out, and stays saved, as does a key that is
+    /// on the keyboard right below.
     public static func pinnedCommands(in context: SessionCommandContext) -> [SessionCommand] {
         guard context.capabilities.contains(.controls) else { return [] }
         // While a dropped connection comes back, what needs one is only disabled: the toolbar keeps its shape.
         var context = context
         context.capabilities.formUnion(context.whenConnected)
-        return (context.pinned ?? defaultPins(for: context.desktop)).filter { isAvailable($0, in: context) }
+        return (context.pinned ?? defaultPins(for: context.desktop)).filter { isAvailable($0, in: context) && !context.isBelow($0) }
     }
 
     /// Those behind the Keys button.
@@ -760,7 +774,8 @@ extension SessionModel {
             isWindowed: uiState.isWindowed, isDeckDocked: uiState.isDeckDocked,
             canCollapseControls: uiState.canCollapseControls && deckPage != nil,
             accessoryPage: uiState.accessoryPage, isTransferring: transfers.hasActivity, desktopPage: desktopPage,
-            pinned: uiState.pinned[desktopKind]?.commands
+            pinned: uiState.pinned[desktopKind]?.commands,
+            keysBelow: uiState.isDeckDocked && uiState.deckSurface == .keyboard ? uiState.dockedKeys : []
         )
     }
 

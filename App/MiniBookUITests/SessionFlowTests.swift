@@ -1276,6 +1276,23 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 clicks"))
     }
 
+    /// Typing dims the row. The touch that brings it back also does its work.
+    @MainActor
+    func testTheLaptopRowLeavesOutTheKeyboardsKeysAndStillTakesATapWhileTyping() {
+        let app = openSessionForControls(docked: true)
+        app.element("mac-key-returnOrEnter").waitToExist()
+        XCTAssertFalse(app.buttons["pinned-key.40"].exists, "return is on the keyboard below")
+        for key in ["a", "s", "d", "f", "g"] { app.element("mac-key-\(key)").tap() }
+        app.buttons["expand-trackpad"].tap()
+        XCTAssertTrue(app.element("mac-keyboard").waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “asdfg”"))
+        // Return is back, or behind the Keys button where the row is short.
+        XCTAssertTrue(app.buttons["pinned-key.40"].waitForExistence(timeout: 5) || app.buttons["pinned-keys"].exists)
+        app.buttons["show-mac-keyboard"].tap()
+        app.element("mac-keyboard").waitToExist()
+        XCTAssertTrue(app.buttons["pinned-key.40"].waitForNonExistence(timeout: 5))
+    }
+
     @MainActor
     func testTheFoldedConnectionMenuStillWarnsAboutPlainVNC() {
         let app = XCUIApplication.minibook(scenario: "vnc", autoConnect: true, extra: ["-MiniBookFoldOverride", "docked"])

@@ -148,6 +148,7 @@ private struct CurrentWorkspace: View {
     let state: HyprlandState
     let width: CGFloat
     let focus: (HyprlandState.Window) -> Void
+    @Environment(\.sessionAccent) private var accent
 
     private static let label: CGFloat = 32
     private static let more: CGFloat = 40
@@ -177,8 +178,8 @@ private struct CurrentWorkspace: View {
                         .truncationMode(.tail)
                         .padding(.horizontal, 6)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .foregroundStyle(window.id == state.focusedWindow ? Color.white : .primary)
-                        .background(window.id == state.focusedWindow ? Color.prominentFill : .clear, in: .rect(cornerRadius: 5))
+                        .foregroundStyle(window.id == state.focusedWindow ? accent.glyph : .primary)
+                        .background(window.id == state.focusedWindow ? accent.tile : .clear, in: .rect(cornerRadius: 5))
                         .contentShape(.rect)
                 }
                 .buttonStyle(StripButtonStyle())
@@ -209,7 +210,7 @@ private struct CurrentWorkspace: View {
         }
         .padding(3)
         .frame(width: width, height: WorkspaceStrip.height)
-        .background(Color.prominentFill.opacity(0.35), in: .rect(cornerRadius: 6))
+        .background(accent.solid.opacity(0.1), in: .rect(cornerRadius: KeyTone.cornerRadius))
         .accessibilityElement(children: .contain)
     }
 

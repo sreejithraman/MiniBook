@@ -60,10 +60,10 @@ struct MacKeyboardView: View {
         let centre = min(layout.keys.maxX - width / 2, max(layout.keys.x + width / 2, placed.frame.midX))
         return Text(session.deckLegend(for: placed.key))
             .font(.system(size: 32, weight: .medium, design: .rounded))
-            .foregroundStyle(.black)
+            .foregroundStyle(.primary)
             .frame(width: width, height: 56)
-            .background(.white, in: .rect(cornerRadius: 13))
-            .shadow(color: .black.opacity(0.4), radius: 4, y: 2)
+            // It floats over the keys, as the toolbar does over the picture.
+            .glassEffect(.regular.tint(.black.opacity(0.4)), in: .rect(cornerRadius: 13))
             .offset(x: centre - placed.frame.midX, y: -60)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
@@ -94,10 +94,13 @@ struct MacKeyboardView: View {
                 }
             ) {
                 if case .system(let system) = key.role {
-                    SystemKeyLegend(systemImage: system.systemImage, functionLabel: key.label)
+                    SystemKeyLegend(systemImage: system.systemImage, functionLabel: key.label,
+                                    isFunction: session.isFunctionOn)
                 } else {
+                    // Dimmed, a lone symbol such as delete's needs more size than a word such as esc.
+                    let isSymbol = key.label.count == 1
                     Text(session.deckLegend(for: key))
-                        .font(.system(key.role == .character ? .title3 : .footnote, design: .rounded))
+                        .font(.system(key.role == .character ? .title3 : isSymbol ? .body : .footnote, design: .rounded))
                         .minimumScaleFactor(0.4)
                         .lineLimit(1)
                         .padding(.horizontal, 2)
@@ -108,19 +111,21 @@ struct MacKeyboardView: View {
     }
 }
 
-/// A MacBook's top-row key: what it does, with its F-key, which fn gives, small beneath.
+/// A MacBook's top-row key: what it does or, while fn is on, its F-key.
 private struct SystemKeyLegend: View {
     let systemImage: String
     let functionLabel: String
+    let isFunction: Bool
 
     var body: some View {
-        VStack(spacing: 1) {
-            Image(systemName: systemImage)
-                .font(.system(.footnote).weight(.medium))
-                .imageScale(.medium)
-            Text(functionLabel)
-                .font(.system(size: 8, weight: .medium, design: .rounded))
-                .foregroundStyle(.secondary)
+        Group {
+            if isFunction {
+                Text(functionLabel).font(.system(.footnote, design: .rounded))
+            } else {
+                Image(systemName: systemImage)
+                    .font(.system(.footnote).weight(.medium))
+                    .imageScale(.medium)
+            }
         }
         .minimumScaleFactor(0.5)
         .lineLimit(1)

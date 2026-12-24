@@ -131,6 +131,7 @@ struct ZoomTrack: View {
     /// The side of the toolbar the value is on, clear of the finger. `nil`: on the toolbar's own
     /// leading end, where nothing may be drawn beyond it.
     var valueEdge: Edge?
+    @Environment(\.sessionAccent) private var accent
 
     var body: some View {
         GeometryReader { proxy in
@@ -139,7 +140,7 @@ struct ZoomTrack: View {
             let (fit, limit) = (slider.position(of: 0), slider.position(of: 1))
             ZStack(alignment: .topLeading) {
                 line(from: fit, to: limit, across: across).fill(.white.opacity(0.28))
-                line(from: fit, to: thumb, across: across).fill(Color.accentColor)
+                line(from: fit, to: thumb, across: across).fill(accent.solid)
                 if let actual = session.uiState.viewport.actualSizeFraction {
                     Capsule().fill(.white.opacity(0.7))
                         .frame(width: vertical ? 16 : 2, height: vertical ? 2 : 16)
