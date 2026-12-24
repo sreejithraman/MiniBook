@@ -46,6 +46,11 @@ made from the section for its version, so write entries as plain text for tester
   what you typed so that you can try again.
 - If you turn on Require Face ID for a computer and type a new password over the saved one before
   saving, MiniBook asks for Face ID once.
+- The Computers widget and the Connect control now let iOS hide your computers' names while your iPhone
+  or iPad is locked, following what you allow when locked in Settings, under Face ID & Passcode. The
+  pictures stay, and connecting still asks you to unlock first.
+- If a shortcut connects to a computer you've since deleted, it now asks you to choose one that's saved
+  in MiniBook. Before, the question said only Computer.
 
 ## 1.2.0
 

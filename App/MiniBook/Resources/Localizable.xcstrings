@@ -81,6 +81,9 @@
     "Charging" : {},
     "Check that the fingerprint matches the one shown on the computer." : {},
     "Choose a computer below, or tap + to enter an address." : {},
+    "Choose a computer that’s saved in MiniBook." : {
+      "comment" : "Siri or Shortcuts asks which computer to connect to, because none was chosen or the chosen one was deleted."
+    },
     "Choose a display under View in the session." : {},
     "Choose a Key" : {},
     "Choose Edit Toolbar in More to choose your own keys and record shortcuts." : {},

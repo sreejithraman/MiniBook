@@ -57,8 +57,7 @@ public final class SavedComputer {
 public final class ComputerRepository {
     public let container: ModelContainer
     private var context: ModelContext { container.mainContext }
-    /// Called after a change to the list of computers is saved, but not one to a picture or MAC address alone.
-    public var onChange: (() -> Void)?
+    private var observers: [() -> Void] = []
     /// Writes changes to disk, which tests make fail, as they do reading them.
     var commit: (ModelContext) throws -> Void = { try $0.save() }
     var fetch: (ModelContext, FetchDescriptor<SavedComputer>) throws -> [SavedComputer] = { try $0.fetch($1) }
@@ -74,6 +73,12 @@ public final class ComputerRepository {
             for: SavedComputer.self,
             configurations: ModelConfiguration(isStoredInMemoryOnly: inMemory, groupContainer: .none)
         )
+    }
+
+    /// Calls `observer` after each change to the list of computers is saved, but not one to a picture or
+    /// MAC address alone, for as long as this repository lasts.
+    public func onChange(_ observer: @escaping () -> Void) {
+        observers.append(observer)
     }
 
     /// Whether the computers are saved. Not in a simulated environment, or when the store on disk
@@ -119,7 +124,7 @@ public final class ComputerRepository {
             }
             throw error
         }
-        onChange?()
+        didChange()
     }
 
     private func set(_ configuration: ComputerConfiguration, in existing: SavedComputer?, now: Date) -> SavedComputer {
@@ -198,7 +203,11 @@ public final class ComputerRepository {
 
     private func saveChanges() {
         guard (try? commit(context)) != nil else { return }
-        onChange?()
+        didChange()
+    }
+
+    private func didChange() {
+        for observer in observers { observer() }
     }
 
     private func model(id: UUID) -> SavedComputer? {
@@ -209,5 +218,25 @@ public final class ComputerRepository {
         var descriptor = FetchDescriptor<SavedComputer>(predicate: #Predicate { $0.id == id })
         descriptor.fetchLimit = 1
         return descriptor
+    }
+}
+
+/// The saved computers on disk, opened when first needed and then shared: a second repository would
+/// miss what the first one saves. Siri can need them in the background without the rest of the app.
+@MainActor
+public final class ComputerStore {
+    private let open: () throws -> ModelContainer
+    private var opened: ComputerRepository?
+
+    public init(open: @escaping () throws -> ModelContainer = { try ComputerRepository.makeContainer(inMemory: false) }) {
+        self.open = open
+    }
+
+    /// One that could not be opened is tried again the next time.
+    public func repository() throws -> ComputerRepository {
+        if let opened { return opened }
+        let repository = ComputerRepository(container: try open())
+        opened = repository
+        return repository
     }
 }

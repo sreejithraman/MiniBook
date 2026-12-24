@@ -44,7 +44,8 @@ final class Bootstrap {
     private var starting: Task<Void, Never>?
     private var lifecycle: SessionLifecycle?
     /// Shares the saved computers with the widgets, controls and Siri.
-    private var directory: ComputerDirectoryPublisher?
+    private var publisher: ComputerDirectoryPublisher?
+    private let store = ComputerStore()
 
     /// Makes the environment, once; a later call waits for the first to finish. The first window
     /// calls it, or an intent the app was launched for.
@@ -53,9 +54,17 @@ final class Bootstrap {
         await starting?.value
     }
 
+    /// The saved computers. Siri and Shortcuts may launch the app in the background only to ask for
+    /// them, so this does without the environment, unless the computers are simulated along with it.
+    func directory() async -> ComputerDirectory {
+        if LaunchOptions(arguments: ProcessInfo.processInfo.arguments).isSimulated { await start() }
+        let repository = try? environment?.repository ?? store.repository()
+        return (try? repository?.directory()) ?? ComputerDirectory()
+    }
+
     private func makeEnvironment() async {
         LegacyExternalDisplayHost.shared.start()
-        let environment = await AppEnvironment.make(arguments: ProcessInfo.processInfo.arguments, pasteboard: SystemPasteboard())
+        let environment = await AppEnvironment.make(arguments: ProcessInfo.processInfo.arguments, pasteboard: SystemPasteboard(), store: store)
         if environment.options.isUITestMode {
             UIView.setAnimationsEnabled(false)
             // Each UI test starts from a first launch, tips included.
@@ -67,7 +76,7 @@ final class Bootstrap {
         PictureInPictureCoordinator.shared.sessions = environment.sessions
         // Not a simulated library, nor the empty one that stands in for one that could not be opened.
         if environment.repository.isPersistent {
-            directory = .app(repository: environment.repository)
+            publisher = .app(repository: environment.repository)
         }
         self.environment = environment
         if environment.options.autoConnect {

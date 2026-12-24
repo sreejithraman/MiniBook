@@ -50,6 +50,8 @@ public struct LaunchOptions: Sendable, Hashable {
     /// prints its trace to the console. Implied by UI-test mode.
     public var reportsDiagnostics: Bool { isUITestMode || wantsDiagnostics }
     private var wantsDiagnostics = false
+    /// Whether the computers and their sessions are simulated.
+    public var isSimulated: Bool { scenarioName != nil || isUITestMode }
 
     public enum Appearance: String, Sendable, Hashable {
         case light
@@ -168,31 +170,26 @@ public final class AppEnvironment {
 
     /// The environment for a launch: simulated when the arguments name a scenario or ask for UI-test
     /// mode, live otherwise.
-    public static func make(arguments: [String], pasteboard: any LocalPasteboard) async -> AppEnvironment {
+    public static func make(arguments: [String], pasteboard: any LocalPasteboard, store: ComputerStore = ComputerStore()) async -> AppEnvironment {
         let options = LaunchOptions(arguments: arguments)
-        if options.scenarioName != nil || options.isUITestMode {
+        if options.isSimulated {
             let setup = ScenarioCatalog.setup(named: options.scenarioName ?? ScenarioCatalog.defaultName)
                 ?? ScenarioCatalog.setup(named: ScenarioCatalog.defaultName)!
             // The simulated computer shares the real clipboard, so the paste paths can be exercised
             // end to end on a simulator.
             return await simulated(setup, options: options, pasteboard: pasteboard)
         }
-        return live(options: options, pasteboard: pasteboard)
+        return live(options: options, pasteboard: pasteboard, store: store)
     }
 
     /// The real thing: saved computers on disk, secrets and SSH keys in the Keychain, known hosts in
     /// Application Support, and the real back ends over a direct network path or an SSH tunnel.
     /// Computers nearby are found with Bonjour. The demo has its own local session.
-    public static func live(options: LaunchOptions = LaunchOptions(), pasteboard: any LocalPasteboard) -> AppEnvironment {
+    public static func live(options: LaunchOptions = LaunchOptions(), pasteboard: any LocalPasteboard, store: ComputerStore) -> AppEnvironment {
         let registry = liveRegistry(printsTrace: options.reportsDiagnostics)
-        let container: ModelContainer
-        do {
-            container = try ComputerRepository.makeContainer(inMemory: false)
-        } catch {
-            // A store that cannot be opened must not stop the app from launching; saved computers are
-            // unavailable for this run.
-            container = try! ComputerRepository.makeContainer(inMemory: true)
-        }
+        // A store that cannot be opened must not stop the app from launching; saved computers are
+        // unavailable for this run.
+        let repository = (try? store.repository()) ?? ComputerRepository(container: try! ComputerRepository.makeContainer(inMemory: true))
         let secrets = KeychainSecretStore()
         let ssh = SSHServices(
             connector: LiveSSHConnector(),
@@ -209,7 +206,7 @@ public final class AppEnvironment {
             pasteboard: pasteboard,
             clock: SystemClock(),
             defaults: .standard,
-            repository: ComputerRepository(container: container),
+            repository: repository,
             network: .live,
             dictation: SpeechDictation()
         )

@@ -211,6 +211,8 @@ iOS 27.2 simulator. `simctl` has no command for either action.
 - XCUITest has no gesture that keeps one finger down while another taps. Its private event synthesiser
   adds taps of its own and moves fingers it was told to keep still, so chords on the Mac keyboard are
   covered by the package's `HeldModifierTests`.
+- A simulator has no passcode, so iOS never hides what a widget or a control marks as private there.
+  Whether the computers' names hide on the Lock Screen and in Control Center needs a locked device.
 - The iOS 27.0 iPad simulator crashes while tiling windows; `testDroppingFromTheFilesAppOntoTheMac`
   runs on an iOS 26 iPad.
 - Simulators share this Mac's network ports, so only one of them, or `minibookctl`, can hold a
