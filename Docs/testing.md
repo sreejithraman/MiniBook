@@ -118,7 +118,21 @@ A failure from this script is the test's or the app's, not left-over state. It k
 simulators, named "MiniBook UI Tests …", and gives each run a fresh clone of a template that has
 been through its first boot, so nothing from an earlier run, another test or someone's own use of a
 simulator carries over. Results are kept in `Artifacts/ui-tests/<device>/`; open one in Xcode for a
-failure's screenshots. What it cannot control, it checks:
+failure's screenshots.
+
+On a Mac that others use, give the script a booted simulator of your own, such as one leased from
+simlock, and the folder of its device set if that isn't Xcode's:
+
+```
+Scripts/ui-test.sh --device <udid> --set <device set> -only-testing:MiniBookUITests/SessionFlowTests
+```
+
+It then makes, boots, shuts down and deletes no simulator, and leaves DeviceHub and this Mac's
+clipboard settings alone. The simulator has to be booted already: `xcodebuild` boots one that isn't.
+Without a fresh clone, what an earlier run left on the simulator stays. Another run is refused only on
+the same simulator, but runs from one checkout share its build, so start a second with `--no-build`.
+
+What the script cannot control on its own simulators, it checks:
 
 - Run one UI test run at a time, with no other simulator booted. Two simulators, or one beside a
   virtual machine, make a Mac with 16 GB swap, and taps and waits then outlast the tests' timeouts.
@@ -134,8 +148,7 @@ failure's screenshots. What it cannot control, it checks:
   the simulators it was showing. Simulator.app syncs too: the script warns while it is open.
 - The script waits for the Mac's load to fall below one and a half times its number of cores before
   it starts the tests.
-- The iPhone Duo is not in the script's matrix: keys pressed from XCUITest never reach its simulator
-  (see below).
+- The iPhone Duo is not in the script's matrix, because its simulator loses hardware keys (see below).
 
 ```
 Scripts/screenshots.sh                  # every screen, light and dark, on each simulator in the review matrix
@@ -206,8 +219,9 @@ iOS 27.2 simulator. `simctl` has no command for either action.
   `Scripts/screenshots.sh` captures only its outer display. `-MiniBookFoldOverride` lays the
   session out as the app expects the system to when the device is partly open; these screenshots
   say "Simulated fold" on screen and in their file names.
-- Hardware key presses from XCUITest never arrive on the iPhone Duo simulator, so the tests that
-  press keys fail there. Run the suite on other simulators and only Duo-specific tests on the Duo.
+- Hardware key presses from XCUITest (`typeKey`) never arrive on the iPhone Duo simulator with iOS 27.1,
+  in Safari either. `typeText` works. A test that needs such a key checks what it can there, then
+  skips (`requireHardwareKeys`). Run it on another simulator too. Later versions haven't been checked.
 - XCUITest has no gesture that keeps one finger down while another taps. Its private event synthesiser
   adds taps of its own and moves fingers it was told to keep still, so chords on the Mac keyboard and on
   the bar above the system keyboard are covered by the package's `HeldModifierTests`.

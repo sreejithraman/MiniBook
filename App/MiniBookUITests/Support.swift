@@ -192,10 +192,17 @@ extension XCUIApplication {
         buttons[item.rawValue].firstMatch
     }
 
+    /// Skips the rest of a test, from its first hardware key on, where no app ever gets one. Later
+    /// simulators have to show for themselves whether they still lose them.
+    func requireHardwareKeys() throws {
+        if #available(iOS 27.2, *) { return }
+        let isDuo = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] == "iPhone19,4"
+        try XCTSkipIf(isDuo, "The iPhone Duo simulator (iOS 27.1) gives apps no hardware keys from a test. What came before them passed.")
+    }
+
     /// Types a plain "b" at the remote computer and makes sure it arrived. The simulators lose the
-    /// first hardware key after a launch (the first ⌘ combination on iOS 26.1, any first key on the
-    /// iPhone Duo's iOS 27.1), so the key is pressed again until one gets through. Afterwards the
-    /// session has seen exactly one key press.
+    /// first hardware key after a launch (the first ⌘ combination on iOS 26.1), so the key is pressed
+    /// again until one gets through. Afterwards the session has seen exactly one key press.
     func typeFirstHardwareKey(file: StaticString = #filePath, line: UInt = #line) {
         for _ in 0..<3 {
             typeKey("b", modifierFlags: [])
@@ -338,6 +345,21 @@ extension XCUIElement {
     func waitForValue(containing text: String, timeout: TimeInterval = 15) -> Bool {
         let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS %@", text), object: self)
         return XCTWaiter().wait(for: [expectation], timeout: timeout) == .completed
+    }
+
+    /// Waits until the element is where `isThere` says and has stopped moving. What a finger moved
+    /// springs to its place after the finger has lifted, later still on a busy Mac.
+    func waitForFrame(_ place: String, timeout: TimeInterval = 10, file: StaticString = #filePath, line: UInt = #line,
+                      where isThere: (CGRect) -> Bool) {
+        var last: CGRect?
+        let deadline = Date().addingTimeInterval(timeout)
+        repeat {
+            let now = exists ? frame : nil
+            if let now, now == last, isThere(now) { return }
+            last = now
+            Thread.sleep(forTimeInterval: 0.2)
+        } while Date() < deadline
+        XCTFail("\(self) is not \(place): \(last.map { "\($0)" } ?? "gone")", file: file, line: line)
     }
 
     @discardableResult
