@@ -101,8 +101,8 @@ final class ComputerIntentServices: Sendable {
 }
 
 enum ComputerIntentError: Error, CustomLocalizedStringResourceConvertible {
-    /// Deleted after iOS found it for the intent, which is then too late to ask for another. iOS does
-    /// that itself for one deleted since a shortcut was set up.
+    /// Deleted after iOS found it for the intent, or the library could not be opened. For one deleted
+    /// since a shortcut was set up, iOS asks for another instead.
     case computerNotFound
     /// Asked of a process that has no sessions: the widget extension.
     case needsApp

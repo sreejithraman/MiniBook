@@ -7,7 +7,6 @@ import RemoteDesktopCore
 import AppleScreenSharing
 import VNCBackend
 import RemoteDesktopSimulated
-import SwiftData
 
 /// How the two panes of a session are laid out when a test stands in for the hinge.
 public enum FoldOverride: String, Sendable, Hashable {
