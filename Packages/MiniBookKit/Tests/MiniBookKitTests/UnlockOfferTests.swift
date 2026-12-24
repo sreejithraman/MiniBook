@@ -167,7 +167,7 @@ import Testing
         session.simulateNotice(.remoteScreenLocked(true))
         session.simulateNotice(.remoteSecureInput(true))
         try await waitUntil { model.unlockOffer != nil }
-        model.pasteLoginPassword()
+        model.answerUnlockOffer()
         #expect(model.unlockOffer == nil, "not offered twice while the password is on its way")
         try await waitUntil { text(sentTo: session) == "demo" }
         #expect(session.receivedInput.compactMap(\.key).isEmpty, "no Return, and no keys at all")
@@ -193,7 +193,7 @@ import Testing
         let session = fixture.backend.sessions[0]
         session.simulateNotice(.remoteSecureInput(true))
         try await waitUntil { model.unlockOffer?.reason == .passwordField }
-        model.pasteLoginPassword()
+        model.answerUnlockOffer()
         try await waitUntil { text(sentTo: session) == "demo" }
         #expect(model.unlockOffer == nil)
         session.simulateNotice(.remoteScreenLocked(true))
@@ -286,7 +286,7 @@ import Testing
         #expect(await states.next() == .connected)
         let asked = owner.asked
         owner.agrees = false
-        model.pasteLoginPassword()
+        model.answerUnlockOffer()
         try await waitUntil { owner.asked == asked + 1 }
         try await waitUntil { model.unlockOffer != nil }
         #expect(text(sentTo: session).isEmpty)

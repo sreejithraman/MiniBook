@@ -62,7 +62,7 @@ public struct MacState: Sendable, Hashable {
 /// What is asked of a Mac over SSH, and how its answer reads. Only tools that need no permission in
 /// System Settings › Privacy & Security are used: `lsappinfo`, `open`, `pmset`, and `osascript` for
 /// AppKit's running applications and icons and the window server's list of windows, which ask for
-/// nothing either.
+/// nothing either. ``console`` reads the I/O Registry.
 enum MacCommand: Sendable, Hashable {
     /// Anything that changes what is running is followed by a look at it, in one round trip.
     case look
@@ -84,6 +84,8 @@ enum MacCommand: Sendable, Hashable {
     /// Whether Control-Left and Control-Right move between Spaces (``MacMap/canStep``). Only that setting is
     /// read, and nothing of the Spaces themselves.
     case steps
+    /// Who is at the Mac's screen, and whether it is locked (``MacConsole``).
+    case console
 
     static let finder = "com.apple.finder"
     /// Big enough for the largest tile on a 3× screen.
@@ -118,6 +120,8 @@ enum MacCommand: Sendable, Hashable {
             return "exec sh -c '\(Self.iconScript(ids))'"
         case .map(let everySpace):
             return "exec sh -c '\(Self.javaScript(MacMap.script(everySpace: everySpace)))'"
+        case .console:
+            return "exec sh -c 'ioreg -n Root -d1 -a 2>/dev/null'"
         case .point(let display):
             return "exec sh -c '\(Self.javaScript("""
             ObjC.bindFunction("alarm", ["unsigned int", ["unsigned int"]]);
@@ -578,6 +582,15 @@ public final class MacDesk: Desk {
         case .output(let output) where String(decoding: output, as: UTF8.self).contains(MacCommand.turnedDown): failed()
         case .output, .none: asleep()
         }
+    }
+
+    /// Whether the Mac's screen is locked, with `user`'s session on it, asked just now. `nil` without a clear
+    /// answer within `patience`. Waits for nothing else that was asked.
+    func screenLock(for user: String, within patience: Duration = MacDesk.patience) async -> MacConsole.Lock? {
+        guard let line, !isGoingToSleep, case .output(let output) = await reply(to: .console, on: line, within: patience),
+              line === self.line
+        else { return nil }
+        return MacConsole.lock(for: user, from: output)
     }
 
     /// Waits for the changes on their way, and says whether another request would still be sent.
@@ -1088,12 +1101,12 @@ public final class MacDesk: Desk {
     /// Never waits longer than ``patience``, even for a command that ignores being cancelled. Icons,
     /// slow to draw and asked for one batch at a time, have ``iconPatience``. They and the Spaces hold
     /// up nothing else.
-    private func reply(to command: MacCommand, on line: Line) async -> Reply {
+    private func reply(to command: MacCommand, on line: Line, within patience: Duration = MacDesk.patience) async -> Reply {
         // Another would only wait behind it.
         guard line.overdue == 0 else { return .none(.silent) }
         let isIcons = if case .icons = command { true } else { false }
         let holdsUpNothing = switch command {
-        case .icons, .map, .point, .steps: true
+        case .icons, .map, .point, .steps, .console: true
         default: false
         }
         let (replies, reply) = AsyncStream<Reply>.makeStream()
@@ -1108,7 +1121,7 @@ public final class MacDesk: Desk {
             }
         }
         let waiting = Task {
-            try await clock.sleep(for: isIcons ? Self.iconPatience : Self.patience)
+            try await clock.sleep(for: isIcons ? Self.iconPatience : patience)
             reply.yield(.none(.silent))
             guard !holdsUpNothing else { return }
             line.overdue += 1
@@ -1197,6 +1210,10 @@ final class ScriptedMac: Sendable {
         /// Percent, and whether it is charging. `nil` for a Mac without a battery.
         var battery: (percent: Int, isCharging: Bool)? = (82, false)
         var isAsleep = false
+        /// Whose session is on the Mac's screen, and whether it is locked.
+        var user = "demo", isLocked = false
+        /// Whether the lock screen's password field is open.
+        var asksForPassword = true
         /// The Spaces of each display, and the windows on them.
         var displays = [Display()]
         /// Which display the pointer is on.
@@ -1253,6 +1270,12 @@ final class ScriptedMac: Sendable {
             if command.contains("pmset sleepnow") {
                 mac.isAsleep = true
                 return Data()
+            }
+            if command == MacCommand.console.commandLine {
+                var session: [String: Any] = ["kCGSSessionOnConsoleKey": true, "kCGSessionLoginDoneKey": true, "kCGSSessionUserNameKey": mac.user]
+                if mac.isLocked { session["CGSSessionScreenIsLocked"] = true }
+                if mac.isLocked, mac.asksForPassword { session["kCGSSessionSecureInputPID"] = 168 }
+                return (try? PropertyListSerialization.data(fromPropertyList: ["IOConsoleUsers": [session]], format: .xml, options: 0)) ?? Data()
             }
             if command.contains("CGWindowListCopyWindowInfo") {
                 let everySpace = MacSpacesScript.source.map(command.contains) ?? false

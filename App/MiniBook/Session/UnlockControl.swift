@@ -12,7 +12,7 @@ struct UnlockControl: View {
     let offer: UnlockOffer
 
     var body: some View {
-        Button { session.pasteLoginPassword() } label: {
+        Button { session.answerUnlockOffer() } label: {
             Label(offer.title, systemImage: systemImage)
                 .font(.subheadline.weight(.semibold))
                 .padding(.horizontal, 8)

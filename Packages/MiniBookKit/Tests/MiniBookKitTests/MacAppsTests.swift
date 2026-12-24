@@ -10,6 +10,53 @@ import Synchronization
 import Testing
 @testable import MiniBookKit
 
+@Suite struct MacConsoleTests {
+    /// The keys of a session that macOS 27.3 listed, changed by `changes`.
+    private static func session(_ changes: [String: Any?] = [:]) -> [String: Any] {
+        var session: [String: Any] = [
+            "kCGSSessionOnConsoleKey": true, "kCGSessionLoginDoneKey": true, "kCGSSessionUserIDKey": 501,
+            "kCGSSessionUserNameKey": "demo", "kCGSessionLongUserNameKey": "Demo Person",
+        ]
+        for (key, value) in changes { session[key] = value }
+        return session
+    }
+
+    private static func lock(_ sessions: [[String: Any]], for user: String = "demo") throws -> MacConsole.Lock? {
+        MacConsole.lock(for: user, from: try PropertyListSerialization.data(fromPropertyList: ["IOConsoleUsers": sessions], format: .xml, options: 0))
+    }
+
+    @Test func aLockedSessionOnTheScreenIsLocked() throws {
+        let locked = Self.session(["CGSSessionScreenIsLocked": true])
+        #expect(try Self.lock([locked]) == .locked)
+        #expect(try Self.lock([locked], for: "Demo") == .locked)
+        #expect(try Self.lock([Self.session()]) == .unlocked)
+        #expect(try Self.lock([Self.session(["CGSSessionScreenIsLocked": false])]) == .unlocked)
+        #expect(try Self.lock([Self.session(["CGSSessionScreenIsLocked": true, "kCGSSessionSecureInputPID": 168])]) == .asking)
+        #expect(try Self.lock([Self.session(["kCGSSessionSecureInputPID": 501])]) == .unlocked, "a password field in an app")
+        let away = Self.session(["kCGSSessionUserNameKey": "someone", "kCGSSessionOnConsoleKey": false])
+        #expect(try Self.lock([away, locked]) == .locked)
+    }
+
+    @Test func whateverIsNotClearSaysNothing() throws {
+        let locked = Self.session(["CGSSessionScreenIsLocked": true])
+        #expect(try Self.lock([locked], for: "someone") == nil)
+        #expect(try Self.lock([locked], for: "") == nil)
+        #expect(try Self.lock([]) == nil)
+        #expect(try Self.lock([locked, locked]) == nil)
+        for (key, value) in [("kCGSSessionOnConsoleKey", false), ("kCGSSessionOnConsoleKey", nil), ("kCGSessionLoginDoneKey", false), ("kCGSessionLoginDoneKey", nil), ("kCGSSessionUserNameKey", nil)] as [(String, Bool?)] {
+            var session = locked
+            session[key] = value
+            #expect(try Self.lock([session]) == nil, "\(key)")
+        }
+        // Somebody else's session is on the screen, and this user's is locked behind it.
+        let other = Self.session(["kCGSSessionUserNameKey": "someone"])
+        #expect(try Self.lock([other, Self.session(["CGSSessionScreenIsLocked": true, "kCGSSessionOnConsoleKey": false])]) == nil)
+        for output in ["", "ioreg: command not found", "<plist version=\"1.0\"><dict/></plist>"] {
+            #expect(MacConsole.lock(for: "demo", from: Data(output.utf8)) == nil)
+        }
+    }
+}
+
 @Suite struct MacStateTests {
     /// What `lsappinfo list` printed on macOS 27.2, shortened, and `pmset -g batt` on a MacBook.
     private static let answer = """
@@ -184,7 +231,7 @@ import Testing
 
     /// The script is one single-quoted argument, so nothing in it may end the quotes.
     @Test func commandsAreOneArgumentForAnyShell() {
-        let commands: [MacCommand] = [.look, .activate("com.apple.mail"), .hide("com.apple.mail"), .quit("com.apple.mail"), .sleep, .icons(["com.apple.mail", "com.apple.finder"]), .steps]
+        let commands: [MacCommand] = [.look, .activate("com.apple.mail"), .hide("com.apple.mail"), .quit("com.apple.mail"), .sleep, .icons(["com.apple.mail", "com.apple.finder"]), .steps, .console]
         for command in commands {
             #expect(command.commandLine.hasPrefix("exec sh -c '") && command.commandLine.hasSuffix("'"))
             #expect(command.commandLine.count { $0 == "'" } == 2)
@@ -719,6 +766,160 @@ import Testing
         try await waitUntil { model.prompts.pending != nil }
         model.prompts.reply(.trustHostKey(remember: true))
         try await waitUntil { model.macDesk.state != nil && !model.isOpeningWindows }
+    }
+
+    private func offer(_ model: SessionModel) -> UnlockOffer.Reason? { model.unlockOffer?.reason }
+
+    private func typed(_ session: SimulatedSession) -> String {
+        session.receivedInput.map { if case .text(let text) = $0 { text } else { "" } }.joined()
+    }
+
+    /// Screen Sharing alone doesn't say so.
+    @Test func aMacFoundLockedOverTheAppsConnectionIsOfferedThePassword() async throws {
+        let scripted = ScriptedMac()
+        scripted.change { $0.isLocked = true }
+        let fixture = try Self.fixture(ssh: scripted)
+        let model = try await showingApps(fixture)
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        try await waitUntil { offer(model) == .lockScreen }
+        #expect(typed(session).isEmpty)
+        model.answerUnlockOffer()
+        try await waitUntil { typed(session) == "demo" }
+        #expect(keys(session).isEmpty, "no Return")
+        #expect(offer(model) == nil)
+        // Unlocked, and locked again: that is a new request.
+        scripted.change { $0.isLocked = false }
+        try await waitUntil { !model.isLockedAtItsScreen }
+        #expect(offer(model) == nil)
+        session.simulateNotice(.remoteScreenLocked(true))
+        try await waitUntil { offer(model) == .lockScreen }
+    }
+
+    @Test(arguments: [("demo", false), ("someone", true), ("", true)])
+    func noOfferWithoutThisUsersLockedSessionOnTheMacsScreen(user: String, isLocked: Bool) async throws {
+        let scripted = ScriptedMac()
+        scripted.change { ($0.user, $0.isLocked) = (user, isLocked) }
+        let model = try await showingApps(try Self.fixture(ssh: scripted))
+        defer { model.disconnect() }
+        try await waitUntil { scripted.current.asked.contains(MacCommand.console.commandLine) }
+        for _ in 0..<20 {
+            try await settle()
+            #expect(offer(model) == nil)
+        }
+        // Asked once: only a locked Mac is asked again.
+        #expect(scripted.current.asked.count { $0 == MacCommand.console.commandLine } == 1)
+    }
+
+    /// Asked again after the tap: somebody may have unlocked it, or the connection may have gone quiet.
+    @Test(arguments: ["unlocked", "switched", "failed", "silent", "noticed", "unlocking"])
+    func nothingIsTypedUnlessTheMacIsStillLockedAfterTheTap(_ then: String) async throws {
+        let scripted = ScriptedMac(), hasTapped = Mutex(false), asked = Mutex(0)
+        scripted.change { $0.isLocked = true }
+        let (model, fixture, _) = try await showingApps { command in
+            guard command == MacCommand.console.commandLine, hasTapped.withLock({ $0 }) else { return scripted.run(command) }
+            // As the Mac was when it was asked.
+            let answer = scripted.run(command)
+            if then == "unlocking" { scripted.change { $0.isLocked = false } }
+            asked.withLock { $0 += 1 }
+            switch then {
+            case "failed": throw TransportError.closed
+            case "silent": try await Task.sleep(for: .seconds(600))
+            case "noticed": try await Task.sleep(for: .milliseconds(300))
+            default: break
+            }
+            return answer
+        }
+        defer { model.disconnect() }
+        try await waitUntil { offer(model) == .lockScreen }
+        scripted.change {
+            if then == "unlocked" { $0.isLocked = false }
+            if then == "switched" { $0.user = "someone" }
+            // The field closes first.
+            if then == "unlocking" { $0.asksForPassword = false }
+        }
+        hasTapped.withLock { $0 = true }
+        model.answerUnlockOffer()
+        if then == "noticed" {
+            try await waitUntil { asked.withLock { $0 } > 0 }
+            scripted.change { $0.isLocked = false }
+            fixture.backend.sessions[0].simulateNotice(.remoteSecureInput(false))
+        }
+        try await waitUntil { asked.withLock { $0 } > 0 && !model.isAnsweringUnlockOffer }
+        #expect(offer(model) == nil && model.banner == nil)
+        #expect(typed(fixture.backend.sessions[0]).isEmpty)
+    }
+
+    /// The field closes after half a minute, and the first letter opens it.
+    @Test func aLockScreenWithoutItsFieldIsTypedAt() async throws {
+        let scripted = ScriptedMac()
+        scripted.change { ($0.isLocked, $0.asksForPassword) = (true, false) }
+        let fixture = try Self.fixture(ssh: scripted)
+        let model = try await showingApps(fixture)
+        defer { model.disconnect() }
+        try await waitUntil { offer(model) == .lockScreen }
+        model.answerUnlockOffer()
+        try await waitUntil { typed(fixture.backend.sessions[0]) == "demo" }
+    }
+
+    /// The Mac's word that its field is gone comes late.
+    @Test func theFieldOfAnUnlockedMacIsNotOfferedMeanwhile() async throws {
+        let scripted = ScriptedMac()
+        scripted.change { $0.isLocked = true }
+        let fixture = try Self.fixture(ssh: scripted)
+        let model = try await showingApps(fixture)
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        session.simulateNotice(.remoteSecureInput(true))
+        try await waitUntil { offer(model) == .lockScreen && model.isRemoteSecureInputActive }
+        scripted.change { $0.isLocked = false }
+        try await waitUntil { !model.isLockedAtItsScreen }
+        #expect(offer(model) == nil && model.isRemoteSecureInputActive)
+        session.simulateNotice(.remoteSecureInput(false))
+        try await waitUntil { !model.isRemoteSecureInputActive }
+        session.simulateNotice(.remoteSecureInput(true))
+        try await waitUntil { offer(model) == .passwordField }
+    }
+
+    /// On another port it may be a different Mac than the one SSH reaches.
+    @Test func aMacOnAnotherPortIsNotAsked() async throws {
+        let scripted = ScriptedMac()
+        scripted.change { $0.isLocked = true }
+        var fixture = try Self.fixture(ssh: scripted)
+        fixture.computer.port = 5901
+        try fixture.secrets.setSecret("demo", for: .remoteDesktopPassword(for: fixture.computer))
+        fixture.repository.save(fixture.computer, now: Date())
+        fixture.repository.setKind(.macStudio, id: fixture.computer.id)
+        let model = try await showingApps(fixture)
+        defer { model.disconnect() }
+        for _ in 0..<20 { try await settle() }
+        #expect(offer(model) == nil && !scripted.current.asked.contains(MacCommand.console.commandLine))
+    }
+
+    /// The apps' connection can outlast a session.
+    @Test func aMacStillLockedAfterReconnectingIsOfferedThePasswordAgain() async throws {
+        let scripted = ScriptedMac()
+        scripted.change { $0.isLocked = true }
+        let fixture = try Self.fixture(ssh: scripted)
+        let model = try await showingApps(fixture)
+        defer { model.disconnect() }
+        try await waitUntil { offer(model) == .lockScreen }
+        model.answerUnlockOffer()
+        try await waitUntil { typed(fixture.backend.sessions[0]) == "demo" }
+        fixture.backend.sessions[0].simulateDisconnect(.connectionLost(detail: ""))
+        try await waitUntil { fixture.backend.sessions.count == 2 && offer(model) == .lockScreen }
+        #expect(typed(fixture.backend.sessions[1]).isEmpty)
+    }
+
+    /// Files keeps its connection once the apps are put away, but the Mac is then left alone.
+    @Test func puttingTheAppsAwayTakesTheOfferWithThem() async throws {
+        let scripted = ScriptedMac()
+        scripted.change { $0.isLocked = true }
+        let model = try await showingApps(try Self.fixture(ssh: scripted))
+        defer { model.disconnect() }
+        try await waitUntil { offer(model) == .lockScreen }
+        model.setShowsWindows(false)
+        #expect(offer(model) == nil)
     }
 
     /// The toolbar names the app in front only while it is known to be: not what the page last saw
