@@ -321,6 +321,11 @@ public final class SessionUIState {
     /// The ids of the Mac keyboard's keys under a finger, held or waiting to see what the finger
     /// does: drawn pressed.
     public internal(set) var deckPressedKeys: Set<String> = []
+    /// What the docked keyboard, with the row of workspaces above it, has a key for as it is laid out.
+    /// Reported by the view layer, which knows the room there is.
+    var dockedKeys: Set<KeyCode> = []
+    /// A finger has used the deck's trackpad in this session.
+    public internal(set) var hasUsedDeckTrackpad = false
     /// The user chose full screen: no bars and no system overlays. Kept across sessions.
     public internal(set) var isFullScreen: Bool
     /// The app's window is smaller than the screen (iPad). A session in a window is always shown

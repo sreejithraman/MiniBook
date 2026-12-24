@@ -139,6 +139,7 @@ struct SessionScreen: View {
             } deck: {
                 InputDeck(session: session)
             }
+            .environment(\.sessionAccent, session.accent)
         case .closed:
             Color.black.ignoresSafeArea()
         }

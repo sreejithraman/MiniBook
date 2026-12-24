@@ -60,26 +60,26 @@ struct PanelSwitchFace: View {
     var target: DeckPage?
     var vertical = false
     let choose: (DeckPage) -> Void
+    @Environment(\.sessionAccent) private var accent
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var segments
 
     static let segment: CGFloat = 44
 
     var body: some View {
         let layout = vertical ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
         let shown = session.deckPage
+        // One tile, which moves to the page that is shown or under the finger.
+        let marked = target ?? shown.flatMap { pages.contains($0) ? $0 : nil }
         // Folded like a laptop one of them always shows.
         let isDocked = session.uiState.isDeckDocked
         layout {
             ForEach(pages, id: \.self) { page in
                 let isShown = page == shown
                 page.glyph
-                    .foregroundStyle(page == target ? Color.black : .primary)
-                    .background {
-                        if page == target {
-                            Circle().fill(.white).padding(4)
-                        } else if isShown {
-                            Circle().fill(target == nil ? Color.prominentFill : .white.opacity(0.22)).padding(4)
-                        }
-                    }
+                    .foregroundStyle(page == target ? .black : isShown && target == nil ? accent.glyph : .primary)
+                    .overlay(alignment: .bottom) { if isShown, target != nil, page != target { ToolbarDot() } }
+                    .matchedGeometryEffect(id: page, in: segments)
                     .accessibilityElement(children: .ignore)
                     .accessibilityAddTraits(isShown ? [.isButton, .isSelected] : .isButton)
                     .accessibilityLabel(page.title(isDocked: isDocked))
@@ -89,7 +89,14 @@ struct PanelSwitchFace: View {
                     .accessibilityIdentifier(isDocked ? page.dockedIdentifier : page.controlIdentifier)
             }
         }
-        .background(.black.opacity(0.22), in: .capsule)
+        .background {
+            if let marked {
+                ToolbarTile(fill: target == nil ? accent.tile : .white)
+                    .matchedGeometryEffect(id: marked, in: segments, isSource: false)
+                    .transition(.opacity)
+            }
+        }
+        .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: marked)
         .contentShape(.rect)
     }
 
@@ -139,8 +146,8 @@ struct PanelButton: View {
             .overlay(alignment: .trailing) {
                 if isOpen {
                     PanelSwitchFace(session: session, pages: session.deckPages, target: target) { _ in }
-                        .background(Color(white: 0.17), in: .capsule)
-                        .overlay { Capsule().strokeBorder(.white.opacity(0.18)) }
+                        .background(Color(white: 0.17), in: .rect(cornerRadius: KeyTone.cornerRadius + 4))
+                        .overlay { RoundedRectangle(cornerRadius: KeyTone.cornerRadius + 4).strokeBorder(.white.opacity(0.18)) }
                         .environment(\.colorScheme, .dark)
                         .fixedSize()
                         .allowsHitTesting(false)

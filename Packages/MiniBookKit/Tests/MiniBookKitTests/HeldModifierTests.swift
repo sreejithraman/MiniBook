@@ -69,6 +69,27 @@ import Testing
         }
     }
 
+    @Test func onlyTheKeyboardBelowTheToolbarTakesKeysFromIt() async throws {
+        let model = try await Deck().model
+        model.setDockedKeys([.escape, .tab, .returnOrEnter])
+        #expect(model.commandContext.keysBelow == (model.uiState.deckSurface == .keyboard ? [.escape, .tab, .returnOrEnter] : []))
+        model.setDeckPage(.keyboard)
+        #expect(model.commandContext.keysBelow == [.escape, .tab, .returnOrEnter])
+        model.setDeckPage(.trackpad)
+        #expect(model.commandContext.keysBelow.isEmpty)
+        model.setDeckPage(.keyboard)
+        model.setDeckDocked(false)
+        #expect(model.commandContext.keysBelow.isEmpty)
+    }
+
+    @Test func aFingerOnTheTrackpadCountsAsUsingItAndOneOnAKeyDoesNot() async throws {
+        let deck = try await Deck()
+        deck.tap("a")
+        #expect(!deck.model.uiState.hasUsedDeckTrackpad)
+        deck.tapTrackpad()
+        #expect(deck.model.uiState.hasUsedDeckTrackpad)
+    }
+
     private static func log(_ events: (KeyEvent.Phase, KeyCode)...) -> [String] {
         events.map { "\($0.0 == .down ? "down" : "up") \($0.1.rawValue)" }
     }

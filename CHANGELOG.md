@@ -6,6 +6,15 @@ made from the section for its version, so write entries as plain text for tester
 
 ## 1.2.1
 
+- On an iPhone Duo folded like a laptop, the keyboard and trackpad have a quieter look: flat keys that
+  light up under your finger, and F1 to F12 shown only while fn is on.
+- What is on in the toolbar and on the keyboard is now marked in the app icon's colors: blue for a Mac,
+  green for an Omarchy desktop. The mark slides as you switch between the keyboard, trackpad and other
+  pages, and a small dot shows what else is on.
+- On an iPhone Duo folded like a laptop, the toolbar no longer repeats keys that are on the keyboard
+  below it, such as esc, tab and return. They come back when you switch to the trackpad. The toolbar
+  also dims while you type, until you touch it or pause.
+- The hint on the trackpad now goes away once you've used it.
 - If a computer is on but Screen Sharing or SSH is turned off, MiniBook now says that it refused the
   connection and what to turn on, instead of saying that it didn't respond. Through an SSH tunnel it
   can only tell this about SSH, not about Screen Sharing.

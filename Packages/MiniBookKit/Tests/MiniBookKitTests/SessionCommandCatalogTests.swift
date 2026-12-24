@@ -144,6 +144,17 @@ import Testing
         }
     }
 
+    @Test func theToolbarLeavesOutKeysOnTheKeyboardBelowIt() {
+        var context = mac
+        context.keysBelow = [.tab, .returnOrEnter]
+        #expect(Catalog.pinnedCommands(in: context).map(\.title) == ["Escape", "Spotlight", "Mission Control", "Screenshot"],
+                "a keyboard without room for esc leaves it on the toolbar")
+        context.pinned = [.modifier(.command), .key(.tab), .key(.escape)]
+        #expect(Catalog.pinnedCommands(in: context) == [.key(.escape)])
+        context.keysBelow = []
+        #expect(Catalog.pinnedCommands(in: context) == context.pinned)
+    }
+
     @Test func keysTrimmedFromTheToolbarAreBehindTheKeysButton() {
         #expect(Catalog.foldedCommands(wide, in: mac).isEmpty)
         #expect(Catalog.foldedCommands(ToolbarPlan(pinnedCount: 4, showsKeys: true), in: mac).map(\.title) == ["Mission Control", "Screenshot"])

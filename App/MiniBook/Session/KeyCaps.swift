@@ -15,15 +15,34 @@ enum KeyTone {
     /// A modifier that is latched or locked.
     case active
 
-    func fill(isPressed: Bool, in colorScheme: ColorScheme) -> Color {
+    static let cornerRadius: CGFloat = 9
+    /// A key at rest on the deck: a flat tile in one faint tone, whatever it types.
+    static let flatFill = Color.primary.opacity(0.075)
+
+    func fill(isPressed: Bool, isFlat: Bool, accent: SessionAccent, in colorScheme: ColorScheme) -> AnyShapeStyle {
+        if self == .active { return AnyShapeStyle(accent.tile) }
+        if isFlat { return AnyShapeStyle(isPressed ? Color.primary.opacity(0.26) : Self.flatFill) }
         let dark = colorScheme == .dark
-        switch (self, isPressed) {
-        case (.active, _): return .prominentFill
-        case (.character, _): return dark ? Color(white: 0.33) : .white
-        case (.control, false): return dark ? Color(white: 0.28) : Color(white: 0.70)
-        case (.control, true): return dark ? Color(white: 0.42) : .white
+        return switch (self, isPressed) {
+        case (.character, _): AnyShapeStyle(dark ? Color(white: 0.33) : .white)
+        case (_, false): AnyShapeStyle(dark ? Color(white: 0.28) : Color(white: 0.70))
+        case (_, true): AnyShapeStyle(dark ? Color(white: 0.42) : .white)
         }
     }
+
+    /// On the Mac keyboard letters lead, and the keys around them step back.
+    func legend(isPressed: Bool, accent: SessionAccent) -> Color {
+        switch self {
+        case .active: accent.glyph
+        case .character: .primary
+        case .control: .primary.opacity(isPressed ? 1 : 0.62)
+        }
+    }
+}
+
+extension EnvironmentValues {
+    /// Whether key caps lie flat, as on the deck, or are raised to go with the iOS keyboard's.
+    @Entry var hasFlatKeys = false
 }
 
 /// One key of an on-screen keyboard. A key cap is content, so it is an opaque surface, never glass.
@@ -50,11 +69,12 @@ struct KeyCap<Label: View>: View {
     @State private var consumedTap = false
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.sessionAccent) private var accent
 
     var body: some View {
         Group {
             if let pressed {
-                laptopKey(down: pressed)
+                deckKey(down: pressed)
                     .accessibilityElement()
                     .accessibilityAction { activate() }
             } else {
@@ -72,26 +92,13 @@ struct KeyCap<Label: View>: View {
         .accessibilityAddTraits([.isButton, .isKeyboardKey])
     }
 
-    private func laptopKey(down: Bool) -> some View {
-        let keyColor = colorScheme == .dark && tone == .control
-            ? Color(white: 0.23) : tone.fill(isPressed: false, in: colorScheme)
-        return label
+    /// Lights at once and fades as the finger leaves, in place of a cap's travel.
+    private func deckKey(down: Bool) -> some View {
+        label
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .foregroundStyle(down ? Color.black : (tone == .active ? Color.white : Color.primary))
-            .background {
-                RoundedRectangle(cornerRadius: 7)
-                    .fill(down ? Color(white: 0.95) : keyColor)
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 7).fill(LinearGradient(
-                            colors: [.white.opacity(0.06), .black.opacity(0.08)],
-                            startPoint: .top, endPoint: .bottom
-                        ))
-                    }
-                    .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(.white.opacity(0.14)) }
-                    .shadow(color: .black.opacity(down ? 0 : 0.6), radius: 0, y: 2)
-            }
-            .offset(y: down && !reduceMotion ? 2 : 0)
-            .animation(reduceMotion || down ? nil : .easeOut(duration: 0.09), value: down)
+            .foregroundStyle(tone.legend(isPressed: down, accent: accent))
+            .background(tone.fill(isPressed: down, isFlat: true, accent: accent, in: colorScheme), in: .rect(cornerRadius: KeyTone.cornerRadius))
+            .animation(reduceMotion || down ? nil : .easeOut(duration: 0.22), value: down)
             .contentShape(.rect)
     }
 
@@ -132,13 +139,17 @@ struct KeyCapButtonStyle: ButtonStyle {
     var tone: KeyTone = .control
     var pressing: ((Bool) -> Void)?
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.sessionAccent) private var accent
+    @Environment(\.hasFlatKeys) private var isFlat
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
+        let isPressed = configuration.isPressed
+        return configuration.label
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .foregroundStyle(tone == .active ? Color.white : Color.primary)
-            .background(tone.fill(isPressed: configuration.isPressed, in: colorScheme), in: .rect(cornerRadius: 6))
-            .shadow(color: .black.opacity(colorScheme == .dark ? 0 : 0.25), radius: 0, y: 1)
+            .foregroundStyle(tone == .active ? accent.glyph : Color.primary)
+            .background(tone.fill(isPressed: isPressed, isFlat: isFlat, accent: accent, in: colorScheme),
+                        in: .rect(cornerRadius: isFlat ? KeyTone.cornerRadius : 6))
+            .shadow(color: .black.opacity(isFlat || colorScheme == .dark ? 0 : 0.25), radius: 0, y: 1)
             .contentShape(.rect)
             .onChange(of: configuration.isPressed) { _, down in pressing?(down) }
     }

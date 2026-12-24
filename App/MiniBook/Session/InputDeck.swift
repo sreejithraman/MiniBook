@@ -67,6 +67,7 @@ struct InputDeck: View {
             // The outgoing panel can still change size while sliding away.
             .onChange(of: reserved, initial: true) { _, insets in session.setDeckOverlap(insets) }
         }
+        .environment(\.hasFlatKeys, true)
         // Keep the touch guard where the trackpad was while the keyboard slides in.
         .ignoresSafeArea(.keyboard)
         .task(id: surface) {
@@ -90,6 +91,7 @@ private struct DeckPanel: View {
     let session: SessionModel
     let surface: DeckSurface
     var docked = false
+    @AppStorage(TrackpadHint.usedKey) private var hasUsedTrackpad = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -141,19 +143,14 @@ private struct DeckPanel: View {
             let growth = session.uiState.deckTrackpadGrowth
             let showsKeys = surface == .keyboard
             let sharesSurface = showsKeys || cardsHeight != nil
+            // An F-key that is a MacBook's own needs fn, and is not the same as one on the toolbar.
+            let keys = !docked || !showsKeys ? [] : Set(layout.keyFrames.map(\.key).filter { if case .system = $0.role { false } else { true } }.map(\.key))
+                .union(hasStrip ? [.escape] : [])
             let trackpad = sharesSurface ? layout.trackpadRegions : [whole]
             ZStack(alignment: .topLeading) {
                 if sharesSurface {
                     ForEach(layout.trackpadRegions, id: \.self) { region in
-                        TrackpadSurface()
-                            .overlay {
-                                Label("Trackpad", image: .trackpad)
-                                    .font(.footnote.weight(.medium))
-                                    .foregroundStyle(.secondary)
-                                    .accessibilityHidden(true)
-                                    .allowsHitTesting(false)
-                            }
-                            .placed(at: region)
+                        TrackpadSurface(hasHint: region.width >= 240 && region.height >= 136).placed(at: region)
                     }
                     Group {
                         if let cardsHeight, session.trackpadPage == .apps {
@@ -175,13 +172,7 @@ private struct DeckPanel: View {
                         TrackpadSurface().opacity(growth)
                     }
                 } else {
-                    TrackpadSurface()
-                        .overlay {
-                            if proxy.size.height >= 136, proxy.size.width >= 240 {
-                                TrackpadHint()
-                            }
-                        }
-                        .transition(.opacity)
+                    TrackpadSurface(hasHint: proxy.size.width >= 240 && proxy.size.height >= 136).transition(.opacity)
                 }
                 InputCapture(
                     session: session,
@@ -199,6 +190,8 @@ private struct DeckPanel: View {
             }
             .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: growth)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: showsKeys)
+            .onChange(of: keys, initial: true) { if docked, showsKeys { session.setDockedKeys(keys) } }
+            .onChange(of: session.uiState.hasUsedDeckTrackpad, initial: true) { _, used in if used { hasUsedTrackpad = true } }
         }
     }
 }
@@ -214,10 +207,15 @@ private extension View {
 /// The look of a trackpad on the deck, whatever its size. Touches are the deck's ``InputCapture``'s,
 /// which lies over all of it; what it declines goes to the keys, never to this.
 private struct TrackpadSurface: View {
+    /// It has room for the hint, which goes for good once a finger has used a trackpad.
+    var hasHint = false
+    @AppStorage(TrackpadHint.usedKey) private var isUsed = false
+
     var body: some View {
         RoundedRectangle(cornerRadius: 14)
-            .fill(Color(uiColor: .tertiarySystemBackground))
-            .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(.separator, lineWidth: 0.5) }
+            .fill(.primary.opacity(0.035))
+            .overlay { if hasHint, !isUsed { TrackpadHint().transition(.opacity) } }
+            .animation(.easeOut(duration: 0.3), value: isUsed)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }
@@ -225,6 +223,8 @@ private struct TrackpadSurface: View {
 
 /// The hint sits under the capture view so the entire surface responds to a stroke.
 private struct TrackpadHint: View {
+    static let usedKey = "trackpad.hasBeenUsed"
+
     var body: some View {
         VStack(spacing: 6) {
             Image(systemName: "hand.draw")

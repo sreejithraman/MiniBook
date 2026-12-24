@@ -125,7 +125,8 @@ struct WorkspaceMap: View {
                         Button("Show Windows") { session.setShowsWindows(true) }
                             .font(.footnote.weight(.semibold))
                             .buttonStyle(.borderedProminent)
-                            .tint(Color.prominentFill)
+                            .foregroundStyle(session.accent.glyph)
+                            .tint(session.accent.tile)
                             .disabled(session.showsWindows)
                             .accessibilityIdentifier("map-show-windows")
                     }
@@ -179,11 +180,15 @@ extension View {
     /// The card of an Omarchy workspace or a Mac's Space: marked while it is on screen.
     func mapCard(isMarked: Bool, fill: Color = Color(uiColor: .tertiarySystemBackground)) -> some View {
         background(fill, in: .rect(cornerRadius: 12))
-            .overlay {
-                RoundedRectangle(cornerRadius: 12)
-                    .strokeBorder(isMarked ? Color.accentColor : .clear, lineWidth: 2)
-                    .allowsHitTesting(false)
-            }
+            .overlay { if isMarked { MapCardMark() } }
+    }
+}
+
+private struct MapCardMark: View {
+    @Environment(\.sessionAccent) private var accent
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 12).strokeBorder(accent.solid, lineWidth: 2).allowsHitTesting(false)
     }
 }
 
@@ -252,6 +257,8 @@ private struct WorkspaceCard: View {
 
     private var isCurrent: Bool { workspace == state.currentWorkspace }
 
+    @Environment(\.sessionAccent) private var accent
+
     private var showsOffScreen: Bool { isCurrent && !state.offScreen.isEmpty }
 
     var body: some View {
@@ -290,7 +297,7 @@ private struct WorkspaceCard: View {
                     .offset(x: more.x, y: more.y)
             }
         }
-        .mapCard(isMarked: isTarget || isCurrent, fill: isTarget ? Color.prominentFill.opacity(0.55) : Color(uiColor: .tertiarySystemBackground))
+        .mapCard(isMarked: isTarget || isCurrent, fill: isTarget ? accent.solid.opacity(0.4) : Color(uiColor: .tertiarySystemBackground))
         .contentShape(.contextMenuPreview, .rect(cornerRadius: 12))
         // Held anywhere, also on a tile, which hides all but the start of a title.
         .contextMenu {
@@ -377,7 +384,8 @@ private struct WorkspaceCard: View {
     }
 
     private func overflow(_ windows: [HyprlandState.Window]) -> some View {
-        Menu {
+        let hasFocus = windows.contains { $0.id == state.focusedWindow }
+        return Menu {
             ForEach(windows) { window in
                 // There is no tile to drag.
                 listed(window) {
@@ -394,7 +402,8 @@ private struct WorkspaceCard: View {
                 .font(.footnote.weight(.medium).monospacedDigit())
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 // Only where there is no room for a single tile.
-                .background(windows.contains { $0.id == state.focusedWindow } ? Color.prominentFill : .clear, in: .rect(cornerRadius: 7))
+                .foregroundStyle(hasFocus ? accent.glyph : .primary)
+                .background(hasFocus ? accent.tile : .clear, in: .rect(cornerRadius: 7))
                 .contentShape(.rect)
         }
         // Going to the window stays first when the menu opens upwards.
@@ -419,6 +428,7 @@ private extension [HyprlandState.Window] {
 private struct WindowTile: View {
     let window: HyprlandState.Window
     let isFocused: Bool
+    @Environment(\.sessionAccent) private var accent
 
     var body: some View {
         Text(verbatim: window.label)
@@ -427,8 +437,8 @@ private struct WindowTile: View {
             .truncationMode(.tail)
             .padding(.horizontal, 6)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .foregroundStyle(isFocused ? Color.white : .primary)
-            .background(isFocused ? Color.prominentFill : Color(uiColor: .systemGray3), in: .rect(cornerRadius: 7))
+            .foregroundStyle(isFocused ? accent.glyph : .primary)
+            .background(isFocused ? accent.tile : Color(uiColor: .systemGray3), in: .rect(cornerRadius: 7))
             .contentShape(.rect)
     }
 }

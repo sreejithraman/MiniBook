@@ -33,6 +33,7 @@ struct ControlStrip: View {
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.sessionAccent) private var accent
 
     private static let space = NamedCoordinateSpace.named("toolbar")
 
@@ -183,6 +184,7 @@ struct ControlStrip: View {
                 .coordinateSpace(name: "session-stage")
         }
         .frame(height: 48)
+        .modifier(FadesWhileTyping(session: session))
         // The panel stands over the fold, above the row.
         .zIndex(1)
         .accessibilityElement(children: .contain)
@@ -270,7 +272,7 @@ struct ControlStrip: View {
         let title: LocalizedStringKey = "Character Preview"
         return Button { keyboard.previews.toggle() } label: {
             ControlStripGlyph(systemImage: "character.cursor.ibeam")
-                .background { if keyboard.previews { Circle().fill(.white.opacity(0.22)).padding(4) } }
+                .overlay(alignment: .bottom) { if keyboard.previews { ToolbarDot() } }
         }
         .buttonStyle(StripButtonStyle())
         .accessibilityLabel(title)
@@ -365,8 +367,9 @@ struct ControlStrip: View {
                 session.setInputPanel(isShown ? .hidden : .systemKeyboard)
             } label: {
                 DeckPage.keyboard.glyph
+                    .foregroundStyle(isShown ? accent.glyph : .primary)
                     .background {
-                        if isShown { Circle().fill(Color.prominentFill).padding(4) }
+                        if isShown { ToolbarTile(fill: accent.tile) }
                     }
             }
         }
@@ -393,6 +396,56 @@ struct ControlStrip: View {
     }
 }
 
+/// Dims the row above the Mac keyboard while keys are being typed. It comes back when it is touched, when
+/// the typing stops and when the keyboard goes.
+private struct FadesWhileTyping: ViewModifier {
+    let session: SessionModel
+    @State private var presses = 0
+    @State private var isFaded = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityVoiceOverEnabled) private var isVoiceOverOn
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    /// More than a shortcut or a correction.
+    private static let typing = 4
+    private static let rest = Duration.seconds(2)
+
+    private struct Pause: Equatable {
+        let presses: Int
+        let isHolding: Bool
+    }
+
+    /// Progress and a warning stay as they are.
+    private var mayFade: Bool {
+        !isVoiceOverOn && contrast != .increased && !session.transfers.hasActivity && !ComputerMenu.warns(session, isLaptopRow: true)
+    }
+
+    func body(content: Content) -> some View {
+        let pressed = session.uiState.deckPressedKeys
+        content
+            .opacity(isFaded && mayFade ? 0.35 : 1)
+            .animation(reduceMotion ? nil : .easeOut(duration: isFaded ? 0.5 : 0.15), value: isFaded)
+            // Beside the controls' own gestures: the touch that brings the row back also does its work.
+            .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in wake() }, including: isFaded ? .all : .subviews)
+            .onChange(of: pressed) { old, new in
+                guard !new.subtracting(old).isEmpty else { return }
+                presses += 1
+                if presses >= Self.typing { isFaded = true }
+            }
+            .onChange(of: session.uiState.deckSurface) { wake() }
+            .task(id: Pause(presses: presses, isHolding: !pressed.isEmpty)) {
+                guard presses > 0, pressed.isEmpty else { return }
+                try? await Task.sleep(for: Self.rest)
+                if !Task.isCancelled { wake() }
+            }
+    }
+
+    private func wake() {
+        presses = 0
+        isFaded = false
+    }
+}
+
 /// Where a control was before it changed what is under the finger.
 private struct PreviousTarget: Equatable {
     var frame: CGRect
@@ -401,7 +454,7 @@ private struct PreviousTarget: Equatable {
     var page: DeckPage?
 }
 
-/// Glass over the picture. On the deck, which is opaque, so is what stands on it.
+/// Glass over the picture. On the deck it is a tile like the keys, around those that mark its controls.
 private struct IslandSurface: ViewModifier {
     let isFloating: Bool
 
@@ -409,7 +462,7 @@ private struct IslandSurface: ViewModifier {
         if isFloating {
             content.toolbarGlass()
         } else {
-            content.background(Color(uiColor: .tertiarySystemBackground), in: .capsule)
+            content.background(KeyTone.flatFill, in: .rect(cornerRadius: KeyTone.cornerRadius + 4))
         }
     }
 }
@@ -750,7 +803,6 @@ struct ControlStripGlyph: View {
     var body: some View {
         Image(systemName: systemImage)
             .font(.system(size: 19, weight: .medium))
-            .foregroundStyle(.primary)
             .controlStripTarget()
     }
 }

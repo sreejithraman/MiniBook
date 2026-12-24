@@ -2814,7 +2814,9 @@ public final class SessionModel: Identifiable {
     private func apply(_ effects: [DeckTouchRecognizer.Effect]) {
         for effect in effects {
             switch effect {
-            case .trackpad(let samples): runTouches(samples, on: .deck)
+            case .trackpad(let samples):
+                runTouches(samples, on: .deck)
+                if !uiState.hasUsedDeckTrackpad, samples.contains(where: { $0.phase == .ended }) { uiState.hasUsedDeckTrackpad = true }
             case .keyDown(let key): holdDeckKey(key)
             case .modifierTapped(let key): pressDeckKey(key)
             case .keyUp(let key):
@@ -2874,6 +2876,11 @@ public final class SessionModel: Identifiable {
         deckTouches.showsKeys = showsKeys
         // Touches on the map are its own.
         deckTouches.acceptsKeys = acceptsInput && !layout.keyFrames.isEmpty
+    }
+
+    /// What the docked keyboard has a key for, so that the toolbar right above it need not have them too.
+    public func setDockedKeys(_ keys: Set<KeyCode>) {
+        if uiState.dockedKeys != keys { uiState.dockedKeys = keys }
     }
 
     /// Whether a finger landing at `point` of the deck's surface is the trackpad's: anywhere while
