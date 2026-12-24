@@ -162,7 +162,7 @@ struct RouteConnector: Sendable {
             }
         }
         let refused = entered.first {
-            if case .refused(let host) = $0.failure { $0.route.kind == .saved || TailscaleAddress.matches(host) } else { false }
+            if case .refused = $0.failure { $0.route.kind == .saved || isComputersOwnRefusal($0.failure) } else { false }
         }
         guard let shown = entered.first(where: { !$0.failure.isFailureToReachHost }) ?? nearby ?? refused ?? entered.first else { return .cancelled }
         if shown.route.kind == .away, case .identityUnverifiable = shown.failure {
@@ -170,6 +170,12 @@ struct RouteConnector: Sendable {
             return .identityUnverifiable(detail: String(localized: "What answered at “\(computer.host)” can’t prove that it’s “\(computer.displayName)”. Your password wasn’t sent.", bundle: #bundle))
         }
         return shown.failure
+    }
+
+    /// Whether the computer itself turned this device away, rather than whatever has its address here: a
+    /// Tailscale address leads to one machine from anywhere.
+    private static func isComputersOwnRefusal(_ failure: ConnectionFailure) -> Bool {
+        if case .refused(let host) = failure { TailscaleAddress.matches(host) } else { false }
     }
 
     // MARK: Wake on LAN
@@ -201,10 +207,12 @@ struct RouteConnector: Sendable {
     func wakeIfAsleep(_ routes: [ConnectionRoute], progress: @Sendable (ConnectionPhase) -> Void) async {
         guard let plan = Self.wakePlan(for: routes) else { return }
         progress(.reachingHost)
-        guard await !answers(routes, within: Self.wakeGrace, countingRefusalsAt: plan.hosts), !Task.isCancelled else { return }
+        let ownHosts = plan.hosts + routes.map(\.configuration.host).filter(TailscaleAddress.matches)
+        guard await !answers(routes, within: Self.wakeGrace, countingRefusalsAt: ownHosts), !Task.isCancelled else { return }
         // Not sent (this device is on none of the computer's networks, or may not send):
         // connecting says what is wrong better than this.
         do { try await network.wake(plan.address, plan.hosts) } catch { return }
+        progress(.waking)
         for _ in 0..<Self.wakeChecks {
             guard !Task.isCancelled, await !answers(routes, within: Self.wakeCheckInterval, countingRefusalsAt: []) else { return }
         }
@@ -257,9 +265,12 @@ struct RouteConnector: Sendable {
         case reached(Int)
         case failed(Int, ConnectionFailure)
         case headStartOver(Int)
+        case refusalStands
     }
 
-    /// Looks for the first route to accept a connection, each having a head start on the next.
+    /// Looks for the first route to accept a connection, each having a head start on the next. Once the
+    /// computer itself has refused, the others get one more head start: what is silent then is left
+    /// without a failure of its own.
     func firstReachable(of routes: [ConnectionRoute]) async -> Race {
         await withTaskGroup(of: Event.self) { group in
             var started = 0
@@ -292,6 +303,16 @@ struct RouteConnector: Sendable {
                 case .failed(let index, let failure):
                     race.failures.append((routes[index], failure))
                     if index == started - 1 { startNext(&group) }
+                    if Self.isComputersOwnRefusal(failure) {
+                        while started < routes.count, !Task.isCancelled { startNext(&group) }
+                        group.addTask { [clock] in
+                            try? await clock.sleep(for: Self.headStart)
+                            return .refusalStands
+                        }
+                    }
+                case .refusalStands:
+                    group.cancelAll()
+                    return race
                 case .headStartOver(let index):
                     if index == started - 1 { startNext(&group) }
                 }

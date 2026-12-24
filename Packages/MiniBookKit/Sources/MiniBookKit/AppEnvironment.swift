@@ -272,7 +272,7 @@ public final class AppEnvironment {
             clock: clock,
             defaults: defaults,
             repository: repository,
-            network: .simulated(tailscale: setup.tailscale),
+            network: .simulated(tailscale: setup.tailscale, isAsleep: setup.isAsleep),
             // Simulated sessions hear a scripted sentence, so dictation can be shown and tested
             // without a microphone.
             dictation: ScriptedDictation.demo
