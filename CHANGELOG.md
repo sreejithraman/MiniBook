@@ -43,6 +43,10 @@ made from the section for its version, so write entries as plain text for tester
   what you typed so that you can try again.
 - If you turn on Require Face ID for a computer and type a new password over the saved one before
   saving, MiniBook asks for Face ID once.
+- App icons on the Apps page now show at once when you connect to a saved Mac again, instead of loading each
+  time. MiniBook keeps them on your device, out of backups, and deletes them when you delete the Mac, change
+  its address or turn Show Apps off.
+- The Mac's battery and Sleep are now on the Apps page also where there's only room for its row of keys.
 
 ## 1.2.0
 

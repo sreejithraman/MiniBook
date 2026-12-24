@@ -53,6 +53,8 @@ public final class SessionModel: Identifiable {
         public var network: NetworkSurroundings = .quiet
         /// Shared by the sessions, since a closed one is followed by a new one.
         public var recentStreams = RecentStreams()
+        /// Where the icons of a saved Mac's apps are kept; `nil` keeps them only for the session.
+        var appIcons: AppIconStore?
         /// Where the computer seems to be on this network, by the name it advertises.
         public var nearbyEndpoint: @MainActor (ComputerConfiguration) -> Endpoint? = { _ in nil }
         /// Recognises speech for live dictation; `nil` where the device cannot.
@@ -403,6 +405,7 @@ public final class SessionModel: Identifiable {
             self.learnModel(over: shell)
         }
         desk.onConnectionLost = { [weak self] loss, worked in self?.windowConnectionLost(loss, worked: worked) }
+        macDesk.savedIcons = { [weak self] in self?.savedIcons }
         macDesk.pressArrow = { [weak self] in _ = self?.perform($0.shortcut) }
         macDesk.areKeysHeldUp = { [weak self] in (self?.pastesInFlight ?? 0) > 0 }
         macDesk.onNoWay = { [weak self] in self?.explainSteps() }
@@ -1283,7 +1286,18 @@ public final class SessionModel: Identifiable {
             wantsWindows = false
             savedDefaults?.set(false, forKey: wantsWindowsKey)
             connectDesk()
+            macDesk.forgetIcons()
+            dependencies.appIcons?.removeAll(of: computer.id)
         }
+    }
+
+    /// Only for a computer still saved where this session found it, and only while the user has its apps
+    /// showing and so can turn them off. A tunnel's connection shows them unasked.
+    private var savedIcons: AppIconStore.Shelf? {
+        guard wantsWindows, files.isSignedIn, let store = dependencies.appIcons,
+              dependencies.repository?.record(id: computer.id)?.configuration.remoteDesktopRoute == computer.remoteDesktopRoute
+        else { return nil }
+        return AppIconStore.Shelf(store: store, computer: computer.id)
     }
 
     /// The user has the windows showing. Kept for later sessions once it has worked.

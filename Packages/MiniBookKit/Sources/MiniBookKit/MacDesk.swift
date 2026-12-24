@@ -19,6 +19,9 @@ public struct MacState: Sendable, Hashable {
         public var name: String
         /// Running with none of its windows on screen, as ⌘H leaves it.
         public var isHidden = false
+        /// `nil` where the Mac tells none that makes sense. It is the Mac's own text, and only tells
+        /// whether a saved icon is still the app's.
+        var version: String?
 
         public init(id: String, name: String, isHidden: Bool = false) {
             self.id = id
@@ -200,6 +203,10 @@ enum MacCommand: Sendable, Hashable {
             && text.unicodeScalars.allSatisfy { $0.isASCII && (CharacterSet.alphanumerics.contains($0) || $0 == "." || $0 == "-" || $0 == "_") }
     }
 
+    private static func isVersion(_ text: some StringProtocol) -> Bool {
+        (1...64).contains(text.utf8.count) && text.utf8.allSatisfy { (0x20...0x7E).contains($0) }
+    }
+
     // MARK: Answers
 
     /// `nil` when the answer is not a Mac's: no `lsappinfo` there, or it has no desktop to tell of,
@@ -227,6 +234,7 @@ enum MacCommand: Sendable, Hashable {
         var markers: Substring
         var bundleID: String?
         var type: String?
+        var version: String?
     }
 
     /// The apps in `lsappinfo list`'s answer, whether it listed any app at all, and the one in front.
@@ -243,7 +251,11 @@ enum MacCommand: Sendable, Hashable {
             } else if let id = line.wholeMatch(of: /\s*bundleID="(.*)"\s*/) {
                 if !entries.isEmpty { entries[entries.count - 1].bundleID = String(id.1) }
             } else if let type = line.firstMatch(of: /^\s*pid = \d+ .*\btype="([A-Za-z]+)"/) {
-                if !entries.isEmpty { entries[entries.count - 1].type = String(type.1) }
+                guard !entries.isEmpty else { continue }
+                entries[entries.count - 1].type = String(type.1)
+                if let version = line.firstMatch(of: /\sVersion="([^"]*)"/), isVersion(version.1) {
+                    entries[entries.count - 1].version = String(version.1)
+                }
             }
         }
         var apps: [MacState.App] = [], front: MacState.App.ID?
@@ -257,7 +269,9 @@ enum MacCommand: Sendable, Hashable {
             if let index = apps.firstIndex(where: { $0.id == id }) {
                 apps[index].isHidden = apps[index].isHidden && isHidden
             } else if apps.count < mostApps {
-                apps.append(MacState.App(id: id, name: String(name.prefix(80)), isHidden: isHidden))
+                var app = MacState.App(id: id, name: String(name.prefix(80)), isHidden: isHidden)
+                app.version = entry.version
+                apps.append(app)
             }
         }
         if let front, let index = apps.firstIndex(where: { $0.id == front }) { apps[index].isHidden = false }
@@ -333,7 +347,7 @@ public enum MacShortcut: Sendable, CaseIterable {
 ///
 /// It looks only while something shows what it finds: every ``interval``, and at once after anything
 /// that changes what is running. The icons of the apps it finds are fetched once and kept for as long
-/// as the desk is.
+/// as the desk is, and for a saved Mac also on this device (``savedIcons``).
 @MainActor
 @Observable
 public final class MacDesk {
@@ -357,6 +371,12 @@ public final class MacDesk {
     /// The apps' icons as PNG files, by bundle identifier. Kept across connections: an app's icon
     /// rarely changes while it runs.
     public private(set) var icons: [MacState.App.ID: Data] = [:]
+
+    /// Those of ``icons`` that were kept from an earlier session and are to be fetched again.
+    @ObservationIgnored private var outdatedIcons: Set<MacState.App.ID> = []
+
+    /// Where the icons are kept between sessions, while they may be.
+    @ObservationIgnored var savedIcons: (() -> AppIconStore.Shelf?)?
 
     /// The Mac's Spaces, or as much as it tells of them. `nil` before the first answer, and where it
     /// tells nothing, which leaves ``state``.
@@ -1013,12 +1033,28 @@ public final class MacDesk {
 
     // MARK: Icons
 
-    /// Asks for the icons of the apps that have none yet, a few at a time, one request after another.
+    func forgetIcons() {
+        icons = [:]
+        outdatedIcons = []
+    }
+
+    /// Shows the saved icons of the apps that have none yet, and asks for the others, a few at a time,
+    /// one request after another. An app without a version could have changed since the last connection.
     private func fetchIcons(for state: MacState, on line: Line) {
         guard line.iconFetch == nil, line.iconFailures < Self.iconAttempts else { return }
-        let missing = state.apps.map(\.id).filter { icons[$0] == nil && !line.iconsAsked.contains($0) }
-        guard !missing.isEmpty else { return }
+        let wanted = state.apps.filter {
+            (icons[$0.id] == nil || outdatedIcons.contains($0.id) || $0.version == nil) && !line.iconsAsked.contains($0.id)
+        }
+        guard !wanted.isEmpty else { return }
+        let unseen = wanted.filter { icons[$0.id] == nil }, now = clock.now
         line.iconFetch = Task { [weak self] in
+            var missing = wanted
+            if !unseen.isEmpty, let saved = await self?.savedIcons?()?.icons(of: unseen, now: now) {
+                guard let self, line === self.line else { return }
+                self.icons.merge(saved.mapValues(\.png)) { seen, _ in seen }
+                self.outdatedIcons.formUnion(saved.filter(\.value.isOutdated).keys)
+                missing.removeAll { saved[$0.id]?.isOutdated == false }
+            }
             var isComplete = true
             for batch in stride(from: 0, to: missing.count, by: MacCommand.iconsPerRequest).map({ Array(missing[$0..<min($0 + MacCommand.iconsPerRequest, missing.count)]) }) {
                 guard let self, line === self.line, !Task.isCancelled else { return }
@@ -1027,7 +1063,8 @@ public final class MacDesk {
                     isComplete = false
                     break
                 }
-                let reply = await self.reply(to: .icons(batch), on: line)
+                let asked = batch.map(\.id)
+                let reply = await self.reply(to: .icons(asked), on: line)
                 guard line === self.line else { return }
                 guard case .output(let output) = reply else {
                     // Asked for again after the next look, a few times.
@@ -1036,8 +1073,11 @@ public final class MacDesk {
                     break
                 }
                 // An app the Mac has no icon for is not asked about again.
-                line.iconsAsked.formUnion(batch)
-                self.icons.merge(MacCommand.icons(from: output, asked: Set(batch))) { _, new in new }
+                line.iconsAsked.formUnion(asked)
+                let found = MacCommand.icons(from: output, asked: Set(asked))
+                self.icons.merge(found) { _, new in new }
+                self.outdatedIcons.subtract(asked)
+                self.savedIcons?()?.keep(found, of: batch)
             }
             line.iconFetch = nil
             // Apps opened while the icons were on their way.
@@ -1145,6 +1185,7 @@ final class ScriptedMac: Sendable {
         var id: String
         var name: String
         var isHidden = false
+        var version: String? = "1.0"
         /// The colour of its made-up icon, as red, green and blue from 0 to 1.
         var color: (Double, Double, Double) = (0.4, 0.5, 0.6)
     }
@@ -1339,7 +1380,7 @@ final class ScriptedMac: Sendable {
                 bundleID="\(app.id)"
                 bundle path="/Applications/\(app.name).app"
                 executable path="/Applications/\(app.name).app/Contents/MacOS/\(app.name)"
-                pid = \(500 + index) type="Foreground" flavor=3 Version="1.0" fileType="APPL" creator="????" Arch=ARM64 
+                pid = \(500 + index) type="Foreground" flavor=3 Version=\(app.version.map { "\"\($0)\"" } ?? "[ NULL ]") fileType="APPL" creator="????" Arch=ARM64 
 
             """
         }

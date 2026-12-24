@@ -59,6 +59,24 @@ import Testing
         #expect(state.apps.first { $0.id == "com.apple.finder" }?.canQuit == false)
     }
 
+    /// Whatever it is, it is only ever compared.
+    @Test func versionsAreReadUnlessTheyMakeNoSense() throws {
+        let state = try #require(MacCommand.state(from: Data(Self.answer.utf8)))
+        #expect(state.apps.map(\.version) == ["8154.108", "26.2", "3.18", "1.0"])
+        for odd in ["[ NULL ]", "\"\"", "\"1.0\u{7}\"", "\"１\"", "\"\(String(repeating: "1", count: 65))\""] {
+            let answer = Self.answer.replacing("Version=\"3.18\"", with: "Version=\(odd)")
+            #expect(try #require(MacCommand.state(from: Data(answer.utf8))).apps.map(\.version) == ["8154.108", "26.2", nil, "1.0"])
+        }
+    }
+
+    /// App Review is told what is asked of the Mac. A change here may need a change there.
+    @Test func aLookAsksForTheAppsAndTheBatteryOnly() {
+        #expect(MacCommand.look.commandLine == #"""
+        exec sh -c 'printf "minibook-apps\n"; lsappinfo list 2>/dev/null
+        printf "minibook-battery\n"; pmset -g batt 2>/dev/null'
+        """#)
+    }
+
     @Test(arguments: [
         ("Now drawing from 'AC Power'\n -InternalBattery-0 (id=1)\t100%; charged; 0:00 remaining present: true", MacState.Battery(percent: 100, isCharging: false, isOnPower: true)),
         ("Now drawing from 'AC Power'\n -InternalBattery-0 (id=1)\t41%; charging; 1:02 remaining present: true", MacState.Battery(percent: 41, isCharging: true, isOnPower: true)),
