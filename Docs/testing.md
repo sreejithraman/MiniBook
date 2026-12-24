@@ -320,17 +320,32 @@ clipboard test also replaces the clipboard of the Mac running the simulator.
 protocol reference's [System keys](protocol/apple-screen-sharing.md#system-keys)), opens Mission
 Control, Spotlight and the like and changes the volume and the display brightness for a moment, then
 puts them back. It runs only when asked, with `MINIBOOK_SYSTEM_KEY_CHECK=1 … Scripts/test.sh --live
---filter LiveSystemKeyCheck`. It writes its table and pictures of the Mac's screen to
-`MINIBOOK_SYSTEM_KEY_RESULTS`, one session per key. `MINIBOOK_SYSTEM_KEYS=1,3` checks only those
-rows, and `MINIBOOK_SYSTEM_KEY_MODE=high-performance` checks them on a virtual display in place of
-Standard. The last rows are the More menu's actions, performed as the app performs them; App Exposé
-and Show Desktop need a window open on the Mac. The volume and brightness keys need a shell to the
-Mac (`MINIBOOK_MAC_SHELL`) to read the setting and put it back; without a reading, as where a Mac
-reports no display brightness, they are not sent. Key codes need sealed input; without it they are
-not sent either, and the table says why. Do Not Disturb and Show Desktop are pressed again to turn
-them back; to set one back by hand after an interrupted run, check its row once with
-`MINIBOOK_SYSTEM_KEY_UNDO=0`. Judge the table by the pictures: a window becoming active can count as
-a change.
+--filter LiveSystemKeyCheck`, one session per key, and writes its table and pictures of the Mac's
+screen to `MINIBOOK_SYSTEM_KEY_RESULTS`. These choose what it does:
+
+- `MINIBOOK_SYSTEM_KEYS=1,3` checks only those rows. The last rows are the More menu's actions,
+  performed as the app performs them; App Exposé and Show Desktop need a window open on the Mac.
+- `MINIBOOK_SYSTEM_KEY_MODE=high-performance` checks them on a virtual display in place of Standard,
+  and `vnc` with the Mac as a plain VNC server.
+- `MINIBOOK_SYSTEM_KEY_UNDO=0`, with one row, leaves what the key did, all but the volume and
+  brightness. For a key judged by windows or Do Not Disturb (below), the table then says whether that
+  is still there once the session has ended. It also sets a toggle back by hand after an interrupted
+  run.
+
+A shell to the Mac (`MINIBOOK_MAC_SHELL`) lets the Mac itself say whether a key acted, and the
+table's "Judged by" column names what told:
+
+- The volume and brightness keys go by that setting. Without a reading, as where a Mac reports no
+  display brightness, they are not sent.
+- Mission Control, App Exposé, Applications and Spotlight go by the Dock's and Spotlight's windows on
+  the Mac's screen, and Show Desktop by the apps' windows too. A window becoming active isn't a
+  change.
+- Do Not Disturb goes by the Mac's own record of it, which needs "Allow full disk access for remote
+  users" in its Remote Login settings.
+
+The rest, and a key without a reading, go by the picture once it is still again. A screen that never
+comes to rest makes the row "unknown", which fails a row that has to act, or has to do nothing. Key
+codes need sealed input; without it they are not sent, and the table says why.
 
 ### Keeping credentials out of logs
 

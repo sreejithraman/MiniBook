@@ -245,7 +245,7 @@ let package = Package(
             name: "AppleScreenSharingTests",
             dependencies: [
                 "AppleScreenSharing", "ARDProtocol", "ARDCrypto", "BigInt", "RemoteDesktopDecode",
-                "SwiftSRTP", "RemoteDesktopConformance", "RemoteDesktopTransport",
+                "SwiftSRTP", "RemoteDesktopConformance", "RemoteDesktopTransport", "VNCBackend",
             ],
             path: "Packages/AppleScreenSharing/Tests/AppleScreenSharingTests"
         ),
