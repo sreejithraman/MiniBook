@@ -69,11 +69,9 @@ struct TransferAnnouncer: View {
     let session: SessionModel
 
     var body: some View {
-        let activity = session.transfers.activity
-        Color.clear.onChange(of: activity?.phase) {
-            guard let activity else { return }
-            if case .active = activity.phase { return }
-            AccessibilityNotification.Announcement(activity.summary).post()
+        Color.clear.onChange(of: session.transfers.tally) { told, tally in
+            guard let ending = tally.outcome(since: told)?.ending else { return }
+            AccessibilityNotification.Announcement(ending).post()
         }
     }
 }
@@ -84,10 +82,19 @@ private extension TransferQueue.Activity {
         case .active(let remaining):
             let percent = fraction.formatted(.percent.precision(.fractionLength(0)))
             return remaining == 1 ? String(localized: "1 transfer, \(percent) done") : String(localized: "\(remaining) transfers, \(percent) done")
-        case .finished(let count):
-            return count == 1 ? String(localized: "Transfer finished") : String(localized: "\(count) transfers finished")
-        case .failed(let count):
-            return count == 1 ? String(localized: "1 transfer failed") : String(localized: "\(count) transfers failed")
+        case .finished, .failed:
+            return phase.ending ?? ""
+        }
+    }
+}
+
+private extension TransferQueue.Activity.Phase {
+    /// How the transfers ended, once they have.
+    var ending: String? {
+        switch self {
+        case .active: nil
+        case .finished(let count): count == 1 ? String(localized: "Transfer finished") : String(localized: "\(count) transfers finished")
+        case .failed(let count): count == 1 ? String(localized: "1 transfer failed") : String(localized: "\(count) transfers failed")
         }
     }
 }

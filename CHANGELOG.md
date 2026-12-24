@@ -33,6 +33,15 @@ made from the section for its version, so write entries as plain text for tester
   what you typed so that you can try again.
 - If you turn on Require Face ID for a computer and type a new password over the saved one before
   saving, MiniBook asks for Face ID once.
+- More now has Applications, under On the Computer, which opens the Mac's Applications panel, or Launchpad
+  on macOS 15 and earlier. In Edit Toolbar you can put it on the toolbar too. If your Mac has macOS 15
+  or earlier, let us know whether it opens there: we could only try it on macOS 27.
+- In More, Show Apps and Show Windows now say that they use SSH, and Curtain Mode says why it isn't
+  available. Both were meant to before, but iOS left them out.
+- For a computer set to View Only, Keyboard Shortcuts in More is now dimmed, like everything else there
+  that you can't use.
+- VoiceOver now tells you about every file that couldn't be sent or received. A second one that failed
+  shortly after the first could go unsaid.
 
 ## 1.2.0
 
