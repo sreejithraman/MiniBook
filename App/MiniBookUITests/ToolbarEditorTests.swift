@@ -139,10 +139,6 @@ final class ToolbarEditorTests: XCTestCase {
         let first = app.scrollEditor(to: app.element("edit-key.41"), up: true)
         let added = app.element("edit-files").waitToExist()
         XCTAssertGreaterThan(added.frame.minY, first.frame.minY)
-        // Clear of the title bar, where the list would scroll in place of taking the row.
-        for _ in 0..<3 where first.frame.minY < app.navigationBars["Edit Toolbar"].frame.maxY {
-            app.collectionViews.firstMatch.swipeDown()
-        }
         func handle(_ name: String) -> XCUICoordinate {
             app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Reorder \(name)")).firstMatch.waitToExist()
                 .coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
