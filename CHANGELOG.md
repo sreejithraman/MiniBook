@@ -15,6 +15,12 @@ made from the section for its version, so write entries as plain text for tester
   applies to every key you tap until you lift, not only the first, and to clicks on the trackpad. A
   quick tap still applies to the next key only. Holding one and lifting without pressing anything
   else no longer leaves it on. To try it: hold ⌘ and tap C, then V.
+- Holding ⌘, ⌥, ⌃, ⇧, fn or Super in the bar above the iOS keyboard works the same way now: it applies
+  to every key you tap, there or on the keyboard, until you lift. A quick tap still applies to the next
+  key only. To try it: show the keyboard in a session, hold ⌘ in the bar and tap C, then V.
+- Fixed: with quick, overlapping fingers, a modifier could be lost. On the Mac keyboard, one you tap while
+  another key is still down now applies to the next key. One you hold and lift a moment early still
+  applies to the key or trackpad click you had already started, including a two-finger tap.
 - Fixed: if you started sliding from the Mac's apps button and it was cancelled straight away, the Mac
   could still switch to the last app. Now the Mac's app switcher is closed first.
 - If Move Left a Space or Move Right a Space on your toolbar can't work because the shortcut is turned

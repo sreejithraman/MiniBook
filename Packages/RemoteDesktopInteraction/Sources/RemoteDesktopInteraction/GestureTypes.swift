@@ -252,6 +252,14 @@ public struct TrackpadInterpreter: GestureInterpreter, Hashable {
         set { engine.configuration = newValue }
     }
 
+    /// Makes the click of a two-finger tap that is held back for a possible second tap, if there is one:
+    /// for what is about to change the modifiers it was made with.
+    public mutating func sendWaitingClick(context: inout InteractionContext) -> [InteractionEffect] {
+        var effects: [InteractionEffect] = []
+        engine.firePendingSecondaryClick(&context, &effects)
+        return effects
+    }
+
     public var zoomAnchor: ZoomAnchor {
         get { engine.zoomAnchor }
         set { engine.zoomAnchor = newValue }

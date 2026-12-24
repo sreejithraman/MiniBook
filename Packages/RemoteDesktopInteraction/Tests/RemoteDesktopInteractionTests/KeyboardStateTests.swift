@@ -491,4 +491,14 @@ private struct KeyboardFuzzer {
         #expect(fuzzer.downs > 50)
         #expect(fuzzer.state.releaseAll().isEmpty)
     }
+
+    @Test func onScreenModifiersLeaveOutTheHardwareKeyboards() {
+        var state = KeyboardState()
+        _ = state.keyDown(.leftOption, source: .hardware)
+        _ = state.keyDown(.leftCommand, source: .onScreen)
+        _ = state.keyDown(.a, source: .onScreen)
+        state.latchedModifiers = .leftShift
+        #expect(state.onScreenModifiers == [.leftCommand, .leftShift])
+        #expect(state.modifiers == [.leftCommand, .leftShift, .leftOption])
+    }
 }

@@ -10,8 +10,8 @@ import MiniBookKit
 
 /// The bar above the system keyboard: the keys a Mac needs that the system keyboard lacks.
 ///
-/// Modifiers latch on a completed tap. Holding a remote key starts repeat after the scroll
-/// gesture has had time to cancel the press.
+/// Its keys and modifiers are tapped and held by the Mac keyboard's rules
+/// (``SessionModel/touchAccessoryKey(_:_:)``), and scrolling the bar cancels them.
 struct KeyboardAccessoryBar: View {
     let session: SessionModel
 

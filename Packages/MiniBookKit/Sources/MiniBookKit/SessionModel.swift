@@ -242,7 +242,6 @@ public final class SessionModel: Identifiable {
     @ObservationIgnored private var pointerInterpreter = PointerInterpreter()
     /// Every key currently held, on screen or on a hardware keyboard.
     private var keyboard = KeyboardState()
-    @ObservationIgnored private var pendingModifiers: [ModifierLatch.Modifier: () -> Void] = [:]
     /// Repeats the held key; ends by itself once that key is up.
     @ObservationIgnored private var keyRepeat: Task<Void, Never>?
     @ObservationIgnored private var activeShortcut: ActiveShortcut?
@@ -2290,6 +2289,7 @@ public final class SessionModel: Identifiable {
     /// Report when the accessory attaches to or leaves a window, independently of keyboard height.
     public func setKeyboardAccessoryVisible(_ visible: Bool) {
         uiState.keyboardAccessoryVisible = visible
+        if !visible { apply(deckTouches.cancelBar(at: dependencies.clock.uptime)) }
     }
 
     /// Folds the control strip into its handle, or opens it again. Kept for the next session.
@@ -2832,12 +2832,13 @@ public final class SessionModel: Identifiable {
     public func pressDeckKey(_ key: MacKeyboardLayout.Key) {
         guard acceptsInput else { return }
         if isOmarchyMenuKey(key) {
-            perform(OmarchyShortcut.menu)
+            press(OmarchyShortcut.menu.shortcut)
+            desk.shortcutSent()
         } else if case .modifier(let modifier) = key.role {
             tapModifier(modifier, side: key.modifierSide)
         } else if case .system(let system) = key.role, !keyboard.modifiers.contains(.function) {
             // Once, however long it is held: it does not repeat.
-            perform(system.shortcut)
+            press(system.shortcut)
         } else {
             guard beginKeyPress(key.key, source: .onScreen) else { return }
         }
@@ -2852,6 +2853,42 @@ public final class SessionModel: Identifiable {
         keyDown(key.key)
         send(updateLatch { $0.setState(.off, for: modifier, side: key.modifierSide) })
         onDeckKey?(key.key)
+    }
+
+    /// A finger on a key of the bar above the system keyboard: down, lifted, or taken by the bar's scrolling.
+    /// The deck's rules decide what it comes to, so a modifier held there does what it does on the Mac
+    /// keyboard. A button only tells when it is pressed, so there is no movement to tell.
+    public func touchAccessoryKey(_ key: KeyCode, _ phase: TouchSample.Phase) {
+        let finger = DeckTouchRecognizer.barFinger(on: key), now = dependencies.clock.uptime
+        switch phase {
+        case .began:
+            guard acceptsInput else { return }
+            let modifier = ModifierLatch.Modifier.allCases.first { ($0.key ?? .function) == key }
+            deckTouches.press(
+                MacKeyboardLayout.Key(id: "bar-\(key.rawValue)", key: key, role: modifier.map { .modifier($0) } ?? .editing, label: "", accessibilityName: ""),
+                finger: finger, at: now
+            )
+            apply([])
+        case .moved: break
+        case .ended, .cancelled: apply(deckTouches.lift(finger: finger, cancelled: phase == .cancelled, at: now))
+        }
+    }
+
+    /// Before anything that did not come from the deck's own touches or the bar's is sent: a modifier under
+    /// a finger there goes with it, and nothing done before it is left waiting.
+    @discardableResult
+    private func settleTouches() -> Bool {
+        sendWaitingClick()
+        let effects = deckTouches.makeWayForOtherInput(at: dependencies.clock.uptime)
+        if !effects.isEmpty { apply(effects) }
+        return !effects.isEmpty
+    }
+
+    /// The click of a two-finger tap waits for a possible second tap. A modifier that goes down or up
+    /// meanwhile would be missing from it, or be added to it.
+    private func sendWaitingClick() {
+        guard !deckTrackpad.isIdle else { return }
+        interact(relative: true, fromDeck: true) { deckTrackpad.sendWaitingClick(context: &$0) }
     }
 
     private func runTouches(_ samples: [TouchSample], on surface: TouchSurface) {
@@ -2886,7 +2923,7 @@ public final class SessionModel: Identifiable {
     public func cancelGestures() {
         fileDrags.inputWillBeReleased(everything: false)
         let keyUps = deckTouches.reset()
-        for case .keyUp(let key) in keyUps { keyUp(key.key) }
+        for case .keyUp(let key) in keyUps { endKeyPress(key.key, source: .onScreen) }
         if uiState.deckTrackpadGrowth != 0 { uiState.deckTrackpadGrowth = 0 }
         if !uiState.deckPressedKeys.isEmpty { uiState.deckPressedKeys = [] }
         for surface in [TouchSurface.stage, .deck] {
@@ -2902,7 +2939,7 @@ public final class SessionModel: Identifiable {
         case (.deck, _),
              (.stage, .trackpad) where externalDisplayMode == .externalOnly:
             // The deck always has a trackpad. The stage shares it when the monitor has the picture.
-            interact(relative: true) { context in
+            interact(relative: true, fromDeck: surface == .deck) { context in
                 var interpreter: any GestureInterpreter = deckTrackpad
                 defer { deckTrackpad = interpreter as? TrackpadInterpreter ?? deckTrackpad }
                 return body(&interpreter, &context)
@@ -2937,7 +2974,9 @@ public final class SessionModel: Identifiable {
     /// `relative`: the input moves the pointer from where it is (a trackpad), so it goes on with the
     /// display the pointer is on, which may be the one on the monitor. Otherwise the input points at
     /// the device's display, and the pointer comes back to it if the input moved it.
-    private func interact(relative: Bool, _ body: (inout InteractionContext) -> [InteractionEffect]) {
+    ///
+    /// `fromDeck`: ``deckTouches`` has already settled which modifiers go with it.
+    private func interact(relative: Bool, fromDeck: Bool = false, _ body: (inout InteractionContext) -> [InteractionEffect]) {
         let onMonitor = relative ? monitorPointerDisplay : nil
         var context = InteractionContext(
             viewport: onMonitor.map(monitorViewport(for:)) ?? uiState.viewport,
@@ -2964,15 +3003,14 @@ public final class SessionModel: Identifiable {
         var pressed = hadButtons
         for effect in effects {
             switch effect {
-            case .input(.scroll(var scroll)) where !pendingModifiers.isEmpty
+            case .input(.scroll(var scroll)) where !fromDeck
                 && scroll.momentumPhase == .none && (scroll.phase == .began || scroll.phase == .none):
-                commitAccessoryModifiers()
-                scroll.modifiers = keyboard.modifiers
+                if settleTouches() { scroll.modifiers = keyboard.modifiers }
                 deliver(.scroll(scroll))
             case .input(let event):
                 // Mouse, Pencil and finger clicks share this path. Hover and cancelled touches do not press.
                 if case .pointer(let pointer) = event, !pointer.buttons.isEmpty {
-                    if !pressed { commitAccessoryModifiers() }
+                    if !pressed, !fromDeck { settleTouches() }
                     pressed = true
                 }
                 deliver(event)
@@ -3228,7 +3266,7 @@ public final class SessionModel: Identifiable {
             // Dictated words are words: a modifier latched, held on a hardware keyboard or still down
             // from a shortcut would turn them into shortcuts (⌘Q). They are for the app in front.
             finishShortcut()
-            pendingModifiers.removeAll()
+            deckTouches.forgetModifiers()
             if !uiState.modifiers.isEmpty { send(updateLatch { $0.releaseAll() }) }
             if !keyboard.hardwareModifiers.subtracting(.capsLock).isEmpty { sendKeyPresses(keyboard.releaseAll()) }
             insertText(text)
@@ -3257,23 +3295,23 @@ public final class SessionModel: Identifiable {
     /// Text from the software keyboard, an input method or dictation.
     public func insertText(_ text: String) {
         guard acceptsInput, !text.isEmpty else { return }
-        commitAccessoryModifiers()
-        send(translator.events(forInsertedText: text, modifiers: uiState.modifiers.activeModifiers))
+        settleTouches()
+        send(translator.events(forInsertedText: text, modifiers: keyboard.onScreenModifiers))
         consumeOneShotModifiers()
     }
 
     public func deleteBackward() {
         guard acceptsInput else { return }
-        commitAccessoryModifiers()
-        send(translator.eventsForDeleteBackward(modifiers: uiState.modifiers.activeModifiers))
+        settleTouches()
+        send(translator.eventsForDeleteBackward(modifiers: keyboard.onScreenModifiers))
         consumeOneShotModifiers()
     }
 
-    /// One press of a non-character key (Escape, Tab, arrows), with the latched modifiers.
+    /// One press of a non-character key (Escape, Tab, arrows), with the modifiers latched or held on screen.
     public func pressKey(_ key: KeyCode) {
         guard acceptsInput else { return }
-        commitAccessoryModifiers()
-        send(translator.stroke(key, modifiers: uiState.modifiers.activeModifiers))
+        settleTouches()
+        send(translator.stroke(key, modifiers: keyboard.onScreenModifiers))
         consumeOneShotModifiers()
     }
 
@@ -3284,11 +3322,17 @@ public final class SessionModel: Identifiable {
     @discardableResult
     public func perform(_ shortcut: Shortcut) -> Bool {
         guard acceptsInput else { return false }
+        settleTouches()
+        return press(shortcut)
+    }
+
+    @discardableResult
+    private func press(_ shortcut: Shortcut) -> Bool {
         if macDesk.isChangingApps, [MacShortcut.hide, .quit].map(\.shortcut).contains(where: { $0.key == shortcut.key && $0.modifiers == shortcut.modifiers }) {
             return false
         }
         let chord: (press: [InputEvent], release: [InputEvent]), modifiersUp: [InputEvent]
-        if let active = activeShortcut, active.keepsControl, shortcut.modifiers == .leftControl, pendingModifiers.isEmpty {
+        if let active = activeShortcut, active.keepsControl, shortcut.modifiers == .leftControl {
             active.timer?.cancel()
             activeShortcut = nil
             send(active.keyUp)
@@ -3296,7 +3340,6 @@ public final class SessionModel: Identifiable {
             modifiersUp = active.modifiersUp + updateLatch { $0.consumeOneShots() }
         } else {
             finishShortcut()
-            commitAccessoryModifiers()
             chord = shortcut.chord(holding: keyboard.modifiers)
             // Reserve one-shot modifiers for this chord before another press can see them.
             modifiersUp = chord.release.dropFirst() + updateLatch { $0.consumeOneShots() }
@@ -3358,7 +3401,6 @@ public final class SessionModel: Identifiable {
         // Shift held or latched would go the other way, and Option or Control make another shortcut of
         // it. A scroll still coasting would end it.
         cancelGestures()
-        pendingModifiers.removeAll()
         if !uiState.modifiers.isEmpty { send(updateLatch { $0.releaseAll() }) }
         sendKeyPresses(keyboard.releaseAll())
         send([.key(KeyEvent(key: .leftCommand, phase: .down))])
@@ -3442,16 +3484,18 @@ public final class SessionModel: Identifiable {
         charactersIgnoringModifiers: String? = nil,
         source: KeyboardState.Source = .onScreen
     ) {
+        if key.modifier == nil { settleTouches() }
         _ = beginKeyPress(key, characters: characters, charactersIgnoringModifiers: charactersIgnoringModifiers, source: source)
     }
 
     private func beginKeyPress(_ key: KeyCode, characters: String? = nil,
                                charactersIgnoringModifiers: String? = nil, source: KeyboardState.Source) -> Bool {
         guard acceptsInput else { return false }
-        if key.modifier == nil { commitAccessoryModifiers() }
+        sendWaitingClick()
         let events = keyboard.keyDown(key, characters: characters, charactersIgnoringModifiers: charactersIgnoringModifiers, source: source)
         guard !events.isEmpty else { return false }
         sendKeyPresses(events)
+        if key.modifier == nil, uiState.modifiers.hasOneShots { uiState.modifiers.useOneShots() }
         if KeyboardState.repeats(key) { startRepeating(key, source: source) }
         return true
     }
@@ -3471,11 +3515,16 @@ public final class SessionModel: Identifiable {
         }
     }
 
-    /// The matching key-up. Releasing a non-modifier key uses up one-shot modifiers.
+    /// The matching key-up. Releasing a non-modifier key uses up the one-shot modifiers it went down with.
     public func keyUp(_ key: KeyCode, source: KeyboardState.Source = .onScreen) {
+        if key.modifier != nil { sendWaitingClick() }
+        endKeyPress(key, source: source)
+    }
+
+    private func endKeyPress(_ key: KeyCode, source: KeyboardState.Source) {
         let events = keyboard.keyUp(key, source: source)
         sendKeyPresses(events)
-        if !events.isEmpty, key.modifier == nil { consumeOneShotModifiers() }
+        if !events.isEmpty, key.modifier == nil, uiState.modifiers.hasOneShots { send(updateLatch { $0.consumeUsedOneShots() }) }
     }
 
     /// The hardware keyboard's caps-lock state, as last seen on a key event.
@@ -3654,7 +3703,7 @@ public final class SessionModel: Identifiable {
     private func pasteKeys() -> (events: [InputEvent], usesOneShots: Bool) {
         finishShortcut()
         if keyboard.modifiers.hasCommand {
-            commitAccessoryModifiers()
+            settleTouches()
             let held = keyboard.modifiers
             return ([
                 .key(KeyEvent(key: .v, charactersIgnoringModifiers: "v", modifiers: held, phase: .down)),
@@ -3664,25 +3713,11 @@ public final class SessionModel: Identifiable {
         return (Shortcut(id: "paste", title: String(localized: "Paste", bundle: #bundle), category: .editing, modifiers: .leftCommand, key: .v).events, false)
     }
 
-    /// While a modifier is touched in the scrolling row, a second input commits it before lift.
-    /// Pass nil on lift or scroll cancellation. A completed tap without a chord latches normally.
-    public func trackAccessoryModifier(_ modifier: ModifierLatch.Modifier, onChord: (() -> Void)?) {
-        pendingModifiers[modifier] = onChord
-    }
-
-    private func commitAccessoryModifiers() {
-        guard !pendingModifiers.isEmpty else { return }
-        for modifier in ModifierLatch.Modifier.allCases {
-            guard let consume = pendingModifiers.removeValue(forKey: modifier) else { continue }
-            consume()
-            tapModifier(modifier)
-        }
-    }
-
     /// A tap on a modifier key: off → next key only → locked → off. A full keyboard's right-hand
     /// keys pass `.right`, so the remote machine sees the right-hand key.
     public func tapModifier(_ modifier: ModifierLatch.Modifier, side: ModifierLatch.Side = .left) {
         guard acceptsInput else { return }
+        sendWaitingClick()
         send(updateLatch { $0.tap(modifier, side: side) })
     }
 
@@ -3821,7 +3856,6 @@ public final class SessionModel: Identifiable {
     }
 
     private func releaseAllInput(notifyingRemote: Bool) {
-        pendingModifiers.removeAll()
         finishShortcut(notifyingRemote: notifyingRemote)
         // A drag of this device's files over the picture holds the remote button too.
         fileDrags.dragExited()
