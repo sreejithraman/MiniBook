@@ -4,7 +4,7 @@ What people using MiniBook will notice, newest first. Each TestFlight build's Wh
 made from the section for its version, so write entries as plain text for testers.
 [How the notes are made](Docs/testflight.md#what-to-test).
 
-## 1.2.1
+## 1.3.0
 
 - On an iPhone Duo folded like a laptop, the keyboard and trackpad have a quieter look: flat keys that
   light up under your finger. Where a Mac's top row has its own keys, such as brightness, their F1 to
