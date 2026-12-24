@@ -215,6 +215,8 @@ iOS 27.2 simulator. `simctl` has no command for either action.
   runs on an iOS 26 iPad.
 - Simulators share this Mac's network ports, so only one of them, or `minibookctl`, can hold a
   High Performance session at a time. The others get Standard.
+- A simulator has no passcode, so iOS never hides what a widget or a control marks as private there.
+  Whether the computers' names hide on the Lock Screen and in Control Center needs a locked device.
 - A hinge at an angle DeviceHub's poses do not offer, a real external monitor, HDR, a hardware
   keyboard on a Duo and hardware HEVC 4:4:4 decoding need a device.
 

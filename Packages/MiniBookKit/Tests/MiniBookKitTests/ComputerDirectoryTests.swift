@@ -67,7 +67,7 @@ import Testing
         let url = folder.appending(path: "Computers.json")
         var published: [ComputerDirectory] = []
         let publisher = ComputerDirectoryPublisher(repository: repository, fileURL: url) { published.append($0) }
-        repository.onChange = { publisher.update() }
+        repository.onChange { publisher.update() }
 
         var studio = ComputerConfiguration(name: "Studio Mac", host: "studio.local", username: "alex")
         repository.save(studio, now: Date(timeIntervalSince1970: 10))
@@ -102,5 +102,14 @@ import Testing
         let publisher = ComputerDirectoryPublisher(repository: repository, fileURL: url) { _ in changes += 1 }
         publisher.update()
         #expect(changes == 0, "the copy on disk is already current")
+    }
+
+    @Test func everyObserverHearsOfAChange() throws {
+        let repository = ComputerRepository(container: try ComputerRepository.makeContainer(inMemory: true))
+        var heard: [String] = []
+        repository.onChange { heard.append("first") }
+        repository.onChange { heard.append("second") }
+        repository.save(ComputerConfiguration(host: "desk.local"), now: Date(timeIntervalSince1970: 10))
+        #expect(heard == ["first", "second"])
     }
 }
