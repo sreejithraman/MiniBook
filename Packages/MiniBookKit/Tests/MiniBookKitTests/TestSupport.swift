@@ -94,6 +94,7 @@ struct Fixture {
     var audioPlayer: AudioPlayer?
     var network = NetworkSurroundings.quiet
     let recentStreams = RecentStreams()
+    var appIcons: AppIconStore?
     /// Where the computer seems to be on this network.
     var nearby: Endpoint?
     /// What signing in for files connects with.
@@ -140,6 +141,7 @@ struct Fixture {
         dependencies.network = network
         dependencies.secureInputSettleDelay = secureInputSettleDelay
         dependencies.recentStreams = recentStreams
+        dependencies.appIcons = appIcons
         dependencies.nearbyEndpoint = { [nearby] _ in nearby }
         if let downloadsDirectory { dependencies.downloadsDirectory = { downloadsDirectory } }
         dependencies.dictation = dictation
