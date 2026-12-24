@@ -602,16 +602,29 @@ import Testing
         #expect(!model.uiState.isAccessoryModifierHeld)
     }
 
+    /// A finger may rest on the bar before it scrolls it, and the bar tells of it at once.
+    @Test(arguments: ["leftCommand", "f"])
+    func aFingerRestingOnTheBarHoldsItsKeyOnlyLater(id: String) throws {
+        var touches = DeckTouchRecognizer()
+        let key = try #require(MacKeyboardLayout.ansi.key(withID: id))
+        touches.press(key, finger: -1, at: 0)
+        #expect(touches.advance(to: 0.45).isEmpty)
+        #expect(touches.lift(finger: -1, cancelled: true, at: 0.46).isEmpty)
+        touches.press(key, finger: -1, at: 1)
+        #expect(touches.advance(to: 1.5) == [.keyDown(key)])
+        #expect(touches.lift(finger: -1, cancelled: true, at: 1.6) == [.keyUp(key)])
+    }
+
     /// Dictated words are words, whatever is held.
     @Test func forgettingModifiersLeavesTheirFingersNothingToDo() {
         var touches = DeckTouchRecognizer()
         let command = MacKeyboardLayout.ansi.key(withID: "leftCommand")!, shift = MacKeyboardLayout.ansi.key(withID: "leftShift")!
         touches.press(command, finger: -1, at: 0)
-        _ = touches.advance(to: 0.3)
-        touches.press(shift, finger: -2, at: 0.4)
+        #expect(touches.advance(to: 0.5) == [.keyDown(command)])
+        touches.press(shift, finger: -2, at: 0.6)
         touches.forgetModifiers()
-        #expect(touches.nextDeadline == nil && touches.makeWayForOtherInput(at: 0.5).isEmpty)
-        #expect(touches.lift(finger: -1, cancelled: false, at: 0.5).isEmpty && touches.lift(finger: -2, cancelled: false, at: 0.5).isEmpty)
+        #expect(touches.nextDeadline == nil && touches.makeWayForOtherInput(at: 0.7).isEmpty)
+        #expect(touches.lift(finger: -1, cancelled: false, at: 0.7).isEmpty && touches.lift(finger: -2, cancelled: false, at: 0.7).isEmpty)
     }
 
     enum BarInterruption: CaseIterable {
@@ -642,7 +655,7 @@ import Testing
         let sent = deck.keys.count
         model.touchAccessoryKey(.leftCommand, .ended)
         model.touchAccessoryKey(.leftShift, .ended)
-        try await Task.sleep(for: .seconds(DeckTouchRecognizer.holdDelay + 0.1))
+        try await Task.sleep(for: .seconds(DeckTouchRecognizer.holdDelay + DeckTouchRecognizer.scrollDelay + 0.1))
         #expect(deck.keys.count == sent && model.uiState.modifiers.isEmpty)
     }
 

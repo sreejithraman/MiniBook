@@ -4,6 +4,7 @@
 import RemoteDesktopCore
 import RemoteDesktopInteraction
 import SwiftUI
+import UIKit
 import MiniBookKit
 
 /// What kind of key a key cap is, which decides its colour.
@@ -42,7 +43,6 @@ struct KeyCap<Label: View>: View {
     var onTouch: (TouchSample.Phase) -> Void = { _ in }
     @ViewBuilder var label: Label
 
-    @State private var isTouched = false
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -53,15 +53,13 @@ struct KeyCap<Label: View>: View {
                     .accessibilityElement()
                     .accessibilityAction { press() }
             } else {
-                // Its action, which means the finger lifted on it, comes ahead of the end of its press.
-                Button {
-                    if isTouched { endTouch(.ended) } else { press() }
-                } label: { label }
-                .buttonStyle(KeyCapButtonStyle(tone: tone) { down in
-                    if down { beginTouch() } else { endTouch(.cancelled) }
-                })
+                // A scroll view tells its buttons late about a finger, in case it scrolls. The button is
+                // drawn pressed by that, so a swipe lights up nothing, but the key hears of it at once.
+                Button {} label: { label }
+                .buttonStyle(KeyCapButtonStyle(tone: tone))
+                .gesture(KeyTouch(onTouch: onTouch))
                 .accessibilityAction { press() }
-                .onDisappear { endTouch(.cancelled) }
+                .onDisappear { onTouch(.cancelled) }
             }
         }
         .accessibilityLabel(accessibilityName)
@@ -91,23 +89,61 @@ struct KeyCap<Label: View>: View {
             .animation(reduceMotion || down ? nil : .easeOut(duration: 0.09), value: down)
             .contentShape(.rect)
     }
+}
 
-    private func beginTouch() {
-        isTouched = true
-        onTouch(.began)
-    }
+/// Reads the finger on a key inside a scroll view, from when it lands. It never recognizes anything, so
+/// it takes the finger from nobody. A scroll that recognizes takes the finger from it.
+private struct KeyTouch: UIGestureRecognizerRepresentable {
+    let onTouch: (TouchSample.Phase) -> Void
 
-    private func endTouch(_ phase: TouchSample.Phase) {
-        guard isTouched else { return }
-        isTouched = false
-        onTouch(phase)
+    func makeUIGestureRecognizer(context: Context) -> Recognizer { Recognizer() }
+    func updateUIGestureRecognizer(_ recognizer: Recognizer, context: Context) { recognizer.onTouch = onTouch }
+
+    final class Recognizer: UIGestureRecognizer {
+        var onTouch: (TouchSample.Phase) -> Void = { _ in }
+        private var touch: (touch: UITouch, start: CGPoint)?
+        /// How far from where it landed a finger may lift, in points, and still have pressed the key.
+        private static let reach: CGFloat = 60
+
+        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+            guard touch == nil, let new = touches.first else { return }
+            touch = (new, new.location(in: nil))
+            onTouch(.began)
+        }
+
+        override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+            guard let touch, touches.contains(touch.touch) else { return }
+            let end = touch.touch.location(in: nil)
+            finish(hypot(end.x - touch.start.x, end.y - touch.start.y) <= Self.reach ? .ended : .cancelled)
+            state = .failed
+        }
+
+        override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+            guard let touch, touches.contains(touch.touch) else { return }
+            finish(.cancelled)
+            state = .failed
+        }
+
+        /// UIKit calls this when the finger is taken away too, and says nothing else then.
+        override func reset() {
+            super.reset()
+            finish(.cancelled)
+        }
+
+        override func canPrevent(_ other: UIGestureRecognizer) -> Bool { false }
+        override func canBePrevented(by other: UIGestureRecognizer) -> Bool { other.view is UIScrollView }
+
+        private func finish(_ phase: TouchSample.Phase) {
+            guard touch != nil else { return }
+            touch = nil
+            onTouch(phase)
+        }
     }
 }
 
-/// Use the system's pressed state so a scroll cancels both highlighting and the key.
+/// Use the system's pressed state so a scroll cancels the highlighting.
 struct KeyCapButtonStyle: ButtonStyle {
     var tone: KeyTone = .control
-    var pressing: ((Bool) -> Void)?
     @Environment(\.colorScheme) private var colorScheme
 
     func makeBody(configuration: Configuration) -> some View {
@@ -117,7 +153,6 @@ struct KeyCapButtonStyle: ButtonStyle {
             .background(tone.fill(isPressed: configuration.isPressed, in: colorScheme), in: .rect(cornerRadius: 6))
             .shadow(color: .black.opacity(colorScheme == .dark ? 0 : 0.25), radius: 0, y: 1)
             .contentShape(.rect)
-            .onChange(of: configuration.isPressed) { _, down in pressing?(down) }
     }
 }
 

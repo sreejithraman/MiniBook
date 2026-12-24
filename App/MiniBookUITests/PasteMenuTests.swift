@@ -82,6 +82,15 @@ final class PasteMenuTests: XCTestCase {
         // The items of a submenu lose their identifiers (iOS 27.0 iPad simulator).
         app.buttons["Login Password"].firstMatch.waitToExist().tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 passwords"), "\(app.remoteDisplay.value ?? "")")
+
+        // The password field borrows the keyboard, and System Keyboard is still on after it.
+        app.buttons["more-menu"].waitToExist().tap()
+        app.buttons["Paste Password"].waitToExist().tap()
+        app.buttons["Password…"].firstMatch.waitToExist().tap()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "no keyboard focus"))
+        app.buttons["password-entry-cancel"].waitToExist().tap()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "has keyboard focus"))
+        app.element("keyboard-accessory").waitToExist()
     }
 
     /// Paste reads the clipboard in the press. On iOS 26.1 such a read, triggered by XCUITest, can
