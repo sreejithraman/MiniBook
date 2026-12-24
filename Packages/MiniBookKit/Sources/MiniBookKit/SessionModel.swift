@@ -181,11 +181,10 @@ public final class SessionModel: Identifiable {
     @ObservationIgnored public let renderer = DisplayRenderer()
     /// The shown display again, for Picture in Picture.
     @ObservationIgnored public let pictureInPictureFeed = PictureInPictureFeed()
-    /// Pastes bringing this device's clipboard over, and the input that arrived meanwhile.
-    @ObservationIgnored private var pastesInFlight = 0
-    /// What the first of the ``pastesInFlight`` leaves down on the remote machine.
-    @ObservationIgnored private var modifiersAfterPaste: KeyModifiers = []
-    @ObservationIgnored private var heldDuringPaste: [HeldInput] = []
+    /// Pastes bringing this device's clipboard over, oldest first. They go one at a time.
+    @ObservationIgnored private var pastesOnTheirWay: [PasteOnItsWay] = []
+    /// An ended session's hold up nothing in the next.
+    private var isPasteOnItsWay: Bool { pastesOnTheirWay.last?.attempt == attempt }
     /// The session runs on a rung that does not speak the computer's own protocol
     /// (``ConnectionLadder/Outcome/usesOwnProtocol``).
     @ObservationIgnored private var isOnFallbackRung = false
@@ -405,7 +404,7 @@ public final class SessionModel: Identifiable {
         }
         desk.onConnectionLost = { [weak self] loss, worked in self?.windowConnectionLost(loss, worked: worked) }
         macDesk.pressArrow = { [weak self] in _ = self?.perform($0.shortcut) }
-        macDesk.areKeysHeldUp = { [weak self] in (self?.pastesInFlight ?? 0) > 0 }
+        macDesk.areKeysHeldUp = { [weak self] in self?.isPasteOnItsWay ?? false }
         macDesk.onNoWay = { [weak self] in self?.explainSteps() }
         macDesk.onNotReached = { [weak self] in
             self?.show(SessionBanner(
@@ -3598,8 +3597,8 @@ public final class SessionModel: Identifiable {
         if !uiState.modifiers.isEmpty || hasHeldKeys { releaseAllInput() }
         for event in translator.events(forInsertedText: password, modifiers: []) { deliver(event, isSecret: true) }
         // Counted when it has gone: behind a paste on its way, it waits with its events.
-        if pastesInFlight > 0 {
-            heldDuringPaste.append(.passwordEnd)
+        if isPasteOnItsWay {
+            pastesOnTheirWay[pastesOnTheirWay.count - 1].inputAfter.append(.passwordEnd)
         } else {
             inputTally.notePassword()
         }
@@ -3690,7 +3689,7 @@ public final class SessionModel: Identifiable {
         guard acceptsInput else { return }
         guard let text, !text.isEmpty, clipboard.isAvailable else {
             // Nothing to bring over: the remote machine pastes what it has.
-            let keys = pasteKeys(holding: { keyboard.modifiers })
+            let keys = pasteKeys()
             send(keys.press + keys.modifiersUp)
             return
         }
@@ -3702,42 +3701,39 @@ public final class SessionModel: Identifiable {
     /// machine sees everything in the order it was done.
     private func bringClipboardOver(_ text: String, changeCount: Int?) {
         // The keys are settled now, while ⌘ is (or is not) held, not when the clipboard has arrived.
-        // What is pressed while another paste is on its way waits for this one too, so this one's keys go by
-        // what the first leaves down.
-        let isFirst = pastesInFlight == 0
-        var keys = pasteKeys(holding: { isFirst ? keyboard.modifiers : modifiersAfterPaste })
-        if isFirst {
-            modifiersAfterPaste = keyboard.modifiers
-        } else {
-            send(keys.modifiersUp)
-            keys.modifiersUp = []
-        }
-        pastesInFlight += 1
-        let token = attempt
-        Task { [weak self] in
-            guard let self else { return }
-            let sent: Bool
-            do {
-                try await self.clipboard.sendPasted([ClipboardItem(text: text)], changeCount: changeCount)
-                sent = true
-            } catch {
-                sent = false
+        let keys = pasteKeys()
+        pastesOnTheirWay.append(PasteOnItsWay(text: text, changeCount: changeCount, keys: keys.press, attempt: attempt))
+        send(keys.modifiersUp)
+        guard pastesOnTheirWay.count == 1 else { return }
+        Task { [weak self] in await self?.sendPastes() }
+    }
+
+    /// Each paste's keys follow its own text, and the input done after it follows those.
+    private func sendPastes() async {
+        while let next = pastesOnTheirWay.first {
+            var hasArrived = false
+            if next.attempt == attempt {
+                hasArrived = (try? await clipboard.sendPasted([ClipboardItem(text: next.text)], changeCount: next.changeCount)) != nil
             }
-            self.pastesInFlight -= 1
-            if self.attempt == token, self.acceptsInput {
-                for event in (sent ? keys.press : []) + keys.modifiersUp { self.transmit(event, isSecret: false) }
+            let paste = pastesOnTheirWay.removeFirst()
+            guard paste.attempt == attempt, acceptsInput else { continue }
+            for event in hasArrived ? paste.keys : [] { transmit(event, isSecret: false) }
+            for input in paste.inputAfter {
+                switch input {
+                case .event(let event, let isSecret): transmit(event, isSecret: isSecret)
+                case .passwordEnd: inputTally.notePassword()
+                }
             }
-            self.releaseHeldInput()
         }
     }
 
     /// ⌘V for the remote machine. If ⌘ is already down there (held, or latched on screen) only V is
     /// pressed, so ⌘ is not let go of under the user's finger. The one-shot modifiers are this paste's from
-    /// now on, and come up after it. `holding` is asked once those under a finger are down.
-    private func pasteKeys(holding: () -> KeyModifiers) -> (press: [InputEvent], modifiersUp: [InputEvent]) {
+    /// now on, and come up after it.
+    private func pasteKeys() -> (press: [InputEvent], modifiersUp: [InputEvent]) {
         finishShortcut()
         settleTouches()
-        let held = holding()
+        let held = keyboard.modifiers
         let press: [InputEvent] = if held.hasCommand {
             [.down, .up].map { .key(KeyEvent(key: .v, charactersIgnoringModifiers: "v", modifiers: held, phase: $0)) }
         } else {
@@ -3803,11 +3799,21 @@ public final class SessionModel: Identifiable {
             break
         }
         noteForSpaces(event)
-        if pastesInFlight > 0 {
-            heldDuringPaste.append(.event(event, isSecret: isSecret))
+        if isPasteOnItsWay {
+            pastesOnTheirWay[pastesOnTheirWay.count - 1].inputAfter.append(.event(event, isSecret: isSecret))
             return
         }
         transmit(event, isSecret: isSecret)
+    }
+
+    private struct PasteOnItsWay {
+        let text: String
+        let changeCount: Int?
+        let keys: [InputEvent]
+        /// The session's when it was made.
+        let attempt: Int
+        /// What was done after it, and before the next paste.
+        var inputAfter: [HeldInput] = []
     }
 
     /// What waits for a paste on its way.
@@ -3867,20 +3873,6 @@ public final class SessionModel: Identifiable {
         guard isSwitchingApps, commandsDown.isEmpty else { return }
         isSwitchingApps = false
         macDesk.switchedApps()
-    }
-
-    /// Sends what was held while pastes were on their way, once none is.
-    private func releaseHeldInput() {
-        guard pastesInFlight == 0, !heldDuringPaste.isEmpty else { return }
-        let held = heldDuringPaste
-        heldDuringPaste.removeAll()
-        guard acceptsInput else { return }
-        for item in held {
-            switch item {
-            case .event(let event, let isSecret): transmit(event, isSecret: isSecret)
-            case .passwordEnd: inputTally.notePassword()
-            }
-        }
     }
 
     /// Lets go of every button and modifier, locally and on the remote machine.

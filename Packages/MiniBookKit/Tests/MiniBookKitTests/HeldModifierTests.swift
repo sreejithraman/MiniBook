@@ -553,7 +553,8 @@ import Testing
         #expect(deck.modifiers(of: .v) == [.leftCommand, [.leftCommand, .leftOption]])
     }
 
-    /// Whatever is done while pastes are on their way, each arrives with ⌘ down, and nothing stays down.
+    /// Whatever is done while pastes are on their way, each arrives with ⌘ and what was touched before it down,
+    /// and nothing stays down.
     @Test(arguments: [KeyCode.leftShift, .leftCommand], [true, false])
     func modifiersTouchedWhileAPasteIsOnItsWayComeUp(latched: KeyCode, holds: Bool) async throws {
         let deck = try await Deck(docked: false)
@@ -578,6 +579,7 @@ import Testing
             }
         }
         #expect(pastes == 2 && down.isEmpty && model.uiState.modifiers.isEmpty)
+        #expect(deck.modifiers(of: .v).map(\.hasOption) == [false, true])
     }
 
     /// The bar keeps still while a modifier is held on it, and scrolls again however that ends.
