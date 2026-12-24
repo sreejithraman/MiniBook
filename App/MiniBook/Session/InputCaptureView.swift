@@ -443,6 +443,31 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
 
     override var canBecomeFirstResponder: Bool { surface == .stage && wantsKeyboardFocus }
 
+    override func resignFirstResponder() -> Bool {
+        let done = super.resignFirstResponder()
+        if done, wantsKeyboardFocus, showsSoftwareKeyboard { keyboardWasTaken() }
+        return done
+    }
+
+    /// iOS took the keyboard away: the person tapped the iPad keyboard's own Hide key, or iOS did it by
+    /// itself. System Keyboard goes off to match, which also gives this view the hardware keyboard back.
+    /// Only once whatever caused it has shown: a sheet over the session borrows the focus and returns it.
+    private func keyboardWasTaken() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let session, !isFirstResponder, wantsKeyboardFocus, showsSoftwareKeyboard, !isCovered,
+                  window?.windowScene?.activationState == .foregroundActive,
+                  session.phase == .connected, session.uiState.isKeyboardRequested else { return }
+            session.setInputPanel(.hidden)
+        }
+    }
+
+    /// Something is presented over the session.
+    private var isCovered: Bool {
+        guard var top = window?.rootViewController else { return true }
+        while let next = top.presentedViewController { top = next }
+        return !isDescendant(of: top.view)
+    }
+
     override var inputView: UIView? { showsSoftwareKeyboard ? nil : emptyInputView }
 
     /// The bar of Mac keys rides on top of the system keyboard and goes away with it.

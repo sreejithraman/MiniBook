@@ -32,7 +32,8 @@ import RemoteDesktopInteraction
 /// hold modifiers do not keep the trackpad over the keys.
 ///
 /// The keys of the bar above the system keyboard follow the same rules (``press(_:finger:at:)``). They
-/// have no place on the deck and their fingers do not slide: the bar's own scrolling cancels them. What
+/// have no place on the deck and their fingers do not slide: the bar's own scrolling cancels them, for
+/// which it has ``scrollDelay`` more before a key is held. What
 /// comes from elsewhere, such as the system keyboard's letters, is a key touched and sent at once
 /// (``makeWayForOtherInput(at:)``).
 ///
@@ -132,6 +133,8 @@ struct DeckTouchRecognizer: Sendable, Hashable {
     /// How long a finger stays still on a key before the key is held, in seconds: longer than a
     /// typing tap lasts. The key then starts repeating ``KeyboardState/repeatDelay`` later.
     static let holdDelay = 0.3
+    /// How much longer than ``holdDelay`` a finger on the bar stays still: it may be about to scroll the bar.
+    static let scrollDelay = 0.2
     /// How long the trackpad takes a finger that stays still for a tap.
     static let clickDelay = GestureConfiguration().longPressDuration
     /// The least distance, in points, a finger slides from a key to be using the trackpad: about a
@@ -267,7 +270,7 @@ struct DeckTouchRecognizer: Sendable, Hashable {
     /// A finger went down on a key of the bar. It lifts, or is cancelled, through ``lift(finger:cancelled:at:)``.
     mutating func press(_ key: MacKeyboardLayout.Key, finger id: Int, at time: Double) {
         guard fingers[id] == nil else { return }
-        fingers[id] = Finger(role: .pending(key), start: .zero, last: .zero, startTime: time, order: nextOrder)
+        fingers[id] = Finger(role: .pending(key), start: .zero, last: .zero, startTime: time + Self.scrollDelay, order: nextOrder)
         nextOrder += 1
         updateAppearance()
     }

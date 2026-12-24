@@ -450,6 +450,43 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 clicks, 0 secondary clicks"))
     }
 
+    /// The iPad's keyboard has a Hide key of its own, which only iOS hears.
+    @MainActor
+    func testTheKeyboardsOwnHideKeyTurnsSystemKeyboardOff() throws {
+        var app = XCUIApplication(), isHidden = false
+        // The simulator counts as having a hardware keyboard, with which the key may only minimize this one
+        // and leave the bar. A stay on the Home Screen ends that: in a new simulator with a hardware key
+        // typed after it, in one that has run other tests without.
+        for types in [true, false, true, false] {
+            app = XCUIApplication.minibook(autoConnect: true)
+            XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+            app.showInputPanel("System Keyboard")
+            let bar = app.buttons["accessory-dismiss"].waitToExist(), hide = app.keyboards.buttons["Hide keyboard"]
+            try XCTSkipUnless(hide.waitForExistence(timeout: 5), "Only an iPad's keyboard has the key")
+            XCUIDevice.shared.press(.home)
+            Thread.sleep(forTimeInterval: 3)
+            app.activate()
+            XCTAssertTrue(bar.waitForExistence(timeout: 10), "leaving the app keeps System Keyboard on")
+            if types { app.typeKey("a", modifierFlags: []) }
+            // iOS may minimize the keyboard for that, a moment later.
+            Thread.sleep(forTimeInterval: 1.5)
+            guard hide.isHittable else { continue }
+            hide.tap()
+            isHidden = bar.waitForNonExistence(timeout: 5)
+            if isHidden { break }
+            XCTAssertFalse(hide.isHittable, "the keyboard came back by itself")
+        }
+        try XCTSkipUnless(isHidden, "iOS only minimized the keyboard")
+
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "has keyboard focus"), "a hardware keyboard goes on working")
+        let button = app.buttons["show-system-keyboard"].waitToExist()
+        XCTAssertFalse(button.isSelected)
+        app.typeKey("b", modifierFlags: [])
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "b”"))
+        button.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "one tap brings it back")
+    }
+
     @MainActor
     func testKeyboardAccessory() {
         let app = XCUIApplication.minibook(autoConnect: true)

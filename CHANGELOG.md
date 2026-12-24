@@ -40,6 +40,12 @@ made from the section for its version, so write entries as plain text for tester
 - Fixed: with quick, overlapping fingers, a modifier could be lost. On the Mac keyboard, one you tap while
   another key is still down now applies to the next key. One you hold and lift a moment early still
   applies to the key or trackpad click you had already started, including a two-finger tap.
+- Fixed: a very quick key combination on the bar above the iOS keyboard, such as ⌘ with →, could send the
+  arrow without ⌘ and leave ⌘ on for the next key. Swiping the bar still works as before.
+- Fixed: on an iPad, the iOS keyboard's own key for hiding it left System Keyboard on in MiniBook, and a
+  hardware keyboard stopped typing until you tapped the button twice. Now System Keyboard goes off, you
+  can go on typing, and one tap brings the keyboard back. The same goes if iOS closes the keyboard by
+  itself.
 - Fixed: if you started sliding from the Mac's apps button and it was cancelled straight away, the Mac
   could still switch to the last app. Now the Mac's app switcher is closed first.
 - If Move Left a Space or Move Right a Space on your toolbar can't work because the shortcut is turned

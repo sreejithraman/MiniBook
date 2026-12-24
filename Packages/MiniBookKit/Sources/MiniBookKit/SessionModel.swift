@@ -2924,7 +2924,7 @@ public final class SessionModel: Identifiable {
 
     /// A finger on a key of the bar above the system keyboard: down, lifted, or taken by the bar's scrolling.
     /// The deck's rules decide what it comes to, so a modifier held there does what it does on the Mac
-    /// keyboard. A button only tells when it is pressed, so there is no movement to tell.
+    /// keyboard. How the finger moves is the scroll's business, so there is no movement to tell.
     public func touchAccessoryKey(_ key: KeyCode, _ phase: TouchSample.Phase) {
         let finger = DeckTouchRecognizer.barFinger(on: key), now = dependencies.clock.uptime
         switch phase {
