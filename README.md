@@ -9,8 +9,8 @@
   <strong>Control your Mac or Omarchy desktop from an iPhone, iPhone Duo or iPad.</strong>
 </p>
 <p align="center">
-  <a href="https://apps.apple.com/us/app/minibook-remote-desktop/id6848305694"><img src="Docs/images/readme/app-store.svg" alt="Get MiniBook free on the App Store" width="184" align="middle"></a>
-  &nbsp; <a href="https://sree.world/minibook">Website</a>
+  <a href="https://apps.apple.com/us/app/minibook-remote-desktop/id6848305694"><img src="Docs/images/readme/app-store.svg" alt="Get MiniBook free on the App Store" width="184"></a>
+  <a href="https://sree.world/minibook"><img src="Docs/images/readme/website.svg" alt="Website" width="80"></a>
 </p>
 
 ## Features

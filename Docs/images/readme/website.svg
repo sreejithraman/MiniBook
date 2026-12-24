@@ -1,0 +1,11 @@
+<!-- Copyright © 2026 MiniBook contributors -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<svg xmlns="http://www.w3.org/2000/svg" width="80" height="44" viewBox="0 0 80 44">
+  <title>Website</title>
+  <style>
+    text { fill: #0969da; }
+    @media (prefers-color-scheme: dark) { text { fill: #58a6ff; } }
+  </style>
+  <text x="40" y="27.5" text-anchor="middle"
+        font-family="system-ui, sans-serif" font-size="15" font-weight="600">Website</text>
+</svg>
