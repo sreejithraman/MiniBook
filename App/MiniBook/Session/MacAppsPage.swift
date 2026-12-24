@@ -161,7 +161,7 @@ struct MacAppsPage: View {
             .padding(.bottom, showsName ? 3 : 1)
             .padding(.horizontal, 2)
             .frame(minWidth: MacMapLayout.target, maxWidth: showsName ? .infinity : nil, minHeight: MacMapLayout.target)
-            .background(isFront ? Color.prominentFill.opacity(0.3) : .clear, in: .rect(cornerRadius: 10))
+            .background(isFront ? session.accent.solid.opacity(0.25) : .clear, in: .rect(cornerRadius: 10))
             .contentShape(.rect(cornerRadius: 10))
         }
         .buttonStyle(StripButtonStyle())
@@ -212,7 +212,8 @@ struct MacAppsPage: View {
                 Button("Show Apps") { session.setShowsWindows(true) }
                     .font(.footnote.weight(.semibold))
                     .buttonStyle(.borderedProminent)
-                    .tint(Color.prominentFill)
+                    .foregroundStyle(session.accent.glyph)
+                    .tint(session.accent.tile)
                     .accessibilityIdentifier("apps-show")
             } else {
                 Label("Apps Use SSH", systemImage: "terminal")

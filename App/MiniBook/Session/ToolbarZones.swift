@@ -93,7 +93,7 @@ struct ComputerMenu: View {
     }
 
     /// Folded like a laptop there is no title bar to say so.
-    private static func warns(_ session: SessionModel, isLaptopRow: Bool) -> Bool {
+    static func warns(_ session: SessionModel, isLaptopRow: Bool) -> Bool {
         isLaptopRow && !session.computer.isDemo && session.info != nil && !session.isSessionEncrypted
     }
 
@@ -136,6 +136,7 @@ struct DesktopZone: View {
     @State private var icons = AppIconImages()
 
     @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.sessionAccent) private var accent
 
     /// Not the zone's own: a transfer's progress can come or go beside it under the finger.
     fileprivate static let space = NamedCoordinateSpace.named("session-stage")
@@ -144,6 +145,8 @@ struct DesktopZone: View {
     var body: some View {
         let length = plan.desktopLength(of: contents)
         let isOpen = session.appSwitchOffset != nil || workspaces != nil
+        // Without a button in the switch, its page is this one's to mark.
+        let isMarked = !plan.showsDesktopPage && session.desktopPage == session.deckPage && !isOpen
         HStack(spacing: 7) {
             symbol.frame(minWidth: Self.symbol)
             if plan.showsNames {
@@ -153,12 +156,11 @@ struct DesktopZone: View {
                     .dynamicTypeSize(...ToolbarName.largest)
             }
         }
-        .foregroundStyle(.primary)
+        .foregroundStyle(isMarked ? accent.glyph : .primary)
         .frame(width: vertical ? ToolbarPlan.button : length, height: vertical ? length : ToolbarPlan.button)
         .background {
-            // Without a button in the switch, its page is this one's to mark.
-            let isMarked = !plan.showsDesktopPage && session.desktopPage == session.deckPage
-            Capsule().fill(isMarked && !isOpen ? Color.prominentFill : .white.opacity(isOpen ? 0.3 : isPressed ? 0.2 : 0.12))
+            RoundedRectangle(cornerRadius: KeyTone.cornerRadius)
+                .fill(isMarked ? accent.tile : .white.opacity(isOpen ? 0.3 : isPressed ? 0.2 : 0.12))
                 .padding(vertical ? .horizontal : .vertical, 4)
         }
         .contentShape(.rect)
@@ -448,10 +450,10 @@ struct PinnedKeyButton: View {
             PinnedKeyFace(command: command, isOn: isOn)
                 .foregroundStyle(.primary)
                 .controlStripTarget()
-                .background {
+                .overlay(alignment: .bottom) {
                     // Where the symbol does not say so.
                     if isOn, command.pinnedImage(isOn: true) == command.pinnedImage(isOn: false) {
-                        Circle().fill(.white.opacity(0.22)).padding(4)
+                        ToolbarDot()
                     }
                 }
         }
@@ -548,7 +550,8 @@ struct PinnedKeysButton: View {
             .frame(maxWidth: .infinity, alignment: isLarge ? .leading : .center)
             // Room for a name on two lines, so that every key is as tall.
             .frame(minHeight: isLarge ? 44 : cell * 0.9)
-            .background(.white.opacity(isOn ? 0.3 : 0.12), in: .rect(cornerRadius: 12))
+            .background(.white.opacity(0.12), in: .rect(cornerRadius: 12))
+            .overlay(alignment: .bottom) { if isOn { ToolbarDot() } }
             .contentShape(.rect)
         }
         .buttonStyle(StripButtonStyle())

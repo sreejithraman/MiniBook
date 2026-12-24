@@ -69,6 +69,8 @@ struct KeyboardAccessoryBar: View {
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("keyboard-accessory")
+        // UIKit hosts this, outside the session's views.
+        .environment(\.sessionAccent, session.accent)
     }
 
     /// On phones, stop at a whole group of keys. A sideways swipe never leaves part of a
