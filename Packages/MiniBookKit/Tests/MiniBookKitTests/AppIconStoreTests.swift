@@ -228,8 +228,8 @@ private func app(_ id: String, version: String? = "1.0") -> MacState.App {
     }
 
     /// Nobody turned them on, and there is no turning them off.
-    @Test func appsShownOverTheMacsOwnTunnelKeepNoIcons() async throws {
-        var (fixture, _) = try fixture()
+    @Test func appsShownOverTheMacsOwnTunnelKeepNoIconsOrColor() async throws {
+        var (fixture, scripted) = try fixture()
         fixture.computer.tunnel.isEnabled = true
         fixture.computer.tunnel.username = "demo"
         fixture.repository.save(fixture.computer, now: Date())
@@ -258,12 +258,14 @@ private func app(_ id: String, version: String? = "1.0") -> MacState.App {
         model.macDesk.beginWatching()
         defer { model.macDesk.endWatching() }
         try await waitUntil { model.macDesk.icons.count == 7 }
+        scripted.change { $0.accent = 5 }
+        try await waitUntil { model.desktopAccent != nil }
         fixture.appIcons?.removeAll(of: UUID())
-        #expect(shelves.files.isEmpty)
+        #expect(shelves.files.isEmpty && fixture.defaults.string(forKey: SessionModel.desktopAccentKey(of: fixture.computer.id)) == nil)
     }
 
     /// Through the app's own wiring.
-    @Test func deletingAComputerInTheLibraryRemovesItsIcons() throws {
+    @Test(arguments: [true, false]) func aComputerDeletedOrMovedInTheLibraryLosesItsIconsAndColor(isDeleted: Bool) throws {
         let store = shelves.store(), fixture = try Fixture()
         let environment = AppEnvironment(
             options: LaunchOptions(), registry: BackendRegistry(), transports: SimulatedTransportFactory(), secrets: fixture.secrets,
@@ -273,8 +275,16 @@ private func app(_ id: String, version: String? = "1.0") -> MacState.App {
         AppIconStore.Shelf(store: store, computer: fixture.computer.id).keep(["com.apple.mail": Data("mail".utf8)], of: [app("com.apple.mail")])
         store.removeAll(of: UUID())
         #expect(shelves.files.count == 1)
-        environment.library.delete(fixture.computer.id)
-        #expect(shelves.files.isEmpty)
+        let key = SessionModel.desktopAccentKey(of: fixture.computer.id)
+        fixture.defaults.set("#7aa2f7", forKey: key)
+        if isDeleted {
+            environment.library.delete(fixture.computer.id)
+        } else {
+            var computer = fixture.computer
+            computer.host = "elsewhere.local"
+            fixture.repository.save(computer, now: Date())
+        }
+        #expect(shelves.files.isEmpty && fixture.defaults.string(forKey: key) == nil)
     }
 
     @Test func aComputerIsForgottenWhenItIsDeletedOrMovesOnly() throws {

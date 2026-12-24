@@ -135,7 +135,10 @@ public final class AppEnvironment {
         let library = LibraryModel(repository: repository, secrets: secrets, discovery: discovery, clock: clock, owner: owner, network: network)
         self.library = library
         let ladder = ConnectionLadder(registry: registry, transports: transports)
-        repository.onForgotten = { appIcons?.removeAll(of: $0) }
+        repository.onForgotten = {
+            appIcons?.removeAll(of: $0)
+            defaults.removeObject(forKey: SessionModel.desktopAccentKey(of: $0))
+        }
         let isUITestMode = options.isUITestMode
         let recentStreams = RecentStreams()
         let recentSleeps = RecentSleeps()

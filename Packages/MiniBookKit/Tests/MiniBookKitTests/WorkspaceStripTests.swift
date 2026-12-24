@@ -160,11 +160,15 @@ import Testing
     #if os(macOS)
     /// The whole command line, run by the shells an account may have, against tools that answer as
     /// Omarchy's do and note what they were asked.
-    @Test(arguments: ["/bin/sh", "/bin/zsh"]) func theCommandLineWorksInARealShell(shell: String) throws {
+    @Test(arguments: ["/bin/sh", "/bin/zsh"], [
+        ("accent = \"#7aa2f7\"\ncursor = \"#c0caf5\"", "#7aa2f7"), ("\taccent\t=  '#7aa2f7' # blue", "#7aa2f7"),
+        ("accent_2 = \"#000000\"\naccent=\"#7aa2f7\"", "#7aa2f7"), ("accent = \"#7aa2f7ff\"", nil), ("accent = \"#7aa2f7 x\"", nil), ("accent = \"teal\"", nil),
+    ] as [(String, String?)]) func theCommandLineWorksInARealShell(shell: String, theme: (file: String, accent: String?)) throws {
         let home = FileManager.default.temporaryDirectory.appending(path: "omarchy-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: home) }
         let tools = home.appending(path: "bin"), omarchy = home.appending(path: ".local/state/omarchy")
-        for folder in [tools, omarchy] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+        let themes = home.appending(path: ".config/omarchy/current/theme")
+        for folder in [tools, omarchy, themes] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
         func install(_ name: String, _ script: String) throws {
             let file = tools.appending(path: name)
             try Data("#!/bin/sh\n\(script)\n".utf8).write(to: file)
@@ -184,6 +188,7 @@ import Testing
             ("activewindow", #"{"address":"0xa"}"#),
         ] { try Data(answer.utf8).write(to: home.appending(path: "\(name).json")) }
         try Data("0\tHDMI-A-1\tOne monitor\n2\tDP-1\tAnother monitor\n".utf8).write(to: omarchy.appending(path: "monitor-workspaces"))
+        try Data(theme.file.utf8).write(to: themes.appending(path: "colors.toml"))
 
         let process = Process(), pipe = Pipe()
         process.executableURL = URL(filePath: shell)
@@ -195,6 +200,7 @@ import Testing
         process.waitUntilExit()
         let state = try #require(HyprlandCommand.state(from: output))
         #expect(state.currentWorkspace == 1 && state.windows[1]?.map(\.title) == [#"it is a "test""#])
+        #expect(state.accent?.hex == theme.accent)
         #expect(try String(contentsOf: home.appending(path: "dispatched"), encoding: .utf8) == #"hl.dsp.focus({ window = "address:0xa" })"#)
     }
     #endif

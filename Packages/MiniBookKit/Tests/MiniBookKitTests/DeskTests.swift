@@ -16,7 +16,7 @@ import Testing
 
     /// A computer that would answer as either desktop, so that asking for the wrong one shows.
     private final class Computer: Sendable {
-        private let hyprland = ScriptedHyprland(), mac = ScriptedMac()
+        let hyprland = ScriptedHyprland(ScriptedHyprland.Desk(accent: "#7daea3")), mac = ScriptedMac()
         private let commands = Mutex<[String]>([])
         private let isQuiet = Mutex(false)
 
@@ -55,6 +55,7 @@ import Testing
         let connector: ScriptedSSHConnector
         let backend: RecordingBackend
         let model: SessionModel
+        let fixture: Fixture
 
         @MainActor var isSeen: Bool { kind == .apps ? model.macDesk.state != nil : model.desk.state != nil }
 
@@ -77,7 +78,7 @@ import Testing
         fixture.ssh = SSHServices(connector: connector, hostKeys: InMemoryKnownHostsStore(), keys: SSHKeyStore(secrets: fixture.secrets))
         fixture.clock = HurriedClock(computer: computer)
         let model = try await fixture.connectedModel()
-        let shown = Shown(kind: kind, computer: computer, connector: connector, backend: fixture.backend, model: model)
+        let shown = Shown(kind: kind, computer: computer, connector: connector, backend: fixture.backend, model: model, fixture: fixture)
         model.setDeckPage(kind == .apps ? .apps : .workspaces)
         model.setShowsWindows(true)
         try await waitUntil { model.prompts.pending != nil }
@@ -125,6 +126,37 @@ import Testing
         model.setShowsWindows(false)
         #expect(await !model.desk.look())
         #expect(await !model.macDesk.look())
+    }
+
+    @Test(arguments: Kind.allCases) func theThemesColorOutlivesTheConnection(_ kind: Kind) async throws {
+        let shown = try await shown(kind), model = shown.model
+        defer { model.disconnect() }
+        #expect(model.desktopAccent?.hex == (kind == .workspaces ? "#7daea3" : nil))
+        if kind == .apps {
+            shown.computer.mac.change { $0.accent = 1 }
+            #expect(await model.macDesk.look())
+            #expect(model.desktopAccent?.hex == "#ff9f0a")
+        }
+        let accent = model.desktopAccent
+        model.desk.connect(nil)
+        model.macDesk.connect(nil)
+        #expect(!shown.isSeen && accent != nil && model.desktopAccent == accent)
+        let fixture = shown.fixture, key = SessionModel.desktopAccentKey(of: model.computer.id)
+        #expect(fixture.defaults.string(forKey: key) == accent?.hex && fixture.makeModel().desktopAccent == accent)
+        model.setShowsWindows(false)
+        #expect(model.desktopAccent == nil && fixture.defaults.string(forKey: key) == nil)
+    }
+
+    @Test func aThemesColorIsNotKeptForAComputerThatMoved() async throws {
+        let shown = try await shown(.apps), model = shown.model, fixture = shown.fixture
+        defer { model.disconnect() }
+        var computer = try #require(fixture.repository.record(id: model.computer.id)).configuration
+        computer.host = "elsewhere.local"
+        fixture.repository.save(computer, now: Date())
+        shown.computer.mac.change { $0.accent = 1 }
+        #expect(await model.macDesk.look())
+        #expect(model.desktopAccent?.hex == "#ff9f0a")
+        #expect(fixture.defaults.string(forKey: SessionModel.desktopAccentKey(of: computer.id)) == nil)
     }
 
     /// The toolbar's Desktop zone watches the workspaces on every computer. App Review was told that a Mac

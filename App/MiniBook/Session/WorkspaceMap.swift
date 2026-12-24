@@ -15,6 +15,7 @@ struct WorkspaceMap: View {
     private var settings = LaptopKeyboardSettings()
     @State private var presses = 0
     @State private var drag: WindowDrag?
+    @Namespace private var places
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let spacing = CGFloat(WorkspaceMapLayout.rowSpacing)
@@ -56,7 +57,7 @@ struct WorkspaceMap: View {
                 ForEach(layout.cards) { card in
                     WorkspaceCard(
                         workspace: card.workspace, state: state, size: card.frame.size, isTarget: drag?.target == card.workspace,
-                        draggedWindow: drag?.window.id,
+                        draggedWindow: drag?.window.id, places: places,
                         goToWorkspace: { act { session.goToWorkspace(card.workspace) } },
                         focus: { window in act { session.focusWindow(window) } },
                         move: { window, workspace in act { session.moveWindow(window.id, toWorkspace: workspace, on: state) } },
@@ -66,12 +67,16 @@ struct WorkspaceMap: View {
                     )
                     .frame(width: card.frame.width, height: card.frame.height)
                     .offset(x: card.frame.x, y: card.frame.y)
+                    // Its tile comes from another card, over those between.
+                    .zIndex(card.workspace == state.currentWorkspace ? 1 : 0)
                 }
                 if let drag {
                     WindowTile(window: drag.window, isFocused: drag.window.id == state.focusedWindow)
                         .frame(width: 112, height: 40)
+                        .background(Color(uiColor: .systemGray4), in: .rect(cornerRadius: KeyTone.cornerRadius))
                         .shadow(color: .black.opacity(0.5), radius: 10, y: 4)
                         .position(drag.location)
+                        .zIndex(2)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }
@@ -133,7 +138,7 @@ struct WorkspaceMap: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
-                .background(Color(uiColor: .tertiarySystemBackground), in: .rect(cornerRadius: 12))
+                .deckPanel()
             }
         }
     }
@@ -186,18 +191,20 @@ struct WorkspaceMap: View {
 }
 
 extension View {
-    /// The card of an Omarchy workspace or a Mac's Space: marked while it is on screen.
-    func mapCard(isMarked: Bool, fill: Color = Color(uiColor: .tertiarySystemBackground)) -> some View {
-        background(fill, in: .rect(cornerRadius: 12))
-            .overlay { if isMarked { MapCardMark() } }
+    /// The flat surface of a card or a panel above the deck's trackpad, in the tone of the keys.
+    func deckPanel(_ fill: Color = KeyTone.flatFill) -> some View {
+        background(fill, in: .rect(cornerRadius: KeyTone.surfaceRadius)).flatOutline(cornerRadius: KeyTone.surfaceRadius)
     }
 }
 
-private struct MapCardMark: View {
+/// A thin lit edge, around what has a picture that a tile would hide or that a dragged window is over.
+struct MapCardMark: View {
     @Environment(\.sessionAccent) private var accent
 
     var body: some View {
-        RoundedRectangle(cornerRadius: 12).strokeBorder(accent.solid, lineWidth: 2).allowsHitTesting(false)
+        RoundedRectangle(cornerRadius: KeyTone.surfaceRadius).strokeBorder(accent.glyph, lineWidth: 1.5)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
 
@@ -257,6 +264,8 @@ private struct WorkspaceCard: View {
     let size: ViewSize
     let isTarget: Bool
     let draggedWindow: HyprlandState.Window.ID?
+    /// Where the tile of the workspace on screen comes from.
+    let places: Namespace.ID
     let goToWorkspace: () -> Void
     let focus: (HyprlandState.Window) -> Void
     let move: (HyprlandState.Window, Int) -> Void
@@ -280,6 +289,7 @@ private struct WorkspaceCard: View {
             Button(action: goToWorkspace) {
                 Text(verbatim: "\(workspace)")
                     .font(.system(.callout, design: .rounded).weight(.semibold))
+                    .foregroundStyle(isCurrent ? accent.glyph : .primary)
                     .padding(.horizontal, 10)
                     .frame(height: WorkspaceMapLayout.headerHeight)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -306,8 +316,19 @@ private struct WorkspaceCard: View {
                     .offset(x: more.x, y: more.y)
             }
         }
-        .mapCard(isMarked: isTarget || isCurrent, fill: isTarget ? accent.solid.opacity(0.4) : Color(uiColor: .tertiarySystemBackground))
-        .contentShape(.contextMenuPreview, .rect(cornerRadius: 12))
+        .background {
+            ZStack {
+                if isCurrent {
+                    RoundedRectangle(cornerRadius: KeyTone.surfaceRadius).fill(accent.tile)
+                        .matchedGeometryEffect(id: "current", in: places)
+                }
+                if isTarget { RoundedRectangle(cornerRadius: KeyTone.surfaceRadius).fill(accent.solid.opacity(0.25)) }
+            }
+        }
+        // Opaque: held for its menu, the card is lifted over the others.
+        .deckPanel(Color(uiColor: .tertiarySystemBackground))
+        .overlay { if isTarget { MapCardMark() } }
+        .contentShape(.contextMenuPreview, .rect(cornerRadius: KeyTone.surfaceRadius))
         // Held anywhere, also on a tile, which hides all but the start of a title.
         .contextMenu {
             ForEach(all) { window in
@@ -319,7 +340,7 @@ private struct WorkspaceCard: View {
 
     private func tile(_ window: HyprlandState.Window) -> some View {
         let isFocused = window.id == state.focusedWindow
-        return Button { focus(window) } label: { WindowTile(window: window, isFocused: isFocused) }
+        return Button { focus(window) } label: { WindowTile(window: window, isFocused: isFocused, isOnTile: isCurrent) }
             .buttonStyle(StripButtonStyle())
             .opacity(window.id == draggedWindow ? 0.35 : 1)
             .gesture(dragging(window))
@@ -412,7 +433,7 @@ private struct WorkspaceCard: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 // Only where there is no room for a single tile.
                 .foregroundStyle(hasFocus ? accent.glyph : .primary)
-                .background(hasFocus ? accent.tile : .clear, in: .rect(cornerRadius: 7))
+                .background(hasFocus ? accent.highlight : .clear, in: .rect(cornerRadius: KeyTone.cornerRadius))
                 .contentShape(.rect)
         }
         // Going to the window stays first when the menu opens upwards.
@@ -437,6 +458,8 @@ private extension [HyprlandState.Window] {
 private struct WindowTile: View {
     let window: HyprlandState.Window
     let isFocused: Bool
+    /// On the lit tile of the workspace on screen, where the others step back from the one with the focus.
+    var isOnTile = false
     @Environment(\.sessionAccent) private var accent
 
     var body: some View {
@@ -447,7 +470,8 @@ private struct WindowTile: View {
             .padding(.horizontal, 6)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .foregroundStyle(isFocused ? accent.glyph : .primary)
-            .background(isFocused ? accent.tile : Color(uiColor: .systemGray3), in: .rect(cornerRadius: 7))
+            .background(isFocused ? accent.highlight : .primary.opacity(isOnTile ? 0.05 : 0.1), in: .rect(cornerRadius: KeyTone.cornerRadius))
+            .flatOutline()
             .contentShape(.rect)
     }
 }

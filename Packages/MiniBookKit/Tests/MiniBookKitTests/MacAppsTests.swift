@@ -70,9 +70,10 @@ import Testing
     }
 
     /// App Review is told what is asked of the Mac. A change here may need a change there.
-    @Test func aLookAsksForTheAppsAndTheBatteryOnly() {
+    @Test func aLookAsksForTheAccentColorTheAppsAndTheBatteryOnly() {
         #expect(MacCommand.look.commandLine == #"""
-        exec sh -c 'printf "minibook-apps\n"; lsappinfo list 2>/dev/null
+        exec sh -c 'printf "minibook-accent\n"; defaults read -g AppleAccentColor 2>/dev/null
+        printf "minibook-apps\n"; lsappinfo list 2>/dev/null
         printf "minibook-battery\n"; pmset -g batt 2>/dev/null'
         """#)
     }

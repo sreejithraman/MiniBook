@@ -19,6 +19,8 @@ struct MacAppsPage: View {
     private var settings = LaptopKeyboardSettings()
     @State private var presses = 0
     @State private var images = AppIconImages()
+    @Namespace private var front
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let spacing = CGFloat(WorkspaceMapLayout.rowSpacing)
 
@@ -37,13 +39,14 @@ struct MacAppsPage: View {
                         Group {
                             if let state = session.macDesk.state { apps(state) } else { withoutSSH }
                         }
-                        .background(Color(uiColor: .tertiarySystemBackground), in: .rect(cornerRadius: 12))
+                        .deckPanel()
                     }
                 }
                 .frame(height: cardsHeight)
             }
             actions
         }
+        .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: session.macDesk.state?.frontApp)
         .frame(maxHeight: .infinity, alignment: .bottom)
         // The tiles cannot grow with the text.
         .dynamicTypeSize(...DynamicTypeSize.xLarge)
@@ -56,8 +59,28 @@ struct MacAppsPage: View {
 
     /// The page has the Spaces, or is about to. Wherever there is room for the Mac's apps while it can
     /// be asked for them, there is for these.
-    private var showsMap: Bool {
+    private var showsMap: Bool { Self.showsMap(of: session, cardsHeight: cardsHeight) }
+
+    private static func showsMap(of session: SessionModel, cardsHeight: CGFloat) -> Bool {
         cardsHeight > 0 && (session.macDesk.map != nil || !session.macDesk.hasMapReply)
+    }
+
+    /// What the page has a key for, on its map too.
+    static func commands(for session: SessionModel, cardsHeight: CGFloat) -> [SessionCommand] {
+        let map = cardsHeight > 0 && session.macDesk.state != nil ? session.macDesk.map : nil
+        // With the Mac's shortcuts for them off, the map's buttons only say so.
+        let hasSteps = map.map { !$0.showsEverySpace && $0.canStep } ?? false
+        // Over SSH, Hide and Quit are for an app and not its keys, which can still be wanted.
+        let keys = shortcuts(for: session, cardsHeight: cardsHeight).filter { session.macDesk.state == nil || ![.hide, .quit].contains($0) }
+        return (keys.map(\.shortcut) + (hasSteps ? MacSpaceStep.allCases.map(\.shortcut) : []))
+            .map(SessionCommand.shortcut)
+    }
+
+    /// The shortcuts among the page's keys. With the apps in view there is no need for the one that
+    /// switches between them.
+    static func shortcuts(for session: SessionModel, cardsHeight: CGFloat) -> [MacShortcut] {
+        (session.macDesk.state == nil || !showsMap(of: session, cardsHeight: cardsHeight) ? [.appSwitcher] : [])
+            + [.hide, .quit, .spotlight, .missionControl]
     }
 
     // MARK: Spaces
@@ -74,7 +97,7 @@ struct MacAppsPage: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             panel(state)
                 .frame(height: MacMapLayout.appsHeight(of: cardsHeight))
-                .background(Color(uiColor: .tertiarySystemBackground), in: .rect(cornerRadius: 12))
+                .deckPanel()
         }
     }
 
@@ -149,20 +172,22 @@ struct MacAppsPage: View {
                 if showsName {
                     Text(verbatim: app.name)
                         .font(.caption2.weight(isFront ? .semibold : .regular))
+                        .foregroundStyle(isFront ? session.accent.glyph : .primary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
-                // As under the Dock's icons, for the one with the menu bar.
-                Circle()
-                    .fill(isFront ? Color.primary : .clear)
-                    .frame(width: 4, height: 4)
             }
-            .padding(.top, showsName ? 6 : 2)
-            .padding(.bottom, showsName ? 3 : 1)
+            .padding(.vertical, showsName ? 6 : 3)
             .padding(.horizontal, 2)
             .frame(minWidth: MacMapLayout.target, maxWidth: showsName ? .infinity : nil, minHeight: MacMapLayout.target)
-            .background(isFront ? session.accent.solid.opacity(0.25) : .clear, in: .rect(cornerRadius: 10))
-            .contentShape(.rect(cornerRadius: 10))
+            .background {
+                // For the one with the menu bar. It moves from one to the next.
+                if isFront {
+                    RoundedRectangle(cornerRadius: KeyTone.cornerRadius).fill(session.accent.tile).flatOutline()
+                        .matchedGeometryEffect(id: "front", in: front)
+                }
+            }
+            .contentShape(.rect(cornerRadius: KeyTone.cornerRadius))
         }
         .buttonStyle(StripButtonStyle())
         .contextMenu {
@@ -232,8 +257,7 @@ struct MacAppsPage: View {
 
     // MARK: Keys
 
-    /// The battery and Sleep are here unless they are above the apps. With the apps in view there is no need
-    /// for the key that switches between them.
+    /// The battery and Sleep are here unless they are above the apps.
     private var actions: some View {
         let state = session.macDesk.state
         let hasStatus = state != nil && (showsMap || cardsHeight == 0)
@@ -243,21 +267,26 @@ struct MacAppsPage: View {
                 let isStacked = !showsMap
                 MacBattery(battery: battery, showsState: false, isStacked: isStacked).padding(.horizontal, isStacked ? 0 : 4).fixedSize()
             }
-            if state == nil || !showsMap {
-                action(.appSwitcher, title: "Switch", icon: "command")
-            }
-            action(.hide, title: "Hide", icon: "eye.slash")
-            action(.quit, title: "Quit", icon: "xmark")
-            action(.spotlight, title: "Spotlight", icon: "magnifyingglass")
-            action(.missionControl, title: "Mission Control", icon: "rectangle.3.group")
+            ForEach(Self.shortcuts(for: session, cardsHeight: cardsHeight), id: \.self) { action($0) }
             if hasStatus { MacSleepButton(session: session) { keyLabel("Sleep", icon: "moon.zzz") } }
         }
         .buttonStyle(KeyCapButtonStyle())
         .frame(height: WorkspaceMapLayout.actionsHeight)
     }
 
-    private func action(_ shortcut: MacShortcut, title: LocalizedStringKey, icon: String) -> some View {
-        Button { act { session.perform(shortcut) } } label: {
+    private func face(of shortcut: MacShortcut) -> (title: LocalizedStringKey, icon: String) {
+        switch shortcut {
+        case .appSwitcher: ("Switch", "command")
+        case .hide: ("Hide", "eye.slash")
+        case .quit: ("Quit", "xmark")
+        case .spotlight: ("Spotlight", "magnifyingglass")
+        case .missionControl: ("Mission Control", "rectangle.3.group")
+        }
+    }
+
+    private func action(_ shortcut: MacShortcut) -> some View {
+        let (title, icon) = face(of: shortcut)
+        return Button { act { session.perform(shortcut) } } label: {
             // Not while the app in front is only being found out, as after every switch.
             keyLabel(title, icon: icon).opacity(session.frontApp != nil && !session.canPerform(shortcut) ? 0.35 : 1)
         }

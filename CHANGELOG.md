@@ -10,11 +10,16 @@ made from the section for its version, so write entries as plain text for tester
   light up under your finger. Where a Mac's top row has its own keys, such as brightness, their F1 to
   F12 names show only while fn is on.
 - What is on in the toolbar and on the keyboard is now marked in the app icon's colors: blue for a Mac,
-  green for an Omarchy desktop. The mark slides as you switch between the keyboard, trackpad and other
+  green for an Omarchy desktop. Once MiniBook can see the computer's windows or apps over SSH, it uses the
+  computer's own colors instead: the accent of the Omarchy theme, or the Mac's accent color. The mark slides as you switch between the keyboard, trackpad and other
   pages, and a small dot shows what else is on.
-- On an iPhone Duo folded like a laptop, the toolbar no longer repeats keys that are on the keyboard
-  below it, such as esc, tab and return. They come back when you switch to the trackpad. The toolbar
-  also dims while you type, until you touch it or pause.
+- The map of a Mac's Spaces and apps, and an Omarchy desktop's workspaces, are marked the same way: the
+  workspace or app you're on is a lit tile that slides to the next one, and the Space you're on has a
+  thin lit edge.
+- On an iPhone Duo folded like a laptop, the toolbar no longer repeats what is right below it, such as
+  esc, tab and return on the keyboard, or Spotlight on the Apps page. They come back when you switch to a
+  page without them. The toolbar also dims while you type, until you touch it or pause.
+- Zoom in the toolbar now has a plus in its magnifying glass, so it no longer looks like Spotlight.
 - The hint on the trackpad now goes away once you've used it.
 - If a computer is on but Screen Sharing or SSH is turned off, MiniBook now says that it refused the
   connection and what to turn on, instead of saying that it didn't respond. Through an SSH tunnel it

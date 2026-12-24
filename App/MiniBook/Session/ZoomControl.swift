@@ -95,7 +95,7 @@ private struct ZoomGlyph: View {
 
     var body: some View {
         let isFitted = session.uiState.zoomMode == .fit
-        ControlStripGlyph(systemImage: "magnifyingglass")
+        ControlStripGlyph(systemImage: "plus.magnifyingglass")
             .offset(y: isFitted ? 0 : -5)
             .overlay(alignment: .bottom) {
                 if !isFitted {
@@ -117,7 +117,7 @@ private struct ZoomGlyph: View {
             .accessibilityAction { session.toggleZoom() }
             .accessibilityAction(named: "Scale to Fit") { session.setScaleToFit(true) }
             .accessibilityAction(named: "Actual Size") { session.setZoomMode(.actualSize) }
-            .accessibilityShowsLargeContentViewer { Label("Zoom", systemImage: "magnifyingglass") }
+            .accessibilityShowsLargeContentViewer { Label("Zoom", systemImage: "plus.magnifyingglass") }
             .accessibilityIdentifier("zoom")
     }
 }

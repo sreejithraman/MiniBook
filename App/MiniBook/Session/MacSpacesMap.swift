@@ -21,6 +21,7 @@ struct MacSpacesMap: View {
     @State private var isTurnedByHand = false
     /// The pages are of another size than when scrolling began.
     @State private var isBehind = false
+    @Namespace private var places
 
     var body: some View {
         GeometryReader { proxy in
@@ -60,12 +61,13 @@ struct MacSpacesMap: View {
                     }
                 }
                 .scrollTargetLayout()
+                .overlay { marks }
                 .frame(minHeight: size.height)
             }
             .scrollTargetBehavior(.viewAligned(limitBehavior: .alwaysByOne))
             .scrollIndicators(.hidden)
             .scrollDisabled(layout.pages == 1)
-            .clipShape(.rect(cornerRadius: 12))
+            .clipShape(.rect(cornerRadius: KeyTone.surfaceRadius))
             .onChange(of: aim, initial: true) { old, new in
                 switch new.turn(from: old, isScrolling: isScrolling, isTurnedByHand: isTurnedByHand) {
                 case .now(let isAnimated): go(to: new, animated: isAnimated, with: reader)
@@ -115,11 +117,21 @@ struct MacSpacesMap: View {
                         if let space = display.spaces.first { self.card(space, on: display, size: card) }
                     }
                 }
+                .overlay { marks }
                 .frame(minWidth: room + MacMapLayout.spacing * (count - 1))
             }
             .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
             .scrollIndicators(.hidden)
             step(.next, "chevron.right")
+        }
+    }
+
+    /// One edge for each display, which moves to the Space it shows.
+    private var marks: some View {
+        ForEach(map.displays) { display in
+            if let space = display.spaces.first(where: { session.macDesk.isShown($0.id, on: display) }) {
+                MapCardMark().matchedGeometryEffect(id: space.id, in: places, isSource: false)
+            }
         }
     }
 
@@ -138,6 +150,7 @@ struct MacSpacesMap: View {
             showsDisplay: map.displays.count > 1, isOnlySpace: map.displays.count == 1 && display.spaces.count == 1,
             state: session.macDesk.state, icons: session.macDesk.icons, images: images
         ) { app in act { session.goToSpace(space.id, bringing: app) } }
+        .matchedGeometryEffect(id: space.id, in: places)
     }
 }
 
@@ -157,6 +170,7 @@ private struct SpaceCard: View {
     let images: AppIconImages
     /// To the Space, and an app on it.
     let go: (MacState.App.ID?) -> Void
+    @Environment(\.sessionAccent) private var accent
 
     var body: some View {
         // One app fills it: its target is the card.
@@ -193,8 +207,8 @@ private struct SpaceCard: View {
             if let more = targets.more { overflow(Array(space.windows.dropFirst(targets.origins.count)), side: side).offset(x: more.x, y: more.y) }
         }
         .frame(width: size.width, height: size.height)
-        .clipShape(.rect(cornerRadius: 12))
-        .mapCard(isMarked: isShown)
+        .clipShape(.rect(cornerRadius: KeyTone.surfaceRadius))
+        .flatOutline(!isShown, cornerRadius: KeyTone.surfaceRadius)
         .accessibilityElement(children: .contain)
     }
 
@@ -228,7 +242,8 @@ private struct SpaceCard: View {
         .font(.caption2.weight(.semibold))
         .padding(.horizontal, 6)
         .padding(.vertical, 2)
-        .background(.regularMaterial, in: .capsule)
+        .foregroundStyle(isShown ? accent.glyph : .primary)
+        .background(isShown ? AnyShapeStyle(accent.tile) : AnyShapeStyle(.regularMaterial), in: .capsule)
         .padding(5)
     }
 
@@ -255,7 +270,7 @@ private struct SpaceCard: View {
                 .font(.footnote.weight(.semibold).monospacedDigit())
                 .minimumScaleFactor(0.7)
                 .frame(width: side, height: side)
-                .background(.regularMaterial, in: .rect(cornerRadius: 7))
+                .background(.regularMaterial, in: .rect(cornerRadius: KeyTone.cornerRadius))
                 .frame(width: MacMapLayout.target, height: MacMapLayout.target)
                 .contentShape(.rect)
         }
@@ -289,7 +304,7 @@ private struct SpaceCard: View {
                         if !isFullScreen { Rectangle().fill(.white.opacity(isFront ? 0.28 : 0.14)).frame(height: max(3, min(8, size.height * 0.06))) }
                     }
                     .clipShape(.rect(cornerRadius: radius))
-                    .overlay { RoundedRectangle(cornerRadius: radius).strokeBorder(isFront ? Color.white : .black.opacity(0.55), lineWidth: isFront ? 1.5 : 1) }
+                    .overlay { RoundedRectangle(cornerRadius: radius).strokeBorder(isFront ? accent.glyph : .black.opacity(0.55), lineWidth: isFront ? 1.5 : 1) }
                     .overlay { if iconSide > 0 { icon(window.app, side: min(iconSide, height * 0.8, width * 0.8)) } }
                     .frame(width: width, height: height)
                     .offset(x: window.frame.x * x, y: window.frame.y * y)

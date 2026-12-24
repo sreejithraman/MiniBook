@@ -11,6 +11,8 @@ struct WorkspaceStrip: View {
     let session: SessionModel
     private var settings = LaptopKeyboardSettings()
     @State private var presses = 0
+    @Namespace private var places
+    @Environment(\.sessionAccent) private var accent
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     static let height: CGFloat = 44
@@ -72,7 +74,16 @@ struct WorkspaceStrip: View {
                                         .frame(width: state?.currentWorkspace == nil ? even : Self.button)
                                 }
                             }
+                            .matchedGeometryEffect(id: number, in: places)
                             .id(number)
+                        }
+                    }
+                    // One tile, which moves to the workspace on screen.
+                    .background {
+                        if let number = state?.currentWorkspace, numbers.contains(number) {
+                            RoundedRectangle(cornerRadius: KeyTone.cornerRadius).fill(accent.tile).flatOutline()
+                                .matchedGeometryEffect(id: number, in: places, isSource: false)
+                                .accessibilityHidden(true)
                         }
                     }
                 }
@@ -160,6 +171,7 @@ private struct CurrentWorkspace: View {
         HStack(spacing: 2) {
             Text(verbatim: "\(number)")
                 .font(.system(.callout, design: .rounded).weight(.semibold))
+                .foregroundStyle(accent.glyph)
                 .frame(width: Self.label - 4)
                 .accessibilityLabel("Workspace \(number)")
                 .accessibilityAddTraits(.isSelected)
@@ -179,7 +191,7 @@ private struct CurrentWorkspace: View {
                         .padding(.horizontal, 6)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .foregroundStyle(window.id == state.focusedWindow ? accent.glyph : .primary)
-                        .background(window.id == state.focusedWindow ? accent.tile : .clear, in: .rect(cornerRadius: 5))
+                        .background(window.id == state.focusedWindow ? accent.highlight : .clear, in: .rect(cornerRadius: KeyTone.cornerRadius - 3))
                         .contentShape(.rect)
                 }
                 .buttonStyle(StripButtonStyle())
@@ -210,7 +222,6 @@ private struct CurrentWorkspace: View {
         }
         .padding(3)
         .frame(width: width, height: WorkspaceStrip.height)
-        .background(accent.solid.opacity(0.1), in: .rect(cornerRadius: KeyTone.cornerRadius))
         .accessibilityElement(children: .contain)
     }
 

@@ -418,7 +418,9 @@ public final class SessionModel: Identifiable {
         }
         for desk in desks {
             desk.onConnectionLost = { [weak self] loss, worked in self?.windowConnectionLost(loss, worked: worked) }
+            desk.onAccent = { [weak self] in self?.desktopAccent = $0 }
         }
+        desktopAccent = savedDefaults?.string(forKey: Self.desktopAccentKey(of: computer.id)).flatMap { DesktopColor(hex: $0) }
         macDesk.savedIcons = { [weak self] in self?.savedIcons }
         macDesk.pressArrow = { [weak self] in _ = self?.perform($0.shortcut) }
         macDesk.areKeysHeldUp = { [weak self] in self?.isPasteOnItsWay ?? false }
@@ -1227,6 +1229,26 @@ public final class SessionModel: Identifiable {
         savePreferences(dockedInputPanel: showsPageAboveTrackpad ? nil : uiState.inputPanel)
     }
 
+    /// The colour of the computer's theme, as far as it told over SSH. Kept for this computer, so that the
+    /// next session has it from the start, until the windows or apps are turned off or the computer is forgotten.
+    /// `nil` where it has none, or was never asked.
+    public private(set) var desktopAccent: DesktopColor? {
+        get { knownAccent }
+        set {
+            if knownAccent != newValue { knownAccent = newValue }
+            let key = Self.desktopAccentKey(of: computer.id), kept = savedDefaults?.string(forKey: key)
+            if let newValue {
+                if keepsWhatItSees, kept != newValue.hex { savedDefaults?.set(newValue.hex, forKey: key) }
+            } else if kept != nil {
+                savedDefaults?.removeObject(forKey: key)
+            }
+        }
+    }
+
+    private var knownAccent: DesktopColor?
+
+    static func desktopAccentKey(of computer: UUID) -> String { "session.desktopAccent.\(computer.uuidString)" }
+
     /// The map or the apps were the last page chosen for this computer folded like a laptop.
     @ObservationIgnored private var foldsToWorkspaceMap = false
 
@@ -1295,6 +1317,7 @@ public final class SessionModel: Identifiable {
             cancelWindowSignIn()
             wantsWindows = false
             savedDefaults?.set(false, forKey: wantsWindowsKey)
+            desktopAccent = nil
             connectDesk()
             macDesk.forgetIcons()
             dependencies.appIcons?.removeAll(of: computer.id)
@@ -1303,10 +1326,13 @@ public final class SessionModel: Identifiable {
 
     /// Only for a computer still saved where this session found it, and only while the user has its apps
     /// showing and so can turn them off. A tunnel's connection shows them unasked.
+    private var keepsWhatItSees: Bool {
+        wantsWindows && files.isSignedIn
+            && dependencies.repository?.record(id: computer.id)?.configuration.remoteDesktopRoute == computer.remoteDesktopRoute
+    }
+
     private var savedIcons: AppIconStore.Shelf? {
-        guard wantsWindows, files.isSignedIn, let store = dependencies.appIcons,
-              dependencies.repository?.record(id: computer.id)?.configuration.remoteDesktopRoute == computer.remoteDesktopRoute
-        else { return nil }
+        guard keepsWhatItSees, let store = dependencies.appIcons else { return nil }
         return AppIconStore.Shelf(store: store, computer: computer.id)
     }
 
@@ -3000,9 +3026,10 @@ public final class SessionModel: Identifiable {
         deckTouches.acceptsKeys = acceptsInput && !layout.keyFrames.isEmpty
     }
 
-    /// What the docked keyboard has a key for, so that the toolbar right above it need not have them too.
-    public func setDockedKeys(_ keys: Set<KeyCode>) {
-        if uiState.dockedKeys != keys { uiState.dockedKeys = keys }
+    /// What the page of the docked deck has a key or a button for, so that the toolbar right above it need
+    /// not have them too.
+    public func setDockedCommands(_ commands: Set<SessionCommand>) {
+        if uiState.dockedCommands != commands { uiState.dockedCommands = commands }
     }
 
     /// Whether a finger landing at `point` of the deck's surface is the trackpad's: anywhere while
