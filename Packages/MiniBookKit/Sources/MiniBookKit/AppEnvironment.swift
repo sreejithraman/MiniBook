@@ -135,6 +135,7 @@ public final class AppEnvironment {
         let ladder = ConnectionLadder(registry: registry, transports: transports)
         let isUITestMode = options.isUITestMode
         let recentStreams = RecentStreams()
+        let recentSleeps = RecentSleeps()
         let microphone = DictationMicrophone()
         sessions = SessionStore {
             var dependencies = SessionModel.Dependencies(
@@ -143,6 +144,7 @@ public final class AppEnvironment {
             dependencies.owner = owner
             dependencies.network = network
             dependencies.recentStreams = recentStreams
+            dependencies.recentSleeps = recentSleeps
             dependencies.nearbyEndpoint = library.nearbyEndpoint(of:)
             dependencies.dictation = dictation
             dependencies.dictationMicrophone = microphone

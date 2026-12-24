@@ -53,6 +53,8 @@ public final class SessionModel: Identifiable {
         public var network: NetworkSurroundings = .quiet
         /// Shared by the sessions, since a closed one is followed by a new one.
         public var recentStreams = RecentStreams()
+        /// Shared likewise.
+        public var recentSleeps = RecentSleeps()
         /// Where the computer seems to be on this network, by the name it advertises.
         public var nearbyEndpoint: @MainActor (ComputerConfiguration) -> Endpoint? = { _ in nil }
         /// Recognises speech for live dictation; `nil` where the device cannot.
@@ -278,10 +280,6 @@ public final class SessionModel: Identifiable {
     @ObservationIgnored private var isSleepOnItsWay = false
     /// The user has asked for the Mac since ``sleepMac()``, with the session still there.
     @ObservationIgnored private var isWantedAfterSleep = false
-    /// The ``AppClock/uptime`` when the Mac was last put to sleep from here.
-    @ObservationIgnored private var asleepAt: Double?
-    /// How long a Mac may go on answering once it was told to sleep.
-    static let timeToSleep = 10.0
     /// The app is in the background: nothing is drawn.
     @ObservationIgnored public private(set) var isInBackground = false
     /// Nobody can see the session: the app is in the background without Picture in Picture (or it is
@@ -589,7 +587,7 @@ public final class SessionModel: Identifiable {
         }
         // Never on a redial of a session that ended, however it ended: see ``mayWake``.
         let wakesFirst = mayWake && reconnectAttempt == nil
-        let timeToSleep = asleepAt.map { Duration.seconds(max(0, $0 + Self.timeToSleep - clock.uptime)) } ?? .zero
+        let timeToSleep = dependencies.recentSleeps.timeLeft(for: computerID, at: clock.uptime)
         let needsPane = configuration.display == .fitToDevice
         let needsScreen = isHDREnabled && configuration.mode != .standard
         connectTask = Task { [weak self] in
@@ -1610,17 +1608,24 @@ public final class SessionModel: Identifiable {
         let asked = timesAsked
         isWantedAfterSleep = false
         isSleepOnItsWay = true
+        // Known from the start: the session can be closed, and another opened, before the Mac has answered.
+        let (sleeps, id, clock) = (dependencies.recentSleeps, computer.id, dependencies.clock)
+        sleeps.told(id, at: clock.uptime)
         Task { [weak self] in
+            var isAsleep = false
             await self?.macDesk.sleep {
+                isAsleep = true
+                sleeps.told(id, at: clock.uptime)
                 // The user has asked for the Mac again since, which wakes it.
                 guard let self, self.timesAsked == asked else { return }
                 self.endAsleep(session)
                 self.connectIfWantedAfterSleep()
             }
+            if !isAsleep { sleeps.forget(id) }
             guard let self else { return }
             isSleepOnItsWay = false
             // Still up, or back: there is nothing to connect again.
-            if case .ended = phase {} else { isWantedAfterSleep = false }
+            if isAsleep, case .ended = phase {} else { isWantedAfterSleep = false }
         }
     }
 
@@ -1657,7 +1662,6 @@ public final class SessionModel: Identifiable {
         }
         let ssh = takeTunnel()
         phase = .ended(.userInitiated)
-        asleepAt = dependencies.clock.uptime
         Task {
             await ending?.disconnect()
             await ssh?.close()

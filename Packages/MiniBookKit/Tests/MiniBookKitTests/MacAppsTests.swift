@@ -1215,11 +1215,15 @@ import Testing
         #expect(sessions.presented === model && fixture.backend.attempts == 2)
     }
 
-    /// Siri, a widget or a control, before the Mac has answered that it was told to sleep, with the session
-    /// still up or already lost to it: the Mac is wanted after all, and woken. It answers for a moment
-    /// after it was told. With the app away by then, it is left alone until the return.
-    @Test(arguments: [(false, false), (true, false), (false, true)])
-    func askingToConnectWhileTheMacFallsAsleepConnectsAgain(afterTheSessionIsLost: Bool, leavingTheApp: Bool) async throws {
+    enum AskedAgain: CaseIterable {
+        case whileTheSessionIsUp, whileItRedials, onceItHasEnded, onceItIsClosed, beforeLeavingTheApp
+    }
+
+    /// From Siri, a widget, a control or the library, before the Mac has answered that it was told to
+    /// sleep: the Mac is wanted after all, and woken. It answers other connections for a moment after it was
+    /// told. With the app away by then, it is left alone until the return.
+    @Test(arguments: AskedAgain.allCases)
+    func askingToConnectWhileTheMacFallsAsleepConnectsAgain(asked: AskedAgain) async throws {
         let scripted = ScriptedMac(), isHeld = Mutex(true), wakes = Mutex(0), answersLeft = Mutex(1)
         var fixture = try Self.fixture()
         fixture.computer.wakeAddress = HardwareAddress("3c:22:fb:5d:9a:10")
@@ -1238,41 +1242,75 @@ import Testing
             },
             wake: { _, _ in wakes.withLock { $0 += 1 } }
         )
+        let sleeps = RecentSleeps()
         let sessions = SessionStore { [fixture] in
             var dependencies = SessionModel.Dependencies(
                 ladder: fixture.ladder, secrets: fixture.secrets, pasteboard: fixture.pasteboard,
                 clock: fixture.clock, repository: fixture.repository, defaults: fixture.defaults
             )
             dependencies.network = network
+            dependencies.recentSleeps = sleeps
             // The redial by itself is still to come.
             dependencies.reconnection = ReconnectionPolicy(attempts: 1, initialDelay: .seconds(600), maximumDelay: .seconds(600), jitter: 0)
             return dependencies
         }
         let model = sessions.open(fixture.computer)
-        defer { model.disconnect() }
+        defer { sessions.disconnect() }
         try await waitUntil { model.phase == .connected }
         try await showApps(in: model)
         model.sleepMac()
         try await waitUntil { scripted.current.isAsleep }
-        if afterTheSessionIsLost {
+        switch asked {
+        case .whileTheSessionIsUp, .beforeLeavingTheApp: break
+        case .whileItRedials:
             fixture.backend.sessions[0].simulateDisconnect(.connectionLost(detail: ""))
             try await waitUntil { if case .reconnecting = model.phase { true } else { false } }
+        case .onceItHasEnded:
+            fixture.backend.sessions[0].simulateDisconnect(.remoteClosed(detail: nil))
+            try await waitUntil { if case .ended = model.phase { true } else { false } }
+        case .onceItIsClosed: model.disconnect()
         }
         sessions.request(fixture.computer)
-        if leavingTheApp {
+        if asked == .beforeLeavingTheApp {
             model.sceneDidResignActive()
             model.sceneDidEnterBackground()
         }
         isHeld.withLock { $0 = false }
-        if leavingTheApp {
+        if asked == .beforeLeavingTheApp {
             try await waitUntil { model.phase == .ended(.userInitiated) }
             try await Task.sleep(for: .milliseconds(100))
             #expect(model.phase == .ended(.userInitiated) && fixture.backend.attempts == 1)
             model.sceneWillEnterForeground()
             model.sceneDidBecomeActive()
         }
-        try await waitUntil(timeout: .seconds(20)) { fixture.backend.attempts == 2 && model.phase == .connected }
-        #expect(sessions.presented === model && wakes.withLock { $0 } == 1)
+        try await waitUntil(timeout: .seconds(20)) { fixture.backend.attempts == 2 && sessions.presented?.phase == .connected }
+        #expect((sessions.presented === model) == (asked != .onceItIsClosed))
+        #expect(wakes.withLock { $0 } == 1)
+    }
+
+    /// Never told to sleep, the Mac needs no second session, then or on a later return to the app.
+    @Test func askingToConnectDuringASleepThatFailsConnectsNothingLater() async throws {
+        let scripted = ScriptedMac(), isHeld = Mutex(true), isAsked = Mutex(false)
+        let (model, fixture, _) = try await showingApps { command in
+            guard command.contains("pmset sleepnow") else { return scripted.run(command) }
+            isAsked.withLock { $0 = true }
+            while isHeld.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(5)) }
+            throw TransportError.tunnel(detail: "channel refused")
+        }
+        defer { model.disconnect() }
+        model.sleepMac()
+        try await waitUntil { isAsked.withLock { $0 } }
+        model.askedForAgain()
+        fixture.backend.sessions[0].simulateDisconnect(.remoteClosed(detail: nil))
+        try await waitUntil { if case .ended = model.phase { true } else { false } }
+        isHeld.withLock { $0 = false }
+        try await waitUntil { !model.macDesk.isGoingToSleep }
+        model.sceneDidResignActive()
+        model.sceneDidEnterBackground()
+        model.sceneWillEnterForeground()
+        model.sceneDidBecomeActive()
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(model.phase == .ended(.remoteClosed(detail: nil)) && fixture.backend.attempts == 1)
     }
 
     /// The session can be lost to the Mac falling asleep before the answer that it was told to.
