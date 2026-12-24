@@ -107,109 +107,12 @@ struct MiniBookCommands: Commands {
                 .disabled(library == nil)
         }
         CommandMenu("Session") {
+            let groups = SessionCommandCatalog.menuBarSession(in: session?.commandContext)
             Group {
-            Button("Desktop Only") { session?.showDesktopOnly() }
-                .disabled(session?.uiState.canShowDesktopOnly != true)
-            // The laptop controls are permanent, regardless of the choices for an unfolded device.
-            Toggle("Full Screen", isOn: Binding(get: { session?.uiState.showsFullScreen == true }, set: { session?.setFullScreen($0) }))
-                .keyboardShortcut(KeyEquivalent(AppShortcut.fullScreen), modifiers: AppShortcut.modifiers)
-                .disabled(session == nil || session?.uiState.isWindowed == true || session?.uiState.isDeckDocked == true)
-            Toggle("Show Controls", isOn: Binding(
-                get: {
-                    guard let ui = session?.uiState, !ui.isPasswordEntryPresented else { return false }
-                    return !ui.canCollapseControls || !ui.areControlsCollapsed
-                },
-                set: { session?.setControlsCollapsed(!$0) }
-            ))
-                .keyboardShortcut(KeyEquivalent(AppShortcut.controls), modifiers: AppShortcut.modifiers)
-                .disabled(session?.uiState.canCollapseControls != true)
-            Divider()
-            // A checkmark on the current choice; the switching shortcut sits beside the choice it
-            // would make.
-            Menu("Touch Mode") {
-                ForEach([InputMode.touch, .trackpad], id: \.self) { mode in
-                    Toggle(mode == .touch ? "Direct Input" : "Trackpad", isOn: Binding(get: { session?.uiState.inputMode == mode }, set: { if $0 { session?.setInputMode(mode) } }))
-                        .keyboardShortcut(session.map { $0.uiState.inputMode != mode } == true ? KeyboardShortcut(KeyEquivalent(AppShortcut.inputMode), modifiers: AppShortcut.modifiers) : nil)
+                ForEach(groups.indices, id: \.self) { index in
+                    if index > 0 { Divider() }
+                    ForEach(groups[index], id: \.self) { sessionItem($0) }
                 }
-            }
-            .disabled(session?.externalDisplayMode == .externalOnly)
-            Menu("On-Screen Input") {
-                let isDocked = session?.uiState.isDeckDocked == true
-                ForEach(session?.deckPages ?? [.keyboard, .trackpad], id: \.self) { page in
-                    Toggle(page.title(isDocked: isDocked),
-                           isOn: Binding(get: { session?.deckPage == page }, set: { if $0 { session?.setDeckPage(page) } }))
-                        .keyboardShortcut(inputShortcut(for: page))
-                }
-                if !isDocked {
-                    Divider()
-                    Toggle(InputPanel.hidden.title, isOn: Binding(get: { session?.uiState.inputPanel == .hidden }, set: { if $0 { session?.setInputPanel(.hidden) } }))
-                        .keyboardShortcut(inputShortcut(for: nil))
-                }
-            }
-            .disabled(session?.acceptsInput != true)
-            Button("Edit Toolbar…") { session?.setPresentedTool(.toolbarEditor) }
-                .disabled(session?.canPresent(.toolbarEditor) != true)
-            Button("Compose Text…") { session?.setPresentedTool(.composeText) }
-                .disabled(session?.canPresent(.composeText) != true)
-            if let session, session.offersDictation {
-                DictateButton(session: session)
-            }
-            if session?.offersDevicePaste == true {
-                Menu("Paste") {
-                    Button("From Clipboard") { session?.pasteDeviceClipboard() }
-                    Button("Password…") { session?.setPasswordEntryPresented(true) }
-                    Button("Login Password") { session?.pasteLoginPassword() }
-                        .disabled(session?.hasLoginPassword != true)
-                }
-            }
-            Divider()
-            Button("Scale to Fit") { session?.setScaleToFit(true) }
-                .disabled(session == nil || session?.uiState.zoomMode == .fit)
-            Button("Actual Size") { session?.setZoomMode(.actualSize) }
-                .disabled(session == nil)
-            Divider()
-            if let session, session.layout.displays.count > 1 {
-                Menu("Display") {
-                    ForEach(session.layout.displays) { display in
-                        Button(display.name) { session.selectDisplay(display.id) }
-                    }
-                    if ExternalDisplayController.shared.offersDisplayWindow {
-                        Divider()
-                        Button("Show Other Display in New Window") {
-                            let other = session.layout.displays.first { $0.id != session.selectedDisplay?.id } ?? session.layout.displays[0]
-                            openWindow(id: "session", value: SessionWindowID(sessionID: session.id, displayID: other.id.rawValue))
-                        }
-                    }
-                }
-            }
-            if let session, !session.availableExternalDisplayModes.isEmpty {
-                Menu(ExternalDisplayController.shared.isWindow ? "Other Window" : "External Display") {
-                    ForEach(session.availableExternalDisplayModes, id: \.self) { mode in
-                        Button(mode.title) { session.setExternalDisplayMode(mode) }
-                    }
-                }
-            }
-            if let session, !session.features.qualityPresets.isEmpty {
-                Menu("Quality") {
-                    ForEach(session.features.qualityPresets, id: \.self) { preset in
-                        Button(preset == .adaptive ? "Adaptive Quality" : "Full Quality") { session.setQuality(preset) }
-                    }
-                }
-            }
-            if let session, session.offersHDR {
-                Toggle("High Dynamic Range", isOn: Binding(get: { session.isHDREnabled && session.isHDRAvailable }, set: { session.setHDREnabled($0) }))
-                    .disabled(!session.isHDRAvailable)
-            }
-            if let session, session.canTogglePictureInPicture {
-                Button(session.isPictureInPictureActive ? "Stop Picture in Picture" : "Picture in Picture") { session.togglePictureInPicture() }
-            }
-            Button("Files…") { session?.setFilesPresented(true) }
-                .keyboardShortcut(KeyEquivalent(AppShortcut.files), modifiers: AppShortcut.modifiers)
-            Toggle("Mute Sound", isOn: Binding(get: { session?.isAudioMuted == true }, set: { session?.setAudioMuted($0) }))
-                .keyboardShortcut(KeyEquivalent(AppShortcut.mute), modifiers: AppShortcut.modifiers)
-            Divider()
-            Button("Disconnect") { session?.disconnect() }
-                .keyboardShortcut(KeyEquivalent(AppShortcut.disconnect), modifiers: AppShortcut.modifiers)
             }
             .disabled(session == nil || session?.uiState.presentedTool != nil)
         }
@@ -218,11 +121,12 @@ struct MiniBookCommands: Commands {
         CommandMenu("Mac") {
             Group {
             if let session {
-                ForEach(session.features.remoteActions, id: \.self) { action in
-                    Button(action.title) { session.perform(action) }
-                }
-                if session.features.curtain.isAvailable {
-                    Toggle("Curtain Mode", isOn: Binding(get: { session.features.isCurtained }, set: { session.setCurtained($0) }))
+                ForEach(SessionCommandCatalog.menuBarComputer(in: session.commandContext), id: \.self) { command in
+                    if command == .curtain {
+                        Toggle(command.title, isOn: Binding(get: { session.isOn(command) }, set: { session.setCurtained($0) }))
+                    } else {
+                        Button(command.title) { session.run(command) }
+                    }
                 }
                 Divider()
             }
@@ -237,12 +141,137 @@ struct MiniBookCommands: Commands {
             .disabled(session == nil || session?.acceptsInput != true || session?.uiState.presentedTool != nil)
         }
         CommandGroup(replacing: .help) {
-            Button("Controls and Gestures") { session?.setPresentedTool(.gestureGuide) }
-                .disabled(session?.canPresent(.gestureGuide) != true)
+            Button(SessionCommand.gestureGuide.title) { session?.run(.gestureGuide) }
+                .disabled(!isEnabled(.gestureGuide))
             Button("Setting Up a Mac") { library?.showHelp() }
                 .disabled(library == nil)
             Button("Try Demo") { library?.tryDemo() }
                 .disabled(library == nil)
+        }
+    }
+
+    private func isEnabled(_ command: SessionCommand) -> Bool {
+        session.map { SessionCommandCatalog.isEnabled(command, in: $0.commandContext) } ?? false
+    }
+
+    /// One of the catalog's commands as the Session menu has it, which is in words alone.
+    @ViewBuilder
+    private func sessionItem(_ command: SessionCommand) -> some View {
+        switch command {
+        case .desktopOnly:
+            Button(command.title) { session?.run(command) }
+                .disabled(session?.uiState.canShowDesktopOnly != true)
+        case .fullScreen:
+            // The laptop controls are permanent, regardless of the choices for an unfolded device.
+            Toggle(command.title, isOn: Binding(get: { session?.uiState.showsFullScreen == true }, set: { session?.setFullScreen($0) }))
+                .keyboardShortcut(KeyEquivalent(AppShortcut.fullScreen), modifiers: AppShortcut.modifiers)
+                .disabled(session == nil || session?.uiState.isWindowed == true || session?.uiState.isDeckDocked == true)
+        case .collapseControls:
+            Toggle("Show Controls", isOn: Binding(
+                get: {
+                    guard let ui = session?.uiState, !ui.isPasswordEntryPresented else { return false }
+                    return !ui.canCollapseControls || !ui.areControlsCollapsed
+                },
+                set: { session?.setControlsCollapsed(!$0) }
+            ))
+                .keyboardShortcut(KeyEquivalent(AppShortcut.controls), modifiers: AppShortcut.modifiers)
+                .disabled(session?.uiState.canCollapseControls != true)
+        case .toggleInputMode:
+            // A checkmark on the current choice; the switching shortcut sits beside the choice it
+            // would make.
+            Menu(command.title) {
+                ForEach([InputMode.touch, .trackpad], id: \.self) { mode in
+                    Toggle(mode == .touch ? "Direct Input" : "Trackpad", isOn: Binding(get: { session?.uiState.inputMode == mode }, set: { if $0 { session?.setInputMode(mode) } }))
+                        .keyboardShortcut(session.map { $0.uiState.inputMode != mode } == true ? KeyboardShortcut(KeyEquivalent(AppShortcut.inputMode), modifiers: AppShortcut.modifiers) : nil)
+                }
+            }
+            .disabled(session?.externalDisplayMode == .externalOnly)
+        case .inputPanel:
+            Menu(command.title) {
+                let isDocked = session?.uiState.isDeckDocked == true
+                ForEach(session?.deckPages ?? [.keyboard, .trackpad], id: \.self) { page in
+                    Toggle(page.title(isDocked: isDocked),
+                           isOn: Binding(get: { session?.deckPage == page }, set: { if $0 { session?.setDeckPage(page) } }))
+                        .keyboardShortcut(inputShortcut(for: page))
+                }
+                if !isDocked {
+                    Divider()
+                    Toggle(InputPanel.hidden.title, isOn: Binding(get: { session?.uiState.inputPanel == .hidden }, set: { if $0 { session?.setInputPanel(.hidden) } }))
+                        .keyboardShortcut(inputShortcut(for: nil))
+                }
+            }
+            .disabled(!isEnabled(command))
+        case .editToolbar, .composeText:
+            Button(command.title) { session?.run(command) }
+                .disabled(!isEnabled(command))
+        case .dictate:
+            if let session { DictateButton(session: session) }
+        case .paste:
+            Menu(command.title) {
+                Button("From Clipboard") { session?.pasteDeviceClipboard() }
+                Button("Password…") { session?.setPasswordEntryPresented(true) }
+                Button("Login Password") { session?.pasteLoginPassword() }
+                    .disabled(session?.hasLoginPassword != true)
+            }
+        case .zoom:
+            Button("Scale to Fit") { session?.setScaleToFit(true) }
+                .disabled(session == nil || session?.uiState.zoomMode == .fit)
+            Button("Actual Size") { session?.setZoomMode(.actualSize) }
+                .disabled(session == nil)
+        case .view:
+            if let session { displayMenus(session) }
+        case .quality:
+            if let session {
+                Menu(command.title) {
+                    ForEach(session.features.qualityPresets, id: \.self) { preset in
+                        Button(preset == .adaptive ? "Adaptive Quality" : "Full Quality") { session.setQuality(preset) }
+                    }
+                }
+            }
+        case .highDynamicRange:
+            Toggle(command.title, isOn: Binding(get: { session?.isOn(command) == true }, set: { session?.setHDREnabled($0) }))
+                .disabled(!isEnabled(command))
+        case .pictureInPicture:
+            Button(command.title(isOn: session?.isOn(command) == true)) { session?.run(command) }
+        case .files:
+            Button(command.title) { session?.run(command) }
+                .keyboardShortcut(KeyEquivalent(AppShortcut.files), modifiers: AppShortcut.modifiers)
+        case .mute:
+            // Also without sound, for the next session that has it.
+            Toggle(command.title, isOn: Binding(get: { session?.isAudioMuted == true }, set: { session?.setAudioMuted($0) }))
+                .keyboardShortcut(KeyEquivalent(AppShortcut.mute), modifiers: AppShortcut.modifiers)
+        case .disconnect:
+            Button(command.title) { session?.run(command) }
+                .keyboardShortcut(KeyEquivalent(AppShortcut.disconnect), modifiers: AppShortcut.modifiers)
+        case .showWindows, .showApps, .remoteAction, .curtain, .keyboardShortcuts, .gestureGuide, .accessoryPage, .key, .modifier,
+             .omarchy, .shortcut, .recorded, .pinnedKeys, .connection, .desktopPage:
+            EmptyView()
+        }
+    }
+
+    /// The computer's displays, and the screens attached here.
+    @ViewBuilder
+    private func displayMenus(_ session: SessionModel) -> some View {
+        if session.layout.displays.count > 1 {
+            Menu("Display") {
+                ForEach(session.layout.displays) { display in
+                    Button(display.name) { session.selectDisplay(display.id) }
+                }
+                if ExternalDisplayController.shared.offersDisplayWindow {
+                    Divider()
+                    Button("Show Other Display in New Window") {
+                        let other = session.layout.displays.first { $0.id != session.selectedDisplay?.id } ?? session.layout.displays[0]
+                        openWindow(id: "session", value: SessionWindowID(sessionID: session.id, displayID: other.id.rawValue))
+                    }
+                }
+            }
+        }
+        if !session.availableExternalDisplayModes.isEmpty {
+            Menu(ExternalDisplayController.shared.isWindow ? "Other Window" : "External Display") {
+                ForEach(session.availableExternalDisplayModes, id: \.self) { mode in
+                    Button(mode.title) { session.setExternalDisplayMode(mode) }
+                }
+            }
         }
     }
 }

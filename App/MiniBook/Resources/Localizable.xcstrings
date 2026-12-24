@@ -92,7 +92,6 @@
     "Close" : {},
     "Close All Messages" : {},
     "Compose Text" : {},
-    "Compose Text…" : {},
     "Computer" : {
       "comment" : "What a saved computer is called in Shortcuts and Siri."
     },
@@ -126,7 +125,6 @@
     "Couldn’t Send File" : {},
     "Couldn’t Wake “%@”" : {},
     "Create" : {},
-    "Curtain Mode" : {},
     "Default Input" : {},
     "Delete" : {},
     "Delete Computer" : {},
@@ -134,7 +132,6 @@
     "Delete “%@”?" : {},
     "Desktop" : {},
     "Desktop %lld" : {},
-    "Desktop Only" : {},
     "Dictation" : {},
     "Direct Connection, Encrypted" : {},
     "Direct Input" : {},
@@ -163,7 +160,6 @@
     "Edit" : {},
     "Edit the Toolbar" : {},
     "Edit Toolbar" : {},
-    "Edit Toolbar…" : {},
     "Empty" : {},
     "Enclosing Folder" : {},
     "Ends MiniBook’s session with a computer. With no computer chosen, ends every open session." : {
@@ -183,7 +179,6 @@
     "Files Aren’t Available" : {},
     "Files go to the Downloads folder on “%@”." : {},
     "Files, and windows on a Linux desktop, use this sign-in. Screen sharing connects directly." : {},
-    "Files…" : {},
     "Fingerprint" : {},
     "Fingerprint You Trusted Before" : {},
     "First Connection to This Server" : {},
@@ -210,7 +205,6 @@
     "Hides the apps" : {},
     "Hides the workspaces" : {},
     "Hides this panel" : {},
-    "High Dynamic Range" : {},
     "Hold one while you tap other keys. Or tap it once for the next key, twice to lock, and again to release." : {},
     "How to Turn On Screen Sharing" : {},
     "Icon" : {
@@ -267,7 +261,6 @@
     "Move the Toolbar" : {},
     "Move to Workspace %lld" : {},
     "Move Up" : {},
-    "Mute Sound" : {},
     "Name" : {},
     "Natural Scrolling" : {},
     "Never connected" : {},
@@ -298,7 +291,6 @@
     "On the Toolbar" : {},
     "On this network" : {},
     "On This Network" : {},
-    "On-Screen Input" : {},
     "Only the tunnel uses this server. Files, and windows on a Linux desktop, sign in to the computer itself." : {},
     "Open MiniBook to do this." : {
       "comment" : "An action that only the app itself can carry out."
@@ -432,7 +424,6 @@
     "Start Automatically" : {},
     "Step %lld: %@" : {},
     "Stop Dictation" : {},
-    "Stop Picture in Picture" : {},
     "Storage" : {},
     "Store in Secure Enclave" : {},
     "Strength" : {},

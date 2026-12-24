@@ -592,7 +592,7 @@ private struct SessionMenuItem: View {
             }
         case .disconnect:
             Button(title, systemImage: symbol, role: .destructive) { session.run(command) }
-        case .zoom, .key, .modifier, .omarchy, .shortcut, .recorded:
+        case .inputPanel, .zoom, .key, .modifier, .omarchy, .shortcut, .recorded:
             EmptyView()
         }
     }
