@@ -357,6 +357,43 @@ import Testing
         #expect(deck.modifiers(of: .c) == [.leftCommand] && deck.down.isEmpty)
     }
 
+    /// The click goes ahead of a key the Mac acts on itself, as of any other.
+    @Test func aSystemKeyDoesNotOvertakeATwoFingerTap() async throws {
+        let deck = try await Deck()
+        defer { deck.model.disconnect() }
+        #expect(!deck.model.systemKeys.isEmpty)
+        deck.tapTrackpad(fingers: 2)
+        deck.tap("f3")
+        let sent = deck.session.receivedInput
+        let click = try #require(sent.firstIndex { $0.pointer?.buttons == .secondary }), key = try #require(sent.firstIndex { $0.key != nil })
+        #expect(click < key)
+    }
+
+    /// Of a drag on the picture as the deck's click waits, the button comes up, and the pointer is where it went.
+    @Test func aTwoFingerTapDoesNotDisturbAFingerOnThePicture() async throws {
+        let deck = try await Deck()
+        let model = deck.model
+        defer { model.disconnect() }
+        model.stageLayoutChanged(size: CGSize(width: 400, height: 300), safeArea: .zero, deviceScale: 1)
+        func finger(_ phase: TouchSample.Phase, x: Double) {
+            model.handleTouches([TouchSample(id: 1, phase: phase, location: ViewPoint(x: x, y: 150), timestamp: ProcessInfo.processInfo.systemUptime)], on: .stage)
+        }
+        finger(.began, x: 200)
+        try await Task.sleep(for: .seconds(GestureConfiguration().longPressDuration + 0.05))
+        deck.tapTrackpad(fingers: 2)
+        for x in [220.0, 240, 260] { finger(.moved, x: x) }
+        finger(.ended, x: 260)
+        let buttons = deck.session.receivedInput.compactMap(\.pointer?.buttons)
+        #expect(buttons.first { !$0.isEmpty } == .secondary && buttons.filter { $0 == .primary }.count >= 3 && buttons.last == [])
+        #expect(deck.session.receivedInput.compactMap(\.pointer).last?.position == model.uiState.pointer)
+
+        deck.tapTrackpad(fingers: 2)
+        model.pencil(TouchSample(id: 0, phase: .began, location: ViewPoint(x: 100, y: 100), timestamp: 1))
+        model.pencil(TouchSample(id: 0, phase: .ended, location: ViewPoint(x: 100, y: 100), timestamp: 1.1))
+        #expect(deck.session.receivedInput.compactMap(\.pointer).last?.position == model.uiState.pointer)
+        #expect(deck.session.receivedInput.last?.pointer?.buttons == [])
+    }
+
     /// Super on Omarchy; the Omarchy key in the right one's place is a button, held or not.
     @Test func superHeldOnOmarchyGoesWithEveryKey() async throws {
         var omarchy = fastScenario()
@@ -484,6 +521,81 @@ import Testing
         #expect(deck.keys.count == sent && deck.down == [.upArrow])
         model.touchAccessoryKey(.upArrow, .ended)
         #expect(deck.down.isEmpty)
+    }
+
+    /// Paste is a key like any other: ⌘V, with what else is held.
+    @Test(arguments: [true, false])
+    func pasteGoesWithAModifierHeldOnTheBar(waits: Bool) async throws {
+        let deck = try await Deck(docked: false)
+        let model = deck.model
+        defer { model.disconnect() }
+        if waits { try await deck.holdBar(.leftCommand) } else { model.touchAccessoryKey(.leftCommand, .began) }
+        model.pasteFromHardwareKeyboard(nil, changeCount: nil)
+        model.touchAccessoryKey(.leftCommand, .ended)
+        #expect(deck.log == Self.log((.down, .leftCommand), (.down, .v), (.up, .v), (.up, .leftCommand)))
+        #expect(model.uiState.modifiers.isEmpty)
+        model.touchAccessoryKey(.leftShift, .began)
+        model.pasteFromHardwareKeyboard(nil, changeCount: nil)
+        #expect(deck.modifiers(of: .v).last == [.leftCommand, .leftShift] && deck.down == [.leftShift])
+        model.touchAccessoryKey(.leftShift, .ended)
+        #expect(deck.down.isEmpty)
+    }
+
+    @Test func aModifierTappedOnTheBarIsUsedUpByPaste() async throws {
+        let deck = try await Deck(docked: false)
+        let model = deck.model
+        defer { model.disconnect() }
+        for key in [KeyCode.leftCommand, .leftOption] {
+            deck.tapBar(key)
+            model.pasteFromHardwareKeyboard(nil, changeCount: nil)
+            #expect(model.uiState.modifiers.isEmpty && deck.down.isEmpty)
+        }
+        #expect(deck.modifiers(of: .v) == [.leftCommand, [.leftCommand, .leftOption]])
+    }
+
+    /// Whatever is done while pastes are on their way, each arrives with ⌘ down, and nothing stays down.
+    @Test(arguments: [KeyCode.leftShift, .leftCommand], [true, false])
+    func modifiersTouchedWhileAPasteIsOnItsWayComeUp(latched: KeyCode, holds: Bool) async throws {
+        let deck = try await Deck(docked: false)
+        let model = deck.model
+        defer { model.disconnect() }
+        deck.tapBar(latched)
+        model.pasteFromHardwareKeyboard("one", changeCount: nil)
+        #expect(model.uiState.modifiers.isEmpty, "the first paste's")
+        if holds { model.touchAccessoryKey(.leftCommand, .began) } else { deck.tapBar(.leftCommand) }
+        deck.tapBar(.leftOption)
+        model.pasteFromHardwareKeyboard("two", changeCount: nil)
+        if holds { model.touchAccessoryKey(.leftCommand, .ended) }
+        model.insertText("q")
+        try await waitUntil { deck.session.receivedInput.last == .text("q") }
+        var down: Set<KeyCode> = [], pastes = 0
+        for event in deck.keys {
+            guard let key = event.key else { continue }
+            if event.phase == .up { #expect(down.remove(key) != nil, "\(key) came up before it went down") } else { down.insert(key) }
+            if key == .v, event.phase == .down {
+                pastes += 1
+                #expect(down.contains(.leftCommand))
+            }
+        }
+        #expect(pastes == 2 && down.isEmpty && model.uiState.modifiers.isEmpty)
+    }
+
+    /// The bar keeps still while a modifier is held on it, and scrolls again however that ends.
+    @Test func theBarIsHeldStillOnlyWhileAModifierIsHeldOnIt() async throws {
+        let deck = try await Deck(docked: false)
+        let model = deck.model
+        defer { model.disconnect() }
+        model.touchAccessoryKey(.leftCommand, .began)
+        #expect(!model.uiState.isAccessoryModifierHeld, "it may be the start of a scroll")
+        try await waitUntil { model.uiState.isAccessoryModifierHeld }
+        model.touchAccessoryKey(.leftCommand, .ended)
+        #expect(!model.uiState.isAccessoryModifierHeld)
+        try await deck.holdBar(.leftCommand)
+        model.releaseAllInput()
+        #expect(!model.uiState.isAccessoryModifierHeld)
+        model.touchAccessoryKey(.leftArrow, .began)
+        try await waitUntil { deck.down == [.leftArrow] }
+        #expect(!model.uiState.isAccessoryModifierHeld)
     }
 
     /// Dictated words are words, whatever is held.

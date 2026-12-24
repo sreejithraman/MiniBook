@@ -509,9 +509,10 @@ import Testing
         for step in 1...5 { fingers(.moved, step) }
         fingers(.ended, 6)
 
+        // A finger that stops the coasting scroll, without pressing anything, while one is on ⌘.
         model.touchAccessoryKey(.leftCommand, .began)
-        model.cancelGestures()
-        model.touchAccessoryKey(.leftCommand, .ended)
+        fingers(.began, 7)
+        model.touchAccessoryKey(.leftCommand, .cancelled)
         let input = fixture.backend.sessions[0].receivedInput
         #expect(input.contains { if case .scroll(let scroll) = $0 { scroll.momentumPhase == .cancelled } else { false } })
         #expect(input.compactMap(\.key).isEmpty)

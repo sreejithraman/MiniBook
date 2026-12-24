@@ -31,6 +31,7 @@ struct KeyboardAccessoryBar: View {
                     .padding(.horizontal, 6)
                     .scrollIndicators(.hidden)
                     .scrollBounceBehavior(.basedOnSize)
+                    .scrollDisabled(session.uiState.isAccessoryModifierHeld)
                     .disabled(!session.acceptsInput)
                     .accessibilityIdentifier("keyboard-key-scroll")
                     .id(session.uiState.accessoryPage)

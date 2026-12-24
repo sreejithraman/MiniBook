@@ -284,6 +284,8 @@ struct DeckTouchRecognizer: Sendable, Hashable {
     /// The finger on one of the bar's keys, apart from those of the deck, which count up from 0.
     static func barFinger(on key: KeyCode) -> Int { -1 - Int(key.rawValue) }
 
+    var holdsBarModifier: Bool { fingers.contains { $0.key < 0 && $0.value.isHeldModifier } }
+
     /// Something else is about to be sent, as a key touched now would be: the modifiers under a finger go
     /// with it. Those whose finger has lifted do not, so the keys they wait for go first.
     mutating func makeWayForOtherInput(at time: Double) -> [Effect] {

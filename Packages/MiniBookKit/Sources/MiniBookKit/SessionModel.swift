@@ -183,6 +183,8 @@ public final class SessionModel: Identifiable {
     @ObservationIgnored public let pictureInPictureFeed = PictureInPictureFeed()
     /// Pastes bringing this device's clipboard over, and the input that arrived meanwhile.
     @ObservationIgnored private var pastesInFlight = 0
+    /// What the first of the ``pastesInFlight`` leaves down on the remote machine.
+    @ObservationIgnored private var modifiersAfterPaste: KeyModifiers = []
     @ObservationIgnored private var heldDuringPaste: [HeldInput] = []
     /// The session runs on a rung that does not speak the computer's own protocol
     /// (``ConnectionLadder/Outcome/usesOwnProtocol``).
@@ -2806,6 +2808,8 @@ public final class SessionModel: Identifiable {
             apply(effects)
             return
         }
+        // The stage may be using the deck's trackpad, whose own second tap the click waits for.
+        if externalDisplayMode != .externalOnly { sendWaitingClick() }
         runTouches(samples, on: surface)
     }
 
@@ -2825,6 +2829,7 @@ public final class SessionModel: Identifiable {
         }
         if uiState.deckTrackpadGrowth != deckTouches.growth { uiState.deckTrackpadGrowth = deckTouches.growth }
         if uiState.deckPressedKeys != deckTouches.pressedKeys { uiState.deckPressedKeys = deckTouches.pressedKeys }
+        if uiState.isAccessoryModifierHeld != deckTouches.holdsBarModifier { uiState.isAccessoryModifierHeld = deckTouches.holdsBarModifier }
         scheduleTimer()
     }
 
@@ -2885,10 +2890,17 @@ public final class SessionModel: Identifiable {
     }
 
     /// The click of a two-finger tap waits for a possible second tap. A modifier that goes down or up
-    /// meanwhile would be missing from it, or be added to it.
+    /// meanwhile would be missing from it, or be added to it, and anything else sent would overtake it.
+    /// Pointing elsewhere calls this first: within its own step the click would let go of its button.
     private func sendWaitingClick() {
         guard !deckTrackpad.isIdle else { return }
         interact(relative: true, fromDeck: true) { deckTrackpad.sendWaitingClick(context: &$0) }
+    }
+
+    /// A step of the mouse or the Pencil.
+    private func point(_ body: (inout InteractionContext) -> [InteractionEffect]) {
+        sendWaitingClick()
+        interact(relative: false, body)
     }
 
     private func runTouches(_ samples: [TouchSample], on surface: TouchSurface) {
@@ -2926,6 +2938,7 @@ public final class SessionModel: Identifiable {
         for case .keyUp(let key) in keyUps { endKeyPress(key.key, source: .onScreen) }
         if uiState.deckTrackpadGrowth != 0 { uiState.deckTrackpadGrowth = 0 }
         if !uiState.deckPressedKeys.isEmpty { uiState.deckPressedKeys = [] }
+        if uiState.isAccessoryModifierHeld { uiState.isAccessoryModifierHeld = false }
         for surface in [TouchSurface.stage, .deck] {
             run(on: surface) { interpreter, context in interpreter.cancel(context: &context) }
         }
@@ -3077,17 +3090,17 @@ public final class SessionModel: Identifiable {
 
     /// The system pointer moved over the remote display (hover, or a drag with buttons held).
     public func pointerMoved(to location: ViewPoint) {
-        interact(relative: false) { pointerInterpreter.move(to: location, context: &$0) }
+        point { pointerInterpreter.move(to: location, context: &$0) }
     }
 
     /// The complete set of mouse buttons now held.
     public func pointerButtons(_ buttons: PointerButtons, at location: ViewPoint) {
-        interact(relative: false) { pointerInterpreter.setButtons(buttons, at: location, context: &$0) }
+        point { pointerInterpreter.setButtons(buttons, at: location, context: &$0) }
     }
 
     /// A step of a wheel or trackpad scroll. `delta` is in view points.
     public func pointerScrolled(by delta: ViewVector, at location: ViewPoint, phase: ScrollEvent.Phase, isPrecise: Bool = true) {
-        interact(relative: false) { pointerInterpreter.scroll(by: delta, at: location, phase: phase, isPrecise: isPrecise, context: &$0) }
+        point { pointerInterpreter.scroll(by: delta, at: location, phase: phase, isPrecise: isPrecise, context: &$0) }
     }
 
     /// A trackpad pinch: zooms the view, sends nothing.
@@ -3097,7 +3110,7 @@ public final class SessionModel: Identifiable {
 
     /// One Apple Pencil sample: the tip is the pointer, touching is the primary button.
     public func pencil(_ sample: TouchSample) {
-        interact(relative: false) { pointerInterpreter.pencil(sample, context: &$0) }
+        point { pointerInterpreter.pencil(sample, context: &$0) }
     }
 
     private var nextGestureDeadline: Double? {
@@ -3328,6 +3341,7 @@ public final class SessionModel: Identifiable {
 
     @discardableResult
     private func press(_ shortcut: Shortcut) -> Bool {
+        sendWaitingClick()
         if macDesk.isChangingApps, [MacShortcut.hide, .quit].map(\.shortcut).contains(where: { $0.key == shortcut.key && $0.modifiers == shortcut.modifiers }) {
             return false
         }
@@ -3664,9 +3678,8 @@ public final class SessionModel: Identifiable {
         guard acceptsInput else { return }
         guard let text, !text.isEmpty, clipboard.isAvailable else {
             // Nothing to bring over: the remote machine pastes what it has.
-            let keys = pasteKeys()
-            send(keys.events)
-            if keys.usesOneShots { consumeOneShotModifiers() }
+            let keys = pasteKeys(holding: { keyboard.modifiers })
+            send(keys.press + keys.modifiersUp)
             return
         }
         bringClipboardOver(text, changeCount: changeCount)
@@ -3677,7 +3690,16 @@ public final class SessionModel: Identifiable {
     /// machine sees everything in the order it was done.
     private func bringClipboardOver(_ text: String, changeCount: Int?) {
         // The keys are settled now, while ⌘ is (or is not) held, not when the clipboard has arrived.
-        let keys = pasteKeys()
+        // What is pressed while another paste is on its way waits for this one too, so this one's keys go by
+        // what the first leaves down.
+        let isFirst = pastesInFlight == 0
+        var keys = pasteKeys(holding: { isFirst ? keyboard.modifiers : modifiersAfterPaste })
+        if isFirst {
+            modifiersAfterPaste = keyboard.modifiers
+        } else {
+            send(keys.modifiersUp)
+            keys.modifiersUp = []
+        }
         pastesInFlight += 1
         let token = attempt
         Task { [weak self] in
@@ -3690,27 +3712,26 @@ public final class SessionModel: Identifiable {
                 sent = false
             }
             self.pastesInFlight -= 1
-            if sent, self.attempt == token, self.acceptsInput {
-                for event in keys.events { self.transmit(event, isSecret: false) }
-                if keys.usesOneShots { self.consumeOneShotModifiers() }
+            if self.attempt == token, self.acceptsInput {
+                for event in (sent ? keys.press : []) + keys.modifiersUp { self.transmit(event, isSecret: false) }
             }
             self.releaseHeldInput()
         }
     }
 
-    /// ⌘V for the remote machine. If ⌘ is already down there (held on a hardware keyboard, or
-    /// latched on screen) only V is pressed, so ⌘ is not let go of under the user's finger.
-    private func pasteKeys() -> (events: [InputEvent], usesOneShots: Bool) {
+    /// ⌘V for the remote machine. If ⌘ is already down there (held, or latched on screen) only V is
+    /// pressed, so ⌘ is not let go of under the user's finger. The one-shot modifiers are this paste's from
+    /// now on, and come up after it. `holding` is asked once those under a finger are down.
+    private func pasteKeys(holding: () -> KeyModifiers) -> (press: [InputEvent], modifiersUp: [InputEvent]) {
         finishShortcut()
-        if keyboard.modifiers.hasCommand {
-            settleTouches()
-            let held = keyboard.modifiers
-            return ([
-                .key(KeyEvent(key: .v, charactersIgnoringModifiers: "v", modifiers: held, phase: .down)),
-                .key(KeyEvent(key: .v, charactersIgnoringModifiers: "v", modifiers: held, phase: .up)),
-            ], true)
+        settleTouches()
+        let held = holding()
+        let press: [InputEvent] = if held.hasCommand {
+            [.down, .up].map { .key(KeyEvent(key: .v, charactersIgnoringModifiers: "v", modifiers: held, phase: $0)) }
+        } else {
+            { $0.press + $0.release }(Shortcut(id: "paste", title: String(localized: "Paste", bundle: #bundle), category: .editing, modifiers: .leftCommand, key: .v).chord(holding: held))
         }
-        return (Shortcut(id: "paste", title: String(localized: "Paste", bundle: #bundle), category: .editing, modifiers: .leftCommand, key: .v).events, false)
+        return (press, updateLatch { $0.consumeOneShots() })
     }
 
     /// A tap on a modifier key: off → next key only → locked → off. A full keyboard's right-hand
