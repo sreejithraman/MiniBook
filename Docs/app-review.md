@@ -38,7 +38,7 @@ Information → Notes** when a version with the feature is submitted.
 >
 > With Show Apps on and the user signed in, MiniBook also asks the Mac, with its own `ioreg` tool, whose
 > session is on its screen and whether that is locked, so that it can offer to type the password the user
-> saved for that Mac. It types only when the user taps the offer and the Mac still says it is locked.
+> saved for that Mac. It types there only when the user taps the offer and the Mac still says it is locked.
 >
 > To try it: open a Mac in MiniBook, choose the Apps page beside the keyboard and trackpad, tap Show
 > Apps and sign in.

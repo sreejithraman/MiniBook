@@ -3,7 +3,7 @@
 
 import Foundation
 
-/// Who is at a Mac's own screen, as `ioreg -n Root -d1 -a` tells it.
+/// Who is at a Mac's own screen, as `IOConsoleUsers` in the I/O Registry tells it.
 enum MacConsole {
     enum Lock: Sendable, Hashable {
         case unlocked
@@ -17,8 +17,7 @@ enum MacConsole {
     /// Whether the Mac's screen is locked with `user`'s session on it. `nil` where the answer doesn't say
     /// so clearly: another user's session is on the screen, or nobody's.
     static func lock(for user: String, from output: Data) -> Lock? {
-        guard !user.isEmpty, let root = try? PropertyListSerialization.propertyList(from: output, format: nil) as? [String: Any],
-              let sessions = root["IOConsoleUsers"] as? [[String: Any]]
+        guard !user.isEmpty, let sessions = try? PropertyListSerialization.propertyList(from: output, format: nil) as? [[String: Any]]
         else { return nil }
         let shown = sessions.filter { $0["kCGSSessionOnConsoleKey"] as? Bool == true }
         guard shown.count == 1, let session = shown.first, session["kCGSessionLoginDoneKey"] as? Bool == true,

@@ -3820,25 +3820,33 @@ public final class SessionModel: Identifiable {
         lockWatch?.cancel()
         lockWatch = nil
         // Another port may lead to another machine than SSH reaches at that address.
-        guard phase == .connected, desktopShell != nil, showsAppsPage, computer.endpoint.port == 5900, hasLoginPassword else {
+        guard phase == .connected, desktopShell != nil, showsAppsPage, computer.endpoint.port == 5900, hasLoginPassword,
+              // What a VNC server asks for need not be the Mac's own password.
+              info?.backendID != BackendID.vnc
+        else {
             withdrawLockedScreen(withRequest: false)
             return
         }
         let token = attempt, user = prompts.loginUsername
         lockWatch = Task { [weak self, clock = dependencies.clock] in
             if delay > .zero { try? await clock.sleep(for: delay) }
+            var unclear = 0, wasLocked = false
             while !Task.isCancelled {
                 guard let self, self.attempt == token else { return }
                 if !self.isInBackground {
                     let lock = await self.macDesk.screenLock(for: user)
                     guard !Task.isCancelled, self.attempt == token else { return }
                     let isLocked = lock == .locked || lock == .asking
-                    if isLocked, !self.isLockedAtItsScreen {
-                        self.isLockedAtItsScreen = true
-                    } else if !isLocked {
+                    if isLocked {
+                        unclear = 0
+                        wasLocked = true
+                        if !self.isLockedAtItsScreen { self.isLockedAtItsScreen = true }
+                    } else {
+                        unclear += 1
                         self.withdrawLockedScreen(withRequest: lock == .unlocked)
                     }
-                    guard isLocked else { return }
+                    // One answer may be lost.
+                    guard isLocked || lock == nil && wasLocked && unclear < 3 else { return }
                 }
                 try? await clock.sleep(for: MacDesk.interval)
             }
@@ -3867,16 +3875,12 @@ public final class SessionModel: Identifiable {
     /// More than a Mac takes from closing its password field to being unlocked.
     static let unlockingTime: Duration = .milliseconds(500)
 
-    private func isStillLocked(for user: String) async -> Bool {
-        switch await macDesk.screenLock(for: user, within: Self.lockPatience) {
-        case .asking: return true
-        case .locked:
-            // Perhaps somebody is just unlocking it.
-            try? await dependencies.clock.sleep(for: Self.unlockingTime)
-            let lock = await macDesk.screenLock(for: user, within: Self.lockPatience)
-            return lock == .locked || lock == .asking
-        case .unlocked, nil: return false
-        }
+    private func lockForTyping(as user: String) async -> MacConsole.Lock? {
+        let lock = await macDesk.screenLock(for: user, within: Self.lockPatience)
+        guard lock == .locked else { return lock }
+        // Perhaps somebody is just unlocking it.
+        try? await dependencies.clock.sleep(for: Self.unlockingTime)
+        return await macDesk.screenLock(for: user, within: Self.lockPatience)
     }
 
     /// The ``unlockOffer`` was taken. Types the password as ``pasteLoginPassword()`` does, but only if the Mac
@@ -3890,18 +3894,17 @@ public final class SessionModel: Identifiable {
             let password = await self?.prompts.loginPassword()
             defer { self?.loginPasswordsOnTheirWay -= 1 }
             guard let self, let password, self.attempt == token else { return }
-            let isAskedFor: Bool
             if self.isLockedAtItsScreen {
-                let isLocked = await self.isStillLocked(for: user)
-                guard self.attempt == token else { return }
-                // Something the Mac said meanwhile is newer than its answer.
-                isAskedFor = isLocked && self.isLockedAtItsScreen
+                let lock = await self.lockForTyping(as: user)
+                // Meanwhile the person may have left MiniBook or typed it in another way.
+                guard self.attempt == token, !self.isInBackground, !self.isPasswordRequestAnswered else { return }
+                // What the Mac said meanwhile is newer than its answer, and behind a paste the password would wait.
+                guard lock == .locked || lock == .asking, self.isLockedAtItsScreen, !self.isPasteOnItsWay else {
+                    self.withdrawLockedScreen(withRequest: lock == .unlocked)
+                    return
+                }
             } else {
-                isAskedFor = self.isRemoteScreenLocked || self.isRemoteSecureInputActive
-            }
-            guard isAskedFor else {
-                self.withdrawLockedScreen(withRequest: true)
-                return
+                guard self.isRemoteScreenLocked || self.isRemoteSecureInputActive else { return }
             }
             self.typePassword(password)
         }

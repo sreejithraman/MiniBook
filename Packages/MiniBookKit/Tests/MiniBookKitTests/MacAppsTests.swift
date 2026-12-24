@@ -22,7 +22,7 @@ import Testing
     }
 
     private static func lock(_ sessions: [[String: Any]], for user: String = "demo") throws -> MacConsole.Lock? {
-        MacConsole.lock(for: user, from: try PropertyListSerialization.data(fromPropertyList: ["IOConsoleUsers": sessions], format: .xml, options: 0))
+        MacConsole.lock(for: user, from: try PropertyListSerialization.data(fromPropertyList: sessions, format: .xml, options: 0))
     }
 
     @Test func aLockedSessionOnTheScreenIsLocked() throws {
@@ -804,11 +804,11 @@ import Testing
         let model = try await showingApps(try Self.fixture(ssh: scripted))
         defer { model.disconnect() }
         try await waitUntil { scripted.current.asked.contains(MacCommand.console.commandLine) }
-        for _ in 0..<20 {
+        for _ in 0..<40 {
             try await settle()
             #expect(offer(model) == nil)
         }
-        // Asked once: only a locked Mac is asked again.
+        // Asked once in the time for two: only a locked Mac is asked again.
         #expect(scripted.current.asked.count { $0 == MacCommand.console.commandLine } == 1)
     }
 
@@ -880,6 +880,43 @@ import Testing
         try await waitUntil { !model.isRemoteSecureInputActive }
         session.simulateNotice(.remoteSecureInput(true))
         try await waitUntil { offer(model) == .passwordField }
+    }
+
+    /// The person leaves MiniBook, or types the password in another way, while the Mac is asked.
+    @Test(arguments: [false, true]) func theCheckAfterTheTapTypesNothingOnceItIsNotWanted(isTyped: Bool) async throws {
+        let scripted = ScriptedMac(), hasTapped = Mutex(false), asked = Mutex(0)
+        scripted.change { $0.isLocked = true }
+        let (model, fixture, _) = try await showingApps { command in
+            if command == MacCommand.console.commandLine, hasTapped.withLock({ $0 }) {
+                asked.withLock { $0 += 1 }
+                try await Task.sleep(for: .milliseconds(300))
+            }
+            return scripted.run(command)
+        }
+        defer { model.disconnect() }
+        try await waitUntil { offer(model) == .lockScreen }
+        hasTapped.withLock { $0 = true }
+        model.answerUnlockOffer()
+        try await waitUntil { asked.withLock { $0 } > 0 }
+        if isTyped { model.typePassword("typed") } else { model.sceneDidEnterBackground() }
+        try await waitUntil { !model.isAnsweringUnlockOffer }
+        #expect(typed(fixture.backend.sessions[0]) == (isTyped ? "typed" : ""))
+    }
+
+    /// One answer that goes missing takes the offer, and the next brings it back.
+    @Test func aLostAnswerDoesNotEndTheAsking() async throws {
+        let scripted = ScriptedMac(), fails = Mutex(false)
+        scripted.change { $0.isLocked = true }
+        let (model, _, _) = try await showingApps { command in
+            if command == MacCommand.console.commandLine, fails.withLock({ $0 }) { return Data() }
+            return scripted.run(command)
+        }
+        defer { model.disconnect() }
+        try await waitUntil { offer(model) == .lockScreen }
+        fails.withLock { $0 = true }
+        try await waitUntil { offer(model) == nil }
+        fails.withLock { $0 = false }
+        try await waitUntil { offer(model) == .lockScreen }
     }
 
     /// On another port it may be a different Mac than the one SSH reaches.

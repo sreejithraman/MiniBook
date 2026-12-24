@@ -124,7 +124,7 @@ enum MacCommand: Sendable, Hashable {
         case .map(let everySpace):
             return "exec sh -c '\(Self.javaScript(MacMap.script(everySpace: everySpace)))'"
         case .console:
-            return "exec sh -c 'ioreg -n Root -d1 -a 2>/dev/null'"
+            return "exec sh -c 'ioreg -n Root -d1 -a 2>/dev/null | plutil -extract IOConsoleUsers xml1 -o - -'"
         case .point(let display):
             return "exec sh -c '\(Self.javaScript("""
             ObjC.bindFunction("alarm", ["unsigned int", ["unsigned int"]]);
@@ -1287,7 +1287,7 @@ final class ScriptedMac: Sendable {
                 var session: [String: Any] = ["kCGSSessionOnConsoleKey": true, "kCGSessionLoginDoneKey": true, "kCGSSessionUserNameKey": mac.user]
                 if mac.isLocked { session["CGSSessionScreenIsLocked"] = true }
                 if mac.isLocked, mac.asksForPassword { session["kCGSSessionSecureInputPID"] = 168 }
-                return (try? PropertyListSerialization.data(fromPropertyList: ["IOConsoleUsers": [session]], format: .xml, options: 0)) ?? Data()
+                return (try? PropertyListSerialization.data(fromPropertyList: [session], format: .xml, options: 0)) ?? Data()
             }
             if command.contains("CGWindowListCopyWindowInfo") {
                 let everySpace = MacSpacesScript.source.map(command.contains) ?? false

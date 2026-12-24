@@ -93,8 +93,8 @@ made from the section for its version, so write entries as plain text for tester
 - If you connect to a Mac that's already locked, MiniBook now offers Unlock in more cases. It types the
   password you use for that Mac, and you press Return yourself. Before, you often had to press a key
   first. It works if Remote Management is turned on in the Mac's Sharing settings, except in High
-  Performance, and for any Mac whose apps you see on the Apps page while your own account is on its
-  screen. Otherwise, choose Login Password in the Paste button's menu.
+  Performance, and for most Macs whose apps you see on the Apps page while your own account is on
+  the screen. Otherwise, choose Login Password in the Paste button's menu.
 - In More, Show Apps and Show Windows now say that they use SSH, and Curtain Mode says why it isn't
   available. Both were meant to before, but iOS left them out.
 - For a computer set to View Only, Keyboard Shortcuts in More is now dimmed, like everything else there
