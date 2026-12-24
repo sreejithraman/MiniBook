@@ -104,12 +104,8 @@ import Testing
 
     @Test func onlyThePageBelowTheToolbarTakesCommandsFromIt() async throws {
         let model = try await Deck().model
-        model.setDockedCommands([.key(.escape), .key(.tab)], on: .keyboard)
-        model.setDockedCommands([.key(.escape), .composeText], on: .trackpad)
-        model.setDeckPage(.keyboard)
+        model.setDockedCommands([.key(.escape), .key(.tab)])
         #expect(model.commandContext.commandsBelow == [.key(.escape), .key(.tab)])
-        model.setDeckPage(.trackpad)
-        #expect(model.commandContext.commandsBelow == [.key(.escape), .composeText])
         model.setDeckDocked(false)
         #expect(model.commandContext.commandsBelow.isEmpty, "a floating toolbar is not right above the deck")
     }

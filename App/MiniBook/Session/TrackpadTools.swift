@@ -62,10 +62,11 @@ struct TrackpadTools: View {
     }
 
     private func button(_ shortcut: Shortcut) -> some View {
-        Button {
+        let icon = shortcut.id == "system.appSwitcher" ? "rectangle.on.rectangle" : SessionCommand.shortcut(shortcut).systemImage
+        return Button {
             session.perform(shortcut)
         } label: {
-            if let icon = icon(for: shortcut.id) {
+            if let icon {
                 Image(systemName: icon)
             } else {
                 Text(verbatim: shortcut.symbols)
@@ -75,15 +76,6 @@ struct TrackpadTools: View {
         .accessibilityHint(hint(for: shortcut.id))
         .accessibilityShowsLargeContentViewer { Text(shortcut.title) }
         .accessibilityIdentifier("quick-\(shortcut.id)")
-    }
-
-    private func icon(for id: String) -> String? {
-        switch id {
-        case "system.appSwitcher": "rectangle.on.rectangle"
-        case "system.spotlight": "magnifyingglass"
-        case "system.missionControl": "rectangle.3.group"
-        default: nil
-        }
     }
 
     private func hint(for id: String) -> Text {

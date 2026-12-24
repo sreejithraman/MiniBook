@@ -32,7 +32,7 @@ struct SessionAccent: Equatable {
 extension SessionAccent {
     /// As light and as strong as our own, whatever the theme's colour is.
     init(_ color: DesktopColor) {
-        self.init(tile: Color(color.accentTile), glyph: Color(color.accentGlyph), solid: Color(color.accentSolid))
+        self = color == .macBlue ? .mac : SessionAccent(tile: Color(color.accentTile), glyph: Color(color.accentGlyph), solid: Color(color.accentSolid))
     }
 }
 

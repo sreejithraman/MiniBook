@@ -142,12 +142,18 @@ private struct DeckPanel: View {
             commands += SessionCommandCatalog.workspaceStripLeading(in: context) + SessionCommandCatalog.workspaceStripActions(in: context)
         }
         if surface == .keyboard {
-            // An F-key that is a MacBook's own needs fn, and is not the same as one on the toolbar.
-            commands += layout.keyFrames.map(\.key).filter { if case .system = $0.role { false } else { true } }.map { .key($0.key) }
+            commands += layout.keyFrames.map { key, _ in
+                switch key.role {
+                // An F-key that is a MacBook's own needs fn, and is not the same as one on the toolbar.
+                case .system(.missionControl): .shortcut(MacShortcut.missionControl.shortcut)
+                case .system(let system): .shortcut(system.shortcut)
+                default: .key(key.key)
+                }
+            }
             // Every layout has them all.
             commands += ModifierLatch.Modifier.allCases.map(SessionCommand.modifier)
         } else if let cardsHeight, session.trackpadPage == .apps {
-            commands += MacAppsPage.shortcuts(for: session, cardsHeight: cardsHeight).map { .shortcut($0.shortcut) }
+            commands += MacAppsPage.commands(for: session, cardsHeight: cardsHeight)
         } else if cardsHeight != nil {
             commands += SessionCommandCatalog.workspaceMapActions(in: context)
         }
@@ -209,9 +215,7 @@ private struct DeckPanel: View {
             }
             .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: growth)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: showsKeys)
-            .onChange(of: commands, initial: true) {
-                if docked { session.setDockedCommands(commands, on: showsKeys ? .keyboard : session.trackpadPage) }
-            }
+            .onChange(of: commands, initial: true) { if docked { session.setDockedCommands(commands) } }
             .onChange(of: session.uiState.hasUsedDeckTrackpad, initial: true) { _, used in if used { hasUsedTrackpad = true } }
         }
     }

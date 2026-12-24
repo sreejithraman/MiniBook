@@ -27,7 +27,8 @@ Information → Notes** when a version with the feature is submitted.
 > when the user deletes that Mac, changes its address or turns Show Apps off.
 >
 > With the running apps, MiniBook also reads the accent color chosen in the Mac's System Settings, and marks
-> the current app and Space with it. The color is kept on the iPhone or iPad until the user turns Show Apps off.
+> the current app and Space with it. The color is kept on the iPhone or iPad until the user
+> deletes that Mac, changes its address or turns Show Apps off.
 >
 > The user can also add Move Left a Space and Move Right a Space to the toolbar. If the page hasn't
 > already told MiniBook whether the Mac's shortcuts for these are on, tapping one makes MiniBook read

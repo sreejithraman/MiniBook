@@ -144,7 +144,7 @@ import Testing
         }
     }
 
-    @Test func theToolbarLeavesOutWhatThePageBelowItHas() {
+    @Test func theToolbarLeavesOutWhatThePageBelowItHas() throws {
         var context = mac
         context.commandsBelow = [.key(.tab), .key(.returnOrEnter), .modifier(.command)]
         #expect(Catalog.pinnedCommands(in: context).map(\.title) == ["Escape", "Spotlight", "Mission Control", "Screenshot"],
@@ -158,6 +158,8 @@ import Testing
         context.pinned = nil
         context.commandsBelow = [.shortcut(MacShortcut.spotlight.shortcut), .shortcut(MacShortcut.missionControl.shortcut)]
         #expect(Catalog.pinnedCommands(in: context).map(\.title) == ["Escape", "Tab", "Return", "Screenshot"])
+        context.pinned = try [.recorded(#require(RecordedShortcut(.space, modifiers: .leftCommand))), .recorded(#require(RecordedShortcut(.space, modifiers: .leftOption)))]
+        #expect(Catalog.pinnedCommands(in: context) == Array(try #require(context.pinned).dropFirst()))
         var desktop = omarchy
         desktop.commandsBelow = Set(Catalog.workspaceMapActions(in: desktop))
         #expect(Catalog.pinnedCommands(in: desktop).map(\.title) == ["Escape", "Return", "Terminal"])

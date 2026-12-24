@@ -24,10 +24,12 @@ public struct DesktopColor: Sendable, Hashable {
         "#" + [red, green, blue].map { String(format: "%02x", Int(($0 * 255).rounded())) }.joined()
     }
 
-    /// A Mac's accent colour, by the number System Settings saves for it. `nil` for blue, which MiniBook's own
-    /// colour for a Mac already is, and for Multicolor, which saves none.
+    /// The Mac's own accent colour, for which MiniBook has a blue of its own.
+    public static let macBlue = DesktopColor(red: 10 / 255, green: 132 / 255, blue: 1)
+
+    /// A Mac's accent colour, by the number System Settings saves for it. Multicolor saves none.
     init?(macAccent number: Int) {
-        let hexes = [-1: "#98989d", 0: "#ff453a", 1: "#ff9f0a", 2: "#ffd60a", 3: "#30d158", 5: "#bf5af2", 6: "#ff375f"]
+        let hexes = [-1: "#98989d", 0: "#ff453a", 1: "#ff9f0a", 2: "#ffd60a", 3: "#30d158", 4: Self.macBlue.hex, 5: "#bf5af2", 6: "#ff375f"]
         guard let hex = hexes[number] else { return nil }
         self.init(hex: hex)
     }
@@ -35,7 +37,7 @@ public struct DesktopColor: Sendable, Hashable {
     /// The same hue at another lightness, from 0 to 1 as the eye sees it (Oklab's). `saturation` is what is kept
     /// of its own, which leaves a muted theme muted, up to `limit`. Themes choose their accents for text on their
     /// own background, and this makes a tile and what is on it from any of them with the contrast of our own.
-    public func toned(lightness: Double, saturation: Double, limit: Double) -> DesktopColor {
+    private func toned(lightness: Double, saturation: Double, limit: Double) -> DesktopColor {
         let (a, b) = oklab
         let own = hypot(a, b)
         guard own > 0.0001 else { return Self.color(lightness, 0, 0) ?? self }
@@ -79,16 +81,7 @@ public struct DesktopColor: Sendable, Hashable {
         return DesktopColor(red: encoded[0], green: encoded[1], blue: encoded[2])
     }
 
-    private static func linear(_ part: Double) -> Double {
+    static func linear(_ part: Double) -> Double {
         part <= 0.04045 ? part / 12.92 : pow((part + 0.055) / 1.055, 2.4)
-    }
-
-    /// The contrast of one on the other, as WCAG has it.
-    func contrast(with other: DesktopColor) -> Double {
-        func luminance(_ color: DesktopColor) -> Double {
-            0.2126 * Self.linear(color.red) + 0.7152 * Self.linear(color.green) + 0.0722 * Self.linear(color.blue)
-        }
-        let (one, two) = (luminance(self) + 0.05, luminance(other) + 0.05)
-        return max(one, two) / min(one, two)
     }
 }

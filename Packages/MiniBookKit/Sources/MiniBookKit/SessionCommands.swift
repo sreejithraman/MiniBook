@@ -516,10 +516,13 @@ public struct SessionCommandContext: Sendable, Hashable {
 
     /// The page below the toolbar has a key or a button for `command`.
     func isBelow(_ command: SessionCommand) -> Bool {
-        guard case .shortcut(let shortcut) = command else { return commandsBelow.contains(command) }
-        // The Apps page and the catalog each have a name of their own for the same keys.
-        return commandsBelow.contains {
-            if case .shortcut(let below) = $0 { below.modifiers == shortcut.modifiers && below.key == shortcut.key } else { false }
+        switch command {
+        case .shortcut, .recorded:
+            // The Apps page, the catalog and whoever recorded them each have a name of their own for the same keys.
+            command.combination.map { keys in
+                commandsBelow.contains { if case .shortcut = $0 { $0.combination == keys } else { false } }
+            } ?? false
+        default: commandsBelow.contains(command)
         }
     }
 }
@@ -774,7 +777,7 @@ extension SessionModel {
             canCollapseControls: uiState.canCollapseControls && deckPage != nil,
             accessoryPage: uiState.accessoryPage, isTransferring: transfers.hasActivity, desktopPage: desktopPage,
             pinned: uiState.pinned[desktopKind]?.commands,
-            commandsBelow: uiState.isDeckDocked ? deckPage.flatMap { uiState.dockedCommands[$0] } ?? [] : []
+            commandsBelow: uiState.isDeckDocked ? uiState.dockedCommands : []
         )
     }
 

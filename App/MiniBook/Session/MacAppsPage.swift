@@ -65,6 +65,13 @@ struct MacAppsPage: View {
         cardsHeight > 0 && (session.macDesk.map != nil || !session.macDesk.hasMapReply)
     }
 
+    /// What the page has a key for, on its map too.
+    static func commands(for session: SessionModel, cardsHeight: CGFloat) -> [SessionCommand] {
+        let stepsOnMap = cardsHeight > 0 && session.macDesk.state != nil && session.macDesk.map?.showsEverySpace == false
+        return (shortcuts(for: session, cardsHeight: cardsHeight).map(\.shortcut) + (stepsOnMap ? MacSpaceStep.allCases.map(\.shortcut) : []))
+            .map(SessionCommand.shortcut)
+    }
+
     /// The shortcuts among the page's keys. With the apps in view there is no need for the one that
     /// switches between them.
     static func shortcuts(for session: SessionModel, cardsHeight: CGFloat) -> [MacShortcut] {

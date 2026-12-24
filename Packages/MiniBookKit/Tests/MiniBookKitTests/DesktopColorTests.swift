@@ -32,7 +32,7 @@ import Testing
     }
 
     @Test func aMacsAccentIsReadFromItsAnswer() async throws {
-        for (number, color) in [(nil, nil), (4, nil), (5, "#bf5af2"), (-1, "#98989d"), (99, nil)] as [(Int?, String?)] {
+        for (number, color) in [(nil, nil), (4, "#0a84ff"), (5, "#bf5af2"), (-1, "#98989d"), (99, nil)] as [(Int?, String?)] {
             var mac = ScriptedMac.Mac()
             mac.accent = number
             let state = try #require(MacCommand.state(from: ScriptedMac(mac).run(MacCommand.look.commandLine)))
@@ -46,5 +46,16 @@ import Testing
             let desk = ScriptedHyprland(ScriptedHyprland.Desk(accent: text))
             #expect(try #require(HyprlandCommand.state(from: desk.run(HyprlandCommand.look.commandLine))).accent?.hex == color)
         }
+    }
+}
+
+private extension DesktopColor {
+    /// The contrast of one on the other, as WCAG has it.
+    func contrast(with other: DesktopColor) -> Double {
+        func luminance(_ color: DesktopColor) -> Double {
+            0.2126 * Self.linear(color.red) + 0.7152 * Self.linear(color.green) + 0.0722 * Self.linear(color.blue)
+        }
+        let (one, two) = (luminance(self) + 0.05, luminance(other) + 0.05)
+        return max(one, two) / min(one, two)
     }
 }
