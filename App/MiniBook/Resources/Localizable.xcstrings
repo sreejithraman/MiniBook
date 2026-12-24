@@ -3,7 +3,6 @@
   "strings" : {
     "" : {},
     "%@" : {},
-    "%@  %@" : {},
     "%@ %@" : {
       "comment" : "A saved computer’s name, after a picture of what kind of computer it is."
     },

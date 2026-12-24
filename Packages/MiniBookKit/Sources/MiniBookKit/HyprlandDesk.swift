@@ -572,6 +572,39 @@ public enum OmarchyShortcut: Sendable, CaseIterable {
         }
     }
 
+    static let nextWorkspace = Shortcut(id: "omarchy.nextWorkspace", title: String(localized: "Next Workspace", bundle: #bundle), category: .windows, modifiers: .leftCommand, key: .tab)
+    static let previousWorkspace = Shortcut(id: "omarchy.previousWorkspace", title: String(localized: "Previous Workspace", bundle: #bundle), category: .windows, modifiers: [.leftShift, .leftCommand], key: .tab)
+    /// The terminal that drops down from the top, since Omarchy 4.5.
+    static let console = Shortcut(id: "omarchy.console", title: String(localized: "Console", bundle: #bundle), category: .system, modifiers: .leftCommand, key: .graveAccent)
+
+    /// More of Omarchy's own shortcuts: those that have been the same in every Omarchy 4.
+    static let more: [Shortcut] = [
+        Shortcut(id: "omarchy.keybindings", title: String(localized: "Keybindings", bundle: #bundle), category: .system, modifiers: .leftCommand, key: .k),
+        Shortcut(id: "omarchy.clipboard", title: String(localized: "Clipboard Manager", bundle: #bundle), category: .system, modifiers: [.leftControl, .leftCommand], key: .v),
+        Shortcut(id: "omarchy.emojis", title: String(localized: "Emojis", bundle: #bundle), category: .system, modifiers: [.leftControl, .leftCommand], key: .e),
+        Shortcut(id: "omarchy.theme", title: String(localized: "Theme", bundle: #bundle), category: .system, modifiers: [.leftControl, .leftShift, .leftCommand], key: .space),
+        Shortcut(id: "omarchy.background", title: String(localized: "Background", bundle: #bundle), category: .system, modifiers: [.leftControl, .leftCommand], key: .space),
+        Shortcut(id: "omarchy.lock", title: String(localized: "Lock Screen", bundle: #bundle), category: .system, modifiers: [.leftControl, .leftCommand], key: .l),
+        Shortcut(id: "omarchy.system", title: String(localized: "System Menu", bundle: #bundle), category: .system, modifiers: .leftCommand, key: .escape),
+
+        Shortcut(id: "omarchy.browser", title: String(localized: "Browser", bundle: #bundle), category: .windows, modifiers: [.leftShift, .leftCommand], key: .returnOrEnter),
+        Shortcut(id: "omarchy.fileManager", title: String(localized: "File Manager", bundle: #bundle), category: .windows, modifiers: [.leftShift, .leftCommand], key: .f),
+        Shortcut(id: "omarchy.nextWindow", title: String(localized: "Next Window", bundle: #bundle), category: .windows, modifiers: .leftOption, key: .tab),
+        Shortcut(id: "omarchy.fullWidth", title: String(localized: "Full Width", bundle: #bundle), category: .windows, modifiers: [.leftOption, .leftCommand], key: .f),
+        Shortcut(id: "omarchy.popOut", title: String(localized: "Pop Window Out", bundle: #bundle), category: .windows, modifiers: .leftCommand, key: .o),
+        Shortcut(id: "omarchy.split", title: String(localized: "Change Split", bundle: #bundle), category: .windows, modifiers: .leftCommand, key: .j),
+        Shortcut(id: "omarchy.layout", title: String(localized: "Change Layout", bundle: #bundle), category: .windows, modifiers: .leftCommand, key: .l),
+        nextWorkspace,
+        previousWorkspace,
+        Shortcut(id: "omarchy.scratchpad", title: String(localized: "Scratchpad", bundle: #bundle), category: .windows, modifiers: .leftCommand, key: .s),
+        Shortcut(id: "omarchy.toScratchpad", title: String(localized: "Move to Scratchpad", bundle: #bundle), category: .windows, modifiers: [.leftOption, .leftCommand], key: .s),
+
+        Shortcut(id: "omarchy.screenshot", title: String(localized: "Screenshot", bundle: #bundle), category: .screenshots, modifiers: [], key: .printScreen),
+        Shortcut(id: "omarchy.screenRecording", title: String(localized: "Screen Recording", bundle: #bundle), category: .screenshots, modifiers: .leftOption, key: .printScreen),
+        Shortcut(id: "omarchy.copyText", title: String(localized: "Copy Text on Screen", bundle: #bundle), category: .screenshots, modifiers: [.leftControl, .leftCommand], key: .printScreen),
+        Shortcut(id: "omarchy.colorPicker", title: String(localized: "Color Picker", bundle: #bundle), category: .screenshots, modifiers: .leftCommand, key: .printScreen),
+    ]
+
     /// Super and a digit, for workspaces 1 to 10 (0). The others have no shortcut.
     static func workspace(_ number: Int) -> Shortcut? {
         let digits: [KeyCode] = [.digit1, .digit2, .digit3, .digit4, .digit5, .digit6, .digit7, .digit8, .digit9, .digit0]

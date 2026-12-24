@@ -118,6 +118,23 @@ import Testing
         #expect(SessionCommand.remoteAction(.missionControl).id == "remote.missionControl")
     }
 
+    // MARK: Keyboard shortcuts
+
+    /// A Mac's do something else on Omarchy: ⌘F fills the screen, and ⇧⌘3 moves the window to workspace 3.
+    @Test func eachDesktopHasItsOwnKeyboardShortcuts() {
+        let macs = ShortcutCatalog.all.map(SessionCommand.shortcut)
+        for desktop in [DesktopKind.mac, .other] {
+            #expect(Catalog.keyboardShortcuts(for: desktop).flatMap(\.commands) == macs)
+        }
+        let groups = Catalog.keyboardShortcuts(for: .omarchy), commands = groups.flatMap(\.commands)
+        #expect(groups.map(\.id) == ShortcutCatalog.Category.allCases.map(SessionCommandGroup.ID.shortcuts))
+        #expect(commands.filter(macs.contains).map(\.title) == ["Copy", "Cut", "Paste"])
+        #expect(commands.starts(with: [.omarchy(.menu), .omarchy(.apps)]))
+        #expect(Set(commands.map(\.id)).count == commands.count && Set(commands.map(\.combination)).count == commands.count)
+        // Nothing here is pinned or saved yet, so the toolbar's tray stays as it was.
+        #expect(Catalog.tray(in: omarchy).flatMap(\.commands).filter { commands.contains($0) }.count == OmarchyShortcut.allCases.count + 2)
+    }
+
     // MARK: Pinned
 
     @Test func eachDesktopHasItsOwnPinnedKeys() {
