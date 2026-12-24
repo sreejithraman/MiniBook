@@ -371,6 +371,9 @@ public final class MacDesk {
     /// Presses Control-Left or Control-Right in the session, which alone can press keys on the Mac.
     @ObservationIgnored var pressArrow: ((MacSpaceStep) -> Void)?
 
+    /// Whether a key pressed now would be held up behind a paste, and reach the Mac only after that.
+    @ObservationIgnored var areKeysHeldUp: (() -> Bool)?
+
     /// Called where a Space was asked for that the Mac's settings leave no way to.
     @ObservationIgnored var onNoWay: (() -> Void)?
 
@@ -582,12 +585,12 @@ public final class MacDesk {
     }
 
     /// The person clicked, scrolled or typed on the Mac. A Space they tapped just before is still gone to, but
-    /// not much later, when it would take away what they are at. Control-Left or Control-Right of their own
-    /// takes its place.
-    func personActed(isStep: Bool = false) {
+    /// not much later, when it would take away what they are at. Control-Left, Control-Right or ⌘Tab of their
+    /// own takes its place.
+    func personActed(goesElsewhere: Bool = false) {
         // Also called for the keys pressed on the way.
         guard !isPressing else { return }
-        if isStep { endTrip() } else { hasActed = true }
+        if goesElsewhere { endTrip() } else { hasActed = true }
     }
 
     /// The person moved the pointer, on a display of the Mac's or on one not known to be.
@@ -861,7 +864,7 @@ public final class MacDesk {
                 }
                 break
             }
-            if route == .here { break }
+            if route == .here, passenger == nil || !isTooLate { break }
             guard !isTooLate else {
                 isGivenUp = true
                 break
@@ -884,7 +887,8 @@ public final class MacDesk {
             }
         }
         guard !Task.isCancelled else { return }
-        let app = isTooLate ? nil : passenger
+        // With the Mac on its Space the app takes it nowhere, however long that took.
+        let app = isGivenUp && isTooLate ? nil : passenger
         endTrip()
         if isGivenUp { onNotReached?() }
         // Even where the Space could not be reached: the app takes the Mac to its windows.
@@ -914,17 +918,27 @@ public final class MacDesk {
         pointedDisplay = display
         defer { if !Task.isCancelled { pointedDisplay = nil } }
         /// The value of ``strays`` with the pointer still there.
-        var pointed = display == nil ? strays : nil, pointings = 0
+        var pointed: Int?, pointings = 0
+        let began = clock.uptime
         for index in 0..<abs(count) {
-            while let display, pointed != strays {
-                guard pointings < Self.mostPointings else { return .failed }
-                pointings += 1
-                let before = strays
-                let isThere = await point(to: display, on: line)
+            while true {
+                var isReady = true
+                if areKeysHeldUp?() == true {
+                    // Behind a paste they could come after the trip has ended.
+                    try? await clock.sleep(for: Self.stepGap)
+                    isReady = clock.uptime - began < Self.patience / .seconds(1)
+                } else if let display, pointed != strays {
+                    guard pointings < Self.mostPointings else { return .failed }
+                    pointings += 1
+                    let before = strays
+                    isReady = await point(to: display, on: line)
+                    pointed = before
+                } else {
+                    break
+                }
                 guard !Task.isCancelled else { return .ended }
                 guard destination == space else { return .overtaken }
-                guard isThere, !isTooLate else { return .failed }
-                pointed = before
+                guard isReady, !isTooLate else { return .failed }
             }
             isPressing = true
             pressArrow?(count < 0 ? .previous : .next)

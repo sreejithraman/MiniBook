@@ -402,6 +402,7 @@ public final class SessionModel: Identifiable {
         }
         desk.onConnectionLost = { [weak self] loss, worked in self?.windowConnectionLost(loss, worked: worked) }
         macDesk.pressArrow = { [weak self] in _ = self?.perform($0.shortcut) }
+        macDesk.areKeysHeldUp = { [weak self] in (self?.pastesInFlight ?? 0) > 0 }
         macDesk.onNoWay = { [weak self] in self?.explainSteps() }
         macDesk.onNotReached = { [weak self] in
             self?.show(SessionBanner(
@@ -3764,7 +3765,8 @@ public final class SessionModel: Identifiable {
         switch event {
         case .key(let key):
             guard key.phase == .down else { break }
-            macDesk.personActed(isStep: key.modifiers.hasControl && (key.key == .leftArrow || key.key == .rightArrow))
+            let isStep = key.modifiers.hasControl && (key.key == .leftArrow || key.key == .rightArrow)
+            macDesk.personActed(goesElsewhere: isStep || key.key == .tab && (key.modifiers.hasCommand || !commandsDown.isEmpty))
         case .pointer(let pointer):
             macDesk.pointerMoved(on: macDesk.map?.display(shownAs: pointer.display, in: layout)?.id)
             if !pointer.buttons.isEmpty { macDesk.personActed() }
@@ -3785,8 +3787,6 @@ public final class SessionModel: Identifiable {
         case .key(let key):
             if key.key == .tab, key.phase == .down, !commandsDown.isEmpty {
                 isSwitchingApps = true
-                // To a Space of its own choosing, in place of one tapped before.
-                macDesk.endTrip()
                 return macDesk.switchedApps()
             }
             guard let flag = key.key?.modifier, flag.hasCommand else { return }

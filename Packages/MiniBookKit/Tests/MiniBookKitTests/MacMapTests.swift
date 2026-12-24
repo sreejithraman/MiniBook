@@ -626,7 +626,7 @@ private let mapsEverySpace = MacSpacesScript.source != nil
             desk.setPaused(false)
         case .sleep: await desk.sleep {}
         case .otherApp: desk.activate("com.apple.Safari")
-        case .ownArrow: desk.personActed(isStep: true)
+        case .ownArrow: desk.personActed(goesElsewhere: true)
         }
         #expect(desk.destination == nil)
         trip.gate.open()
@@ -681,6 +681,49 @@ private let mapsEverySpace = MacSpacesScript.source != nil
         gate.open()
         try await waitUntil { desk.destination == nil }
         #expect(presses == 1 && scripted.current.displays.map(\.current) == [1, 9])
+    }
+
+    /// The app of the window tapped has another where the Mac is, so that only keys lead there. They took long,
+    /// with the person at the Mac already.
+    @Test(.enabled(if: mapsEverySpace)) func anAppIsBroughtForwardOnceItsSpaceIsReachedHoweverLate() async throws {
+        let scripted = ScriptedMac(Self.mac())
+        let desk = await desk(scripted)
+        await desk.lookAtMap()
+        var notReached = 0
+        desk.onNotReached = { notReached += 1 }
+        press(on: desk) { step in
+            scripted.press(step)
+            desk.personActed()
+            // Longer than the patience for that, by the clock.
+            Thread.sleep(forTimeInterval: 0.15)
+        }
+        desk.go(to: 3, bringing: "com.apple.Safari")
+        try await waitUntil { desk.destination == nil && scripted.current.front == "com.apple.Safari" }
+        #expect(scripted.current.displays[0].current == 3 && notReached == 0)
+    }
+
+    /// A paste on its way would have them reach the Mac later, also with the trip over by then.
+    @Test(.enabled(if: mapsEverySpace), arguments: [true, false]) func keysWaitForAPaste(isEnded: Bool) async throws {
+        let scripted = ScriptedMac(Self.mac())
+        let desk = await desk(scripted)
+        await desk.lookAtMap()
+        var isHeldUp = true, asked = 0, presses = 0
+        desk.areKeysHeldUp = {
+            asked += 1
+            return isHeldUp
+        }
+        press(on: desk) { step in
+            presses += 1
+            scripted.press(step)
+        }
+        desk.go(to: 3)
+        try await waitUntil { asked > 1 }
+        #expect(presses == 0 && desk.destination == 3)
+        if isEnded { desk.endTrip() }
+        isHeldUp = false
+        try await waitUntil { desk.destination == nil }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(scripted.current.displays[0].current == (isEnded ? 1 : 3) && presses == (isEnded ? 0 : 2))
     }
 
     /// A trip that ended left the pointer on its way to the other display.

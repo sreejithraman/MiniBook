@@ -75,7 +75,7 @@ struct MacSpacesMap: View {
             }
             .onScrollPhaseChange { _, phase in
                 isScrolling = phase == .tracking || phase == .interacting || phase == .decelerating
-                if isScrolling { isTurnedByHand = true }
+                if phase == .interacting || phase == .decelerating { isTurnedByHand = true }
                 guard phase == .idle, isBehind else { return }
                 go(to: aim, animated: true, with: reader)
             }

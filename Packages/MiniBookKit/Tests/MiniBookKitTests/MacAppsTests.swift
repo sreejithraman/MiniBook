@@ -864,6 +864,9 @@ import Testing
             }
             press(step)
         }
+        // Pressed before the tap, however late a paste lets it through.
+        model.pasteFromHardwareKeyboard("Copied here", changeCount: nil)
+        model.perform(MacShortcut.appSwitcher)
         model.goToSpace(4)
         try await waitUntil { model.macDesk.destination == nil }
         #expect(hasPasted && keys(session).count(where: { $0 == .rightArrow }) == 3 && scripted.current.displays[0].current == 4)
