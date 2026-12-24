@@ -8,6 +8,7 @@ import CoreVideo
 import Foundation
 import RemoteDesktopCore
 import Testing
+import VNCBackend
 
 /// Which of a MacBook's top-row keys a Mac acts on when they come through Screen Sharing, and in
 /// which form: Apple's own keysyms, X11's media keysyms, a Mac keyboard's key codes, or a shortcut.
@@ -18,12 +19,13 @@ import Testing
 ///     MINIBOOK_SYSTEM_KEY_CHECK=1 Scripts/with-test-host.sh Scripts/test.sh --live --filter LiveSystemKeyCheck
 ///
 /// Each key is sent on its own, from a still screen, and the screen is put back before the next.
-/// A key "acts" when the picture changes, or for the volume and brightness keys when that setting
-/// does (read over SSH, then restored and read back; without a reading, as where a Mac reports no
-/// display brightness, they are not sent). A picture never shows the backlight.
+/// Whether it "acts" is read from the Mac over SSH where the Mac tells: its volume or brightness (then
+/// restored and read back; without a reading, as where a Mac reports no display brightness, those
+/// keys are not sent), the windows on its screen, or Do Not Disturb. Otherwise the picture tells,
+/// once it is still again.
 /// Pictures before and after, and a table, go to `MINIBOOK_SYSTEM_KEY_RESULTS` (a temporary folder
 /// if unset). They show the Mac's screen: keep them private.
-@Suite(.serialized, .timeLimit(.minutes(30)), .enabled(if: LiveHost.isConfigured && LiveHost.environment["MINIBOOK_SYSTEM_KEY_CHECK"] == "1"))
+@Suite(.serialized, .timeLimit(.minutes(60)), .enabled(if: LiveHost.isConfigured && LiveHost.environment["MINIBOOK_SYSTEM_KEY_CHECK"] == "1"))
 struct LiveSystemKeyCheck {
     /// How one key goes on the wire.
     enum Form: CustomStringConvertible {
@@ -49,8 +51,10 @@ struct LiveSystemKeyCheck {
     struct Probe {
         var key: String
         var form: Form
-        /// Volume and brightness keys are judged by the setting, the others by the picture.
+        /// Volume and brightness keys are judged by the setting, and put back by writing it.
         var watches: Setting?
+        /// What else on the Mac tells that the key acted; without it, or a reading, the picture does.
+        var shows: State.Kind?
         /// Sent after the key to close what it opened, before the screen is checked again.
         var undo: [InputEvent] = Self.escape
         /// Pressed again, when it acted, to turn back what it turned on (Show Desktop, Do Not Disturb).
@@ -63,10 +67,11 @@ struct LiveSystemKeyCheck {
         /// own icons there change for a while after a login.
         var showsInMenuBar: Bool { key == "Do Not Disturb" }
 
-        init(key: String, form: Form, watches: Setting? = nil, undo: [InputEvent] = Self.escape, toggles: Bool = false, expected: Bool? = nil, needsKeyCodes: Bool = false) {
+        init(key: String, form: Form, watches: Setting? = nil, shows: State.Kind? = nil, undo: [InputEvent] = Self.escape, toggles: Bool = false, expected: Bool? = nil, needsKeyCodes: Bool = false) {
             self.key = key
             self.form = form
             self.watches = watches
+            self.shows = shows
             self.undo = undo
             self.toggles = toggles
             self.expected = expected
@@ -81,47 +86,133 @@ struct LiveSystemKeyCheck {
         var row: Int
         var probe: Probe
         /// The most changed part of the screen once it is still again, 0–255.
-        var change: Double
+        var change = 0.0
         /// The most it changed on the way: an effect undone at once shows only here.
-        var peak: Double
+        var peak = 0.0
         /// For a press sent as a separate down and up: the most it changed after the down alone.
         var changeAfterDown: Double?
+        /// Whether the screen was still before the key, and again after it. Without the first a change
+        /// may not be the key's, and without the second no change may only be a late one.
+        var wasStill = (before: true, after: true)
         /// For a volume or brightness key: the setting before and after, `nil` after where it could
         /// not be read.
         var setting: (before: Reading, after: Reading?)?
+        /// For a key the Mac's state tells of: that state before and after; `nil` when it could not be
+        /// read both times.
+        var state: (before: State, after: State)?
         var restored: Bool
+        /// With `MINIBOOK_SYSTEM_KEY_UNDO=0`: the state as the key left it, and once the session ended.
+        var disconnect: (before: State, after: State)?
         /// Why it was not sent at all, as a key code without sealed input; `nil` when it was.
         var notSent: String?
 
-        /// `nil` where it cannot be told: not sent, or the setting could not be read again.
+        /// `nil` where it cannot be told: not sent, the setting could not be read again, or a picture
+        /// that never came to rest.
         var acted: Bool? {
             guard notSent == nil else { return nil }
             if let setting { return setting.after.map { $0.differs(from: setting.before) } }
-            return max(change, peak) > LiveSystemKeyCheck.visibleChange
+            if let state { return state.after != state.before }
+            guard wasStill.before else { return nil }
+            if max(change, peak) > LiveSystemKeyCheck.visibleChange { return true }
+            return wasStill.after ? false : nil
+        }
+
+        /// What `acted` was read from.
+        var judgedBy: String {
+            if notSent != nil { "–" } else if setting != nil { "the setting" } else { state?.before.kind.description ?? "the picture" }
         }
     }
 
-    /// What the screen did after a key: its last frame once still for `quiet` (or `limit` passed),
-    /// and the most any frame on the way differed from `reference`. A Mac sends no frame while
-    /// nothing changes, so a screen that stays still is `showing`, the frame last seen. After a
-    /// key, `expectsChange` waits out the limit for the first frame: a busy Mac's can come seconds
-    /// late, and would pass for a key that did nothing.
-    static func watch(_ frames: FrameMailbox, from reference: DisplayFrame, showing: DisplayFrame? = nil, expectsChange: Bool = false, menuBar: Bool = false, quiet: Duration, limit: Duration) async -> (last: DisplayFrame, peak: Double) {
-        let deadline = ContinuousClock.now + limit
-        var last = showing ?? reference, peak = 0.0
-        var wait = expectsChange ? limit : quiet
-        var measured = ContinuousClock.now - .seconds(1)
-        while ContinuousClock.now < deadline {
-            guard let next = await LiveAppleScreenSharingTests.frame(from: frames, within: wait) else { break }
-            last = next
-            wait = quiet
-            // A few looks a second are enough to catch something drawn; every frame is too slow.
-            if ContinuousClock.now - measured >= .milliseconds(150) {
-                peak = max(peak, change(reference, next, menuBar: menuBar))
-                measured = .now
-            }
+    /// What was found, saved as it goes, so that a run cut short keeps what it has.
+    struct Log {
+        let file: URL
+        private(set) var results: [Result] = []
+
+        init(folder: URL) throws {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            file = folder.appending(path: "results.md")
         }
-        return (last, max(peak, change(reference, last, menuBar: menuBar)))
+
+        /// The one place a key's row, sent or not, goes into the table. Where the setting a key changed
+        /// is not back as it was (`original`), that is the error whether or not the table is saved,
+        /// and the run stops rather than take what this key left for the next one's original.
+        mutating func add(_ result: Result, original: Reading? = nil) throws {
+            results.append(result)
+            let saved = Swift.Result { try LiveSystemKeyCheck.table(results).write(to: file, atomically: true, encoding: .utf8) }
+            if let original, !result.restored { throw NotPutBack(original: original) }
+            try saved.get()
+        }
+    }
+
+    /// Decides when a screen has come to rest, from a few looks at it.
+    struct Settling {
+        /// What the screen showed before.
+        let reference: Picture
+        /// How long nothing may move.
+        var quiet: Duration
+        var limit: Duration
+        /// Waits out the limit for something visible: a busy Mac's first frame after a key can come
+        /// seconds late, and a slow fade pauses while there is still little to see.
+        var expectsChange: Bool
+        var menuBar: Bool
+        private(set) var last: Picture
+        /// The most any look differed from the reference.
+        private(set) var peak = 0.0
+        private(set) var lastMove = Duration.zero
+        /// The last look that counted as a move. Later ones are compared with it, so that a fade too
+        /// slow to show between two looks still adds up.
+        private var moved: Picture
+
+        init(from reference: Picture, showing: Picture? = nil, expectsChange: Bool = false, menuBar: Bool = false, quiet: Duration, limit: Duration) {
+            self.reference = reference
+            self.quiet = quiet
+            self.limit = limit
+            self.expectsChange = expectsChange
+            self.menuBar = menuBar
+            last = showing ?? reference
+            moved = last
+        }
+
+        mutating func look(at picture: Picture, after time: Duration) {
+            last = picture
+            peak = max(peak, change(reference, picture, menuBar: menuBar))
+            // A blinking caret stays under 2.
+            guard change(moved, picture, menuBar: menuBar) > 2 else { return }
+            moved = picture
+            lastMove = time
+        }
+
+        /// When to stop if nothing more comes.
+        var end: Duration { expectsChange && peak <= visibleChange ? limit : min(limit, lastMove + quiet) }
+
+        func isStill(at time: Duration) -> Bool { time - lastMove >= quiet }
+    }
+
+    /// A frame with its colours read once, to compare it more than once.
+    struct Picture {
+        var frame: DisplayFrame
+        var colours: [UInt8]
+
+        init(_ frame: DisplayFrame) {
+            self.frame = frame
+            colours = LiveAppleScreenSharingTests.colours(of: frame)
+        }
+    }
+
+    /// What the screen did: its last picture once still (or `limit` passed), the most any on the way
+    /// differed from `reference`, and whether it did come to rest. A Mac sends no frame while nothing
+    /// changes, so a screen that stays still is `showing`, the picture last seen.
+    static func watch(_ frames: FrameMailbox, from reference: Picture, showing: Picture? = nil, expectsChange: Bool = false, menuBar: Bool = false, quiet: Duration, limit: Duration) async -> (last: Picture, peak: Double, isStill: Bool) {
+        let start = ContinuousClock.now
+        var settling = Settling(from: reference, showing: showing, expectsChange: expectsChange, menuBar: menuBar, quiet: quiet, limit: limit)
+        while true {
+            let left = settling.end - (ContinuousClock.now - start)
+            guard left > .zero, let frame = await LiveAppleScreenSharingTests.frame(from: frames, within: left) else { break }
+            settling.look(at: Picture(frame), after: ContinuousClock.now - start)
+            // A few looks a second are enough to catch something drawn; every frame is too slow.
+            try? await Task.sleep(for: .milliseconds(150))
+        }
+        return (settling.last, settling.peak, settling.isStill(at: ContinuousClock.now - start))
     }
 
     /// A change above this is something drawn: Mission Control, a panel or a HUD. On a macOS 27.3
@@ -135,19 +226,19 @@ struct LiveSystemKeyCheck {
                          .key(KeyEvent(key: .space, modifiers: .leftCommand, phase: .up)),
                          .key(KeyEvent(key: .leftCommand, phase: .up))]
         return [
-            Probe(key: "Mission Control", form: .keysym(0x1008_fd02)),
-            Probe(key: "Mission Control", form: .keyCode(160)),
-            Probe(key: "Mission Control", form: .events("the app's Mission Control key", [.key(KeyEvent(key: .missionControl, phase: .down)), .key(KeyEvent(key: .missionControl, phase: .up))]), expected: true),
-            Probe(key: "App windows", form: .keysym(0x1008_fd03)),
-            Probe(key: "Launchpad", form: .keysym(0x1008_fd00)),
-            Probe(key: "Launchpad", form: .keyCode(131)),
-            Probe(key: "Show Desktop", form: .keysym(0x1008_fd01), undo: [], toggles: true),
-            Probe(key: "Spotlight", form: .events("⌘Space", spotlight), expected: true),
-            Probe(key: "Spotlight", form: .keyCode(177)),
+            Probe(key: "Mission Control", form: .keysym(0x1008_fd02), shows: .windows),
+            Probe(key: "Mission Control", form: .keyCode(160), shows: .windows),
+            Probe(key: "Mission Control", form: .events("the app's Mission Control key", [.key(KeyEvent(key: .missionControl, phase: .down)), .key(KeyEvent(key: .missionControl, phase: .up))]), shows: .windows, expected: true),
+            Probe(key: "App windows", form: .keysym(0x1008_fd03), shows: .windows),
+            Probe(key: "Launchpad", form: .keysym(0x1008_fd00), shows: .windows),
+            Probe(key: "Launchpad", form: .keyCode(131), shows: .windows),
+            Probe(key: "Show Desktop", form: .keysym(0x1008_fd01), shows: .windows, undo: [], toggles: true),
+            Probe(key: "Spotlight", form: .events("⌘Space", spotlight), shows: .windows, expected: true),
+            Probe(key: "Spotlight", form: .keyCode(177), shows: .windows),
             Probe(key: "Dictation", form: .keyCode(176)),
             Probe(key: "Dictation", form: .events("the app's Dictation key", [.key(KeyEvent(key: .dictation, phase: .down)), .key(KeyEvent(key: .dictation, phase: .up))]), expected: true, needsKeyCodes: true),
-            Probe(key: "Do Not Disturb", form: .keyCode(178), undo: [], toggles: true),
-            Probe(key: "Do Not Disturb", form: .events("the app's Do Not Disturb key", [.key(KeyEvent(key: .doNotDisturb, phase: .down)), .key(KeyEvent(key: .doNotDisturb, phase: .up))]), undo: [], toggles: true, expected: true, needsKeyCodes: true),
+            Probe(key: "Do Not Disturb", form: .keyCode(178), shows: .doNotDisturb, undo: [], toggles: true),
+            Probe(key: "Do Not Disturb", form: .events("the app's Do Not Disturb key", [.key(KeyEvent(key: .doNotDisturb, phase: .down)), .key(KeyEvent(key: .doNotDisturb, phase: .up))]), shows: .doNotDisturb, undo: [], toggles: true, expected: true, needsKeyCodes: true),
             Probe(key: "Brightness down", form: .keysym(0x1008_ff03), watches: .brightness, undo: []),
             Probe(key: "Brightness down", form: .keyCode(145), watches: .brightness, undo: []),
             Probe(key: "Brightness down", form: .events("the app's Brightness Down key", [.key(KeyEvent(key: .brightnessDown, phase: .down)), .key(KeyEvent(key: .brightnessDown, phase: .up))]), watches: .brightness, undo: [], expected: true, needsKeyCodes: true),
@@ -164,50 +255,73 @@ struct LiveSystemKeyCheck {
             Probe(key: "Volume up", form: .keysym(0x1008_ff13), watches: .volume, undo: []),
             Probe(key: "Volume up", form: .keyCode(72), watches: .volume, undo: []),
             // Nothing is bound to F3 by default: what a key that does nothing measures.
-            Probe(key: "F3 (control)", form: .events("F3", [.key(KeyEvent(key: .f3, phase: .down)), .key(KeyEvent(key: .f3, phase: .up))]), expected: false),
+            Probe(key: "F3 (control)", form: .events("F3", [.key(KeyEvent(key: .f3, phase: .down)), .key(KeyEvent(key: .f3, phase: .up))]), shows: .windows, expected: false),
             // More's actions. App Exposé and Show Desktop need a window open on the Mac.
-            Probe(key: "Mission Control", form: .action(.missionControl), expected: true),
-            Probe(key: "App Exposé", form: .action(.appExpose), expected: true),
-            Probe(key: "Show Desktop", form: .action(.showDesktop), undo: [], toggles: true, expected: true),
+            Probe(key: "Mission Control", form: .action(.missionControl), shows: .windows, expected: true),
+            Probe(key: "App Exposé", form: .action(.appExpose), shows: .windows, expected: true),
+            Probe(key: "Show Desktop", form: .action(.showDesktop), shows: .windows, undo: [], toggles: true, expected: true),
         ]
     }()
+
+    /// How to reach the Mac: `MINIBOOK_SYSTEM_KEY_MODE`.
+    enum Mode: String {
+        case standard
+        /// On a virtual display.
+        case highPerformance = "high-performance"
+        /// As a plain VNC server, which takes only the keys the app sends there.
+        case vnc
+
+        var backend: any RemoteDesktopBackend { self == .vnc ? VNCBackend() : AppleScreenSharingBackend() }
+
+        var request: ConnectionRequest {
+            switch self {
+            case .standard: LiveHost.request(.require(.standard))
+            case .highPerformance: LiveHost.request(.require(.highPerformance), displays: LiveHost.smallDisplay)
+            case .vnc: LiveHost.request(.automatic)
+            }
+        }
+    }
 
     @Test func eachSystemKey() async throws {
         let results = URL(fileURLWithPath: LiveHost.environment["MINIBOOK_SYSTEM_KEY_RESULTS"]
             ?? FileManager.default.temporaryDirectory.appending(path: "minibook-system-keys-\(UUID().uuidString)").path)
         // MINIBOOK_SYSTEM_KEYS ("1,3") checks only those rows of the table.
         let rows = try #require(Self.rows(LiveHost.environment["MINIBOOK_SYSTEM_KEYS"]), "MINIBOOK_SYSTEM_KEYS lists rows 1–\(Self.probes.count), such as 1,3")
-        // MINIBOOK_SYSTEM_KEY_MODE=high-performance checks them on a virtual display instead.
-        let isHighPerformance = LiveHost.environment["MINIBOOK_SYSTEM_KEY_MODE"] == "high-performance"
-        let request = isHighPerformance
-            ? LiveHost.request(.require(.highPerformance), displays: LiveHost.smallDisplay)
-            : LiveHost.request(.require(.standard))
-        try FileManager.default.createDirectory(at: results, withIntermediateDirectories: true)
+        let mode = try #require(Mode(rawValue: LiveHost.environment["MINIBOOK_SYSTEM_KEY_MODE"] ?? "standard"), "MINIBOOK_SYSTEM_KEY_MODE is standard, high-performance or vnc")
+        // MINIBOOK_SYSTEM_KEY_UNDO=0 leaves what the keys did, to set a toggle back by hand, or to see
+        // what the end of the session does to it.
+        let undoes = LiveHost.environment["MINIBOOK_SYSTEM_KEY_UNDO"] != "0"
+        var log = try Log(folder: results)
 
-        var outcomes: [Result] = []
         for (index, probe) in Self.probes.enumerated() where rows.contains(index + 1) {
             // Each key in a session of its own: in one long session what a key left open, and the
             // pictures of a busy host, run on into the next key's.
-            let session = try await Self.connect(request, retries: isHighPerformance && index + 1 != rows.min() ? 5 : 0)
-            let core = try #require((session as? ARDSession)?.core)
+            let session = try await Self.connect(mode, retries: mode == .highPerformance && index + 1 != rows.min() ? 5 : 0)
+            let core = (session as? ARDSession)?.core
             let display = try #require(session.layout.displays.first)
             let frames = session.frames(for: display.id)
-            let save = { try Self.table(outcomes).write(to: results.appending(path: "results.md"), atomically: true, encoding: .utf8) }
             // Say why a key was not sent rather than report one that did nothing.
             func skip(_ reason: String, original: Reading? = nil, putBack: Bool = true) async throws {
                 await session.disconnect()
-                outcomes.append(Result(row: index + 1, probe: probe, change: 0, peak: 0, restored: putBack, notSent: "not sent: \(reason)"))
-                try Self.finish(putBack: putBack, original: original, save: save)
+                try log.add(Result(row: index + 1, probe: probe, restored: putBack, notSent: "not sent: \(reason)"), original: original)
             }
             if probe.needsKeyCodes, !session.info.takesMacKeyCodes {
                 try await skip("no sealed input")
                 continue
             }
+            if case .keysym = probe.form, core == nil {
+                try await skip("a raw keysym needs Apple's protocol")
+                continue
+            }
+            if case .action = probe.form, session.capabilities.remoteActions.value == nil {
+                try await skip("the session offers no actions")
+                continue
+            }
             // A Mac discards input for a moment after a login.
             try await Task.sleep(for: .seconds(3))
             // The first frame is the whole screen; after it, frames come only with changes.
-            let first = try #require(await LiveAppleScreenSharingTests.frame(from: frames, within: .seconds(10)))
-            let before = await Self.watch(frames, from: first, quiet: .seconds(1), limit: .seconds(10)).last
+            let first = Picture(try #require(await LiveAppleScreenSharingTests.frame(from: frames, within: .seconds(10))))
+            let (before, _, wasStill) = await Self.watch(frames, from: first, menuBar: probe.showsInMenuBar, quiet: .seconds(1), limit: .seconds(20))
             // Read just before the key goes, so that nothing else's change counts as the key's.
             let original = probe.watches?.read()
             var settingBefore = original
@@ -226,88 +340,120 @@ struct LiveSystemKeyCheck {
                     }
                 }
             }
+            // Two readings alike: windows can still be finding their places after a login.
+            var previous: State?
+            let stateBefore = await Self.poll(until: { defer { previous = $0 }; return $0 == previous }, limit: .seconds(10)) { probe.shows?.read() }
+            /// The Mac's state once it is no longer `state`, or as it still is after `limit`.
+            func changed(from state: State?, limit: Duration) async -> State? {
+                guard let state, let shows = probe.shows else { return nil }
+                return await Self.poll(until: { $0 != state }, limit: limit, read: shows.read)
+            }
+            func press() async throws {
+                switch probe.form {
+                case .events(_, let events): for event in events { session.input.send(event) }
+                case .action(let action): try await session.capabilities.remoteActions.value?.perform(action)
+                case .keysym, .keyCode: core?.deliverRawInput([true, false].compactMap { Self.message(probe.form, isDown: $0, core: core) })
+                }
+            }
             var changeAfterDown: Double?
+            var stateSeen: State?
             var peak = 0.0
             var afterDown = before
             switch probe.form {
-            case .events(_, let events):
-                for event in events { session.input.send(event) }
-            case .action(let action):
-                try await #require(session.capabilities.remoteActions.value).perform(action)
+            case .events, .action:
+                try await press()
             case .keysym, .keyCode:
-                core.deliverRawInput([Self.message(probe.form, isDown: true, core: core)].compactMap { $0 })
+                core?.deliverRawInput([Self.message(probe.form, isDown: true, core: core)].compactMap { $0 })
                 // Down alone first: a Mac that acts on the down and again on the up shows it here.
+                stateSeen = await changed(from: stateBefore, limit: .seconds(5))
                 let down = await Self.watch(frames, from: before, menuBar: probe.showsInMenuBar, quiet: .milliseconds(1500), limit: .seconds(5))
                 changeAfterDown = down.peak
                 peak = down.peak
                 afterDown = down.last
-                core.deliverRawInput([Self.message(probe.form, isDown: false, core: core)].compactMap { $0 })
+                core?.deliverRawInput([Self.message(probe.form, isDown: false, core: core)].compactMap { $0 })
             }
-            let (after, upPeak) = await Self.watch(frames, from: before, showing: afterDown, expectsChange: true, menuBar: probe.showsInMenuBar, quiet: .milliseconds(2500), limit: .seconds(8))
+            if stateSeen == nil || stateSeen == stateBefore { stateSeen = await changed(from: stateBefore, limit: .seconds(10)) }
+            // Only a key the picture judges is worth the long wait for a late or slow change.
+            let limit: Duration = probe.watches == nil && stateBefore == nil ? .seconds(20) : .seconds(8)
+            let (after, upPeak, isStill) = await Self.watch(frames, from: before, showing: afterDown, expectsChange: true, menuBar: probe.showsInMenuBar, quiet: .milliseconds(2500), limit: limit)
             peak = max(peak, upPeak)
             let settingAfter = probe.watches?.read()
+            // Once the screen is still, so that it is what the key left, not a step on the way.
+            let stateAfter = stateBefore == nil ? nil : probe.shows?.read()
 
-            // MINIBOOK_SYSTEM_KEY_UNDO=0 leaves what the keys did, to set a toggle back by hand.
-            let undoes = LiveHost.environment["MINIBOOK_SYSTEM_KEY_UNDO"] != "0"
+            var result = Result(
+                row: index + 1,
+                probe: probe,
+                change: Self.change(before, after, menuBar: probe.showsInMenuBar),
+                peak: peak,
+                changeAfterDown: changeAfterDown,
+                wasStill: (wasStill, isStill),
+                setting: settingBefore.map { ($0, settingAfter) },
+                // What the key did counts even where it was undone at once, as the down's by the up.
+                state: stateBefore.flatMap { before in (stateSeen == before ? stateAfter : stateSeen ?? stateAfter).map { (before, $0) } },
+                restored: false
+            )
             if undoes {
                 for event in probe.undo {
                     session.input.send(event)
                     // Each key after the last has had time to act.
                     if case .key(let key) = event, key.phase == .up { try await Task.sleep(for: .milliseconds(700)) }
                 }
+                let isLeftOn = if let stateBefore, let stateAfter { stateAfter != stateBefore } else { result.change > Self.visibleChange }
+                if probe.toggles, isLeftOn { try await press() }
             }
-            if undoes, probe.toggles, Self.change(before, after, menuBar: probe.showsInMenuBar) > Self.visibleChange {
-                if case .events(_, let events) = probe.form {
-                    for event in events { session.input.send(event) }
-                } else if case .action(let action) = probe.form {
-                    try await session.capabilities.remoteActions.value?.perform(action)
-                } else {
-                    core.deliverRawInput([Self.message(probe.form, isDown: true, core: core), Self.message(probe.form, isDown: false, core: core)].compactMap { $0 })
-                }
-            }
-            var restored: Bool
             if let watches = probe.watches, let original {
                 // Only this key's change is put back, and read back to show it was.
-                restored = Self.settle(original, read: watches.read, write: { $0.write() }) != nil
+                result.restored = Self.settle(original, read: watches.read, write: { $0.write() }) != nil
+            } else if let stateBefore, let shows = probe.shows {
+                result.restored = await Self.poll(until: { $0 == stateBefore }, limit: undoes ? .seconds(10) : .zero, read: shows.read) == stateBefore
             } else {
-                let back = await Self.watch(frames, from: after, expectsChange: true, quiet: .seconds(1), limit: .seconds(10)).last
-                restored = Self.change(before, back, menuBar: probe.showsInMenuBar) <= Self.visibleChange
+                let back = await Self.watch(frames, from: after, expectsChange: true, menuBar: probe.showsInMenuBar, quiet: .seconds(1), limit: .seconds(10)).last
+                result.restored = Self.change(before, back, menuBar: probe.showsInMenuBar) <= Self.visibleChange
             }
             await session.disconnect()
-            outcomes.append(Result(
-                row: index + 1,
-                probe: probe,
-                change: Self.change(before, after, menuBar: probe.showsInMenuBar),
-                peak: peak,
-                changeAfterDown: changeAfterDown,
-                setting: settingBefore.map { ($0, settingAfter) },
-                restored: restored
-            ))
-            try Self.finish(putBack: restored, original: original, save: save)
+            if !undoes, let stateAfter {
+                result.disconnect = await changed(from: stateAfter, limit: .seconds(5)).map { (stateAfter, $0) }
+            }
+            try log.add(result, original: original)
             // After the Mac is put back, so a failed write leaves nothing on.
             let name = String(format: "%02d", index + 1) + "-" + probe.key.lowercased().replacing(/[^a-z0-9]+/, with: "-")
-            try Self.writePNG(before, to: results.appending(path: "\(name)-before.png"))
-            try Self.writePNG(after, to: results.appending(path: "\(name)-after.png"))
+            try Self.writePNG(before.frame, to: results.appending(path: "\(name)-before.png"))
+            try Self.writePNG(after.frame, to: results.appending(path: "\(name)-after.png"))
         }
 
-        print("System keys (pictures and table in \(results.path)):\n\(Self.table(outcomes))")
+        print("System keys (pictures and table in \(results.path)):\n\(Self.table(log.results))")
         // The row's keys must act, sent as the app sends them, and a key that does nothing must not.
-        // Keys not sent, or whose effect could not be read, are in the table and not judged.
-        for outcome in outcomes {
-            guard let expected = outcome.probe.expected, let acted = outcome.acted else { continue }
-            #expect(acted == expected, "row \(outcome.row): \(outcome.probe.key), \(outcome.probe.form)")
+        // Keys not sent are in the table and not judged. A key that was sent has to give an answer.
+        for outcome in log.results where outcome.notSent == nil {
+            guard let expected = outcome.probe.expected else { continue }
+            #expect(outcome.acted == expected, "row \(outcome.row): \(outcome.probe.key), \(outcome.probe.form), judged by \(outcome.judgedBy)")
         }
-        // For a picture, "put back" is in the table, not expected: a window that becomes active, or a
-        // closing animation still on its way, counts as left changed. The pictures show what stayed.
+        // Whether the screen was "put back" is in the table, not expected: a closing animation still on
+        // its way counts as left changed. The pictures show what stayed.
+    }
+
+    /// Reads until `isDone` with the reading, or `limit` passed. Returns the last reading there was.
+    static func poll(until isDone: (State) -> Bool, limit: Duration, read: () -> State?) async -> State? {
+        let deadline = ContinuousClock.now + limit
+        var last: State?
+        while true {
+            if let now = read() {
+                last = now
+                if isDone(now) { return now }
+            }
+            guard ContinuousClock.now < deadline else { return last }
+            try? await Task.sleep(for: .milliseconds(300))
+        }
     }
 
     /// A Mac refuses a High Performance session for a while after the one before it ended.
-    static func connect(_ request: ConnectionRequest, retries: Int) async throws -> any RemoteSession {
+    static func connect(_ mode: Mode, retries: Int) async throws -> any RemoteSession {
         for _ in 0..<retries {
-            if let session = try? await AppleScreenSharingBackend().connect(request) { return session }
+            if let session = try? await mode.backend.connect(mode.request) { return session }
             try await Task.sleep(for: .seconds(10))
         }
-        return try await AppleScreenSharingBackend().connect(request)
+        return try await mode.backend.connect(mode.request)
     }
 
     /// The rows `MINIBOOK_SYSTEM_KEYS` asks for, all of them when it is unset or empty; `nil` when it
@@ -326,7 +472,7 @@ struct LiveSystemKeyCheck {
     // MARK: Wire
 
     /// A key event as Screen Sharing.app sends one: encrypted, with the key code when there is one.
-    static func message(_ form: Form, isDown: Bool, core: ARDSessionCore) -> Data? {
+    static func message(_ form: Form, isDown: Bool, core: ARDSessionCore?) -> Data? {
         let keysym: UInt32
         var keyCode: UInt16?
         switch form {
@@ -334,7 +480,7 @@ struct LiveSystemKeyCheck {
         case .keyCode(let code): keysym = 0; keyCode = code
         case .events, .action: return nil
         }
-        guard let cipher = core.inputCipher else {
+        guard let cipher = core?.inputCipher else {
             // Without encrypted input there is no key code on the wire.
             return keyCode == nil ? ClientMessage.keyEvent(keysym: keysym, isDown: isDown) : nil
         }
@@ -418,21 +564,96 @@ struct LiveSystemKeyCheck {
         }
     }
 
+    /// What the Mac itself says of the things a key opens or turns on, read over SSH.
+    enum State: Equatable, CustomStringConvertible {
+        case windows(Windows)
+        case doNotDisturb(Bool)
+
+        /// The windows on the screen. Which of them is active, or in front, isn't in it: a window
+        /// becoming active is not a key's doing.
+        struct Windows: Equatable, Decodable {
+            /// The layers of the Dock's windows, which Mission Control and App Exposé add to.
+            var dock: [Int]
+            /// The same for Spotlight and the Applications panel, which have none while closed.
+            var spotlight: [Int]
+            /// The apps' own windows, by number: x, y, width and height. Show Desktop moves them.
+            var apps: [String: [Double]]
+        }
+
+        enum Kind: CustomStringConvertible {
+            case windows, doNotDisturb
+
+            /// `nil` without a shell to the Mac, or where it gives no reading.
+            func read() -> State? {
+                switch self {
+                case .windows: shell(Self.windowsScript).flatMap(State.init(windows:))
+                case .doNotDisturb: shell("cat \"$HOME/Library/DoNotDisturb/DB/Assertions.json\"").flatMap(State.init(assertions:))
+                }
+            }
+
+            /// Only documented calls, and no titles, which would need a permission. It ends itself
+            /// if it hangs.
+            static let windowsScript = """
+            osascript -l JavaScript -e 'ObjC.import("AppKit"); ObjC.import("CoreGraphics");
+            ObjC.bindFunction("alarm", ["unsigned int", ["unsigned int"]]); $.alarm(15);
+            var found = {dock: [], spotlight: [], apps: {}};
+            ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly, 0))).forEach(function (window) {
+                var app = $.NSRunningApplication.runningApplicationWithProcessIdentifier(window.kCGWindowOwnerPID);
+                var id = app.isNil() ? "" : ObjC.unwrap(app.bundleIdentifier), layer = window.kCGWindowLayer, bounds = window.kCGWindowBounds;
+                if (id === "com.apple.dock") found.dock.push(layer);
+                else if (id === "com.apple.Spotlight" || id === "com.apple.apps.launcher") found.spotlight.push(layer);
+                else if (layer === 0) found.apps[window.kCGWindowNumber] = [bounds.X, bounds.Y, bounds.Width, bounds.Height];
+            });
+            found.dock.sort(); found.spotlight.sort();
+            JSON.stringify(found);'
+            """
+
+            var description: String {
+                switch self {
+                case .windows: "the Mac's windows"
+                case .doNotDisturb: "Do Not Disturb"
+                }
+            }
+        }
+
+        var kind: Kind {
+            switch self {
+            case .windows: .windows
+            case .doNotDisturb: .doNotDisturb
+            }
+        }
+
+        init?(windows reading: String) {
+            guard let windows = try? JSONDecoder().decode(Windows.self, from: Data(reading.utf8)) else { return nil }
+            self = .windows(windows)
+        }
+
+        /// The Mac's own record of what turned a Focus on. Reading it over SSH needs full disk access
+        /// for remote users; without it there is no reading.
+        init?(assertions reading: String) {
+            struct Store: Decodable {
+                struct Item: Decodable {
+                    struct Record: Decodable {}
+                    var storeAssertionRecords: [Record]?
+                }
+                var data: [Item]
+            }
+            guard let store = try? JSONDecoder().decode(Store.self, from: Data(reading.utf8)), !store.data.isEmpty else { return nil }
+            self = .doNotDisturb(store.data.contains { $0.storeAssertionRecords?.isEmpty == false })
+        }
+
+        var description: String {
+            switch self {
+            case .windows(let windows): "Dock \(windows.dock.count), Spotlight \(windows.spotlight.count), apps \(windows.apps.count)"
+            case .doNotDisturb(let isOn): isOn ? "on" : "off"
+            }
+        }
+    }
+
     /// A setting this check changed is not back as it was.
     struct NotPutBack: Error, CustomStringConvertible {
         var original: Reading
         var description: String { "Set it back by hand: it was \(original)" }
-    }
-
-    /// Ends one key: saves the table, as it goes so that a run cut short keeps what it found. Where a
-    /// setting is not back, that is the error whether or not the table is saved, and the run stops
-    /// rather than take what this key left for the next one's original.
-    static func finish(putBack: Bool, original: Reading?, save: () throws -> Void) throws {
-        if let original, !putBack {
-            try? save()
-            throw NotPutBack(original: original)
-        }
-        try save()
     }
 
     /// Writes `wanted` until it reads back, a few times over: a shell can fail once. Returns the
@@ -445,8 +666,8 @@ struct LiveSystemKeyCheck {
         return nil
     }
 
-    private static func shell(_ command: String) -> String? {
-        guard let path = LiveHost.environment["MINIBOOK_MAC_SHELL"] else { return nil }
+    static func shell(_ command: String, through path: String? = LiveHost.environment["MINIBOOK_MAC_SHELL"], patience: TimeInterval = 20) -> String? {
+        guard let path else { return nil }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: path)
         process.arguments = [command]
@@ -455,14 +676,13 @@ struct LiveSystemKeyCheck {
         process.standardError = FileHandle.nullDevice
         guard (try? process.run()) != nil else { return nil }
         // A shell that hangs (an SSH prompt, a host gone) gives no reading rather than stopping the run.
-        let deadline = Date().addingTimeInterval(20)
-        while process.isRunning, Date() < deadline { usleep(100_000) }
-        guard !process.isRunning else {
-            process.terminate()
-            return nil
-        }
+        let end = DispatchWorkItem { process.terminate() }
+        DispatchQueue.global().asyncAfter(deadline: .now() + patience, execute: end)
+        // Read as it comes: a long answer fills the pipe, and its writer would wait for good.
         let text = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
             .trimmingCharacters(in: .whitespacesAndNewlines)
+        process.waitUntilExit()
+        end.cancel()
         return process.terminationStatus == 0 ? text : nil
     }
 
@@ -471,10 +691,10 @@ struct LiveSystemKeyCheck {
     /// The mean change of each colour component in the tile of a 16 × 12 grid that changed most,
     /// below the menu bar, whose clock ticks: a HUD fills a tile where it is a speck of the screen.
     /// `menuBar` looks there too.
-    static func change(_ first: DisplayFrame, _ second: DisplayFrame, menuBar: Bool) -> Double {
-        let width = first.pixelSize.width, height = first.pixelSize.height
-        guard second.pixelSize == first.pixelSize else { return .infinity }
-        let a = LiveAppleScreenSharingTests.colours(of: first), b = LiveAppleScreenSharingTests.colours(of: second)
+    static func change(_ first: Picture, _ second: Picture, menuBar: Bool) -> Double {
+        let width = first.frame.pixelSize.width, height = first.frame.pixelSize.height
+        guard second.frame.pixelSize == first.frame.pixelSize else { return .infinity }
+        let a = first.colours, b = second.colours
         let top = height / 25
         let tileWidth = max(1, width / 16), tileHeight = max(1, (height - top) / 12)
         var most = 0.0
@@ -503,19 +723,26 @@ struct LiveSystemKeyCheck {
 
     static func table(_ results: [Result]) -> String {
         var lines = [
-            "| # | Key | Sent as | Acts on the Mac | Screen change, still | Most on the way | After the down alone | Setting before → after | Put back |",
-            "|---|---|---|---|---|---|---|---|---|",
+            "| # | Key | Sent as | Acts on the Mac | Judged by | Before → after | Put back | After the session | Screen change, still | Most on the way | After the down alone |",
+            "|---|---|---|---|---|---|---|---|---|---|---|",
         ]
         for result in results {
             let down = result.changeAfterDown.map { String(format: "%.1f", $0) } ?? "–"
-            let setting = result.setting.map { "\($0.before) → \($0.after.map(String.init(describing:)) ?? "unknown")" } ?? "–"
+            let reading = if let setting = result.setting {
+                "\(setting.before) → \(setting.after.map(String.init(describing:)) ?? "unknown")"
+            } else {
+                result.state.map { "\($0.before) → \($0.after)" } ?? "–"
+            }
             let acted = result.notSent ?? result.acted.map { $0 ? "yes" : "no" } ?? "unknown"
             // A key not sent has nothing measured.
             let measured = result.notSent == nil
             let change = measured ? String(format: "%.1f", result.change) : "–"
             let peak = measured ? String(format: "%.1f", result.peak) : "–"
             let restored = measured ? (result.restored ? "yes" : "no") : "–"
-            lines.append("| \(result.row) | \(result.probe.key) | \(result.probe.form) | \(acted) | \(change) | \(peak) | \(down) | \(setting) | \(restored) |")
+            let end = result.disconnect.map { left, now in
+                now == left ? "as the key left it" : now == result.state?.before ? "as before the key" : "\(now)"
+            } ?? "–"
+            lines.append("| \(result.row) | \(result.probe.key) | \(result.probe.form) | \(acted) | \(result.judgedBy) | \(reading) | \(restored) | \(end) | \(change) | \(peak) | \(down) |")
         }
         return lines.joined(separator: "\n") + "\n"
     }
@@ -523,6 +750,9 @@ struct LiveSystemKeyCheck {
 
 /// The live check's own reading of what it is given, without a Mac.
 @Suite struct LiveSystemKeyCheckInputTests {
+    typealias Result = LiveSystemKeyCheck.Result
+    typealias State = LiveSystemKeyCheck.State
+
     @Test func aVolumeReadingIsALevelAndAMuteStateOrNothing() {
         let unmuted = LiveSystemKeyCheck.Volume(reading: "50 false")
         #expect(unmuted?.level == 50)
@@ -554,20 +784,165 @@ struct LiveSystemKeyCheck {
         #expect(LiveSystemKeyCheck.settle(original, read: { nil }, write: { _ in }) == nil, "it never reads back")
     }
 
-    @Test func aSettingNotPutBackIsTheErrorEvenWhenTheTableCannotBeSaved() throws {
-        struct DiskFull: Error {}
-        var saves = 0
-        let error = #expect(throws: LiveSystemKeyCheck.NotPutBack.self) {
-            try LiveSystemKeyCheck.finish(putBack: false, original: .brightness(0.8)) { saves += 1; throw DiskFull() }
+    @Test func everyKeySentOrNotIsSavedInTheTableAsItEnds() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "minibook-key-log-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var log = try LiveSystemKeyCheck.Log(folder: folder)
+        func saved() throws -> [String] {
+            try String(contentsOf: folder.appending(path: "results.md"), encoding: .utf8).split(separator: "\n").dropFirst(2).map(String.init)
         }
-        #expect(error?.description == "Set it back by hand: it was 0.8000")
-        #expect(saves == 1, "the table is still tried")
-        #expect(throws: DiskFull.self) {
-            try LiveSystemKeyCheck.finish(putBack: true, original: .brightness(0.8)) { throw DiskFull() }
-        }
+        let probes = LiveSystemKeyCheck.probes
+        try log.add(Result(row: 3, probe: probes[2], change: 40, peak: 40, restored: true))
+        #expect(try saved().count == 1)
+        try log.add(Result(row: 11, probe: probes[10], restored: true, notSent: "not sent: no sealed input"))
         // A picture left changed is only recorded.
-        try LiveSystemKeyCheck.finish(putBack: false, original: nil) { saves += 1 }
-        #expect(saves == 2)
+        try log.add(Result(row: 12, probe: probes[11], restored: false))
+        #expect(try saved().map { String($0.prefix(5)) } == ["| 3 |", "| 11 ", "| 12 "])
+        #expect(try saved()[1].contains("not sent: no sealed input"))
+        #expect(log.results.map(\.row) == [3, 11, 12])
+    }
+
+    @Test func aSettingNotPutBackIsTheErrorEvenWhenTheTableCannotBeSaved() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "minibook-key-log-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var log = try LiveSystemKeyCheck.Log(folder: folder)
+        let probe = LiveSystemKeyCheck.probes[14]
+        let left = Result(row: 15, probe: probe, restored: false)
+        let error = #expect(throws: LiveSystemKeyCheck.NotPutBack.self) { try log.add(left, original: .brightness(0.8)) }
+        #expect(error?.description == "Set it back by hand: it was 0.8000")
+        #expect(try String(contentsOf: log.file, encoding: .utf8).contains("| 15 |"), "the table is saved all the same")
+        try FileManager.default.removeItem(at: folder)
+        #expect(throws: LiveSystemKeyCheck.NotPutBack.self) { try log.add(left, original: .brightness(0.8)) }
+        #expect(throws: CocoaError.self) { try log.add(Result(row: 16, probe: probe, restored: true), original: .brightness(0.8)) }
+    }
+
+    // MARK: Judging
+
+    private static let desktop = #"{"dock": [20], "spotlight": [], "apps": {"41": [0, 30, 800, 600], "7": [100, 90, 640, 480]}}"#
+
+    /// A slow fade can stay under what a picture shows, and a window becoming active can pass it.
+    @Test func theMacsOwnStateOutweighsThePicture() throws {
+        let closed = try #require(State(windows: Self.desktop))
+        let open = try #require(State(windows: Self.desktop.replacing("[]", with: "[23]")))
+        let spotlight = LiveSystemKeyCheck.probes[7]
+        var result = Result(row: 8, probe: spotlight, change: 6, peak: 9, state: (closed, open), restored: true)
+        #expect(result.acted == true, "a fade too slow for the picture")
+        result.state = (closed, closed)
+        result.change = 40
+        result.peak = 40
+        #expect(result.acted == false, "another window became active")
+        #expect(result.judgedBy == "the Mac's windows")
+        result.state = nil
+        #expect(result.acted == true, "without a reading the picture tells")
+        #expect(result.judgedBy == "the picture")
+    }
+
+    @Test func theTableSaysWhatTheEndOfTheSessionDidToWhatAKeyLeft() throws {
+        let closed = try #require(State(windows: Self.desktop))
+        let open = try #require(State(windows: Self.desktop.replacing("[20]", with: "[18, 20]")))
+        func row(_ after: State) -> String {
+            LiveSystemKeyCheck.table([Result(row: 3, probe: LiveSystemKeyCheck.probes[2], state: (closed, open), restored: false, disconnect: (open, after))])
+        }
+        #expect(row(open).contains("| Dock 1, Spotlight 0, apps 2 → Dock 2, Spotlight 0, apps 2 | no | as the key left it |"))
+        #expect(row(closed).contains("| no | as before the key |"))
+    }
+
+    @Test func aPictureThatNeverCameToRestTellsNothingItCannot() {
+        let probe = LiveSystemKeyCheck.probes[10]
+        func acted(_ change: Double, before: Bool, after: Bool) -> Bool? {
+            Result(row: 11, probe: probe, change: change, peak: change, wasStill: (before, after), restored: true).acted
+        }
+        #expect(acted(40, before: true, after: true) == true)
+        #expect(acted(40, before: true, after: false) == true)
+        #expect(acted(3, before: true, after: true) == false)
+        #expect(acted(3, before: true, after: false) == nil)
+        #expect(acted(40, before: false, after: true) == nil, "it may not be the key's change")
+    }
+
+    @Test func theWindowsReadingChangesWithWhatAKeyOpensOrMovesOnly() throws {
+        let closed = try #require(State(windows: Self.desktop))
+        #expect(State(windows: #"{"spotlight": [], "apps": {"7": [100, 90, 640, 480], "41": [0, 30, 800, 600]}, "dock": [20]}"#) == closed, "another order")
+        #expect(State(windows: Self.desktop.replacing("[20]", with: "[18, 20]")) != closed, "Mission Control")
+        #expect(State(windows: Self.desktop.replacing("[0, 30,", with: "[-795, 30,")) != closed, "Show Desktop")
+        #expect(closed.description == "Dock 1, Spotlight 0, apps 2")
+        for reading in ["", "null", "{}", "execution error"] { #expect(State(windows: reading) == nil, "\(reading)") }
+    }
+
+    @Test func doNotDisturbIsOnWhileTheMacRecordsWhatTurnedItOn() {
+        #expect(State(assertions: #"{"data": [{"storeAssertionRecords": [{"assertionUUID": "A"}], "storeInvalidationRecords": []}], "header": {"version": 1}}"#) == .doNotDisturb(true))
+        #expect(State(assertions: #"{"data": [{"storeInvalidationRecords": [{"a": 1}]}]}"#) == .doNotDisturb(false))
+        #expect(State(assertions: #"{"data": [{"storeAssertionRecords": []}]}"#) == .doNotDisturb(false))
+        for reading in ["", "{}", #"{"data": []}"#, "Operation not permitted"] { #expect(State(assertions: reading) == nil, "\(reading)") }
+    }
+
+    @Test func theStateIsReadAgainUntilItIsWhatWasWaitedFor() async {
+        var readings: [State?] = [.doNotDisturb(false), nil, .doNotDisturb(true), .doNotDisturb(false)]
+        let state = await LiveSystemKeyCheck.poll(until: { $0 == .doNotDisturb(true) }, limit: .seconds(60)) { readings.removeFirst() }
+        #expect(state == .doNotDisturb(true))
+        #expect(readings.count == 1)
+        #expect(await LiveSystemKeyCheck.poll(until: { _ in false }, limit: .zero) { .doNotDisturb(false) } == .doNotDisturb(false), "the last reading at the limit")
+        #expect(await LiveSystemKeyCheck.poll(until: { _ in true }, limit: .zero) { nil } == nil)
+    }
+
+    // MARK: Settling
+
+    @Test func aSlowFadeIsWaitedForUntilItShowsAndRests() {
+        var settling = LiveSystemKeyCheck.Settling(from: Self.picture(0), expectsChange: true, quiet: .seconds(2), limit: .seconds(20))
+        #expect(settling.end == .seconds(20), "a first frame can be late")
+        settling.look(at: Self.picture(6), after: .seconds(1))
+        #expect(settling.end == .seconds(20), "a pause with little to see is not the end")
+        settling.look(at: Self.picture(40), after: .seconds(7))
+        #expect(settling.end == .seconds(9))
+        settling.look(at: Self.picture(41), after: .seconds(8))
+        #expect(settling.end == .seconds(9), "a caret's blink")
+        #expect(settling.isStill(at: .seconds(9)))
+        #expect(settling.peak == 41)
+    }
+
+    @Test func aFadeOfStepsTooSmallToCountStillAddsUp() {
+        var settling = LiveSystemKeyCheck.Settling(from: Self.picture(0), quiet: .seconds(4), limit: .seconds(60))
+        for level in UInt8(1)...30 { settling.look(at: Self.picture(level), after: .seconds(Int(level))) }
+        #expect(settling.lastMove == .seconds(30))
+        #expect(settling.end == .seconds(34))
+    }
+
+    @Test func aScreenThatKeepsMovingEndsAtTheLimitAndIsNotStill() {
+        var settling = LiveSystemKeyCheck.Settling(from: Self.picture(0), quiet: .seconds(2), limit: .seconds(5))
+        for second in 1...4 { settling.look(at: Self.picture(second.isMultiple(of: 2) ? 0 : 8), after: .seconds(second)) }
+        #expect(settling.end == .seconds(5))
+        #expect(!settling.isStill(at: .seconds(5)))
+    }
+
+    @Test func watchingEndsOnceWhatTheKeyDrewIsStill() async {
+        let frames = FrameMailbox()
+        frames.publish(Self.frame(40))
+        let seen = await LiveSystemKeyCheck.watch(frames, from: Self.picture(0), expectsChange: true, quiet: .milliseconds(200), limit: .seconds(600))
+        #expect(seen.peak == 40)
+        #expect(seen.isStill)
+        #expect(LiveSystemKeyCheck.change(Self.picture(40), seen.last, menuBar: true) == 0)
+    }
+
+    @Test func aLongAnswerFromTheMacIsReadWholeAndAHungOneGivenUp() throws {
+        let shell = FileManager.default.temporaryDirectory.appending(path: "minibook-shell-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: shell) }
+        try "#!/bin/sh\nexec sh -c \"$1\"\n".write(to: shell, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: shell.path)
+        #expect(LiveSystemKeyCheck.shell("head -c 300000 /dev/zero | tr '\\0' x", through: shell.path)?.count == 300_000)
+        #expect(LiveSystemKeyCheck.shell("echo no; exit 1", through: shell.path) == nil)
+        #expect(LiveSystemKeyCheck.shell("exec sleep 30", through: shell.path, patience: 0.2) == nil)
+        #expect(LiveSystemKeyCheck.shell("echo", through: nil) == nil)
+    }
+
+    private static func picture(_ level: UInt8) -> LiveSystemKeyCheck.Picture { .init(frame(level)) }
+
+    private static func frame(_ level: UInt8) -> DisplayFrame {
+        var buffer: CVPixelBuffer!
+        CVPixelBufferCreate(nil, 64, 50, kCVPixelFormatType_32BGRA, [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &buffer)
+        CVPixelBufferLockBaseAddress(buffer, [])
+        memset(CVPixelBufferGetBaseAddress(buffer)!, Int32(level), CVPixelBufferGetDataSize(buffer))
+        CVPixelBufferUnlockBaseAddress(buffer, [])
+        let size = PixelSize(width: 64, height: 50)
+        return DisplayFrame(display: DisplayID(1), surface: .adopting(buffer), pixelSize: size, damage: .full(size), layoutGeneration: 0)
     }
 
     @Test func theRowListNamesRowsOfTheTableOrIsRefused() {
@@ -585,9 +960,9 @@ struct LiveSystemKeyCheck {
         #expect(!LiveSystemKeyCheck.Reading.brightness(0.49).differs(from: .brightness(0.5)), "drift")
         let probe = LiveSystemKeyCheck.probes[10]
         #expect(probe.needsKeyCodes, "the app's Dictation key")
-        let result = LiveSystemKeyCheck.Result(row: 11, probe: probe, change: 0, peak: 0, restored: true, notSent: "not sent: no sealed input")
+        let result = Result(row: 11, probe: probe, restored: true, notSent: "not sent: no sealed input")
         #expect(result.acted == nil)
         let row = LiveSystemKeyCheck.table([result]).split(separator: "\n").last.map(String.init)
-        #expect(row == "| 11 | Dictation | the app's Dictation key | not sent: no sealed input | – | – | – | – | – |")
+        #expect(row == "| 11 | Dictation | the app's Dictation key | not sent: no sealed input | – | – | – | – | – | – | – |")
     }
 }
