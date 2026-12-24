@@ -87,7 +87,7 @@ struct Fixture {
     var vnc: RecordingBackend?
     var reconnection = ReconnectionPolicy(attempts: 2, initialDelay: .milliseconds(5), maximumDelay: .milliseconds(5), jitter: 0)
     var clipboardPollInterval: Duration = .seconds(1)
-    var clock: any AppClock = SystemClock()
+    var clock: any AppClock = TurnClock()
     /// Where received files go; the temporary directory when `nil`.
     var downloadsDirectory: URL?
     var owner: OwnerAuthentication = .simulated
@@ -250,6 +250,134 @@ func tap(at point: ViewPoint, time: Double = 1) -> [[TouchSample]] {
     ]
 }
 
+/// Real time, but a wait ends after so many turns on the main actor, not at a time. What the app allows
+/// something, such as an answer from the Mac, then holds as much of the app's own work on a busy Mac as on
+/// an idle one, and still runs out where nothing comes.
+struct TurnClock: AppClock {
+    var now: Date { Date() }
+    var uptime: Double { ProcessInfo.processInfo.systemUptime }
+
+    func sleep(for duration: Duration) async throws {
+        guard duration > .zero else { return }
+        let turns = min(max(Int(duration / .milliseconds(5)), 10), 400)
+        for _ in 0..<turns {
+            try await Task.sleep(for: duration / turns)
+            await MainActor.run {}
+        }
+    }
+}
+
+/// Stands still, but for what the test lets pass, and for the waits it lets the app get through by itself.
+/// One that `runs` also goes by real time, as touches do.
+final class StillClock: AppClock {
+    enum Wait: Sendable {
+        /// Ends once the test has moved the time on far enough.
+        case held
+        /// Ends after a few turns, and the time is then what it would have been.
+        case passes
+        /// Never ends, such as the wait for the next of the looks a page takes by itself.
+        case endless
+        /// Ends as on a ``TurnClock``, and moves nothing on.
+        case usual
+    }
+
+    private struct State {
+        var seconds: Double
+        /// The device's own uptime when the clock was stopped.
+        var stoppedAt: Double?
+        /// Every wait asked for so far, in seconds.
+        var asked: [Double] = []
+        /// The held waits under way. One without a continuation was cancelled before it began.
+        var held: [Int: (seconds: Double, end: Double, continuation: CheckedContinuation<Void, any Error>?)] = [:]
+    }
+
+    private let state: Mutex<State>
+    private let runs: Bool
+    private let kind: @Sendable (Duration) -> Wait
+
+    init(runs: Bool = false, _ kind: @escaping @Sendable (Duration) -> Wait = { _ in .held }) {
+        self.runs = runs
+        self.kind = kind
+        state = Mutex(State(seconds: runs ? 0 : 100))
+    }
+
+    var now: Date { Date() }
+    var uptime: Double {
+        state.withLock { $0.seconds + (runs ? $0.stoppedAt ?? ProcessInfo.processInfo.systemUptime : 0) }
+    }
+
+    /// From now on only the test moves the time on.
+    func stop() {
+        state.withLock { $0.stoppedAt = ProcessInfo.processInfo.systemUptime }
+    }
+
+    func hasBegun(_ duration: Duration) -> Bool {
+        state.withLock { $0.asked.contains { abs($0 - duration / .seconds(1)) < 0.001 } }
+    }
+
+    func advance(by duration: Duration) {
+        let over = state.withLock { state in
+            state.seconds += duration / .seconds(1)
+            let over = state.held.filter { $0.value.end <= state.seconds }
+            for id in over.keys { state.held[id] = nil }
+            return over.values.map(\.continuation)
+        }
+        for continuation in over { continuation?.resume() }
+    }
+
+    /// How many held waits of that length are under way.
+    func waits(for duration: Duration) -> Int {
+        state.withLock { $0.held.values.count { $0.continuation != nil && $0.seconds == duration / .seconds(1) } }
+    }
+
+    /// Moves the time on by the length of the one held wait of that length, once there is just one.
+    @MainActor func runOut(_ duration: Duration, sourceLocation: SourceLocation = #_sourceLocation) async throws {
+        try await waitUntil({ waits(for: duration) == 1 }, sourceLocation: sourceLocation)
+        advance(by: duration)
+    }
+
+    func sleep(for duration: Duration) async throws {
+        let seconds = duration / .seconds(1)
+        let (id, end) = state.withLock { state in
+            state.asked.append(seconds)
+            return (state.asked.count, state.seconds + seconds)
+        }
+        switch kind(duration) {
+        case .held: try await hold(id, seconds: seconds, until: end)
+        case .passes:
+            try await TurnClock().sleep(for: .milliseconds(10))
+            let left = end - state.withLock { $0.seconds }
+            if left > 0 { advance(by: .seconds(left)) }
+        case .endless: try await hold(id, seconds: seconds, until: .infinity)
+        case .usual: try await TurnClock().sleep(for: duration)
+        }
+    }
+
+    private func hold(_ id: Int, seconds: Double, until end: Double) async throws {
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                let result: Result<Void, any Error>? = state.withLock { state in
+                    if state.held.removeValue(forKey: id) != nil { return .failure(CancellationError()) }
+                    if state.seconds >= end { return .success(()) }
+                    state.held[id] = (seconds, end, continuation)
+                    return nil
+                }
+                if let result { continuation.resume(with: result) }
+            }
+        } onCancel: {
+            let waiting = state.withLock { state in
+                let waiting = state.held.removeValue(forKey: id)
+                if waiting == nil { state.held[id] = (seconds, .infinity, nil) }
+                return waiting
+            }
+            waiting?.continuation?.resume(throwing: CancellationError())
+        }
+    }
+}
+
+/// Lets what the app has under way get done, before a test looks for what should not have come of it.
+func settle() async throws { try await TurnClock().sleep(for: .milliseconds(100)) }
+
 /// Real time, counting the sleeps begun on it, so a test can tell that something is waiting.
 final class CountingClock: AppClock {
     private let count = Mutex(0)
@@ -259,7 +387,7 @@ final class CountingClock: AppClock {
 
     func sleep(for duration: Duration) async throws {
         count.withLock { $0 += 1 }
-        try await Task.sleep(for: duration)
+        try await TurnClock().sleep(for: duration)
     }
 }
 

@@ -227,12 +227,13 @@ private let fullName = "studio-mac.tail1234.ts.net"
         repository.recordConnection(id: computer.id, mode: .standard, remoteName: remoteName, at: Date(timeIntervalSince1970: 1))
         let library = LibraryModel(
             repository: repository, secrets: InMemorySecretStore(),
-            discovery: SimulatedDiscoveryProvider(computers: found, delay: .milliseconds(1)), clock: SystemClock()
+            discovery: SimulatedDiscoveryProvider(computers: found, delay: .milliseconds(1)), clock: TurnClock()
         )
         library.startDiscovery()
         let saved = library
         try await waitUntil { saved.discovered.count + (saved.items.first?.isOnline == true ? 1 : 0) > 0 }
-        try await Task.sleep(for: .milliseconds(50))
+        // The rest of them.
+        try await settle()
         return (library, computer)
     }
 

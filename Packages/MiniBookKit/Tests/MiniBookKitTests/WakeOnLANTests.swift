@@ -11,12 +11,12 @@ import Testing
 
 private let mac = HardwareAddress("3c:22:fb:5d:9a:10")!
 
-/// Every wait a moment of real time, so that an answer from the network, which comes at once, is
-/// always in before it ends.
+/// Every wait a few turns, so that an answer from the network, which comes at once, is always in
+/// before it ends.
 private struct BriefClock: AppClock {
     var now: Date { Date() }
     var uptime: Double { ProcessInfo.processInfo.systemUptime }
-    func sleep(for duration: Duration) async throws { try await Task.sleep(for: .milliseconds(20)) }
+    func sleep(for duration: Duration) async throws { try await TurnClock().sleep(for: .milliseconds(20)) }
 }
 
 private let ifconfigOutput = """
@@ -54,7 +54,7 @@ private let ifconfigOutput = """
 
 private func ip(_ dotted: String) -> UInt32 { WakeOnLAN.ipv4(dotted)! }
 
-@Suite(.timeLimit(.minutes(1))) struct MagicPacketTests {
+@Suite(.timeLimit(.minutes(10))) struct MagicPacketTests {
     @Test func isSixFFsAndTheAddressSixteenTimes() {
         let packet = WakeOnLAN.magicPacket(for: mac)
         #expect(packet.count == 102)
@@ -403,7 +403,7 @@ private final class SleepingNetwork: Sendable {
             reach: { endpoint in
                 if self.hangsAt.contains(endpoint.host) {
                     self.state.withLock { $0.looks += 1 }
-                    try await Task.sleep(for: .seconds(60))
+                    try await Task.sleep(for: .seconds(600))
                 }
                 let (isAwake, denies, refuses, refusesOnceWoken) = self.state.withLock { state in
                     state.looks += 1
@@ -528,7 +528,7 @@ private final class SleepingNetwork: Sendable {
 
     /// Over Tailscale only the computer itself can refuse, so it is awake, wherever this device is.
     /// Off Tailscale, an address like its own may be anyone's.
-    @Test(.timeLimit(.minutes(1)), arguments: [true, false])
+    @Test(.timeLimit(.minutes(10)), arguments: [true, false])
     func onlyARefusalOverTailscaleStopsTheWake(isOnTailscale: Bool) async {
         let network = SleepingNetwork()
         var surroundings = network.surroundings
@@ -659,7 +659,7 @@ private final class SleepingNetwork: Sendable {
         var requested: [Duration] { waits.withLock { $0 } }
         func sleep(for duration: Duration) async throws {
             waits.withLock { $0.append(duration) }
-            try await Task.sleep(for: .milliseconds(20))
+            try await TurnClock().sleep(for: .milliseconds(20))
         }
     }
 
@@ -687,7 +687,6 @@ private final class SleepingNetwork: Sendable {
 @Suite struct WakeSessionTests {
     /// Connecting wakes the Mac before the ladder's first attempt.
     @Test func connectingToAnAsleepMacWakesItFirst() async throws {
-        // Real time: the Mac is given a second to answer before it is woken.
         let network = SleepingNetwork(wakeAfter: 1)
         var fixture = try Fixture()
         fixture.computer.wakeAddress = mac

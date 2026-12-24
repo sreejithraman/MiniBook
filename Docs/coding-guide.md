@@ -44,7 +44,8 @@ Screen Sharing on macOS is a useful reference for input, shortcuts and display c
   actions and security consequences. Avoid repeating what the control already conveys.
 - Localise whole phrases in the owning target. Keep diagnostics separate. Format interpolated
   errors explicitly so people see a useful explanation. Use `Scripts/sync-string-catalogs.py`
-  after a build when changing localised strings and review its diff.
+  after a build when changing localised strings and review its diff. The archive job runs it with
+  `--check` and fails where a catalog is out of sync.
 
 ### Accessibility
 

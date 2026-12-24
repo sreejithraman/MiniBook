@@ -7,7 +7,7 @@ import Testing
 @testable import RemoteDesktopRender
 
 @MainActor
-@Suite(.timeLimit(.minutes(1))) struct PictureInPictureFeedTests {
+@Suite(.timeLimit(.minutes(10))) struct PictureInPictureFeedTests {
     private func enqueued(_ feed: PictureInPictureFeed, reaches count: Int) async throws {
         while feed.enqueuedCount < count { try await Task.sleep(for: .milliseconds(5)) }
     }

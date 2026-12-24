@@ -391,7 +391,9 @@ private func heard(_ text: String, final isFinal: Bool = true, _ start: Double, 
         let engine = ManualDictation()
         var fixture = try Fixture()
         fixture.dictation = engine
-        fixture.secureInputSettleDelay = .milliseconds(200)
+        let delay = fixture.secureInputSettleDelay
+        let clock = StillClock(runs: true) { $0 == delay ? .held : .usual }
+        fixture.clock = clock
         let model = try await fixture.connectedModel()
         defer { model.disconnect() }
         let session = fixture.backend.sessions[0]
@@ -400,9 +402,12 @@ private func heard(_ text: String, final isFinal: Bool = true, _ start: Double, 
         try await waitUntil { model.dictation?.phase == .listening }
         // While a password field has only just taken focus, words go nowhere.
         session.simulateNotice(.remoteSecureInput(true))
-        try await Task.sleep(for: .milliseconds(20))
+        try await waitUntil { clock.waits(for: delay) == 1 }
         engine.send(heard("my secret", 0, 1))
+        try await settle()
+        #expect(model.inputTally.typed.isEmpty && model.dictation != nil)
         // Once it keeps focus, dictation ends and cannot start again.
+        clock.advance(by: delay)
         try await waitUntil { model.dictation == nil }
         #expect(model.inputTally.typed.isEmpty)
         #expect(!model.canStartDictation)
@@ -424,7 +429,9 @@ private func heard(_ text: String, final isFinal: Bool = true, _ start: Double, 
         let engine = ManualDictation()
         var fixture = try Fixture()
         fixture.dictation = engine
-        fixture.secureInputSettleDelay = .seconds(5)
+        let delay = fixture.secureInputSettleDelay
+        let clock = StillClock(runs: true) { $0 == delay ? .held : .usual }
+        fixture.clock = clock
         let model = try await fixture.connectedModel()
         defer { model.disconnect() }
         let session = fixture.backend.sessions[0]
@@ -437,12 +444,12 @@ private func heard(_ text: String, final isFinal: Bool = true, _ start: Double, 
         engine.send(.listening)
         try await waitUntil { model.dictation?.phase == .listening }
         session.simulateNotice(.remoteSecureInput(true))
-        try await Task.sleep(for: .milliseconds(50))
+        try await waitUntil { clock.waits(for: delay) == 1 }
         engine.send(heard("my secret", final: false, 0, 1))
-        try await Task.sleep(for: .milliseconds(50))
+        try await settle()
         #expect(model.dictation?.heard.isEmpty == true)
         session.simulateNotice(.remoteSecureInput(false))
-        try await Task.sleep(for: .milliseconds(50))
+        try await waitUntil { clock.waits(for: delay) == 0 }
         engine.send(heard("hello", 1, 2))
         try await waitUntil { model.inputTally.typed == "hello" }
         #expect(model.dictation?.phase == .listening)

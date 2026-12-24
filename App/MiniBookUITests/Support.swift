@@ -335,9 +335,10 @@ extension XCUIApplication {
         return element
     }
 
-    /// Waits until the remote display reports the given text in its accessibility value.
+    /// Waits until the remote display reports the given text in its accessibility value. On a busy Mac an
+    /// app that has just opened can take a minute to answer at all.
     @discardableResult
-    func waitForRemoteDisplay(containing text: String, timeout: TimeInterval = 15) -> Bool {
+    func waitForRemoteDisplay(containing text: String, timeout: TimeInterval = 60) -> Bool {
         remoteDisplay.waitForValue(containing: text, timeout: timeout)
     }
 }

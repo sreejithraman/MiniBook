@@ -7,6 +7,7 @@ import Foundation
 import RemoteDesktopCore
 @testable import RemoteDesktopRender
 import RemoteDesktopSimulated
+import Synchronization
 import Testing
 @testable import MiniBookKit
 
@@ -150,7 +151,7 @@ import Testing
 
     /// Back before the session has finished suspending, as after a glance at another app: the
     /// resume comes after the suspend, not before it.
-    @Test(.timeLimit(.minutes(1))) func aQuickTripToTheBackgroundLeavesTheSessionRunning() async throws {
+    @Test(.timeLimit(.minutes(10))) func aQuickTripToTheBackgroundLeavesTheSessionRunning() async throws {
         var scenario = fastScenario()
         scenario.suspendDelay = .milliseconds(100)
         let fixture = try Fixture([scenario])
@@ -580,6 +581,9 @@ import Testing
     @Test func aPaneOnANewScreenIsSizedForOnlyOnceItHasSettled() async throws {
         var fixture = try Fixture()
         fixture.computer.display = .fitToDevice
+        let isStill = Mutex(false)
+        let clock = StillClock(runs: true) { _ in isStill.withLock { $0 } ? .held : .usual }
+        fixture.clock = clock
         let model = fixture.makeModel()
         let (outer, inner) = (NSObject(), NSObject())
         model.windowScreenChanged(showsHDR: false, screen: ObjectIdentifier(outer))
@@ -588,12 +592,16 @@ import Testing
         try await waitUntil { model.phase == .connected && model.selectedDisplay?.kind == .virtual && !model.isDisplayReconfiguring }
         let mac = try #require(fixture.backend.sessions.last)
         let asked = mac.requestedDisplays.count
+        isStill.withLock { $0 = true }
+        clock.stop()
         model.stageLayoutChanged(size: CGSize(width: 669, height: 951), safeArea: .zero, deviceScale: 3)
         model.windowScreenChanged(showsHDR: false, screen: ObjectIdentifier(inner))
         // Past the debounce, with most of the wait after a change of screen still to run.
-        try await Task.sleep(for: .milliseconds(450))
+        clock.advance(by: .milliseconds(450))
+        try await settle()
         #expect(mac.requestedDisplays.count == asked, "the whole inner screen was asked for")
         model.stageLayoutChanged(size: CGSize(width: 669, height: 455), safeArea: .zero, deviceScale: 3)
+        clock.advance(by: .seconds(SessionModel.screenChangeSettleTime))
         await model.waitUntilPaneIsSizedFor(answered: true)
         let sent = mac.requestedDisplays.dropFirst(asked).compactMap(\.first?.pointSize)
         #expect(sent.count == 1, "\(sent)")

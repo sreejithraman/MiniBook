@@ -783,7 +783,8 @@ final class SessionFlowTests: XCTestCase {
         password.press(forDuration: 1.2)
         if app.menuItems["Select All"].waitForExistence(timeout: 2) { app.menuItems["Select All"].tap() }
         password.typeText(XCUIKeyboardKey.delete.rawValue)
-        XCTAssertFalse(app.switches["require-owner"].isEnabled)
+        let off = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == NO"), object: owner)
+        XCTAssertEqual(XCTWaiter().wait(for: [off], timeout: 15), .completed)
     }
 
     /// Taps a switch where its control is: tapping a form row's title does not toggle it.
