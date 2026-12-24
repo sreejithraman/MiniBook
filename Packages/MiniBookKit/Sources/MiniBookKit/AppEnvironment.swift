@@ -137,6 +137,7 @@ public final class AppEnvironment {
         repository.onForgotten = { appIcons?.removeAll(of: $0) }
         let isUITestMode = options.isUITestMode
         let recentStreams = RecentStreams()
+        let recentSleeps = RecentSleeps()
         let microphone = DictationMicrophone()
         sessions = SessionStore {
             var dependencies = SessionModel.Dependencies(
@@ -145,6 +146,7 @@ public final class AppEnvironment {
             dependencies.owner = owner
             dependencies.network = network
             dependencies.recentStreams = recentStreams
+            dependencies.recentSleeps = recentSleeps
             dependencies.appIcons = appIcons
             dependencies.nearbyEndpoint = library.nearbyEndpoint(of:)
             dependencies.dictation = dictation
