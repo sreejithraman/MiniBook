@@ -80,12 +80,14 @@ public struct CommandAvailability: Sendable, Hashable {
 }
 
 /// One thing a person can do in a session, wherever it is offered: on the floating toolbar, in
-/// More, on the row above the laptop keyboard, on the keys row above the iOS keyboard or on the
-/// Omarchy workspace strip. ``SessionCommandCatalog`` decides which of them each surface shows and
-/// in what order; ``SessionModel/run(_:)`` carries one out.
+/// More, in the menu bar, on the row above the laptop keyboard, on the keys row above the iOS keyboard,
+/// or on the Omarchy workspace strip and map. ``SessionCommandCatalog`` decides which of them each
+/// surface shows and in what order; ``SessionModel/run(_:)`` carries one out.
 public enum SessionCommand: Sendable, Hashable {
     /// Touching the picture directly, or using it as a trackpad.
     case toggleInputMode
+    /// A menu of the panels to type and point on.
+    case inputPanel
     /// This device's clipboard. More has only the passwords, and the toolbar a menu of both.
     case paste
     /// Press and slide to zoom; a tap toggles between the whole desktop and the last zoom.
@@ -137,6 +139,7 @@ public enum SessionCommand: Sendable, Hashable {
     public var id: String {
         switch self {
         case .toggleInputMode: "inputMode"
+        case .inputPanel: "inputPanel"
         case .paste: "paste"
         case .zoom: "zoom"
         case .fullScreen: "fullScreen"
@@ -177,6 +180,7 @@ public enum SessionCommand: Sendable, Hashable {
     public func title(isOn: Bool) -> String {
         switch self {
         case .toggleInputMode: String(localized: "Touch Mode", bundle: #bundle)
+        case .inputPanel: String(localized: "On-Screen Input", bundle: #bundle)
         case .paste: String(localized: "Paste", bundle: #bundle)
         case .zoom: String(localized: "Zoom", bundle: #bundle)
         case .fullScreen:
@@ -235,6 +239,7 @@ public enum SessionCommand: Sendable, Hashable {
     public func systemImage(isOn: Bool) -> String? {
         switch self {
         case .toggleInputMode: isOn ? "hand.tap" : "cursorarrow.motionlines"
+        case .inputPanel: "keyboard"
         case .paste: "list.clipboard"
         case .zoom: "magnifyingglass"
         case .fullScreen: isOn ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"
@@ -311,9 +316,9 @@ public enum SessionCommand: Sendable, Hashable {
         case .connection: "connection-details"
         case .desktopPage: "desktop-page"
         case .editToolbar: "edit-toolbar"
-        // The paste and zoom controls, the pinned keys, the keys row and the workspace strip name their
-        // own parts.
-        case .paste, .zoom, .remoteAction, .keyboardShortcuts, .disconnect, .accessoryPage, .key, .modifier, .omarchy, .shortcut,
+        // The menu bar has none, and the paste and zoom controls, the pinned keys, the keys row, the
+        // workspace strip and the map name their own parts.
+        case .inputPanel, .paste, .zoom, .remoteAction, .keyboardShortcuts, .disconnect, .accessoryPage, .key, .modifier, .omarchy, .shortcut,
              .recorded: nil
         }
     }
@@ -329,6 +334,16 @@ public enum SessionCommand: Sendable, Hashable {
         case .omarchy(let shortcut): "strip-\(shortcut)"
         default: nil
         }
+    }
+
+    /// The identifier on the map of Omarchy's workspaces.
+    public var mapIdentifier: String? {
+        if case .omarchy(let shortcut) = self { "map-\(shortcut)" } else { nil }
+    }
+
+    /// The name on that map, which has no keys for "Apps" to be mistaken among.
+    public var mapTitle: String {
+        if case .omarchy(let shortcut) = self { shortcut.shortcut.title } else { title }
     }
 
     public var availability: CommandAvailability {
@@ -347,7 +362,7 @@ public enum SessionCommand: Sendable, Hashable {
         case .keyboardShortcuts, .key, .modifier, .shortcut, .recorded, .pinnedKeys, .desktopPage: CommandAvailability(enabledBy: .input)
         case .gestureGuide: CommandAvailability(enabledBy: .sheets)
         case .editToolbar: CommandAvailability(requires: .controls, enabledBy: .sheets)
-        case .remoteAction: CommandAvailability(enabledBy: .input)
+        case .remoteAction, .inputPanel: CommandAvailability(enabledBy: .input)
         case .omarchy: CommandAvailability(desktops: [.omarchy], enabledBy: .input)
         // View always has the zoom commands to hold, whether or not there are displays to choose from.
         case .view, .fullScreen, .files, .collapseControls, .desktopOnly, .disconnect, .accessoryPage,
@@ -598,7 +613,7 @@ public enum SessionCommandCatalog {
             SessionCommandGroup(id: .session, kind: .section(nil), commands: connection + [.disconnect]),
             SessionCommandGroup(id: .shown, kind: .inline, commands: shown.filter { isAvailable($0, in: context) }),
         ]
-        let computer = context.remoteActions.map(SessionCommand.remoteAction) + (isAvailable(.curtain, in: context) ? [.curtain] : [])
+        let computer = computerCommands(in: context)
         if !computer.isEmpty {
             let title = String(localized: "On the Computer", bundle: #bundle)
             groups.append(SessionCommandGroup(id: .computer, kind: .section(title), commands: computer))
@@ -617,6 +632,36 @@ public enum SessionCommandCatalog {
 
     /// Whether More's View menu starts with the zoom commands.
     public static func viewMenuIncludesZoom(_ plan: ToolbarPlan?) -> Bool { plan?.showsZoom != true }
+
+    private static func computerCommands(in context: SessionCommandContext) -> [SessionCommand] {
+        context.remoteActions.map(SessionCommand.remoteAction) + (isAvailable(.curtain, in: context) ? [.curtain] : [])
+    }
+
+    // MARK: Menu bar
+
+    /// The Session menu's commands, in groups that it separates. What every session has stays in place
+    /// where it cannot be used, and without a session (`nil`).
+    public static func menuBarSession(in context: SessionCommandContext?) -> [[SessionCommand]] {
+        func offered(_ commands: SessionCommand...) -> [SessionCommand] {
+            context.map { context in commands.filter { isAvailable($0, in: context) } } ?? []
+        }
+        let displays: [SessionCommand] = context?.capabilities.contains(.displayChoice) == true ? [.view] : []
+        return [
+            [.desktopOnly, .fullScreen, .collapseControls],
+            [.toggleInputMode, .inputPanel, .editToolbar, .composeText] + offered(.dictate, .paste),
+            [.zoom],
+            displays + offered(.quality, .highDynamicRange, .pictureInPicture) + [.files, .mute],
+            [.disconnect],
+        ]
+    }
+
+    /// The Mac menu's commands, before the keyboard shortcuts. The curtain is there only where it can be
+    /// used: the menu bar has no room to say why not.
+    public static func menuBarComputer(in context: SessionCommandContext) -> [SessionCommand] {
+        var context = context
+        context.capabilities.formUnion(context.whenConnected)
+        return computerCommands(in: context).filter { $0 != .curtain || isEnabled($0, in: context) }
+    }
 
     // MARK: Keys row
 
@@ -676,6 +721,11 @@ public enum SessionCommandCatalog {
         commands += [OmarchyShortcut.fullScreen, .close, .menu].map(SessionCommand.omarchy).filter { isAvailable($0, in: context) }
         return commands
     }
+
+    /// Under the map of the workspaces.
+    public static func workspaceMapActions(in context: SessionCommandContext) -> [SessionCommand] {
+        [OmarchyShortcut.menu, .apps, .fullScreen, .float, .close].map(SessionCommand.omarchy).filter { isAvailable($0, in: context) }
+    }
 }
 
 /// What came of a command asked for.
@@ -718,6 +768,7 @@ extension SessionModel {
             if hearsSpeech { whenConnected.insert(.dictation) }
         }
         if isPictureInPictureAvailable { whenConnected.insert(.pictureInPicture) }
+        if features.curtain.isAvailable { whenConnected.insert(.curtainControl) }
         return SessionCommandContext(
             desktop: desktopKind, capabilities: capabilities, whenConnected: whenConnected, remoteActions: features.remoteActions,
             isWindowed: uiState.isWindowed, isDeckDocked: uiState.isDeckDocked,
@@ -752,8 +803,8 @@ extension SessionModel {
     }
 
     /// Carries out a command that acts at once, if the session can at this moment, whatever a button
-    /// or a saved command was made for. Menus (Paste, View, Quality, Keyboard Shortcuts, Keys,
-    /// Connection) act through their items instead.
+    /// or a saved command was made for. Menus (On-Screen Input, Paste, View, Quality, Keyboard Shortcuts,
+    /// Keys, Connection) act through their items instead.
     @discardableResult
     public func run(_ command: SessionCommand) -> CommandResult {
         let context = commandContext
@@ -790,7 +841,7 @@ extension SessionModel {
         case .desktopPage(let page):
             // The lower half always shows a panel.
             if !isOn(command) { setDeckPage(page) } else if uiState.isDeckDocked { setDeckPage(.keyboard) } else { setInputPanel(.hidden) }
-        case .paste, .view, .quality, .keyboardShortcuts, .pinnedKeys, .connection: return .unavailable
+        case .inputPanel, .paste, .view, .quality, .keyboardShortcuts, .pinnedKeys, .connection: return .unavailable
         }
         return .done
     }

@@ -326,6 +326,9 @@ public final class SessionUIState {
     var dockedKeys: Set<KeyCode> = []
     /// A finger has used the deck's trackpad in this session.
     public internal(set) var hasUsedDeckTrackpad = false
+    /// A finger holds a modifier in the bar above the system keyboard, which then does not scroll: a thumb
+    /// that drifts would let go of it.
+    public internal(set) var isAccessoryModifierHeld = false
     /// The user chose full screen: no bars and no system overlays. Kept across sessions.
     public internal(set) var isFullScreen: Bool
     /// The app's window is smaller than the screen (iPad). A session in a window is always shown

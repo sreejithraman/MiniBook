@@ -236,6 +236,27 @@ private func heard(_ text: String, final isFinal: Bool = true, _ start: Double, 
         #expect(session.receivedInput.last == .text("quit"))
     }
 
+    /// Whether it has gone down yet or not.
+    @Test(arguments: [true, false])
+    func aModifierUnderAFingerIsLetGoSoWordsAreNotShortcuts(isHeld: Bool) async throws {
+        let engine = ManualDictation()
+        var fixture = try Fixture()
+        fixture.dictation = engine
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        model.startDictation()
+        engine.send(.listening)
+        try await waitUntil { model.dictation?.phase == .listening }
+        model.touchAccessoryKey(.leftCommand, .began)
+        if isHeld { try await waitUntil { model.hasHeldKeys } }
+        engine.send(heard("quit", 0, 1))
+        try await waitUntil { model.inputTally.typed == "quit" }
+        model.touchAccessoryKey(.leftCommand, .ended)
+        #expect(session.receivedInput.contains(.text("quit")) && !session.receivedInput.contains { $0.key?.key == .q })
+        #expect(!model.hasHeldKeys && model.uiState.modifiers.isEmpty)
+    }
+
     @Test func aMicrophoneThatClosesByItselfSettlesThenSaysWhy() async throws {
         let engine = ManualDictation()
         var fixture = try Fixture()

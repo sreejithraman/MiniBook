@@ -20,10 +20,41 @@ made from the section for its version, so write entries as plain text for tester
   can only tell this about SSH, not about Screen Sharing.
 - Computers set up to be woken are no longer sent a wake message when they're already on but refuse
   the connection, so MiniBook tells you sooner.
+- If a computer refuses the connection over Tailscale, MiniBook now says so within about ten seconds. It
+  no longer waits up to half a minute for the computer's other address, nor sends it a wake message
+  first.
+- While MiniBook waits for a sleeping computer it has just woken, the connecting screen now says
+  Waking… instead of Contacting computer….
+- Fixed: if you chose Sleep on the Apps page just as the connection that shows the Mac's apps had ended,
+  the session ended although the Mac was still awake. Now it goes on, and you can choose Sleep again
+  once the apps are back.
+- Fixed: if the session ended while the Mac was falling asleep, the connection for files stayed open
+  until you tapped Close.
+- Fixed: if you chose Sleep and then opened the same Mac again straight away, from the library or with
+  Siri, a widget or a control, MiniBook could end on Disconnected. Now it connects again. If the Mac is
+  set up to be woken, MiniBook waits up to ten seconds for it to fall asleep, then wakes it.
+- The Computers widget and the Connect control now let iOS hide your computers' names while your iPhone
+  or iPad is locked. For the widget, this follows what you allow when locked in Settings, under Face ID
+  & Passcode or Touch ID & Passcode. Connecting still asks you to unlock first.
+- If a shortcut connects to a computer you've since deleted, it now asks you to choose one that's saved
+  in MiniBook. Before, the question said only Computer.
 - On an iPhone Duo folded like a laptop, holding ⌘, ⌥, ⌃, ⇧, fn or Super on the Mac keyboard now
   applies to every key you tap until you lift, not only the first, and to clicks on the trackpad. A
   quick tap still applies to the next key only. Holding one and lifting without pressing anything
   else no longer leaves it on. To try it: hold ⌘ and tap C, then V.
+- Holding ⌘, ⌥, ⌃, ⇧, fn or Super in the bar above the iOS keyboard works the same way now: it applies
+  to every key you tap, there or on the keyboard, until you lift. A quick tap still applies to the next
+  key only, and Paste now counts as that key. To try it: show the keyboard in a session, hold ⌘ in the
+  bar and tap C, then V.
+- Fixed: with quick, overlapping fingers, a modifier could be lost. On the Mac keyboard, one you tap while
+  another key is still down now applies to the next key. One you hold and lift a moment early still
+  applies to the key or trackpad click you had already started, including a two-finger tap.
+- Fixed: a very quick key combination on the bar above the iOS keyboard, such as ⌘ with →, could send the
+  arrow without ⌘ and leave ⌘ on for the next key. Swiping the bar still works as before.
+- Fixed: on an iPad, the iOS keyboard's own key for hiding it left System Keyboard on in MiniBook, and a
+  hardware keyboard stopped typing until you tapped the button twice. Now System Keyboard goes off, you
+  can go on typing, and one tap brings the keyboard back. The same goes if iOS closes the keyboard by
+  itself.
 - Fixed: if you started sliding from the Mac's apps button and it was cancelled straight away, the Mac
   could still switch to the last app. Now the Mac's app switcher is closed first.
 - If Move Left a Space or Move Right a Space on your toolbar can't work because the shortcut is turned
@@ -42,6 +73,19 @@ made from the section for its version, so write entries as plain text for tester
   what you typed so that you can try again.
 - If you turn on Require Face ID for a computer and type a new password over the saved one before
   saving, MiniBook asks for Face ID once.
+- App icons on the Apps page now show at once when you connect to a saved Mac again, instead of loading each
+  time. MiniBook keeps them on your device, out of backups, and deletes them when you delete the Mac, change
+  its address or turn Show Apps off.
+- The Mac's battery and Sleep are now on the Apps page also where there's only room for its row of keys.
+- More now has Applications, under On the Computer, which opens the Mac's Applications panel. In Edit
+  Toolbar you can put it on the toolbar too. On macOS 15 and earlier it should open Launchpad instead,
+  but we haven't been able to try that. If you have such a Mac, let us know what it does.
+- In More, Show Apps and Show Windows now say that they use SSH, and Curtain Mode says why it isn't
+  available. Both were meant to before, but iOS left them out.
+- For a computer set to View Only, Keyboard Shortcuts in More is now dimmed, like everything else there
+  that you can't use.
+- VoiceOver now tells you about every file that couldn't be sent or received. A second one that failed
+  shortly after the first could go unsaid.
 
 ## 1.2.0
 

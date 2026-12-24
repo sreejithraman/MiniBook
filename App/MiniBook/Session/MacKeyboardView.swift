@@ -74,10 +74,9 @@ struct MacKeyboardView: View {
     private func keyCap(_ key: MacKeyboardLayout.Key, pressed: Bool) -> some View {
         if session.isOmarchyMenuKey(key) {
             KeyCap(
-                accessibilityName: OmarchyShortcut.menu.shortcut.title,
+                accessibilityName: SessionCommand.omarchy(.menu).title,
                 pressed: pressed,
-                onPress: { session.pressDeckKey(key) },
-                hold: .tapOnly
+                press: { session.pressDeckKey(key) }
             ) {
                 Image(.omarchy)
             }
@@ -89,8 +88,10 @@ struct MacKeyboardView: View {
                 tone: key.role == .character ? .character : .control,
                 accessibilityName: session.deckAccessibilityName(for: key),
                 pressed: pressed,
-                onPress: { session.pressDeckKey(key) },
-                hold: .remoteKey { session.keyUp(key.key) }
+                press: {
+                    session.pressDeckKey(key)
+                    session.keyUp(key.key)
+                }
             ) {
                 if case .system(let system) = key.role {
                     SystemKeyLegend(systemImage: system.systemImage, functionLabel: key.label,

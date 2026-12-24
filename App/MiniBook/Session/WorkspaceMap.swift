@@ -142,18 +142,27 @@ struct WorkspaceMap: View {
 
     private var actions: some View {
         HStack(spacing: Self.spacing) {
-            action(.menu, title: "Menu", icon: Image(.omarchy))
-            action(.apps, title: "Apps", icon: Image(systemName: "square.grid.2x2"))
-            action(.fullScreen, title: "Full", icon: Image(systemName: "arrow.up.left.and.arrow.down.right"))
-            action(.float, title: "Float", icon: Image(systemName: "macwindow.on.rectangle"))
-            action(.close, title: "Close", icon: Image(systemName: "xmark"))
+            ForEach(SessionCommandCatalog.workspaceMapActions(in: session.commandContext), id: \.self) { action($0) }
         }
         .buttonStyle(KeyCapButtonStyle())
         .frame(height: WorkspaceMapLayout.actionsHeight)
     }
 
-    private func action(_ action: OmarchyShortcut, title: LocalizedStringKey, icon: Image) -> some View {
-        Button { act { session.perform(action) } } label: {
+    /// A short name, for five beside each other, and a symbol as the desktop's own pages have.
+    private func face(of command: SessionCommand) -> (title: LocalizedStringKey, icon: Image) {
+        switch command {
+        case .omarchy(.menu): ("Menu", Image(.omarchy))
+        case .omarchy(.apps): ("Apps", Image(systemName: "square.grid.2x2"))
+        case .omarchy(.fullScreen): ("Full", Image(systemName: command.systemImage ?? ""))
+        case .omarchy(.float): ("Float", Image(systemName: "macwindow.on.rectangle"))
+        case .omarchy(.close): ("Close", Image(systemName: command.systemImage ?? ""))
+        default: (LocalizedStringKey(command.title), Image(systemName: command.systemImage ?? ""))
+        }
+    }
+
+    private func action(_ command: SessionCommand) -> some View {
+        let (title, icon) = face(of: command)
+        return Button { act { session.run(command) } } label: {
             // Beside the picture there is only room for the icon.
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 6) {
@@ -165,9 +174,9 @@ struct WorkspaceMap: View {
             .font(.system(size: 15, weight: .medium))
             .padding(.horizontal, 4)
         }
-        .accessibilityLabel(action.shortcut.title)
-        .accessibilityShowsLargeContentViewer { Label { Text(action.shortcut.title) } icon: { icon } }
-        .accessibilityIdentifier("map-\(action)")
+        .accessibilityLabel(command.mapTitle)
+        .accessibilityShowsLargeContentViewer { Label { Text(command.mapTitle) } icon: { icon } }
+        .accessibilityIdentifier(command.mapIdentifier ?? "")
     }
 
     private func act(_ body: () -> Void) {

@@ -868,7 +868,7 @@ struct GestureEngine: Sendable, Hashable {
     }
 
     /// A two-finger tap's click, held back for a possible double tap, goes out now.
-    private mutating func firePendingSecondaryClick(_ context: inout InteractionContext, _ out: inout [InteractionEffect]) {
+    mutating func firePendingSecondaryClick(_ context: inout InteractionContext, _ out: inout [InteractionEffect]) {
         guard let pending = pendingSecondaryClick else { return }
         pendingSecondaryClick = nil
         secondaryClick(at: pending.position, &context, &out)

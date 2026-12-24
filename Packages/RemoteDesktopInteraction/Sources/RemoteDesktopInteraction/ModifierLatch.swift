@@ -102,6 +102,8 @@ public struct ModifierLatch: Sendable, Hashable, Codable {
 
     /// Only keys that are not off, so equal latches compare equal.
     private var states: [Slot: State] = [:]
+    /// The one-shot keys that a key now down went out with.
+    private var used: Set<Slot> = []
 
     public init() {}
 
@@ -142,32 +144,47 @@ public struct ModifierLatch: Sendable, Hashable, Codable {
         let slot = Slot(modifier, side)
         let wasDown = states[slot] != nil
         states[slot] = newState == .off ? nil : newState
+        used.remove(slot)
         let isDown = newState != .off
         guard wasDown != isDown, let key = modifier.key(on: slot.side) else { return [] }
         let others = activeModifiers.subtracting([modifier.keyModifier(on: slot.side), .function])
         return [KeyEvent(key: key, modifiers: others, phase: isDown ? .down : .up)]
     }
 
-    /// Call after a non-modifier key stroke or a click went out: releases the one-shot modifiers and
+    /// Call when a non-modifier key goes down on its own, so that its key-up releases these one-shot
+    /// modifiers and not one tapped while it was down.
+    public mutating func useOneShots() {
+        used = Set(states.filter { $0.value == .oneShot }.keys)
+    }
+
+    /// Call when a non-modifier key comes up: releases the one-shot modifiers that were there when a key
+    /// went down (``useOneShots()``). Returns the key-up events to send.
+    @discardableResult
+    public mutating func consumeUsedOneShots() -> [KeyEvent] {
+        let used = used
+        return release { slot, _ in used.contains(slot) }
+    }
+
+    /// Call after a whole key stroke or a click went out: releases the one-shot modifiers and
     /// keeps the locked ones. Returns the key-up events to send.
     @discardableResult
     public mutating func consumeOneShots() -> [KeyEvent] {
-        release { $0 == .oneShot }
+        release { $1 == .oneShot }
     }
 
     /// Releases everything. Returns the key-up events to send.
     @discardableResult
     public mutating func releaseAll() -> [KeyEvent] {
-        release { _ in true }
+        release { _, _ in true }
     }
 
-    private mutating func release(where shouldRelease: (State) -> Bool) -> [KeyEvent] {
+    private mutating func release(where shouldRelease: (Slot, State) -> Bool) -> [KeyEvent] {
         var events: [KeyEvent] = []
         // Reverse of the order a person would press them, like letting go of a chord.
         for modifier in Modifier.allCases.reversed() {
             for side in Side.allCases.reversed() {
                 let current = state(of: modifier, side: side)
-                guard current != .off, shouldRelease(current) else { continue }
+                guard current != .off, shouldRelease(Slot(modifier, side), current) else { continue }
                 events += setState(.off, for: modifier, side: side)
             }
         }

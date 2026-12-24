@@ -99,7 +99,8 @@ final class SystemSurfaceChecks: XCTestCase {
         if shortcuts.buttons["Continue"].waitForExistence(timeout: 5) { shortcuts.buttons["Continue"].tap() }
         dismissSystemAlerts()
         if shortcuts.buttons["BackButton"].waitForExistence(timeout: 3) { shortcuts.buttons["BackButton"].tap() }
-        shortcuts.buttons["MiniBook"].waitToExist().tap()
+        // A button on an iPhone, a row of the sidebar on an iPad.
+        label("MiniBook", in: shortcuts).waitToExist().tap()
         return shortcuts
     }
 
@@ -163,6 +164,8 @@ final class SystemSurfaceChecks: XCTestCase {
     @MainActor
     func test4Widget() {
         let springboard = springboard
+        // iOS suspends Shortcuts behind other apps, and looking into a suspended app fails the test.
+        shortcuts.terminate()
         dismissDialog()
         XCUIDevice.shared.press(.home)
         // A long press on an empty part of the Home Screen starts editing it.
@@ -302,11 +305,10 @@ final class SystemSurfaceChecks: XCTestCase {
         let top = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.005))
         top.press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.7)))
         capture("5-control-center", of: springboard)
+        // Control Center fills an iPhone's screen, and is a column down one side of an iPad's.
+        let page = springboard.otherElements["cc-root-folder-view"].waitToExist()
         let add = springboard.buttons["Add a Control"]
-        if !add.waitForExistence(timeout: 8) {
-            // A long press on an empty part of Control Center starts editing it.
-            springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)).press(forDuration: 1.5)
-        }
+        if !add.waitForExistence(timeout: 8) { springboard.buttons["Add Controls"].waitToExist().tap() }
         add.waitToExist()
         // Remove controls an earlier run left, by their minus badge.
         let placed = springboard.icons["Connect to Computer"]
@@ -319,15 +321,18 @@ final class SystemSurfaceChecks: XCTestCase {
         search.tap()
         search.typeText("MiniBook")
         capture("5-control-gallery", of: springboard)
-        springboard.buttons["world.sree.minibook.connect-computer"].waitToExist().tap()
+        // Until its preview has loaded, the control has another name and a tap on it does nothing.
+        springboard.buttons.matching(NSPredicate(format: "identifier == 'world.sree.minibook.connect-computer' AND label == 'Connect'"))
+            .firstMatch.waitToExist().tap()
         springboard.buttons["Choose"].waitToExist().tap()
         capture("5-control-choose", of: springboard)
         label("Studio Mac", in: springboard).waitToExist().tap()
         capture("5-control-configured", of: springboard)
         // Tapping outside the card places the control; tapping outside again stops editing.
-        springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.82)).tap()
+        let outside = page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.82))
+        outside.tap()
         capture("5-control-placed", of: springboard)
-        springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.82)).tap()
+        outside.tap()
         let control = springboard.buttons.matching(identifier: "world.sree.minibook.connect-computer")
         XCTAssertEqual(control.count, 1)
         let configured = control.matching(NSPredicate(format: "label == 'Studio Mac'")).firstMatch

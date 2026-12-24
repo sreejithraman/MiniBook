@@ -843,7 +843,6 @@ final class ARDControl: SessionControl {
 }
 
 /// What a Mac's Dock does for a keysym of Apple's own, whatever the Mac's keyboard shortcuts are.
-/// Launchpad is left out: its keysym opens the Applications panel that replaced it in macOS 26.
 final class ARDActions: RemoteActions {
     private weak let core: ARDSessionCore?
 
@@ -854,6 +853,7 @@ final class ARDActions: RemoteActions {
     static let keysyms: [RemoteAction: UInt32] = [
         .missionControl: X11Keysym.appleMissionControl,
         .appExpose: X11Keysym.appleAppExpose,
+        .launchpad: X11Keysym.appleLaunchpad,
         .showDesktop: X11Keysym.appleShowDesktop,
     ]
 

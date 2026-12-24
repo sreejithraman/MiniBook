@@ -53,6 +53,10 @@ public final class SessionModel: Identifiable {
         public var network: NetworkSurroundings = .quiet
         /// Shared by the sessions, since a closed one is followed by a new one.
         public var recentStreams = RecentStreams()
+        /// Shared likewise.
+        public var recentSleeps = RecentSleeps()
+        /// Where the icons of a saved Mac's apps are kept; `nil` keeps them only for the session.
+        var appIcons: AppIconStore?
         /// Where the computer seems to be on this network, by the name it advertises.
         public var nearbyEndpoint: @MainActor (ComputerConfiguration) -> Endpoint? = { _ in nil }
         /// Recognises speech for live dictation; `nil` where the device cannot.
@@ -171,6 +175,9 @@ public final class SessionModel: Identifiable {
     public let desk: HyprlandDesk
     /// The apps running on a Mac, while there is SSH to see them with.
     public let macDesk: MacDesk
+    private var desks: [any Desk] { [desk, macDesk] }
+    /// The one that gets the connection, if there is one to see this computer's desktop with.
+    private var shownDesk: any Desk { showsAppsPage ? macDesk : desk }
     /// The remote folder being looked at, while file access is ready. Kept here so that closing and
     /// reopening the Files sheet returns to the same place.
     public private(set) var fileBrowser: RemoteFileBrowserModel?
@@ -181,9 +188,10 @@ public final class SessionModel: Identifiable {
     @ObservationIgnored public let renderer = DisplayRenderer()
     /// The shown display again, for Picture in Picture.
     @ObservationIgnored public let pictureInPictureFeed = PictureInPictureFeed()
-    /// Pastes bringing this device's clipboard over, and the input that arrived meanwhile.
-    @ObservationIgnored private var pastesInFlight = 0
-    @ObservationIgnored private var heldDuringPaste: [HeldInput] = []
+    /// Pastes bringing this device's clipboard over, oldest first. They go one at a time.
+    @ObservationIgnored private var pastesOnTheirWay: [PasteOnItsWay] = []
+    /// An ended session's hold up nothing in the next.
+    private var isPasteOnItsWay: Bool { pastesOnTheirWay.last?.attempt == attempt }
     /// The session runs on a rung that does not speak the computer's own protocol
     /// (``ConnectionLadder/Outcome/usesOwnProtocol``).
     @ObservationIgnored private var isOnFallbackRung = false
@@ -242,7 +250,6 @@ public final class SessionModel: Identifiable {
     @ObservationIgnored private var pointerInterpreter = PointerInterpreter()
     /// Every key currently held, on screen or on a hardware keyboard.
     private var keyboard = KeyboardState()
-    @ObservationIgnored private var pendingModifiers: [ModifierLatch.Modifier: () -> Void] = [:]
     /// Repeats the held key; ends by itself once that key is up.
     @ObservationIgnored private var keyRepeat: Task<Void, Never>?
     @ObservationIgnored private var activeShortcut: ActiveShortcut?
@@ -272,6 +279,12 @@ public final class SessionModel: Identifiable {
     /// while the app was in the background, until the user asks to connect again: a Mac that
     /// stopped answering meanwhile may have been put to sleep on purpose.
     @ObservationIgnored private var mayWake = true
+    /// How often the user has asked to connect again.
+    @ObservationIgnored private var timesAsked = 0
+    /// ``sleepMac()`` has not come to an end yet.
+    @ObservationIgnored private var isSleepOnItsWay = false
+    /// The user has asked for the Mac since ``sleepMac()``, with the session still there.
+    @ObservationIgnored private var isWantedAfterSleep = false
     /// The app is in the background: nothing is drawn.
     @ObservationIgnored public private(set) var isInBackground = false
     /// Nobody can see the session: the app is in the background without Picture in Picture (or it is
@@ -400,18 +413,18 @@ public final class SessionModel: Identifiable {
             self.learnWakeAddress(over: shell)
             self.learnModel(over: shell)
         }
-        desk.onConnectionLost = { [weak self] loss, worked in self?.windowConnectionLost(loss, worked: worked) }
+        for desk in desks {
+            desk.onConnectionLost = { [weak self] loss, worked in self?.windowConnectionLost(loss, worked: worked) }
+        }
+        macDesk.savedIcons = { [weak self] in self?.savedIcons }
         macDesk.pressArrow = { [weak self] in _ = self?.perform($0.shortcut) }
-        macDesk.areKeysHeldUp = { [weak self] in (self?.pastesInFlight ?? 0) > 0 }
+        macDesk.areKeysHeldUp = { [weak self] in self?.isPasteOnItsWay ?? false }
         macDesk.onNoWay = { [weak self] in self?.explainSteps() }
         macDesk.onNotReached = { [weak self] in
             self?.show(SessionBanner(
                 kind: .information, title: String(localized: "Couldn’t Go to That Space", bundle: #bundle),
                 message: String(localized: "The Mac was busy or didn’t answer in time. Try again.", bundle: #bundle)
             ))
-        }
-        macDesk.onConnectionLost = { [weak self] loss, worked in
-            self?.windowConnectionLost(loss == .closed ? .closed : .silent, worked: worked)
         }
         wantsWindows = savedDefaults?.bool(forKey: wantsWindowsKey) ?? false
         for desktop in DesktopKind.allCases {
@@ -579,6 +592,7 @@ public final class SessionModel: Identifiable {
         }
         // Never on a redial of a session that ended, however it ended: see ``mayWake``.
         let wakesFirst = mayWake && reconnectAttempt == nil
+        let timeToSleep = dependencies.recentSleeps.timeLeft(for: computerID, at: clock.uptime)
         let needsPane = configuration.display == .fitToDevice
         let needsScreen = isHDREnabled && configuration.mode != .standard
         connectTask = Task { [weak self] in
@@ -604,7 +618,7 @@ public final class SessionModel: Identifiable {
             let routes = configuration.routes(nearby: self?.nearbyEndpoint)
             do throws(ConnectionFailure) {
                 let connection = try await connector.connect(
-                    over: routes, options: options, isFirstContact: isFirstContact, wakesFirst: wakesFirst, prompts: broker
+                    over: routes, options: options, isFirstContact: isFirstContact, wakesFirst: wakesFirst, timeToSleep: timeToSleep, prompts: broker
                 ) { progress.yield($0) }
                 guard let self, self.attempt == token, !Task.isCancelled else {
                     if connection.outcome.session.info.mode == .highPerformance { streams.ended(with: computerID, at: clock.uptime) }
@@ -871,8 +885,7 @@ public final class SessionModel: Identifiable {
         let nearbyHost = route?.kind == .nearby ? route?.configuration.host : nil
         files.sessionConnected(computer: fileComputer ?? computer, nearbyHost: nearbyHost, tunnel: tunnel, builtIn: capabilities.fileTransfer.value)
         if files.isSignedIn {
-            desk.suspectConnection()
-            macDesk.suspectConnection()
+            for desk in desks { desk.suspectConnection() }
         }
         mayReopenWindows = true
         windowSignIn = nil
@@ -1235,9 +1248,8 @@ public final class SessionModel: Identifiable {
     }
 
     private func connectDesk() {
-        let shell = desktopShell
-        desk.connect(showsAppsPage ? nil : shell)
-        macDesk.connect(showsAppsPage ? shell : nil)
+        let shell = desktopShell, shown = shownDesk
+        for desk in desks { desk.connect(desk === shown ? shell : nil) }
     }
 
     /// Asks a saved Mac without a hardware address for its own, once SSH is signed in to it, so
@@ -1281,7 +1293,18 @@ public final class SessionModel: Identifiable {
             wantsWindows = false
             savedDefaults?.set(false, forKey: wantsWindowsKey)
             connectDesk()
+            macDesk.forgetIcons()
+            dependencies.appIcons?.removeAll(of: computer.id)
         }
+    }
+
+    /// Only for a computer still saved where this session found it, and only while the user has its apps
+    /// showing and so can turn them off. A tunnel's connection shows them unasked.
+    private var savedIcons: AppIconStore.Shelf? {
+        guard wantsWindows, files.isSignedIn, let store = dependencies.appIcons,
+              dependencies.repository?.record(id: computer.id)?.configuration.remoteDesktopRoute == computer.remoteDesktopRoute
+        else { return nil }
+        return AppIconStore.Shelf(store: store, computer: computer.id)
     }
 
     /// The user has the windows showing. Kept for later sessions once it has worked.
@@ -1332,7 +1355,7 @@ public final class SessionModel: Identifiable {
             }
             await self?.files.waitUntilSettled()
             guard let self, self.attempt == token, !Task.isCancelled else { return }
-            let works = self.showsAppsPage ? await self.macDesk.look() : await self.desk.look()
+            let works = await self.shownDesk.look()
             guard self.attempt == token, !Task.isCancelled else { return }
             self.windowSignIn = nil
             if works {
@@ -1465,7 +1488,7 @@ public final class SessionModel: Identifiable {
     /// The connection borrowed for windows is gone, most often since the app was away. Windows that
     /// had worked on it are opened again, and so are those kept from before a reconnect, which may
     /// have been lost along with the session. One just opened that never worked would only fail again.
-    private func windowConnectionLost(_ loss: HyprlandDesk.Loss, worked: Bool) {
+    private func windowConnectionLost(_ loss: DeskLoss, worked: Bool) {
         // The tunnel's carries the session, which notices for itself.
         guard files.isSignedIn else { return }
         // A file on its way is better evidence than one command without an answer.
@@ -1596,21 +1619,49 @@ public final class SessionModel: Identifiable {
     /// left open or dialled again until the user connects.
     public func sleepMac() {
         guard canSleepMac, let session else { return }
+        let asked = timesAsked
+        isWantedAfterSleep = false
+        isSleepOnItsWay = true
+        // Known from the start: the session can be closed, and another opened, before the Mac has answered.
+        let (sleeps, id, clock) = (dependencies.recentSleeps, computer.id, dependencies.clock)
+        sleeps.told(id, at: clock.uptime)
         Task { [weak self] in
-            await self?.macDesk.sleep { self?.endAsleep(session) }
+            var isAsleep = false
+            await self?.macDesk.sleep {
+                isAsleep = true
+                sleeps.told(id, at: clock.uptime)
+                // The user has asked for the Mac again since, which wakes it.
+                guard let self, self.timesAsked == asked else { return }
+                self.endAsleep(session)
+                self.connectIfWantedAfterSleep()
+            }
+            if !isAsleep { sleeps.forget(id) }
+            guard let self else { return }
+            isSleepOnItsWay = false
+            // Still up, or back: there is nothing to connect again.
+            if isAsleep, case .ended = phase {} else { isWantedAfterSleep = false }
         }
     }
 
+    /// The session goes with the Mac's sleep, and only connecting as the user asks wakes it. In the
+    /// background that waits for the return to the app.
+    private func connectIfWantedAfterSleep() {
+        guard isWantedAfterSleep, !mustNotDial, case .ended = phase else { return }
+        reconnect()
+    }
+
     /// The Mac that `asleep` was a session with has been put to sleep. The session may have been lost
-    /// meanwhile, and be on its way back.
+    /// meanwhile, and be on its way back, or over with the connection for Files still open.
     private func endAsleep(_ asleep: any RemoteSession) {
         switch phase {
         case .connected where session === asleep: break
-        case .reconnecting: break
-        default: return
+        case .connecting, .reconnecting, .ended, .failed: break
+        case .connected, .closed: return
         }
         connectTask?.cancel()
         connectTask = nil
+        networkWatch?.cancel()
+        networkWatch = nil
         attempt += 1
         heldReconnect = nil
         endResuming()
@@ -1691,11 +1742,21 @@ public final class SessionModel: Identifiable {
         startOver(asked: true)
     }
 
+    /// The user asked for the computer while its session was up or on its way back, from the library, Siri,
+    /// a widget or a control. Nothing to do, unless the Mac is on its way to sleep.
+    func askedForAgain() {
+        if isSleepOnItsWay { isWantedAfterSleep = true }
+    }
+
     /// Starts over. Only when the user asks may a computer that lost its session be woken: a Mac
     /// that stopped answering in a session may have been put to sleep from it.
     private func startOver(asked: Bool) {
         guard session == nil, connectTask == nil else { return }
-        if asked { mayWake = true }
+        if asked {
+            mayWake = true
+            timesAsked += 1
+            isWantedAfterSleep = false
+        }
         heldReconnect = nil
         endResuming()
         networkRetries = 0
@@ -1791,8 +1852,7 @@ public final class SessionModel: Identifiable {
         // The microphone is not left listening for a screen nobody sees.
         cancelDictation()
         // Not even Picture in Picture shows the windows' names.
-        desk.setPaused(true)
-        macDesk.setPaused(true)
+        for desk in desks { desk.setPaused(true) }
         holdWindowSignIn()
         updateDormancy()
         settlePictureInPicture()
@@ -1843,10 +1903,11 @@ public final class SessionModel: Identifiable {
         clipboard.setActive(true)
         updateDormancy()
         dialHeldReconnect()
-        desk.suspectConnection()
-        desk.setPaused(false)
-        macDesk.suspectConnection()
-        macDesk.setPaused(false)
+        connectIfWantedAfterSleep()
+        for desk in desks {
+            desk.suspectConnection()
+            desk.setPaused(false)
+        }
         reopenWindows()
         // The user may have been away to turn on Tailscale, or Wi-Fi.
         if wasInBackground, hasFailedToReachHost { startOver(asked: false) }
@@ -2290,6 +2351,7 @@ public final class SessionModel: Identifiable {
     /// Report when the accessory attaches to or leaves a window, independently of keyboard height.
     public func setKeyboardAccessoryVisible(_ visible: Bool) {
         uiState.keyboardAccessoryVisible = visible
+        if !visible { apply(deckTouches.cancelBar(at: dependencies.clock.uptime)) }
     }
 
     /// Folds the control strip into its handle, or opens it again. Kept for the next session.
@@ -2806,6 +2868,8 @@ public final class SessionModel: Identifiable {
             apply(effects)
             return
         }
+        // The stage may be using the deck's trackpad, whose own second tap the click waits for.
+        if externalDisplayMode != .externalOnly { sendWaitingClick() }
         runTouches(samples, on: surface)
     }
 
@@ -2827,6 +2891,7 @@ public final class SessionModel: Identifiable {
         }
         if uiState.deckTrackpadGrowth != deckTouches.growth { uiState.deckTrackpadGrowth = deckTouches.growth }
         if uiState.deckPressedKeys != deckTouches.pressedKeys { uiState.deckPressedKeys = deckTouches.pressedKeys }
+        if uiState.isAccessoryModifierHeld != deckTouches.holdsBarModifier { uiState.isAccessoryModifierHeld = deckTouches.holdsBarModifier }
         scheduleTimer()
     }
 
@@ -2834,12 +2899,14 @@ public final class SessionModel: Identifiable {
     public func pressDeckKey(_ key: MacKeyboardLayout.Key) {
         guard acceptsInput else { return }
         if isOmarchyMenuKey(key) {
-            perform(OmarchyShortcut.menu)
+            // Not through `run`, which settles the deck's touches: this may be one of them.
+            press(OmarchyShortcut.menu.shortcut)
+            desk.shortcutSent()
         } else if case .modifier(let modifier) = key.role {
             tapModifier(modifier, side: key.modifierSide)
         } else if case .system(let system) = key.role, !keyboard.modifiers.contains(.function) {
             // Once, however long it is held: it does not repeat.
-            perform(system.shortcut)
+            press(system.shortcut)
         } else {
             guard beginKeyPress(key.key, source: .onScreen) else { return }
         }
@@ -2854,6 +2921,49 @@ public final class SessionModel: Identifiable {
         keyDown(key.key)
         send(updateLatch { $0.setState(.off, for: modifier, side: key.modifierSide) })
         onDeckKey?(key.key)
+    }
+
+    /// A finger on a key of the bar above the system keyboard: down, lifted, or taken by the bar's scrolling.
+    /// The deck's rules decide what it comes to, so a modifier held there does what it does on the Mac
+    /// keyboard. How the finger moves is the scroll's business, so there is no movement to tell.
+    public func touchAccessoryKey(_ key: KeyCode, _ phase: TouchSample.Phase) {
+        let finger = DeckTouchRecognizer.barFinger(on: key), now = dependencies.clock.uptime
+        switch phase {
+        case .began:
+            guard acceptsInput else { return }
+            let modifier = ModifierLatch.Modifier.allCases.first { ($0.key ?? .function) == key }
+            deckTouches.press(
+                MacKeyboardLayout.Key(id: "bar-\(key.rawValue)", key: key, role: modifier.map { .modifier($0) } ?? .editing, label: "", accessibilityName: ""),
+                finger: finger, at: now
+            )
+            apply([])
+        case .moved: break
+        case .ended, .cancelled: apply(deckTouches.lift(finger: finger, cancelled: phase == .cancelled, at: now))
+        }
+    }
+
+    /// Before anything that did not come from the deck's own touches or the bar's is sent: a modifier under
+    /// a finger there goes with it, and nothing done before it is left waiting.
+    @discardableResult
+    private func settleTouches() -> Bool {
+        sendWaitingClick()
+        let effects = deckTouches.makeWayForOtherInput(at: dependencies.clock.uptime)
+        if !effects.isEmpty { apply(effects) }
+        return !effects.isEmpty
+    }
+
+    /// The click of a two-finger tap waits for a possible second tap. A modifier that goes down or up
+    /// meanwhile would be missing from it, or be added to it, and anything else sent would overtake it.
+    /// Pointing elsewhere calls this first: within its own step the click would let go of its button.
+    private func sendWaitingClick() {
+        guard !deckTrackpad.isIdle else { return }
+        interact(relative: true, fromDeck: true) { deckTrackpad.sendWaitingClick(context: &$0) }
+    }
+
+    /// A step of the mouse or the Pencil.
+    private func point(_ body: (inout InteractionContext) -> [InteractionEffect]) {
+        sendWaitingClick()
+        interact(relative: false, body)
     }
 
     private func runTouches(_ samples: [TouchSample], on surface: TouchSurface) {
@@ -2893,9 +3003,10 @@ public final class SessionModel: Identifiable {
     public func cancelGestures() {
         fileDrags.inputWillBeReleased(everything: false)
         let keyUps = deckTouches.reset()
-        for case .keyUp(let key) in keyUps { keyUp(key.key) }
+        for case .keyUp(let key) in keyUps { endKeyPress(key.key, source: .onScreen) }
         if uiState.deckTrackpadGrowth != 0 { uiState.deckTrackpadGrowth = 0 }
         if !uiState.deckPressedKeys.isEmpty { uiState.deckPressedKeys = [] }
+        if uiState.isAccessoryModifierHeld { uiState.isAccessoryModifierHeld = false }
         for surface in [TouchSurface.stage, .deck] {
             run(on: surface) { interpreter, context in interpreter.cancel(context: &context) }
         }
@@ -2909,7 +3020,7 @@ public final class SessionModel: Identifiable {
         case (.deck, _),
              (.stage, .trackpad) where externalDisplayMode == .externalOnly:
             // The deck always has a trackpad. The stage shares it when the monitor has the picture.
-            interact(relative: true) { context in
+            interact(relative: true, fromDeck: surface == .deck) { context in
                 var interpreter: any GestureInterpreter = deckTrackpad
                 defer { deckTrackpad = interpreter as? TrackpadInterpreter ?? deckTrackpad }
                 return body(&interpreter, &context)
@@ -2944,7 +3055,9 @@ public final class SessionModel: Identifiable {
     /// `relative`: the input moves the pointer from where it is (a trackpad), so it goes on with the
     /// display the pointer is on, which may be the one on the monitor. Otherwise the input points at
     /// the device's display, and the pointer comes back to it if the input moved it.
-    private func interact(relative: Bool, _ body: (inout InteractionContext) -> [InteractionEffect]) {
+    ///
+    /// `fromDeck`: ``deckTouches`` has already settled which modifiers go with it.
+    private func interact(relative: Bool, fromDeck: Bool = false, _ body: (inout InteractionContext) -> [InteractionEffect]) {
         let onMonitor = relative ? monitorPointerDisplay : nil
         var context = InteractionContext(
             viewport: onMonitor.map(monitorViewport(for:)) ?? uiState.viewport,
@@ -2971,15 +3084,14 @@ public final class SessionModel: Identifiable {
         var pressed = hadButtons
         for effect in effects {
             switch effect {
-            case .input(.scroll(var scroll)) where !pendingModifiers.isEmpty
+            case .input(.scroll(var scroll)) where !fromDeck
                 && scroll.momentumPhase == .none && (scroll.phase == .began || scroll.phase == .none):
-                commitAccessoryModifiers()
-                scroll.modifiers = keyboard.modifiers
+                if settleTouches() { scroll.modifiers = keyboard.modifiers }
                 deliver(.scroll(scroll))
             case .input(let event):
                 // Mouse, Pencil and finger clicks share this path. Hover and cancelled touches do not press.
                 if case .pointer(let pointer) = event, !pointer.buttons.isEmpty {
-                    if !pressed { commitAccessoryModifiers() }
+                    if !pressed, !fromDeck { settleTouches() }
                     pressed = true
                 }
                 deliver(event)
@@ -3046,17 +3158,17 @@ public final class SessionModel: Identifiable {
 
     /// The system pointer moved over the remote display (hover, or a drag with buttons held).
     public func pointerMoved(to location: ViewPoint) {
-        interact(relative: false) { pointerInterpreter.move(to: location, context: &$0) }
+        point { pointerInterpreter.move(to: location, context: &$0) }
     }
 
     /// The complete set of mouse buttons now held.
     public func pointerButtons(_ buttons: PointerButtons, at location: ViewPoint) {
-        interact(relative: false) { pointerInterpreter.setButtons(buttons, at: location, context: &$0) }
+        point { pointerInterpreter.setButtons(buttons, at: location, context: &$0) }
     }
 
     /// A step of a wheel or trackpad scroll. `delta` is in view points.
     public func pointerScrolled(by delta: ViewVector, at location: ViewPoint, phase: ScrollEvent.Phase, isPrecise: Bool = true) {
-        interact(relative: false) { pointerInterpreter.scroll(by: delta, at: location, phase: phase, isPrecise: isPrecise, context: &$0) }
+        point { pointerInterpreter.scroll(by: delta, at: location, phase: phase, isPrecise: isPrecise, context: &$0) }
     }
 
     /// A trackpad pinch: zooms the view, sends nothing.
@@ -3066,7 +3178,7 @@ public final class SessionModel: Identifiable {
 
     /// One Apple Pencil sample: the tip is the pointer, touching is the primary button.
     public func pencil(_ sample: TouchSample) {
-        interact(relative: false) { pointerInterpreter.pencil(sample, context: &$0) }
+        point { pointerInterpreter.pencil(sample, context: &$0) }
     }
 
     private var nextGestureDeadline: Double? {
@@ -3235,7 +3347,7 @@ public final class SessionModel: Identifiable {
             // Dictated words are words: a modifier latched, held on a hardware keyboard or still down
             // from a shortcut would turn them into shortcuts (⌘Q). They are for the app in front.
             finishShortcut()
-            pendingModifiers.removeAll()
+            deckTouches.forgetModifiers()
             if !uiState.modifiers.isEmpty { send(updateLatch { $0.releaseAll() }) }
             if !keyboard.hardwareModifiers.subtracting(.capsLock).isEmpty { sendKeyPresses(keyboard.releaseAll()) }
             insertText(text)
@@ -3264,23 +3376,23 @@ public final class SessionModel: Identifiable {
     /// Text from the software keyboard, an input method or dictation.
     public func insertText(_ text: String) {
         guard acceptsInput, !text.isEmpty else { return }
-        commitAccessoryModifiers()
-        send(translator.events(forInsertedText: text, modifiers: uiState.modifiers.activeModifiers))
+        settleTouches()
+        send(translator.events(forInsertedText: text, modifiers: keyboard.onScreenModifiers))
         consumeOneShotModifiers()
     }
 
     public func deleteBackward() {
         guard acceptsInput else { return }
-        commitAccessoryModifiers()
-        send(translator.eventsForDeleteBackward(modifiers: uiState.modifiers.activeModifiers))
+        settleTouches()
+        send(translator.eventsForDeleteBackward(modifiers: keyboard.onScreenModifiers))
         consumeOneShotModifiers()
     }
 
-    /// One press of a non-character key (Escape, Tab, arrows), with the latched modifiers.
+    /// One press of a non-character key (Escape, Tab, arrows), with the modifiers latched or held on screen.
     public func pressKey(_ key: KeyCode) {
         guard acceptsInput else { return }
-        commitAccessoryModifiers()
-        send(translator.stroke(key, modifiers: uiState.modifiers.activeModifiers))
+        settleTouches()
+        send(translator.stroke(key, modifiers: keyboard.onScreenModifiers))
         consumeOneShotModifiers()
     }
 
@@ -3291,11 +3403,18 @@ public final class SessionModel: Identifiable {
     @discardableResult
     public func perform(_ shortcut: Shortcut) -> Bool {
         guard acceptsInput else { return false }
+        settleTouches()
+        return press(shortcut)
+    }
+
+    @discardableResult
+    private func press(_ shortcut: Shortcut) -> Bool {
+        sendWaitingClick()
         if macDesk.isChangingApps, [MacShortcut.hide, .quit].map(\.shortcut).contains(where: { $0.key == shortcut.key && $0.modifiers == shortcut.modifiers }) {
             return false
         }
         let chord: (press: [InputEvent], release: [InputEvent]), modifiersUp: [InputEvent]
-        if let active = activeShortcut, active.keepsControl, shortcut.modifiers == .leftControl, pendingModifiers.isEmpty {
+        if let active = activeShortcut, active.keepsControl, shortcut.modifiers == .leftControl {
             active.timer?.cancel()
             activeShortcut = nil
             send(active.keyUp)
@@ -3303,7 +3422,6 @@ public final class SessionModel: Identifiable {
             modifiersUp = active.modifiersUp + updateLatch { $0.consumeOneShots() }
         } else {
             finishShortcut()
-            commitAccessoryModifiers()
             chord = shortcut.chord(holding: keyboard.modifiers)
             // Reserve one-shot modifiers for this chord before another press can see them.
             modifiersUp = chord.release.dropFirst() + updateLatch { $0.consumeOneShots() }
@@ -3365,7 +3483,6 @@ public final class SessionModel: Identifiable {
         // Shift held or latched would go the other way, and Option or Control make another shortcut of
         // it. A scroll still coasting would end it.
         cancelGestures()
-        pendingModifiers.removeAll()
         if !uiState.modifiers.isEmpty { send(updateLatch { $0.releaseAll() }) }
         sendKeyPresses(keyboard.releaseAll())
         send([.key(KeyEvent(key: .leftCommand, phase: .down))])
@@ -3449,16 +3566,18 @@ public final class SessionModel: Identifiable {
         charactersIgnoringModifiers: String? = nil,
         source: KeyboardState.Source = .onScreen
     ) {
+        if key.modifier == nil { settleTouches() }
         _ = beginKeyPress(key, characters: characters, charactersIgnoringModifiers: charactersIgnoringModifiers, source: source)
     }
 
     private func beginKeyPress(_ key: KeyCode, characters: String? = nil,
                                charactersIgnoringModifiers: String? = nil, source: KeyboardState.Source) -> Bool {
         guard acceptsInput else { return false }
-        if key.modifier == nil { commitAccessoryModifiers() }
+        sendWaitingClick()
         let events = keyboard.keyDown(key, characters: characters, charactersIgnoringModifiers: charactersIgnoringModifiers, source: source)
         guard !events.isEmpty else { return false }
         sendKeyPresses(events)
+        if key.modifier == nil, uiState.modifiers.hasOneShots { uiState.modifiers.useOneShots() }
         if KeyboardState.repeats(key) { startRepeating(key, source: source) }
         return true
     }
@@ -3478,11 +3597,16 @@ public final class SessionModel: Identifiable {
         }
     }
 
-    /// The matching key-up. Releasing a non-modifier key uses up one-shot modifiers.
+    /// The matching key-up. Releasing a non-modifier key uses up the one-shot modifiers it went down with.
     public func keyUp(_ key: KeyCode, source: KeyboardState.Source = .onScreen) {
+        if key.modifier != nil { sendWaitingClick() }
+        endKeyPress(key, source: source)
+    }
+
+    private func endKeyPress(_ key: KeyCode, source: KeyboardState.Source) {
         let events = keyboard.keyUp(key, source: source)
         sendKeyPresses(events)
-        if !events.isEmpty, key.modifier == nil { consumeOneShotModifiers() }
+        if !events.isEmpty, key.modifier == nil, uiState.modifiers.hasOneShots { send(updateLatch { $0.consumeUsedOneShots() }) }
     }
 
     /// The hardware keyboard's caps-lock state, as last seen on a key event.
@@ -3530,8 +3654,8 @@ public final class SessionModel: Identifiable {
         if !uiState.modifiers.isEmpty || hasHeldKeys { releaseAllInput() }
         for event in translator.events(forInsertedText: password, modifiers: []) { deliver(event, isSecret: true) }
         // Counted when it has gone: behind a paste on its way, it waits with its events.
-        if pastesInFlight > 0 {
-            heldDuringPaste.append(.passwordEnd)
+        if isPasteOnItsWay {
+            pastesOnTheirWay[pastesOnTheirWay.count - 1].inputAfter.append(.passwordEnd)
         } else {
             inputTally.notePassword()
         }
@@ -3623,8 +3747,7 @@ public final class SessionModel: Identifiable {
         guard let text, !text.isEmpty, clipboard.isAvailable else {
             // Nothing to bring over: the remote machine pastes what it has.
             let keys = pasteKeys()
-            send(keys.events)
-            if keys.usesOneShots { consumeOneShotModifiers() }
+            send(keys.press + keys.modifiersUp)
             return
         }
         bringClipboardOver(text, changeCount: changeCount)
@@ -3636,60 +3759,51 @@ public final class SessionModel: Identifiable {
     private func bringClipboardOver(_ text: String, changeCount: Int?) {
         // The keys are settled now, while ⌘ is (or is not) held, not when the clipboard has arrived.
         let keys = pasteKeys()
-        pastesInFlight += 1
-        let token = attempt
-        Task { [weak self] in
-            guard let self else { return }
-            let sent: Bool
-            do {
-                try await self.clipboard.sendPasted([ClipboardItem(text: text)], changeCount: changeCount)
-                sent = true
-            } catch {
-                sent = false
+        pastesOnTheirWay.append(PasteOnItsWay(text: text, changeCount: changeCount, keys: keys.press, attempt: attempt))
+        send(keys.modifiersUp)
+        guard pastesOnTheirWay.count == 1 else { return }
+        Task { [weak self] in await self?.sendPastes() }
+    }
+
+    /// Each paste's keys follow its own text, and the input done after it follows those.
+    private func sendPastes() async {
+        while let next = pastesOnTheirWay.first {
+            var hasArrived = false
+            if next.attempt == attempt {
+                hasArrived = (try? await clipboard.sendPasted([ClipboardItem(text: next.text)], changeCount: next.changeCount)) != nil
             }
-            self.pastesInFlight -= 1
-            if sent, self.attempt == token, self.acceptsInput {
-                for event in keys.events { self.transmit(event, isSecret: false) }
-                if keys.usesOneShots { self.consumeOneShotModifiers() }
+            let paste = pastesOnTheirWay.removeFirst()
+            guard paste.attempt == attempt, acceptsInput else { continue }
+            for event in hasArrived ? paste.keys : [] { transmit(event, isSecret: false) }
+            for input in paste.inputAfter {
+                switch input {
+                case .event(let event, let isSecret): transmit(event, isSecret: isSecret)
+                case .passwordEnd: inputTally.notePassword()
+                }
             }
-            self.releaseHeldInput()
         }
     }
 
-    /// ⌘V for the remote machine. If ⌘ is already down there (held on a hardware keyboard, or
-    /// latched on screen) only V is pressed, so ⌘ is not let go of under the user's finger.
-    private func pasteKeys() -> (events: [InputEvent], usesOneShots: Bool) {
+    /// ⌘V for the remote machine. If ⌘ is already down there (held, or latched on screen) only V is
+    /// pressed, so ⌘ is not let go of under the user's finger. The one-shot modifiers are this paste's from
+    /// now on, and come up after it.
+    private func pasteKeys() -> (press: [InputEvent], modifiersUp: [InputEvent]) {
         finishShortcut()
-        if keyboard.modifiers.hasCommand {
-            commitAccessoryModifiers()
-            let held = keyboard.modifiers
-            return ([
-                .key(KeyEvent(key: .v, charactersIgnoringModifiers: "v", modifiers: held, phase: .down)),
-                .key(KeyEvent(key: .v, charactersIgnoringModifiers: "v", modifiers: held, phase: .up)),
-            ], true)
+        settleTouches()
+        let held = keyboard.modifiers
+        let press: [InputEvent] = if held.hasCommand {
+            [.down, .up].map { .key(KeyEvent(key: .v, charactersIgnoringModifiers: "v", modifiers: held, phase: $0)) }
+        } else {
+            { $0.press + $0.release }(Shortcut(id: "paste", title: String(localized: "Paste", bundle: #bundle), category: .editing, modifiers: .leftCommand, key: .v).chord(holding: held))
         }
-        return (Shortcut(id: "paste", title: String(localized: "Paste", bundle: #bundle), category: .editing, modifiers: .leftCommand, key: .v).events, false)
-    }
-
-    /// While a modifier is touched in the scrolling row, a second input commits it before lift.
-    /// Pass nil on lift or scroll cancellation. A completed tap without a chord latches normally.
-    public func trackAccessoryModifier(_ modifier: ModifierLatch.Modifier, onChord: (() -> Void)?) {
-        pendingModifiers[modifier] = onChord
-    }
-
-    private func commitAccessoryModifiers() {
-        guard !pendingModifiers.isEmpty else { return }
-        for modifier in ModifierLatch.Modifier.allCases {
-            guard let consume = pendingModifiers.removeValue(forKey: modifier) else { continue }
-            consume()
-            tapModifier(modifier)
-        }
+        return (press, updateLatch { $0.consumeOneShots() })
     }
 
     /// A tap on a modifier key: off → next key only → locked → off. A full keyboard's right-hand
     /// keys pass `.right`, so the remote machine sees the right-hand key.
     public func tapModifier(_ modifier: ModifierLatch.Modifier, side: ModifierLatch.Side = .left) {
         guard acceptsInput else { return }
+        sendWaitingClick()
         send(updateLatch { $0.tap(modifier, side: side) })
     }
 
@@ -3742,11 +3856,21 @@ public final class SessionModel: Identifiable {
             break
         }
         noteForSpaces(event)
-        if pastesInFlight > 0 {
-            heldDuringPaste.append(.event(event, isSecret: isSecret))
+        if isPasteOnItsWay {
+            pastesOnTheirWay[pastesOnTheirWay.count - 1].inputAfter.append(.event(event, isSecret: isSecret))
             return
         }
         transmit(event, isSecret: isSecret)
+    }
+
+    private struct PasteOnItsWay {
+        let text: String
+        let changeCount: Int?
+        let keys: [InputEvent]
+        /// The session's when it was made.
+        let attempt: Int
+        /// What was done after it, and before the next paste.
+        var inputAfter: [HeldInput] = []
     }
 
     /// What waits for a paste on its way.
@@ -3808,27 +3932,12 @@ public final class SessionModel: Identifiable {
         macDesk.switchedApps()
     }
 
-    /// Sends what was held while pastes were on their way, once none is.
-    private func releaseHeldInput() {
-        guard pastesInFlight == 0, !heldDuringPaste.isEmpty else { return }
-        let held = heldDuringPaste
-        heldDuringPaste.removeAll()
-        guard acceptsInput else { return }
-        for item in held {
-            switch item {
-            case .event(let event, let isSecret): transmit(event, isSecret: isSecret)
-            case .passwordEnd: inputTally.notePassword()
-            }
-        }
-    }
-
     /// Lets go of every button and modifier, locally and on the remote machine.
     public func releaseAllInput() {
         releaseAllInput(notifyingRemote: true)
     }
 
     private func releaseAllInput(notifyingRemote: Bool) {
-        pendingModifiers.removeAll()
         finishShortcut(notifyingRemote: notifyingRemote)
         // A drag of this device's files over the picture holds the remote button too.
         fileDrags.dragExited()

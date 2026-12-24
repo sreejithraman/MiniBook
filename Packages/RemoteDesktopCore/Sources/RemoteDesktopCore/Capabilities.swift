@@ -328,6 +328,8 @@ public protocol SessionControl: Sendable {
 public enum RemoteAction: Sendable, Hashable, CaseIterable {
     case missionControl
     case appExpose
+    /// The computer's applications, to open one: Launchpad, or the Applications panel that took its
+    /// place in macOS 26. Its name here is part of what people have saved.
     case launchpad
     case showDesktop
     case lockScreen

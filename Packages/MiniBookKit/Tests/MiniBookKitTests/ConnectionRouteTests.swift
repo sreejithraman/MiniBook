@@ -124,6 +124,62 @@ private func unreachable() -> SimulationScenario {
         #expect(network.asked == [home])
     }
 
+    /// A race between two addresses that never moves on by the clock alone.
+    private func race(
+        _ routes: [ConnectionRoute], clock: any AppClock = StuckClock(), isOnTailscale: Bool = true, reach: @escaping @Sendable (Endpoint) async throws -> Void
+    ) async -> RouteConnector.Race {
+        await RouteConnector(
+            ladder: ConnectionLadder(registry: BackendRegistry(), transports: SimulatedTransportFactory()),
+            network: NetworkSurroundings(hasTailscaleAddress: { isOnTailscale }, reach: reach), clock: clock
+        ).firstReachable(of: routes)
+    }
+
+    private func routes(_ host: String, _ awayHost: String) -> [ConnectionRoute] {
+        var computer = ComputerConfiguration(host: host)
+        computer.awayHost = awayHost
+        return computer.routes(nearby: nil)
+    }
+
+    /// The computer itself refused, so what doesn't answer elsewhere is no use waiting for.
+    @Test(.timeLimit(.minutes(1)), arguments: [(home, away), (away, home), (home, "100.101.102.103")])
+    func aRefusalOverTailscaleEndsTheWaitForASilentAddress(saved: String, other: String) async {
+        let tailscale = TailscaleAddress.matches(saved) ? saved : other
+        let race = await race(routes(saved, other), clock: BriefHeadStart()) { endpoint in
+            if endpoint.host == tailscale { throw TransportError.refused }
+            try await Task.sleep(for: .seconds(600))
+        }
+        #expect(race.reached == nil)
+        #expect(race.failures.map(\.failure) == [.refused(host: tailscale)])
+    }
+
+    /// Slower than the refusal, but there: the other address still gets its moment.
+    @Test func anAddressThatAnswersJustAfterARefusalIsUsed() async {
+        let race = await race(routes(away, home)) { endpoint in
+            if endpoint.host == away { throw TransportError.refused }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        #expect(race.reached?.configuration.host == home)
+    }
+
+    /// Another machine can have the saved address here, and a router refuse at a public one: neither
+    /// is the computer's word, and the address that is slow to answer may be the way to it.
+    /// Nor is one at an address like Tailscale's while this device isn't on it: a carrier may use the same.
+    @Test(arguments: [(home, away, home), (home, "home.example.com", "home.example.com"), (home, "100.101.102.103", "100.101.102.103")])
+    func aRefusalThatMayBeAnothersWaitsForTheOtherAddress(saved: String, other: String, refusing: String) async {
+        let race = await race(routes(saved, other), clock: BriefHeadStart(), isOnTailscale: !refusing.hasPrefix("100.")) { endpoint in
+            if endpoint.host == refusing { throw TransportError.refused }
+            try await Task.sleep(for: .milliseconds(300))
+        }
+        #expect(race.reached != nil && race.reached?.configuration.host != refusing)
+    }
+
+    /// Any head start is over long before the slower address answers.
+    private struct BriefHeadStart: AppClock {
+        var now: Date { Date() }
+        var uptime: Double { ProcessInfo.processInfo.systemUptime }
+        func sleep(for duration: Duration) async throws { try await Task.sleep(for: .milliseconds(5)) }
+    }
+
     @Test func aComputerSavedBeforeAwayAddressesStillDecodes() throws {
         var computer = ComputerConfiguration(host: home)
         let before = try JSONEncoder().encode(computer)
@@ -246,6 +302,16 @@ private func unreachable() -> SimulationScenario {
     /// Away from home with Screen Sharing off, the computer was reached, and it is what to put right.
     @Test func aRefusalIsSaidRatherThanAnotherAddressBeingSilent() async throws {
         let fixture = try fixture(StubNetwork(refusing: [away], down: [home]))
+        let model = fixture.makeModel()
+        model.start()
+        #expect(try await failure(of: model) == .refused(host: away))
+    }
+
+    /// The same, where the saved address says nothing at all: that isn't waited out.
+    @Test func aRefusalIsSaidWithoutWaitingForASilentAddress() async throws {
+        let network = StubNetwork(refusing: [away])
+        network.isTailscaleUp = true
+        let fixture = try fixture(network)
         let model = fixture.makeModel()
         model.start()
         #expect(try await failure(of: model) == .refused(host: away))

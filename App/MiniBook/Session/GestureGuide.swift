@@ -57,9 +57,7 @@ struct GestureGuide: View {
                         if session.showsWorkspaceStrip {
                             instruction("rectangle.split.3x1", "Workspaces", "Tap a window to go to it, or drag it to another workspace. Slide up from the trackpad to use the whole panel as one.")
                         }
-                        instruction("command", "Modifier Keys", session.uiState.isDeckDocked
-                            ? "Hold one while you tap other keys. Or tap it once for the next key, twice to lock, and again to release."
-                            : "Tap once for the next key, twice to lock, and again to release.")
+                        instruction("command", "Modifier Keys", "Hold one while you tap other keys. Or tap it once for the next key, twice to lock, and again to release.")
                         instruction("square.and.pencil", "Compose Text", "Type or dictate on this device, then tap Send to type the finished text on the computer.")
                         if !session.computer.isDemo {
                             instruction("list.clipboard", "Paste", "Tap the clipboard in the toolbar to paste from this device, or to enter the computer’s password or another one. As you type, tap the clipboard above the keyboard; passwords are in More beside it. Tap ⌘V below the trackpad to paste from the computer’s clipboard.")

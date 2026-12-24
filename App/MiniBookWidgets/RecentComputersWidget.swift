@@ -110,6 +110,9 @@ struct RecentComputersView: View {
 
 private struct ComputerButton: View {
     var computer: ComputerSummary
+    /// Has `privacy` in the version iOS shows while the device is locked, if its owner hides private
+    /// content then.
+    @Environment(\.redactionReasons) private var redactionReasons
 
     var body: some View {
         Button(intent: ConnectComputerIntent(computer: ComputerEntity(computer))) {
@@ -122,6 +125,7 @@ private struct ComputerButton: View {
                     .font(.subheadline.weight(.medium))
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
+                    .privacySensitive()
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.horizontal, 8)
@@ -129,7 +133,14 @@ private struct ComputerButton: View {
             .background(.background.opacity(0.6), in: .rect(cornerRadius: 12))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(Text("Connect to \(computer.name)", comment: "A computer's button in the Computers widget, for VoiceOver."))
+        .accessibilityLabel(label)
+    }
+
+    private var label: Text {
+        // Hiding the text doesn't hide it here.
+        redactionReasons.contains(.privacy)
+            ? Text("Connect to Computer", comment: "A computer's button in the Computers widget, for VoiceOver, while its name is hidden because the device is locked.")
+            : Text("Connect to \(computer.name)", comment: "A computer's button in the Computers widget, for VoiceOver.")
     }
 }
 

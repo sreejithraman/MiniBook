@@ -93,9 +93,9 @@ extension XCUIApplication {
 
     /// An item of the open More menu, scrolled into view: a phone is too short for the whole menu.
     func menuItem(_ title: String, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
-        // A key pinned to the toolbar can have the same name.
+        // A key pinned to the toolbar can have the same name. What stands under an item is in its label too.
         func row(_ title: String) -> XCUIElement {
-            buttons.matching(NSPredicate(format: "label == %@ AND NOT identifier BEGINSWITH 'pinned-'", title)).firstMatch
+            buttons.matching(NSPredicate(format: "(label == %@ OR label BEGINSWITH %@) AND NOT identifier BEGINSWITH 'pinned-'", title, title + ", ")).firstMatch
         }
         let item = row(title)
         let landmarks = ["Touch Mode", "Full Screen", "Compose Text…", "Desktop Only", "Mission Control", "Lock Screen", "Keyboard Shortcuts"]
@@ -192,10 +192,17 @@ extension XCUIApplication {
         buttons[item.rawValue].firstMatch
     }
 
+    /// Skips the rest of a test, from its first hardware key on, where no app ever gets one. Later
+    /// simulators have to show for themselves whether they still lose them.
+    func requireHardwareKeys() throws {
+        if #available(iOS 27.2, *) { return }
+        let isDuo = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] == "iPhone19,4"
+        try XCTSkipIf(isDuo, "The iPhone Duo simulator (iOS 27.1) gives apps no hardware keys from a test. What came before them passed.")
+    }
+
     /// Types a plain "b" at the remote computer and makes sure it arrived. The simulators lose the
-    /// first hardware key after a launch (the first ⌘ combination on iOS 26.1, any first key on the
-    /// iPhone Duo's iOS 27.1), so the key is pressed again until one gets through. Afterwards the
-    /// session has seen exactly one key press.
+    /// first hardware key after a launch (the first ⌘ combination on iOS 26.1), so the key is pressed
+    /// again until one gets through. Afterwards the session has seen exactly one key press.
     func typeFirstHardwareKey(file: StaticString = #filePath, line: UInt = #line) {
         for _ in 0..<3 {
             typeKey("b", modifierFlags: [])
@@ -287,6 +294,23 @@ extension XCUIApplication {
         key.waitToExist().tap()
     }
 
+    /// Sets a computer in the library to be only watched.
+    func makeViewOnly(_ name: String) {
+        buttons["computer-\(name)"].waitToExist().press(forDuration: 1.0)
+        buttons["Edit"].waitToExist().tap()
+        element("address").waitToExist()
+        let connection = staticTexts["Connection"]
+        for _ in 0..<4 where !connection.isHittable { swipeUp() }
+        connection.waitToExist().tap()
+        // On an iPad's short sheet the form has not made it until it is near.
+        let viewOnly = switches["View Only"]
+        for _ in 0..<4 where !viewOnly.waitForExistence(timeout: 1) || !viewOnly.isHittable { swipeUp() }
+        viewOnly.switches.firstMatch.tap()
+        XCTAssertEqual(viewOnly.value as? String, "1")
+        buttons["Save"].tap()
+        XCTAssertTrue(buttons["Save"].waitForNonExistence(timeout: 5))
+    }
+
     /// Opens the toolbar's editor from More.
     func openToolbarEditor() {
         showControls()
@@ -299,12 +323,15 @@ extension XCUIApplication {
     @discardableResult
     func scrollEditor(to element: XCUIElement, up: Bool = false, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
         let list = collectionViews.firstMatch.waitToExist()
-        for _ in 0..<40 where !(element.exists && element.isHittable) {
+        let bar = navigationBars["Edit Toolbar"]
+        // A row under the title bar, or partly above the screen, can count as hittable too.
+        func isShown() -> Bool { element.exists && element.isHittable && element.frame.minY >= bar.frame.maxY }
+        for _ in 0..<40 where !isShown() {
             // Off the rows' handles, which would take the finger.
             let start = list.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: up ? 0.3 : 0.75))
             start.press(forDuration: 0.02, thenDragTo: list.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: up ? 0.75 : 0.3)))
         }
-        XCTAssertTrue(element.exists && element.isHittable, "\(element) is not in the editor", file: file, line: line)
+        XCTAssertTrue(isShown(), "\(element) is not in the editor", file: file, line: line)
         return element
     }
 
@@ -321,6 +348,21 @@ extension XCUIElement {
     func waitForValue(containing text: String, timeout: TimeInterval = 15) -> Bool {
         let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS %@", text), object: self)
         return XCTWaiter().wait(for: [expectation], timeout: timeout) == .completed
+    }
+
+    /// Waits until the element is where `isThere` says and has stopped moving. What a finger moved
+    /// springs to its place after the finger has lifted, later still on a busy Mac.
+    func waitForFrame(_ place: String, timeout: TimeInterval = 10, file: StaticString = #filePath, line: UInt = #line,
+                      where isThere: (CGRect) -> Bool) {
+        var last: CGRect?
+        let deadline = Date().addingTimeInterval(timeout)
+        repeat {
+            let now = exists ? frame : nil
+            if let now, now == last, isThere(now) { return }
+            last = now
+            Thread.sleep(forTimeInterval: 0.2)
+        } while Date() < deadline
+        XCTFail("\(self) is not \(place): \(last.map { "\($0)" } ?? "gone")", file: file, line: line)
     }
 
     @discardableResult

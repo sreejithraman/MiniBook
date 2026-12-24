@@ -65,7 +65,8 @@ choose **More → Disconnect**.
   in More. During a transfer, tap the progress ring to open Files. Disconnect is in More and in
   the computer's menu.
 - **Fold like a laptop.** Type on the Mac keyboard and use the trackpad below the space bar.
-  The switch at the end of the toolbar expands the trackpad or brings back the keys. Tap the computer
+  The switch at the end of the toolbar expands the trackpad or brings back the keys. While the
+  keyboard shows, the toolbar leaves out the keys it has, and dims as you type. Tap the computer
   at the start to check the connection or disconnect. In **Settings → Mac Keyboard**, choose
   whether to preview characters, feel a tap or hear a click as you type.
 - **Unfold for the desktop.** Choose **More → Desktop Only** to fit the whole Mac, hide the keyboard

@@ -498,11 +498,40 @@ private struct Seeded: RandomNumberGenerator {
             effects = send(&deck, modifier, click)
         } else {
             #expect(send(&deck, modifier).isEmpty)
-            #expect(deck.nextDeadline == 1.3, "a finger that stays is not tapping")
+            #expect(deck.nextDeadline == 1 + GestureConfiguration().longPressDuration, "a finger that stays is not tapping")
             effects = send(&deck, click)
         }
         #expect(keys(effects) == ["up leftCommand"] && trackpad(effects).map(\.phase) == [.ended])
         if case .trackpad = effects.last { Issue.record("the modifier went up ahead of the click") }
+    }
+
+    /// The trackpad takes a finger for a tap for longer than a key does.
+    @Test func aSlowTrackpadTapKeepsAModifierThatLiftsFirst() {
+        var deck = recognizer()
+        let pad = ViewPoint(x: layout.trackpadRegions[0].midX, y: layout.trackpadRegions[0].midY)
+        _ = send(&deck, sample(.began, on("leftCommand"), at: 0, finger: 1))
+        _ = deck.advance(to: 0.3)
+        _ = send(&deck, sample(.began, pad, at: 1, finger: 2))
+        #expect(send(&deck, sample(.ended, on("leftCommand"), at: 1.1, finger: 1)).isEmpty)
+        #expect(deck.advance(to: 1.4).isEmpty)
+        let click = send(&deck, sample(.ended, pad, at: 1.44, finger: 2))
+        #expect(keys(click) == ["up leftCommand"] && trackpad(click).map(\.phase) == [.ended])
+        if case .trackpad = click.last { Issue.record("the modifier went up ahead of the click") }
+        #expect(deck.nextDeadline == nil)
+    }
+
+    /// A finger that drifted on its key may still be tapping it: with ⌘ about to go, it types it now.
+    @Test func aKeyWhoseFingerDriftedKeepsAModifierThatLiftsFirst() {
+        var deck = recognizer()
+        _ = send(&deck, sample(.began, on("leftCommand"), at: 0, finger: 1))
+        _ = deck.advance(to: 0.3)
+        _ = send(&deck, sample(.began, on("c"), at: 1, finger: 2))
+        _ = send(&deck, sample(.moved, on("c", dx: 14), at: 1.02, finger: 2))
+        #expect(send(&deck, sample(.ended, on("leftCommand"), at: 1.05, finger: 1)).isEmpty)
+        _ = send(&deck, sample(.began, on("x"), at: 1.08, finger: 3))
+        #expect(keys(send(&deck, sample(.ended, on("x"), at: 1.12, finger: 3))) == ["down c", "up c", "up leftCommand", "down x", "up x"])
+        #expect(send(&deck, sample(.ended, on("c", dx: 14), at: 1.15, finger: 2)).isEmpty, "typed already")
+        #expect(deck.nextDeadline == nil && deck.pressedKeys.isEmpty)
     }
 
     @Test func theKeysComeBackUnderAHeldModifierOnceTheTrackpadsFingerLifts() {
@@ -568,7 +597,8 @@ private struct Seeded: RandomNumberGenerator {
             time += Double.random(in: 0.005...0.2, using: &random)
             advance()
             let finger = fingers.keys.sorted().randomElement(using: &random)
-            switch Int.random(in: 0..<10, using: &random) {
+            switch Int.random(in: 0..<11, using: &random) {
+            case 10: apply(deck.makeWayForOtherInput(at: time))
             case 0..<4 where fingers.count < 5:
                 // Two fingers do not fit on one key.
                 let free = ids.filter { id in !fingers.values.contains { frame(id).contains($0) } && !down.contains(id) }

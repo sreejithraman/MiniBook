@@ -58,6 +58,20 @@ private func keys(_ events: [InputEvent]) -> [KeyEvent] {
         #expect(latch.consumeOneShots().isEmpty)
     }
 
+    @Test func aKeyUsesUpOnlyTheOneShotsItWentDownWith() {
+        var latch = ModifierLatch()
+        latch.useOneShots()
+        latch.tap(.shift)
+        #expect(latch.consumeUsedOneShots().isEmpty, "tapped while the key was down")
+        latch.useOneShots()
+        latch.tap(.option)
+        #expect(latch.consumeUsedOneShots().map(\.key) == [.leftShift])
+        latch.useOneShots()
+        for _ in 0..<3 { latch.tap(.option) }   // locked, off, and on again
+        #expect(latch.consumeUsedOneShots().isEmpty)
+        #expect(latch.state(of: .option) == .oneShot)
+    }
+
     @Test func functionStaysOnThisSide() {
         var latch = ModifierLatch()
         #expect(latch.tap(.function).isEmpty)

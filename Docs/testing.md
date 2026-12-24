@@ -118,7 +118,21 @@ A failure from this script is the test's or the app's, not left-over state. It k
 simulators, named "MiniBook UI Tests …", and gives each run a fresh clone of a template that has
 been through its first boot, so nothing from an earlier run, another test or someone's own use of a
 simulator carries over. Results are kept in `Artifacts/ui-tests/<device>/`; open one in Xcode for a
-failure's screenshots. What it cannot control, it checks:
+failure's screenshots.
+
+On a Mac that others use, give the script a booted simulator of your own, such as one leased from
+simlock, and the folder of its device set if that isn't Xcode's:
+
+```
+Scripts/ui-test.sh --device <udid> --set <device set> -only-testing:MiniBookUITests/SessionFlowTests
+```
+
+It then makes, boots, shuts down and deletes no simulator, and leaves DeviceHub and this Mac's
+clipboard settings alone. The simulator has to be booted already: `xcodebuild` boots one that isn't.
+Without a fresh clone, what an earlier run left on the simulator stays. Another run is refused only on
+the same simulator, but runs from one checkout share its build, so start a second with `--no-build`.
+
+What the script cannot control on its own simulators, it checks:
 
 - Run one UI test run at a time, with no other simulator booted. Two simulators, or one beside a
   virtual machine, make a Mac with 16 GB swap, and taps and waits then outlast the tests' timeouts.
@@ -134,8 +148,7 @@ failure's screenshots. What it cannot control, it checks:
   the simulators it was showing. Simulator.app syncs too: the script warns while it is open.
 - The script waits for the Mac's load to fall below one and a half times its number of cores before
   it starts the tests.
-- The iPhone Duo is not in the script's matrix: keys pressed from XCUITest never reach its simulator
-  (see below).
+- The iPhone Duo is not in the script's matrix, because its simulator loses hardware keys (see below).
 
 ```
 Scripts/screenshots.sh                  # every screen, light and dark, on each simulator in the review matrix
@@ -206,15 +219,18 @@ iOS 27.2 simulator. `simctl` has no command for either action.
   `Scripts/screenshots.sh` captures only its outer display. `-MiniBookFoldOverride` lays the
   session out as the app expects the system to when the device is partly open; these screenshots
   say "Simulated fold" on screen and in their file names.
-- Hardware key presses from XCUITest never arrive on the iPhone Duo simulator, so the tests that
-  press keys fail there. Run the suite on other simulators and only Duo-specific tests on the Duo.
+- Hardware key presses from XCUITest (`typeKey`) never arrive on the iPhone Duo simulator with iOS 27.1,
+  in Safari either. `typeText` works. A test that needs such a key checks what it can there, then
+  skips (`requireHardwareKeys`). Run it on another simulator too. Later versions haven't been checked.
 - XCUITest has no gesture that keeps one finger down while another taps. Its private event synthesiser
-  adds taps of its own and moves fingers it was told to keep still, so chords on the Mac keyboard are
-  covered by the package's `HeldModifierTests`.
+  adds taps of its own and moves fingers it was told to keep still, so chords on the Mac keyboard and on
+  the bar above the system keyboard are covered by the package's `HeldModifierTests`.
 - The iOS 27.0 iPad simulator crashes while tiling windows; `testDroppingFromTheFilesAppOntoTheMac`
   runs on an iOS 26 iPad.
 - Simulators share this Mac's network ports, so only one of them, or `minibookctl`, can hold a
   High Performance session at a time. The others get Standard.
+- A simulator has no passcode, so iOS never hides what a widget or a control marks as private there.
+  Whether the computers' names hide on the Lock Screen and in Control Center needs a locked device.
 - A hinge at an angle DeviceHub's poses do not offer, a real external monitor, HDR, a hardware
   keyboard on a Duo and hardware HEVC 4:4:4 decoding need a device.
 
@@ -318,17 +334,32 @@ clipboard test also replaces the clipboard of the Mac running the simulator.
 protocol reference's [System keys](protocol/apple-screen-sharing.md#system-keys)), opens Mission
 Control, Spotlight and the like and changes the volume and the display brightness for a moment, then
 puts them back. It runs only when asked, with `MINIBOOK_SYSTEM_KEY_CHECK=1 … Scripts/test.sh --live
---filter LiveSystemKeyCheck`. It writes its table and pictures of the Mac's screen to
-`MINIBOOK_SYSTEM_KEY_RESULTS`, one session per key. `MINIBOOK_SYSTEM_KEYS=1,3` checks only those
-rows, and `MINIBOOK_SYSTEM_KEY_MODE=high-performance` checks them on a virtual display in place of
-Standard. The last rows are the More menu's actions, performed as the app performs them; App Exposé
-and Show Desktop need a window open on the Mac. The volume and brightness keys need a shell to the
-Mac (`MINIBOOK_MAC_SHELL`) to read the setting and put it back; without a reading, as where a Mac
-reports no display brightness, they are not sent. Key codes need sealed input; without it they are
-not sent either, and the table says why. Do Not Disturb and Show Desktop are pressed again to turn
-them back; to set one back by hand after an interrupted run, check its row once with
-`MINIBOOK_SYSTEM_KEY_UNDO=0`. Judge the table by the pictures: a window becoming active can count as
-a change.
+--filter LiveSystemKeyCheck`, one session per key, and writes its table and pictures of the Mac's
+screen to `MINIBOOK_SYSTEM_KEY_RESULTS`. These choose what it does:
+
+- `MINIBOOK_SYSTEM_KEYS=1,3` checks only those rows. The last rows are the More menu's actions,
+  performed as the app performs them; App Exposé and Show Desktop need a window open on the Mac.
+- `MINIBOOK_SYSTEM_KEY_MODE=high-performance` checks them on a virtual display in place of Standard,
+  and `vnc` with the Mac as a plain VNC server.
+- `MINIBOOK_SYSTEM_KEY_UNDO=0`, with one row, leaves what the key did, all but the volume and
+  brightness. For a key judged by windows or Do Not Disturb (below), the table then says whether that
+  is still there once the session has ended. It also sets a toggle back by hand after an interrupted
+  run.
+
+A shell to the Mac (`MINIBOOK_MAC_SHELL`) lets the Mac itself say whether a key acted, and the
+table's "Judged by" column names what told:
+
+- The volume and brightness keys go by that setting. Without a reading, as where a Mac reports no
+  display brightness, they are not sent.
+- Mission Control, App Exposé, Applications and Spotlight go by the Dock's and Spotlight's windows on
+  the Mac's screen, and Show Desktop by the apps' windows too. A window becoming active isn't a
+  change.
+- Do Not Disturb goes by the Mac's own record of it, which needs "Allow full disk access for remote
+  users" in its Remote Login settings.
+
+The rest, and a key without a reading, go by the picture once it is still again. A screen that never
+comes to rest makes the row "unknown", which fails a row that has to act, or has to do nothing. Key
+codes need sealed input; without it they are not sent, and the table says why.
 
 ### Keeping credentials out of logs
 

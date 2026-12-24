@@ -585,6 +585,46 @@ private func centre(_ rect: PixelRect) -> PixelPoint {
         #expect(queue.items.last?.state == .failed(message: "File transfer is not available."))
     }
 
+    /// Each run that ends is told once, also when it ends as the one before it did, and when several end
+    /// before anyone has looked.
+    @Test func everyFailureIsToldOnce() async throws {
+        let (model, _) = try await connected { $0.transferRate = 1 }
+        let queue = model.transfers
+        queue.activityLinger = .seconds(600)
+        var told = queue.tally
+        #expect(queue.tally.outcome(since: told) == nil)
+        queue.upload(try staged("a.txt"))
+        try await waitUntil { queue.items.first?.state == .running }
+        #expect(queue.tally == told, "nothing is told of a run under way")
+        model.disconnect()
+        try await waitUntil { !queue.hasActiveTransfers }
+        #expect(queue.tally.outcome(since: told) == .failed(count: 1))
+        told = queue.tally
+        let shown = queue.activity
+        queue.upload(try staged("b.txt"))
+        #expect(queue.activity == shown, "the indicator looks no different")
+        #expect(queue.tally.outcome(since: told) == .failed(count: 1))
+        told = queue.tally
+        queue.upload(try staged("c.txt"))
+        queue.upload(try staged("d.txt"))
+        #expect(queue.tally.outcome(since: told) == .failed(count: 2))
+    }
+
+    @Test func whatArrivesIsToldAndWhatIsCancelledIsNot() async throws {
+        let (model, _) = try await connected()
+        let queue = model.transfers
+        let before = queue.tally
+        queue.upload(try staged("a.txt"))
+        queue.upload(try staged("b.txt"))
+        try await waitUntil { !queue.hasActiveTransfers }
+        #expect(queue.tally.outcome(since: before) == .finished(count: 2))
+        let after = queue.tally
+        queue.cancel(queue.upload(try staged("c.txt")))
+        try await waitUntil { !queue.hasActiveTransfers }
+        #expect(queue.tally.outcome(since: after) == nil)
+        model.disconnect()
+    }
+
     @Test func aFolderIsSetAsideWhole() throws {
         let root = FileManager.default.temporaryDirectory.appending(path: "FileDragTests-\(UUID().uuidString)")
         let folder = root.appending(path: "Trip")

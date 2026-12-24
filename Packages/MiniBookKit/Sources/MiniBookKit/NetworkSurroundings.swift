@@ -57,9 +57,10 @@ public struct NetworkSurroundings: Sendable {
     /// No Tailscale, a network that never changes, every address reachable, and every wake sent.
     public static let quiet = NetworkSurroundings()
 
-    /// A device whose Tailscale is as given, in a tailnet that knows every short name.
-    static func simulated(tailscale: TailscaleStatus) -> NetworkSurroundings {
-        var surroundings = quiet
+    /// A device whose Tailscale is as given, in a tailnet that knows every short name. With `isAsleep`
+    /// no address answers.
+    static func simulated(tailscale: TailscaleStatus, isAsleep: Bool = false) -> NetworkSurroundings {
+        var surroundings = isAsleep ? NetworkSurroundings(reach: { _ in throw TransportError.unreachable(detail: "") }) : quiet
         surroundings.hasTailscaleAddress = { tailscale == .connected }
         surroundings.fullTailscaleName = { host in
             TailscaleAddress.isInRange(host) ? "studio-mac.tail1234.ts.net" : "\(host.prefix { $0 != "." }).tail1234.ts.net"

@@ -7,7 +7,6 @@ import RemoteDesktopCore
 import AppleScreenSharing
 import VNCBackend
 import RemoteDesktopSimulated
-import SwiftData
 
 /// How the two panes of a session are laid out when a test stands in for the hinge.
 public enum FoldOverride: String, Sendable, Hashable {
@@ -50,6 +49,8 @@ public struct LaunchOptions: Sendable, Hashable {
     /// prints its trace to the console. Implied by UI-test mode.
     public var reportsDiagnostics: Bool { isUITestMode || wantsDiagnostics }
     private var wantsDiagnostics = false
+    /// Whether the computers and their sessions are simulated.
+    public var isSimulated: Bool { scenarioName != nil || isUITestMode }
 
     public enum Appearance: String, Sendable, Hashable {
         case light
@@ -116,7 +117,8 @@ public final class AppEnvironment {
         defaults: UserDefaults,
         repository: ComputerRepository,
         network: NetworkSurroundings = .quiet,
-        dictation: (any DictationEngine)? = nil
+        dictation: (any DictationEngine)? = nil,
+        appIcons: AppIconStore? = nil
     ) {
         self.options = options
         self.registry = registry
@@ -133,8 +135,10 @@ public final class AppEnvironment {
         let library = LibraryModel(repository: repository, secrets: secrets, discovery: discovery, clock: clock, owner: owner, network: network)
         self.library = library
         let ladder = ConnectionLadder(registry: registry, transports: transports)
+        repository.onForgotten = { appIcons?.removeAll(of: $0) }
         let isUITestMode = options.isUITestMode
         let recentStreams = RecentStreams()
+        let recentSleeps = RecentSleeps()
         let microphone = DictationMicrophone()
         sessions = SessionStore {
             var dependencies = SessionModel.Dependencies(
@@ -143,6 +147,8 @@ public final class AppEnvironment {
             dependencies.owner = owner
             dependencies.network = network
             dependencies.recentStreams = recentStreams
+            dependencies.recentSleeps = recentSleeps
+            dependencies.appIcons = appIcons
             dependencies.nearbyEndpoint = library.nearbyEndpoint(of:)
             dependencies.dictation = dictation
             dependencies.dictationMicrophone = microphone
@@ -166,31 +172,26 @@ public final class AppEnvironment {
 
     /// The environment for a launch: simulated when the arguments name a scenario or ask for UI-test
     /// mode, live otherwise.
-    public static func make(arguments: [String], pasteboard: any LocalPasteboard) async -> AppEnvironment {
+    public static func make(arguments: [String], pasteboard: any LocalPasteboard, store: ComputerStore = ComputerStore()) async -> AppEnvironment {
         let options = LaunchOptions(arguments: arguments)
-        if options.scenarioName != nil || options.isUITestMode {
+        if options.isSimulated {
             let setup = ScenarioCatalog.setup(named: options.scenarioName ?? ScenarioCatalog.defaultName)
                 ?? ScenarioCatalog.setup(named: ScenarioCatalog.defaultName)!
             // The simulated computer shares the real clipboard, so the paste paths can be exercised
             // end to end on a simulator.
             return await simulated(setup, options: options, pasteboard: pasteboard)
         }
-        return live(options: options, pasteboard: pasteboard)
+        return live(options: options, pasteboard: pasteboard, store: store)
     }
 
     /// The real thing: saved computers on disk, secrets and SSH keys in the Keychain, known hosts in
     /// Application Support, and the real back ends over a direct network path or an SSH tunnel.
     /// Computers nearby are found with Bonjour. The demo has its own local session.
-    public static func live(options: LaunchOptions = LaunchOptions(), pasteboard: any LocalPasteboard) -> AppEnvironment {
+    public static func live(options: LaunchOptions = LaunchOptions(), pasteboard: any LocalPasteboard, store: ComputerStore) -> AppEnvironment {
         let registry = liveRegistry(printsTrace: options.reportsDiagnostics)
-        let container: ModelContainer
-        do {
-            container = try ComputerRepository.makeContainer(inMemory: false)
-        } catch {
-            // A store that cannot be opened must not stop the app from launching; saved computers are
-            // unavailable for this run.
-            container = try! ComputerRepository.makeContainer(inMemory: true)
-        }
+        // A store that cannot be opened must not stop the app from launching; saved computers are
+        // unavailable for this run.
+        let repository = (try? store.repository()) ?? ComputerRepository(container: try! ComputerRepository.makeContainer(inMemory: true))
         let secrets = KeychainSecretStore()
         let ssh = SSHServices(
             connector: LiveSSHConnector(),
@@ -207,9 +208,11 @@ public final class AppEnvironment {
             pasteboard: pasteboard,
             clock: SystemClock(),
             defaults: .standard,
-            repository: ComputerRepository(container: container),
+            repository: repository,
             network: .live,
-            dictation: SpeechDictation()
+            dictation: SpeechDictation(),
+            // They would outlast computers that are gone with this run.
+            appIcons: repository.isPersistent ? AppIconStore() : nil
         )
     }
 
@@ -272,7 +275,7 @@ public final class AppEnvironment {
             clock: clock,
             defaults: defaults,
             repository: repository,
-            network: .simulated(tailscale: setup.tailscale),
+            network: .simulated(tailscale: setup.tailscale, isAsleep: setup.isAsleep),
             // Simulated sessions hear a scripted sentence, so dictation can be shown and tested
             // without a microphone.
             dictation: ScriptedDictation.demo

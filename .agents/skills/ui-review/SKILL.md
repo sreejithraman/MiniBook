@@ -11,8 +11,8 @@ and Screen Sharing on macOS for remote input conventions.
 
 Exercise the changed path in the actual app using the [simulated scenarios](../../../Docs/testing.md#testing-by-hand).
 For a regression, capture the failing state first when practical. Use the host's device tools and
-an assigned simulator. On a shared Mac, `Scripts/ui-test.sh` can quit DeviceHub and change clipboard
-sync. Use an isolated runner or an authorised session for that script.
+an assigned simulator. On a shared Mac, give `Scripts/ui-test.sh` that simulator with `--device`.
+Without it the script makes its own simulators, quits DeviceHub and changes clipboard sync.
 
 Choose checks based on the failure mode.
 

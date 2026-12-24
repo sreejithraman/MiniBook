@@ -694,21 +694,8 @@ final class ScreenshotTests: XCTestCase {
     @MainActor
     func testViewOnlyMoreMenu() {
         capture("85-view-only-more-menu") { app in
-            let card = app.buttons["computer-Studio Mac"].waitToExist()
-            card.press(forDuration: 1.0)
-            app.buttons["Edit"].waitToExist().tap()
-            app.element("address").waitToExist()
-            let connection = app.staticTexts["Connection"]
-            for _ in 0..<4 where !connection.isHittable { app.swipeUp() }
-            connection.waitToExist().tap()
-            // On an iPad's short sheet the form has not made it until it is near.
-            let viewOnly = app.switches["View Only"]
-            for _ in 0..<4 where !viewOnly.waitForExistence(timeout: 1) || !viewOnly.isHittable { app.swipeUp() }
-            viewOnly.switches.firstMatch.tap()
-            XCTAssertEqual(viewOnly.value as? String, "1")
-            app.buttons["Save"].tap()
-            XCTAssertTrue(app.buttons["Save"].waitForNonExistence(timeout: 5))
-            card.tap()
+            app.makeViewOnly("Studio Mac")
+            app.buttons["computer-Studio Mac"].tap()
             waitForSession(app)
             app.showControls()
             app.buttons["more-menu"].waitToExist().tap()
@@ -831,6 +818,19 @@ final class ScreenshotTests: XCTestCase {
             app.showControls()
             app.buttons["more-menu"].waitToExist().tap()
             XCTAssertTrue(app.element("show-windows").waitToExist().label.hasPrefix("Show Apps"))
+        }
+    }
+
+    /// Folded like a laptop, a small iPhone has room for the page's keys only.
+    @MainActor
+    func testMacAppsOnAShortDeck() {
+        capture("60c-session-mac-apps-short-deck", scenario: "mac-apps", autoConnect: true, extra: ["-MiniBookFoldOverride", "docked"]) { app in
+            app.element("desktop-zone").waitToExist(30).tap()
+            app.buttons["mac-apps-hide"].waitToExist()
+            app.buttons["more-menu"].waitToExist().tap()
+            app.element("show-windows").waitToExist().tap()
+            app.buttons["Trust"].firstMatch.waitToExist().tap()
+            app.element("mac-battery").waitToExist()
         }
     }
 

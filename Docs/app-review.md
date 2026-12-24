@@ -22,6 +22,10 @@ Information → Notes** when a version with the feature is submitted.
 > The iOS app contains the names only as the text of the script, and calls no private API on the iPhone
 > or iPad. If they aren't available, the page shows only the Space on screen, which public APIs provide.
 >
+> MiniBook keeps the icons of a saved Mac's running apps on the iPhone or iPad, so that the page fills in
+> at once next time. They are encrypted while the device is locked and left out of backups. They are deleted
+> when the user deletes that Mac, changes its address or turns Show Apps off.
+>
 > The user can also add Move Left a Space and Move Right a Space to the toolbar. If the page hasn't
 > already told MiniBook whether the Mac's shortcuts for these are on, tapping one makes MiniBook read
 > only that setting, at most once per session, or again after it has told the user they are off. This
