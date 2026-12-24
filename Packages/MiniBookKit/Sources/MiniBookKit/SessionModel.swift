@@ -402,7 +402,14 @@ public final class SessionModel: Identifiable {
         }
         desk.onConnectionLost = { [weak self] loss, worked in self?.windowConnectionLost(loss, worked: worked) }
         macDesk.pressArrow = { [weak self] in _ = self?.perform($0.shortcut) }
+        macDesk.areKeysHeldUp = { [weak self] in (self?.pastesInFlight ?? 0) > 0 }
         macDesk.onNoWay = { [weak self] in self?.explainSteps() }
+        macDesk.onNotReached = { [weak self] in
+            self?.show(SessionBanner(
+                kind: .information, title: String(localized: "Couldn’t Go to That Space", bundle: #bundle),
+                message: String(localized: "The Mac was busy or didn’t answer in time. Try again.", bundle: #bundle)
+            ))
+        }
         macDesk.onConnectionLost = { [weak self] loss, worked in
             self?.windowConnectionLost(loss == .closed ? .closed : .silent, worked: worked)
         }
@@ -1025,6 +1032,8 @@ public final class SessionModel: Identifiable {
         externalRenderer.stop()
         externalShownDisplay = nil
         session = nil
+        // The SSH connection may outlast this session, and the next one would press the rest of the keys.
+        macDesk.endTrip()
         commandsDown = []
         isSwitchingApps = false
         isRemoteScreenAsleep = false
@@ -1543,6 +1552,14 @@ public final class SessionModel: Identifiable {
     public func goToSpace(_ space: MacMap.Space.ID, bringing app: MacState.App.ID? = nil) {
         guard acceptsInput else { return }
         macDesk.go(to: space, bringing: app)
+    }
+
+    /// The display whose Space the map of them turns to: the one with the pointer, which is the one shown
+    /// here, or the one on the monitor once the pointer has gone across. The Mac's own keys for Spaces act on
+    /// that one too. Where it cannot be told which of the Mac's that is, as in one picture of all of them, it is
+    /// the first: always the same one, so that nothing done on the others turns the page.
+    public func followedDisplay(on map: MacMap) -> MacMap.Display {
+        pointerDisplay.flatMap { map.display(shownAs: $0.id, in: layout) } ?? map.displays[0]
     }
 
     /// Goes to the Space beside the one on screen, on the display with the pointer.
@@ -3717,6 +3734,7 @@ public final class SessionModel: Identifiable {
         default:
             break
         }
+        noteForSpaces(event)
         if pastesInFlight > 0 {
             heldDuringPaste.append(.event(event, isSecret: isSecret))
             return
@@ -3739,6 +3757,27 @@ public final class SessionModel: Identifiable {
         noteAppSwitch(event)
         // Whichever keyboard, button or gesture it came from.
         if case .key(let key) = event, key.phase == .down, key.modifiers.hasControl, key.key == .leftArrow || key.key == .rightArrow { macDesk.stepped() }
+    }
+
+    /// What the person does on the Mac on the way to a Space they tapped. Noted at once, though a paste may
+    /// hold it up: later nothing tells it from the keys pressed on the way.
+    private func noteForSpaces(_ event: InputEvent) {
+        switch event {
+        case .key(let key):
+            guard key.phase == .down else { break }
+            let isStep = key.modifiers.hasControl && (key.key == .leftArrow || key.key == .rightArrow)
+            macDesk.personActed(goesElsewhere: isStep || key.key == .tab && (key.modifiers.hasCommand || !commandsDown.isEmpty))
+        case .pointer(let pointer):
+            macDesk.pointerMoved(on: macDesk.map?.display(shownAs: pointer.display, in: layout)?.id)
+            if !pointer.buttons.isEmpty { macDesk.personActed() }
+        case .scroll(let scroll):
+            // One from before the tap may still be running out.
+            if scroll.momentumPhase == .none { macDesk.personActed() }
+        case .text, .gesture, .touch:
+            macDesk.personActed()
+        case .releaseAll:
+            break
+        }
     }
 
     /// ⌘Tab, whichever keyboards its keys are on: from the Tab until every ⌘ is up again, when the app

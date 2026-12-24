@@ -20,6 +20,12 @@ made from the section for its version, so write entries as plain text for tester
 - If Move Left a Space or Move Right a Space on your toolbar can't work because the shortcut is turned
   off on the Mac, MiniBook now says so and where to turn it on, as the Apps page does. It can
   only tell for a Mac whose apps you see on the Apps page.
+- On a Mac with two displays, the Spaces on the Apps page now follow the display you're looking at in
+  MiniBook, and turn to its Space when you choose the other display. A Space that changes on the other
+  display, or while you're scrolling through them, no longer moves the page.
+- Fixed: on a Mac with two displays, a quick second tap on another Space could be ignored while the
+  pointer was still moving to the first one's display. The Mac now goes to the last Space you tapped,
+  and MiniBook tells you if it couldn't get there.
 - On an Omarchy desktop, the button that changes workspace and the button for the Workspaces page no
   longer look the same. The first shows # until MiniBook knows your workspace's number, and until
   then VoiceOver calls it Workspace Switcher.

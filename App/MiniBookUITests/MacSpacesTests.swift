@@ -70,6 +70,38 @@ final class MacSpacesTests: XCTestCase {
         XCTAssertTrue(isWhole(cards[1]), "\(cards[1].frame) in \(map.frame)")
     }
 
+    /// Spaces 1 to 4 are the built-in display's, and 5 to 8 the other's. On an iPad they may all fit.
+    @MainActor
+    func testTheMapFollowsTheDisplayTheSessionShows() throws {
+        try XCTSkipUnless(Self.hasSpaces)
+        let app = openSpaces("mac-spaces-displays")
+        let map = app.scrollViews.containing(.button, identifier: "space-1").firstMatch, first = app.buttons["space-1"], last = app.buttons["space-8"]
+        func isWhole(_ card: XCUIElement) -> Bool { map.frame.insetBy(dx: -1, dy: -1).contains(card.frame) }
+        func show(_ display: String) {
+            app.openViewMenu()
+            app.buttons[display].firstMatch.waitToExist().tap()
+            XCTAssertTrue(app.buttons[display].waitForNonExistence(timeout: 5))
+            Thread.sleep(forTimeInterval: 1)
+        }
+        XCTAssertTrue(first.isSelected && app.buttons["space-5"].isSelected && isWhole(first))
+        // A Space of the display not shown leaves the page that was turned to by hand.
+        for _ in 0..<4 where !isWhole(last) { map.swipeLeft(velocity: .slow) }
+        tapFoot(of: last)
+        XCTAssertTrue(last.wait(for: \.isSelected, toEqual: true, timeout: 5))
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 4 key presses"), "\(app.remoteDisplay.value ?? "")")
+        Thread.sleep(forTimeInterval: 3)
+        XCTAssertTrue(isWhole(last) && first.isSelected && last.isSelected, "\(last.frame) in \(map.frame)")
+
+        show("Studio Display")
+        XCTAssertTrue(isWhole(last), "\(last.frame) in \(map.frame)")
+        keepPicture("spaces-studio-display", of: app)
+        show("Built-in Retina Display")
+        XCTAssertTrue(isWhole(first), "\(first.frame) in \(map.frame)")
+        keepPicture("spaces-built-in-display", of: app)
+        show("Studio Display")
+        XCTAssertTrue(isWhole(last), "\(last.frame) in \(map.frame)")
+    }
+
     /// Where the Mac's undocumented calls fail: what is on screen, and steps to the rest.
     @MainActor
     func testWithoutEverySpaceThePageStepsBetweenThem() {
@@ -121,10 +153,7 @@ final class MacSpacesTests: XCTestCase {
         app.tapPinnedKey("system.spaceRight")
         let title = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Space Shortcuts Are Off")).firstMatch
         XCTAssertTrue(title.waitForExistence(timeout: 5))
-        let shot = XCTAttachment(screenshot: app.screenshot())
-        shot.name = "space-shortcuts-off"
-        shot.lifetime = .keepAlways
-        add(shot)
+        keepPicture("space-shortcuts-off", of: app)
         // The key went all the same.
         XCTAssertTrue(app.waitForRemoteDisplay(containing: " 2 key presses"), "\(app.remoteDisplay.value ?? "")")
     }
@@ -140,6 +169,14 @@ final class MacSpacesTests: XCTestCase {
         let card = app.buttons[Self.hasSpaces && scenario != "mac-spaces-backup" ? "space-1" : "space-next"].waitToExist()
         XCTAssertTrue(card.wait(for: \.isHittable, toEqual: true, timeout: 5))
         return app
+    }
+
+    @MainActor
+    private func keepPicture(_ name: String, of app: XCUIApplication) {
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
     }
 
     /// Never a window's.

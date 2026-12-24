@@ -799,6 +799,93 @@ import Testing
         #expect(keys(session).contains(.q) && keys(session).contains(.h))
     }
 
+    enum Interruption: CaseIterable { case movedPointer, clicked, typed, sessionLost, switchedApps, steppedByHand }
+
+    /// What happens while the Mac's pointer is on its way to another display, for longer than anybody expects.
+    /// Moving the pointer is not yet being at something else. No key stays down.
+    @Test(.enabled(if: MacSpacesScript.source != nil), arguments: Interruption.allCases)
+    func aSpaceOnAnotherDisplayIsGivenUpForWhatThePersonDoesInstead(_ interruption: Interruption) async throws {
+        let scripted = ScriptedMac(.twoDisplays), isHeldUp = Mutex(true), waiting = Mutex(0)
+        let (model, fixture, _) = try await showingApps { command in
+            if command.contains("CGWarpMouseCursorPosition") {
+                waiting.withLock { $0 += 1 }
+                while isHeldUp.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(5)) }
+            }
+            return scripted.run(command)
+        }
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        model.macDesk.beginWatching()
+        defer { model.macDesk.endWatching() }
+        try await waitUntil { model.macDesk.map != nil }
+        model.goToSpace(6)
+        try await waitUntil { waiting.withLock { $0 } > 0 }
+        let place = ViewPoint(x: 100, y: 100)
+        switch interruption {
+        case .movedPointer: model.pointerMoved(to: place)
+        case .clicked:
+            model.pointerButtons(.primary, at: place)
+            model.pointerButtons([], at: place)
+        case .typed: model.pressKey(.a)
+        case .sessionLost:
+            session.simulateDisconnect(.connectionLost(detail: ""))
+            try await waitUntil { fixture.backend.attempts == 2 && model.phase == .connected }
+        case .switchedApps: model.perform(MacShortcut.appSwitcher)
+        case .steppedByHand: model.perform(MacSpaceStep.previous.shortcut)
+        }
+        #expect((model.macDesk.destination != nil) == [.movedPointer, .clicked, .typed].contains(interruption))
+        try await Task.sleep(for: MacDesk.busyPatience + .milliseconds(100))
+        isHeldUp.withLock { $0 = false }
+        try await waitUntil { model.macDesk.destination == nil }
+        try await Task.sleep(for: .milliseconds(800))
+        for each in fixture.backend.sessions {
+            #expect(keys(each).contains(.rightArrow) == (interruption == .movedPointer && each === session))
+            let keys = each.receivedInput.compactMap(\.key)
+            if each === fixture.backend.sessions.last { #expect(keys.count(where: { $0.phase == .down }) == keys.count(where: { $0.phase == .up })) }
+        }
+    }
+
+    /// A paste holds up the keys behind it, which are still those of the way.
+    @Test(.enabled(if: MacSpacesScript.source != nil)) func aPasteDoesNotStopTheWayToASpace() async throws {
+        let scripted = ScriptedMac(.fourSpaces)
+        let (model, fixture, _) = try await showingApps { scripted.run($0) }
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        scripted.play(on: session)
+        model.macDesk.beginWatching()
+        defer { model.macDesk.endWatching() }
+        try await waitUntil { model.macDesk.map != nil }
+        let press = try #require(model.macDesk.pressArrow)
+        var hasPasted = false
+        model.macDesk.pressArrow = { step in
+            if !hasPasted {
+                hasPasted = true
+                model.pasteFromHardwareKeyboard("Copied here", changeCount: nil)
+            }
+            press(step)
+        }
+        // Pressed before the tap, however late a paste lets it through.
+        model.pasteFromHardwareKeyboard("Copied here", changeCount: nil)
+        model.perform(MacShortcut.appSwitcher)
+        model.goToSpace(4)
+        try await waitUntil { model.macDesk.destination == nil }
+        #expect(hasPasted && keys(session).count(where: { $0 == .rightArrow }) == 3 && scripted.current.displays[0].current == 4)
+    }
+
+    @Test(.enabled(if: MacSpacesScript.source != nil)) func aSpaceThatIsNotReachedIsToldOf() async throws {
+        let scripted = ScriptedMac(.twoDisplays)
+        let (model, fixture, _) = try await showingApps { scripted.run($0) }
+        defer { model.disconnect() }
+        model.macDesk.beginWatching()
+        defer { model.macDesk.endWatching() }
+        try await waitUntil { model.macDesk.map != nil }
+        scripted.change { $0.holdsPointer = true }
+        model.goToSpace(6)
+        try await waitUntil { model.banner != nil }
+        #expect(model.banner?.title == "Couldn’t Go to That Space" && model.macDesk.destination == nil)
+        #expect(keys(fixture.backend.sessions[0]).isEmpty)
+    }
+
     /// Control-arrow goes to another Space from any keyboard or button, with another app in front there.
     @Test func goingToAnotherSpaceForgetsTheAppInFront() async throws {
         let isBroken = Mutex(false), scripted = ScriptedMac(.fourSpaces)
