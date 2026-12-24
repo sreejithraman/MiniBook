@@ -20,6 +20,11 @@ made from the section for its version, so write entries as plain text for tester
   esc, tab and return on the keyboard, or Spotlight on the Apps page. They come back when you switch to a
   page without them. The toolbar also dims while you type, until you touch it or pause.
 - Zoom in the toolbar now has a plus in its magnifying glass, so it no longer looks like Spotlight.
+- If you connect to a Mac that's already locked, MiniBook now offers Unlock in more cases. It types the
+  password you use for that Mac, and you press Return yourself. Before, you often had to press a key
+  first. It works if Remote Management is turned on in the Mac's Sharing settings, except in High
+  Performance, and for most Macs whose apps you see on the Apps page while your own account is on
+  the screen. Otherwise, choose Login Password in the Paste button's menu.
 - The hint on the trackpad now goes away once you've used it.
 - If a computer is on but Screen Sharing or SSH is turned off, MiniBook now says that it refused the
   connection and what to turn on, instead of saying that it didn't respond. Through an SSH tunnel it
@@ -49,7 +54,8 @@ made from the section for its version, so write entries as plain text for tester
 - On an iPhone Duo folded like a laptop, holding ⌘, ⌥, ⌃, ⇧, fn or Super on the Mac keyboard now
   applies to every key you tap until you lift, not only the first, and to clicks on the trackpad. A
   quick tap still applies to the next key only. Holding one and lifting without pressing anything
-  else no longer leaves it on. To try it: hold ⌘ and tap C, then V.
+  else no longer leaves it on. To try it: hold ⌘ and tap C, then V. On a Mac, ⌥ with a letter or number
+  still types the plain character.
 - Holding ⌘, ⌥, ⌃, ⇧, fn or Super in the bar above the iOS keyboard works the same way now: it applies
   to every key you tap, there or on the keyboard, until you lift. A quick tap still applies to the next
   key only, and Paste now counts as that key. To try it: show the keyboard in a session, hold ⌘ in the
@@ -90,11 +96,6 @@ made from the section for its version, so write entries as plain text for tester
 - More now has Applications, under On the Computer, which opens the Mac's Applications panel. In Edit
   Toolbar you can put it on the toolbar too. On macOS 15 and earlier it should open Launchpad instead,
   but we haven't been able to try that. If you have such a Mac, let us know what it does.
-- If you connect to a Mac that's already locked, MiniBook now offers Unlock in more cases. It types the
-  password you use for that Mac, and you press Return yourself. Before, you often had to press a key
-  first. It works if Remote Management is turned on in the Mac's Sharing settings, except in High
-  Performance, and for most Macs whose apps you see on the Apps page while your own account is on
-  the screen. Otherwise, choose Login Password in the Paste button's menu.
 - In More, Show Apps and Show Windows now say that they use SSH, and Curtain Mode says why it isn't
   available. Both were meant to before, but iOS left them out.
 - For a computer set to View Only, Keyboard Shortcuts in More is now dimmed, like everything else there

@@ -32,25 +32,31 @@ import Testing
         #expect(try Self.lock([Self.session()]) == .unlocked)
         #expect(try Self.lock([Self.session(["CGSSessionScreenIsLocked": false])]) == .unlocked)
         #expect(try Self.lock([Self.session(["CGSSessionScreenIsLocked": true, "kCGSSessionSecureInputPID": 168])]) == .asking)
-        #expect(try Self.lock([Self.session(["kCGSSessionSecureInputPID": 501])]) == .unlocked, "a password field in an app")
+        #expect(try Self.lock([Self.session(["kCGSSessionSecureInputPID": 501])]) == .field, "of an app")
+        #expect(try Self.lock([locked], for: "demo person") == .locked, "the full name signs in too")
         let away = Self.session(["kCGSSessionUserNameKey": "someone", "kCGSSessionOnConsoleKey": false])
         #expect(try Self.lock([away, locked]) == .locked)
     }
 
+    @Test func anotherSessionOnTheScreenIsElsewhere() throws {
+        let locked = Self.session(["CGSSessionScreenIsLocked": true])
+        #expect(try Self.lock([locked], for: "someone") == .elsewhere)
+        #expect(try Self.lock([Self.session(["CGSSessionScreenIsLocked": true, "kCGSessionLoginDoneKey": false])]) == .elsewhere)
+        // Somebody else's session is on the screen, and this user's is locked behind it.
+        let other = Self.session(["kCGSSessionUserNameKey": "someone", "kCGSessionLongUserNameKey": "Someone"])
+        #expect(try Self.lock([other, Self.session(["CGSSessionScreenIsLocked": true, "kCGSSessionOnConsoleKey": false])]) == .elsewhere)
+    }
+
     @Test func whateverIsNotClearSaysNothing() throws {
         let locked = Self.session(["CGSSessionScreenIsLocked": true])
-        #expect(try Self.lock([locked], for: "someone") == nil)
         #expect(try Self.lock([locked], for: "") == nil)
         #expect(try Self.lock([]) == nil)
         #expect(try Self.lock([locked, locked]) == nil)
-        for (key, value) in [("kCGSSessionOnConsoleKey", false), ("kCGSSessionOnConsoleKey", nil), ("kCGSessionLoginDoneKey", false), ("kCGSessionLoginDoneKey", nil), ("kCGSSessionUserNameKey", nil)] as [(String, Bool?)] {
+        for (key, value) in [("kCGSSessionOnConsoleKey", false), ("kCGSSessionOnConsoleKey", nil), ("kCGSessionLoginDoneKey", nil), ("kCGSSessionUserNameKey", nil)] as [(String, Bool?)] {
             var session = locked
             session[key] = value
             #expect(try Self.lock([session]) == nil, "\(key)")
         }
-        // Somebody else's session is on the screen, and this user's is locked behind it.
-        let other = Self.session(["kCGSSessionUserNameKey": "someone"])
-        #expect(try Self.lock([other, Self.session(["CGSSessionScreenIsLocked": true, "kCGSSessionOnConsoleKey": false])]) == nil)
         for output in ["", "ioreg: command not found", "<plist version=\"1.0\"><dict/></plist>"] {
             #expect(MacConsole.lock(for: "demo", from: Data(output.utf8)) == nil)
         }
@@ -916,6 +922,51 @@ import Testing
         fails.withLock { $0 = true }
         try await waitUntil { offer(model) == nil }
         fails.withLock { $0 = false }
+        try await waitUntil { offer(model) == .lockScreen }
+    }
+
+    /// The Mac locks during the session and says so, or that a password field has focus. Its answer decides
+    /// all the same.
+    @Test(arguments: [
+        ("lock", "asking", true), ("lock", "locked", true), ("lock", "unlocked", false), ("lock", "elsewhere", false), ("lock", "silent", false),
+        ("field", "asking", true), ("field", "field", true), ("field", "unlocked", false), ("field", "elsewhere", true), ("field", "silent", false),
+    ])
+    func theMacsAnswerDecidesOverWhatItSaidBefore(said: String, answer: String, isTyped: Bool) async throws {
+        let scripted = ScriptedMac()
+        let (model, fixture, _) = try await showingApps { command in
+            if command == MacCommand.console.commandLine, scripted.current.user == "silent" { return Data() }
+            return scripted.run(command)
+        }
+        defer { model.disconnect() }
+        for _ in 0..<5 { try await settle() }
+        scripted.change {
+            $0.isLocked = ["asking", "locked"].contains(answer)
+            $0.asksForPassword = ["asking", "field"].contains(answer)
+            if ["elsewhere", "silent"].contains(answer) { $0.user = answer }
+        }
+        let session = fixture.backend.sessions[0]
+        session.simulateNotice(said == "lock" ? .remoteScreenLocked(true) : .remoteSecureInput(true))
+        try await waitUntil { offer(model) == (said == "lock" ? .lockScreen : .passwordField) }
+        model.answerUnlockOffer()
+        try await waitUntil { !model.isAnsweringUnlockOffer }
+        #expect(typed(session) == (isTyped ? "demo" : "") && keys(session).isEmpty)
+        #expect(offer(model) == nil && model.banner == nil)
+        guard said == "lock", answer == "silent" else { return }
+        scripted.change { ($0.user, $0.isLocked, $0.asksForPassword) = ("demo", true, nil) }
+        try await waitUntil { offer(model) == .lockScreen }
+    }
+
+    /// With the apps put away, what the Mac says by itself counts again.
+    @Test func anUnclearAnswerCountsOnlyWhileTheMacCanBeAsked() async throws {
+        let scripted = ScriptedMac()
+        let (model, fixture, _) = try await showingApps { $0 == MacCommand.console.commandLine ? Data() : scripted.run($0) }
+        defer { model.disconnect() }
+        fixture.backend.sessions[0].simulateNotice(.remoteScreenLocked(true))
+        try await waitUntil { offer(model) == .lockScreen }
+        model.answerUnlockOffer()
+        try await waitUntil { !model.isAnsweringUnlockOffer }
+        #expect(offer(model) == nil && typed(fixture.backend.sessions[0]).isEmpty)
+        model.setShowsWindows(false)
         try await waitUntil { offer(model) == .lockScreen }
     }
 

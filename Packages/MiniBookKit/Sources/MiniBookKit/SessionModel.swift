@@ -136,6 +136,10 @@ public final class SessionModel: Identifiable {
     /// A password was typed for what the remote machine is asking for now, or the login password is
     /// on its way: ``unlockOffer`` waits for the next time it asks.
     private var isPasswordRequestAnswered = false
+    /// It only counts as answered because the Mac gave no clear answer. The offer returns with the next one.
+    @ObservationIgnored private var isRequestInDoubt = false
+    /// How often the Mac said something that may mean that somebody unlocked it.
+    @ObservationIgnored private var lockedScreenChanges = 0
     private var loginPasswordsOnTheirWay = 0
     var isAnsweringUnlockOffer: Bool { loginPasswordsOnTheirWay > 0 }
     /// The check the device owner passes for protected secrets on this device; nil without one.
@@ -3749,25 +3753,24 @@ public final class SessionModel: Identifiable {
             inputTally.notePassword()
         }
         if remoteAsksForPassword { isPasswordRequestAnswered = true }
+        isRequestInDoubt = false
     }
 
     /// The remote machine is asking for a password and the session has the computer's own to type:
     /// ``answerUnlockOffer()`` answers it. Withdrawn once a password has been typed for it, while
     /// the password field is up, and when the remote machine stops asking or the session drops.
     public var unlockOffer: UnlockOffer? {
-        let reason: UnlockOffer.Reason
-        if isRemoteScreenLocked || isLockedAtItsScreen {
-            reason = .lockScreen
-        } else if isRemoteSecureInputActive {
-            reason = .passwordField
-        } else {
-            return nil
-        }
+        guard let reason = passwordRequest else { return nil }
         // Last, since it can read the Keychain.
         guard !isPasswordRequestAnswered, loginPasswordsOnTheirWay == 0, !uiState.isPasswordEntryPresented, hasLoginPassword else { return nil }
         // Read even if it isn't needed yet: a passcode set later can make it so.
         let ownerCheck = ownerCheck
         return UnlockOffer(reason: reason, ownerCheck: prompts.requiresOwner ? ownerCheck : nil)
+    }
+
+    /// What the remote machine asks a password for, as far as is known.
+    private var passwordRequest: UnlockOffer.Reason? {
+        isRemoteScreenLocked || isLockedAtItsScreen ? .lockScreen : isRemoteSecureInputActive ? .passwordField : nil
     }
 
     private func remoteSecureInputChanged(_ isActive: Bool) {
@@ -3797,7 +3800,9 @@ public final class SessionModel: Identifiable {
 
     /// Once the remote machine has stopped asking, the next time it asks is a new request.
     private func passwordRequestChanged() {
-        if !isRemoteScreenLocked, !isLockedAtItsScreen, !isRemoteSecureInputActive { isPasswordRequestAnswered = false }
+        guard passwordRequest == nil else { return }
+        isPasswordRequestAnswered = false
+        isRequestInDoubt = false
     }
 
     /// A new connection reports the remote machine's state afresh.
@@ -3811,6 +3816,15 @@ public final class SessionModel: Identifiable {
         isLockedAtItsScreen = false
         isRemoteSecureInputActive = false
         isPasswordRequestAnswered = false
+        isRequestInDoubt = false
+    }
+
+    /// The Mac can be asked over the connection that shows its apps.
+    private var canAskWhetherLocked: Bool {
+        // Another port may lead to another machine than SSH reaches at that address, and what a VNC server asks
+        // for need not be the Mac's own password.
+        phase == .connected && desktopShell != nil && showsAppsPage && computer.endpoint.port == 5900
+            && info?.backendID != BackendID.vnc && hasLoginPassword
     }
 
     /// Asks a Mac whether its screen is already locked, which with only Screen Sharing turned on it doesn't tell
@@ -3819,11 +3833,9 @@ public final class SessionModel: Identifiable {
     private func watchForLockedScreen(after delay: Duration = .zero) {
         lockWatch?.cancel()
         lockWatch = nil
-        // Another port may lead to another machine than SSH reaches at that address.
-        guard phase == .connected, desktopShell != nil, showsAppsPage, computer.endpoint.port == 5900, hasLoginPassword,
-              // What a VNC server asks for need not be the Mac's own password.
-              info?.backendID != BackendID.vnc
-        else {
+        guard canAskWhetherLocked else {
+            // What the Mac says by itself counts again.
+            settleDoubt()
             withdrawLockedScreen(withRequest: false)
             return
         }
@@ -3833,17 +3845,19 @@ public final class SessionModel: Identifiable {
             var unclear = 0, wasLocked = false
             while !Task.isCancelled {
                 guard let self, self.attempt == token else { return }
+                if self.isRequestInDoubt { wasLocked = true }
                 if !self.isInBackground {
                     let lock = await self.macDesk.screenLock(for: user)
                     guard !Task.isCancelled, self.attempt == token else { return }
-                    let isLocked = lock == .locked || lock == .asking
+                    let isLocked = lock?.isLocked == true
                     if isLocked {
                         unclear = 0
                         wasLocked = true
+                        self.settleDoubt()
                         if !self.isLockedAtItsScreen { self.isLockedAtItsScreen = true }
                     } else {
                         unclear += 1
-                        self.withdrawLockedScreen(withRequest: lock == .unlocked)
+                        self.withdrawLockedScreen(withRequest: lock == .unlocked && self.isLockedAtItsScreen)
                     }
                     // One answer may be lost.
                     guard isLocked || lock == nil && wasLocked && unclear < 3 else { return }
@@ -3853,9 +3867,16 @@ public final class SessionModel: Identifiable {
         }
     }
 
+    private func settleDoubt() {
+        guard isRequestInDoubt else { return }
+        isRequestInDoubt = false
+        isPasswordRequestAnswered = false
+    }
+
     /// The Mac said something that may mean that somebody unlocked it. An answer on its way may be older,
     /// so it is asked afresh once that is done if it was locked until now.
     private func lockedScreenChanged() {
+        lockedScreenChanges += 1
         guard isLockedAtItsScreen else { return }
         isLockedAtItsScreen = false
         watchForLockedScreen(after: Self.unlockingTime)
@@ -3865,7 +3886,7 @@ public final class SessionModel: Identifiable {
     /// - Parameter withRequest: Nor does it ask for a password, though it may not have said so: that comes only
     ///   some tenths of a second after somebody has unlocked it.
     private func withdrawLockedScreen(withRequest: Bool) {
-        if withRequest, isLockedAtItsScreen { isPasswordRequestAnswered = true }
+        if withRequest { isPasswordRequestAnswered = true }
         isLockedAtItsScreen = false
         passwordRequestChanged()
     }
@@ -3875,17 +3896,31 @@ public final class SessionModel: Identifiable {
     /// More than a Mac takes from closing its password field to being unlocked.
     static let unlockingTime: Duration = .milliseconds(500)
 
-    private func lockForTyping(as user: String) async -> MacConsole.Lock? {
-        let lock = await macDesk.screenLock(for: user, within: Self.lockPatience)
-        guard lock == .locked else { return lock }
-        // Perhaps somebody is just unlocking it.
-        try? await dependencies.clock.sleep(for: Self.unlockingTime)
-        return await macDesk.screenLock(for: user, within: Self.lockPatience)
+    /// Whether the Mac asks for the password it was offered, asked right before typing it. `nil` without a clear
+    /// answer.
+    private func stillAsks(for reason: UnlockOffer.Reason, as user: String) async -> Bool? {
+        let changes = lockedScreenChanges
+        var lock = await macDesk.screenLock(for: user, within: Self.lockPatience)
+        if lock == .locked {
+            // Perhaps somebody is just unlocking it.
+            try? await dependencies.clock.sleep(for: Self.unlockingTime)
+            lock = await macDesk.screenLock(for: user, within: Self.lockPatience)
+        }
+        // What the Mac said meanwhile is newer than its answer.
+        guard lockedScreenChanges == changes else { return nil }
+        return switch lock {
+        case .locked, .asking: true
+        case .field: reason == .passwordField
+        // The field may be in this user's session behind the one on the screen, of which this says nothing.
+        case .elsewhere: reason == .passwordField && isRemoteSecureInputActive
+        case .unlocked: false
+        case nil: nil
+        }
     }
 
     /// The ``unlockOffer`` was taken. Types the password as ``pasteLoginPassword()`` does, but only if the Mac
-    /// still says that it is locked or asks for a password. A Mac that was read to be locked is asked once
-    /// more right before, and without a clear answer the offer goes.
+    /// still says that it is locked or asks for a password. Where it can be asked, that decides, since what it
+    /// says by itself comes some tenths of a second late. Without a clear answer the offer goes.
     public func answerUnlockOffer() {
         guard unlockOffer != nil else { return }
         let token = attempt, user = prompts.loginUsername
@@ -3893,18 +3928,20 @@ public final class SessionModel: Identifiable {
         Task { [weak self] in
             let password = await self?.prompts.loginPassword()
             defer { self?.loginPasswordsOnTheirWay -= 1 }
-            guard let self, let password, self.attempt == token else { return }
-            if self.isLockedAtItsScreen {
-                let lock = await self.lockForTyping(as: user)
+            guard let self, let password, self.attempt == token, let reason = self.passwordRequest else { return }
+            if self.canAskWhetherLocked {
+                let asks = await self.stillAsks(for: reason, as: user)
                 // Meanwhile the person may have left MiniBook or typed it in another way.
                 guard self.attempt == token, !self.isInBackground, !self.isPasswordRequestAnswered else { return }
-                // What the Mac said meanwhile is newer than its answer, and behind a paste the password would wait.
-                guard lock == .locked || lock == .asking, self.isLockedAtItsScreen, !self.isPasteOnItsWay else {
-                    self.withdrawLockedScreen(withRequest: lock == .unlocked)
+                // Behind a paste the password would wait.
+                guard asks == true, !self.isPasteOnItsWay else {
+                    self.withdrawLockedScreen(withRequest: self.passwordRequest != nil)
+                    if asks != false, reason == .lockScreen {
+                        self.isRequestInDoubt = self.isPasswordRequestAnswered
+                        self.watchForLockedScreen(after: MacDesk.interval)
+                    }
                     return
                 }
-            } else {
-                guard self.isRemoteScreenLocked || self.isRemoteSecureInputActive else { return }
             }
             self.typePassword(password)
         }

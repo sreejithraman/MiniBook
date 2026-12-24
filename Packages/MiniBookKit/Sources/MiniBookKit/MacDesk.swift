@@ -1224,8 +1224,9 @@ final class ScriptedMac: Sendable {
         var isAsleep = false
         /// Whose session is on the Mac's screen, and whether it is locked.
         var user = "demo", isLocked = false
-        /// Whether the lock screen's password field is open.
-        var asksForPassword = true
+        /// Whether a password field is open: the lock screen's, or an app's.
+        /// The lock screen's opens by itself unless this says otherwise.
+        var asksForPassword: Bool?
         /// The Spaces of each display, and the windows on them.
         var displays = [Display()]
         /// Which display the pointer is on.
@@ -1286,7 +1287,7 @@ final class ScriptedMac: Sendable {
             if command == MacCommand.console.commandLine {
                 var session: [String: Any] = ["kCGSSessionOnConsoleKey": true, "kCGSessionLoginDoneKey": true, "kCGSSessionUserNameKey": mac.user]
                 if mac.isLocked { session["CGSSessionScreenIsLocked"] = true }
-                if mac.isLocked, mac.asksForPassword { session["kCGSSessionSecureInputPID"] = 168 }
+                if mac.asksForPassword ?? mac.isLocked { session["kCGSSessionSecureInputPID"] = 168 }
                 return (try? PropertyListSerialization.data(fromPropertyList: [session], format: .xml, options: 0)) ?? Data()
             }
             if command.contains("CGWindowListCopyWindowInfo") {
