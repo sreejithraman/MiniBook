@@ -175,6 +175,9 @@ public final class SessionModel: Identifiable {
     public let desk: HyprlandDesk
     /// The apps running on a Mac, while there is SSH to see them with.
     public let macDesk: MacDesk
+    private var desks: [any Desk] { [desk, macDesk] }
+    /// The one that gets the connection, if there is one to see this computer's desktop with.
+    private var shownDesk: any Desk { showsAppsPage ? macDesk : desk }
     /// The remote folder being looked at, while file access is ready. Kept here so that closing and
     /// reopening the Files sheet returns to the same place.
     public private(set) var fileBrowser: RemoteFileBrowserModel?
@@ -410,7 +413,9 @@ public final class SessionModel: Identifiable {
             self.learnWakeAddress(over: shell)
             self.learnModel(over: shell)
         }
-        desk.onConnectionLost = { [weak self] loss, worked in self?.windowConnectionLost(loss, worked: worked) }
+        for desk in desks {
+            desk.onConnectionLost = { [weak self] loss, worked in self?.windowConnectionLost(loss, worked: worked) }
+        }
         macDesk.savedIcons = { [weak self] in self?.savedIcons }
         macDesk.pressArrow = { [weak self] in _ = self?.perform($0.shortcut) }
         macDesk.areKeysHeldUp = { [weak self] in self?.isPasteOnItsWay ?? false }
@@ -420,9 +425,6 @@ public final class SessionModel: Identifiable {
                 kind: .information, title: String(localized: "Couldn’t Go to That Space", bundle: #bundle),
                 message: String(localized: "The Mac was busy or didn’t answer in time. Try again.", bundle: #bundle)
             ))
-        }
-        macDesk.onConnectionLost = { [weak self] loss, worked in
-            self?.windowConnectionLost(loss == .closed ? .closed : .silent, worked: worked)
         }
         wantsWindows = savedDefaults?.bool(forKey: wantsWindowsKey) ?? false
         for desktop in DesktopKind.allCases {
@@ -883,8 +885,7 @@ public final class SessionModel: Identifiable {
         let nearbyHost = route?.kind == .nearby ? route?.configuration.host : nil
         files.sessionConnected(computer: fileComputer ?? computer, nearbyHost: nearbyHost, tunnel: tunnel, builtIn: capabilities.fileTransfer.value)
         if files.isSignedIn {
-            desk.suspectConnection()
-            macDesk.suspectConnection()
+            for desk in desks { desk.suspectConnection() }
         }
         mayReopenWindows = true
         windowSignIn = nil
@@ -1247,9 +1248,8 @@ public final class SessionModel: Identifiable {
     }
 
     private func connectDesk() {
-        let shell = desktopShell
-        desk.connect(showsAppsPage ? nil : shell)
-        macDesk.connect(showsAppsPage ? shell : nil)
+        let shell = desktopShell, shown = shownDesk
+        for desk in desks { desk.connect(desk === shown ? shell : nil) }
     }
 
     /// Asks a saved Mac without a hardware address for its own, once SSH is signed in to it, so
@@ -1355,7 +1355,7 @@ public final class SessionModel: Identifiable {
             }
             await self?.files.waitUntilSettled()
             guard let self, self.attempt == token, !Task.isCancelled else { return }
-            let works = self.showsAppsPage ? await self.macDesk.look() : await self.desk.look()
+            let works = await self.shownDesk.look()
             guard self.attempt == token, !Task.isCancelled else { return }
             self.windowSignIn = nil
             if works {
@@ -1488,7 +1488,7 @@ public final class SessionModel: Identifiable {
     /// The connection borrowed for windows is gone, most often since the app was away. Windows that
     /// had worked on it are opened again, and so are those kept from before a reconnect, which may
     /// have been lost along with the session. One just opened that never worked would only fail again.
-    private func windowConnectionLost(_ loss: HyprlandDesk.Loss, worked: Bool) {
+    private func windowConnectionLost(_ loss: DeskLoss, worked: Bool) {
         // The tunnel's carries the session, which notices for itself.
         guard files.isSignedIn else { return }
         // A file on its way is better evidence than one command without an answer.
@@ -1852,8 +1852,7 @@ public final class SessionModel: Identifiable {
         // The microphone is not left listening for a screen nobody sees.
         cancelDictation()
         // Not even Picture in Picture shows the windows' names.
-        desk.setPaused(true)
-        macDesk.setPaused(true)
+        for desk in desks { desk.setPaused(true) }
         holdWindowSignIn()
         updateDormancy()
         settlePictureInPicture()
@@ -1905,10 +1904,10 @@ public final class SessionModel: Identifiable {
         updateDormancy()
         dialHeldReconnect()
         connectIfWantedAfterSleep()
-        desk.suspectConnection()
-        desk.setPaused(false)
-        macDesk.suspectConnection()
-        macDesk.setPaused(false)
+        for desk in desks {
+            desk.suspectConnection()
+            desk.setPaused(false)
+        }
         reopenWindows()
         // The user may have been away to turn on Tailscale, or Wi-Fi.
         if wasInBackground, hasFailedToReachHost { startOver(asked: false) }

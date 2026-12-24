@@ -350,14 +350,7 @@ public enum MacShortcut: Sendable, CaseIterable {
 /// as the desk is, and for a saved Mac also on this device (``savedIcons``).
 @MainActor
 @Observable
-public final class MacDesk {
-    /// Why the connection may be of no more use.
-    enum Loss: Sendable {
-        case closed
-        /// It may have ended unnoticed, and has not answered since.
-        case silent
-    }
-
+public final class MacDesk: Desk {
     /// What is running; `nil` without a connection, before the first answer, and when the answers
     /// stop making sense.
     public private(set) var state: MacState? {
@@ -408,9 +401,7 @@ public final class MacDesk {
     /// The Mac is being put to sleep. It is asked nothing else meanwhile, which could wake it.
     public private(set) var isGoingToSleep = false
 
-    /// Called each time asking what is running shows that the connection may be gone, with whether a
-    /// Mac ever answered on it. Asking goes on until there is another, or none.
-    @ObservationIgnored var onConnectionLost: ((Loss, Bool) -> Void)?
+    @ObservationIgnored var onConnectionLost: ((DeskLoss, Bool) -> Void)?
 
     @ObservationIgnored private let clock: any AppClock
     @ObservationIgnored private var line: Line?
@@ -502,8 +493,6 @@ public final class MacDesk {
         restart()
     }
 
-    /// The app was away, or the session had to reconnect: whatever ended that may have ended the
-    /// connection too.
     func suspectConnection() {
         line?.isSuspect = true
     }
@@ -520,7 +509,6 @@ public final class MacDesk {
         if watchers == 0 { watchingChanged() }
     }
 
-    /// Nothing is asked while the app is in the background.
     func setPaused(_ paused: Bool) {
         guard isPaused != paused else { return }
         isPaused = paused
@@ -635,7 +623,6 @@ public final class MacDesk {
         lapses += 1
     }
 
-    /// Looks once, or waits for the look under way, and says whether there is a Mac to see.
     func look() async -> Bool {
         guard let line else { return false }
         let look = line.look ?? Task {
@@ -711,7 +698,7 @@ public final class MacDesk {
         }
     }
 
-    private func lost(_ line: Line, _ loss: Loss) {
+    private func lost(_ line: Line, _ loss: DeskLoss) {
         state = nil
         // Nobody misses what is not on screen. Whoever looks next finds out again.
         if isWatched, loss == .closed || line.isSuspect { onConnectionLost?(loss, line.hasAnswered) }
@@ -1089,7 +1076,7 @@ public final class MacDesk {
         case output(Data)
         /// None because just this command could not be run.
         case refused
-        case none(Loss)
+        case none(DeskLoss)
     }
 
     /// Never waits longer than ``patience``, even for a command that ignores being cancelled. Icons,
