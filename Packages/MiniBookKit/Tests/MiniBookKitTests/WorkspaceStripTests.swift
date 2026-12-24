@@ -1157,7 +1157,7 @@ private final class HeldFiles: FileTransfer {
         var (fixture, connector) = try Self.withSSH {
             $0.files = files
             $0.shell = { command in
-                if hangs.withLock({ $0 }) { try await Task.sleep(for: .seconds(600)) }
+                while hangs.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(5)) }
                 return scripted.run(command)
             }
         }
