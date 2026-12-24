@@ -59,6 +59,32 @@ import Testing
         model.disconnect()
     }
 
+    /// As a Mac locks, its password field can lose focus and get it back within a millisecond.
+    @Test(arguments: [false, true]) func aFieldThatLosesFocusForAnInstantKeepsItsOffer(isLonger: Bool) async throws {
+        var fixture = try Fixture()
+        let delay = fixture.secureInputSettleDelay
+        let clock = StillClock(runs: true) { $0 == delay ? .held : .usual }
+        fixture.clock = clock
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        clock.stop()
+        session.simulateNotice(.remoteSecureInput(true))
+        try await clock.runOut(delay)
+        try await waitUntil { model.unlockOffer != nil }
+        session.simulateNotice(.remoteSecureInput(false))
+        try await waitUntil { model.unlockOffer == nil }
+        if isLonger { clock.advance(by: .milliseconds(200)) }
+        session.simulateNotice(.remoteSecureInput(true))
+        if isLonger {
+            try await waitUntil { clock.waits(for: delay) == 1 }
+            #expect(model.unlockOffer == nil)
+        } else {
+            try await waitUntil { model.unlockOffer != nil }
+            #expect(clock.waits(for: delay) == 0)
+        }
+    }
+
     @Test func aLockedScreensFieldIsOfferedAsTheLockScreen() async throws {
         let fixture = try Fixture()
         let model = try await fixture.connectedModel()

@@ -157,7 +157,8 @@ import Testing
         #expect(model.appSwitchOffset == nil && model.uiState.modifiers.isEmpty)
         deck.touch(.ended, id, finger: 1)
         model.keyUp(.leftCommand, source: .hardware)
-        #expect(deck.down.isEmpty && !model.hasHeldKeys)
+        try await waitUntil { deck.down.isEmpty }
+        #expect(!model.hasHeldKeys)
 
         // As the Mac takes them: Tab with ⌘ opens the switcher, and ⌘ coming up while it is open switches.
         var isOpen = false, switches = 0, closes = 0, commands: Set<KeyCode> = []

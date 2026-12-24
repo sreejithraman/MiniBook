@@ -19,6 +19,8 @@ made from the section for its version, so write entries as plain text for tester
 - Fixed: if you chose Sleep on the Apps page just as the connection that shows the Mac's apps had ended,
   the session ended although the Mac was still awake. Now it goes on, and you can choose Sleep again
   once the apps are back.
+- Fixed: if the Mac turned down going to sleep when you chose Sleep on the Apps page, the session ended
+  as if it had. Now it goes on, and MiniBook tells you.
 - Fixed: if the session ended while the Mac was falling asleep, the connection for files stayed open
   until you tapped Close.
 - Fixed: if you chose Sleep and then opened the same Mac again straight away, from the library or with

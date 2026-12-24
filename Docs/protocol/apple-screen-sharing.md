@@ -715,12 +715,22 @@ way, by the brightness level the Mac itself reports:
   input. More's Mission Control, App Exposé, Applications and Show Desktop go as `0x1008FD02`,
   `FD03`, `FD00` and `FD01`, also once as a press. Applications is called that on every Mac: the
   session doesn't learn the Mac's version, and Launchpad, which the panel replaced in macOS 26,
-  holds the applications too. That `FD00` opens Launchpad on macOS 15 and earlier isn't checked. The
-  other three act in High Performance too, on its virtual display *(live, 2026-12-22)*; Applications
-  hasn't been tried there. Brightness, Dictation and Do Not Disturb go as their key codes, each as one tap when
+  holds the applications too. That `FD00` opens Launchpad on macOS 15 and earlier isn't checked. All
+  four act in High Performance too, on its virtual display *(live, macOS 27.3, 2026-12-24)*, as do key
+  codes 131, 160, 176, 177 and 178. Mission Control opened with `FD02` stays open when the viewer
+  disconnects, in Standard and over RFB 3.8. Brightness, Dictation and Do Not Disturb go as their key codes, each as one tap when
   pressed, and only where input is sealed (`SessionInfo.takesMacKeyCodes`); elsewhere F1, F2, F5 and
   F6 stay F-keys. The row appears only through a Mac's own Screen Sharing
   (`SessionInfo.takesMacKeys`).
+- **The app switcher takes no Escape until it is on screen**, 0.15–0.2 s after ⌘Tab on an idle VM
+  *(live, macOS 27.3, 2026-12-24)*. Sent sooner, Escape is dropped, also with ⌘ held for another
+  0.25 s, and the Mac switches as ⌘ comes up. Sent 0.18 s after ⌘Tab or later it closed the switcher
+  every time (over 100 tries), except right after a ⇧Tab, where a few in a hundred were missed. So a
+  cancelled slide holds ⌘ until 0.5 s after ⌘Tab, then sends Escape alone. The app in front sees
+  neither key.
+- **Whose windows these are changed in macOS 27** *(live, 27.3)*: Mission Control's and App Exposé's
+  belong to `com.apple.WindowManager`, not the Dock, and Spotlight's and the Applications panel's to
+  `com.apple.campo`.
 
 ### Pointer
 
@@ -1004,6 +1014,11 @@ Sources: rootshell-vnc's `AppleCurtainProtocol`, `screensharingd`'s
 - `MiscStatus` 2: the Mac's pasteboard changed. `MiscStatus` 12: the pointer is shown; at the Login
   Window it repeats every 2 s in place of the heartbeat. A status 12 also came right after connecting
   to an awake Mac, together with a brief secure-input notice.
+- **The secure-input flag comes and goes before it settles** *(live, macOS 27.3 VM, 2026-12-24)*. A
+  password field getting focus turned it on for 16–21 ms, off, and on again within a few ms; the Mac
+  locking turned it on for 0.5 s and once 0.85 s before the same. None came right after connecting to an
+  idle desktop, in 50 Standard and 25 High Performance connections, so the notice above was not seen
+  again.
 - **Network wake.** With the Mac mini asleep (system sleep after 1 minute, wake for network access
   on), the first connection woke it. The Mac's power log shows a dark wake "due to … enet" 1–2 s
   after the first attempt and a full wake about 9–10 s later; TCP is accepted only at the full wake,
