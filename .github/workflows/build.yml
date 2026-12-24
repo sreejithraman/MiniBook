@@ -90,6 +90,9 @@ jobs:
       - name: Check when a local pass of the iPhone tests is recorded
         run: .github/scripts/test-iphone-pass.sh
 
+      - name: Check that UI tests leave a shared Mac as it is
+        run: .github/scripts/test-ui-test.sh
+
       - name: Check which app a Dev build becomes
         run: .github/scripts/test-dev-build.sh
 

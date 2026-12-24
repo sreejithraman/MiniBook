@@ -61,7 +61,7 @@ final class ToolbarEditorTests: XCTestCase {
     }
 
     @MainActor
-    func testACombinationIsPutTogetherOnScreenAndPressedFromTheToolbar() {
+    func testACombinationIsPutTogetherOnScreenAndPressedFromTheToolbar() throws {
         let app = connect()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
         app.openToolbarEditor()
@@ -79,16 +79,18 @@ final class ToolbarEditorTests: XCTestCase {
         app.tapPinnedKey(recorded)
         XCTAssertTrue(app.waitForRemoteDisplay(containing: " 3 key presses, 0 clicks"), "\(app.remoteDisplay.value ?? "")")
         // The modifiers are up again: a key types.
+        try app.requireHardwareKeys()
         app.typeFirstHardwareKey()
     }
 
     @MainActor
-    func testACombinationIsRecordedFromAHardwareKeyboard() {
+    func testACombinationIsRecordedFromAHardwareKeyboard() throws {
         let app = connect()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
         app.openToolbarEditor()
         app.scrollEditor(to: app.buttons["record-shortcut"]).tap()
         let recorder = app.element("shortcut-recorder").waitToExist()
+        try app.requireHardwareKeys()
         for _ in 0..<3 {
             app.typeKey("j", modifierFlags: [.control, .shift])
             if recorder.waitForValue(containing: "Control-Shift-J", timeout: 4) { break }
@@ -208,7 +210,7 @@ final class ToolbarEditorTests: XCTestCase {
         pinnedZone(app).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
             .press(forDuration: 0.1, thenDragTo: app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.4)))
         XCTAssertFalse(app.buttons["close-toolbar-editor"].waitForExistence(timeout: 2))
-        XCTAssertGreaterThan(strip.frame.height, strip.frame.width)
+        strip.waitForFrame("down a side") { $0.height > $0.width }
         XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses"))
     }
 

@@ -35,7 +35,7 @@ final class ToolbarZoneTests: XCTestCase {
     }
 
     @MainActor
-    func testOnAMacTheDesktopZoneSwitchesApps() {
+    func testOnAMacTheDesktopZoneSwitchesApps() throws {
         let app = connect()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
         let strip = app.element("control-strip").frame
@@ -47,8 +47,6 @@ final class ToolbarZoneTests: XCTestCase {
         // At once, the slide counts from where the finger came down.
         slide(app, by: 63, afterHolding: 0.05)
         XCTAssertTrue(app.waitForRemoteDisplay(containing: " 8 key presses, 0 clicks"), "\(app.remoteDisplay.value ?? "")")
-        // ⌘ is up again: a key types.
-        app.typeFirstHardwareKey()
         let zone = app.element("desktop-zone")
         zone.tap()
         let apps = app.element("mac-apps").waitToExist()
@@ -56,6 +54,10 @@ final class ToolbarZoneTests: XCTestCase {
         Thread.sleep(forTimeInterval: 0.8)
         zone.tap()
         XCTAssertTrue(apps.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 8 key presses, 0 clicks"), "\(app.remoteDisplay.value ?? "")")
+        // ⌘ is up again: a key types.
+        try app.requireHardwareKeys()
+        app.typeFirstHardwareKey()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: " 9 key presses, 0 clicks"), "\(app.remoteDisplay.value ?? "")")
     }
 
@@ -200,9 +202,8 @@ final class ToolbarZoneTests: XCTestCase {
             if edge != "bottom" {
                 app.buttons["collapse-controls"].waitToExist().coordinate(withNormalizedOffset: centre)
                     .press(forDuration: 0.15, thenDragTo: app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: edge == "left" ? 0.06 : 0.94, dy: 0.5)))
+                strip.waitForFrame("down the \(edge)") { $0.height > $0.width && ($0.midX < bottom.midX) == (edge == "left") }
                 settle()
-                XCTAssertGreaterThan(strip.frame.height, strip.frame.width)
-                XCTAssertEqual(strip.frame.midX < bottom.midX, edge == "left")
             }
             guard button.exists else { continue }
             // Down a side the toolbar has the whole safe height. Its edge and the panel's are 8 and 12 points
@@ -232,6 +233,7 @@ final class ToolbarZoneTests: XCTestCase {
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
         let left = app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.5))
         app.buttons["collapse-controls"].coordinate(withNormalizedOffset: centre).press(forDuration: 0.15, thenDragTo: left)
+        app.element("control-strip").waitForFrame("down a side") { $0.height > $0.width }
         // A phone's side edge has room for the keys themselves, unless the clock is in its way.
         app.element("show-trackpad").waitToExist()
         let keys = app.element("pinned-key.41").waitForExistence(timeout: 3) ? "pinned-key.41" : "pinned-keys"

@@ -13,11 +13,18 @@
 #   Scripts/ui-test.sh --no-build ipad -only-testing:MiniBookUITests/SessionFlowTests
 #   Scripts/ui-test.sh --pause-vms              stops UTM's running virtual machines for the run
 #
+#   Scripts/ui-test.sh --device <udid> [--set <device set>]
+#                                               on a booted simulator of yours, such as a leased one
+#
 #   Scripts/ui-test.sh iphone -- -only-testing:MiniBookUITests/SessionFlowTests/testAboutShowsMiniBookVersionAndUpstreamCredit -test-iterations 5
+#
+# With --device the script makes, boots, shuts down and deletes no simulator and leaves DeviceHub and
+# this Mac's clipboard settings alone, so it can run on a Mac that others use. --set names the folder
+# of the device set the simulator is in, when that isn't Xcode's own.
 #
 # Arguments that start with "-" and are not the script's own go to xcodebuild, and so does all that
 # follows "--". Results are kept in
-# Artifacts/ui-tests/<device>/<time>.xcresult; open one in Xcode to see a failure's screenshots.
+# Artifacts/ui-tests/<iphone, ipad or udid>/<time>.xcresult; open one in Xcode to see a failure's screenshots.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -29,9 +36,12 @@ MATRIX=(
 DERIVED="DerivedData"
 RESULTS="Artifacts/ui-tests"
 
+usage() { echo "error: $*" >&2; exit 2; }
 build=1
 pause_vms=0
 repeat=1
+given=""
+device_set=""
 devices=()
 passthrough=()
 while [[ $# -gt 0 ]]; do
@@ -39,14 +49,22 @@ while [[ $# -gt 0 ]]; do
         --no-build) build=0 ;;
         --pause-vms) pause_vms=1 ;;
         --repeat) repeat="$2"; shift ;;
+        --device) given="${2:-}"; [[ -n "$given" ]] || usage "--device needs a simulator's UDID"; shift ;;
+        --set) device_set="${2:-}"; [[ -n "$device_set" ]] || usage "--set needs a folder"; shift ;;
         iphone|ipad) devices+=("$1") ;;
         --) shift; passthrough+=("$@"); break ;;
         -*) passthrough+=("$1") ;;
-        *) echo "error: unknown argument $1" >&2; exit 2 ;;
+        *) usage "unknown argument $1" ;;
     esac
     shift
 done
-if [[ ${#devices[@]} -eq 0 ]]; then devices=(iphone ipad); fi
+if [[ -n "$given" ]]; then
+    [[ ${#devices[@]} -eq 0 ]] || usage "--device already says which simulator: leave out ${devices[*]}"
+elif [[ -n "$device_set" ]]; then
+    usage "--set goes with --device"
+elif [[ ${#devices[@]} -eq 0 ]]; then
+    devices=(iphone ipad)
+fi
 
 udid_named() {
     xcrun simctl list devices -j | /usr/bin/python3 -c '
@@ -102,7 +120,8 @@ fresh_simulator() {
     echo "$udid"
 }
 
-lock="${TMPDIR:-/tmp}/minibook-ui-test.lock"
+# A given simulator is its owner's, so only a second run on that one is refused.
+lock="${TMPDIR:-/tmp}/minibook-ui-test${given:+-$given}.lock"
 if ! mkdir "$lock" 2>/dev/null; then
     echo "error: another UI test run holds $lock; remove it if no run is going" >&2
     exit 1
@@ -158,27 +177,34 @@ fi
 # clipboard. A running DeviceHub reads its setting only at launch, so it is quit for the run with
 # its sync turned off, and opened again with the setting restored afterwards. Quitting it shuts
 # down the simulators it was showing.
-pasteboard_sync="$(defaults read com.apple.dt.Devices pasteboardSyncEnabled 2>/dev/null || echo unset)"
-if pgrep -xq DeviceHub; then
-    echo "==> Quitting DeviceHub for the run: it syncs simulators' clipboards with this Mac's"
-    devicehub_was_running=1
-    osascript -e 'tell application id "com.apple.dt.Devices" to quit' >/dev/null
-    for _ in $(seq 30); do pgrep -xq DeviceHub || break; sleep 1; done
+# With a given simulator both are left as they are: they are shared with whoever else uses this Mac.
+if [[ -z "$given" ]]; then
+    pasteboard_sync="$(defaults read com.apple.dt.Devices pasteboardSyncEnabled 2>/dev/null || echo unset)"
     if pgrep -xq DeviceHub; then
-        echo "error: DeviceHub did not quit" >&2
-        exit 1
+        echo "==> Quitting DeviceHub for the run: it syncs simulators' clipboards with this Mac's"
+        devicehub_was_running=1
+        osascript -e 'tell application id "com.apple.dt.Devices" to quit' >/dev/null
+        for _ in $(seq 30); do pgrep -xq DeviceHub || break; sleep 1; done
+        if pgrep -xq DeviceHub; then
+            echo "error: DeviceHub did not quit" >&2
+            exit 1
+        fi
     fi
+    defaults write com.apple.dt.Devices pasteboardSyncEnabled -bool false
+elif [[ -z "$device_set" ]] && pgrep -xq DeviceHub; then
+    echo "warning: DeviceHub is open and may sync simulators' clipboards with this Mac's; tests of the clipboard can fail" >&2
 fi
-defaults write com.apple.dt.Devices pasteboardSyncEnabled -bool false
-if pgrep -xq Simulator && [[ "$(defaults read com.apple.iphonesimulator PasteboardAutomaticSync 2>/dev/null || echo 1)" == "1" ]]; then
+if [[ -z "$device_set" ]] && pgrep -xq Simulator && [[ "$(defaults read com.apple.iphonesimulator PasteboardAutomaticSync 2>/dev/null || echo 1)" == "1" ]]; then
     echo "warning: Simulator is open and syncs simulators' clipboards with this Mac's; quit it for a reliable run" >&2
 fi
 
 # Other simulators, and virtual machines, take memory a simulator needs: once this Mac swaps, a
 # test's taps and waits stretch past its timeouts. They are someone's, so they are only named here.
-booted="$(xcrun simctl list devices booted | grep "(Booted)" | grep -vc "MiniBook UI Tests" || true)"
-if [[ "$booted" -gt 0 ]]; then
-    echo "warning: $booted simulator(s) already booted; UI tests are reliable only with none" >&2
+if [[ -z "$given" ]]; then
+    booted="$(xcrun simctl list devices booted | grep "(Booted)" | grep -vc "MiniBook UI Tests" || true)"
+    if [[ "$booted" -gt 0 ]]; then
+        echo "warning: $booted simulator(s) already booted; UI tests are reliable only with none" >&2
+    fi
 fi
 free_memory="$(memory_pressure 2>/dev/null | awk -F': ' '/free percentage/ { print int($2) }')"
 if [[ "${free_memory:-100}" -lt 30 ]]; then
@@ -193,21 +219,28 @@ if [[ "$build" -eq 1 ]]; then
 fi
 
 status=0
+# run_suite <name> <key> <udid>
+run_suite() {
+    local bundle
+    mkdir -p "$RESULTS/$2"
+    bundle="$RESULTS/$2/$(date +%Y%m%d-%H%M%S).xcresult"
+    echo "==> $1, run $run of $repeat ($bundle)"
+    xcodebuild test-without-building -project MiniBook.xcodeproj -scheme MiniBook \
+        -destination "platform=iOS Simulator,id=$3" ${device_set:+"-DVTSimulatorSetLocation=$device_set"} \
+        -derivedDataPath "$DERIVED" \
+        -resultBundlePath "$bundle" -parallel-testing-enabled NO -collect-test-diagnostics never \
+        ${passthrough[@]+"${passthrough[@]}"} 2>&1 \
+        | grep --line-buffered -E "Test Case .* (passed|failed)|error:|\*\* TEST|Executed [0-9]+ tests" \
+        | grep --line-buffered -vE "Test Case .* passed" | sed 's/^/    /' || status=1
+}
 for ((run = 1; run <= repeat; run++)); do
+    if [[ -n "$given" ]]; then run_suite "The given simulator" "$given" "$given"; continue; fi
     for key in "${devices[@]}"; do
         for row in "${MATRIX[@]}"; do
             IFS='|' read -r rowkey name type runtime <<<"$row"
             [[ "$rowkey" == "$key" ]] || continue
             udid="$(fresh_simulator "$name" "$type" "$runtime")"
-            mkdir -p "$RESULTS/$key"
-            bundle="$RESULTS/$key/$(date +%Y%m%d-%H%M%S).xcresult"
-            echo "==> $name, run $run of $repeat ($bundle)"
-            xcodebuild test-without-building -project MiniBook.xcodeproj -scheme MiniBook \
-                -destination "platform=iOS Simulator,id=$udid" -derivedDataPath "$DERIVED" \
-                -resultBundlePath "$bundle" -parallel-testing-enabled NO -collect-test-diagnostics never \
-                ${passthrough[@]+"${passthrough[@]}"} 2>&1 \
-                | grep --line-buffered -E "Test Case .* (passed|failed)|error:|\*\* TEST|Executed [0-9]+ tests" \
-                | grep --line-buffered -vE "Test Case .* passed" | sed 's/^/    /' || status=1
+            run_suite "$name" "$key" "$udid"
             xcrun simctl shutdown "$udid" >/dev/null 2>&1 || true
         done
     done
