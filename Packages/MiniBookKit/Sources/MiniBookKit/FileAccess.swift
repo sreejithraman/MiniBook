@@ -94,6 +94,7 @@ public final class FileAccessModel {
     @ObservationIgnored private let onRefused: (PromptContext) -> Void
 
     @ObservationIgnored private var computer: ComputerConfiguration?
+    @ObservationIgnored private var kind: ComputerKind?
     /// Where the session found the computer on this network.
     @ObservationIgnored private var nearbyHost: String?
     /// The session is connected. A connection of this model's own can outlive it (see
@@ -154,11 +155,12 @@ public final class FileAccessModel {
     /// Either makes files ready at once.
     ///
     /// `nearbyHost` is where the session found the computer on this network, if not at its own
-    /// address. Signing in dials it there, as the computer it was saved as.
-    public func sessionConnected(computer: ComputerConfiguration, nearbyHost: String? = nil, tunnel: (any SSHSessionHandle)?, builtIn: (any FileTransfer)?) {
+    /// address. Signing in dials it there, as the computer it was saved as. `kind` is what it is, if known.
+    public func sessionConnected(computer: ComputerConfiguration, kind: ComputerKind? = nil, nearbyHost: String? = nil, tunnel: (any SSHSessionHandle)?, builtIn: (any FileTransfer)?) {
         abandonSignIn()
         let previous = self.computer
         self.computer = computer
+        self.kind = kind
         self.nearbyHost = nearbyHost
         // A connection opened by signing in belongs to the computer, not to one session of it: a
         // reconnect keeps it, with whatever it is transferring. One that led to another address
@@ -259,7 +261,7 @@ public final class FileAccessModel {
                 self.wasRefused = error == .authenticationFailed
                 if self.wasRefused { self.onRefused(purpose) }
                 self.wasTurnedDown = error == .hostKeyRejected || self.wasRefused
-                self.failure = error.fileAccessMessage(server: target.server)
+                self.failure = error.fileAccessMessage(server: target.server, on: self.kind)
             }
             self.refresh(transferChanged: self.own != nil)
         }

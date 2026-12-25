@@ -179,8 +179,8 @@ struct WorkspaceMap: View {
             .font(.system(size: 15, weight: .medium))
             .padding(.horizontal, 4)
         }
-        .accessibilityLabel(command.mapTitle)
-        .accessibilityShowsLargeContentViewer { Label { Text(command.mapTitle) } icon: { icon } }
+        .accessibilityLabel(command.title)
+        .accessibilityShowsLargeContentViewer { Label { Text(command.title) } icon: { icon } }
         .accessibilityIdentifier(command.mapIdentifier ?? "")
     }
 

@@ -235,7 +235,7 @@ extension SSHConnectionError {
         case .unreachable(.timedOut):
             .tunnelServerUnreachable(detail: String(localized: "The SSH server at \(server) didn’t answer.", bundle: #bundle))
         case .unreachable(.refused):
-            .tunnelServerUnreachable(detail: String(localized: "The SSH server at \(server) refused the connection. Check that Remote Login is turned on.", bundle: #bundle))
+            .tunnelServerUnreachable(detail: String(localized: "The SSH server at \(server) refused the connection. Check that SSH is turned on. On a Mac, that’s Remote Login.", bundle: #bundle))
         case .unreachable(.unreachable(let detail)):
             .tunnelServerUnreachable(detail: detail.isEmpty
                 ? String(localized: "The SSH server at \(server) couldn’t be reached.", bundle: #bundle)
@@ -255,11 +255,15 @@ extension SSHConnectionError {
         }
     }
 
-    /// The failure of signing in for file access, for the Files panel.
-    public func fileAccessMessage(server: Endpoint) -> String {
+    /// The failure of signing in for file access, for the Files panel. `kind` is the computer's.
+    public func fileAccessMessage(server: Endpoint, on kind: ComputerKind? = nil) -> String {
         switch self {
         case .unreachable(.localNetworkDenied):
             ConnectionFailure.localNetworkMessage
+        case .unreachable(.refused) where kind == .omarchy:
+            String(localized: "“\(server.host)” refused the SSH connection. On Omarchy, turn on SSH in the Omarchy menu: Setup › Security › SSHD.", bundle: #bundle)
+        case .unreachable where kind == .omarchy:
+            String(localized: "“\(server.host)” didn’t answer over SSH. On Omarchy, turn on SSH in the Omarchy menu: Setup › Security › SSHD.", bundle: #bundle)
         case .unreachable(.refused):
             String(localized: "“\(server.host)” refused the SSH connection. Check that Remote Login is turned on.", bundle: #bundle)
         case .unreachable:

@@ -3,7 +3,6 @@
   "strings" : {
     "" : {},
     "%@" : {},
-    "%@  %@" : {},
     "%@ %@" : {
       "comment" : "A saved computer’s name, after a picture of what kind of computer it is."
     },
@@ -420,6 +419,7 @@
     "SSH Key" : {},
     "SSH Keys" : {},
     "SSH Keys…" : {},
+    "SSH must be turned on at “%@”, in the Omarchy menu: Setup › Security › SSHD." : {},
     "SSH Password" : {},
     "SSH Port" : {},
     "SSH Server" : {},
