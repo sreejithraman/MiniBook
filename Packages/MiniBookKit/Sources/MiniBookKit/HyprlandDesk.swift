@@ -179,8 +179,14 @@ enum HyprlandCommand {
                 #"(hl.get_window("address:\#(id)") or {}).monitor and hl.dsp.window.center({ window = "address:\#(id)" }) or hl.dsp.no_op()"#,
                 Self.focus(id),
             ]
-        // As Omarchy's dock brings back a minimized window.
-        case .unhideWindow(let id, let number): [Self.move(id, to: number), Self.focus(id)]
+        // As Omarchy's dock brings back a minimized window. Raising a tiled one would change the order
+        // its shortcuts go through the windows in.
+        case .unhideWindow(let id, let number):
+            [
+                Self.move(id, to: number),
+                Self.focus(id),
+                #"(hl.get_window("address:\#(id)") or {}).floating and hl.dsp.window.alter_zorder({ mode = "top", window = "address:\#(id)" }) or hl.dsp.no_op()"#,
+            ]
         case .closeWindows(let windows):
             windows.map { window in
                 // Another window may have a message's address by now, and work in it.

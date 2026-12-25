@@ -175,6 +175,9 @@ import Testing
         #expect(act.contains(#"((hl.get_active_window() or {}).class == "hyprland-dialog" and hl.dsp.window.kill() or hl.dsp.window.close())"#))
         let bring = HyprlandCommand.bringWindow("0xa1", toWorkspace: 21).commandLine.replacing("\\\"", with: "\"")
         #expect(bring.contains(#"(hl.get_window("address:0xa1") or {}).monitor and hl.dsp.window.center({ window = "address:0xa1" })"#))
+        // One that floats would otherwise come back behind the windows floating there.
+        let unhide = HyprlandCommand.unhideWindow("0xa1", toWorkspace: 21).commandLine.replacing("\\\"", with: "\"")
+        #expect(unhide.contains(#"(hl.get_window("address:0xa1") or {}).floating and hl.dsp.window.alter_zorder({ mode = "top", window = "address:0xa1" })"#))
     }
 
     /// They are counted where they can be brought to, so without that they stay on their workspace.
@@ -190,7 +193,7 @@ import Testing
     /// The script is one single-quoted argument, so nothing in it may end the quotes.
     @Test func commandsAreOneArgumentForAnyShell() {
         let actions = HyprlandCommand.WindowAction.allCases.map { HyprlandCommand.act($0, shown: "0xa1") }
-        for command in actions + [HyprlandCommand.look, .bringWindow("0xa1", toWorkspace: 21), .closeWindows([window("0xa1", isMessage: true), window("0xa2")]), .focusWorkspace(21, perMonitor: false), .focusWorkspace(2, perMonitor: true), .focusWindow("0xa1"), .moveWindow("0xa1", toWorkspace: 22)] {
+        for command in actions + [HyprlandCommand.look, .bringWindow("0xa1", toWorkspace: 21), .unhideWindow("0xa1", toWorkspace: 21), .closeWindows([window("0xa1", isMessage: true), window("0xa2")]), .focusWorkspace(21, perMonitor: false), .focusWorkspace(2, perMonitor: true), .focusWindow("0xa1"), .moveWindow("0xa1", toWorkspace: 22)] {
             #expect(command.commandLine.hasPrefix("exec sh -c '") && command.commandLine.hasSuffix("'"))
             #expect(command.commandLine.count { $0 == "'" } == 2)
         }
