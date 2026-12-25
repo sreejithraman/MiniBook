@@ -79,6 +79,12 @@ made from the section for its version, so write entries as plain text for tester
 - The Workspaces page now also shows an Omarchy desktop's windows that are minimized or in the
   scratchpad. Tap “hidden” beside the number of the workspace you're on to list them, and tap one to bring
   it back to that workspace.
+- The Workspaces page now shows how each workspace of an Omarchy desktop arranges its windows, with the
+  signs of Omarchy's own bar: a square for tiling, a triangle for floating and a circle for scrolling. The
+  new Layout button below changes the workspace you're on.
+- On an Omarchy desktop, you can add more buttons to the toolbar: Minimize Window, Change Layout,
+  Scratchpad, Clipboard Manager, Screenshot and Lock Screen. Choose Edit Toolbar in More. Minimize Window
+  needs Omarchy 4.5 or later.
 - Fixed: on the latest Omarchy, your workspaces and windows disappeared from MiniBook as soon as a window
   was in the scratchpad, minimized to the dock or in the console. (Omarchy with Hyprland 0.57 or later.)
 - Fixed: with more than one monitor on Omarchy 4.6 or later, the second one's workspaces were numbered

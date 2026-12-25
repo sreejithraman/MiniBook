@@ -1355,6 +1355,9 @@ final class SessionFlowTests: XCTestCase {
         app.buttons["Trust"].firstMatch.waitToExist().tap()
         app.buttons["workspace-3"].waitToExist().tap()
         XCTAssertTrue(app.buttons["workspace-3"].wait(for: \.isSelected, toEqual: true, timeout: 10))
+        // How the workspaces arrange their windows, here and on the button that changes it.
+        XCTAssertEqual(app.buttons["map-layout"].value as? String, "Scrolling")
+        XCTAssertEqual(app.buttons["workspace-2"].value as? String, "2 windows, Floating")
         let hidden = app.buttons["hidden-windows"].waitToExist()
         XCTAssertEqual(hidden.label, "3 hidden")
         hidden.tap()

@@ -208,6 +208,17 @@ import Testing
         try checkCommandLine(shell: shell, theme: theme, blocks: (2, nil), current: 1)
     }
 
+    /// Hyprland knows only tiled layouts, so Omarchy saves its own for a workspace, or for all without one.
+    @Test(arguments: [
+        ([:], .scrolling), (["21": "mode = \"floating\""], .floating), (["default": "default = \"floating\""], .floating),
+        (["21": "mode = \"dwindle\"", "default": "default = \"floating\""], .tiling),
+        // Omarchy 4.0's, which Hyprland has too.
+        (["21": "layout = \"dwindle\""], .scrolling), (["21": "mode = \"master\""], nil), (["22": "mode = \"floating\""], .scrolling),
+    ] as [([String: String], HyprlandState.Layout?)])
+    func theLayoutIsOmarchysOrElseHyprlands(files: [String: String], layout: HyprlandState.Layout?) throws {
+        try checkCommandLine(shell: "/bin/sh", theme: (nil, nil, nil), blocks: (2, nil), current: 1, layouts: files, layout: layout)
+    }
+
     /// Omarchy 4.6 keeps the monitors' blocks in another file than 4.5, and moves them there. Omarchy 4.0
     /// has none, as its monitors share their workspaces.
     @Test(arguments: [(2, nil, 1), (nil, 2, 1), (2, 7, 1), (nil, nil, 21)] as [(Int?, Int?, Int)])
@@ -215,7 +226,8 @@ import Testing
         try checkCommandLine(shell: "/bin/sh", theme: (nil, nil, nil), blocks: (block, older), current: current)
     }
 
-    private func checkCommandLine(shell: String, theme: (file: String?, older: String?, accent: String?), blocks: (block: Int?, older: Int?), current: Int) throws {
+    private func checkCommandLine(shell: String, theme: (file: String?, older: String?, accent: String?), blocks: (block: Int?, older: Int?), current: Int,
+                                  layouts: [String: String] = [:], layout: HyprlandState.Layout? = .scrolling) throws {
         let home = FileManager.default.temporaryDirectory.appending(path: "omarchy-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: home) }
         let tools = home.appending(path: "bin"), omarchy = home.appending(path: ".local/state/omarchy")
@@ -236,12 +248,16 @@ import Testing
         for (name, answer) in [
             ("clients", #"[\#(client("0xa", "foot", #"it is a \"test\""#, workspace: 21))]"#),
             ("monitors", #"[{"name":"DP-1","focused":true,"activeWorkspace":{"id":21}}]"#),
-            ("activewindow", #"{"address":"0xa"}"#),
+            ("activewindow", #"{"address":"0xa"}"#), ("workspaces", #"[{"id":21,"tiledLayout":"scrolling"},{"name":"special:scratchpad","tiledLayout":"dwindle"}]"#),
         ] { try Data(answer.utf8).write(to: home.appending(path: "\(name).json")) }
         try FileManager.default.createDirectory(at: omarchy.appending(path: "monitors"), withIntermediateDirectories: true)
         for (file, block) in [("monitor-workspaces", blocks.older), ("monitors/workspaces", blocks.block)] {
             guard let block else { continue }
             try Data("0\tHDMI-A-1\tOne monitor\n1\t\tOne unplugged\n\(block)\tDP-1\tAnother monitor\n".utf8).write(to: omarchy.appending(path: file))
+        }
+        try FileManager.default.createDirectory(at: omarchy.appending(path: "workspace-layouts"), withIntermediateDirectories: true)
+        for (name, line) in layouts {
+            try Data("o.workspace_mode({ workspace = \"\(name)\", \(line) })\n".utf8).write(to: omarchy.appending(path: "workspace-layouts/\(name).lua"))
         }
         for (file, place) in [(theme.file, ".local/state"), (theme.older, ".config")] {
             guard let file else { continue }
@@ -261,6 +277,7 @@ import Testing
         let state = try #require(HyprlandCommand.state(from: output))
         #expect(state.currentWorkspace == current && state.windows[current]?.map(\.title) == [#"it is a "test""#])
         #expect(state.accent?.hex == theme.accent)
+        #expect(state.layouts[current] == layout)
         #expect(try String(contentsOf: home.appending(path: "dispatched"), encoding: .utf8) == #"hl.dsp.focus({ window = "address:0xa" })"#)
     }
     #endif

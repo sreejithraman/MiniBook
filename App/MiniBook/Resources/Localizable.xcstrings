@@ -190,6 +190,7 @@
     "Fit This Device" : {},
     "Fit This Device makes a display the size of this screen in High Performance mode." : {},
     "Float" : {},
+    "Floating" : {},
     "Folder" : {},
     "For a Mac you also use at home, keep its name there as the address and enter the Tailscale or VPN name as its away address." : {},
     "From Clipboard" : {},
@@ -234,6 +235,7 @@
     "Keys" : {},
     "Known Hosts" : {},
     "Last App" : {},
+    "Layout" : {},
     "Leave empty to end whichever session is open." : {
       "comment" : "Help for the Disconnect action's computer."
     },
@@ -369,6 +371,7 @@
     "Screen Sharing failed. This password is for a VNC connection and isn’t saved." : {},
     "Screen sharing travels inside an encrypted SSH connection. High Performance mode and audio are turned off." : {},
     "Scroll" : {},
+    "Scrolling" : {},
     "Secondary Display" : {},
     "Secondary Display Position" : {},
     "See each workspace’s windows here, and drag them between workspaces. Uses SSH." : {},
@@ -475,6 +478,7 @@
     "This toolbar is for every Mac you connect to from this device." : {},
     "This toolbar is for every Omarchy desktop you connect to from this device." : {},
     "Through an SSH Tunnel" : {},
+    "Tiling" : {},
     "To see the Mac’s running apps here, turn on Remote Login in its System Settings › General › Sharing. Meanwhile, the keys below act on the app in front." : {},
     "To sign in with a key, add its public key to ~/.ssh/authorized_keys on the computer." : {},
     "Touch and hold a key in the toolbar, or choose Edit Toolbar in More, to choose your own keys and record shortcuts." : {},

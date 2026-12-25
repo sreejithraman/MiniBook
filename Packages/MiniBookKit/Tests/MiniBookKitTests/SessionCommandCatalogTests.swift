@@ -472,9 +472,9 @@ import Testing
 
     @Test func theWorkspaceMapHasOmarchysActions() {
         let actions = Catalog.workspaceMapActions(in: omarchy)
-        #expect(actions == [.omarchy(.menu), .omarchy(.apps), .omarchy(.fullScreen), .omarchy(.float), .omarchy(.close)])
-        #expect(actions.map(\.title) == ["Omarchy Menu", "Apps", "Full Screen", "Float Window", "Close Window"])
-        #expect(actions.map(\.mapIdentifier) == ["map-menu", "map-apps", "map-fullScreen", "map-float", "map-close"])
+        #expect(actions == [.omarchy(.menu), .omarchy(.apps), .omarchy(.fullScreen), .omarchy(.float), .shortcut(OmarchyShortcut.layout), .omarchy(.close)])
+        #expect(actions.map(\.title) == ["Omarchy Menu", "Apps", "Full Screen", "Float Window", "Change Layout", "Close Window"])
+        #expect(actions.map(\.mapIdentifier) == ["map-menu", "map-apps", "map-fullScreen", "map-float", "map-layout", "map-close"])
         #expect(Catalog.workspaceMapActions(in: mac).isEmpty)
     }
 

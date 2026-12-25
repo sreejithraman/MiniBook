@@ -161,10 +161,14 @@ struct WorkspaceMap: View {
         case .omarchy(.apps): ("Apps", Image(systemName: "square.grid.2x2"))
         case .omarchy(.fullScreen): ("Full", Image(systemName: command.systemImage ?? ""))
         case .omarchy(.float): ("Float", Image(systemName: "macwindow.on.rectangle"))
+        case .shortcut(OmarchyShortcut.layout): ("Layout", Image(systemName: layout?.symbolName ?? command.systemImage ?? ""))
         case .omarchy(.close): ("Close", Image(systemName: command.systemImage ?? ""))
         default: (LocalizedStringKey(command.title), Image(systemName: command.systemImage ?? ""))
         }
     }
+
+    /// Of the workspace on screen, whose layout the button changes.
+    private var layout: HyprlandState.Layout? { session.desk.state.flatMap { state in state.currentWorkspace.flatMap { state.layouts[$0] } } }
 
     private func action(_ command: SessionCommand) -> some View {
         let (title, icon) = face(of: command)
@@ -181,6 +185,7 @@ struct WorkspaceMap: View {
             .padding(.horizontal, 4)
         }
         .accessibilityLabel(command.title)
+        .accessibilityValue(command == .shortcut(OmarchyShortcut.layout) ? layout.map { Text($0.name) } ?? Text(verbatim: "") : Text(verbatim: ""))
         .accessibilityShowsLargeContentViewer { Label { Text(command.title) } icon: { icon } }
         .accessibilityIdentifier(command.mapIdentifier ?? "")
     }
@@ -195,6 +200,25 @@ extension View {
     /// The flat surface of a card or a panel above the deck's trackpad, in the tone of the keys.
     func deckPanel(_ fill: Color = KeyTone.flatFill) -> some View {
         background(fill, in: .rect(cornerRadius: KeyTone.surfaceRadius)).flatOutline(cornerRadius: KeyTone.surfaceRadius)
+    }
+}
+
+extension HyprlandState.Layout {
+    /// As the desktop's own bar marks it.
+    var symbolName: String {
+        switch self {
+        case .tiling: "square"
+        case .floating: "triangle"
+        case .scrolling: "circle"
+        }
+    }
+
+    var name: LocalizedStringResource {
+        switch self {
+        case .tiling: "Tiling"
+        case .floating: "Floating"
+        case .scrolling: "Scrolling"
+        }
     }
 }
 
@@ -284,14 +308,19 @@ private struct WorkspaceCard: View {
 
     var body: some View {
         let all = state.windows[workspace] ?? []
-        let tiles = WorkspaceMapLayout.tiles(for: all.count, in: size, isCurrent: isCurrent, headerReserve: showsAway ? 44 : 0)
-        let numberWidth = WorkspaceMapLayout.numberWidth + (tiles.more.map { $0.y == 0 ? $0.width : 0 } ?? 0)
+        let reserve = showsAway ? 44.0 : 0
+        let layout = WorkspaceMapLayout.hasRoomForLayout(in: size.width, headerReserve: reserve) ? state.layouts[workspace] : nil
+        let startWidth = WorkspaceMapLayout.numberWidth + (layout == nil ? 0 : WorkspaceMapLayout.layoutWidth)
+        let tiles = WorkspaceMapLayout.tiles(for: all.count, in: size, isCurrent: isCurrent, headerReserve: reserve, numberWidth: startWidth)
+        let numberWidth = startWidth + (tiles.more.map { $0.y == 0 ? $0.width : 0 } ?? 0)
         let windows = all.keeping(state.focusedWindow, inFirst: tiles.frames.count)
         ZStack(alignment: .topLeading) {
             // The whole card goes to its workspace, wherever there is no window.
             Button(action: goToWorkspace) {
-                Text(verbatim: "\(workspace)")
-                    .font(.system(.callout, design: .rounded).weight(.semibold))
+                HStack(spacing: 5) {
+                    Text(verbatim: "\(workspace)").font(.system(.callout, design: .rounded).weight(.semibold))
+                    if let layout { Image(systemName: layout.symbolName).font(.system(size: 9, weight: .semibold)).opacity(0.7) }
+                }
                     .foregroundStyle(isCurrent ? accent.glyph : .primary)
                     .padding(.horizontal, 10)
                     .frame(height: WorkspaceMapLayout.headerHeight)
@@ -300,7 +329,8 @@ private struct WorkspaceCard: View {
             }
             .buttonStyle(StripButtonStyle())
             .accessibilityLabel("Workspace \(workspace)")
-            .accessibilityValue(Text("^[\(windows.count) window](inflect: true)"))
+            .accessibilityValue([Text("^[\(windows.count) window](inflect: true)"), state.layouts[workspace].map { Text($0.name) }].compactMap(\.self)
+                .reduce(Text(verbatim: "")) { $0 == Text(verbatim: "") ? $1 : Text("\($0), \($1)") })
             .accessibilityAddTraits(isCurrent ? .isSelected : [])
             .accessibilityIdentifier("workspace-\(workspace)")
             if showsAway {

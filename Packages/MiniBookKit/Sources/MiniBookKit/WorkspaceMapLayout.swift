@@ -53,6 +53,8 @@ public struct WorkspaceMapLayout: Sendable, Hashable {
     public static let numberWidth = 36.0
     /// The least width of the button for more windows in the header.
     static let moreWidth = 28.0
+    /// The room for the sign of a workspace's layout after its number.
+    public static let layoutWidth = 14.0
 
     /// The height of the cards on a deck this tall, or `nil` where there is no room for them with
     /// their buttons and a trackpad.
@@ -107,8 +109,15 @@ public struct WorkspaceMapLayout: Sendable, Hashable {
         cards.first { $0.frame.contains(point) }?.workspace
     }
 
-    /// - Parameter headerReserve: What the card's header has at its end.
-    public static func tiles(for count: Int, in card: ViewSize, isCurrent: Bool, headerReserve: Double = 0) -> Tiles {
+    /// Whether a card this wide has room for its layout's sign, with the button for more windows beside it.
+    public static func hasRoomForLayout(in width: Double, headerReserve: Double = 0) -> Bool {
+        width - numberWidth - headerReserve - layoutWidth >= moreWidth
+    }
+
+    /// - Parameters:
+    ///   - headerReserve: What the card's header has at its end.
+    ///   - numberWidth: What it has at its start.
+    public static func tiles(for count: Int, in card: ViewSize, isCurrent: Bool, headerReserve: Double = 0, numberWidth: Double = numberWidth) -> Tiles {
         let area = ViewRect(
             x: padding, y: headerHeight,
             width: max(0, card.width - 2 * padding), height: max(0, card.height - headerHeight - padding)

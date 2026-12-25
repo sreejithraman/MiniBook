@@ -29,11 +29,18 @@ public struct HyprlandState: Sendable, Hashable {
         case minimized, scratchpad
     }
 
+    /// How a workspace arranges its windows, by Omarchy's names in its files.
+    public enum Layout: String, Sendable, Hashable, CaseIterable {
+        case tiling = "dwindle", floating, scrolling
+    }
+
     /// The workspace on the screen that has the focus. `nil` if it is not a numbered one.
     public var currentWorkspace: Int?
     public var focusedWindow: Window.ID?
     /// The windows on each numbered workspace that has any, in reading order.
     public var windows: [Int: [Window]]
+    /// The layout of each workspace known to have one of these.
+    public var layouts: [Int: Layout] = [:]
     /// Windows that no monitor shows, whichever workspace they belong to. They are not in ``windows``.
     public var offScreen: [Window] = []
     /// Windows put away, by where they are. They are not in ``windows``.
@@ -143,6 +150,10 @@ enum HyprlandCommand {
         printf "{\"clients\":"; hyprctl clients -j
         printf ",\"monitors\":"; hyprctl monitors -j
         printf ",\"window\":"; hyprctl activewindow -j
+        printf ",\"workspaces\":"; hyprctl workspaces -j
+        printf ",\"modes\":\""; for file in "$state"/workspace-layouts/*.lua; do
+        mode="$(sed -n -e "s/.*mode = .\([a-z]*\).*/\1/p" -e "s/.*default = .\([a-z]*\).*/\1/p" "$file" 2>/dev/null)"
+        name="${file##*/}"; [ -z "$mode" ] || printf "%s:%s," "${name%.lua}" "$mode"; done; printf "\""
         printf ",\"accent\":\"%s\"" "$(sed -n "s/^[[:space:]]*accent[[:space:]]*=[[:space:]]*.\(#[0-9a-fA-F]\{6\}\)[^0-9A-Za-z[:space:]].*/\1/p" "$theme/theme/colors.toml" 2>/dev/null | head -n 1)"
         printf ",\"blocks\":\"%s\"}" "$({ cut -f1,2 "$state/monitors/workspaces" || cut -f1,2 "$state/monitor-workspaces"; } 2>/dev/null | tr "\t\n" ":,")"
         """#
@@ -233,6 +244,10 @@ enum HyprlandCommand {
             }
         }
         struct Focus: Decodable { var address: String? }
+        struct Workspace: Decodable {
+            var id: Int?
+            var tiledLayout: String?
+        }
 
         var clients: [Client]
         var monitors: [Monitor]
@@ -241,6 +256,23 @@ enum HyprlandCommand {
         /// the ten after ten times its block.
         var blocks: String?
         var accent: String?
+        var workspaces: [Workspace]?
+        /// "3:floating,default:scrolling," as Omarchy saved them. Hyprland knows only of tiled layouts, and
+        /// floating is not one.
+        var modes: String?
+
+        /// Those of Hyprland's numbers that have one Omarchy offers.
+        var layouts: [Int: HyprlandState.Layout] {
+            let saved = (modes ?? "").split(separator: ",").reduce(into: [Substring: Substring]()) { result, entry in
+                let parts = entry.split(separator: ":")
+                if parts.count == 2 { result[parts[0]] = parts[1] }
+            }
+            var modes = (workspaces ?? []).reduce(into: [Int: String]()) { result, workspace in
+                if let id = workspace.id { result[id] = saved["default"].map(String.init) ?? workspace.tiledLayout }
+            }
+            for (name, mode) in saved { if let id = Int(name) { modes[id] = String(mode) } }
+            return modes.compactMapValues(HyprlandState.Layout.init)
+        }
 
         /// The windows that float where no monitor is, as Hyprland's own dialogs can after monitors
         /// come and go. One that is tiled comes into view when it gets the focus, however far a
@@ -308,6 +340,7 @@ enum HyprlandCommand {
             // Nobody means one they cannot see by the buttons for the window with the focus.
             focusedWindow: answer.window.address.flatMap { isAddress($0) && !lost.contains($0) ? $0 : nil },
             windows: Dictionary(grouping: shown, by: { number($0.workspace.id) ?? 0 }).mapValues(named),
+            layouts: answer.layouts.reduce(into: [:]) { result, layout in if let number = number(layout.key) { result[number] = layout.value } },
             offScreen: named(offScreen),
             hidden: hidden.reduce(into: [:]) { result, group in if let place = group.key { result[place] = named(group.value) } }, block: block, accent: answer.accent.flatMap { DesktopColor(hex: $0) }
         )
@@ -626,8 +659,10 @@ public enum OmarchyShortcut: Sendable, CaseIterable {
     /// To the dock, since Omarchy 4.5.
     static let minimize = Shortcut(id: "omarchy.minimize", title: String(localized: "Minimize Window", bundle: #bundle), category: .windows, modifiers: .leftCommand, key: .m)
 
+    public static let layout = Shortcut(id: "omarchy.layout", title: String(localized: "Change Layout", bundle: #bundle), category: .windows, modifiers: .leftCommand, key: .l)
+
     /// Those worth a button on the toolbar, besides the ones with a case here.
-    static let buttons: [Shortcut] = [minimize] + ["layout", "scratchpad", "clipboard", "screenshot", "lock"].compactMap { name in
+    static let buttons: [Shortcut] = [minimize, layout] + ["scratchpad", "clipboard", "screenshot", "lock"].compactMap { name in
         more.first { $0.id == "omarchy.\(name)" }
     }
 
@@ -647,7 +682,7 @@ public enum OmarchyShortcut: Sendable, CaseIterable {
         Shortcut(id: "omarchy.fullWidth", title: String(localized: "Full Width", bundle: #bundle), category: .windows, modifiers: [.leftOption, .leftCommand], key: .f),
         Shortcut(id: "omarchy.popOut", title: String(localized: "Pop Window Out", bundle: #bundle), category: .windows, modifiers: .leftCommand, key: .o),
         Shortcut(id: "omarchy.split", title: String(localized: "Change Split", bundle: #bundle), category: .windows, modifiers: .leftCommand, key: .j),
-        Shortcut(id: "omarchy.layout", title: String(localized: "Change Layout", bundle: #bundle), category: .windows, modifiers: .leftCommand, key: .l),
+        layout,
         nextWorkspace,
         previousWorkspace,
         Shortcut(id: "omarchy.scratchpad", title: String(localized: "Scratchpad", bundle: #bundle), category: .windows, modifiers: .leftCommand, key: .s),
@@ -691,6 +726,8 @@ final class ScriptedHyprland: Sendable {
         var focused: String? = "0xa1"
         /// As its theme's file has it.
         var accent = ""
+        /// By Hyprland's own number.
+        var layouts: [Int: HyprlandState.Layout] = [1: .tiling, 2: .floating, 3: .scrolling]
         var clients = [
             Client(address: "0xa1", app: "foot", title: "~/app", workspace: 1),
             Client(address: "0xa2", app: "dev.zed.Zed", title: "Deck.swift", workspace: 1),
@@ -719,6 +756,7 @@ final class ScriptedHyprland: Sendable {
                               "x": 0, "y": 0, "width": 1920, "height": 1080, "scale": 1, "transform": 0] as [String: Any]],
                 "window": desk.focused.map { ["address": $0] } ?? [:],
                 "accent": desk.accent,
+                "modes": desk.layouts.map { "\($0.key):\($0.value.rawValue)," }.joined(),
                 "blocks": desk.block.map { "0:HDMI-A-1,\($0):HEADLESS-1," } ?? "",
             ]
             return (try? JSONSerialization.data(withJSONObject: answer)) ?? Data()

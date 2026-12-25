@@ -343,7 +343,11 @@ public enum SessionCommand: Sendable, Hashable {
 
     /// The identifier on the map of Omarchy's workspaces.
     public var mapIdentifier: String? {
-        if case .omarchy(let shortcut) = self { "map-\(shortcut)" } else { nil }
+        switch self {
+        case .omarchy(let shortcut): "map-\(shortcut)"
+        case .shortcut(OmarchyShortcut.layout): "map-layout"
+        default: nil
+        }
     }
 
     /// The name and the keys in the menu of keyboard shortcuts, where the section's title says the rest.
@@ -762,7 +766,8 @@ public enum SessionCommandCatalog {
 
     /// Under the map of the workspaces.
     public static func workspaceMapActions(in context: SessionCommandContext) -> [SessionCommand] {
-        [OmarchyShortcut.menu, .apps, .fullScreen, .float, .close].map(SessionCommand.omarchy).filter { isAvailable($0, in: context) }
+        guard context.desktop == .omarchy else { return [] }
+        return [OmarchyShortcut.menu, .apps, .fullScreen, .float].map(SessionCommand.omarchy) + [.shortcut(OmarchyShortcut.layout), .omarchy(.close)]
     }
 }
 
