@@ -12,6 +12,8 @@ struct ScriptedLockScreen: Sendable {
     var password: String
     /// How long after connecting the screen locks.
     var delay: Duration = .seconds(2)
+    /// Its displays sleep, and wake for the first input in this time. Until then it loses all of it.
+    var wakes: Duration?
 
     func play(on session: SimulatedSession) {
         Task { [weak session, self] in
@@ -22,7 +24,14 @@ struct ScriptedLockScreen: Sendable {
                 guard let session, !session.state.isDisconnected else { return }
                 session.simulateNotice(.remoteScreenLocked(true))
                 session.simulateNotice(.remoteSecureInput(true))
+                if wakes != nil { session.simulateTakingInput(false) }
                 seen = session.receivedInput.count
+            }
+            if let wakes {
+                while session?.receivedInput.count == seen { try? await Task.sleep(for: .milliseconds(50)) }
+                try? await Task.sleep(for: wakes)
+                session?.simulateTakingInput(true)
+                seen = session?.receivedInput.count ?? 0
             }
             var typed = ""
             while true {
