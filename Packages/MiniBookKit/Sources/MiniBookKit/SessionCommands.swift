@@ -218,7 +218,7 @@ public enum SessionCommand: Sendable, Hashable {
         case .shortcut(let shortcut) where shortcut.id == "screenshots.screen": String(localized: "Screenshot of Entire Screen", bundle: #bundle)
         case .shortcut(let shortcut) where shortcut.id == "screenshots.toolbar": String(localized: "Screenshot Options", bundle: #bundle)
         case .shortcut(let shortcut): shortcut.title
-        case .recorded(let shortcut): shortcut.name
+        case .recorded(let shortcut): shortcut.name(on: .mac)
         case .pinnedKeys: String(localized: "Keys", bundle: #bundle)
         case .connection: String(localized: "Connection", bundle: #bundle)
         case .desktopPage(.workspaces): String(localized: "Workspaces", bundle: #bundle)
@@ -350,11 +350,23 @@ public enum SessionCommand: Sendable, Hashable {
         }
     }
 
+    /// A key's or a modifier's name on that desktop. Omarchy has a PC's, as its own list of keys does.
+    public func keyName(on desktop: DesktopKind) -> String {
+        guard desktop == .omarchy else { return title }
+        return switch self {
+        case .modifier(.control): String(localized: "Ctrl", bundle: #bundle)
+        case .modifier(.option): String(localized: "Alt", bundle: #bundle)
+        case .modifier(.command): String(localized: "Super", bundle: #bundle)
+        case .key(.printScreen): String(localized: "Print", bundle: #bundle)
+        default: title
+        }
+    }
+
     /// The name and the keys in the menu of keyboard shortcuts, where the section's title says the rest.
     public func shortcutTitle(on desktop: DesktopKind) -> String {
         let name = if case .shortcut(let shortcut) = self { shortcut.title } else { title }
         guard let combination else { return name }
-        return "\(name)  \(desktop == .omarchy ? combination.name(callsCommandSuper: true) : combination.symbols)"
+        return "\(name)  \(combination.text(on: desktop))"
     }
 
     public var availability: CommandAvailability {

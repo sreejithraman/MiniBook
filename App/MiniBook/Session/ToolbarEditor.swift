@@ -166,7 +166,7 @@ private struct PinnedRow: View {
     private var detail: String? {
         if !isAvailable { return String(localized: "Not available on this computer") }
         // Where the name does not have them.
-        return command.combination.map(\.symbols).flatMap { session.title(of: command).contains($0) ? nil : $0 }
+        return command.combination.map { $0.text(on: session.commandContext.desktop) }.flatMap { session.title(of: command).contains($0) ? nil : $0 }
     }
 }
 
@@ -198,7 +198,7 @@ private struct ShortcutRecorderScreen: View {
                     ForEach(SessionCommandCatalog.recordableKeys, id: \.self) { keys in
                         Section {
                             ForEach(keys, id: \.self) { key in
-                                Button(SessionCommand.key(key).title) { recorder.choose(key) }
+                                Button(session.title(of: .key(key))) { recorder.choose(key) }
                             }
                         }
                     }
@@ -227,13 +227,15 @@ private struct ShortcutRecorderScreen: View {
     }
 
     private var combination: some View {
-        let symbols = recorder.shortcut?.symbols ?? recorder.modifiers.shortcutSymbols
+        let text = recorder.text(on: session.commandContext.desktop)
+        let name = command.map(session.title(of:)) ?? String(localized: "Press a combination, or type a key")
         return VStack(spacing: 4) {
-            Text(verbatim: symbols.isEmpty ? "–" : symbols)
+            Text(verbatim: text.isEmpty ? "–" : text)
                 .font(.system(.largeTitle, design: .rounded).weight(.semibold))
                 .minimumScaleFactor(0.5)
                 .lineLimit(1)
-            Text(command.map(session.title(of:)) ?? String(localized: "Press a combination, or type a key"))
+            Text(name)
+                .opacity(name == text ? 0 : 1)
                 .font(.subheadline)
                 .foregroundStyle(Color.supportingText)
                 .multilineTextAlignment(.center)

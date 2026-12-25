@@ -51,23 +51,23 @@ public struct RecordedShortcut: Sendable, Hashable {
 
     public var keySymbol: String { SessionCommand.symbol(for: key) }
 
-    /// As it is said: "Option-Command-K".
-    public var name: String { name(callsCommandSuper: false) }
-
-    /// `callsCommandSuper` as an Omarchy desktop does (``SessionModel/callsCommandSuper``).
-    public func name(callsCommandSuper: Bool) -> String {
-        (held.map { Self.name(of: $0, callsCommandSuper: callsCommandSuper) } + [SessionCommand.key(key).title]).joined(separator: "-")
+    /// As it is said: "Option-Command-K", or "Alt-Super-K" on an Omarchy desktop.
+    public func name(on desktop: DesktopKind) -> String {
+        (modifiers.isEmpty ? "" : Self.name(modifiers, on: desktop) + "-") + SessionCommand.key(key).keyName(on: desktop)
     }
 
-    static func name(of modifier: ModifierLatch.Modifier, callsCommandSuper: Bool) -> String {
-        modifier == .command && callsCommandSuper ? String(localized: "Super", bundle: #bundle) : SessionCommand.modifier(modifier).title
+    static func name(_ modifiers: KeyModifiers, on desktop: DesktopKind) -> String {
+        modifierKeys.filter { modifiers.contains($0.keyModifier) }.map { SessionCommand.modifier($0).keyName(on: desktop) }.joined(separator: "-")
     }
+
+    /// As it is written: Omarchy's list of its keys has no symbols.
+    public func text(on desktop: DesktopKind) -> String { desktop == .omarchy ? name(on: desktop) : symbols }
 
     /// What pressing it again is: those keys, whatever else may have them. A key alone is that key.
     public var command: SessionCommand { modifiers.isEmpty ? .key(key) : .recorded(self) }
 
     var shortcut: Shortcut {
-        Shortcut(id: "recorded.\(savedForm)", title: name, category: .system, modifiers: modifiers, key: key)
+        Shortcut(id: "recorded.\(savedForm)", title: name(on: .mac), category: .system, modifiers: modifiers, key: key)
     }
 }
 
@@ -86,6 +86,11 @@ public struct ShortcutRecorder: Sendable, Hashable {
 
     public var modifiers: KeyModifiers { chosen.union(pressed) }
     public var shortcut: RecordedShortcut? { key.flatMap { RecordedShortcut($0, modifiers: modifiers) } }
+
+    /// What there is of it so far, as it is written.
+    public func text(on desktop: DesktopKind) -> String {
+        shortcut?.text(on: desktop) ?? (desktop == .omarchy ? RecordedShortcut.name(modifiers, on: desktop) : modifiers.shortcutSymbols)
+    }
 
     public mutating func toggle(_ modifier: ModifierLatch.Modifier) {
         let flag = modifier.keyModifier
@@ -284,10 +289,10 @@ extension SessionModel {
     /// A pinned command's name, or a modifier's, on this computer, where ⌘ can be Super.
     public func title(of command: SessionCommand) -> String {
         switch command {
-        case .recorded(let shortcut): shortcut.name(callsCommandSuper: callsCommandSuper)
+        case .recorded(let shortcut): shortcut.name(on: desktopKind)
         // The keys are a Mac's, and only they are sure to arrive: another desktop may not lock its screen.
         case .shortcut(let shortcut) where desktopKind == .other: "\(command.title) (\(shortcut.symbols))"
-        case .modifier(let modifier): RecordedShortcut.name(of: modifier, callsCommandSuper: callsCommandSuper)
+        case .modifier, .key: command.keyName(on: desktopKind)
         default: command.pinnedTitle(isOn: isOn(command))
         }
     }

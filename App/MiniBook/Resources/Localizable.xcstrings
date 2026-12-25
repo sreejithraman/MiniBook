@@ -240,6 +240,7 @@
     "Leave empty to end whichever session is open." : {
       "comment" : "Help for the Disconnect action's computer."
     },
+    "Left Alt" : {},
     "Left Super" : {},
     "Licences" : {},
     "Line breaks can run commands or send messages on %@." : {},
@@ -361,6 +362,7 @@
     "Retina" : {},
     "Returns to Computers" : {},
     "Review typed or dictated text before sending it" : {},
+    "Right Alt" : {},
     "Same as Address" : {},
     "Same as Sign In" : {},
     "Save" : {},

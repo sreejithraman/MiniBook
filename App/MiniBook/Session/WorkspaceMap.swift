@@ -405,9 +405,7 @@ private struct WorkspaceCard: View {
                 if let windows = state.hidden[place] {
                     Section {
                         ForEach(windows) { window in
-                            listed(window) {
-                                Button { unhide(window) } label: { title(of: window) }.accessibilityHint("Brings it to this workspace")
-                            }
+                            listed(window) { Button { unhide(window) } label: { title(of: window) } }
                         }
                     } header: {
                         switch place {
@@ -435,6 +433,7 @@ private struct WorkspaceCard: View {
         .tint(.primary)
         .buttonStyle(StripButtonStyle())
         .accessibilityLabel(name)
+        .accessibilityHint(hidden > 0 ? "Choose a window to bring it to this workspace" : "")
         .accessibilityIdentifier(hidden > 0 ? "hidden-windows" : "off-screen-windows")
     }
 

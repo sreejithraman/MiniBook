@@ -101,6 +101,8 @@ made from the section for its version, so write entries as plain text for tester
 - On an Omarchy desktop, you can add more buttons to the toolbar: Minimize Window, Change Layout,
   Scratchpad, Clipboard Manager, Screenshot and Lock Screen. Choose Edit Toolbar in More. Minimize Window
   needs Omarchy 4.5 or later.
+- On an Omarchy desktop, shortcuts now name the keys as Omarchy does: Ctrl, Alt, Super and Print, instead of
+  a Mac's Control and Option or symbols such as ⌥⌘. VoiceOver says them too.
 - Fixed: on the latest Omarchy, your workspaces and windows disappeared from MiniBook as soon as a window
   was in the scratchpad, minimized to the dock or in the console. (Omarchy with Hyprland 0.57 or later.)
 - Fixed: with more than one monitor on Omarchy 4.6 or later, the second one's workspaces were numbered
