@@ -305,6 +305,8 @@ public final class ScriptedSSHConnector: SSHConnecting {
         )
         /// Fails every connection before the host key is seen.
         public var failure: SSHConnectionError?
+        /// How many connections find it turned off before it answers.
+        public var refusals = 0
         /// Private keys that log in, with the passphrase each needs (`nil` for none). A key that
         /// signs where it is kept is listed by its public key, with `nil`.
         public var authorizedKeys: [Data: String?] = [:]
@@ -400,12 +402,16 @@ public final class ScriptedSSHConnector: SSHConnecting {
     public func connect(
         _ login: SSHLogin, prompts: any PromptHandler, hostKeys: any HostKeyStore
     ) async throws(SSHConnectionError) -> any SSHSessionHandle {
-        state.withLock { $0.logins.append(login) }
+        let count = state.withLock { state in
+            state.logins.append(login)
+            return state.logins.count
+        }
         let server = server
         if server.delay > .zero {
             do { try await Task.sleep(for: server.delay) } catch { throw .cancelled }
         }
         if let failure = server.failure { throw failure }
+        if count <= server.refusals { throw .unreachable(.refused) }
 
         let known = await hostKeys.knownKey(for: login.server)
         if known?.keyData != server.hostKey.keyData || known?.algorithm != server.hostKey.algorithm {

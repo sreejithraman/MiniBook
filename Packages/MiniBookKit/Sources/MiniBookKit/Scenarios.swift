@@ -87,6 +87,8 @@ public struct ScenarioSetup: Sendable {
     public var providesSSH = false
     /// The pretend SSH server turns down everybody without a key.
     public var sshNeedsKey = false
+    /// How many connections the pretend SSH server refuses before it is on.
+    public var sshRefusals = 0
     /// What the pretend SSH server's shell reaches: the windows of a Hyprland desktop.
     var hyprland: ScriptedHyprland?
     /// What the pretend SSH server's shell reaches: the apps of a Mac.
@@ -113,7 +115,7 @@ public enum ScenarioCatalog {
         "host-key", "host-key-changed", "session-select", "keyboard-interactive", "unreachable", "refused", "display-off", "waking",
         "unreachable-tailscale", "hp-unavailable",
         "fallback", "unreliable-network", "fit-to-device", "busy", "tunnel-failed", "local-network-denied", "drop",
-        "remote-closed", "files-send-only", "file-drag", "remote-drag", "omarchy", "omarchy-crowded", "omarchy-hidden", "omarchy-new", "omarchy-asleep", "omarchy-theme",
+        "remote-closed", "files-send-only", "file-drag", "remote-drag", "omarchy", "omarchy-crowded", "omarchy-hidden", "omarchy-new", "omarchy-no-ssh", "omarchy-asleep", "omarchy-theme",
         "omarchy-locked", "showcase",
         "mac-apps", "mac-spaces-one", "mac-spaces-eight", "mac-spaces-displays", "mac-spaces-backup", "mac-spaces-off", "mac-accent",
         "locked", "locked-asleep",
@@ -312,9 +314,10 @@ public enum ScenarioCatalog {
                 scenario.fileDrags?.automaticDrag = (.seconds(1), [movie, "/Users/demo/Documents/Readme.txt"])
             }
             return ScenarioSetup(scenario)
-        case "omarchy", "omarchy-crowded", "omarchy-hidden", "omarchy-new", "omarchy-asleep", "omarchy-theme", "omarchy-locked":
+        case "omarchy", "omarchy-crowded", "omarchy-hidden", "omarchy-new", "omarchy-no-ssh", "omarchy-asleep", "omarchy-theme", "omarchy-locked":
             // A Linux desktop shared by WayShare: workspaces and windows on the laptop deck. "omarchy-new"
-            // does not know this device's SSH key yet, and "omarchy-asleep" is locked: its screen goes black.
+            // does not know this device's SSH key yet, and "omarchy-no-ssh" has SSH off until the third try.
+            // "omarchy-asleep" is locked: its screen goes black.
             // "omarchy-crowded" has more windows on its workspaces than their cards have room for.
             // "omarchy-hidden" has windows minimized and in the scratchpad.
             // "omarchy-theme" has a theme with a colour of its own. "omarchy-locked" locks a moment after
@@ -325,7 +328,8 @@ public enum ScenarioCatalog {
             scenario.fileTransferCanBrowse = false
             var setup = ScenarioSetup(scenario)
             setup.providesSSH = true
-            setup.sshNeedsKey = name == "omarchy-new"
+            setup.sshNeedsKey = name == "omarchy-new" || name == "omarchy-no-ssh"
+            if name == "omarchy-no-ssh" { setup.sshRefusals = 2 }
             var desk = ScriptedHyprland.Desk(block: 0)
             desk.clients += [
                 .init(address: "0xd1", app: "hyprland-dialog", title: "", workspace: 3, isOffScreen: true),

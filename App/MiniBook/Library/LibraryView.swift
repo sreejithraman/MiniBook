@@ -15,7 +15,8 @@ struct LibraryView: View {
     /// This window, for the unsaved work in it.
     @State private var window = UUID()
     @State private var editor: ComputerEditorModel?
-    @State private var helpTopic: HelpTopic?
+    /// The kind of computer whose setup is explained.
+    @State private var setupHelp: ComputerKind?
     @State private var pendingDeletion: LibraryModel.Item?
     @State private var showsSettings = false
     @State private var showsSSHKeys = false
@@ -74,8 +75,8 @@ struct LibraryView: View {
         } message: {
             Text(wakeFailure?.explanation ?? "")
         }
-        .sheet(item: $helpTopic) { topic in
-            HelpSheet(topic: topic)
+        .sheet(item: $setupHelp) { kind in
+            HelpSheet(topic: .enableScreenSharing, kind: kind)
         }
         .sheet(isPresented: $showsSettings) {
             SettingsView(environment: environment)
@@ -119,7 +120,7 @@ struct LibraryView: View {
                 lookAgain: { Task { await library.refreshDiscovery() } },
                 showSettings: { showsSettings = true },
                 showSSHKeys: { showsSSHKeys = true },
-                showHelp: { helpTopic = .enableScreenSharing }
+                showHelp: { setupHelp = $0 }
             ) : nil
         }
     }
@@ -266,12 +267,14 @@ struct LibraryView: View {
             }
             .accessibilityHint("Opens a simulated Mac on this device.")
             .accessibilityIdentifier("try-demo")
-            Button { helpTopic = .enableScreenSharing } label: {
-                Text("How to Turn On Screen Sharing")
-                    .font(.subheadline)
-                    .multilineTextAlignment(.center)
-                    .frame(minHeight: 44)
-                    .contentShape(.rect)
+            ForEach([ComputerKind.mac, .omarchy], id: \.self) { kind in
+                Button { setupHelp = kind } label: {
+                    Text(HelpTopic.enableScreenSharing.title(on: kind))
+                        .font(.subheadline)
+                        .multilineTextAlignment(.center)
+                        .frame(minHeight: 44)
+                        .contentShape(.rect)
+                }
             }
         }
         .frame(maxWidth: .infinity)
@@ -324,7 +327,10 @@ struct LibraryView: View {
             }
         }
         ToolbarItem(placement: .secondaryAction) {
-            Button("How to Turn On Screen Sharing", systemImage: "questionmark.circle") { helpTopic = .enableScreenSharing }
+            Button("How to Turn On Screen Sharing", systemImage: "questionmark.circle") { setupHelp = .mac }
+        }
+        ToolbarItem(placement: .secondaryAction) {
+            Button("How to Set Up Omarchy", systemImage: "questionmark.circle") { setupHelp = .omarchy }
         }
         ToolbarItem(placement: .secondaryAction) {
             Button("Settings", systemImage: "gear") { showsSettings = true }
@@ -361,7 +367,7 @@ struct LibraryView: View {
 
     private func closeSheets() {
         editor = nil
-        helpTopic = nil
+        setupHelp = nil
         pendingDeletion = nil
         showsSettings = false
         showsSSHKeys = false
@@ -398,6 +404,10 @@ private struct WokenComputer: Hashable {
 private struct WakeFailure: Hashable {
     var name: String
     var explanation: String
+}
+
+extension ComputerKind: @retroactive Identifiable {
+    public var id: String { rawValue }
 }
 
 extension HelpTopic: @retroactive Identifiable {

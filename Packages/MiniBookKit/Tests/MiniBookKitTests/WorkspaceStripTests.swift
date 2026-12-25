@@ -1011,6 +1011,7 @@ private final class HeldFiles: FileTransfer {
         try await waitUntil { fixture.backend.attempts == 2 && model.phase == .connected }
         #expect(connector.logins.count == 1 && !model.showsWindows)
         model.sceneWillEnterForeground()
+        model.sceneWillEnterForeground()
         model.sceneDidBecomeActive()
         try await waitUntil { connector.logins.count == 2 && model.desk.state != nil }
     }
@@ -1033,6 +1034,7 @@ private final class HeldFiles: FileTransfer {
         #expect(model.prompts.pending == nil && !model.showsWindows)
         // Opened flat, there is nowhere to show them yet.
         model.setDeckDocked(false)
+        model.sceneWillEnterForeground()
         model.sceneWillEnterForeground()
         model.sceneDidBecomeActive()
         #expect(!model.showsWindows)
@@ -1057,6 +1059,7 @@ private final class HeldFiles: FileTransfer {
         model.pictureInPictureChanged(isActive: true)
         model.sceneDidResignActive()
         model.sceneDidEnterBackground()
+        model.sceneWillEnterForeground()
         model.sceneWillEnterForeground()
         model.sceneDidBecomeActive()
         try await waitUntil { connector.logins.count == 3 && model.desk.state != nil }
@@ -1151,7 +1154,7 @@ private final class HeldFiles: FileTransfer {
         let model = try await docked(fixture)
         defer { model.disconnect() }
         try await offeredSetup(model)
-        #expect(model.windowSetup?.command == nil && model.windowSetup?.problem == nil && model.banner == nil)
+        #expect(model.windowSetup?.need == .key && model.windowSetup?.command == nil && model.windowSetup?.problem == nil && model.banner == nil)
         #expect(fixture.repository.record(id: fixture.computer.id)?.configuration.tunnel.keyName == nil)
 
         model.beginWindowSetup()
@@ -1300,6 +1303,310 @@ private final class HeldFiles: FileTransfer {
         #expect(!model.showsWindows && connector.logins.count == logins)
     }
 
+    // MARK: Turning SSH on
+
+    /// A desktop with SSH off, which knows only keys once it is on, up to the offer to turn it on.
+    private func offeredSSH(
+        _ failure: TransportError = .refused, adjust: (inout Fixture) throws -> Void = { _ in }
+    ) async throws -> (SessionModel, Fixture, ScriptedSSHConnector) {
+        var (fixture, connector) = try Self.withSSH {
+            $0.failure = .unreachable(failure)
+            Self.leaveOnlyKeys(in: &$0)
+        }
+        fixture.clock = HastyClock()
+        try adjust(&fixture)
+        let model = try await docked(fixture)
+        model.setShowsWindows(true)
+        try await waitUntil { !model.isOpeningWindows }
+        return (model, fixture, connector)
+    }
+
+    /// As Omarchy's command does.
+    private static func leaveOnlyKeys(in server: inout ScriptedSSHConnector.Server) {
+        server.acceptsOnlyKeys = true
+        let desktop = server.shell
+        server.shell = { $0.contains("PasswordAuthentication") ? Data("\(WindowSetup.onlyKeys)\n".utf8) : try await desktop?($0) ?? Data() }
+    }
+
+    private func enterCommand(_ model: SessionModel) async throws {
+        model.beginWindowSetup()
+        try await finishSetup(model)
+    }
+
+    @Test(arguments: [.refused, .timedOut, .unreachable(detail: "")] as [TransportError])
+    func sshThatDoesNotAnswerIsTurnedOnFromTheSession(failure: TransportError) async throws {
+        let (model, fixture, connector) = try await offeredSSH(failure)
+        defer { model.disconnect() }
+        // The whole command is there to read before anything happens at the desktop.
+        let setup = try #require(model.windowSetup)
+        let command = try #require(setup.command)
+        let store = SSHKeyStore(secrets: fixture.secrets)
+        let key = try #require(try store.all().first)
+        #expect(setup.need == .ssh && !setup.hasTerminal && model.banner == nil)
+        #expect(command == #"omarchy-setup-security-sshd --key="\#(key.type) \#(try #require(key.publicKey).base64EncodedString()) MiniBook""#)
+        let session = fixture.backend.sessions[0]
+        #expect(keys(session).isEmpty && typed(session).isEmpty)
+        model.finishWindowSetup()
+        #expect(model.windowSetup != nil && typed(session).isEmpty, "there is no terminal yet")
+
+        model.beginWindowSetup()
+        #expect(keys(session) == [.leftCommand, .returnOrEnter] && typed(session).isEmpty)
+        model.finishWindowSetup()
+        #expect(model.windowSetup != nil && typed(session).isEmpty, "a second tap types nothing")
+
+        // Entered for the user to read: MiniBook never presses Return.
+        try await finishSetup(model)
+        #expect(typed(session) == command && keys(session).filter { $0 == .returnOrEnter }.count == 1)
+        #expect(model.windowSetup == nil && model.sshStartup?.problem == nil && model.sshStartup?.isCopied == false)
+        try await settle()
+        #expect(connector.logins.count == 1, "nothing connects before the user says so")
+
+        model.connectAfterSSHStartup()
+        try await waitUntil { !model.isOpeningWindows }
+        #expect(model.sshStartup?.problem != nil && model.windowSetup == nil && model.banner == nil && !model.showsWindows)
+
+        connector.server.failure = nil
+        model.connectAfterSSHStartup()
+        #expect(model.sshStartup?.problem == nil)
+        try await trust(model)
+        #expect(model.sshStartup == nil && model.showsWindows && connector.logins.count == 3)
+        #expect(connector.logins.last?.privateKey == (try store.privateKey(named: key.name)))
+        #expect(fixture.repository.record(id: fixture.computer.id)?.configuration.tunnel.keyName == key.name)
+        #expect(typed(session) == command && keys(session).count == 2)
+    }
+
+    /// iOS keeping MiniBook off the network says nothing about SSH, Omarchy's command only knows port 22,
+    /// and a tunnel's server can be another computer.
+    @Test(arguments: [(22, "", .localNetworkDenied), (2222, "", .refused), (22, "gateway.example", .refused)] as [(UInt16, String, TransportError)])
+    func turningSSHOnIsOnlyOfferedWhereItWouldHelp(port: UInt16, server: String, failure: TransportError) async throws {
+        let (model, _, _) = try await offeredSSH(failure) {
+            $0.computer.tunnel.port = port
+            $0.computer.tunnel.host = server
+        }
+        defer { model.disconnect() }
+        #expect(model.windowSetup == nil && model.banner != nil && !model.canTurnOnSSH)
+    }
+
+    /// Windows left showing are signed in for unasked, which may fail without a word.
+    @Test func turningSSHOnIsNotOfferedUnasked() async throws {
+        var (fixture, connector) = try Self.withSSH { $0.failure = .unreachable(.refused) }
+        fixture.clock = HastyClock()
+        fixture.defaults.set(true, forKey: "session.windows.\(fixture.computer.id.uuidString)")
+        let model = try await docked(fixture)
+        defer { model.disconnect() }
+        try await waitUntil { connector.logins.count == 1 && !model.isOpeningWindows }
+        #expect(model.windowSetup == nil && model.banner == nil)
+        model.setShowsWindows(true)
+        try await waitUntil { model.windowSetup != nil }
+
+        // Nor is it tried again by itself while the user is at it.
+        try await enterCommand(model)
+        let logins = connector.logins.count
+        connector.server.failure = nil
+        model.sceneDidEnterBackground()
+        model.sceneWillEnterForeground()
+        model.sceneDidBecomeActive()
+        model.setDeckDocked(false)
+        model.setDeckDocked(true)
+        try await settle()
+        #expect(connector.logins.count == logins && model.sshStartup != nil)
+    }
+
+    @Test func turningSSHOnIsOfferedAgainAfterCancelling() async throws {
+        let (model, fixture, connector) = try await offeredSSH()
+        defer { model.disconnect() }
+        let command = model.windowSetup?.command
+        model.cancelWindowSetup()
+        #expect(model.windowSetup == nil && model.sshStartup == nil && fixture.repository.record(id: fixture.computer.id)?.configuration.tunnel.keyName == nil)
+
+        model.setShowsWindows(true)
+        try await waitUntil { model.windowSetup != nil }
+        #expect(model.windowSetup?.command == command)
+        #expect(try SSHKeyStore(secrets: fixture.secrets).all().count == 1)
+        try await enterCommand(model)
+        let logins = connector.logins.count
+        model.cancelSSHStartup()
+        #expect(model.sshStartup == nil && !model.isOpeningWindows)
+        try await settle()
+        #expect(connector.logins.count == logins && model.windowSetup == nil)
+        model.setShowsWindows(true)
+        try await waitUntil { model.windowSetup != nil }
+    }
+
+    @Test func aConnectionOnItsWayStopsWithTheOffer() async throws {
+        let (model, _, connector) = try await offeredSSH()
+        defer { model.disconnect() }
+        try await enterCommand(model)
+        connector.server.delay = .seconds(60)
+        connector.server.failure = nil
+        model.connectAfterSSHStartup()
+        #expect(model.isOpeningWindows)
+        model.cancelSSHStartup()
+        #expect(!model.isOpeningWindows && !model.showsWindows && model.sshStartup == nil)
+    }
+
+    @Test func theCommandCanBeCopiedInstead() async throws {
+        let (model, fixture, connector) = try await offeredSSH()
+        defer { model.disconnect() }
+        model.beginWindowSetup()
+        let command = try #require(model.windowSetup?.command)
+        model.copyWindowSetupCommand()
+        #expect(model.sshStartup?.isCopied == true && model.banner == nil && typed(fixture.backend.sessions[0]).isEmpty)
+        let pasteboard = fixture.pasteboard
+        try await waitUntil { () async -> Bool in await pasteboard.items == [ClipboardItem(text: command)] }
+        connector.server.failure = nil
+        model.connectAfterSSHStartup()
+        try await trust(model)
+        #expect(model.sshStartup == nil)
+    }
+
+    /// As when the command ran for another user there. That is the other setup's to solve.
+    @Test func aDesktopThatAnswersButTurnsTheKeyDownIsOfferedTheKeyAgain() async throws {
+        let (model, _, connector) = try await offeredSSH()
+        defer { model.disconnect() }
+        try await enterCommand(model)
+        connector.server.failure = .authenticationFailed
+        model.connectAfterSSHStartup()
+        try await waitUntil { model.windowSetup != nil }
+        #expect(model.windowSetup?.need == .key && model.windowSetup?.problem != nil && model.sshStartup == nil)
+    }
+
+    /// Files signed in for, up to the bar that waits for the user.
+    private func startedForFiles(adjust: (inout Fixture) throws -> Void = { _ in }) async throws -> (SessionModel, Fixture, ScriptedSSHConnector) {
+        var (fixture, connector) = try Self.withSSH {
+            $0.failure = .unreachable(.refused)
+            Self.leaveOnlyKeys(in: &$0)
+        }
+        fixture.clock = HastyClock()
+        try adjust(&fixture)
+        let model = try await docked(fixture)
+        #expect(!model.canTurnOnSSH, "nobody tried yet")
+        model.setFilesPresented(true)
+        model.files.signIn()
+        try await waitUntil { model.canTurnOnSSH }
+        model.turnOnSSHForFiles()
+        #expect(!model.uiState.isFilesPresented && model.windowSetup?.need == .ssh)
+        try await enterCommand(model)
+        return (model, fixture, connector)
+    }
+
+    @Test func filesThatAreTurnedDownAreSetUpWithTheKeyToo() async throws {
+        let (model, fixture, connector) = try await startedForFiles()
+        defer { model.disconnect() }
+        connector.server.failure = .authenticationFailed
+        model.connectAfterSSHStartup()
+        try await waitUntil { model.windowSetup != nil }
+        #expect(model.windowSetup?.need == .key && model.windowSetup?.isForFiles == true && model.sshStartup == nil)
+        connector.server.failure = nil
+        try await enterCommand(model)
+        #expect(keys(fixture.backend.sessions[0]).last == .returnOrEnter)
+        try await waitUntil { model.prompts.pending != nil }
+        model.prompts.reply(.trustHostKey(remember: true))
+        try await waitUntil { model.uiState.isFilesPresented }
+        #expect(model.files.isSignedIn && !model.showsWindows)
+    }
+
+    @Test func cancellingStopsAConnectionForFilesAlsoWithWindowsAskedForMeanwhile() async throws {
+        let (model, _, connector) = try await startedForFiles()
+        defer { model.disconnect() }
+        connector.server.delay = .milliseconds(100)
+        connector.server.failure = nil
+        model.connectAfterSSHStartup()
+        model.setShowsWindows(true)
+        model.cancelSSHStartup()
+        #expect(!model.isOpeningWindows)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(!model.files.isSignedIn && !model.uiState.isFilesPresented && model.prompts.pending == nil)
+    }
+
+    @Test func filesOfferItTooAndComeBack() async throws {
+        let (model, fixture, connector) = try await startedForFiles { fixture in
+            var guest = ComputerConfiguration(name: "Guest", host: fixture.computer.host, username: "guest")
+            guest.tunnel.isEnabled = true
+            fixture.repository.save(guest, now: Date())
+        }
+        defer { model.disconnect() }
+        model.connectAfterSSHStartup()
+        try await waitUntil { model.sshStartup?.problem != nil }
+        #expect(!model.uiState.isFilesPresented)
+        connector.server.failure = nil
+        model.connectAfterSSHStartup()
+        try await waitUntil { model.prompts.pending != nil }
+        model.prompts.reply(.trustHostKey(remember: true))
+        try await waitUntil { model.uiState.isFilesPresented }
+        #expect(model.files.isSignedIn && model.sshStartup == nil && !model.showsWindows)
+        // Told of once Files no longer cover it.
+        try await waitUntil { fixture.defaults.string(forKey: SessionModel.keyOnItsWayKey(of: fixture.computer.id)) == nil }
+        #expect(model.banner == nil)
+        model.setFilesPresented(false)
+        #expect(model.banner?.message.contains("Guest") == true)
+    }
+
+    /// Only keys can sign in from then on, so nothing on this device is left with a password that worked.
+    @Test func otherSavedComputersForTheDesktopGetTheKeyOrAreNamed() async throws {
+        func other(_ name: String, change: (inout ComputerConfiguration) -> Void) -> ComputerConfiguration {
+            var other = ComputerConfiguration(name: name, host: "")
+            change(&other)
+            return other
+        }
+        var others: [ComputerConfiguration] = []
+        let (model, fixture, connector) = try await offeredSSH { fixture in
+            fixture.computer.awayHost = "desktop.vpn"
+            _ = try SSHKeyStore(secrets: fixture.secrets).generate(named: "Mine")
+            let desktop = fixture.computer
+            others = [
+                other("Same Account") { $0.host = desktop.host.uppercased(); $0.username = desktop.username },
+                other("Behind It") { $0.host = "inner.local"; $0.tunnel.isEnabled = true; $0.tunnel.host = desktop.host; $0.tunnel.username = desktop.username },
+                other("Own Key") { $0.host = desktop.host; $0.username = desktop.username; $0.tunnel.keyName = "Mine" },
+                other("Deleted Key") { $0.host = desktop.host; $0.username = desktop.username; $0.tunnel.keyName = "Gone" },
+                other("From Outside") { $0.host = "desktop.vpn"; $0.username = desktop.username },
+                other("Another Account") { $0.host = desktop.host; $0.username = "guest"; $0.tunnel.isEnabled = true },
+                other("No SSH") { $0.host = desktop.host; $0.username = "guest" },
+                other("Elsewhere") { $0.host = "elsewhere.local"; $0.username = desktop.username; $0.tunnel.isEnabled = true },
+            ]
+            for other in others { fixture.repository.save(other, now: Date()) }
+        }
+        defer { model.disconnect() }
+        try await enterCommand(model)
+        // Also when the user cancels after running the command, and connects later.
+        model.cancelSSHStartup()
+        connector.server.failure = nil
+        model.setShowsWindows(true)
+        try await trust(model)
+        try await waitUntil { model.banner != nil }
+        let key = try #require(model.computer.tunnel.keyName)
+        let names = others.map { fixture.repository.record(id: $0.id)?.configuration.tunnel.keyName }
+        #expect(names == [key, key, "Mine", key, key, nil, nil, nil])
+        let message = try #require(model.banner?.message)
+        #expect(message.contains("Another Account") && !message.contains("No SSH") && !message.contains("Elsewhere"))
+    }
+
+    /// SSH was only slow to answer, or it is Omarchy 4.0.0, which leaves passwords on.
+    @Test func nothingIsPassedOnWhilePasswordsStillWork() async throws {
+        let (model, fixture, connector) = try await offeredSSH { fixture in
+            fixture.repository.save(ComputerConfiguration(name: "Same Account", host: fixture.computer.host, username: fixture.computer.username), now: Date())
+        }
+        defer { model.disconnect() }
+        try await enterCommand(model)
+        connector.server.failure = nil
+        let scripted = ScriptedHyprland()
+        connector.server.shell = { $0.contains("PasswordAuthentication") ? Data() : scripted.run($0) }
+        model.connectAfterSSHStartup()
+        try await trust(model)
+        try await settle()
+        #expect(model.showsWindows && model.banner == nil)
+        #expect(fixture.repository.records().map(\.configuration).allSatisfy { $0.id == fixture.computer.id || $0.tunnel.keyName == nil })
+    }
+
+    @Test func theOfferEndsWithTheSession() async throws {
+        let (model, fixture, _) = try await offeredSSH()
+        defer { model.disconnect() }
+        try await enterCommand(model)
+        #expect(model.sshStartup != nil)
+        fixture.backend.sessions[0].simulateDisconnect(.connectionLost(detail: ""))
+        try await waitUntil { model.sshStartup == nil }
+    }
+
     /// Gives up on a command soon where one hangs, and hurries a few other waits.
     private struct HastyClock: AppClock {
         var hangs: @Sendable () -> Bool = { false }
@@ -1349,6 +1656,7 @@ private final class HeldFiles: FileTransfer {
         model.sceneDidResignActive()
         model.sceneDidEnterBackground()
         model.sceneWillEnterForeground()
+        model.sceneWillEnterForeground()
         model.sceneDidBecomeActive()
         try await settle()
         #expect(model.files.isSignedIn && connector.handles[0].isClosed == false)
@@ -1371,13 +1679,13 @@ private final class HeldFiles: FileTransfer {
     }
 
     @Test func aFailedSignInSaysWhy() async throws {
-        let (fixture, _) = try Self.withSSH { $0.failure = .unreachable(.timedOut) }
+        let (fixture, _) = try Self.withSSH { $0.failure = .failed("The server hung up.") }
         let model = try await docked(fixture)
         defer { model.disconnect() }
         model.setShowsWindows(true)
         try await waitUntil { model.banner != nil }
-        #expect(!model.showsWindows && model.offersWindows)
-        #expect(model.files.signInFailure?.contains("SSHD") == true)
+        #expect(!model.showsWindows && model.offersWindows && model.windowSetup == nil)
+        #expect(model.banner?.message == "The server hung up.")
     }
 }
 

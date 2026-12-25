@@ -38,6 +38,13 @@ import Testing
         #expect(HelpTopic.enableRemoteLogin.steps(on: .macStudio) == HelpTopic.enableRemoteLogin.steps(on: nil))
     }
 
+    @Test func settingUpOmarchyHasStepsOfItsOwn() {
+        let topic = HelpTopic.enableScreenSharing
+        #expect(topic.title(on: .omarchy) == "How to Set Up Omarchy" && topic.title(on: .mac) == topic.title(on: nil))
+        #expect(topic.steps(on: .omarchy).joined().contains("wayshare setup") && !topic.steps(on: .omarchy).joined().contains("Mac"))
+        #expect(topic.steps(on: .macMini) == topic.steps(on: nil))
+    }
+
     /// The computer that refused was reached, so only another of its addresses can need Tailscale.
     @Test func aRefusalSuggestsTailscaleOnlyForAnotherAddress() {
         var computer = ComputerConfiguration(host: "studio.tail1234.ts.net")

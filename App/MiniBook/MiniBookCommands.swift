@@ -15,7 +15,7 @@ struct LibraryActions {
     var lookAgain: () -> Void
     var showSettings: () -> Void
     var showSSHKeys: () -> Void
-    var showHelp: () -> Void
+    var showHelp: (ComputerKind) -> Void
 }
 
 /// What the menu bar acts on. The library says what it offers while it is on screen; the session
@@ -145,7 +145,9 @@ struct MiniBookCommands: Commands {
         CommandGroup(replacing: .help) {
             Button(SessionCommand.gestureGuide.title) { session?.run(.gestureGuide) }
                 .disabled(!isEnabled(.gestureGuide))
-            Button("Setting Up a Mac") { library?.showHelp() }
+            Button("Setting Up a Mac") { library?.showHelp(.mac) }
+                .disabled(library == nil)
+            Button("Setting Up Omarchy") { library?.showHelp(.omarchy) }
                 .disabled(library == nil)
             Button("Try Demo") { library?.tryDemo() }
                 .disabled(library == nil)

@@ -139,6 +139,7 @@ public final class AppEnvironment {
         repository.onForgotten = { [weak repository] in
             appIcons?.removeAll(of: $0)
             defaults.removeObject(forKey: SessionModel.desktopAccentKey(of: $0))
+            defaults.removeObject(forKey: SessionModel.keyOnItsWayKey(of: $0))
             repository?.accentDidChange()
         }
         let isUITestMode = options.isUITestMode
@@ -265,6 +266,7 @@ public final class AppEnvironment {
         await SeedData.seed(setup, into: repository, secrets: secrets, clock: clock, thumbnails: options.thumbnailFolder)
         var sshServer = ScriptedSSHConnector.Server()
         sshServer.acceptsOnlyKeys = setup.sshNeedsKey
+        sshServer.refusals = setup.sshRefusals
         if let desk = setup.hyprland {
             sshServer.shell = { desk.run($0) }
             sshServer.shellWithInput = { desk.run($0, input: $1) }
