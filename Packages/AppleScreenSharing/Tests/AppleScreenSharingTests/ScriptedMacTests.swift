@@ -1253,6 +1253,17 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
         await session.disconnect()
     }
 
+    /// The first layout says so, before anybody listens to the session's events. At the login window there may
+    /// be no password field.
+    @Test(arguments: [([.onConsole, .lockScreen], true), ([.onConsole, .curtain], false), ([.onConsole, .loginWindow], false)] as [(DisplayLayout.Flags, Bool)])
+    func aMacAlreadyLockedSaysSo(flags: DisplayLayout.Flags, isLocked: Bool) async throws {
+        var options = ScriptedMac.Options()
+        options.standardLayoutFlags = flags
+        let session = try await AppleScreenSharingBackend.patient.connect(request(ScriptedMacTransport(options: options)))
+        #expect(session.isRemoteScreenLocked == isLocked)
+        await session.disconnect()
+    }
+
     /// Without Remote Management a Mac's layout never offers curtain mode, and says why.
     @Test func curtainModeNeedsRemoteManagement() async throws {
         let transport = ScriptedMacTransport()
@@ -2122,6 +2133,47 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
         // The layout came about 300 ms after the change, and the hold lasts 400 ms after it.
         #expect(ContinuousClock.now - sent >= .milliseconds(600))
         #expect(keys() == [.key(keysym: 0x61, isDown: true), .key(keysym: 0x61, isDown: false)])
+        await session.disconnect()
+    }
+
+    /// A Mac whose displays sleep (status 5) wakes them for the first input (6), sends its layout, and throws
+    /// away what is typed until a while after that.
+    @Test func whatIsTypedIsLostWhileTheMacsDisplaysWake() async throws {
+        let transport = Self.transport()
+        var backend = Self.backend
+        backend.sessionTiming.inputSettlingTime = .zero
+        backend.sessionTiming.inputLossAfterLayout = .milliseconds(300)
+        let session = try await backend.connect(Self.request(transport))
+        let mac = transport.latest
+        await until("the session to take input after connecting") { session.isTakingInput }
+        mac.sendStatus(5)
+        await until("the displays to sleep") { !session.isTakingInput }
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(!session.isTakingInput)
+        mac.sendStatus(6)
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(!session.isTakingInput, "the Mac has yet to lay out its displays")
+        let sent = ContinuousClock.now
+        mac.sendLayout(flags: [.onVirtualDisplay, .onConsole])
+        await until("the Mac to take input") { session.isTakingInput }
+        let wait = ContinuousClock.now - sent
+        #expect(wait >= .milliseconds(300) && wait < backend.sessionTiming.wakeLayoutLimit / 2)
+        await session.disconnect()
+    }
+
+    /// A Mac that says its displays woke and lays nothing out is typed at all the same.
+    @Test func aWakeWithoutALayoutEnds() async throws {
+        let transport = Self.transport()
+        var backend = Self.backend
+        backend.sessionTiming.inputSettlingTime = .zero
+        backend.sessionTiming.inputLossAfterLayout = .zero
+        backend.sessionTiming.wakeLayoutLimit = .milliseconds(300)
+        let session = try await backend.connect(Self.request(transport))
+        await until("the session to take input after connecting") { session.isTakingInput }
+        transport.latest.sendStatus(5)
+        await until("the displays to sleep") { !session.isTakingInput }
+        transport.latest.sendStatus(6)
+        await until("the wake to end") { session.isTakingInput }
         await session.disconnect()
     }
 

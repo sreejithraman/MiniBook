@@ -56,6 +56,12 @@ struct SessionTiming: Sendable {
     /// 0.52–0.64 s); input is held from the request until this long after the layout.
     var displayChangeInputHold: Duration = .seconds(1)
     var holdsInputAroundDisplayChanges = true
+    /// A Mac throws away a viewer's keys for two seconds after its pointer was put somewhere other than by the
+    /// viewer, which it does as it takes a session's first picture and as its displays wake, along with the
+    /// layout it sends (macOS 27.3: lost up to 1.98 s after it, arriving from 2.2 s).
+    var inputLossAfterLayout: Duration = .milliseconds(2300)
+    /// How long displays that said they woke may take to send their layout: 1.4 to 6.1 s, on macOS 27.3.
+    var wakeLayoutLimit: Duration = .seconds(12)
     /// How long High Performance waits for the Mac's own layout before making its displays like
     /// those. A Mac answers at once (in a few milliseconds on the LAN).
     var physicalLayoutGrace: Duration = .seconds(2)
@@ -194,6 +200,8 @@ final class ARDSessionCore: Sendable, InputSink {
         var isControlRefused = false
         /// Curtain mode as the latest layout tells it; `nil` before the first.
         var curtainState: DisplayLayout.CurtainState?
+        /// The latest layout says that the lock screen is up. Only a Mac with Remote Management on does.
+        var isScreenLocked = false
         /// The latest layout says the session is on the Mac's own screen, not one of its own.
         var isOnConsole = false
         /// The fingers on the Mac's touch screen as the last report left them; `nil` when none.
@@ -203,6 +211,15 @@ final class ARDSessionCore: Sendable, InputSink {
         var inputHeldUntil: ContinuousClock.Instant
         var displayChangeHoldUntil: ContinuousClock.Instant?
         var inputOpensAt: ContinuousClock.Instant { max(inputHeldUntil, displayChangeHoldUntil ?? inputHeldUntil) }
+        /// Input sent before this is lost, though it isn't held.
+        var inputLostUntil: ContinuousClock.Instant?
+        /// Until when the Mac's displays may be waking, with their layout still to come.
+        var displaysWakeUntil: ContinuousClock.Instant?
+        var isTakingInput: Bool {
+            let now = ContinuousClock.now
+            return !areRemoteDisplaysAsleep && now >= inputOpensAt
+                && now >= (inputLostUntil ?? now) && now >= (displaysWakeUntil ?? now)
+        }
         /// Input sealed-in-order but not yet sent, while the Mac is not taking input.
         var heldInput: [Data] = []
         /// The latest pointer or touch move, waiting for a backed-up connection to drain.
@@ -1217,6 +1234,7 @@ final class ARDSessionCore: Sendable, InputSink {
             let releases = suspended ? releaseEverything(&shared) : []
             shared.isSuspended = suspended
             shared.state = suspended ? .suspended : .connected
+            if !suspended { shared.inputLostUntil = .now + timing.inputLossAfterLayout }
             if suspended { shared.suspendedAt = .now }
             if !suspended {
                 shared.mediaWatchEpoch = .now
