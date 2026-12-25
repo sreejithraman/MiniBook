@@ -4,7 +4,7 @@ What people using MiniBook will notice, newest first. Each TestFlight build's Wh
 made from the section for its version, so write entries as plain text for testers.
 [How the notes are made](Docs/testflight.md#what-to-test).
 
-## 1.2.1
+## 1.3.0
 
 - On an iPhone Duo folded like a laptop, the keyboard and trackpad have a quieter look: flat keys that
   light up under your finger. Where a Mac's top row has its own keys, such as brightness, their F1 to
@@ -20,6 +20,18 @@ made from the section for its version, so write entries as plain text for tester
   esc, tab and return on the keyboard, or Spotlight on the Apps page. They come back when you switch to a
   page without them. The toolbar also dims while you type, until you touch it or pause.
 - Zoom in the toolbar now has a plus in its magnifying glass, so it no longer looks like Spotlight.
+- If you connect to a Mac that's already locked, MiniBook now offers Unlock in more cases. It types the
+  password you use for that Mac, and you press Return yourself. Before, you often had to press a key
+  first. It works if Remote Management is turned on in the Mac's Sharing settings, except in High
+  Performance, and for most Macs whose apps you see on the Apps page while your own account is on
+  the screen. Otherwise, choose Login Password in the Paste button's menu.
+- Fixed: the password that Unlock or Login Password types could arrive incomplete if your Mac's display
+  was asleep or you had just connected. MiniBook now wakes the Mac first, which can take up to ten
+  seconds, and shows "Getting Your Mac Ready…" meanwhile. Typing, tapping the desktop or switching
+  displays cancels it.
+- Fixed: on a Mac, ⌥ with a letter or number typed the plain character. Now you get what the Mac's own
+  keyboard types, such as @ from ⌥L on a German Mac, and ⌥E then E gives é. To try it: turn on ⌥ and tap C
+  for ç. Works with most keyboard layouts in Latin letters, but not yet with punctuation.
 - The hint on the trackpad now goes away once you've used it.
 - If a computer is on but Screen Sharing or SSH is turned off, MiniBook now says that it refused the
   connection and what to turn on, instead of saying that it didn't respond. Through an SSH tunnel it
@@ -29,6 +41,10 @@ made from the section for its version, so write entries as plain text for tester
 - If a computer refuses the connection over Tailscale, MiniBook now says so within about ten seconds. It
   no longer waits up to half a minute for the computer's other address, nor sends it a wake message
   first.
+- Fixed: you couldn't connect to an Omarchy desktop that had locked and turned its display off. MiniBook now
+  turns the display on and connects, if you connect through SSH or have used Show Windows with that
+  computer. It can take about ten seconds. If MiniBook can't do that, it says that the display may be off
+  and what to try.
 - While MiniBook waits for a sleeping computer it has just woken, the connecting screen now says
   Waking… instead of Contacting computer….
 - Fixed: if you chose Sleep on the Apps page just as the connection that shows the Mac's apps had ended,

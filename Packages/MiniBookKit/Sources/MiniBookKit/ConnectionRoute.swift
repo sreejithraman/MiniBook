@@ -77,6 +77,9 @@ struct RouteConnector: Sendable {
     var clock: any AppClock
     /// The user agreed to connect although the computer cannot prove its identity.
     var allowsUnverifiedIdentity = false
+    /// Turns on the computer's display, if that can be done without asking the user anything; see
+    /// ``DisplayWake``. Tried once, and only when the computer hung up as it does with its display off.
+    var wakeDisplay: (@Sendable (ConnectionRoute) async -> DisplayWake?)?
 
     struct Connection: Sendable {
         var outcome: ConnectionLadder.Outcome
@@ -97,9 +100,13 @@ struct RouteConnector: Sendable {
         }
         var remaining = routes
         var failures: [(route: ConnectionRoute, failure: ConnectionFailure)] = []
-        attempts: while let first = remaining.first {
+        var displayWake: DisplayWake?
+        var wakeDisplay = wakeDisplay
+        // The computer is known to be here: no other address is looked for.
+        var retried: ConnectionRoute?
+        attempts: while let first = retried ?? remaining.first {
             var route = first
-            if remaining.count > 1 {
+            if retried == nil, remaining.count > 1 {
                 progress(.reachingHost)
                 let race = await firstReachable(of: remaining)
                 // What did not answer just now is not asked again.
@@ -111,21 +118,33 @@ struct RouteConnector: Sendable {
             let nearbyPrompts = route.kind == .nearby ? NearbyRoutePrompts(base: prompts) : nil
             let failure: ConnectionFailure
             do throws(ConnectionFailure) {
-                let outcome = try await ladder.connect(
+                var outcome = try await ladder.connect(
                     to: route.configuration, options: route.options(options, allowsUnverifiedIdentity: allowsUnverifiedIdentity),
                     // Only the saved address can introduce a computer as something other than a Mac.
                     isFirstContact: isFirstContact && route.kind == .saved,
                     prompts: nearbyPrompts ?? prompts, progress: progress
                 )
+                if let displayWake { outcome.displayWake = Task { displayWake } }
                 return Connection(outcome: outcome, route: route)
             } catch {
                 // The user was not asked for another password, which is not the same as cancelling.
                 failure = error == .cancelled && nearbyPrompts?.declinedRetry == true ? .authenticationFailed(detail: nil) : error
             }
             if Task.isCancelled || failure == .cancelled { throw .cancelled }
+            if case .closedUnanswered = failure, let wake = wakeDisplay {
+                wakeDisplay = nil
+                progress(.waking)
+                displayWake = await wake(route)
+                if Task.isCancelled { throw .cancelled }
+                if displayWake != nil {
+                    retried = route
+                    continue
+                }
+            }
             guard givesWay(route, after: failure) else { throw Self.failureToShow([(route, failure)]) }
             failures.append((route, failure))
             remaining.removeAll { $0 == route }
+            retried = nil
         }
         throw Task.isCancelled ? .cancelled : Self.failureToShow(failures)
     }
@@ -142,7 +161,7 @@ struct RouteConnector: Sendable {
         switch failure {
         case _ where failure.isFailureToReachHost: return true
         // Something took the connection and said nothing, which is not how the computer answers.
-        case .timedOut(phase: .negotiating): return true
+        case .timedOut(phase: .negotiating), .closedUnanswered: return true
         case .unsupportedServer, .otherProtocol, .protocolViolation, .serverNotAuthenticated, .identityUnverifiable, .notEncrypted:
             // Another machine has this address here. The next one has to prove that it is the
             // computer, unless the user waived that: then nothing more is tried.

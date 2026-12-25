@@ -30,6 +30,9 @@ Each workspace shows whether it tiles, floats or scrolls its windows. **Layout**
 If the desktop doesn’t recognise your device’s SSH key, you can set it up from the session.
 MiniBook shows you the command to add the key before running it in a terminal on the desktop.
 
+A locked desktop turns its display off, and WayShare can’t share it until the display is on. MiniBook
+turns it on over SSH, if you connect through SSH or have used Show Windows. It doesn’t unlock anything.
+
 ## Connections and files
 
 - **VNC.** Connect to VNC servers through LibVNCClient. Use Full quality or choose Adaptive to

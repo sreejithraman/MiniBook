@@ -390,7 +390,7 @@ private extension RemoteSession {
         try session.point(10, 20)
         // As at the end of a hold, when its flush has not yet run.
         core.shared.withLock { shared in
-            shared.heldInput.append(core.keyMessage(keysym: 0x61, isDown: true, &shared))
+            shared.heldInput.append(core.keyMessage(.keysym(0x61), isDown: true, &shared))
         }
         await until("the nudge") { mac.inputTraffic.count >= 4 }
         #expect(mac.inputTraffic == [

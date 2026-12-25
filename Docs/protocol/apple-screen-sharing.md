@@ -674,12 +674,16 @@ Keys are X11 keysyms in `KeyEvent` (`0x04`) or inside `0x10` blocks.
   👩‍💻 arrive intact one scalar or surrogate per keysym. (TigerVNC takes the plain `0x01xxxxxx`
   keysyms instead.)
 - Keysyms are typed as the characters they name, so dead keys do not compose: Option-E then E gives
-  "ee", not "é".
+  "ee", not "é". Sent as key codes they do.
 - **Option is dropped from a letter or digit sent as its keysym** *(live, macOS 27.3, sealed input,
   2026-12-24)*: with Option held, `c` types "c" with no modifier, and Option-Control-C arrives as
   Control-C. Command with Option, and Option with an arrow, arrive whole, and the keysym `ç` types "ç"
   with Option. Sent as a key code (flags `03`), Option-C types "ç" and Option-E is the dead key, but a
-  key code is a place on the Mac's keyboard layout, not a letter. MiniBook sends keysyms.
+  key code is a place on the Mac's keyboard layout, not a letter. With Option and without Command,
+  MiniBook sends letters and digits as key codes where it knows the layout (`LatinKeyLayout`), which the
+  Mac names in its keyboard source rectangle (`0x455`) at the start and at each change. Everything else
+  goes as keysyms. A layout changed while keys are pressed every 0.1–0.2 s was a press late once in nine
+  changes *(live, 2026-12-25)*.
 - Typed text with quotes, `&` and non-ASCII letters arrives intact; Return, ⌘N, ⌘Q and ⌘⇧3 act.
 
 ### System keys
@@ -771,7 +775,7 @@ under that id.
 
 ### Input lost after a login and around display changes
 
-Nothing reports either loss.
+Nothing reports the loss itself.
 
 - **A Mac discards input for about two seconds after a login.** One pointer move per fresh Standard
   session: sent 0, 250 or 500 ms after the first frame it was lost; sent 1000 ms or later it arrived.
@@ -782,6 +786,12 @@ Nothing reports either loss.
   125 ms around a resize, every move from the `SetDisplayConfiguration` until 0.45–0.52 s after the
   new layout was lost (four runs); from 0.52–0.64 s on, all arrived. Holding input from the request
   until 1 s after the layout delivers it.
+- **And while its displays wake.** The Mac sends status 5 when they sleep and 6 when they wake, which
+  the first key makes them do. After 6 comes a layout, 1.4–6.1 s later on a macOS 27.3 VM. That first
+  key arrived; the ones after it were lost until 2 s after the layout (letters every 0.3 s, eight wakes
+  in both modes). The service refuses a viewer's keys for two seconds from when it last set its own
+  pointer *(static analysis)*, which its log shows it doing with that layout, and once more as a session's
+  first picture goes out: in Standard, keys sent 2.6–3.4 s after the handshake were still lost there.
 
 ### Trackpad gestures and scrolling (`0x17`)
 

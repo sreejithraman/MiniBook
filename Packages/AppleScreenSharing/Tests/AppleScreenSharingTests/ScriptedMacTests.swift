@@ -706,6 +706,37 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
         }
     }
 
+    /// WayShare, while its desktop's display is off: it says nothing for five seconds, then hangs up.
+    @Test(arguments: [("", true, true), ("", false, false), ("RFB 00", true, false)])
+    func aComputerThatHangsUpAfterAWhileWithoutAWordIsToldApart(said: String, waits: Bool, isUnanswered: Bool) async {
+        struct HangsUp: TransportProvider {
+            let peer = Endpoint(host: "dark.test", port: 5900)
+            let isTunnelled = false
+            let supportsDatagrams = false
+            let said: String
+            func openStream(port: UInt16) async throws -> any ByteStream {
+                let (client, server) = PipeStream.pair()
+                Task {
+                    if !said.isEmpty { try? await server.write(Data(said.utf8)) }
+                    try? await Task.sleep(for: .milliseconds(60))
+                    await server.close()
+                }
+                return client
+            }
+            func openDatagramChannel(_ options: DatagramOptions) async throws -> any DatagramChannel { throw TransportError.unsupported(detail: "") }
+        }
+        var backend = AppleScreenSharingBackend.patient
+        backend.unansweredAfter = waits ? .milliseconds(50) : .seconds(600)
+        do {
+            _ = try await backend.connect(ConnectionRequest(
+                options: SessionOptions(mode: .require(.standard)), transport: HangsUp(said: said), prompts: StaticPromptHandler(username: "tester", password: "s3cret")
+            ))
+            Issue.record("connected to a stream that was closed")
+        } catch {
+            #expect((error == .closedUnanswered(host: "dark.test")) == isUnanswered, "failed as \(error)")
+        }
+    }
+
     /// A failure raised below the back end does not know the host; the failure screen names it.
     @Test func aMacThatHangsUpDuringTheHandshakeIsNamedInTheFailure() async {
         struct HangsUp: TransportProvider {
@@ -1219,6 +1250,17 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
         try await #require(session.capabilities.curtain.value).setCurtained(false, note: "")
         await until("the lock screen") { session.capabilities.curtain.unavailableReason == .remoteScreenLocked }
         #expect(mac.record.withLock { $0.messages.contains(.curtain(curtained: false, note: "")) })
+        await session.disconnect()
+    }
+
+    /// The first layout says so, before anybody listens to the session's events. At the login window there may
+    /// be no password field.
+    @Test(arguments: [([.onConsole, .lockScreen], true), ([.onConsole, .curtain], false), ([.onConsole, .loginWindow], false)] as [(DisplayLayout.Flags, Bool)])
+    func aMacAlreadyLockedSaysSo(flags: DisplayLayout.Flags, isLocked: Bool) async throws {
+        var options = ScriptedMac.Options()
+        options.standardLayoutFlags = flags
+        let session = try await AppleScreenSharingBackend.patient.connect(request(ScriptedMacTransport(options: options)))
+        #expect(session.isRemoteScreenLocked == isLocked)
         await session.disconnect()
     }
 
@@ -2091,6 +2133,47 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
         // The layout came about 300 ms after the change, and the hold lasts 400 ms after it.
         #expect(ContinuousClock.now - sent >= .milliseconds(600))
         #expect(keys() == [.key(keysym: 0x61, isDown: true), .key(keysym: 0x61, isDown: false)])
+        await session.disconnect()
+    }
+
+    /// A Mac whose displays sleep (status 5) wakes them for the first input (6), sends its layout, and throws
+    /// away what is typed until a while after that.
+    @Test func whatIsTypedIsLostWhileTheMacsDisplaysWake() async throws {
+        let transport = Self.transport()
+        var backend = Self.backend
+        backend.sessionTiming.inputSettlingTime = .zero
+        backend.sessionTiming.inputLossAfterLayout = .milliseconds(300)
+        let session = try await backend.connect(Self.request(transport))
+        let mac = transport.latest
+        await until("the session to take input after connecting") { session.isTakingInput }
+        mac.sendStatus(5)
+        await until("the displays to sleep") { !session.isTakingInput }
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(!session.isTakingInput)
+        mac.sendStatus(6)
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(!session.isTakingInput, "the Mac has yet to lay out its displays")
+        let sent = ContinuousClock.now
+        mac.sendLayout(flags: [.onVirtualDisplay, .onConsole])
+        await until("the Mac to take input") { session.isTakingInput }
+        let wait = ContinuousClock.now - sent
+        #expect(wait >= .milliseconds(300) && wait < backend.sessionTiming.wakeLayoutLimit / 2)
+        await session.disconnect()
+    }
+
+    /// A Mac that says its displays woke and lays nothing out is typed at all the same.
+    @Test func aWakeWithoutALayoutEnds() async throws {
+        let transport = Self.transport()
+        var backend = Self.backend
+        backend.sessionTiming.inputSettlingTime = .zero
+        backend.sessionTiming.inputLossAfterLayout = .zero
+        backend.sessionTiming.wakeLayoutLimit = .milliseconds(300)
+        let session = try await backend.connect(Self.request(transport))
+        await until("the session to take input after connecting") { session.isTakingInput }
+        transport.latest.sendStatus(5)
+        await until("the displays to sleep") { !session.isTakingInput }
+        transport.latest.sendStatus(6)
+        await until("the wake to end") { session.isTakingInput }
         await session.disconnect()
     }
 

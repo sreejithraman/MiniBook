@@ -157,6 +157,19 @@ final class SessionFlowTests: XCTestCase {
     }
 
     @MainActor
+    func testAComputerThatHangsUpWithoutAWordMayHaveItsDisplayOff() {
+        let app = XCUIApplication.minibook(scenario: "display-off", autoConnect: true)
+        app.element("connection-failure").waitToExist()
+        XCTAssertTrue(app.staticTexts["Display May Be Off"].exists)
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Press a key on the computer")).firstMatch.exists)
+        XCTAssertTrue(app.buttons["Try Again"].exists)
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = "display-off"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    @MainActor
     func testConnectingToASleepingMacSaysThatItIsWaking() {
         let app = XCUIApplication.minibook(scenario: "waking", autoConnect: true)
         let progress = app.progressIndicators["Connection Progress"].waitToExist()

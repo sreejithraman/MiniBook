@@ -142,6 +142,9 @@ public actor ARDConnection {
 
     private var hasCheckedServerVersion = false
 
+    /// The server has not said a word yet.
+    var hasHeardNothing: Bool { !hasCheckedServerVersion && wire.isEmpty }
+
     /// The first half of the opening exchange: version, login, ClientInit and ServerInit, and the
     /// Mac's session-select offer if it sends one.
     public func logIn(username: String, password: String) async throws(ARDError) -> LoggedIn {
