@@ -29,6 +29,10 @@ made from the section for its version, so write entries as plain text for tester
 - If a computer refuses the connection over Tailscale, MiniBook now says so within about ten seconds. It
   no longer waits up to half a minute for the computer's other address, nor sends it a wake message
   first.
+- Fixed: you couldn't connect to an Omarchy desktop that had locked and turned its display off. MiniBook now
+  turns the display on and connects, if you connect through SSH or have used Show Windows with that
+  computer. It can take about ten seconds. If MiniBook can't do that, it says that the display may be off
+  and what to try.
 - While MiniBook waits for a sleeping computer it has just woken, the connecting screen now says
   Waking… instead of Contacting computer….
 - Fixed: if you chose Sleep on the Apps page just as the connection that shows the Mac's apps had ended,

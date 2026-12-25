@@ -706,6 +706,37 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
         }
     }
 
+    /// WayShare, while its desktop's display is off: it says nothing for five seconds, then hangs up.
+    @Test(arguments: [("", true, true), ("", false, false), ("RFB 00", true, false)])
+    func aComputerThatHangsUpAfterAWhileWithoutAWordIsToldApart(said: String, waits: Bool, isUnanswered: Bool) async {
+        struct HangsUp: TransportProvider {
+            let peer = Endpoint(host: "dark.test", port: 5900)
+            let isTunnelled = false
+            let supportsDatagrams = false
+            let said: String
+            func openStream(port: UInt16) async throws -> any ByteStream {
+                let (client, server) = PipeStream.pair()
+                Task {
+                    if !said.isEmpty { try? await server.write(Data(said.utf8)) }
+                    try? await Task.sleep(for: .milliseconds(60))
+                    await server.close()
+                }
+                return client
+            }
+            func openDatagramChannel(_ options: DatagramOptions) async throws -> any DatagramChannel { throw TransportError.unsupported(detail: "") }
+        }
+        var backend = AppleScreenSharingBackend.patient
+        backend.unansweredAfter = waits ? .milliseconds(50) : .seconds(600)
+        do {
+            _ = try await backend.connect(ConnectionRequest(
+                options: SessionOptions(mode: .require(.standard)), transport: HangsUp(said: said), prompts: StaticPromptHandler(username: "tester", password: "s3cret")
+            ))
+            Issue.record("connected to a stream that was closed")
+        } catch {
+            #expect((error == .closedUnanswered(host: "dark.test")) == isUnanswered, "failed as \(error)")
+        }
+    }
+
     /// A failure raised below the back end does not know the host; the failure screen names it.
     @Test func aMacThatHangsUpDuringTheHandshakeIsNamedInTheFailure() async {
         struct HangsUp: TransportProvider {

@@ -164,6 +164,8 @@ public struct ConnectionLadder: Sendable {
         /// The SSH connection of the tunnel the session runs through, if it has one. Whoever holds
         /// the outcome closes it once the session has ended; ``close()`` does both.
         public var ssh: (any SSHSessionHandle)?
+        /// Whether the computer's display had to be turned on for this, once that is known.
+        var displayWake: Task<DisplayWake?, Never>?
 
         /// Disconnects the session, then closes the tunnel under it.
         public func close() async {
@@ -176,6 +178,9 @@ public struct ConnectionLadder: Sendable {
     public var transports: any TransportFactory
     /// How to wait for a High Performance stream that this device may itself still hold.
     var ownStream: OwnStreamWait?
+    /// Turns on the display of a computer reached through its own SSH server, where that takes nothing
+    /// but a command; see ``DisplayWake``.
+    var wakesDisplay = false
 
     public init(registry: BackendRegistry, transports: any TransportFactory) {
         self.registry = registry
@@ -224,7 +229,7 @@ public struct ConnectionLadder: Sendable {
             next.backendID != step.backendID
         case .protocolViolation:
             next.backendID != step.backendID
-        case .unreachable, .refused, .timedOut, .authenticationFailed, .permissionDenied, .hostKeyRejected,
+        case .unreachable, .refused, .closedUnanswered, .timedOut, .authenticationFailed, .permissionDenied, .hostKeyRejected,
              .localNetworkDenied, .tunnelFailed, .tunnelServerUnreachable, .cancelled:
             false
         case .serverNotAuthenticated, .identityUnverifiable:
@@ -265,6 +270,8 @@ public struct ConnectionLadder: Sendable {
         }
         if computer.tunnel.isEnabled { progress(.openingTunnel) }
         let transport = try await transports.makeTransport(for: computer, prompts: prompts)
+        // Alongside connecting, which it then holds up for no longer than the display takes.
+        let displayWake = wakesDisplay && computer.tunnelServerIsComputer ? transport.ssh.map { ssh in Task { await DisplayWake.run(over: ssh) } } : nil
         var fallbacks: [Fallback] = []
         // Back ends that found the computer speaks another protocol: their other rungs are skipped.
         var otherProtocolBackends: Set<String> = []
@@ -287,14 +294,14 @@ public struct ConnectionLadder: Sendable {
             let stepPrompts = isOwn ? prompts : FallbackRungPrompts(base: prompts)
             do throws(ConnectionFailure) {
                 let request = ConnectionRequest(options: stepOptions, transport: transport.provider, prompts: stepPrompts, progress: progress)
-                let session = try await Self.connect(with: backend, request, ownStream: step.mode == .highPerformance ? ownStream : nil)
+                let session = try await Self.connect(with: backend, request, ownStream: step.mode == .highPerformance ? ownStream : nil, displayWake: displayWake)
                 // Whatever a back end let through, a session that must be encrypted and is not
                 // ends here, before the user types into it.
                 if options.requiresEncryption, !session.info.isEncrypted, !session.info.isTunnelled {
                     await session.disconnect()
                     throw ConnectionFailure.notEncrypted(detail: String(localized: "The session would not be encrypted.", bundle: #bundle))
                 }
-                return Outcome(session: session, step: step, fallbacks: fallbacks, usesOwnProtocol: isOwn, ssh: transport.ssh)
+                return Outcome(session: session, step: step, fallbacks: fallbacks, usesOwnProtocol: isOwn, ssh: transport.ssh, displayWake: displayWake)
             } catch {
                 if case .otherProtocol = error { otherProtocolBackends.insert(step.backendID) }
                 let next = steps[(index + 1)...].first(where: remains)
@@ -316,15 +323,21 @@ public struct ConnectionLadder: Sendable {
     }
 
     private static func connect(
-        with backend: any RemoteDesktopBackend, _ request: ConnectionRequest, ownStream: OwnStreamWait?
+        with backend: any RemoteDesktopBackend, _ request: ConnectionRequest, ownStream: OwnStreamWait?, displayWake: Task<DisplayWake?, Never>?
     ) async throws(ConnectionFailure) -> any RemoteSession {
         var retries = 0
         // Settled at the first refusal: the wait itself must not turn the stream into another viewer's.
         var mayBeOwn: Bool?
+        var hasWaitedForDisplay = false
         while true {
             do throws(ConnectionFailure) {
                 return try await backend.connect(request)
             } catch {
+                // A monitor can take longer to come on than the computer waited for a picture.
+                if case .closedUnanswered = error, !hasWaitedForDisplay, await displayWake?.value != nil, !Task.isCancelled {
+                    hasWaitedForDisplay = true
+                    continue
+                }
                 guard let ownStream, case .busy = error else { throw error }
                 if mayBeOwn == nil { mayBeOwn = ownStream.mayBeOwn() }
                 guard mayBeOwn == true else { throw error }
