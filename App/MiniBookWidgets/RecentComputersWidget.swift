@@ -59,7 +59,8 @@ struct RecentComputersView: View {
     @Environment(\.widgetFamily) private var family
     @Environment(\.displayScale) private var displayScale
 
-    private var line: CGFloat { 1 / displayScale }
+    /// Two pixels, as one is lost on an iPad, whose Home Screen shows widgets smaller than they are drawn.
+    private var line: CGFloat { 2 / displayScale }
 
     var body: some View {
         Group {
