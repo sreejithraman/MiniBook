@@ -205,6 +205,34 @@ public final class PromptBroker: PromptHandler, FallbackPromptHandler, SecretAcc
         return await present(prompt, fromFallbackRung: onFallbackRung)
     }
 
+    /// Answers a sign-in the user has not been told of from what was typed this session or is saved, and
+    /// declines what only they could answer: a server's key, or anything kept behind the device owner
+    /// while they have not agreed. Nothing is remembered or forgotten for it.
+    func answerUnattended(_ prompt: SessionPrompt) -> PromptResponse {
+        switch prompt {
+        case .credentials(let request) where request.kind == .passwordOnly && request.context.isSSH:
+            guard !requiresOwner || secretAccess.isGranted else { return .cancel }
+            let own = secretKey(for: request.context), login = SecretKey.remoteDesktopPassword(for: computer)
+            var passwords = [unattendedPassword(own)]
+            // The computer's own password is the SSH password too if it is the same account.
+            if request.suggestedUsername == sessionCredentials[login]?.username ?? savedUsername { passwords.append(unattendedPassword(login)) }
+            var offered: [String] = []
+            for case let password? in passwords where !offered.contains(password) { offered.append(password) }
+            guard offered.indices.contains(request.attempt - 1) else { return .cancel }
+            return .credentials(username: request.suggestedUsername ?? "", password: offered[request.attempt - 1])
+        case .keyPassphrase(let request) where request.attempt == 1:
+            let known = sessionPassphrases[request.keyName] ?? savedSecret(SecretKey(appWide: .keyPassphrase, name: request.keyName))
+            return known.map(PromptResponse.passphrase) ?? .cancel
+        default:
+            return .cancel
+        }
+    }
+
+    private func unattendedPassword(_ key: SecretKey) -> String? {
+        if let known = sessionCredentials[key]?.password, !known.isEmpty { return known }
+        return staleSaved.contains(key) ? nil : savedSecret(key)
+    }
+
     /// What was sent is wrong, or of no use here. Forgets it so that it is not offered again; a saved
     /// one that was turned down stays saved until something else has worked.
     private func forgetSent(_ key: SecretKey, wasTurnedDown: Bool = true) {
