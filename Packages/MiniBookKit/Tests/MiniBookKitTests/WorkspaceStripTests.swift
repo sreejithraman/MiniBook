@@ -159,16 +159,16 @@ import Testing
 
     #if os(macOS)
     /// The whole command line, run by the shells an account may have, against tools that answer as
-    /// Omarchy's do and note what they were asked.
+    /// Omarchy's do and note what they were asked. Omarchy kept its theme elsewhere before version 4.
     @Test(arguments: ["/bin/sh", "/bin/zsh"], [
-        ("accent = \"#7aa2f7\"\ncursor = \"#c0caf5\"", "#7aa2f7"), ("\taccent\t=  '#7aa2f7' # blue", "#7aa2f7"),
-        ("accent_2 = \"#000000\"\naccent=\"#7aa2f7\"", "#7aa2f7"), ("accent = \"#7aa2f7ff\"", nil), ("accent = \"#7aa2f7 x\"", nil), ("accent = \"teal\"", nil),
-    ] as [(String, String?)]) func theCommandLineWorksInARealShell(shell: String, theme: (file: String, accent: String?)) throws {
+        ("accent = \"#7aa2f7\"\ncursor = \"#c0caf5\"", nil, "#7aa2f7"), ("\taccent\t=  '#7aa2f7' # blue", nil, "#7aa2f7"),
+        ("accent_2 = \"#000000\"\naccent=\"#7aa2f7\"", nil, "#7aa2f7"), ("accent = \"#7aa2f7ff\"", nil, nil), ("accent = \"#7aa2f7 x\"", nil, nil), ("accent = \"teal\"", nil, nil),
+        (nil, "accent = \"#7daea3\"", "#7daea3"), ("accent = \"#7aa2f7\"", "accent = \"#7daea3\"", "#7aa2f7"), ("cursor = \"#c0caf5\"", "accent = \"#7daea3\"", nil), (nil, nil, nil),
+    ] as [(String?, String?, String?)]) func theCommandLineWorksInARealShell(shell: String, theme: (file: String?, older: String?, accent: String?)) throws {
         let home = FileManager.default.temporaryDirectory.appending(path: "omarchy-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: home) }
         let tools = home.appending(path: "bin"), omarchy = home.appending(path: ".local/state/omarchy")
-        let themes = home.appending(path: ".config/omarchy/current/theme")
-        for folder in [tools, omarchy, themes] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+        for folder in [tools, omarchy] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
         func install(_ name: String, _ script: String) throws {
             let file = tools.appending(path: name)
             try Data("#!/bin/sh\n\(script)\n".utf8).write(to: file)
@@ -188,7 +188,12 @@ import Testing
             ("activewindow", #"{"address":"0xa"}"#),
         ] { try Data(answer.utf8).write(to: home.appending(path: "\(name).json")) }
         try Data("0\tHDMI-A-1\tOne monitor\n2\tDP-1\tAnother monitor\n".utf8).write(to: omarchy.appending(path: "monitor-workspaces"))
-        try Data(theme.file.utf8).write(to: themes.appending(path: "colors.toml"))
+        for (file, place) in [(theme.file, ".local/state"), (theme.older, ".config")] {
+            guard let file else { continue }
+            let folder = home.appending(path: "\(place)/omarchy/current/theme")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data(file.utf8).write(to: folder.appending(path: "colors.toml"))
+        }
 
         let process = Process(), pipe = Pipe()
         process.executableURL = URL(filePath: shell)
