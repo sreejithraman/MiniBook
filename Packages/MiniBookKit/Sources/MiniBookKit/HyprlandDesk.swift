@@ -114,11 +114,13 @@ enum HyprlandCommand {
         for dispatch in dispatches {
             script += "hyprctl dispatch \"\(dispatch.replacing("\"", with: "\\\""))\" >/dev/null\n"
         }
+        // Before version 4, Omarchy kept its theme in the second of these.
         script += #"""
+        theme="$HOME/.local/state/omarchy/current"; [ -d "$theme" ] || theme="$HOME/.config/omarchy/current"
         printf "{\"clients\":"; hyprctl clients -j
         printf ",\"monitors\":"; hyprctl monitors -j
         printf ",\"window\":"; hyprctl activewindow -j
-        printf ",\"accent\":\"%s\"" "$(sed -n "s/^[[:space:]]*accent[[:space:]]*=[[:space:]]*.\(#[0-9a-fA-F]\{6\}\)[^0-9A-Za-z[:space:]].*/\1/p" "$HOME/.config/omarchy/current/theme/colors.toml" 2>/dev/null | head -n 1)"
+        printf ",\"accent\":\"%s\"" "$(sed -n "s/^[[:space:]]*accent[[:space:]]*=[[:space:]]*.\(#[0-9a-fA-F]\{6\}\)[^0-9A-Za-z[:space:]].*/\1/p" "$theme/theme/colors.toml" 2>/dev/null | head -n 1)"
         printf ",\"blocks\":\"%s\"}" "$(cut -f1,2 "${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/monitor-workspaces" 2>/dev/null | tr "\t\n" ":,")"
         """#
         return "exec sh -c '\(script)'"
