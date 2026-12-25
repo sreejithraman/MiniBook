@@ -818,6 +818,31 @@ import Testing
         #expect(scripted.current.asked.count { $0 == MacCommand.console.commandLine } == 1)
     }
 
+    /// With Remote Management a Mac says that its screen is locked, but not that it is somebody else's.
+    @Test(arguments: [false, true]) func anotherPersonsLockScreenGetsNoOffer(locksLater: Bool) async throws {
+        let scripted = ScriptedMac()
+        scripted.change { ($0.user, $0.isLocked) = ("someone", true) }
+        let fixture = try Self.fixture(ssh: scripted)
+        let model = try await showingApps(fixture)
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        if locksLater { try await waitUntil { scripted.current.asked.contains(MacCommand.console.commandLine) } }
+        let asked = scripted.current.asked.count { $0 == MacCommand.console.commandLine }
+        session.simulateNotice(.remoteScreenLocked(true))
+        try await waitUntil { model.isRemoteScreenLocked }
+        try await waitUntil { scripted.current.asked.count { $0 == MacCommand.console.commandLine } > asked && offer(model) == nil }
+        for _ in 0..<20 {
+            try await settle()
+            #expect(offer(model) == nil)
+        }
+        // Then this user's own session is there, and locks.
+        session.simulateNotice(.remoteScreenLocked(false))
+        scripted.change { $0.user = "demo" }
+        session.simulateNotice(.remoteScreenLocked(true))
+        try await waitUntil { offer(model) == .lockScreen }
+        #expect(typed(session).isEmpty)
+    }
+
     /// Asked again after the tap: somebody may have unlocked it, or the connection may have gone quiet.
     @Test(arguments: ["unlocked", "switched", "failed", "silent", "noticed", "unlocking"])
     func nothingIsTypedUnlessTheMacIsStillLockedAfterTheTap(_ then: String) async throws {
@@ -947,11 +972,13 @@ import Testing
         scripted.change {
             $0.isLocked = ["asking", "locked"].contains(answer)
             $0.asksForPassword = ["asking", "field"].contains(answer)
-            if ["elsewhere", "silent"].contains(answer) { $0.user = answer }
+            if answer == "silent" || answer == "elsewhere" && said == "field" { $0.user = answer }
         }
         let session = fixture.backend.sessions[0]
         session.simulateNotice(said == "lock" ? .remoteScreenLocked(true) : .remoteSecureInput(true))
         try await waitUntil { offer(model) == (said == "lock" ? .lockScreen : .passwordField) }
+        // Somebody else's lock screen would take the offer away before the tap.
+        if answer == "elsewhere" { scripted.change { $0.user = answer } }
         model.answerUnlockOffer()
         try await waitUntil { !model.isAnsweringUnlockOffer }
         #expect(typed(session) == (isTyped ? "demo" : "") && keys(session) == (["asking", "locked"].contains(answer) ? [.leftShift] : []))

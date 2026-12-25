@@ -961,6 +961,7 @@ public final class SessionModel: Identifiable {
             isRemoteScreenLocked = locked
             if !locked { lockedScreenChanged() }
             passwordRequestChanged()
+            if locked, canAskWhetherLocked { watchForLockedScreen() }
         case .notice(.remoteSecureInput(let isActive)):
             remoteSecureInputChanged(isActive)
         case .notice(.message(let text)):
@@ -3875,7 +3876,9 @@ public final class SessionModel: Identifiable {
                         if !self.isLockedAtItsScreen { self.isLockedAtItsScreen = true }
                     } else {
                         unclear += 1
-                        self.withdrawLockedScreen(withRequest: lock == .unlocked && self.isLockedAtItsScreen)
+                        // With Remote Management the Mac says that it is locked, but not for whom.
+                        let isForAnother = lock == .elsewhere && self.passwordRequest == .lockScreen
+                        self.withdrawLockedScreen(withRequest: lock == .unlocked && self.isLockedAtItsScreen || isForAnother)
                     }
                     // One answer may be lost.
                     guard isLocked || lock == nil && wasLocked && unclear < 3 else { return }
