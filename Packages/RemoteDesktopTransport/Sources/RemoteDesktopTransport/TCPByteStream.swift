@@ -11,6 +11,9 @@ import Synchronization
 public final class TCPByteStream: ByteStream {
     private let connection: NWConnection
     private let queue: DispatchQueue
+    /// The other side has closed, and everything it sent has been read. Network.framework says so once, with
+    /// the last bytes if they came together, and answers a read after that with an error.
+    private let hasEnded = Mutex(false)
 
     /// The address the connection reached, as a numeric host (IPv6 with its `%scope`) and port.
     /// Of the addresses a name resolves to, this is the one TCP got through to, so datagrams for
@@ -249,8 +252,10 @@ public final class TCPByteStream: ByteStream {
     }
 
     public func read(upTo maxLength: Int) async throws -> Data? {
-        try await withCheckedThrowingContinuation { continuation in
+        guard !hasEnded.withLock({ $0 }) else { return nil }
+        return try await withCheckedThrowingContinuation { continuation in
             connection.receive(minimumIncompleteLength: 1, maximumLength: max(1, maxLength)) { data, _, isComplete, error in
+                if isComplete, error == nil { self.hasEnded.withLock { $0 = true } }
                 if let data, !data.isEmpty {
                     continuation.resume(returning: data)
                 } else if let error {

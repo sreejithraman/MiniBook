@@ -65,5 +65,7 @@ public final class RecentDepartures: Sendable {
 struct LastSessionWait: Sendable {
     /// See ``RecentDepartures/turnedAway(from:at:)``.
     var isStillClosing: @Sendable () -> Bool
+    /// Called when the ladder steps down to another mode: the rung it gives up was a session too.
+    var hasLeft: @Sendable (SessionMode) -> Void
     var clock: any AppClock
 }

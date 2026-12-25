@@ -238,6 +238,8 @@ A connection already waiting is let in the moment step 1 ends, so step 2 nearly 
 - One more try 8.2 s after the Mac closed the connection worked 22 times out of 22.
 - After such a race the agent can stay at "processing a 'disconnect all' command" for a while, and
   then does nothing of the kind. Tests run back to back therefore fail less often than people do.
+- A viewer that gives up High Performance and connects again for Standard at once is thrown out the same
+  way: 9 times out of 21, with the media ports blocked. One more try after 8.2 s then worked each time (7).
 - The agent knows viewers by address. Ending one of two sessions from the same device makes it think
   that nobody is left, and the other is thrown out, even one that is long under way.
 - A `connect()` that says nothing takes a viewer's place too, so looking whether the Mac is awake
