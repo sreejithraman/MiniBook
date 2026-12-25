@@ -4,8 +4,8 @@
 import SwiftUI
 import MiniBookKit
 
-/// Offers to type the computer's own password while the remote Mac asks for one: at its lock screen,
-/// or in a password field. The password is typed, never put on a clipboard, after Face ID when the
+/// Offers to type the computer's own password while the computer asks for one: at its lock screen,
+/// or in a Mac's password field. The password is typed, never put on a clipboard, after Face ID when the
 /// password requires it. Return is left to the person, so they see it went where they meant.
 struct UnlockControl: View {
     let session: SessionModel
@@ -34,12 +34,18 @@ struct UnlockControl: View {
     }
 }
 
-/// In the offer's place until the Mac takes the password, which it doesn't while its displays wake.
+/// In the offer's place until the computer takes the password, which a Mac doesn't while its displays wake.
 struct PasswordWait: View {
+    let isMac: Bool
+
+    private var title: String {
+        isMac ? String(localized: "Getting Your Mac Ready…") : String(localized: "Getting Your Desktop Ready…")
+    }
+
     var body: some View {
         HStack(spacing: 8) {
             ProgressView().controlSize(.small)
-            Text("Getting Your Mac Ready…")
+            Text(title)
         }
         .font(.subheadline.weight(.semibold))
         .padding(.horizontal, 16)
@@ -48,6 +54,6 @@ struct PasswordWait: View {
         .environment(\.colorScheme, .dark)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("password-wait")
-        .onAppear { AccessibilityNotification.Announcement(String(localized: "Getting Your Mac Ready…")).post() }
+        .onAppear { AccessibilityNotification.Announcement(title).post() }
     }
 }

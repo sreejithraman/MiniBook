@@ -80,8 +80,12 @@ private struct CredentialForm: View {
         case .remoteDesktop: "Sign in to “\(computerName)”"
         case .sshTunnel(let host): "Sign in to the SSH server “\(host)”"
         case .fileAccess(let host): "Sign in to “\(host)” over SSH"
+        case .lockScreen(let user, let host): "Password for “\(user)” on “\(host)”"
         }
     }
+
+    /// It is typed at the lock screen, where the person then presses Return: nobody signs in.
+    private var isForLockScreen: Bool { if case .lockScreen = request.context { true } else { false } }
 
     var body: some View {
         Form {
@@ -121,16 +125,22 @@ private struct CredentialForm: View {
                     if offersToSaveComputer {
                         Toggle("Save This Computer", isOn: $remember)
                             .accessibilityIdentifier("prompt-save-computer")
-                    } else {
+                    } else if !isForLockScreen || broker.isComputerSaved {
                         Toggle("Remember Password", isOn: $remember)
+                    }
+                } footer: {
+                    if isForLockScreen {
+                        Text(broker.isComputerSaved
+                            ? "The password this user unlocks the computer with. MiniBook types it at the lock screen, and you press Return. It’s saved once it has worked."
+                            : "The password this user unlocks the computer with. MiniBook types it at the lock screen, and you press Return.")
                     }
                 }
             }
         }
-        .navigationTitle("Sign In")
+        .navigationTitle(isForLockScreen ? "Unlock" : "Sign In")
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
-                Button("Connect", action: submit)
+                Button(isForLockScreen ? "Continue" : "Connect", action: submit)
                     .disabled(!canSubmit)
             }
         }

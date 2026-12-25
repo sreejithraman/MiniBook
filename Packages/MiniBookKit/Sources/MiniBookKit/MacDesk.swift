@@ -595,7 +595,7 @@ public final class MacDesk: Desk {
 
     /// Whether the Mac's screen is locked, with `user`'s session on it, asked just now. `nil` without a clear
     /// answer within `patience`. Waits for nothing else that was asked.
-    func screenLock(for user: String, within patience: Duration = MacDesk.patience) async -> MacConsole.Lock? {
+    func screenLock(for user: String, within patience: Duration = MacDesk.patience) async -> ScreenLock? {
         guard let line, !isGoingToSleep, case .output(let output) = await reply(to: .console, on: line, within: patience),
               line === self.line
         else { return nil }
