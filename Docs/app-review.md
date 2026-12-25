@@ -3,6 +3,24 @@
 What to tell App Review about features a reviewer may ask about. Add the text to **App Review
 Information → Notes** when a version with the feature is submitted.
 
+## Unlocking an Omarchy desktop, and turning on SSH there
+
+> Omarchy is a Linux desktop that users can share with MiniBook. If they turn on Show Windows, MiniBook
+> signs in to that computer over SSH to list its windows.
+>
+> Unlock: while the windows show, MiniBook asks that computer whether its screen is locked, and if so offers
+> to unlock it. When the user taps Unlock, MiniBook asks for the password they unlock that computer with, or
+> uses the one they saved. It sends it over SSH to that computer only, whose own `unix_chkpwd` tool says
+> whether it is right. If it is wrong, MiniBook doesn't type it. Otherwise it checks that the screen is still
+> locked and types the password there. The user presses Return.
+>
+> SSH: it is off in a new Omarchy. If the user asks for windows or files and SSH doesn't answer, MiniBook
+> offers to turn it on. It first shows the whole command and what it changes. The command is Omarchy's own,
+> `omarchy-setup-security-sshd`, with the public half of this device's SSH key. Open Terminal opens a
+> terminal there, and Enter Command types the command without pressing Return. The user reads it, presses
+> Return and types their password. If SSH is on but doesn't know this device's key, MiniBook shows a command
+> that adds it, and runs it when the user taps Add This iPhone.
+
 ## A Mac's Spaces on the Apps page
 
 > With a Mac that has Remote Login turned on, the Apps page can show the Mac's Spaces and running

@@ -524,8 +524,7 @@ import Testing
                 return scripted.run(command)
             }
             _ = scripted.run(command)
-            try await Task.sleep(for: .seconds(600))
-            return Data()
+            return try await neverAnswer()
         })
         desk.beginWatching()
         defer { desk.endWatching() }
@@ -856,7 +855,7 @@ import Testing
             asked.withLock { $0 += 1 }
             switch then {
             case "failed": throw TransportError.closed
-            case "silent": try await Task.sleep(for: .seconds(600))
+            case "silent": return try await neverAnswer()
             case "noticed": try await Task.sleep(for: .milliseconds(300))
             default: break
             }

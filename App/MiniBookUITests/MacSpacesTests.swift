@@ -148,7 +148,7 @@ final class MacSpacesTests: XCTestCase {
         XCTAssertTrue(app.element("mac-apps").waitForNonExistence(timeout: 5))
         app.openToolbarEditor()
         app.scrollEditor(to: app.buttons["add-system.spaceRight"]).tap()
-        app.buttons["close-toolbar-editor"].tap()
+        app.titleBarButton("close-toolbar-editor").tap()
         XCTAssertTrue(app.buttons["close-toolbar-editor"].waitForNonExistence(timeout: 5))
         app.tapPinnedKey("system.spaceRight")
         let title = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Space Shortcuts Are Off")).firstMatch

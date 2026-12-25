@@ -382,6 +382,14 @@ final class StillClock: AppClock {
 /// Lets what the app has under way get done, before a test looks for what should not have come of it.
 func settle() async throws { try await TurnClock().sleep(for: .milliseconds(100)) }
 
+/// As a computer that never answers. The app cancels this once it gives up on the answer. An app that does not
+/// would wait on past the end of its test, and hold up the suite, so after far longer the test fails.
+func neverAnswer(sourceLocation: SourceLocation = #_sourceLocation) async throws -> Data {
+    try await TurnClock().sleep(for: .seconds(20))
+    Issue.record("the app never gave up on the answer", sourceLocation: sourceLocation)
+    throw TimedOut()
+}
+
 /// Real time, counting the sleeps begun on it, so a test can tell that something is waiting.
 final class CountingClock: AppClock {
     private let count = Mutex(0)

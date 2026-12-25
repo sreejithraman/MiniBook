@@ -1,6 +1,6 @@
 # MiniBook Privacy Policy
 
-Effective December 22, 2026.
+Effective December 25, 2026.
 
 MiniBook is an independent fork of [Marionette](https://github.com/TuringSoftware/Marionette).
 This policy covers MiniBook for iPhone and iPad. “We” refers to the MiniBook maintainers.
@@ -21,6 +21,11 @@ clipboard and files go only to the computers you choose to connect to.
 If you use Show Apps with a saved Mac, MiniBook also keeps the icons of the apps it saw running there, so
 that they show at once next time. They stay on your device, can only be read while it's unlocked, and are
 never in a backup. MiniBook deletes them when you delete the Mac, change its address or turn Show Apps off.
+
+MiniBook also keeps the last picture of a saved computer's screen, to show it in your list of computers. If
+you use Show Apps or Show Windows, it keeps the accent color it saw there too. Both stay on your device, and
+in your own backups if you make them. MiniBook deletes both when you delete the computer. The color also goes
+when you change the computer's address or turn Show Apps or Show Windows off.
 
 ## Third parties
 

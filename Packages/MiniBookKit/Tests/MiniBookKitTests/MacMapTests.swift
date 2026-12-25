@@ -1203,7 +1203,7 @@ private let mapsEverySpace = MacSpacesScript.source != nil
         let desk = await desk(scripted, looksOnce: false, clock: clock) { command in
             if Self.isMap(command) {
                 asked.withLock { $0 += 1 }
-                try await Task.sleep(for: .seconds(600))
+                return try await neverAnswer()
             }
             return scripted.run(command)
         }
