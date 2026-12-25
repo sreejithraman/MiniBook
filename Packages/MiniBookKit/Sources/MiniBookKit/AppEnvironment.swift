@@ -135,13 +135,16 @@ public final class AppEnvironment {
         let library = LibraryModel(repository: repository, secrets: secrets, discovery: discovery, clock: clock, owner: owner, network: network)
         self.library = library
         let ladder = ConnectionLadder(registry: registry, transports: transports)
-        repository.onForgotten = {
+        repository.accent = { defaults.string(forKey: SessionModel.desktopAccentKey(of: $0)).flatMap { DesktopColor(hex: $0) } }
+        repository.onForgotten = { [weak repository] in
             appIcons?.removeAll(of: $0)
             defaults.removeObject(forKey: SessionModel.desktopAccentKey(of: $0))
+            repository?.accentDidChange()
         }
         let isUITestMode = options.isUITestMode
         let recentStreams = RecentStreams()
         let recentSleeps = RecentSleeps()
+        let recentDepartures = RecentDepartures()
         let microphone = DictationMicrophone()
         sessions = SessionStore {
             var dependencies = SessionModel.Dependencies(
@@ -151,6 +154,7 @@ public final class AppEnvironment {
             dependencies.network = network
             dependencies.recentStreams = recentStreams
             dependencies.recentSleeps = recentSleeps
+            dependencies.recentDepartures = recentDepartures
             dependencies.appIcons = appIcons
             dependencies.nearbyEndpoint = library.nearbyEndpoint(of:)
             dependencies.dictation = dictation

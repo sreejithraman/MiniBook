@@ -12,7 +12,6 @@
     "Port %u is in use on this device." : {},
     "The computer accepted the password but could not prove it is the Mac it claims to be. It may not be the computer you meant to reach." : {},
     "The computer isn’t a Mac with Screen Sharing (it speaks RFB %@)." : {},
-    "the Mac closed the connection" : {},
     "The Mac closed the connection after its picture stopped, as it does after a logout." : {},
     "The Mac closed the connection." : {},
     "the Mac could not start the media stream (%@)" : {},

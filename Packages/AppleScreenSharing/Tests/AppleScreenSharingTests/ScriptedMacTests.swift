@@ -756,11 +756,7 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
             ))
             Issue.record("connected to a stream that was closed")
         } catch {
-            guard case .unreachable(let host, _) = error else {
-                Issue.record("failed as \(error)")
-                return
-            }
-            #expect(host == "hangs-up.test")
+            #expect(error == .closed(host: "hangs-up.test"))
         }
     }
 
@@ -1422,6 +1418,24 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
         backend.consoleAnswerTimeout = .milliseconds(200)
         await #expect(throws: ConnectionFailure.timedOut(phase: .waitingForRemoteUser)) {
             _ = try await backend.connect(request(ScriptedMacTransport(options: macOptions), prompts: SessionChoices([.askToShareConsole])))
+        }
+    }
+
+    /// A Mac that this device has just left may close the connection for that alone, and is tried again. One
+    /// that closes it once a person there was asked may have been told to, and nobody is asked twice.
+    @Test(arguments: [ScriptedMac.HangUp.afterLogin, .afterRequestToShare])
+    func aConnectionClosedOnceSomeoneWasAskedIsToldApart(hangsUp: ScriptedMac.HangUp) async throws {
+        var macOptions = ScriptedMac.Options()
+        macOptions.consoleUser = "Ada"
+        macOptions.hangsUp = hangsUp
+        let transport = ScriptedMacTransport(options: macOptions)
+        let host = transport.peer.host
+        let failure = await #expect(throws: ConnectionFailure.self) {
+            _ = try await AppleScreenSharingBackend.patient.connect(request(transport, prompts: SessionChoices([.askToShareConsole])))
+        }
+        switch hangsUp {
+        case .afterLogin: #expect(failure == .closed(host: host))
+        case .afterRequestToShare: #expect(failure == .unreachable(host: host, detail: "The Mac closed the connection."))
         }
     }
 

@@ -33,6 +33,8 @@ public enum ConnectionFailure: Error, Sendable, Hashable {
     /// The computer took the connection, said nothing for several seconds, and closed it. Screen
     /// sharing on a Linux desktop does so when it gets no picture, as while the display is off.
     case closedUnanswered(host: String)
+    /// The Mac closed the connection while it was being set up, and gave no reason.
+    case closed(host: String)
     case timedOut(phase: ConnectionPhase)
     /// The server refused the credentials. `detail` is the server's text, if it sent any.
     case authenticationFailed(detail: String?)
@@ -72,7 +74,7 @@ public enum ConnectionFailure: Error, Sendable, Hashable {
 
     public var recoveryActions: [RecoveryAction] {
         switch self {
-        case .unreachable, .refused:
+        case .unreachable, .refused, .closed:
             [.retry, .editConnection, .showHelp(topic: .enableScreenSharing)]
         case .timedOut, .closedUnanswered:
             [.retry, .editConnection]

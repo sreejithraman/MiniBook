@@ -810,6 +810,23 @@ import Testing
         #expect(session.receivedInput == [.text("hi")])
         model.disconnect()
     }
+
+    /// It is text and not a press of a key: Shift does not change it and ⌘ makes no shortcut of it.
+    @Test(arguments: [ModifierLatch.Modifier.shift, .option, .command, .control], ["a", "quit\n"])
+    func withoutClipboardSharingTheBarsModifiersLeaveWhatIsPastedAlone(modifier: ModifierLatch.Modifier, text: String) async throws {
+        let fixture = try fixture(mode: .off)
+        let model = try await connected(fixture)
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0], key = try #require(modifier.key)
+        model.tapModifier(modifier)
+        model.tapModifier(modifier)   // locked
+        model.paste(text, changeCount: nil)
+        let keys = session.receivedInput.compactMap(\.key)
+        #expect(keys.prefix(2).map(\.key) == [key, key] && keys.prefix(2).map(\.phase) == [.down, .up])
+        #expect(session.receivedInput.contains(.text(text.trimmingCharacters(in: .newlines))))
+        #expect(keys.dropFirst(2).allSatisfy { $0.key == .returnOrEnter && $0.modifiers.isEmpty })
+        #expect(model.uiState.modifiers.isEmpty)
+    }
 }
 
 @Suite struct ClipboardConversionTests {

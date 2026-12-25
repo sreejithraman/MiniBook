@@ -55,6 +55,8 @@ public final class SessionModel: Identifiable {
         public var recentStreams = RecentStreams()
         /// Shared likewise.
         public var recentSleeps = RecentSleeps()
+        /// Shared likewise.
+        public var recentDepartures = RecentDepartures()
         /// Where the icons of a saved Mac's apps are kept; `nil` keeps them only for the session.
         var appIcons: AppIconStore?
         /// Where the computer seems to be on this network, by the name it advertises.
@@ -640,12 +642,25 @@ public final class SessionModel: Identifiable {
         // Never on a redial of a session that ended, however it ended: see ``mayWake``.
         let wakesFirst = mayWake && reconnectAttempt == nil
         let timeToSleep = dependencies.recentSleeps.timeLeft(for: computerID, at: clock.uptime)
+        // A Mac on its way to sleep is waited for by the connector instead.
+        let departures = dependencies.recentDepartures
+        let followsLastSession = timeToSleep == .zero && !computer.isDemo
+        // Not for a redial, which is followed by others.
+        if followsLastSession, reconnectAttempt == nil {
+            connector.ladder.lastSession = LastSessionWait(isStillClosing: { departures.turnedAway(from: computerID, at: clock.uptime) }, clock: clock)
+        }
         let needsPane = configuration.display == .fitToDevice
         let needsScreen = isHDREnabled && configuration.mode != .standard
         connectTask = Task { [weak self] in
             defer {
                 progress.finish()
                 progressTask.cancel()
+            }
+            // Before anything looks for the Mac: it takes each look for another viewer.
+            if followsLastSession, case let left = departures.timeLeft(for: computerID, at: clock.uptime), left > .zero {
+                progress.yield(.closingLastSession)
+                try? await clock.sleep(for: left)
+                guard let self, self.attempt == token, !Task.isCancelled else { return }
             }
             // A fitted display is asked for at connect time, which needs the pane's shape, and High
             // Performance's displays are asked for in HDR then, which needs the window's screen. The
@@ -668,12 +683,15 @@ public final class SessionModel: Identifiable {
                     over: routes, options: options, isFirstContact: isFirstContact, wakesFirst: wakesFirst, timeToSleep: timeToSleep, prompts: broker
                 ) { progress.yield($0) }
                 guard let self, self.attempt == token, !Task.isCancelled else {
-                    if connection.outcome.session.info.mode == .highPerformance { streams.ended(with: computerID, at: clock.uptime) }
+                    let info = connection.outcome.session.info
+                    if info.mode == .highPerformance { streams.ended(with: computerID, at: clock.uptime) }
+                    if DesktopKind(info) == .mac { departures.left(computerID, mode: info.mode, at: clock.uptime) }
                     await connection.outcome.close()
                     return
                 }
                 self.connectTask = nil
                 self.route = connection.route
+                departures.forget(computerID)
                 self.attach(connection.outcome)
             } catch {
                 guard let self, self.attempt == token else { return }
@@ -779,7 +797,7 @@ public final class SessionModel: Identifiable {
         var failure = failure
         if case .closedUnanswered(let host) = failure, kind?.isMac == true {
             // A Mac answers with its display off.
-            failure = .unreachable(host: host, detail: String(localized: "The Mac closed the connection.", bundle: #bundle))
+            failure = .closed(host: host)
         }
         if failure == .cancelled {
             // Only a user's cancel gets here; a superseded attempt is filtered by its token.
@@ -1303,10 +1321,13 @@ public final class SessionModel: Identifiable {
             if knownAccent != newValue { knownAccent = newValue }
             let key = Self.desktopAccentKey(of: computer.id), kept = savedDefaults?.string(forKey: key)
             if let newValue {
-                if keepsWhatItSees, kept != newValue.hex { savedDefaults?.set(newValue.hex, forKey: key) }
-            } else if kept != nil {
+                guard keepsWhatItSees, kept != newValue.hex else { return }
+                savedDefaults?.set(newValue.hex, forKey: key)
+            } else {
+                guard kept != nil else { return }
                 savedDefaults?.removeObject(forKey: key)
             }
+            dependencies.repository?.accentDidChange()
         }
     }
 
@@ -1835,6 +1856,7 @@ public final class SessionModel: Identifiable {
         }
         releaseAllInput(notifyingRemote: true)
         captureThumbnail()
+        noteDeparture(from: session)
         tearDownSession()
         let ssh = takeTunnel()
         close()
@@ -1842,6 +1864,12 @@ public final class SessionModel: Identifiable {
             await session.disconnect()
             await ssh?.close()
         }
+    }
+
+    /// This device is ending the session, and nothing at the computer.
+    private func noteDeparture(from session: any RemoteSession) {
+        guard desktopKind == .mac else { return }
+        dependencies.recentDepartures.left(computer.id, mode: session.info.mode, at: dependencies.clock.uptime)
     }
 
     /// Starts over after a failure or an ended session, as the user asked.
@@ -2166,6 +2194,7 @@ public final class SessionModel: Identifiable {
             // Nothing is wrong: the screen must not say so when the app comes back.
             isResuming = true
             releaseAllInput(notifyingRemote: false)
+            noteDeparture(from: session)
             tearDownSession()
             let ssh = takeTunnel()
             attempt += 1
@@ -3814,6 +3843,7 @@ public final class SessionModel: Identifiable {
     public func paste(_ text: String, changeCount: Int?) {
         guard acceptsInput, !text.isEmpty else { return }
         guard clipboard.isAvailable else {
+            letGoOfModifiers()
             insertText(text)
             return
         }
@@ -3829,12 +3859,17 @@ public final class SessionModel: Identifiable {
         return .done
     }
 
+    /// Before text that is not typed key by key: a modifier still down on the remote machine would make
+    /// shortcuts or capitals of the characters.
+    private func letGoOfModifiers() {
+        if !uiState.modifiers.isEmpty || hasHeldKeys { releaseAllInput() }
+    }
+
     /// Types a password at the remote machine as key presses. It goes on neither clipboard and is
     /// left out of ``inputTally``'s text.
     public func typePassword(_ password: String) {
         guard acceptsInput, !password.isEmpty else { return }
-        // A modifier still down on the remote machine would make shortcuts of the characters.
-        if !uiState.modifiers.isEmpty || hasHeldKeys { releaseAllInput() }
+        letGoOfModifiers()
         for event in translator.events(forInsertedText: password, modifiers: []) { deliver(event, isSecret: true) }
         // Counted when it has gone: behind a paste on its way, it waits with its events.
         if isPasteOnItsWay {
@@ -4629,7 +4664,7 @@ extension ConnectionFailure {
     /// or ask the user the same question again.
     var isWorthRetrying: Bool {
         switch self {
-        case .unreachable, .refused, .timedOut, .tunnelServerUnreachable, .busy: true
+        case .unreachable, .closed, .refused, .timedOut, .tunnelServerUnreachable, .busy: true
         default: false
         }
     }

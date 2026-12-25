@@ -61,9 +61,24 @@ made from the section for its version, so write entries as plain text for tester
 - Fixed: if you chose Sleep and then opened the same Mac again straight away, from the library or with
   Siri, a widget or a control, MiniBook could end on Disconnected. Now it connects again. If the Mac is
   set up to be woken, MiniBook waits up to ten seconds for it to fall asleep, then wakes it.
+- Fixed: if you left a Mac and opened it again straight away, you could get an error saying the Mac closed
+  the connection. On macOS 27.3 a Mac may briefly turn away whoever has just left. MiniBook now shows
+  Closing the last session… for up to two seconds, or five after High Performance. If the Mac still closes
+  the connection, it waits about eight seconds more and tries once more. You can cancel at any time.
+- Returning to MiniBook just after iOS had ended a session in the background could take fifteen seconds or
+  more on macOS 27.3. That's now usually a few seconds.
+- Fixed: with clipboard sharing off, pasting while a key such as ⌘ or ⇧ was on in MiniBook could press
+  shortcuts on the Mac instead of typing the text. With ⌘ on, pasting a word with a q in it could quit the
+  app. Now you get the text as you copied it, and the key turns off.
 - The Computers widget and the Connect control now let iOS hide your computers' names while your iPhone
   or iPad is locked. For the widget, this follows what you allow when locked in Settings, under Face ID
   & Passcode or Touch ID & Passcode. Connecting still asks you to unlock first.
+- The Computers widget has a new look: each computer is a block of its own color, with its picture and when
+  you last used it. Tap one to connect. The colors are blue for a Mac and green for an Omarchy desktop
+  until MiniBook has seen the computer's own, the Mac's accent color or the Omarchy theme's. Widgets you
+  already have change by themselves.
+- You can also choose a computer's color for the widget: touch and hold the computer, tap Edit, and pick
+  one under Widget Color.
 - If a shortcut connects to a computer you've since deleted, it now asks you to choose one that's saved
   in MiniBook. Before, the question said only Computer.
 - On an iPhone Duo folded like a laptop, holding ⌘, ⌥, ⌃, ⇧, fn or Super on the Mac keyboard now
