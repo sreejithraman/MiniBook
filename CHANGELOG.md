@@ -104,9 +104,9 @@ made from the section for its version, so write entries as plain text for tester
   new Layout button below changes the workspace you're on.
 - On an Omarchy desktop, you can add more buttons to the toolbar: Minimize Window, Change Layout,
   Scratchpad, Clipboard Manager, Screenshot and Lock Screen. Choose Edit Toolbar in More. Minimize Window
-  needs Omarchy 4.5 or later.
-- On an Omarchy desktop, shortcuts now name the keys as Omarchy does: Ctrl, Alt, Super and Print, instead of
-  a Mac's Control and Option or symbols such as ⌥⌘. VoiceOver says them too.
+  needs Omarchy 4.6 or later with its dock turned on. On 4.5 it works only on floating workspaces.
+- On an Omarchy desktop, the Keyboard Shortcuts menu, Edit Toolbar and VoiceOver now name the keys as
+  Omarchy does: Ctrl, Alt, Super and Print.
 - Fixed: on the latest Omarchy, your workspaces and windows disappeared from MiniBook as soon as a window
   was in the scratchpad, minimized to the dock or in the console. (Omarchy with Hyprland 0.57 or later.)
 - Fixed: with more than one monitor on Omarchy 4.6 or later, the second one's workspaces were numbered

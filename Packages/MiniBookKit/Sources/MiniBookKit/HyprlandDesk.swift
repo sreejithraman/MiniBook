@@ -152,7 +152,7 @@ enum HyprlandCommand {
         printf ",\"window\":"; hyprctl activewindow -j
         printf ",\"workspaces\":"; hyprctl workspaces -j
         printf ",\"modes\":\""; for file in "$state"/workspace-layouts/*.lua; do
-        mode="$(sed -n -e "s/.*mode = .\([a-z]*\).*/\1/p" -e "s/.*default = .\([a-z]*\).*/\1/p" "$file" 2>/dev/null)"
+        mode="$(sed -n -e "s/.*mode = .\([a-z]*\).*/\1/p" -e "s/.*default = .\([a-z]*\).*/\1/p" "$file" 2>/dev/null | head -n 1)"
         name="${file##*/}"; [ -z "$mode" ] || printf "%s:%s," "${name%.lua}" "$mode"; done; printf "\""
         printf ",\"accent\":\"%s\"" "$(sed -n "s/^[[:space:]]*accent[[:space:]]*=[[:space:]]*.\(#[0-9a-fA-F]\{6\}\)[^0-9A-Za-z[:space:]].*/\1/p" "$theme/theme/colors.toml" 2>/dev/null | head -n 1)"
         printf ",\"blocks\":\"%s\"}" "$({ cut -f1,2 "$state/monitors/workspaces" || cut -f1,2 "$state/monitor-workspaces"; } 2>/dev/null | tr "\t\n" ":,")"
@@ -267,17 +267,18 @@ enum HyprlandCommand {
         /// floating is not one.
         var modes: String?
 
-        /// Those of Hyprland's numbers that have one Omarchy offers.
-        var layouts: [Int: HyprlandState.Layout] {
-            let saved = (modes ?? "").split(separator: ",").reduce(into: [Substring: Substring]()) { result, entry in
+        /// Found as Omarchy's own command does, also for a workspace that has yet to be opened. `nil` for a
+        /// layout Omarchy does not offer.
+        var layout: (Int) -> HyprlandState.Layout? {
+            guard let workspaces else { return { _ in nil } }
+            let saved = (modes ?? "").split(separator: ",").reduce(into: [Substring: String]()) { result, entry in
                 let parts = entry.split(separator: ":")
-                if parts.count == 2 { result[parts[0]] = parts[1] }
+                if parts.count == 2 { result[parts[0]] = String(parts[1]) }
             }
-            var modes = (workspaces ?? []).reduce(into: [Int: String]()) { result, workspace in
-                if let id = workspace.id { result[id] = saved["default"].map(String.init) ?? workspace.tiledLayout }
+            return { id in
+                let mode = saved["\(id)"] ?? saved["default"] ?? workspaces.first { $0.id == id }?.tiledLayout
+                return HyprlandState.Layout(rawValue: mode ?? "dwindle")
             }
-            for (name, mode) in saved { if let id = Int(name) { modes[id] = String(mode) } }
-            return modes.compactMapValues(HyprlandState.Layout.init)
         }
 
         /// The windows that float where no monitor is, as Hyprland's own dialogs can after monitors
@@ -341,12 +342,14 @@ enum HyprlandCommand {
         let offScreen = currentWorkspace == nil ? [] : answer.offScreen(clients)
         let lost = Set(offScreen.map(\.address))
         let shown = clients.filter { number($0.workspace.id) != nil && !lost.contains($0.address) }
+        let windows = Dictionary(grouping: shown, by: { number($0.workspace.id) ?? 0 }).mapValues(named)
+        let layout = answer.layout
         return HyprlandState(
             currentWorkspace: currentWorkspace,
             // Nobody means one they cannot see by the buttons for the window with the focus.
             focusedWindow: answer.window.address.flatMap { isAddress($0) && !lost.contains($0) ? $0 : nil },
-            windows: Dictionary(grouping: shown, by: { number($0.workspace.id) ?? 0 }).mapValues(named),
-            layouts: answer.layouts.reduce(into: [:]) { result, layout in if let number = number(layout.key) { result[number] = layout.value } },
+            windows: windows,
+            layouts: Set(1...10).union(windows.keys).union(currentWorkspace.map { [$0] } ?? []).reduce(into: [:]) { $0[$1] = layout((block ?? 0) * 10 + $1) },
             offScreen: named(offScreen),
             hidden: hidden.reduce(into: [:]) { result, group in if let place = group.key { result[place] = named(group.value) } }, block: block, accent: answer.accent.flatMap { DesktopColor(hex: $0) }
         )
@@ -693,7 +696,7 @@ public enum OmarchyShortcut: Sendable, CaseIterable {
     /// The terminal that drops down from the top, since Omarchy 4.5.
     static let console = Shortcut(id: "omarchy.console", title: String(localized: "Console", bundle: #bundle), category: .system, modifiers: .leftCommand, key: .graveAccent)
 
-    /// To the dock, since Omarchy 4.5.
+    /// To the dock: since Omarchy 4.5 on a floating workspace, and since 4.6 on any while the dock is on.
     static let minimize = Shortcut(id: "omarchy.minimize", title: String(localized: "Minimize Window", bundle: #bundle), category: .windows, modifiers: .leftCommand, key: .m)
 
     public static let layout = Shortcut(id: "omarchy.layout", title: String(localized: "Change Layout", bundle: #bundle), category: .windows, modifiers: .leftCommand, key: .l)
@@ -816,6 +819,9 @@ final class ScriptedHyprland: Sendable {
                               "x": 0, "y": 0, "width": 1920, "height": 1080, "scale": 1, "transform": 0] as [String: Any]],
                 "window": desk.focused.map { ["address": $0] } ?? [:],
                 "accent": desk.accent,
+                "workspaces": Set(desk.clients.filter { $0.hidden == nil }.map(\.workspace) + [desk.current]).sorted().map {
+                    ["id": $0, "tiledLayout": desk.layouts[$0] == .scrolling ? "scrolling" : "dwindle"] as [String: Any]
+                },
                 "modes": desk.layouts.map { "\($0.key):\($0.value.rawValue)," }.joined(),
                 "blocks": desk.block.map { "0:HDMI-A-1,\($0):HEADLESS-1," } ?? "",
             ]

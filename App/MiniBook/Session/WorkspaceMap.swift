@@ -146,15 +146,26 @@ struct WorkspaceMap: View {
 
     // MARK: Actions
 
+    /// How much room the buttons have. The same for all: a name on only some of them looks broken.
+    private enum ActionFace: CaseIterable {
+        case beside, below, iconOnly
+    }
+
     private var actions: some View {
-        HStack(spacing: Self.spacing) {
-            ForEach(SessionCommandCatalog.workspaceMapActions(in: session.commandContext), id: \.self) { action($0) }
+        let commands = SessionCommandCatalog.workspaceMapActions(in: session.commandContext)
+        // On an iPhone the names go under the icons, and beside the picture there is only room for the icons.
+        return ViewThatFits(in: .horizontal) {
+            ForEach(ActionFace.allCases, id: \.self) { face in
+                EqualWidths(spacing: Self.spacing) {
+                    ForEach(commands, id: \.self) { action($0, as: face) }
+                }
+            }
         }
         .buttonStyle(KeyCapButtonStyle())
         .frame(height: WorkspaceMapLayout.actionsHeight)
     }
 
-    /// A short name, for five beside each other, and a symbol as the desktop's own pages have.
+    /// A short name, for six beside each other, and a symbol as the desktop's own pages have.
     private func face(of command: SessionCommand) -> (title: LocalizedStringKey, icon: Image) {
         switch command {
         case .omarchy(.menu): ("Menu", Image(.omarchy))
@@ -170,16 +181,23 @@ struct WorkspaceMap: View {
     /// Of the workspace on screen, whose layout the button changes.
     private var layout: HyprlandState.Layout? { session.desk.state.flatMap { state in state.currentWorkspace.flatMap { state.layouts[$0] } } }
 
-    private func action(_ command: SessionCommand) -> some View {
+    private func action(_ command: SessionCommand, as size: ActionFace) -> some View {
         let (title, icon) = face(of: command)
         return Button { act { session.run(command) } } label: {
-            // Beside the picture there is only room for the icon.
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 6) {
-                    icon
-                    Text(title).font(.footnote.weight(.medium)).lineLimit(1).fixedSize()
+            Group {
+                switch size {
+                case .beside:
+                    HStack(spacing: 6) {
+                        icon
+                        Text(title).font(.footnote.weight(.medium)).lineLimit(1).fixedSize()
+                    }
+                case .below:
+                    VStack(spacing: 2) {
+                        icon.frame(height: 17)
+                        Text(title).font(.caption2.weight(.medium)).lineLimit(1).fixedSize()
+                    }
+                case .iconOnly: icon
                 }
-                icon
             }
             .font(.system(size: 15, weight: .medium))
             .padding(.horizontal, 4)
@@ -193,6 +211,28 @@ struct WorkspaceMap: View {
     private func act(_ body: () -> Void) {
         body()
         presses += 1
+    }
+}
+
+/// A row of views as wide as each other, whose ideal width leaves room for the widest.
+private struct EqualWidths: Layout {
+    let spacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let ideal = subviews.map { $0.sizeThatFits(.unspecified) }
+        let gaps = spacing * CGFloat(max(subviews.count - 1, 0))
+        return CGSize(
+            width: proposal.width ?? (ideal.map(\.width).max() ?? 0) * CGFloat(subviews.count) + gaps,
+            height: proposal.height ?? ideal.map(\.height).max() ?? 0
+        )
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard !subviews.isEmpty else { return }
+        let width = (bounds.width - spacing * CGFloat(subviews.count - 1)) / CGFloat(subviews.count)
+        for (index, view) in subviews.enumerated() {
+            view.place(at: CGPoint(x: bounds.minX + CGFloat(index) * (width + spacing), y: bounds.minY), proposal: ProposedViewSize(width: width, height: bounds.height))
+        }
     }
 }
 

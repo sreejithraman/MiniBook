@@ -217,9 +217,23 @@ import Testing
         (["21": "mode = \"dwindle\"", "default": "default = \"floating\""], .tiling),
         // Omarchy 4.0's, which Hyprland has too.
         (["21": "layout = \"dwindle\""], .scrolling), (["21": "mode = \"master\""], nil), (["22": "mode = \"floating\""], .scrolling),
+        // Edited by hand. A second line would end the answer's text early, and the windows with it.
+        (["21": "mode = \"floating\"\n-- mode = \"dwindle\""], .floating),
     ] as [([String: String], HyprlandState.Layout?)])
     func theLayoutIsOmarchysOrElseHyprlands(files: [String: String], layout: HyprlandState.Layout?) throws {
         try checkCommandLine(shell: "/bin/sh", theme: (nil, nil, nil), blocks: (2, nil), current: 1, layouts: files, layout: layout)
+    }
+
+    /// Hyprland lists only workspaces that have been opened. The rest will open as Omarchy says.
+    @Test(arguments: [("", .tiling, .tiling), ("default:floating,23:scrolling,", .floating, .scrolling)] as [(String, HyprlandState.Layout, HyprlandState.Layout)])
+    func aWorkspaceYetToBeOpenedHasItsLayoutToo(modes: String, second: HyprlandState.Layout, third: HyprlandState.Layout) throws {
+        let state = try #require(HyprlandCommand.state(from: Data(#"""
+        {"clients":[],"monitors":[{"name":"DP-1","focused":true,"activeWorkspace":{"id":21}}],"window":{},"blocks":"2:DP-1,",
+        "workspaces":[{"id":21,"tiledLayout":"scrolling"}],"modes":"\#(modes)"}
+        """#.utf8)))
+        #expect(state.layouts[2] == second && state.layouts[3] == third && state.layouts.count == 10)
+        let simulated = HyprlandCommand.state(from: ScriptedHyprland(.init()).run(HyprlandCommand.look.commandLine))
+        #expect(simulated?.layouts[2] == .floating && simulated?.layouts[4] == .tiling)
     }
 
     /// Omarchy 4.6 keeps the monitors' blocks in another file than 4.5, and moves them there. Omarchy 4.0

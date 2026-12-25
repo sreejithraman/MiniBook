@@ -1371,17 +1371,18 @@ final class SessionFlowTests: XCTestCase {
         // How the workspaces arrange their windows, here and on the button that changes it.
         XCTAssertEqual(app.buttons["map-layout"].value as? String, "Scrolling")
         XCTAssertEqual(app.buttons["workspace-2"].value as? String, "2 windows, Floating")
+        XCTAssertEqual(app.buttons["workspace-4"].value as? String, "0 windows, Tiling")
         let hidden = app.buttons["hidden-windows"].waitToExist()
         XCTAssertEqual(hidden.label, "3 hidden")
         hidden.tap()
         app.staticTexts["Minimized"].waitToExist()
         XCTAssertTrue(app.staticTexts["Scratchpad"].exists)
-        XCTAssertEqual(app.buttons["listed-window-0xe2"].label, "btop, Foot")
+        XCTAssertTrue(app.buttons["btop, Foot"].exists)
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = "hidden-windows"
         shot.lifetime = .keepAlways
         add(shot)
-        app.buttons["listed-window-0xe1"].tap()
+        app.buttons["Reading list, Obsidian"].tap()
         let window = app.buttons["window-0xe1"].waitToExist()
         XCTAssertTrue(window.isSelected && app.buttons["workspace-3"].isSelected)
         XCTAssertEqual(hidden.label, "2 hidden")
