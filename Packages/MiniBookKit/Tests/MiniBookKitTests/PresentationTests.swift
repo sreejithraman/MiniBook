@@ -22,8 +22,20 @@ import Testing
 
         let server = Endpoint(host: "studio.local", port: 22)
         let refusal = SSHConnectionError.unreachable(.refused)
-        #expect(refusal.tunnelFailure(server: server).message == "The SSH tunnel couldn’t be set up. The SSH server at studio.local:22 refused the connection. Check that Remote Login is turned on.")
+        // The server may be any computer, a gateway too.
+        #expect(refusal.tunnelFailure(server: server).message == "The SSH tunnel couldn’t be set up. The SSH server at studio.local:22 refused the connection. Check that SSH is turned on. On a Mac, that’s Remote Login.")
         #expect(refusal.fileAccessMessage(server: server) == "“studio.local” refused the SSH connection. Check that Remote Login is turned on.")
+    }
+
+    /// Omarchy has no Remote Login, and comes with SSH turned off.
+    @Test(arguments: [(TransportError.refused, "refused the SSH connection"), (.timedOut, "didn’t answer over SSH")])
+    func onOmarchySSHIsTurnedOnInItsMenu(error: TransportError, problem: String) {
+        let failure = SSHConnectionError.unreachable(error)
+        #expect(failure.fileAccessMessage(server: Endpoint(host: "omarchy", port: 22), on: .omarchy)
+            == "“omarchy” \(problem). On Omarchy, turn on SSH in the Omarchy menu: Setup › Security › SSHD.")
+        #expect(HelpTopic.enableRemoteLogin.title(on: .omarchy) == "How to Turn On SSH")
+        #expect(HelpTopic.enableRemoteLogin.steps(on: .omarchy).contains { $0.contains("SSHD") })
+        #expect(HelpTopic.enableRemoteLogin.steps(on: .macStudio) == HelpTopic.enableRemoteLogin.steps(on: nil))
     }
 
     /// The computer that refused was reached, so only another of its addresses can need Tailscale.

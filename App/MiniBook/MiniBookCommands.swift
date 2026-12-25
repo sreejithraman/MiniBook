@@ -117,8 +117,8 @@ struct MiniBookCommands: Commands {
             .disabled(session == nil || session?.uiState.presentedTool != nil)
         }
         // For keys iPadOS keeps for itself (⌘Tab, ⌘Space, ⌘H, Globe) or when no keyboard is
-        // attached. No shortcuts here: with a keyboard, the real combination goes to the Mac.
-        CommandMenu("Mac") {
+        // attached. No shortcuts here: with a keyboard, the real combination goes to the computer.
+        CommandMenu(desktop == .omarchy ? Text(verbatim: "Omarchy") : Text("Mac")) {
             Group {
             if let session {
                 ForEach(SessionCommandCatalog.menuBarComputer(in: session.commandContext), id: \.self) { command in
@@ -130,10 +130,12 @@ struct MiniBookCommands: Commands {
                 }
                 Divider()
             }
-            ForEach(ShortcutCatalog.Category.allCases, id: \.self) { category in
-                Menu(category.title) {
-                    ForEach(ShortcutCatalog.shortcuts(in: category)) { shortcut in
-                        Button("\(shortcut.title)  \(shortcut.symbols)") { session?.perform(shortcut) }
+            ForEach(SessionCommandCatalog.keyboardShortcuts(for: desktop)) { group in
+                if case .section(let title?) = group.kind {
+                    Menu(title) {
+                        ForEach(group.commands, id: \.self) { shortcut in
+                            Button(shortcut.shortcutTitle(on: desktop)) { session?.run(shortcut) }
+                        }
                     }
                 }
             }
@@ -149,6 +151,8 @@ struct MiniBookCommands: Commands {
                 .disabled(library == nil)
         }
     }
+
+    private var desktop: DesktopKind { session?.commandContext.desktop ?? .mac }
 
     private func isEnabled(_ command: SessionCommand) -> Bool {
         session.map { SessionCommandCatalog.isEnabled(command, in: $0.commandContext) } ?? false

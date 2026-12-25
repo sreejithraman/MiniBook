@@ -517,6 +517,8 @@ public final class SessionModel: Identifiable {
     public var title: String { computer.displayName }
     /// What to show the computer as. What the session offers goes by ``kind`` instead.
     public var shownKind: ComputerKind? { computer.chosenKind ?? kind }
+    /// What it is, or until that is known, what the person says. For words about the computer itself.
+    public var likelyKind: ComputerKind? { kind ?? computer.chosenKind }
 
     func showChosenKind() {
         guard let saved = dependencies.repository?.record(id: computer.id)?.configuration, saved.chosenKind != computer.chosenKind else { return }
@@ -942,7 +944,7 @@ public final class SessionModel: Identifiable {
         // the user entered; a nearby one is only where the saved server is for now.
         let fileComputer = route?.kind == .away ? route?.configuration : nil
         let nearbyHost = route?.kind == .nearby ? route?.configuration.host : nil
-        files.sessionConnected(computer: fileComputer ?? computer, nearbyHost: nearbyHost, tunnel: tunnel, builtIn: capabilities.fileTransfer.value)
+        files.sessionConnected(computer: fileComputer ?? computer, kind: likelyKind, nearbyHost: nearbyHost, tunnel: tunnel, builtIn: capabilities.fileTransfer.value)
         if files.isSignedIn {
             for desk in desks { desk.suspectConnection() }
         }
@@ -3208,10 +3210,38 @@ public final class SessionModel: Identifiable {
             case .pointerMoved: showLocalPointer()
             case .feedback(let feedback): onFeedback?(feedback)
             case .pointerPushedPastEdge(let position): pointerPushedPastEdge(to: position)
+            case .threeFingerSwipe(let direction): swiped(direction)
             }
         }
         if hadButtons || !effects.isEmpty { showLocalPointer() }
         if pressed, heldButtons.isEmpty, pointerInterpreter.heldButtons.isEmpty { consumeOneShotModifiers() }
+    }
+
+    /// Three fingers swiped on a trackpad: what the desktop's own trackpad does, with its
+    /// default settings. Omarchy's has these since version 4.6.
+    private func swiped(_ direction: SwipeDirection) {
+        guard desktopKind == .omarchy else {
+            // Fingers going left bring in the space on the right.
+            let id = switch direction {
+            case .up: "system.missionControl"
+            case .down: "system.appWindows"
+            case .left: "system.spaceRight"
+            case .right: "system.spaceLeft"
+            }
+            ShortcutCatalog.shortcut(withID: id)?.events.forEach { deliver($0) }
+            return
+        }
+        switch direction {
+        // The other way round from a Mac: right is the next workspace.
+        case .left, .right:
+            let step = direction == .left ? -1 : 1
+            if desk.state != nil { return desk.step(by: step) }
+            press(direction == .left ? OmarchyShortcut.previousWorkspace : OmarchyShortcut.nextWorkspace)
+        case .up: press(OmarchyShortcut.console)
+        case .down: press(OmarchyShortcut.menu.shortcut)
+        }
+        // Not through `run`, which settles the touches this comes from.
+        desk.shortcutSent()
     }
 
     /// The display on the monitor, while the pointer is on it.

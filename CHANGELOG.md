@@ -96,6 +96,20 @@ made from the section for its version, so write entries as plain text for tester
 - Fixed: on a Mac with two displays, a quick second tap on another Space could be ignored while the
   pointer was still moving to the first one's display. The Mac now goes to the last Space you tapped,
   and MiniBook tells you if it couldn't get there.
+- Fixed: on the latest Omarchy, your workspaces and windows disappeared from MiniBook as soon as a window
+  was in the scratchpad, minimized to the dock or in the console. (Omarchy with Hyprland 0.57 or later.)
+- Fixed: with more than one monitor on Omarchy 4.6 or later, the second one's workspaces were numbered
+  from 11 in MiniBook. They are 1 to 10 again, as in Omarchy's own bar.
+- On an Omarchy desktop, Keyboard Shortcuts in More now lists Omarchy's own shortcuts, such as
+  Keybindings, Clipboard Manager and Scratchpad, instead of a Mac's. With a keyboard attached to an iPad,
+  so does the menu bar.
+- On an Omarchy desktop, swiping with three fingers on the trackpad now does what it does on Omarchy 4.6's
+  own: right for the next workspace, left for the previous one, up for the console and down for the
+  Omarchy menu. Before, it sent a Mac's shortcuts. The console needs Omarchy 4.5 or later.
+- If SSH is turned off on an Omarchy desktop, MiniBook now says where to turn it on there, instead of
+  asking you to check Remote Login, which only a Mac has.
+- On an Omarchy desktop, the toolbar's Launcher button is now called Apps, as in Omarchy, with a grid
+  instead of a magnifying glass.
 - On an Omarchy desktop, the button that changes workspace and the button for the Workspaces page no
   longer look the same. The first shows # until MiniBook knows your workspace's number, and until
   then VoiceOver calls it Workspace Switcher.
