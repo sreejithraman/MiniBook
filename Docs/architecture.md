@@ -14,7 +14,7 @@ Each layer depends only on the ones below it.
 | App | `App/MiniBook` | SwiftUI views and UIKit bridges. No logic of its own. App Intents for Siri, Shortcuts and Spotlight in `Intents`. |
 | | `App/MiniBookWidgets` | The widget extension: a widget of recent computers and a Control Center control, which offer the app's intents. |
 | Models | `Packages/MiniBookKit` | Observable models (`LibraryModel`, `SessionModel`, `ComputerEditorModel`), saved computers, connection prompts, the connection ladder, the simulated scenarios, and platform services behind protocols. |
-| Directory | `Packages/MiniBookKit/Sources/MiniBookDirectory` | What the widget extension shares with the app: `ComputerKind` and the `ComputerDirectory` of saved computers' names. Depends on nothing, so the extension links it alone. |
+| Directory | `Packages/MiniBookKit/Sources/MiniBookDirectory` | What the widget extension shares with the app: `ComputerKind`, the colors a computer can have, and the `ComputerDirectory` of saved computers' names. Depends on nothing, so the extension links it alone. |
 | Interaction | `Packages/RemoteDesktopInteraction` | Pure Swift: viewport, gesture and pointer interpreters, modifier latching, key translation, the shortcut catalogue. |
 | Rendering | `Packages/RemoteDesktopMedia` | Product `RemoteDesktopRender`: the Metal renderer and audio output every back end shares. |
 | Contract | `Packages/RemoteDesktopCore` | `RemoteDesktopBackend`, `RemoteSession`, capabilities and the value types that cross the boundary. Also `RemoteDesktopSimulated` (the back end behind UI tests and the built-in demo) and `RemoteDesktopConformance` (the suite every back end passes). |
@@ -29,7 +29,7 @@ Each layer depends only on the ones below it.
 ## Decisions a reader would not guess
 
 - **Widgets read a copy of the library's names, not the library.** The app writes a
-  `ComputerDirectory` (identifier, name as the library shows it, kind, last connection; no account
+  `ComputerDirectory` (identifier, name as the library shows it, kind, color, last connection; no account
   or password) to the App Group container whenever the library changes (`ComputerDirectoryPublisher`).
   The saved computers and the Keychain stay in the app's own container, which SwiftData has to be
   told: with an App Group it would copy the whole library there. Connecting from a widget or control
@@ -51,6 +51,11 @@ Each layer depends only on the ones below it.
 - **A Mac has one High Performance stream, and frees it slowly.** Reconnecting soon after a session can
   find the stream still held by that session, so the ladder waits and asks again before it falls back
   to Standard (`RecentStreams`). A stream another viewer holds gets no wait.
+- **A Mac can throw out whoever comes straight back.** After this device ends a session, a new one with the
+  same Mac waits until 2 seconds after that, or 5 after High Performance, and is tried once more if the Mac
+  still closes it (`RecentDepartures`). A step down from High Performance gets the second try alone. [Why](protocol/apple-screen-sharing.md#opening-a-mac-again-straight-after-leaving-it).
+  Neither happens after a session the Mac ended, a lost connection or a failure with another reason. A return
+  to the app waits too, if it comes right after the time in the background ran out and the session was ended.
 - **A fallback never weakens security.** A computer that has proved its identity is never handed to a
   plainer rung, a saved password is given to the VNC rung only for a computer first met as a VNC
   server, and a session without encryption is labelled Not Secure.

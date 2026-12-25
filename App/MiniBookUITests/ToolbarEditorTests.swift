@@ -60,6 +60,34 @@ final class ToolbarEditorTests: XCTestCase {
         XCTAssertTrue(pinned(app).contains("pinned-key.41"))
     }
 
+    /// On Omarchy a keyboard has Super, Alt and Ctrl, and shortcuts are written with their names.
+    @MainActor
+    func testAnOmarchyShortcutHasTheNamesOfItsOwnKeys() {
+        let app = XCUIApplication.minibook(scenario: "omarchy", autoConnect: true)
+        app.element("desktop-zone").waitToExist(30)
+        app.showControls()
+        app.openToolbarEditor()
+        app.scrollEditor(to: app.element("add-omarchy.clipboard"))
+        keep("omarchy-buttons")
+        app.scrollEditor(to: app.buttons["record-shortcut"], up: true).tap()
+        for (key, name) in [("control", "Ctrl"), ("option", "Alt"), ("command", "Super")] {
+            let button = app.element("record-\(key)").waitToExist()
+            XCTAssertEqual(button.label, name)
+            button.tap()
+        }
+        app.element("shortcut-recorder").waitToExist().typeText("k")
+        XCTAssertTrue(app.element("shortcut-recorder").waitForValue(containing: "Ctrl-Alt-Super-K"))
+        keep("omarchy-recorder")
+    }
+
+    @MainActor
+    private func keep(_ name: String) {
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
     @MainActor
     func testACombinationIsPutTogetherOnScreenAndPressedFromTheToolbar() throws {
         let app = connect()

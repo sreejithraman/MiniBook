@@ -4,15 +4,16 @@
 import XCTest
 
 /// The offer to type the computer's password while the Mac asks for one. In the "locked" scenario
-/// the simulated Mac locks a moment after connecting, and unlocks for its password and Return.
+/// the simulated Mac locks a moment after connecting, and unlocks for its password and Return. In
+/// "omarchy-locked" an Omarchy desktop does, for a password MiniBook has to ask for first.
 final class UnlockOfferTests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
     }
 
     @MainActor
-    private func connectToTheLockedMac() -> XCUIApplication {
-        let app = XCUIApplication.minibook(scenario: "locked", autoConnect: true)
+    private func connectToTheLockedMac(isAsleep: Bool = false) -> XCUIApplication {
+        let app = XCUIApplication.minibook(scenario: isAsleep ? "locked-asleep" : "locked", autoConnect: true)
         app.remoteDisplay.waitToExist()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
         return app
@@ -25,8 +26,35 @@ final class UnlockOfferTests: XCTestCase {
         XCTAssertEqual(unlock.label, "Unlock with Face ID")
         unlock.tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 passwords"), "\(app.remoteDisplay.value ?? "")")
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “”, 0 key presses"), "typed as a password, with no Return: \(app.remoteDisplay.value ?? "")")
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “”, 1 key presses"), "typed as a password, after Shift and with no Return: \(app.remoteDisplay.value ?? "")")
         XCTAssertTrue(unlock.waitForNonExistence(timeout: 5), "a password went for this request")
+    }
+
+    @MainActor
+    func testAMacWhoseDisplaysSleepIsWokenBeforeThePasswordIsTyped() {
+        let app = connectToTheLockedMac(isAsleep: true)
+        let unlock = app.buttons["unlock-offer"].waitToExist()
+        unlock.tap()
+        app.element("password-wait").waitToExist()
+        XCTAssertFalse(unlock.exists, "a second tap can't start another")
+        let picture = XCTAttachment(screenshot: app.screenshot())
+        picture.name = "waking"
+        picture.lifetime = .keepAlways
+        add(picture)
+        XCTAssertFalse(app.waitForRemoteDisplay(containing: "1 passwords", timeout: 3), "typed while the Mac wakes")
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 passwords"), "\(app.remoteDisplay.value ?? "")")
+        XCTAssertFalse(app.element("password-wait").exists)
+    }
+
+    @MainActor
+    func testATapOnTheDesktopCallsThePasswordOff() {
+        let app = connectToTheLockedMac(isAsleep: true)
+        let unlock = app.buttons["unlock-offer"].waitToExist()
+        unlock.tap()
+        app.element("password-wait").waitToExist()
+        app.remoteDisplay.tap()
+        XCTAssertTrue(unlock.waitForExistence(timeout: 5), "offered again")
+        XCTAssertFalse(app.waitForRemoteDisplay(containing: "1 passwords", timeout: 9))
     }
 
     @MainActor
@@ -40,5 +68,23 @@ final class UnlockOfferTests: XCTestCase {
         XCTAssertTrue(unlock.exists, "still asking until Return")
         app.typeText("\n")
         XCTAssertTrue(unlock.waitForNonExistence(timeout: 5), "the Mac unlocked")
+    }
+
+    @MainActor
+    func testAnOmarchyDesktopsPasswordIsAskedForOnce() {
+        let app = XCUIApplication.minibook(scenario: "omarchy-locked", autoConnect: true, extra: ["-MiniBookFoldOverride", "docked"])
+        app.buttons["strip-show-windows"].waitToExist().tap()
+        app.buttons["Trust"].firstMatch.waitToExist().tap()
+        let unlock = app.buttons["unlock-offer"].waitToExist()
+        unlock.tap()
+        let password = app.secureTextFields["prompt-password"].waitToExist()
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS[c] %@", "Password for “demo” on")).firstMatch.exists)
+        password.typeText("wrong\n")
+        app.element("prompt-error").waitToExist()
+        password.tap()
+        password.typeText("linux\n")
+        XCTAssertTrue(password.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 passwords"), "\(app.remoteDisplay.value ?? "")")
+        XCTAssertFalse(unlock.exists, "a password went for this request")
     }
 }

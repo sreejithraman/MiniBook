@@ -212,14 +212,13 @@ public enum SessionCommand: Sendable, Hashable {
         case .modifier(.shift): String(localized: "Shift", bundle: #bundle)
         case .modifier(.command): String(localized: "Command", bundle: #bundle)
         case .modifier(.function): String(localized: "Function", bundle: #bundle)
-        // Among keys, "Apps" and "Selection" do not say enough.
-        case .omarchy(.apps): String(localized: "Launcher", bundle: #bundle)
         case .omarchy(let shortcut): shortcut.shortcut.title
+        // Among keys, "Selection" does not say enough.
         case .shortcut(let shortcut) where shortcut.id == "screenshots.selection": String(localized: "Screenshot", bundle: #bundle)
         case .shortcut(let shortcut) where shortcut.id == "screenshots.screen": String(localized: "Screenshot of Entire Screen", bundle: #bundle)
         case .shortcut(let shortcut) where shortcut.id == "screenshots.toolbar": String(localized: "Screenshot Options", bundle: #bundle)
         case .shortcut(let shortcut): shortcut.title
-        case .recorded(let shortcut): shortcut.name
+        case .recorded(let shortcut): shortcut.name(on: .mac)
         case .pinnedKeys: String(localized: "Keys", bundle: #bundle)
         case .connection: String(localized: "Connection", bundle: #bundle)
         case .desktopPage(.workspaces): String(localized: "Workspaces", bundle: #bundle)
@@ -266,7 +265,7 @@ public enum SessionCommand: Sendable, Hashable {
         case .omarchy(.close): "xmark"
         case .omarchy(.float): "macwindow"
         case .omarchy(.terminal): "terminal"
-        case .omarchy(.apps): "magnifyingglass"
+        case .omarchy(.apps): "square.grid.2x2"
         // Omarchy's own mark, in the app's assets.
         case .omarchy(.menu): nil
         case .shortcut(let shortcut): Self.shortcutSymbols[shortcut.id]
@@ -282,6 +281,12 @@ public enum SessionCommand: Sendable, Hashable {
         "system.spotlight": "magnifyingglass",
         "system.missionControl": "rectangle.3.group",
         "screenshots.selection": "camera.viewfinder",
+        "omarchy.minimize": "dock.arrow.down.rectangle",
+        "omarchy.layout": "uiwindow.split.2x1",
+        "omarchy.scratchpad": "tray",
+        "omarchy.clipboard": "doc.on.clipboard",
+        "omarchy.screenshot": "camera.viewfinder",
+        "omarchy.lock": "lock",
     ]
 
     /// What a key's cap says when it has no symbol: "esc", "pg up", "⌘C".
@@ -338,12 +343,30 @@ public enum SessionCommand: Sendable, Hashable {
 
     /// The identifier on the map of Omarchy's workspaces.
     public var mapIdentifier: String? {
-        if case .omarchy(let shortcut) = self { "map-\(shortcut)" } else { nil }
+        switch self {
+        case .omarchy(let shortcut): "map-\(shortcut)"
+        case .shortcut(OmarchyShortcut.layout): "map-layout"
+        default: nil
+        }
     }
 
-    /// The name on that map, which has no keys for "Apps" to be mistaken among.
-    public var mapTitle: String {
-        if case .omarchy(let shortcut) = self { shortcut.shortcut.title } else { title }
+    /// A key's or a modifier's name on that desktop. Omarchy has a PC's, as its own list of keys does.
+    public func keyName(on desktop: DesktopKind) -> String {
+        guard desktop == .omarchy else { return title }
+        return switch self {
+        case .modifier(.control): String(localized: "Ctrl", bundle: #bundle)
+        case .modifier(.option): String(localized: "Alt", bundle: #bundle)
+        case .modifier(.command): String(localized: "Super", bundle: #bundle)
+        case .key(.printScreen): String(localized: "Print", bundle: #bundle)
+        default: title
+        }
+    }
+
+    /// The name and the keys in the menu of keyboard shortcuts, where the section's title says the rest.
+    public func shortcutTitle(on desktop: DesktopKind) -> String {
+        let name = if case .shortcut(let shortcut) = self { shortcut.title } else { title }
+        guard let combination else { return name }
+        return "\(name)  \(combination.text(on: desktop))"
     }
 
     public var availability: CommandAvailability {
@@ -718,6 +741,25 @@ public enum SessionCommandCatalog {
         .keypad0, .keypadPeriod, .keypadEnter,
     ]
 
+    // MARK: Keyboard shortcuts
+
+    /// The menu of shortcuts, in More and in the menu bar. On Omarchy a Mac's do something else.
+    public static func keyboardShortcuts(for desktop: DesktopKind) -> [SessionCommandGroup] {
+        ShortcutCatalog.Category.allCases.map { category in
+            let macs = ShortcutCatalog.shortcuts(in: category)
+            let commands: [SessionCommand] = if desktop != .omarchy {
+                macs.map(SessionCommand.shortcut)
+            } else if category == .editing {
+                // Omarchy has these on the same keys.
+                macs.filter { ["editing.copy", "editing.cut", "editing.paste"].contains($0.id) }.map(SessionCommand.shortcut)
+            } else {
+                OmarchyShortcut.allCases.filter { $0.shortcut.category == category }.map(SessionCommand.omarchy)
+                    + OmarchyShortcut.more.filter { $0.category == category }.map(SessionCommand.shortcut)
+            }
+            return SessionCommandGroup(id: .shortcuts(category), kind: .section(category.title), commands: commands)
+        }
+    }
+
     // MARK: Workspace strip
 
     /// Before the workspaces on the Omarchy strip.
@@ -736,7 +778,8 @@ public enum SessionCommandCatalog {
 
     /// Under the map of the workspaces.
     public static func workspaceMapActions(in context: SessionCommandContext) -> [SessionCommand] {
-        [OmarchyShortcut.menu, .apps, .fullScreen, .float, .close].map(SessionCommand.omarchy).filter { isAvailable($0, in: context) }
+        guard context.desktop == .omarchy else { return [] }
+        return [OmarchyShortcut.menu, .apps, .fullScreen, .float].map(SessionCommand.omarchy) + [.shortcut(OmarchyShortcut.layout), .omarchy(.close)]
     }
 }
 
@@ -848,7 +891,9 @@ extension SessionModel {
         case .key(let key): pressKey(key)
         case .modifier(let modifier): tapModifier(modifier)
         case .omarchy(let shortcut): if !perform(shortcut) { return .disabled }
-        case .shortcut(let shortcut): if !perform(shortcut) { return .disabled }
+        case .shortcut(let shortcut):
+            if !perform(shortcut) { return .disabled }
+            if desktopKind == .omarchy { desk.shortcutSent() }
         case .recorded(let recorded): if !perform(recorded.shortcut) { return .disabled }
         case .desktopPage(let page):
             // The lower half always shows a panel.

@@ -36,10 +36,6 @@ extension SessionAccent {
     }
 }
 
-private extension Color {
-    init(_ color: DesktopColor) { self.init(red: color.red, green: color.green, blue: color.blue) }
-}
-
 extension SessionModel {
     var accent: SessionAccent { desktopAccent.map(SessionAccent.init) ?? (shownKind == .omarchy ? .omarchy : .mac) }
 }

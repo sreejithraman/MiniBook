@@ -16,6 +16,11 @@
   paste on the remote computer. To paste from your iPhone or iPad, tap
   the clipboard on the toolbar, then **Paste**. The same menu types the computer's **Login Password**
   or, with **Password…**, one from your password manager.
+- **Swipe with three fingers on the trackpad.** On a Mac, left and right move between Spaces, up opens
+  Mission Control and down shows the app's windows. An Omarchy desktop has the swipes of Omarchy 4.6:
+  right goes to the next workspace, left to the previous one, up drops down the console (Omarchy 4.5
+  and later) and down opens the Omarchy menu. Until MiniBook can see the desktop's windows, left and
+  right only stop at workspaces with windows.
 - **Review text before sending.** Tap the pencil below the trackpad or choose **More → Compose Text**.
   Type or dictate, then tap **Send** to type the draft at the remote cursor. MiniBook asks before
   sending line breaks, which can run commands or send messages. It adds no Return at the end.
@@ -25,7 +30,8 @@
   Omarchy desktop the button shows the workspace you're on. Slide to another, or tap to see them all.
 - **Reach the keys you use most.** Escape, Tab, Return, Spotlight, Mission Control and Screenshot are
   on the toolbar where there's room, and behind the ⌘ button where there isn't. An Omarchy desktop
-  has its launcher, terminal, full screen and close window there.
+  has Apps, Terminal, Full Screen and Close Window there.
+  More are in **More → Keyboard Shortcuts**, which lists Omarchy's own on an Omarchy desktop.
 - **Choose your own keys.** Touch and hold one of those keys, or choose **More → Edit Toolbar**. Add,
   remove and reorder them, or tap **Record Shortcut** to make a button of any key combination. Macs,
   Omarchy desktops and other computers each keep their own set, on this device. At the largest text

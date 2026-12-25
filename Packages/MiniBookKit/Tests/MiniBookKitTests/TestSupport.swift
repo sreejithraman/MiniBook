@@ -94,6 +94,8 @@ struct Fixture {
     var audioPlayer: AudioPlayer?
     var network = NetworkSurroundings.quiet
     let recentStreams = RecentStreams()
+    let recentDepartures = RecentDepartures()
+    let recentSleeps = RecentSleeps()
     var appIcons: AppIconStore?
     /// Where the computer seems to be on this network.
     var nearby: Endpoint?
@@ -141,6 +143,8 @@ struct Fixture {
         dependencies.network = network
         dependencies.secureInputSettleDelay = secureInputSettleDelay
         dependencies.recentStreams = recentStreams
+        dependencies.recentDepartures = recentDepartures
+        dependencies.recentSleeps = recentSleeps
         dependencies.appIcons = appIcons
         dependencies.nearbyEndpoint = { [nearby] _ in nearby }
         if let downloadsDirectory { dependencies.downloadsDirectory = { downloadsDirectory } }

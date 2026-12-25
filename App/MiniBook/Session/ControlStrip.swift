@@ -639,10 +639,13 @@ private struct SessionMenuItem: View {
             curtainControl
         case .keyboardShortcuts:
             submenu(title, symbol, enabled: enabled) {
-                ForEach(ShortcutCatalog.Category.allCases, id: \.self) { category in
-                    Section(category.title) {
-                        ForEach(ShortcutCatalog.shortcuts(in: category)) { shortcut in
-                            Button("\(shortcut.title)  \(shortcut.symbols)") { session.perform(shortcut) }
+                let desktop = session.commandContext.desktop
+                ForEach(SessionCommandCatalog.keyboardShortcuts(for: desktop)) { group in
+                    if case .section(let title?) = group.kind {
+                        Section(title) {
+                            ForEach(group.commands, id: \.self) { shortcut in
+                                Button(shortcut.shortcutTitle(on: desktop)) { session.run(shortcut) }
+                            }
                         }
                     }
                 }

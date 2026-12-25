@@ -40,8 +40,8 @@ extension ConnectionPhase {
     public var order: Int {
         switch self {
         case .openingTunnel: 0
-        // Not a step of every attempt, so the bar waits for it where it is.
-        case .waking, .reachingHost: 1
+        // Not steps of every attempt, so the bar waits for them where it is.
+        case .waking, .closingLastSession, .reachingHost: 1
         case .negotiating: 2
         case .authenticating: 3
         case .waitingForRemoteUser: 4
@@ -54,6 +54,7 @@ extension ConnectionPhase {
         switch self {
         case .openingTunnel: String(localized: "Opening SSH tunnel…", bundle: #bundle)
         case .waking: String(localized: "Waking…", bundle: #bundle)
+        case .closingLastSession: String(localized: "Closing the last session…", bundle: #bundle)
         case .reachingHost: String(localized: "Contacting computer…", bundle: #bundle)
         case .negotiating: String(localized: "Negotiating…", bundle: #bundle)
         case .authenticating: String(localized: "Signing in…", bundle: #bundle)
@@ -87,8 +88,9 @@ extension UnavailableReason {
 extension ConnectionFailure {
     public var title: String {
         switch self {
-        case .unreachable: String(localized: "Can’t Reach Computer", bundle: #bundle)
+        case .unreachable, .closed: String(localized: "Can’t Reach Computer", bundle: #bundle)
         case .refused: String(localized: "Connection Refused", bundle: #bundle)
+        case .closedUnanswered: String(localized: "Display May Be Off", bundle: #bundle)
         case .timedOut: String(localized: "Connection Timed Out", bundle: #bundle)
         case .authenticationFailed: String(localized: "Sign-In Failed", bundle: #bundle)
         case .permissionDenied: String(localized: "Not Allowed", bundle: #bundle)
@@ -112,10 +114,14 @@ extension ConnectionFailure {
             String(localized: "The computer didn’t respond. Check that it’s awake, on the network, and has Screen Sharing turned on.\(Self.suffix(detail))", bundle: #bundle)
         case .unreachable(let host, let detail):
             String(localized: "“\(host)” didn’t respond. Check that it’s awake, on the network, and has Screen Sharing turned on.\(Self.suffix(detail))", bundle: #bundle)
+        case .closed(let host):
+            ConnectionFailure.unreachable(host: host, detail: String(localized: "The Mac closed the connection.", bundle: #bundle)).message
         case .refused(let host) where host.isEmpty:
             String(localized: "The computer refused the connection. Check that Screen Sharing is turned on.", bundle: #bundle)
         case .refused(let host):
             String(localized: "“\(host)” refused the connection. Check that Screen Sharing is turned on.", bundle: #bundle)
+        case .closedUnanswered(let host):
+            String(localized: "“\(host)” closed the connection without showing its screen. Its display may be off. Press a key on the computer, then try again.", bundle: #bundle)
         case .timedOut(let phase):
             phase.timedOutMessage
         case .authenticationFailed(let detail):
@@ -182,14 +188,15 @@ extension ConnectionFailure {
     /// the address, or the permission to use this one, may change that.
     var isFailureToReachHost: Bool {
         switch self {
-        case .unreachable, .refused, .timedOut(phase: .reachingHost), .localNetworkDenied, .tunnelServerUnreachable: true
+        case .unreachable, .closed, .refused, .timedOut(phase: .reachingHost), .localNetworkDenied, .tunnelServerUnreachable: true
         default: false
         }
     }
 
     public var symbolName: String {
         switch self {
-        case .unreachable, .refused, .timedOut: "wifi.exclamationmark"
+        case .unreachable, .closed, .refused, .timedOut: "wifi.exclamationmark"
+        case .closedUnanswered: "display.trianglebadge.exclamationmark"
         case .authenticationFailed, .permissionDenied: "person.badge.key"
         case .hostKeyRejected: "exclamationmark.shield"
         case .localNetworkDenied: "network.slash"
@@ -223,7 +230,7 @@ extension ConnectionPhase {
     fileprivate var timedOutMessage: String {
         switch self {
         case .openingTunnel: String(localized: "The computer stopped responding while opening the SSH tunnel.", bundle: #bundle)
-        case .waking, .reachingHost: String(localized: "The computer stopped responding while being contacted.", bundle: #bundle)
+        case .waking, .closingLastSession, .reachingHost: String(localized: "The computer stopped responding while being contacted.", bundle: #bundle)
         case .negotiating: String(localized: "The computer stopped responding while negotiating.", bundle: #bundle)
         case .authenticating: String(localized: "The computer stopped responding while signing in.", bundle: #bundle)
         case .waitingForRemoteUser: String(localized: "The computer stopped responding while waiting for permission.", bundle: #bundle)
@@ -234,7 +241,8 @@ extension ConnectionPhase {
 }
 
 extension RecoveryAction {
-    public var title: String {
+    /// `kind` is that of the computer it is about, if known.
+    public func title(on kind: ComputerKind?) -> String {
         switch self {
         case .retry: String(localized: "Try Again", bundle: #bundle)
         case .editCredentials: String(localized: "Enter Password Again", bundle: #bundle)
@@ -243,7 +251,7 @@ extension RecoveryAction {
         case .connectWithStandardMode: String(localized: "Connect in Standard Mode", bundle: #bundle)
         case .connectWithoutTunnel: String(localized: "Connect Without SSH Tunnel", bundle: #bundle)
         case .connectWithoutVerifying: String(localized: "Connect Anyway", bundle: #bundle)
-        case .showHelp(let topic): topic.title
+        case .showHelp(let topic): topic.title(on: kind)
         }
     }
 
@@ -262,9 +270,12 @@ extension RecoveryAction {
 }
 
 extension HelpTopic {
-    public var title: String {
+    /// `kind` is that of the computer the help is about, if known.
+    public func title(on kind: ComputerKind?) -> String {
         switch self {
+        case .enableScreenSharing where kind == .omarchy: String(localized: "How to Set Up Omarchy", bundle: #bundle)
         case .enableScreenSharing: String(localized: "How to Turn On Screen Sharing", bundle: #bundle)
+        case .enableRemoteLogin where kind == .omarchy: String(localized: "How to Turn On SSH", bundle: #bundle)
         case .enableRemoteLogin: String(localized: "How to Turn On Remote Login", bundle: #bundle)
         case .localNetworkPermission: String(localized: "About Local Network Access", bundle: #bundle)
         case .highPerformanceRequirements: String(localized: "About High Performance Mode", bundle: #bundle)
@@ -273,14 +284,27 @@ extension HelpTopic {
     }
 
     /// Short steps, one per element.
-    public var steps: [String] {
+    public func steps(on kind: ComputerKind?) -> [String] {
         switch self {
+        case .enableScreenSharing where kind == .omarchy:
+            [
+                String(localized: "On the computer, open a terminal with Super-Return and run “omarchy pkg add wayshare”. If it isn’t found, update Omarchy first.", bundle: #bundle),
+                String(localized: "Run “wayshare setup”. Choose a password, the network and, if it asks, the monitor to share. Let it add the firewall rules it suggests.", bundle: #bundle),
+                String(localized: "In Computers in MiniBook, tap + and enter the address and user name that it shows, with the password you chose.", bundle: #bundle),
+                String(localized: "To see your windows too, connect, open Workspaces and tap Show Windows. If SSH is off, MiniBook offers to turn it on.", bundle: #bundle),
+            ]
         case .enableScreenSharing:
             [
                 String(localized: "On the Mac, open System Settings and choose General, then Sharing.", bundle: #bundle),
                 String(localized: "Turn on Screen Sharing.", bundle: #bundle),
                 String(localized: "Select the info button next to it to choose who may connect.", bundle: #bundle),
                 String(localized: "Use the Mac’s name or address shown there when you add it in MiniBook.", bundle: #bundle),
+            ]
+        case .enableRemoteLogin where kind == .omarchy:
+            [
+                String(localized: "On the computer, press Super-Space to open the Omarchy menu.", bundle: #bundle),
+                String(localized: "Choose Setup, then Security, then SSHD.", bundle: #bundle),
+                String(localized: "If it asks for a key, paste a public key from SSH Keys in MiniBook. Most versions of Omarchy then accept only keys, not passwords.", bundle: #bundle),
             ]
         case .enableRemoteLogin:
             [

@@ -127,7 +127,7 @@ struct KeyboardAccessoryBar: View {
     private func key(_ command: SessionCommand, on page: AccessoryPage, compact: Bool) -> some View {
         switch command {
         case .key(let key):
-            SessionKeyCap(session: session, key: key, title: command.keyCap ?? "", name: command.title,
+            SessionKeyCap(session: session, key: key, title: command.keyCap ?? "", name: session.title(of: command),
                           systemImage: command.systemImage)
                 .frame(width: compact ? nil : width(of: command, on: page))
         case .modifier(let modifier):

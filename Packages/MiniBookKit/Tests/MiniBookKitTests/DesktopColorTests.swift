@@ -26,6 +26,18 @@ import Testing
         }
     }
 
+    /// A computer's name and when it was used, from the top to the bottom of its block in the widget.
+    @Test(arguments: [false, true]) func everyColorsBlockCanBeRead(isDark: Bool) {
+        let steps = stride(from: 0.0, through: 1, by: 0.125)
+        let themes = steps.flatMap { red in steps.flatMap { green in steps.map { DesktopColor(red: red, green: green, blue: $0) } } }
+        for color in themes + ComputerColor.allCases.map(\.color) + [.omarchyGreen] {
+            let block = color.block(isDark: isDark)
+            for text in [block.text, block.secondary] {
+                #expect(min(text.contrast(with: block.top), text.contrast(with: block.bottom)) >= 4.5, "\(color.hex)")
+            }
+        }
+    }
+
     @Test func aGrayThemeStaysGray() throws {
         let tile = try #require(DesktopColor(hex: "#8a8a8a")).accentTile
         #expect(abs(tile.red - tile.green) < 0.01 && abs(tile.green - tile.blue) < 0.01)

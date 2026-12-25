@@ -535,6 +535,11 @@ final class ScreenshotTests: XCTestCase {
             app.buttons["more-menu"].waitToExist().tap()
             app.buttons["Keyboard Shortcuts"].waitToExist().tap()
         }
+        capture("46b-session-keyboard-shortcuts-omarchy", scenario: "omarchy", autoConnect: true) { app in
+            app.element("desktop-zone").waitToExist(30)
+            app.buttons["more-menu"].waitToExist().tap()
+            app.buttons["Keyboard Shortcuts"].waitToExist().tap()
+        }
     }
 
     /// More as each surface offers it, and the Omarchy strip, which draw on the same commands.

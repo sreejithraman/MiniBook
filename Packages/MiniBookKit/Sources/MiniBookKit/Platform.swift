@@ -52,6 +52,8 @@ public struct SecretKey: Sendable, Hashable {
     public enum Kind: String, Sendable, Hashable {
         case remoteDesktopPassword = "rd"
         case tunnelPassword = "ssh"
+        /// The password of the computer's own user, where the remote-desktop password is another one.
+        case lockScreenPassword = "lock"
         /// The passphrase of an SSH key. Filed per key (``SecretKey/init(appWide:name:)``), not per computer.
         case keyPassphrase = "key"
         /// An SSH private key, or the Secure Enclave's handle to one. App-wide, named by the user.
@@ -110,6 +112,11 @@ public struct SecretKey: Sendable, Hashable {
         SecretKey(computerID: computer.id, kind: .tunnelPassword, route: ComputerConfiguration.route(to: server))
     }
 
+    /// The password that unlocks the computer's screen, typed there over the remote desktop.
+    static func lockScreenPassword(for computer: ComputerConfiguration) -> SecretKey {
+        SecretKey(computerID: computer.id, kind: .lockScreenPassword, route: computer.remoteDesktopRoute)
+    }
+
     /// The mark that the computer at its current address proved its identity.
     public static func provenIdentity(for computer: ComputerConfiguration) -> SecretKey {
         SecretKey(computerID: computer.id, kind: .provenIdentity, route: computer.remoteDesktopRoute)
@@ -147,9 +154,9 @@ extension ComputerConfiguration {
         return [self, direct]
     }
 
-    /// Where every password of the computer is filed: for its desktop and for its SSH servers.
+    /// Where every password of the computer is filed: for its desktop, its lock screen and its SSH servers.
     var passwordKeys: Set<SecretKey> {
-        Set(connected.map { .remoteDesktopPassword(for: $0) } + sshTargets.map { .sshPassword(for: self, server: $0.server) })
+        Set(connected.flatMap { [.remoteDesktopPassword(for: $0), .lockScreenPassword(for: $0)] } + sshTargets.map { .sshPassword(for: self, server: $0.server) })
     }
 
     /// The account that the password filed under `key` is for. `nil` when it isn't one of the computer's.

@@ -105,6 +105,12 @@ extension, and give both the App Group `group.world.sree.minibook`. For command-
 - [Contributing](CONTRIBUTING.md) · [Testing](Docs/testing.md) · [Test machines](Docs/test-machines.md)
 - [TestFlight](Docs/testflight.md) · [App Review](Docs/app-review.md) · [App Store assets](Docs/app-store-assets.md)
 
+## Thanks
+
+MiniBook started as a fork of [Marionette](https://github.com/TuringSoftware/Marionette) by Turing Software.
+Their work on Apple’s Screen Sharing protocol and the original app is what made MiniBook possible.
+Thank you for making it open source.
+
 ## Licence
 
 MiniBook is an independent fork of [Turing Software’s Marionette](https://github.com/TuringSoftware/Marionette).

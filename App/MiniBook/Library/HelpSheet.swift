@@ -6,15 +6,17 @@ import RemoteDesktopCore
 import SwiftUI
 import MiniBookKit
 
-/// Short numbered instructions for something that has to be done on the Mac or in Settings.
+/// Short numbered instructions for something that has to be done on the computer or in Settings.
 struct HelpSheet: View {
     let topic: HelpTopic
+    /// The computer's, where it is about one.
+    var kind: ComputerKind?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
             List {
-                ForEach(Array(topic.steps.enumerated()), id: \.offset) { index, step in
+                ForEach(Array(topic.steps(on: kind).enumerated()), id: \.offset) { index, step in
                     Label {
                         Text(step)
                     } icon: {
@@ -27,13 +29,13 @@ struct HelpSheet: View {
                 if topic == .enableScreenSharing {
                     Section("Away from Home") {
                         Label("Connect both devices to the same private network with Tailscale or your VPN.", systemImage: "network")
-                        Label("Tap + in Computers and enter the Mac’s VPN address or Tailscale name. Nearby discovery only looks on the local network.", systemImage: "plus.circle")
-                        Label("If you use Tailscale, consider the Mac’s full name, ending in .ts.net. Tailscale’s VPN On Demand can connect automatically for these names when its rule for your current network is set to Do Nothing.", systemImage: "network.badge.shield.half.filled")
-                        Label("For a Mac you also use at home, keep its name there as the address and enter the Tailscale or VPN name as its away address.", systemImage: "house")
+                        Label("Tap + in Computers and enter the computer’s VPN address or Tailscale name. Nearby discovery only looks on the local network.", systemImage: "plus.circle")
+                        Label("If you use Tailscale, consider the computer’s full name, ending in .ts.net. Tailscale’s VPN On Demand can connect automatically for these names when its rule for your current network is set to Do Nothing.", systemImage: "network.badge.shield.half.filled")
+                        Label("For a computer you also use at home, keep its name there as the address and enter the Tailscale or VPN name as its away address.", systemImage: "house")
                     }
                 }
             }
-            .navigationTitle(topic.title)
+            .navigationTitle(topic.title(on: kind))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

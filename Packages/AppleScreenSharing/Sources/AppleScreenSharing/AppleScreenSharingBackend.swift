@@ -17,6 +17,9 @@ public struct AppleScreenSharingBackend: RemoteDesktopBackend {
     /// How long the opening exchange may take, and how long a mode may take to show its first picture.
     public var handshakeTimeout: Duration = .seconds(20)
     public var firstPictureTimeout: Duration = .seconds(20)
+    /// How long a server that hangs up without a word must have been silent for it to count as
+    /// ``ConnectionFailure/closedUnanswered(host:)``. WayShare gives its desktop five seconds.
+    var unansweredAfter: Duration = .seconds(3)
     /// How long a High Performance stream may send pictures that all arrive broken before the
     /// path is called too lossy for it. The Mac makes one keyframe a second and resends nothing,
     /// so this is about five tries; a path that fails them all would give a poor session anyway,
@@ -157,6 +160,7 @@ public struct AppleScreenSharingBackend: RemoteDesktopBackend {
             // Through a tunnel the tunnel encrypts; the requirement is about the network.
             configuration.requiresEncryption = request.options.requiresEncryption && !request.transport.isTunnelled
             let connection = ARDConnection(stream: stream, configuration: configuration)
+            let opened = ContinuousClock.now
 
             // What answers is checked before anything is asked: a server that is not a Mac is left
             // to another back end, without a question about a Mac's account first.
@@ -165,9 +169,13 @@ public struct AppleScreenSharingBackend: RemoteDesktopBackend {
                     () async throws(ARDError) in try await connection.expectAppleServer()
                 }
             } catch {
+                let wasUnanswered = await connection.hasHeardNothing && opened.duration(to: .now) >= unansweredAfter
                 await connection.close()
-                if case .failed(let failure) = error { throw failure }
-                throw .timedOut(phase: .negotiating)
+                guard case .failed(let failure) = error else { throw .timedOut(phase: .negotiating) }
+                switch failure {
+                case .unreachable, .closed: throw wasUnanswered ? .closedUnanswered(host: host) : failure
+                default: throw failure
+                }
             }
 
             let prompt = SessionPrompt.credentials(CredentialRequest(
@@ -331,6 +339,7 @@ public struct AppleScreenSharingBackend: RemoteDesktopBackend {
                 await session.disconnect()
                 throw .cancelled
             }
+            session.core.shared.withLock { $0.inputLostUntil = .now + session.core.timing.inputLossAfterLayout }
             return session
         }
         throw .authenticationFailed(detail: previousFailure)
@@ -452,7 +461,7 @@ public struct AppleScreenSharingBackend: RemoteDesktopBackend {
         case .transport(.unreachable(let detail)), .transport(.other(let detail)), .transport(.unsupported(let detail)):
             return .unreachable(host: host, detail: detail)
         case .transport(.addressInUse(let port)): return .busy(detail: String(localized: "Port \(port) is in use on this device.", bundle: #bundle))
-        case .transport(.closed), .closedByPeer: return .unreachable(host: host, detail: String(localized: "The Mac closed the connection.", bundle: #bundle))
+        case .transport(.closed), .closedByPeer: return .closed(host: host)
         case .refused(let reason): return .permissionDenied(detail: reason)
         case .authenticationFailed, .credentialTooLong: return .authenticationFailed(detail: nil)
         case .unsupported(let detail): return .unsupportedServer(detail: detail)
@@ -518,6 +527,9 @@ public struct AppleScreenSharingBackend: RemoteDesktopBackend {
                 }
             } catch .timedOut {
                 throw .failed(.timedOut(phase: .waitingForRemoteUser))
+            } catch .failed(.closed(let host)) {
+                // An answer of its own, if not in words: the person at the Mac is not asked again.
+                throw .failed(.unreachable(host: host, detail: String(localized: "The Mac closed the connection.", bundle: #bundle)))
             }
             switch result {
             case .accepted:
@@ -601,6 +613,7 @@ extension ConnectionFailure {
         switch self {
         case .unreachable("", let detail): .unreachable(host: host, detail: detail)
         case .refused(""): .refused(host: host)
+        case .closed(""): .closed(host: host)
         default: self
         }
     }
@@ -664,6 +677,8 @@ public final class ARDSession: RemoteSession {
     public var state: SessionState { core.shared.withLock { $0.state } }
     public var layout: DesktopLayout { core.shared.withLock { $0.layout } }
     public var capabilities: SessionCapabilities { core.shared.withLock { $0.capabilities } }
+    public var isRemoteScreenLocked: Bool { core.shared.withLock { $0.isScreenLocked } }
+    public var isTakingInput: Bool { !core.isMac || core.shared.withLock { $0.isTakingInput } }
     public var input: any InputSink { core }
 
     public func events() -> AsyncStream<SessionEvent> { core.events.subscribe() }

@@ -12,6 +12,10 @@ struct ScriptedLockScreen: Sendable {
     var password: String
     /// How long after connecting the screen locks.
     var delay: Duration = .seconds(2)
+    /// The desktop that locks. One like this doesn't tell the session, and is asked over SSH.
+    var desktop: ScriptedHyprland?
+    /// Its displays sleep, and wake for the first input in this time. Until then it loses all of it.
+    var wakes: Duration?
 
     func play(on session: SimulatedSession) {
         Task { [weak session, self] in
@@ -20,9 +24,15 @@ struct ScriptedLockScreen: Sendable {
             var seen: Int
             do {
                 guard let session, !session.state.isDisconnected else { return }
-                session.simulateNotice(.remoteScreenLocked(true))
-                session.simulateNotice(.remoteSecureInput(true))
+                set(isLocked: true, on: session)
+                if wakes != nil { session.simulateTakingInput(false) }
                 seen = session.receivedInput.count
+            }
+            if let wakes {
+                while session?.receivedInput.count == seen { try? await Task.sleep(for: .milliseconds(50)) }
+                try? await Task.sleep(for: wakes)
+                session?.simulateTakingInput(true)
+                seen = session?.receivedInput.count ?? 0
             }
             var typed = ""
             while true {
@@ -45,6 +55,8 @@ struct ScriptedLockScreen: Sendable {
                         case .returnOrEnter?, .keypadEnter?:
                             if typed == password { return unlock(session) }
                             typed = ""
+                        case .escape?:
+                            typed = ""
                         case .deleteBackward?:
                             if !typed.isEmpty { typed.removeLast() }
                         default:
@@ -60,7 +72,12 @@ struct ScriptedLockScreen: Sendable {
     }
 
     private func unlock(_ session: SimulatedSession) {
-        session.simulateNotice(.remoteSecureInput(false))
-        session.simulateNotice(.remoteScreenLocked(false))
+        set(isLocked: false, on: session)
+    }
+
+    private func set(isLocked: Bool, on session: SimulatedSession) {
+        if let desktop { return desktop.change { $0.isLocked = isLocked } }
+        let notices: [SessionNotice] = [.remoteScreenLocked(isLocked), .remoteSecureInput(isLocked)]
+        for notice in isLocked ? notices : notices.reversed() { session.simulateNotice(notice) }
     }
 }

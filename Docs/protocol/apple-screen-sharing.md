@@ -211,6 +211,43 @@ The Mac's verdict: `u16 length (80) | u16 version 1 | u8 status | u8 0 | 76 byte
 A request nobody answers stays open on both ends with no time limit; only the viewer can give up, by
 closing the connection.
 
+### Opening a Mac again straight after leaving it
+
+On macOS 27.3 a viewer that leaves and comes back at once is often thrown out, and kept out for
+8 seconds. The Mac does this by itself *(observed; Mac log; static analysis)*:
+
+1. The last viewer leaves. `screensharingd` greets no new connection until it has removed the old
+   session: 0.2 to 1.0 s after a Standard session, 0.9 to 4.8 s after High Performance, and up to
+   10.7 s with the Mac locked and its display off.
+2. `ScreenSharingLiveActivityAgent` then ends its own Live Activity, takes its end for somebody
+   dismissing it, and orders every viewer disconnected ("disconnect all"). That came 0.01 s after the
+   removal at the median, within 1.1 s in 99 of 100 cases and 2.5 s at most (407 disconnects).
+3. Whoever has connected meanwhile is closed on, without a reason. For 480 ticks of 1/60 s from then on,
+   so is every new connection ("prevent new connection").
+
+A connection already waiting is let in the moment step 1 ends, so step 2 nearly always finds it:
+
+| Opened again after | Standard | High Performance | Standard, locked and dark |
+|---|---|---|---|
+| 0 s | 4 of 8 failed | 5 of 6 | 5 of 6 |
+| 0.5 s | 1 of 8 | 1 of 6 | |
+| 1 s | 0 of 8 | 0 of 6 | 3 of 6 |
+| 2 s | 0 of 8 | 0 of 6 | 1 of 6 |
+| 4 s | | | 0 of 6 |
+
+- One more try 8.2 s after the Mac closed the connection worked 22 times out of 22.
+- After such a race the agent can stay at "processing a 'disconnect all' command" for a while, and
+  then does nothing of the kind. Tests run back to back therefore fail less often than people do.
+- A viewer that gives up High Performance and connects again for Standard at once is thrown out the same
+  way: 9 times out of 21, with the media ports blocked. One more try after 8.2 s then worked each time (7).
+- The agent knows viewers by address. Ending one of two sessions from the same device makes it think
+  that nobody is left, and the other is thrown out, even one that is long under way.
+- A `connect()` that says nothing takes a viewer's place too, so looking whether the Mac is awake
+  has to wait as well.
+
+A person at the Mac who chooses Disconnect gives the same order. The viewer is told nothing that
+would tell the two apart.
+
 ## Encryption
 
 ### Prelude and rekey
@@ -674,12 +711,16 @@ Keys are X11 keysyms in `KeyEvent` (`0x04`) or inside `0x10` blocks.
   👩‍💻 arrive intact one scalar or surrogate per keysym. (TigerVNC takes the plain `0x01xxxxxx`
   keysyms instead.)
 - Keysyms are typed as the characters they name, so dead keys do not compose: Option-E then E gives
-  "ee", not "é".
+  "ee", not "é". Sent as key codes they do.
 - **Option is dropped from a letter or digit sent as its keysym** *(live, macOS 27.3, sealed input,
   2026-12-24)*: with Option held, `c` types "c" with no modifier, and Option-Control-C arrives as
   Control-C. Command with Option, and Option with an arrow, arrive whole, and the keysym `ç` types "ç"
   with Option. Sent as a key code (flags `03`), Option-C types "ç" and Option-E is the dead key, but a
-  key code is a place on the Mac's keyboard layout, not a letter. MiniBook sends keysyms.
+  key code is a place on the Mac's keyboard layout, not a letter. With Option and without Command,
+  MiniBook sends letters and digits as key codes where it knows the layout (`LatinKeyLayout`), which the
+  Mac names in its keyboard source rectangle (`0x455`) at the start and at each change. Everything else
+  goes as keysyms. A layout changed while keys are pressed every 0.1–0.2 s was a press late once in nine
+  changes *(live, 2026-12-25)*.
 - Typed text with quotes, `&` and non-ASCII letters arrives intact; Return, ⌘N, ⌘Q and ⌘⇧3 act.
 
 ### System keys
@@ -771,7 +812,7 @@ under that id.
 
 ### Input lost after a login and around display changes
 
-Nothing reports either loss.
+Nothing reports the loss itself.
 
 - **A Mac discards input for about two seconds after a login.** One pointer move per fresh Standard
   session: sent 0, 250 or 500 ms after the first frame it was lost; sent 1000 ms or later it arrived.
@@ -782,6 +823,12 @@ Nothing reports either loss.
   125 ms around a resize, every move from the `SetDisplayConfiguration` until 0.45–0.52 s after the
   new layout was lost (four runs); from 0.52–0.64 s on, all arrived. Holding input from the request
   until 1 s after the layout delivers it.
+- **And while its displays wake.** The Mac sends status 5 when they sleep and 6 when they wake, which
+  the first key makes them do. After 6 comes a layout, 1.4–6.1 s later on a macOS 27.3 VM. That first
+  key arrived; the ones after it were lost until 2 s after the layout (letters every 0.3 s, eight wakes
+  in both modes). The service refuses a viewer's keys for two seconds from when it last set its own
+  pointer *(static analysis)*, which its log shows it doing with that layout, and once more as a session's
+  first picture goes out: in Standard, keys sent 2.6–3.4 s after the handshake were still lost there.
 
 ### Trackpad gestures and scrolling (`0x17`)
 

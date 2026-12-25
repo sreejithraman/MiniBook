@@ -67,7 +67,11 @@ struct FilesSheet: View {
                 ContentUnavailableView {
                     Label("Sign In to Use Files", systemImage: "folder.badge.person.crop")
                 } description: {
-                    Text("Remote Login must be turned on at “\(session.title)”.")
+                    if session.commandContext.desktop == .omarchy {
+                        Text("SSH must be turned on at “\(session.title)”, in the Omarchy menu: Setup › Security › SSHD.")
+                    } else {
+                        Text("Remote Login must be turned on at “\(session.title)”.")
+                    }
                 } actions: {
                     Button("Sign In over SSH") { files.signIn() }
                         .buttonStyle(.borderedProminent).tint(.prominentFill)
@@ -82,9 +86,16 @@ struct FilesSheet: View {
                 } description: {
                     Text(message)
                 } actions: {
-                    Button("Try Again") { files.signIn() }
-                        .buttonStyle(.borderedProminent).tint(.prominentFill)
-                        .disabled(!files.canSignIn)
+                    if session.canTurnOnSSH {
+                        turnOnSSH.buttonStyle(.borderedProminent).tint(.prominentFill)
+                        Button("Try Again") { files.signIn() }
+                            .buttonStyle(.bordered)
+                            .disabled(!files.canSignIn)
+                    } else {
+                        Button("Try Again") { files.signIn() }
+                            .buttonStyle(.borderedProminent).tint(.prominentFill)
+                            .disabled(!files.canSignIn)
+                    }
                 }
             }
             .navigationTitle("Files")
@@ -94,6 +105,11 @@ struct FilesSheet: View {
             }
             .navigationTitle("Files")
         }
+    }
+
+    private var turnOnSSH: some View {
+        Button("Turn On SSH…") { session.turnOnSSHForFiles() }
+            .accessibilityIdentifier("files-turn-on-ssh")
     }
 
     /// Queues local files for sending to the folder being shown. Picked and dropped files are only
@@ -146,10 +162,18 @@ private struct SendOnlyFiles: View {
                         Label(failure, systemImage: "exclamationmark.triangle")
                             .foregroundStyle(.secondary)
                     }
+                    if session.canTurnOnSSH {
+                        Button("Turn On SSH…", systemImage: "terminal") { session.turnOnSSHForFiles() }
+                            .accessibilityIdentifier("files-turn-on-ssh")
+                    }
                 } header: {
-                    Text("Browse the Mac’s Files")
+                    Text(session.commandContext.desktop == .omarchy ? "Browse Files" : "Browse the Mac’s Files")
                 } footer: {
-                    Text("Remote Login must be turned on at “\(session.title)”.")
+                    if session.commandContext.desktop == .omarchy {
+                        Text("SSH must be turned on at “\(session.title)”, in the Omarchy menu: Setup › Security › SSHD.")
+                    } else {
+                        Text("Remote Login must be turned on at “\(session.title)”.")
+                    }
                 }
             }
             DragHelpSection(session: session, onHelp: onHelp)

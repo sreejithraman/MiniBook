@@ -74,7 +74,7 @@ struct FailureView: View {
         ScrollIfNeeded {
             message
         }
-        .sheet(item: $helpTopic) { HelpSheet(topic: $0) }
+        .sheet(item: $helpTopic) { HelpSheet(topic: $0, kind: helpKind($0)) }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("connection-failure")
     }
@@ -109,6 +109,16 @@ struct FailureView: View {
         }
     }
 
+    /// Help with SSH is about the tunnel's server, which can be another computer.
+    private func helpKind(_ topic: HelpTopic) -> ComputerKind? {
+        topic == .enableRemoteLogin && !session.computer.tunnelServerIsComputer ? nil : session.likelyKind
+    }
+
+    private func title(of action: RecoveryAction) -> String {
+        guard case .showHelp(let topic) = action else { return action.title(on: session.likelyKind) }
+        return topic.title(on: helpKind(topic))
+    }
+
     /// Opens the Tailscale app, where it is installed and may be what is off.
     private var tailscaleApp: URL? {
         guard failure.mayInvolveTailscale(connectingTo: session.computer), session.tailscaleStatus != .connected,
@@ -125,7 +135,7 @@ struct FailureView: View {
     }
 
     private func button(for action: RecoveryAction) -> some View {
-        Button(action.title) {
+        Button(title(of: action)) {
             switch action {
             case .showHelp(let topic):
                 helpTopic = topic

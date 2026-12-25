@@ -75,6 +75,9 @@ public final class FileAccessModel {
     @ObservationIgnored private(set) var wasTurnedDown = false
     /// The last sign-in failed because the server did not accept the login.
     @ObservationIgnored private(set) var wasRefused = false
+    /// The last sign-in failed because nothing there answers for SSH.
+    public var isUnanswered: Bool { signInFailure != nil && wasUnanswered }
+    @ObservationIgnored private var wasUnanswered = false
     /// Called whenever ``transfer`` changes, with the new value. The session hands it to its
     /// ``TransferQueue``.
     @ObservationIgnored public var onTransferChanged: (((any FileTransfer)?) -> Void)?
@@ -90,10 +93,12 @@ public final class FileAccessModel {
     @ObservationIgnored private let prompts: any PromptHandler
     @ObservationIgnored private let access: SecretAccess
     @ObservationIgnored private let accountCredentials: () -> (username: String, password: String)?
+    @ObservationIgnored private let hasOwnPassword: (PromptContext) -> Bool
     @ObservationIgnored private let onSignedIn: () -> Void
     @ObservationIgnored private let onRefused: (PromptContext) -> Void
 
     @ObservationIgnored private var computer: ComputerConfiguration?
+    @ObservationIgnored private var kind: ComputerKind?
     /// Where the session found the computer on this network.
     @ObservationIgnored private var nearbyHost: String?
     /// The session is connected. A connection of this model's own can outlive it (see
@@ -115,6 +120,8 @@ public final class FileAccessModel {
     ///   - prompts: Asked about host keys, passwords and passphrases while signing in.
     ///   - accountCredentials: The account and password already used for remote desktop this
     ///     session, if known. Tried first, so that signing in to the same account asks nothing.
+    ///   - hasOwnPassword: Whether `prompts` has a password for this very sign-in. It is used instead: a
+    ///     wrong one would count as a failed sign-in on the computer.
     ///   - access: Unlocks an SSH key that requires the device owner.
     ///   - onSignedIn: Called when signing in succeeded: what was typed on the way was right.
     ///   - onRefused: Called when the server did not accept the login: what was typed was wrong.
@@ -123,6 +130,7 @@ public final class FileAccessModel {
         prompts: any PromptHandler,
         access: SecretAccess = .denied,
         accountCredentials: @escaping () -> (username: String, password: String)? = { nil },
+        hasOwnPassword: @escaping (PromptContext) -> Bool = { _ in false },
         onSignedIn: @escaping () -> Void = {},
         onRefused: @escaping (PromptContext) -> Void = { _ in }
     ) {
@@ -130,6 +138,7 @@ public final class FileAccessModel {
         self.prompts = prompts
         self.access = access
         self.accountCredentials = accountCredentials
+        self.hasOwnPassword = hasOwnPassword
         self.onSignedIn = onSignedIn
         self.onRefused = onRefused
     }
@@ -142,6 +151,7 @@ public final class FileAccessModel {
             prompts: broker,
             access: broker.secretAccess,
             accountCredentials: { [weak broker] in broker?.knownCredentials(for: .remoteDesktop(host: "")) },
+            hasOwnPassword: { [weak broker] in broker?.hasPassword(for: $0) ?? false },
             onSignedIn: { [weak broker] in broker?.connectionSucceeded() },
             onRefused: { [weak broker] in broker?.loginRefused(in: $0) }
         )
@@ -154,11 +164,12 @@ public final class FileAccessModel {
     /// Either makes files ready at once.
     ///
     /// `nearbyHost` is where the session found the computer on this network, if not at its own
-    /// address. Signing in dials it there, as the computer it was saved as.
-    public func sessionConnected(computer: ComputerConfiguration, nearbyHost: String? = nil, tunnel: (any SSHSessionHandle)?, builtIn: (any FileTransfer)?) {
+    /// address. Signing in dials it there, as the computer it was saved as. `kind` is what it is, if known.
+    public func sessionConnected(computer: ComputerConfiguration, kind: ComputerKind? = nil, nearbyHost: String? = nil, tunnel: (any SSHSessionHandle)?, builtIn: (any FileTransfer)?) {
         abandonSignIn()
         let previous = self.computer
         self.computer = computer
+        self.kind = kind
         self.nearbyHost = nearbyHost
         // A connection opened by signing in belongs to the computer, not to one session of it: a
         // reconnect keeps it, with whatever it is transferring. One that led to another address
@@ -226,16 +237,17 @@ public final class FileAccessModel {
         if target.username.trimmingCharacters(in: .whitespaces).isEmpty, let known, !known.username.isEmpty {
             target.username = known.username
         }
+        let purpose = PromptContext.fileAccess(host: target.server.host)
         // The remote-desktop password is the SSH password only if it is the same account.
-        let preset = known.flatMap { $0.username == target.username && !$0.password.isEmpty ? $0.password : nil }
+        let preset = hasOwnPassword(purpose) ? nil : known.flatMap { $0.username == target.username && !$0.password.isEmpty ? $0.password : nil }
         failure = nil
         wasTurnedDown = false
         wasRefused = false
+        wasUnanswered = false
         generation += 1
         let token = generation
         let prompts = CurrentSignInPrompts(prompts: prompts) { [weak self] in self?.generation == token }
         let access = access
-        let purpose = PromptContext.fileAccess(host: target.server.host)
         signInTask = Task { [weak self] in
             let result: Result<any SSHSessionHandle, SSHConnectionError>
             do throws(SSHConnectionError) {
@@ -259,7 +271,8 @@ public final class FileAccessModel {
                 self.wasRefused = error == .authenticationFailed
                 if self.wasRefused { self.onRefused(purpose) }
                 self.wasTurnedDown = error == .hostKeyRejected || self.wasRefused
-                self.failure = error.fileAccessMessage(server: target.server)
+                if case .unreachable(let cause) = error, cause != .localNetworkDenied { self.wasUnanswered = true }
+                self.failure = error.fileAccessMessage(server: target.server, on: self.kind)
             }
             self.refresh(transferChanged: self.own != nil)
         }

@@ -131,6 +131,19 @@ import Testing
         await session.disconnect()
     }
 
+    @Test func aCommandIsGivenItsInput() async throws {
+        let session = try await server.login()
+        let given = Data("one\0two\n".utf8)
+        let echoed = try await session.run("cat; echo done >&2; exit 4", input: given)
+        #expect(echoed.standardOutput == given && echoed.standardError == Data("done\n".utf8) && echoed.exitStatus == 4)
+        // It sees the end of its input, also when there is none.
+        #expect(try await session.run("wc -c | tr -d ' '", input: Data()).standardOutput == Data("0\n".utf8))
+        // One that never reads it still answers.
+        for _ in 0..<20 { #expect(try await session.run("exit 7", input: given).exitStatus == 7) }
+        #expect(try await session.run("not-a-command-here", input: given).exitStatus == 127)
+        await session.disconnect()
+    }
+
     /// A short command's output, error output and exit can all arrive in one go, between this
     /// client looking at one stream and at the other. `MINIBOOK_STRESS=1` runs often enough to meet
     /// every interleaving; an ordinary run makes a tenth of the rounds.

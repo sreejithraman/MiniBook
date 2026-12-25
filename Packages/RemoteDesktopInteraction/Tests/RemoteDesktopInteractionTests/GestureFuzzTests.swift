@@ -20,7 +20,6 @@ private struct Fuzzer<Interpreter: GestureInterpreter> {
     var coasting = false
     /// Forwarded magnify or rotate gestures with a `began` and no end yet.
     var gesturing = false
-    var keysDown: Set<KeyCode> = []
     var events = 0
     /// The most fingers the interpreter may send as touches; `nil` for one that sends none.
     var maximumContacts: Int?
@@ -78,11 +77,8 @@ private struct Fuzzer<Interpreter: GestureInterpreter> {
                 case .none:
                     #expect(!gesturing, "one-shot gesture inside a gesture: \(step)")
                 }
-            case .key(let event):
-                // Only a three-finger swipe sends keys: a whole shortcut, pressed and released at once.
-                if let key = event.key { if event.phase == .down { keysDown.insert(key) } else { keysDown.remove(key) } }
-            case .text, .releaseAll:
-                Issue.record("interpreters never send text: \(step)")
+            case .key, .text, .releaseAll:
+                Issue.record("interpreters never send keys or text: \(step)")
             case .touch(let event):
                 guard let maximumContacts else {
                     Issue.record("only the direct-touch interpreter sends touches: \(step)")
@@ -103,7 +99,6 @@ private struct Fuzzer<Interpreter: GestureInterpreter> {
                 #expect(Set(ids).isSuperset(of: touching), "a finger down left out of an event: \(step)")
             }
         }
-        #expect(keysDown.isEmpty, "a key was left down: \(step)")
         #expect(remoteButtons == context.buttons, "remote and context disagree on buttons: \(step)")
         if down.isEmpty {
             #expect(context.buttons.isEmpty, "button stuck with no finger down: \(step)")

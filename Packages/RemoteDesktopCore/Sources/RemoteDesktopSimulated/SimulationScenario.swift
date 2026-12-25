@@ -70,6 +70,8 @@ public struct SimulationScenario: Sendable {
     /// The Mac takes its keyboard's own key codes too, as with sealed input; `false` plays a
     /// session without it, after a VNC-password login.
     public var takesMacKeyCodes = true
+    /// The machine's screen is locked as the viewer connects.
+    public var isScreenLocked = false
     /// Draw an interactive practice window instead of the frame counter and input diagnostics.
     public var showsPracticeDesktop = false
     /// Modes the simulated server offers. `automatic` picks the first that the path allows.

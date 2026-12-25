@@ -61,6 +61,9 @@ public final class ComputerRepository {
     /// Called when a computer is deleted, or saved with another address, where another machine may be: what
     /// was kept of the one before goes.
     var onForgotten: ((UUID) -> Void)?
+    /// The colour a computer told of, which sessions keep apart from the saved computers. Say
+    /// ``accentDidChange()`` when one changes.
+    var accent: (UUID) -> DesktopColor? = { _ in nil }
     /// Writes changes to disk, which tests make fail, as they do reading them.
     var commit: (ModelContext) throws -> Void = { try $0.save() }
     var fetch: (ModelContext, FetchDescriptor<SavedComputer>) throws -> [SavedComputer] = { try $0.fetch($1) }
@@ -218,6 +221,9 @@ public final class ComputerRepository {
         guard (try? commit(context)) != nil else { return }
         didChange()
     }
+
+    /// Tells the observers: what widgets show of a computer includes its colour.
+    func accentDidChange() { didChange() }
 
     private func didChange() {
         for observer in observers { observer() }

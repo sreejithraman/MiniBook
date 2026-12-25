@@ -175,7 +175,7 @@ private let patientConnector = LiveSSHConnector(connectTimeout: .seconds(120), h
                     Issue.record("expected a tunnel failure, got \(error)")
                     return
                 }
-                #expect(detail == "The SSH server at 127.0.0.1:\(computer.tunnel.port) refused the connection. Check that Remote Login is turned on.")
+                #expect(detail == "The SSH server at 127.0.0.1:\(computer.tunnel.port) refused the connection. Check that SSH is turned on. On a Mac, that’s Remote Login.")
             }
         }
     }

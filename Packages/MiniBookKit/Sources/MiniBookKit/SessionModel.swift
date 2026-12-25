@@ -55,6 +55,8 @@ public final class SessionModel: Identifiable {
         public var recentStreams = RecentStreams()
         /// Shared likewise.
         public var recentSleeps = RecentSleeps()
+        /// Shared likewise.
+        public var recentDepartures = RecentDepartures()
         /// Where the icons of a saved Mac's apps are kept; `nil` keeps them only for the session.
         var appIcons: AppIconStore?
         /// Where the computer seems to be on this network, by the name it advertises.
@@ -124,13 +126,41 @@ public final class SessionModel: Identifiable {
     public private(set) var isRemoteSecureInputActive = false {
         didSet { if isRemoteSecureInputActive { cancelDictation() } }
     }
+    /// The Mac's screen was locked with this user's session on it, or the Hyprland desktop was, when last asked
+    /// over the connection that shows its apps or windows. Unlike ``isRemoteScreenLocked`` it can be out of
+    /// date: see ``answerUnlockOffer()``.
+    private(set) var isLockedAtItsScreen = false {
+        didSet { if isLockedAtItsScreen { cancelDictation() } }
+    }
+    @ObservationIgnored private var lockWatch: Task<Void, Never>?
+    /// The user whose Hyprland desktop is at its lock screen, when last asked.
+    @ObservationIgnored private var lockedUser: String?
+    /// Its password was typed there, and it hasn't been unlocked since.
+    @ObservationIgnored private var isLockScreenPasswordTyped = false
     @ObservationIgnored private var secureInputSettling: Task<Void, Never>?
     /// When a password field that had kept focus just lost it, unanswered.
     @ObservationIgnored private var secureInputLost: Double?
     /// A password was typed for what the remote machine is asking for now, or the login password is
     /// on its way: ``unlockOffer`` waits for the next time it asks.
     private var isPasswordRequestAnswered = false
-    private var loginPasswordsOnTheirWay = 0
+    /// It only counts as answered because the Mac gave no clear answer. The offer returns with the next one.
+    @ObservationIgnored private var isRequestInDoubt = false
+    /// The last that the remote machine said of whether a password field has focus.
+    @ObservationIgnored private var lastSecureInput: Bool?
+    @ObservationIgnored private var secureInputNotices = 0
+    /// How often the Mac said something that may mean that somebody unlocked it.
+    @ObservationIgnored private var lockedScreenChanges = 0
+    /// The one attempt to type the computer's own password that may be under way.
+    private var loginPasswordTurn: Int?
+    /// What answers the offer, which may be asking the person for the password.
+    @ObservationIgnored private var unlockAnswer: Task<Void, Never>?
+    @ObservationIgnored private var loginPasswordTurns = 0
+    var isAnsweringUnlockOffer: Bool { loginPasswordTurn != nil }
+    /// The computer's own password is typed as soon as the remote machine takes it, which can be ten seconds if
+    /// its displays sleep. Whatever the person does there meanwhile calls it off.
+    public private(set) var isWaitingToTypePassword = false
+    /// How often it was, for whoever can't see that it is in the field.
+    public private(set) var loginPasswordsTyped = 0
     /// The check the device owner passes for protected secrets on this device; nil without one.
     private var ownerCheck: OwnerCheck?
     /// The remote screen has been black for a while, most likely asleep. ``wakeRemoteScreen()`` wakes it.
@@ -413,6 +443,7 @@ public final class SessionModel: Identifiable {
         files.onShellChanged = { [weak self] shell in
             self?.connectDesk()
             guard let self, let shell else { return }
+            self.sshAnswered(over: shell)
             self.learnWakeAddress(over: shell)
             self.learnModel(over: shell)
         }
@@ -489,6 +520,8 @@ public final class SessionModel: Identifiable {
     public var title: String { computer.displayName }
     /// What to show the computer as. What the session offers goes by ``kind`` instead.
     public var shownKind: ComputerKind? { computer.chosenKind ?? kind }
+    /// What it is, or until that is known, what the person says. For words about the computer itself.
+    public var likelyKind: ComputerKind? { kind ?? computer.chosenKind }
 
     func showChosenKind() {
         guard let saved = dependencies.repository?.record(id: computer.id)?.configuration, saved.chosenKind != computer.chosenKind else { return }
@@ -586,9 +619,21 @@ public final class SessionModel: Identifiable {
         let (streams, computerID) = (dependencies.recentStreams, computer.id)
         var ladder = dependencies.ladder
         ladder.ownStream = OwnStreamWait(mayBeOwn: { streams.mayLinger(with: computerID, at: clock.uptime) }, clock: clock)
-        let connector = RouteConnector(
+        // Only for someone who has just asked to see the desktop: a poor connection must not keep a locked
+        // computer's display on.
+        let wakesDisplay = mayWake && reconnectAttempt == nil && kind?.isMac != true
+        ladder.wakesDisplay = wakesDisplay
+        var connector = RouteConnector(
             ladder: ladder, network: dependencies.network, clock: clock, allowsUnverifiedIdentity: allowsUnverifiedIdentity
         )
+        if wakesDisplay, wantsWindows, !computer.tunnel.isEnabled, let ssh = ladder.ssh {
+            // The sign-in that brings the windows once connected, a little sooner.
+            connector.wakeDisplay = { [computer] route in
+                var target = (route.kind == .away ? route.configuration : computer).fileAccessTarget
+                target.address = Endpoint(host: route.configuration.host, port: target.server.port)
+                return await DisplayWake.run(at: target, with: ssh, answers: broker, clock: clock)
+            }
+        }
         // Back ends report progress from any thread. A stream keeps the steps in the order they
         // were reported, which separate hops to the main actor would not guarantee.
         let (steps, progress) = AsyncStream<ConnectionPhase>.makeStream(bufferingPolicy: .bufferingNewest(16))
@@ -598,12 +643,29 @@ public final class SessionModel: Identifiable {
         // Never on a redial of a session that ended, however it ended: see ``mayWake``.
         let wakesFirst = mayWake && reconnectAttempt == nil
         let timeToSleep = dependencies.recentSleeps.timeLeft(for: computerID, at: clock.uptime)
+        // A Mac on its way to sleep is waited for by the connector instead.
+        let departures = dependencies.recentDepartures
+        let followsLastSession = timeToSleep == .zero && !computer.isDemo
+        // Not for a redial, which is followed by others.
+        if followsLastSession, reconnectAttempt == nil {
+            let mayBeMac = kind?.isMac != false
+            connector.ladder.lastSession = LastSessionWait(
+                isStillClosing: { departures.turnedAway(from: computerID, at: clock.uptime) },
+                hasLeft: { if mayBeMac { departures.left(computerID, mode: $0, at: clock.uptime) } }, clock: clock
+            )
+        }
         let needsPane = configuration.display == .fitToDevice
         let needsScreen = isHDREnabled && configuration.mode != .standard
         connectTask = Task { [weak self] in
             defer {
                 progress.finish()
                 progressTask.cancel()
+            }
+            // Before anything looks for the Mac: it takes each look for another viewer.
+            if followsLastSession, case let left = departures.timeLeft(for: computerID, at: clock.uptime), left > .zero {
+                progress.yield(.closingLastSession)
+                try? await clock.sleep(for: left)
+                guard let self, self.attempt == token, !Task.isCancelled else { return }
             }
             // A fitted display is asked for at connect time, which needs the pane's shape, and High
             // Performance's displays are asked for in HDR then, which needs the window's screen. The
@@ -626,12 +688,15 @@ public final class SessionModel: Identifiable {
                     over: routes, options: options, isFirstContact: isFirstContact, wakesFirst: wakesFirst, timeToSleep: timeToSleep, prompts: broker
                 ) { progress.yield($0) }
                 guard let self, self.attempt == token, !Task.isCancelled else {
-                    if connection.outcome.session.info.mode == .highPerformance { streams.ended(with: computerID, at: clock.uptime) }
+                    let info = connection.outcome.session.info
+                    if info.mode == .highPerformance { streams.ended(with: computerID, at: clock.uptime) }
+                    if DesktopKind(info) == .mac { departures.left(computerID, mode: info.mode, at: clock.uptime) }
                     await connection.outcome.close()
                     return
                 }
                 self.connectTask = nil
                 self.route = connection.route
+                departures.forget(computerID)
                 self.attach(connection.outcome)
             } catch {
                 guard let self, self.attempt == token else { return }
@@ -734,6 +799,11 @@ public final class SessionModel: Identifiable {
     }
 
     private func connectionFailed(_ failure: ConnectionFailure, reconnectAttempt: Int?) {
+        var failure = failure
+        if case .closedUnanswered(let host) = failure, kind?.isMac == true {
+            // A Mac answers with its display off.
+            failure = .closed(host: host)
+        }
         if failure == .cancelled {
             // Only a user's cancel gets here; a superseded attempt is filtered by its token.
             reconnectAttempt == nil ? close() : (phase = .ended(.connectionLost(detail: "")))
@@ -788,8 +858,10 @@ public final class SessionModel: Identifiable {
         let events = session.events()
         info = session.info
         setFeatures(SessionFeatures(session.capabilities))
+        owesDisplayTouch = false
         hasFirstFrame = false
         forgetPasswordRequest()
+        isRemoteScreenLocked = session.isRemoteScreenLocked
         if case .reconnecting = phase, !isResuming {
             // Nobody arrived: a poor connection must not keep waking a locked computer.
             sleepingScreen.pictureLost()
@@ -844,6 +916,12 @@ public final class SessionModel: Identifiable {
                 self.handle(event)
             }
         })
+        if let displayWake = outcome.displayWake {
+            sessionTasks.append(Task { [weak self] in
+                guard await displayWake.value == .turnedOn, let self, self.attempt == token else { return }
+                self.owesDisplayTouch = true
+            })
+        }
         let cursor = session.cursor()
         sessionTasks.append(Task { [weak self] in
             var seen: UInt64 = 0
@@ -856,6 +934,7 @@ public final class SessionModel: Identifiable {
         })
         startCapabilityConsumers(for: session)
         watchForSleepingScreen()
+        watchForLockedScreen()
         if case .disconnected(let reason) = session.state { sessionEnded(reason) }
     }
 
@@ -888,7 +967,7 @@ public final class SessionModel: Identifiable {
         // the user entered; a nearby one is only where the saved server is for now.
         let fileComputer = route?.kind == .away ? route?.configuration : nil
         let nearbyHost = route?.kind == .nearby ? route?.configuration.host : nil
-        files.sessionConnected(computer: fileComputer ?? computer, nearbyHost: nearbyHost, tunnel: tunnel, builtIn: capabilities.fileTransfer.value)
+        files.sessionConnected(computer: fileComputer ?? computer, kind: likelyKind, nearbyHost: nearbyHost, tunnel: tunnel, builtIn: capabilities.fileTransfer.value)
         if files.isSignedIn {
             for desk in desks { desk.suspectConnection() }
         }
@@ -936,7 +1015,9 @@ public final class SessionModel: Identifiable {
             // left filled when the Mac locked by itself.
             if locked, !isRemoteScreenLocked { isPasswordRequestAnswered = false }
             isRemoteScreenLocked = locked
+            if !locked { lockedScreenChanged() }
             passwordRequestChanged()
+            if locked, canAskWhetherLocked { watchForLockedScreen() }
         case .notice(.remoteSecureInput(let isActive)):
             remoteSecureInputChanged(isActive)
         case .notice(.message(let text)):
@@ -1043,6 +1124,9 @@ public final class SessionModel: Identifiable {
         audio.stop()
         files.sessionInterrupted()
         windowSetup = nil
+        sshStartup = nil
+        filesReturn?.cancel()
+        filesReturn = nil
         clipboard.disconnected()
         fileDrags.disconnected()
         // The renderer keeps the last frame on screen for the "reconnecting" state.
@@ -1134,8 +1218,15 @@ public final class SessionModel: Identifiable {
         })
     }
 
+    /// The display was turned on without a key, and the desktop may turn it off again only some time
+    /// after the last one.
+    @ObservationIgnored private var owesDisplayTouch = false
+
     private func noteScreen(isDark: Bool) {
-        if sleepingScreen.note(isDark: isDark, at: dependencies.clock.uptime) { tapShift() }
+        if sleepingScreen.note(isDark: isDark, at: dependencies.clock.uptime) || owesDisplayTouch {
+            owesDisplayTouch = false
+            tapShift()
+        }
         if isRemoteScreenAsleep != sleepingScreen.isReported { isRemoteScreenAsleep = sleepingScreen.isReported }
     }
 
@@ -1151,7 +1242,7 @@ public final class SessionModel: Identifiable {
         guard acceptsInput, let key = [KeyCode.leftShift, .rightShift, .leftControl].first(where: { key in
             key.modifier.map { keyboard.modifiers.isDisjoint(with: $0) } ?? false
         }) else { return }
-        send(translator.stroke(key))
+        for event in translator.stroke(key) { deliver(event, isByPerson: false) }
     }
 
     // MARK: Workspaces
@@ -1238,10 +1329,13 @@ public final class SessionModel: Identifiable {
             if knownAccent != newValue { knownAccent = newValue }
             let key = Self.desktopAccentKey(of: computer.id), kept = savedDefaults?.string(forKey: key)
             if let newValue {
-                if keepsWhatItSees, kept != newValue.hex { savedDefaults?.set(newValue.hex, forKey: key) }
-            } else if kept != nil {
+                guard keepsWhatItSees, kept != newValue.hex else { return }
+                savedDefaults?.set(newValue.hex, forKey: key)
+            } else {
+                guard kept != nil else { return }
                 savedDefaults?.removeObject(forKey: key)
             }
+            dependencies.repository?.accentDidChange()
         }
     }
 
@@ -1275,6 +1369,7 @@ public final class SessionModel: Identifiable {
     private func connectDesk() {
         let shell = desktopShell, shown = shownDesk
         for desk in desks { desk.connect(desk === shown ? shell : nil) }
+        watchForLockedScreen()
     }
 
     /// Asks a saved Mac without a hardware address for its own, once SSH is signed in to it, so
@@ -1403,8 +1498,14 @@ public final class SessionModel: Identifiable {
             // Behind another sheet it would wait unseen.
             // Only Omarchy has a terminal a shortcut opens, to add the key in.
             if isRequested, !isMac, self.files.wasRefused, self.files.usesChosenKey, self.canPresent(.composeText) {
-                self.windowSetup = WindowSetup(problem: delay == nil ? nil
-                    : String(localized: "“\(self.title)” still didn’t accept this iPhone. If its screen was locked, unlock it and try again. Otherwise check in the terminal that the command ran without an error, and as the user you sign in as.", bundle: #bundle))
+                let isAgain = delay != nil || self.sshStartup != nil
+                self.sshStartup = nil
+                self.offerKey(forFiles: false, isAgain: isAgain)
+            } else if isRequested, self.sshStartup != nil {
+                self.sshStartup?.isForFiles = false
+                self.sshStartupFailed()
+            } else if isRequested, self.canTurnOnSSH, self.canPresent(.composeText) {
+                self.offerToTurnOnSSH(forFiles: false)
             } else if isRequested, let message {
                 let title = isMac ? String(localized: "Apps Aren’t Available", bundle: #bundle) : String(localized: "Windows Aren’t Available", bundle: #bundle)
                 self.show(SessionBanner(kind: .information, title: title, message: message))
@@ -1412,7 +1513,14 @@ public final class SessionModel: Identifiable {
         }
     }
 
-    /// Set while the computer does not know this device's SSH key and the user can have MiniBook add it.
+    private func offerKey(forFiles: Bool, isAgain: Bool) {
+        windowSetup = WindowSetup(need: .key, isForFiles: forFiles, problem: isAgain
+            ? String(localized: "“\(title)” still didn’t accept this iPhone. If its screen was locked, unlock it and try again. Otherwise check in the terminal that the command ran without an error, and as the user you sign in as.", bundle: #bundle)
+            : nil)
+    }
+
+    /// Set while the computer does not know this device's SSH key, or has SSH turned off, and the user
+    /// can have MiniBook change that.
     public private(set) var windowSetup: WindowSetup? {
         didSet { if windowSetup != nil { cancelDictation() } }
     }
@@ -1427,22 +1535,31 @@ public final class SessionModel: Identifiable {
 
     /// Sees to it that there is a key for the computer, and opens a terminal there to add it in.
     public func beginWindowSetup() {
-        guard windowSetup != nil, acceptsInput, let keys = dependencies.ladder.ssh?.keys else { return }
+        guard let setup = windowSetup, !setup.hasTerminal, acceptsInput else { return }
+        if setup.command == nil { windowSetup = withCommand(setup) }
+        if windowSetup?.command != nil { openTerminal() }
+    }
+
+    private func withCommand(_ setup: WindowSetup) -> WindowSetup {
+        guard let keys = dependencies.ladder.ssh?.keys else { return setup }
+        var setup = setup
         do throws(SSHKeyError) {
-            let key = try keys.setupKey(chosen: computer.tunnel.keyName)
-            windowSetup?.key = key.name
-            windowSetup?.command = key.command
-            windowSetup?.problem = nil
-            openTerminal()
+            let key = try keys.setupKey(chosen: computer.tunnel.keyName, for: setup.need)
+            setup.key = key.name
+            setup.command = key.command
+            setup.problem = nil
         } catch {
-            windowSetup?.problem = error.message
+            setup.problem = error.message
         }
+        return setup
     }
 
     public func openTerminal() {
+        guard windowSetup?.command != nil else { return }
         // A modifier held on the deck would make another shortcut of this one.
         releaseAllInput()
         perform(OmarchyShortcut.terminal)
+        windowSetup?.hasTerminal = true
         windowSetup?.isTerminalOpening = true
         terminalWait?.cancel()
         let clock = dependencies.clock
@@ -1453,28 +1570,190 @@ public final class SessionModel: Identifiable {
         }
     }
 
-    /// Runs the command in the terminal the user sees, then signs in with the key it added.
+    /// Runs the command in the terminal the user sees, then signs in with the key it added. One that
+    /// turns SSH on is only entered: it changes more there, asks for the user's password and takes its time.
     public func finishWindowSetup() {
-        guard acceptsInput, windowSetup?.isTerminalOpening == false, let command = takeWindowSetupCommand() else { return }
+        guard acceptsInput, let setup = windowSetup, setup.hasTerminal, !setup.isTerminalOpening,
+              let command = takeWindowSetupCommand()
+        else { return }
         // A modifier still down there would make shortcuts of the characters.
         releaseAllInput()
-        send(translator.events(forInsertedText: command + "\n", modifiers: []))
-        openWindows(isRequested: true, after: Self.setupDelay)
+        switch setup.need {
+        case .key:
+            send(translator.events(forInsertedText: command + "\n", modifiers: []))
+            if setup.isForFiles {
+                openFiles(after: Self.setupDelay)
+            } else {
+                openWindows(isRequested: true, after: Self.setupDelay)
+            }
+        case .ssh:
+            send(translator.events(forInsertedText: command, modifiers: []))
+            sshStartup = setup.startup(isCopied: false)
+        }
     }
 
     /// The user runs the command themselves, and asks for the windows again afterwards.
     public func copyWindowSetupCommand() {
-        guard let command = takeWindowSetupCommand() else { return }
+        guard let setup = windowSetup, let command = takeWindowSetupCommand() else { return }
         let pasteboard = dependencies.pasteboard
         Task { await pasteboard.write([ClipboardItem(text: command)], localOnly: true) }
+        if setup.need == .ssh {
+            sshStartup = setup.startup(isCopied: true)
+            return
+        }
         show(SessionBanner(
             kind: .information, title: String(localized: "Command Copied", bundle: #bundle),
-            message: String(localized: "Run it in a terminal on “\(title)”, then tap Show Windows.", bundle: #bundle)
+            message: setup.isForFiles
+                ? String(localized: "Run it in a terminal on “\(title)”, then open Files again.", bundle: #bundle)
+                : String(localized: "Run it in a terminal on “\(title)”, then tap Show Windows.", bundle: #bundle)
         ))
     }
 
     public func cancelWindowSetup() {
         windowSetup = nil
+    }
+
+    // MARK: Turning SSH on
+
+    /// The command that turns SSH on was handed over, and the user is running it.
+    public private(set) var sshStartup: SSHStartup?
+
+    /// Nothing answers for SSH at an Omarchy desktop that this session could turn it on at.
+    public var canTurnOnSSH: Bool {
+        phase == .connected && info?.desktopEnvironment == .hyprland && acceptsInput && !computer.isDemo && windowSetup == nil
+            && files.isUnanswered && files.usesChosenKey && computer.fileAccessTarget.server.port == 22
+    }
+
+    /// Files make way for the offer, which needs the desktop in view, and come back once it has worked.
+    public func turnOnSSHForFiles() {
+        guard canTurnOnSSH, prompts.pending == nil else { return }
+        setFilesPresented(false)
+        sshStartup = nil
+        offerToTurnOnSSH(forFiles: true)
+    }
+
+    /// The command is in the offer already, for the user to read before anything happens there.
+    private func offerToTurnOnSSH(forFiles: Bool) {
+        windowSetup = withCommand(WindowSetup(need: .ssh, isForFiles: forFiles))
+    }
+
+    /// The user says that SSH is on.
+    public func connectAfterSSHStartup() {
+        guard let startup = sshStartup, !isOpeningWindows else { return }
+        sshStartup?.problem = nil
+        if startup.isForFiles { openFiles() } else { openWindows(isRequested: true) }
+    }
+
+    @ObservationIgnored private var filesReturn: Task<Void, Never>?
+
+    /// Signs in for Files, which made way for a setup, and shows them again.
+    private func openFiles(after delay: Duration? = nil) {
+        if delay == nil { files.signIn() }
+        let token = attempt
+        let clock = dependencies.clock
+        filesReturn?.cancel()
+        filesReturn = Task { [weak self] in
+            if let delay {
+                try? await clock.sleep(for: delay)
+                guard let self, self.attempt == token, !Task.isCancelled else { return }
+                self.files.signIn()
+            }
+            await self?.files.waitUntilSettled()
+            guard let self, self.attempt == token, !Task.isCancelled else { return }
+            self.filesReturn = nil
+            if self.files.shell == nil, self.files.wasRefused, self.canPresent(.composeText) {
+                self.sshStartup = nil
+                self.offerKey(forFiles: true, isAgain: true)
+            } else if self.sshStartup != nil {
+                self.sshStartupFailed()
+            } else {
+                self.setFilesPresented(true)
+                self.showKeyNotice()
+            }
+        }
+    }
+
+    public func cancelSSHStartup() {
+        guard sshStartup != nil else { return }
+        sshStartup = nil
+        filesReturn?.cancel()
+        filesReturn = nil
+        if windowSignIn != nil {
+            cancelWindowSignIn()
+            wantsWindows = false
+        }
+        if files.isSigningIn { files.signOut() }
+    }
+
+    private func sshStartupFailed() {
+        sshStartup?.problem = files.isUnanswered
+            ? String(localized: "“\(title)” still doesn’t answer over SSH. Check that the command in the terminal has finished without an error.", bundle: #bundle)
+            : files.signInFailure
+    }
+
+    /// The key of the command that turns SSH on for keys only, from when it was handed over until it is
+    /// known to have run. That can be in a later session.
+    private var keyOnItsWay: String? {
+        get { savedDefaults?.string(forKey: Self.keyOnItsWayKey(of: computer.id)) }
+        set { savedDefaults?.set(newValue, forKey: Self.keyOnItsWayKey(of: computer.id)) }
+    }
+
+    static func keyOnItsWayKey(of computer: UUID) -> String { "session.sshKeyOnItsWay.\(computer.uuidString)" }
+
+    /// Once Omarchy's command has run, only keys can sign in. What else this device has saved for the
+    /// same account gets the key too, and the user is told of the rest.
+    private func sshAnswered(over shell: any SSHSessionHandle) {
+        sshStartup = nil
+        guard !computer.isDemo, let name = keyOnItsWay, let key = dependencies.ladder.ssh?.keys.key(named: name),
+              let check = WindowSetup.commandAsking(whetherOnly: key)
+        else { return }
+        Task { [weak self] in
+            guard let output = try? await shell.run(check), String(decoding: output, as: UTF8.self).contains(WindowSetup.onlyKeys),
+                  let self, self.keyOnItsWay == name
+            else { return }
+            self.keyOnItsWay = nil
+            self.passOn(keyNamed: name)
+        }
+    }
+
+    private func passOn(keyNamed name: String) {
+        guard let repository = dependencies.repository else { return }
+        let keys = dependencies.ladder.ssh?.keys
+        let account = computer.tunnelUsername.isEmpty
+            ? prompts.knownCredentials(for: .remoteDesktop(host: ""))?.username ?? "" : computer.tunnelUsername
+        var left: [String] = []
+        for var other in repository.records().map(\.configuration) where other.id != computer.id {
+            let hasPassword = { [secrets = dependencies.secrets] in
+                secrets.hasSecret(for: .sshPassword(for: other, server: $0))
+            }
+            if other.tunnelServer.port == computer.tunnelServer.port, !other.sshHosts.isDisjoint(with: computer.sshHosts) {
+                if let own = other.tunnel.keyName, keys?.key(named: own) != nil { continue }
+                if other.tunnelUsername.isEmpty || other.tunnelUsername == account {
+                    other.tunnel.keyName = name
+                    repository.save(other, now: dependencies.clock.now)
+                } else if other.tunnel.isEnabled || hasPassword(other.tunnelServer) {
+                    left.append(other.displayName)
+                }
+            } else if !other.tunnelServerIsComputer, computer.sshHosts.contains(other.host.lowercased()),
+                      hasPassword(other.fileAccessTarget.server) {
+                left.append(other.displayName)
+            }
+        }
+        guard !left.isEmpty else { return }
+        keyNotice = SessionBanner(
+            kind: .information, title: String(localized: "Password Sign-In over SSH Is Off", bundle: #bundle),
+            message: String(localized: "In MiniBook, this affects \(left.map { "“\($0)”" }.formatted(.list(type: .and))). Add an SSH key for that account to keep using SSH there.", bundle: #bundle)
+        )
+        showKeyNotice()
+    }
+
+    /// Waits while Files cover the banner.
+    @ObservationIgnored private var keyNotice: SessionBanner?
+
+    private func showKeyNotice() {
+        guard let keyNotice, !uiState.isFilesPresented, filesReturn == nil else { return }
+        self.keyNotice = nil
+        show(keyNotice)
     }
 
     /// Ends the setup with its key chosen for the computer, which serves Files and later sessions too.
@@ -1487,6 +1766,7 @@ public final class SessionModel: Identifiable {
             saved.tunnel.keyName = name
             repository.save(saved, now: dependencies.clock.now)
         }
+        if setup.need == .ssh { keyOnItsWay = name }
         computer.tunnel.keyName = name
         prompts.computer = computer
         files.chooseKey(named: name)
@@ -1503,6 +1783,8 @@ public final class SessionModel: Identifiable {
     /// ask them something, which waits for the app to be on screen.
     private func reopenWindows() {
         guard !isInBackground, mayReopenWindows, wantsWindows, offersWindows, !showsWindows else { return }
+        // The user is setting SSH up, and says when to connect.
+        guard windowSetup == nil, sshStartup == nil else { return }
         openWindows(isRequested: false)
     }
 
@@ -1553,6 +1835,12 @@ public final class SessionModel: Identifiable {
     public func bringWindow(_ window: HyprlandState.Window.ID) {
         guard acceptsInput else { return }
         desk.bring(window)
+    }
+
+    /// Brings a window that was put away to the workspace on screen.
+    public func unhideWindow(_ window: HyprlandState.Window.ID) {
+        guard acceptsInput else { return }
+        desk.unhide(window)
     }
 
     public func closeOffScreenWindows(_ windows: [HyprlandState.Window]) {
@@ -1763,6 +2051,7 @@ public final class SessionModel: Identifiable {
         }
         releaseAllInput(notifyingRemote: true)
         captureThumbnail()
+        noteDeparture(from: session)
         tearDownSession()
         let ssh = takeTunnel()
         close()
@@ -1770,6 +2059,12 @@ public final class SessionModel: Identifiable {
             await session.disconnect()
             await ssh?.close()
         }
+    }
+
+    /// This device is ending the session, and nothing at the computer.
+    private func noteDeparture(from session: any RemoteSession) {
+        guard desktopKind == .mac else { return }
+        dependencies.recentDepartures.left(computer.id, mode: session.info.mode, at: dependencies.clock.uptime)
     }
 
     /// Starts over after a failure or an ended session, as the user asked.
@@ -1887,8 +2182,10 @@ public final class SessionModel: Identifiable {
     public func sceneDidEnterBackground() {
         isInBackground = true
         if cancelledSwitchOffset != nil { releaseAllInput(notifyingRemote: true) }
-        // The microphone is not left listening for a screen nobody sees.
+        // The microphone is not left listening for a screen nobody sees, nor a password typed there.
         cancelDictation()
+        // The person may be fetching the password from another app.
+        if !prompts.isAskingForLockScreenPassword { cancelLoginPassword() }
         // Not even Picture in Picture shows the windows' names.
         for desk in desks { desk.setPaused(true) }
         holdWindowSignIn()
@@ -2092,6 +2389,7 @@ public final class SessionModel: Identifiable {
             // Nothing is wrong: the screen must not say so when the app comes back.
             isResuming = true
             releaseAllInput(notifyingRemote: false)
+            noteDeparture(from: session)
             tearDownSession()
             let ssh = takeTunnel()
             attempt += 1
@@ -2154,6 +2452,7 @@ public final class SessionModel: Identifiable {
         guard acceptsInput, let actions = session?.capabilities.remoteActions.value else { return }
         // These go another way than input, which would let go of its keys.
         finishShortcut()
+        cancelLoginPassword()
         Task { try? await actions.perform(action) }
     }
 
@@ -2177,6 +2476,7 @@ public final class SessionModel: Identifiable {
 
     public func selectDisplay(_ id: DisplayID) {
         guard layout[id] != nil, id != selectedDisplay?.id else { return }
+        cancelLoginPassword()
         releaseAllInput(notifyingRemote: true)
         show(display: id, zoom: .fit)
     }
@@ -2413,6 +2713,7 @@ public final class SessionModel: Identifiable {
         guard !presented || uiState.presentedTool == nil && windowSetup == nil else { return }
         if presented { cancelDictation() }
         uiState.isFilesPresented = presented
+        showKeyNotice()
     }
 
     /// A session tool needs the keyboard and an unobstructed sheet presentation.
@@ -2446,6 +2747,7 @@ public final class SessionModel: Identifiable {
         guard presented != uiState.isPasswordEntryPresented, (acceptsInput && uiState.presentedTool == nil) || !presented else { return }
         if presented {
             cancelDictation()
+            cancelLoginPassword()
             releaseAllInput()
         }
         uiState.isPasswordEntryPresented = presented
@@ -3139,10 +3441,38 @@ public final class SessionModel: Identifiable {
             case .pointerMoved: showLocalPointer()
             case .feedback(let feedback): onFeedback?(feedback)
             case .pointerPushedPastEdge(let position): pointerPushedPastEdge(to: position)
+            case .threeFingerSwipe(let direction): swiped(direction)
             }
         }
         if hadButtons || !effects.isEmpty { showLocalPointer() }
         if pressed, heldButtons.isEmpty, pointerInterpreter.heldButtons.isEmpty { consumeOneShotModifiers() }
+    }
+
+    /// Three fingers swiped on a trackpad: what the desktop's own trackpad does, with its
+    /// default settings. Omarchy's has these since version 4.6.
+    private func swiped(_ direction: SwipeDirection) {
+        guard desktopKind == .omarchy else {
+            // Fingers going left bring in the space on the right.
+            let id = switch direction {
+            case .up: "system.missionControl"
+            case .down: "system.appWindows"
+            case .left: "system.spaceRight"
+            case .right: "system.spaceLeft"
+            }
+            ShortcutCatalog.shortcut(withID: id)?.events.forEach { deliver($0) }
+            return
+        }
+        switch direction {
+        // The other way round from a Mac: right is the next workspace.
+        case .left, .right:
+            let step = direction == .left ? -1 : 1
+            if desk.state != nil { return desk.step(by: step) }
+            press(direction == .left ? OmarchyShortcut.previousWorkspace : OmarchyShortcut.nextWorkspace)
+        case .up: press(OmarchyShortcut.console)
+        case .down: press(OmarchyShortcut.menu.shortcut)
+        }
+        // Not through `run`, which settles the touches this comes from.
+        desk.shortcutSent()
     }
 
     /// The display on the monitor, while the pointer is on it.
@@ -3287,7 +3617,7 @@ public final class SessionModel: Identifiable {
     /// Spoken words are not typed into a password field or the lock screen, where they would be
     /// hidden as they went in, and a spoken password would be shown in the dictation bar.
     private var remoteAsksForPassword: Bool {
-        isRemoteScreenLocked || isRemoteSecureInputActive || secureInputSettling != nil
+        isRemoteScreenLocked || isLockedAtItsScreen || isRemoteSecureInputActive || secureInputSettling != nil
     }
 
     /// Starts listening. Each phrase is typed at the remote cursor once the recogniser settles it.
@@ -3709,6 +4039,7 @@ public final class SessionModel: Identifiable {
     public func paste(_ text: String, changeCount: Int?) {
         guard acceptsInput, !text.isEmpty else { return }
         guard clipboard.isAvailable else {
+            letGoOfModifiers()
             insertText(text)
             return
         }
@@ -3724,12 +4055,17 @@ public final class SessionModel: Identifiable {
         return .done
     }
 
+    /// Before text that is not typed key by key: a modifier still down on the remote machine would make
+    /// shortcuts or capitals of the characters.
+    private func letGoOfModifiers() {
+        if !uiState.modifiers.isEmpty || hasHeldKeys { releaseAllInput() }
+    }
+
     /// Types a password at the remote machine as key presses. It goes on neither clipboard and is
     /// left out of ``inputTally``'s text.
     public func typePassword(_ password: String) {
         guard acceptsInput, !password.isEmpty else { return }
-        // A modifier still down on the remote machine would make shortcuts of the characters.
-        if !uiState.modifiers.isEmpty || hasHeldKeys { releaseAllInput() }
+        letGoOfModifiers()
         for event in translator.events(forInsertedText: password, modifiers: []) { deliver(event, isSecret: true) }
         // Counted when it has gone: behind a paste on its way, it waits with its events.
         if isPasteOnItsWay {
@@ -3737,34 +4073,39 @@ public final class SessionModel: Identifiable {
         } else {
             inputTally.notePassword()
         }
-        if isRemoteScreenLocked || isRemoteSecureInputActive || secureInputSettling != nil { isPasswordRequestAnswered = true }
+        if remoteAsksForPassword { isPasswordRequestAnswered = true }
+        isRequestInDoubt = false
     }
 
     /// The remote machine is asking for a password and the session has the computer's own to type:
-    /// ``pasteLoginPassword()`` answers it. Withdrawn once a password has been typed for it, while
+    /// ``answerUnlockOffer()`` answers it. Withdrawn once a password has been typed for it, while
     /// the password field is up, and when the remote machine stops asking or the session drops.
     public var unlockOffer: UnlockOffer? {
-        let reason: UnlockOffer.Reason
-        if isRemoteScreenLocked {
-            reason = .lockScreen
-        } else if isRemoteSecureInputActive {
-            reason = .passwordField
-        } else {
-            return nil
-        }
-        // Last, since it can read the Keychain.
-        guard !isPasswordRequestAnswered, loginPasswordsOnTheirWay == 0, !uiState.isPasswordEntryPresented, hasLoginPassword else { return nil }
+        guard let reason = passwordRequest else { return nil }
+        // What can read the Keychain comes last.
+        guard !isPasswordRequestAnswered, loginPasswordTurn == nil, !uiState.isPasswordEntryPresented else { return nil }
         // Read even if it isn't needed yet: a passcode set later can make it so.
         let ownerCheck = ownerCheck
+        // One not known yet is asked for.
+        if lockedUser != nil { return UnlockOffer(reason: reason, ownerCheck: prompts.lockScreenRequiresOwner ? ownerCheck : nil) }
+        guard hasLoginPassword else { return nil }
         return UnlockOffer(reason: reason, ownerCheck: prompts.requiresOwner ? ownerCheck : nil)
     }
 
+    /// What the remote machine asks a password for, as far as is known.
+    private var passwordRequest: UnlockOffer.Reason? {
+        isRemoteScreenLocked || isLockedAtItsScreen ? .lockScreen : isRemoteSecureInputActive ? .passwordField : nil
+    }
+
     private func remoteSecureInputChanged(_ isActive: Bool) {
+        secureInputNotices += 1
+        lastSecureInput = isActive
         secureInputSettling?.cancel()
         secureInputSettling = nil
         guard isActive else {
             secureInputLost = isRemoteSecureInputActive && !isPasswordRequestAnswered ? dependencies.clock.uptime : nil
             isRemoteSecureInputActive = false
+            lockedScreenChanged()
             passwordRequestChanged()
             return
         }
@@ -3785,17 +4126,320 @@ public final class SessionModel: Identifiable {
 
     /// Once the remote machine has stopped asking, the next time it asks is a new request.
     private func passwordRequestChanged() {
-        if !isRemoteScreenLocked, !isRemoteSecureInputActive { isPasswordRequestAnswered = false }
+        guard passwordRequest == nil else { return }
+        isPasswordRequestAnswered = false
+        isRequestInDoubt = false
     }
 
     /// A new connection reports the remote machine's state afresh.
     private func forgetPasswordRequest() {
+        cancelLoginPassword()
         secureInputSettling?.cancel()
         secureInputSettling = nil
         secureInputLost = nil
+        lastSecureInput = nil
+        lockWatch?.cancel()
+        lockWatch = nil
+        unlockAnswer?.cancel()
+        unlockAnswer = nil
+        lockedUser = nil
+        isLockScreenPasswordTyped = false
         isRemoteScreenLocked = false
+        isLockedAtItsScreen = false
         isRemoteSecureInputActive = false
         isPasswordRequestAnswered = false
+        isRequestInDoubt = false
+    }
+
+    /// The Mac can be asked over the connection that shows its apps.
+    private var canAskWhetherLocked: Bool {
+        // Another port may lead to another machine than SSH reaches at that address, and what a VNC server asks
+        // for need not be the Mac's own password.
+        phase == .connected && desktopShell != nil && showsAppsPage && computer.endpoint.port == 5900
+            && info?.backendID != BackendID.vnc && hasLoginPassword
+    }
+
+    /// Asks a Mac whether its screen is already locked, which with only Screen Sharing turned on it doesn't tell
+    /// a viewer that connects. Only over the connection that shows its apps, if that is there, and again only
+    /// while the answer is yes. A Mac that locks later says so by itself.
+    private func watchForLockedScreen(after delay: Duration = .zero) {
+        lockWatch?.cancel()
+        lockWatch = nil
+        guard !canAskHyprland else { return watchHyprlandsLock(after: delay) }
+        lockedUser = nil
+        guard canAskWhetherLocked else {
+            // What the Mac says by itself counts again.
+            settleDoubt()
+            withdrawLockedScreen(withRequest: false)
+            return
+        }
+        let token = attempt, user = prompts.loginUsername
+        lockWatch = Task { [weak self, clock = dependencies.clock] in
+            if delay > .zero { try? await clock.sleep(for: delay) }
+            var unclear = 0, wasLocked = false
+            while !Task.isCancelled {
+                guard let self, self.attempt == token else { return }
+                if self.isRequestInDoubt { wasLocked = true }
+                if !self.isInBackground {
+                    let lock = await self.macDesk.screenLock(for: user)
+                    guard !Task.isCancelled, self.attempt == token else { return }
+                    let isLocked = lock?.isLocked == true
+                    if isLocked {
+                        unclear = 0
+                        wasLocked = true
+                        self.settleDoubt()
+                        if !self.isLockedAtItsScreen { self.isLockedAtItsScreen = true }
+                    } else {
+                        unclear += 1
+                        // With Remote Management the Mac says that it is locked, but not for whom.
+                        let isForAnother = lock == .elsewhere && self.passwordRequest == .lockScreen
+                        self.withdrawLockedScreen(withRequest: lock == .unlocked && self.isLockedAtItsScreen || isForAnother)
+                    }
+                    // One answer may be lost.
+                    guard isLocked || lock == nil && wasLocked && unclear < 3 else { return }
+                }
+                try? await clock.sleep(for: MacDesk.interval)
+            }
+        }
+    }
+
+    private func settleDoubt() {
+        guard isRequestInDoubt else { return }
+        isRequestInDoubt = false
+        isPasswordRequestAnswered = false
+    }
+
+    /// The Mac said something that may mean that somebody unlocked it. An answer on its way may be older,
+    /// so it is asked afresh once that is done if it was locked until now.
+    private func lockedScreenChanged() {
+        lockedScreenChanges += 1
+        guard isLockedAtItsScreen else { return }
+        isLockedAtItsScreen = false
+        watchForLockedScreen(after: Self.unlockingTime)
+    }
+
+    /// The Mac's screen isn't known to be locked any more.
+    /// - Parameter withRequest: Nor does it ask for a password, though it may not have said so: that comes only
+    ///   some tenths of a second after somebody has unlocked it.
+    private func withdrawLockedScreen(withRequest: Bool) {
+        if withRequest { isPasswordRequestAnswered = true }
+        isLockedAtItsScreen = false
+        passwordRequestChanged()
+    }
+
+    /// How long a Mac may take to say that it is still locked.
+    static let lockPatience: Duration = .seconds(2)
+    /// More than a Mac takes from closing its password field to being unlocked.
+    static let unlockingTime: Duration = .milliseconds(500)
+    /// Between looks at a lock screen's password field, and how many in a row must find it open: when the Mac can
+    /// be asked, and by what it says by itself, which comes later.
+    nonisolated static let fieldInterval: Duration = .milliseconds(150)
+    nonisolated static let looksAtOpenField = 3, looksWithoutAWord = 11
+    nonisolated static let mostLooksAtField = 40, mostLooksAtWaking = 100
+
+    /// Waits until the remote machine takes what is typed, waking its displays if they sleep, which they do half
+    /// a minute after a lock screen was last touched.
+    private func wakeRemote(for turn: Int) async -> Bool {
+        guard session?.isTakingInput == false else { return true }
+        tapShift()
+        for _ in 0..<Self.mostLooksAtWaking {
+            try? await dependencies.clock.sleep(for: Self.fieldInterval)
+            guard loginPasswordTurn == turn else { return false }
+            if session?.isTakingInput == true { return true }
+        }
+        return false
+    }
+
+    /// Asks the Mac about its lock screen, and gets that ready for a password if it is up. `nil` without a clear
+    /// answer.
+    private func readyLockScreen(as user: String, for turn: Int) async -> ScreenLock? {
+        var changes = lockedScreenChanges
+        var lock = await macDesk.screenLock(for: user, within: Self.lockPatience)
+        // What the Mac said meanwhile is newer than its answer.
+        guard lock?.isLocked == true else { return lockedScreenChanges == changes ? lock : nil }
+        guard loginPasswordTurn == turn else { return nil }
+        tapShift()
+        var open = 0
+        for _ in 0..<Self.mostLooksAtField {
+            try? await dependencies.clock.sleep(for: Self.fieldInterval)
+            guard loginPasswordTurn == turn else { return nil }
+            lock = await macDesk.screenLock(for: user, within: Self.lockPatience)
+            guard lock?.isLocked == true else { return lock }
+            open = lock == .asking && session?.isTakingInput == true && lockedScreenChanges == changes ? open + 1 : 0
+            changes = lockedScreenChanges
+            if open == Self.looksAtOpenField {
+                isLockedAtItsScreen = true
+                return .asking
+            }
+        }
+        return nil
+    }
+
+    /// The same for a Mac that can't be asked. It says when its field goes and comes back, but not that it was
+    /// there already when this session connected. Returns whether the field seems ready.
+    private func readyLockScreenUnasked(for turn: Int) async -> Bool {
+        guard isRemoteScreenLocked else { return true }
+        tapShift()
+        var notices = secureInputNotices, quiet = 0
+        for _ in 0..<Self.mostLooksAtField {
+            try? await dependencies.clock.sleep(for: Self.fieldInterval)
+            guard loginPasswordTurn == turn else { return false }
+            quiet = secureInputNotices == notices && session?.isTakingInput == true ? quiet + 1 : 0
+            notices = secureInputNotices
+            if quiet == Self.looksWithoutAWord { return lastSecureInput != false }
+        }
+        return false
+    }
+
+    /// Whether the Mac asks for the password it was offered, asked right before typing it. `nil` without a clear
+    /// answer.
+    private func stillAsks(for reason: UnlockOffer.Reason, as user: String, turn: Int) async -> Bool? {
+        switch await readyLockScreen(as: user, for: turn) {
+        case .asking: true
+        case .field: reason == .passwordField
+        // The field may be in this user's session behind the one on the screen, of which this says nothing.
+        case .elsewhere: reason == .passwordField && isRemoteSecureInputActive
+        case .unlocked: false
+        case .locked, nil: nil
+        }
+    }
+
+    /// Starts typing the computer's own password, unless that is under way. Tapping twice types it once.
+    private func beginLoginPassword() -> Int? {
+        guard loginPasswordTurn == nil else { return nil }
+        loginPasswordTurns += 1
+        loginPasswordTurn = loginPasswordTurns
+        return loginPasswordTurns
+    }
+
+    private func endLoginPassword(_ turn: Int) {
+        if loginPasswordTurn == turn { cancelLoginPassword() }
+    }
+
+    /// Nothing is typed, and what was offered is offered again.
+    private func cancelLoginPassword() {
+        guard loginPasswordTurn != nil else { return }
+        loginPasswordTurn = nil
+        isWaitingToTypePassword = false
+    }
+
+    /// The ``unlockOffer`` was taken. Types the password as ``pasteLoginPassword()`` does, but only if the Mac
+    /// still says that it is locked or asks for a password. Where it can be asked, that decides, since what it
+    /// says by itself comes some tenths of a second late. Without a clear answer the offer goes. If the Mac just
+    /// doesn't wake up, the offer stays.
+    ///
+    /// The user of a Hyprland desktop is asked for the password the first time.
+    public func answerUnlockOffer() {
+        guard unlockOffer != nil, let turn = beginLoginPassword() else { return }
+        // Of a Hyprland desktop, whose password isn't the remote desktop's.
+        let desktopUser = lockedUser, user = desktopUser ?? prompts.loginUsername
+        unlockAnswer = Task { [weak self] in
+            let password = desktopUser == nil ? await self?.prompts.loginPassword() : await self?.hyprlandPassword(of: user, for: turn)
+            defer { self?.endLoginPassword(turn) }
+            guard let self, let password, self.loginPasswordTurn == turn,
+                  let reason = desktopUser == nil ? self.passwordRequest : .lockScreen
+            else { return }
+            self.isWaitingToTypePassword = true
+            guard await self.wakeRemote(for: turn) else { return }
+            let asks: Bool?
+            if desktopUser != nil {
+                asks = await self.hyprlandStillAsks(as: user, for: turn)
+            } else if self.canAskWhetherLocked {
+                asks = await self.stillAsks(for: reason, as: user, turn: turn)
+            } else {
+                let isReady = await self.readyLockScreenUnasked(for: turn)
+                asks = isReady && self.passwordRequest == reason
+            }
+            // Meanwhile the person may have left MiniBook or typed it in another way.
+            guard self.loginPasswordTurn == turn, !self.isInBackground, !self.isPasswordRequestAnswered else { return }
+            // Behind a paste the password would wait.
+            guard asks == true, !self.isPasteOnItsWay else {
+                // It is asked again all the time, and has withdrawn the offer by itself.
+                guard desktopUser == nil else { return }
+                self.withdrawLockedScreen(withRequest: self.passwordRequest != nil)
+                if asks != false, reason == .lockScreen {
+                    self.isRequestInDoubt = self.isPasswordRequestAnswered
+                    self.watchForLockedScreen(after: MacDesk.interval)
+                }
+                return
+            }
+            self.endLoginPassword(turn)
+            if desktopUser != nil { self.clearHyprlandsField() }
+            self.typePassword(password)
+            self.loginPasswordsTyped += 1
+            guard desktopUser != nil else { return }
+            self.isLockScreenPasswordTyped = true
+            // An answer still on its way may be older.
+            self.watchForLockedScreen(after: HyprlandDesk.interval)
+        }
+    }
+
+    /// A Hyprland desktop can be asked over the connection that shows its windows.
+    private var canAskHyprland: Bool {
+        phase == .connected && info?.desktopEnvironment == .hyprland && desktopShell != nil && !computer.observeOnly && !computer.isDemo
+    }
+
+    /// Asks a Hyprland desktop whether it is locked for as long as it can be asked: it never says so by itself.
+    private func watchHyprlandsLock(after delay: Duration) {
+        let token = attempt
+        lockWatch = Task { [weak self, clock = dependencies.clock] in
+            if delay > .zero { try? await clock.sleep(for: delay) }
+            while !Task.isCancelled {
+                guard let self, self.attempt == token else { return }
+                if !self.isInBackground {
+                    let lock = await self.desk.lock()
+                    guard !Task.isCancelled, self.attempt == token else { return }
+                    self.hyprlandAnswered(lock)
+                }
+                try? await clock.sleep(for: HyprlandDesk.interval)
+            }
+        }
+    }
+
+    private func hyprlandAnswered(_ lock: HyprlandLock?) {
+        let user = lock?.screen.isLocked == true ? lock?.user : nil
+        lockedUser = user
+        if isLockedAtItsScreen != (user != nil) { isLockedAtItsScreen = user != nil }
+        // Without a clear answer the offer goes, but a password already typed isn't asked for again.
+        guard lock?.screen == .unlocked else { return }
+        passwordRequestChanged()
+        if isLockScreenPasswordTyped { prompts.lockScreenPasswordWorked() }
+        isLockScreenPasswordTyped = false
+    }
+
+    private func hyprlandPassword(of user: String, for turn: Int) async -> String? {
+        await prompts.lockScreenPassword(of: user) { [weak self] password in
+            guard let self, self.loginPasswordTurn == turn else { return nil }
+            self.isWaitingToTypePassword = true
+            let verdict = await self.desk.check(password: password)
+            // The person is asked again.
+            if verdict == .wrong, self.loginPasswordTurn == turn { self.isWaitingToTypePassword = false }
+            return verdict
+        }
+    }
+
+    /// Whether the lock screen of `user`'s desktop is up and takes a password, asked right before typing it. Not
+    /// while one entered there is being checked: it may be about to unlock. `nil` without a clear answer.
+    private func hyprlandStillAsks(as user: String, for turn: Int) async -> Bool? {
+        for _ in 0..<Self.mostLooksAtCheck {
+            let lock = await desk.lock(thoroughly: true, within: HyprlandDesk.lockPatience)
+            guard loginPasswordTurn == turn else { return nil }
+            hyprlandAnswered(lock)
+            guard let lock, lock.user == user else { return nil }
+            guard lock.screen == .locked else { return lock.screen == .asking }
+            try? await dependencies.clock.sleep(for: Self.checkInterval)
+            guard loginPasswordTurn == turn else { return nil }
+        }
+        return nil
+    }
+
+    /// A check at a lock screen takes some tenths of a second, or two seconds for a wrong password.
+    private static let mostLooksAtCheck = 10, checkInterval: Duration = .milliseconds(300)
+
+    /// Something may be left in the lock screen's field, which keeps it.
+    private func clearHyprlandsField() {
+        if !uiState.modifiers.isEmpty || hasHeldKeys { releaseAllInput() }
+        send(translator.stroke(.escape, modifiers: []))
     }
 
     /// Whether there is a password for the computer itself to type. See ``pasteLoginPassword()``.
@@ -3807,15 +4451,41 @@ public final class SessionModel: Identifiable {
     /// the saved one. The device owner is asked first if the password requires them. Return is not
     /// pressed: the person sends it.
     public func pasteLoginPassword() {
-        guard hasLoginPassword else { return }
-        let token = attempt
-        loginPasswordsOnTheirWay += 1
+        if lockedUser != nil {
+            // The person may want it typed once more.
+            isPasswordRequestAnswered = false
+            return answerUnlockOffer()
+        }
+        guard hasLoginPassword, let turn = beginLoginPassword() else { return }
+        let user = prompts.loginUsername
         Task { [weak self] in
             let password = await self?.prompts.loginPassword()
-            guard let self else { return }
-            self.loginPasswordsOnTheirWay -= 1
-            guard let password, self.attempt == token else { return }
+            defer { self?.endLoginPassword(turn) }
+            guard let self, let password, self.loginPasswordTurn == turn else { return }
+            self.isWaitingToTypePassword = true
+            let wasLocked = self.passwordRequest == .lockScreen
+            var isGone = false
+            guard await self.wakeRemote(for: turn) else {
+                guard self.loginPasswordTurn == turn, !self.isInBackground else { return }
+                self.show(SessionBanner(
+                    kind: .information,
+                    title: String(localized: "Password Not Typed", bundle: #bundle),
+                    message: String(localized: "The Mac didn’t wake up in time. Try again.", bundle: #bundle)
+                ))
+                return
+            }
+            if self.canAskWhetherLocked {
+                let lock = await self.readyLockScreen(as: user, for: turn)
+                isGone = lock == .unlocked || lock == .field
+            } else {
+                _ = await self.readyLockScreenUnasked(for: turn)
+                isGone = !self.isRemoteScreenLocked
+            }
+            // Typed whatever the answer, since the person chose to, unless it was for a lock screen that has gone.
+            guard self.loginPasswordTurn == turn, !self.isInBackground, !(wasLocked && isGone) else { return }
+            self.endLoginPassword(turn)
             self.typePassword(password)
+            self.loginPasswordsTyped += 1
         }
     }
 
@@ -3842,6 +4512,7 @@ public final class SessionModel: Identifiable {
     /// (typing straight after ⌘V, letting go of ⌘) is held and follows the paste's keys, so the remote
     /// machine sees everything in the order it was done.
     private func bringClipboardOver(_ text: String, changeCount: Int?) {
+        cancelLoginPassword()
         // The keys are settled now, while ⌘ is (or is not) held, not when the clipboard has arrived.
         let keys = pasteKeys()
         pastesOnTheirWay.append(PasteOnItsWay(text: text, changeCount: changeCount, keys: keys.press, attempt: attempt))
@@ -3926,8 +4597,9 @@ public final class SessionModel: Identifiable {
         for event in events { deliver(event) }
     }
 
-    private func deliver(_ event: InputEvent, isSecret: Bool = false) {
+    private func deliver(_ event: InputEvent, isSecret: Bool = false, isByPerson: Bool = true) {
         finishShortcut()
+        if isByPerson, event.actsOnRemote { cancelLoginPassword() }
         switch event {
         case .pointer(let pointer):
             // While a drag of this device's files is over the picture, its place is the pointer's
@@ -4188,8 +4860,21 @@ extension ConnectionFailure {
     /// or ask the user the same question again.
     var isWorthRetrying: Bool {
         switch self {
-        case .unreachable, .refused, .timedOut, .tunnelServerUnreachable, .busy: true
+        case .unreachable, .closed, .refused, .timedOut, .tunnelServerUnreachable, .busy: true
         default: false
+        }
+    }
+}
+
+private extension InputEvent {
+    /// A person who does this has something else in mind than waiting for a password to be typed. The pointer may
+    /// just pass over, and keys are let go of for many reasons.
+    var actsOnRemote: Bool {
+        switch self {
+        case .key(let key): key.phase == .down
+        case .pointer(let pointer): !pointer.buttons.isEmpty
+        case .text, .gesture, .touch: true
+        case .scroll, .releaseAll: false
         }
     }
 }

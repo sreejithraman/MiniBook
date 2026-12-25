@@ -27,16 +27,18 @@ struct RecentStreamsTests {
         return fixture
     }
 
-    private func useOnce(_ fixture: Fixture) async throws {
+    /// The time every reopened session waits (see ``ReopeningTests``) is over then.
+    private func useOnce(_ fixture: Fixture, _ clock: PausingClock) async throws {
         let first = try await fixture.connectedModel()
         #expect(first.info?.mode == .highPerformance)
         first.disconnect()
+        clock.advance(by: RecentDepartures.highPerformanceHold)
     }
 
     @Test func reconnectingWaitsForTheStreamThisDeviceJustHeld() async throws {
         let clock = PausingClock()
         let fixture = try fixture([busy(), fastScenario()], clock: clock)
-        try await useOnce(fixture)
+        try await useOnce(fixture, clock)
         let model = try await fixture.connectedModel()
         #expect(model.info?.mode == .highPerformance)
         #expect(model.banner == nil)
@@ -48,7 +50,7 @@ struct RecentStreamsTests {
     @Test func aStreamThatStaysTakenFallsBackWithoutBlamingAnotherViewer() async throws {
         let clock = PausingClock()
         let fixture = try fixture([busy(), busy(), busy(), fastScenario(.standard)], clock: clock)
-        try await useOnce(fixture)
+        try await useOnce(fixture, clock)
         let model = try await fixture.connectedModel()
         #expect(model.info?.mode == .standard)
         #expect(clock.pauses == 2)
@@ -62,7 +64,7 @@ struct RecentStreamsTests {
     @Test func theWaitIsNotCutShortByItsOwnLength() async throws {
         let clock = PausingClock(pauseTakes: RecentStreams.window)
         let fixture = try fixture([busy(), busy(), fastScenario()], clock: clock)
-        try await useOnce(fixture)
+        try await useOnce(fixture, clock)
         let model = try await fixture.connectedModel()
         #expect(model.info?.mode == .highPerformance)
         #expect(clock.pauses == 2)
@@ -83,7 +85,7 @@ struct RecentStreamsTests {
     @Test func aSessionLongOverGetsNoWait() async throws {
         let clock = PausingClock()
         let fixture = try fixture([busy(), fastScenario(.standard)], clock: clock)
-        try await useOnce(fixture)
+        try await useOnce(fixture, clock)
         clock.advance(by: RecentStreams.window + 1)
         let model = try await fixture.connectedModel()
         #expect(model.info?.mode == .standard)
@@ -94,7 +96,7 @@ struct RecentStreamsTests {
     @Test func cancellingDuringTheWaitStopsTheAttempt() async throws {
         let clock = PausingClock(isStuck: true)
         let fixture = try fixture([busy(), fastScenario()], clock: clock)
-        try await useOnce(fixture)
+        try await useOnce(fixture, clock)
         let model = fixture.makeModel()
         model.start()
         try await waitUntil { clock.pauses == 1 }

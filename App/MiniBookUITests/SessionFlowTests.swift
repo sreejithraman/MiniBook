@@ -157,6 +157,19 @@ final class SessionFlowTests: XCTestCase {
     }
 
     @MainActor
+    func testAComputerThatHangsUpWithoutAWordMayHaveItsDisplayOff() {
+        let app = XCUIApplication.minibook(scenario: "display-off", autoConnect: true)
+        app.element("connection-failure").waitToExist()
+        XCTAssertTrue(app.staticTexts["Display May Be Off"].exists)
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Press a key on the computer")).firstMatch.exists)
+        XCTAssertTrue(app.buttons["Try Again"].exists)
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = "display-off"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    @MainActor
     func testConnectingToASleepingMacSaysThatItIsWaking() {
         let app = XCUIApplication.minibook(scenario: "waking", autoConnect: true)
         let progress = app.progressIndicators["Connection Progress"].waitToExist()
@@ -166,6 +179,26 @@ final class SessionFlowTests: XCTestCase {
         attachment.lifetime = .keepAlways
         add(attachment)
         app.remoteDisplay.waitToExist(60)
+    }
+
+    @MainActor
+    func testOpeningAMacStraightAfterLeavingItSaysThatItIsClosingTheLastSession() {
+        let app = XCUIApplication.minibook()
+        let mac = app.buttons["computer-Studio Mac"]
+        mac.waitToExist().tap()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        app.disconnectSession()
+        mac.waitToExist().tap()
+        let progress = app.progressIndicators["Connection Progress"].waitToExist()
+        XCTAssertTrue(progress.waitForValue(containing: "Closing the last session…"))
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = "closing-last-session"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        app.buttons["Cancel"].tap()
+        // It still opens, once the Mac has had its time.
+        mac.waitToExist().tap()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
     }
 
     @MainActor
@@ -1346,6 +1379,35 @@ final class SessionFlowTests: XCTestCase {
         wait(for: [moved], timeout: 10)
     }
 
+    /// Windows minimized or in the scratchpad are on no card, and come back to the workspace on screen.
+    @MainActor
+    func testHiddenWindowsComeBackToTheWorkspaceOnScreen() {
+        let app = XCUIApplication.minibook(scenario: "omarchy-hidden", autoConnect: true)
+        app.element("desktop-zone").waitToExist(30).tap()
+        app.buttons["map-show-windows"].waitToExist().tap()
+        app.buttons["Trust"].firstMatch.waitToExist().tap()
+        app.buttons["workspace-3"].waitToExist().tap()
+        XCTAssertTrue(app.buttons["workspace-3"].wait(for: \.isSelected, toEqual: true, timeout: 10))
+        // How the workspaces arrange their windows, here and on the button that changes it.
+        XCTAssertEqual(app.buttons["map-layout"].value as? String, "Scrolling")
+        XCTAssertEqual(app.buttons["workspace-2"].value as? String, "2 windows, Floating")
+        XCTAssertEqual(app.buttons["workspace-4"].value as? String, "0 windows, Tiling")
+        let hidden = app.buttons["hidden-windows"].waitToExist()
+        XCTAssertEqual(hidden.label, "3 hidden")
+        hidden.tap()
+        app.staticTexts["Minimized"].waitToExist()
+        XCTAssertTrue(app.staticTexts["Scratchpad"].exists)
+        XCTAssertTrue(app.buttons["btop, Foot"].exists)
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "hidden-windows"
+        shot.lifetime = .keepAlways
+        add(shot)
+        app.buttons["Reading list, Obsidian"].tap()
+        let window = app.buttons["window-0xe1"].waitToExist()
+        XCTAssertTrue(window.isSelected && app.buttons["workspace-3"].isSelected)
+        XCTAssertEqual(hidden.label, "2 hidden")
+    }
+
     /// Holding a workspace's card lists its windows, wherever it is held. A tap and a drag are as before.
     @MainActor
     func testAHeldWorkspaceListsItsWindows() {
@@ -1434,6 +1496,67 @@ final class SessionFlowTests: XCTestCase {
         add.tap()
         app.buttons["window-0xa1"].waitToExist()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "authorized_keys"))
+    }
+
+    /// SSH is off at first, and still off the first time the user says it is on.
+    @MainActor
+    func testSSHIsTurnedOnFromTheSessionToShowAnOmarchyDesktopsWindows() {
+        let app = XCUIApplication.minibook(scenario: "omarchy-no-ssh", autoConnect: true, extra: ["-MiniBookFoldOverride", "docked"])
+        app.buttons["strip-show-windows"].waitToExist().tap()
+        turnOnSSH(in: app)
+        app.buttons["window-0xa1"].waitToExist()
+        XCTAssertFalse(app.buttons["ssh-startup-connect"].exists)
+    }
+
+    @MainActor
+    func testFilesTurnOnSSHAtAnOmarchyDesktopAndComeBack() {
+        let app = XCUIApplication.minibook(scenario: "omarchy-no-ssh", autoConnect: true)
+        app.tapSessionControl("open-files")
+        app.buttons["Sign In over SSH"].waitToExist().tap()
+        app.buttons["files-turn-on-ssh"].waitToExist().tap()
+        turnOnSSH(in: app)
+        app.navigationBars.buttons["Done"].waitToExist()
+        XCTAssertFalse(app.buttons["ssh-startup-connect"].exists)
+    }
+
+    @MainActor
+    private func turnOnSSH(in app: XCUIApplication) {
+        let command = app.staticTexts["window-setup-command"].waitToExist()
+        XCTAssertTrue(command.label.hasPrefix("omarchy-setup-security-sshd --key="))
+        keepPicture(of: app, "ssh-offer")
+        app.buttons["window-setup-begin"].tap()
+        let enter = app.buttons["window-setup-add"].waitToExist()
+        wait(for: [expectation(for: NSPredicate(format: "isEnabled == true"), evaluatedWith: enter)], timeout: 10)
+        keepPicture(of: app, "ssh-terminal")
+        enter.tap()
+        let connect = app.buttons["ssh-startup-connect"].waitToExist()
+        XCTAssertEqual(connect.label, "Connect")
+        // The end of the command: the display tells only the last of what was typed.
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "MiniBook"))
+        keepPicture(of: app, "ssh-startup")
+        connect.tap()
+        wait(for: [expectation(for: NSPredicate(format: "label == 'Try Again'"), evaluatedWith: connect)], timeout: 10)
+        keepPicture(of: app, "ssh-still-off")
+        connect.tap()
+        app.buttons["Trust"].firstMatch.waitToExist().tap()
+    }
+
+    @MainActor
+    private func keepPicture(of app: XCUIApplication, _ name: String) {
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    @MainActor
+    func testSettingUpOmarchyIsExplainedBesideAMac() {
+        let app = XCUIApplication.minibook(scenario: "empty")
+        app.buttons["How to Set Up Omarchy"].waitToExist().tap()
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'omarchy pkg add wayshare'")).firstMatch.waitForExistence(timeout: 10))
+        keepPicture(of: app, "omarchy-help")
+        app.buttons["Done"].tap()
+        XCTAssertTrue(app.buttons["How to Turn On Screen Sharing"].waitForExistence(timeout: 5))
     }
 
     @MainActor

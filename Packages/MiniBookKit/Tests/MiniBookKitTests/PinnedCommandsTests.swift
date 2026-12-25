@@ -75,12 +75,15 @@ import Testing
 
     @Test func aRecordedCombinationReadsAsAMacPrintsAndSaysIt() throws {
         let all = try #require(RecordedShortcut(.space, modifiers: [.rightCommand, .leftShift, .rightOption, .leftControl, .capsLock]))
-        #expect(all.symbols == "⌃⌥⇧⌘Space" && all.name == "Control-Option-Shift-Command-Space")
+        #expect(all.symbols == "⌃⌥⇧⌘Space" && all.name(on: .mac) == "Control-Option-Shift-Command-Space")
         #expect(all.modifiers == [.leftControl, .leftOption, .leftShift, .leftCommand], "either side's key is the same combination")
         #expect(RecordedShortcut(.keypad5, modifiers: .leftCommand)?.symbols == "⌘5")
-        #expect(RecordedShortcut(.keypad5, modifiers: .leftCommand)?.name == "Command-Keypad 5")
-        let onOmarchy = try #require(RecordedShortcut(.k, modifiers: [.leftOption, .leftCommand]))
-        #expect(onOmarchy.name(callsCommandSuper: true) == "Option-Super-K")
+        #expect(RecordedShortcut(.keypad5, modifiers: .leftCommand)?.name(on: .mac) == "Command-Keypad 5")
+        #expect(all.text(on: .mac) == all.symbols && all.text(on: .other) == all.symbols)
+        #expect(all.name(on: .omarchy) == "Ctrl-Alt-Shift-Super-Space" && all.text(on: .omarchy) == all.name(on: .omarchy))
+        #expect(RecordedShortcut(.printScreen, modifiers: .leftOption)?.name(on: .omarchy) == "Alt-Print", "as Omarchy's own list has it")
+        let screenshot = try #require(OmarchyShortcut.more.first { $0.id == "omarchy.screenshot" })
+        #expect(SessionCommand.shortcut(screenshot).shortcutTitle(on: .omarchy) == "Screenshot  Print", "a key alone")
     }
 
     // MARK: Results
@@ -220,6 +223,9 @@ import Testing
         #expect(ids(mac).isDisjoint(with: ["remote.missionControl", "remote.lockScreen"]), "their shortcuts are there under the same names")
         #expect(ids(omarchy).isSuperset(of: ["key.41", "omarchy.menu", "omarchy.float", "editing.copy", "editing.paste"]))
         #expect(!ids(omarchy).contains("system.spotlight"))
+        let buttons = ["minimize", "layout", "scratchpad", "clipboard", "screenshot", "lock"].map { "omarchy.\($0)" }
+        #expect(ids(omarchy).isSuperset(of: buttons))
+        #expect(Catalog.tray(in: omarchy).flatMap(\.commands).filter { buttons.contains($0.id) }.allSatisfy { $0.systemImage != nil })
         #expect(!ids(vnc).contains { $0.hasPrefix("remote.") || $0.hasPrefix("omarchy.") })
         for context in [mac, omarchy, vnc] {
             let commands = Catalog.tray(in: context).flatMap(\.commands)

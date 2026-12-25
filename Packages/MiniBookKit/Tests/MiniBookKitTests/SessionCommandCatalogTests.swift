@@ -118,6 +118,21 @@ import Testing
         #expect(SessionCommand.remoteAction(.missionControl).id == "remote.missionControl")
     }
 
+    // MARK: Keyboard shortcuts
+
+    /// A Mac's do something else on Omarchy: ⌘F fills the screen, and ⇧⌘3 moves the window to workspace 3.
+    @Test func eachDesktopHasItsOwnKeyboardShortcuts() {
+        let macs = ShortcutCatalog.all.map(SessionCommand.shortcut)
+        for desktop in [DesktopKind.mac, .other] {
+            #expect(Catalog.keyboardShortcuts(for: desktop).flatMap(\.commands) == macs)
+        }
+        let groups = Catalog.keyboardShortcuts(for: .omarchy), commands = groups.flatMap(\.commands)
+        #expect(groups.map(\.id) == ShortcutCatalog.Category.allCases.map(SessionCommandGroup.ID.shortcuts))
+        #expect(commands.filter(macs.contains).map(\.title) == ["Copy", "Cut", "Paste"])
+        #expect(commands.starts(with: [.omarchy(.menu), .omarchy(.apps)]))
+        #expect(Set(commands.map(\.id)).count == commands.count && Set(commands.map(\.combination)).count == commands.count)
+    }
+
     // MARK: Pinned
 
     @Test func eachDesktopHasItsOwnPinnedKeys() {
@@ -128,7 +143,7 @@ import Testing
         #expect(Catalog.pinnedCommands(in: omarchy) == [
             .key(.escape), .key(.returnOrEnter), .omarchy(.apps), .omarchy(.terminal), .omarchy(.fullScreen), .omarchy(.close),
         ])
-        #expect(Catalog.pinnedCommands(in: omarchy).map(\.title) == ["Escape", "Return", "Launcher", "Terminal", "Full Screen", "Close Window"])
+        #expect(Catalog.pinnedCommands(in: omarchy).map(\.title) == ["Escape", "Return", "Apps", "Terminal", "Full Screen", "Close Window"])
         #expect(Catalog.pinnedCommands(in: vnc) == [.key(.escape), .key(.tab), .key(.returnOrEnter)])
         for context in [mac, omarchy, vnc] {
             let commands = Catalog.pinnedCommands(in: context)
@@ -457,9 +472,9 @@ import Testing
 
     @Test func theWorkspaceMapHasOmarchysActions() {
         let actions = Catalog.workspaceMapActions(in: omarchy)
-        #expect(actions == [.omarchy(.menu), .omarchy(.apps), .omarchy(.fullScreen), .omarchy(.float), .omarchy(.close)])
-        #expect(actions.map(\.mapTitle) == ["Omarchy Menu", "Apps", "Full Screen", "Float Window", "Close Window"])
-        #expect(actions.map(\.mapIdentifier) == ["map-menu", "map-apps", "map-fullScreen", "map-float", "map-close"])
+        #expect(actions == [.omarchy(.menu), .omarchy(.apps), .omarchy(.fullScreen), .omarchy(.float), .shortcut(OmarchyShortcut.layout), .omarchy(.close)])
+        #expect(actions.map(\.title) == ["Omarchy Menu", "Apps", "Full Screen", "Float Window", "Change Layout", "Close Window"])
+        #expect(actions.map(\.mapIdentifier) == ["map-menu", "map-apps", "map-fullScreen", "map-float", "map-layout", "map-close"])
         #expect(Catalog.workspaceMapActions(in: mac).isEmpty)
     }
 

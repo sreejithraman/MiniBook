@@ -175,6 +175,21 @@ struct RemoteDisplayStage: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                 .ignoresSafeArea(ignoredRegions, edges: ignoredEdges)
             }
+            // A terminal's text starts at the top, and is what the user has to read meanwhile.
+            .overlay(alignment: .bottom) {
+                Group {
+                    if let startup = session.sshStartup, !session.uiState.isPasswordEntryPresented {
+                        SSHStartupBar(session: session, startup: startup)
+                            .padding(.leading, metrics.insets.left + 16)
+                            .padding(.trailing, max(metrics.insets.right, sideDeck) + 16)
+                            .padding(.bottom, metrics.insets.bottom + 8)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                .ignoresSafeArea(ignoredRegions, edges: ignoredEdges)
+                .animation(.snappy, value: session.sshStartup)
+            }
             .overlay {
                 StageStatus(session: session)
                     .padding(.trailing, sideDeck)
@@ -197,6 +212,8 @@ struct RemoteDisplayStage: View {
                         if let unlockOffer {
                             UnlockControl(session: session, offer: unlockOffer)
                                 .transition(.move(edge: .top).combined(with: .opacity))
+                        } else if session.isWaitingToTypePassword {
+                            PasswordWait(isMac: !session.callsCommandSuper).transition(.opacity)
                         }
                     }
                     .padding(.horizontal, edge == .left || edge == .right ? 60 : 16)
@@ -204,6 +221,10 @@ struct RemoteDisplayStage: View {
                     .padding(.top, max(top, ui.isWindowed ? 44 : 8))
                     .environment(\.colorScheme, .dark)
                     .animation(.snappy, value: unlockOffer)
+                    .animation(.snappy, value: session.isWaitingToTypePassword)
+                    .onChange(of: session.loginPasswordsTyped) {
+                        AccessibilityNotification.Announcement(String(localized: "Password typed. Press Return to send it.")).post()
+                    }
                 }
             }
             .onChange(of: metrics, initial: true) { _, new in

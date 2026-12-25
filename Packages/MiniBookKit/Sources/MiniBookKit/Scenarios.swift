@@ -87,6 +87,8 @@ public struct ScenarioSetup: Sendable {
     public var providesSSH = false
     /// The pretend SSH server turns down everybody without a key.
     public var sshNeedsKey = false
+    /// How many connections the pretend SSH server refuses before it is on.
+    public var sshRefusals = 0
     /// What the pretend SSH server's shell reaches: the windows of a Hyprland desktop.
     var hyprland: ScriptedHyprland?
     /// What the pretend SSH server's shell reaches: the apps of a Mac.
@@ -110,12 +112,13 @@ public enum ScenarioCatalog {
 
     public static let names = [
         "hp", "controls", "standard", "ssh", "vnc", "two-displays", "tone", "empty", "slow", "credentials", "bad-password",
-        "host-key", "host-key-changed", "session-select", "keyboard-interactive", "unreachable", "refused", "waking",
+        "host-key", "host-key-changed", "session-select", "keyboard-interactive", "unreachable", "refused", "display-off", "waking",
         "unreachable-tailscale", "hp-unavailable",
         "fallback", "unreliable-network", "fit-to-device", "busy", "tunnel-failed", "local-network-denied", "drop",
-        "remote-closed", "files-send-only", "file-drag", "remote-drag", "omarchy", "omarchy-crowded", "omarchy-new", "omarchy-asleep", "omarchy-theme", "showcase",
+        "remote-closed", "files-send-only", "file-drag", "remote-drag", "omarchy", "omarchy-crowded", "omarchy-hidden", "omarchy-new", "omarchy-no-ssh", "omarchy-asleep", "omarchy-theme",
+        "omarchy-locked", "showcase",
         "mac-apps", "mac-spaces-one", "mac-spaces-eight", "mac-spaces-displays", "mac-spaces-backup", "mac-spaces-off", "mac-accent",
-        "locked",
+        "locked", "locked-asleep",
     ]
 
     /// A screen-sized desktop that fills quickly and animates gently.
@@ -231,6 +234,12 @@ public enum ScenarioCatalog {
         case "refused":
             scenario.failure = (.reachingHost, .refused(host: "studio-mac.local"))
             return ScenarioSetup(scenario)
+        case "display-off":
+            scenario.failure = (.negotiating, .closedUnanswered(host: "omarchy.local"))
+            scenario.desktopEnvironment = .hyprland
+            var setup = ScenarioSetup(scenario)
+            setup.primaryComputer = { ($0.name, $0.host) = ("Omarchy", "omarchy.local") }
+            return setup
         case "waking":
             var setup = ScenarioSetup(scenario)
             setup.primaryComputer = { $0.wakeAddress = HardwareAddress("3c:22:fb:5d:9a:10") }
@@ -305,18 +314,22 @@ public enum ScenarioCatalog {
                 scenario.fileDrags?.automaticDrag = (.seconds(1), [movie, "/Users/demo/Documents/Readme.txt"])
             }
             return ScenarioSetup(scenario)
-        case "omarchy", "omarchy-crowded", "omarchy-new", "omarchy-asleep", "omarchy-theme":
+        case "omarchy", "omarchy-crowded", "omarchy-hidden", "omarchy-new", "omarchy-no-ssh", "omarchy-asleep", "omarchy-theme", "omarchy-locked":
             // A Linux desktop shared by WayShare: workspaces and windows on the laptop deck. "omarchy-new"
-            // does not know this device's SSH key yet, and "omarchy-asleep" is locked: its screen goes black.
+            // does not know this device's SSH key yet, and "omarchy-no-ssh" has SSH off until the third try.
+            // "omarchy-asleep" is locked: its screen goes black.
             // "omarchy-crowded" has more windows on its workspaces than their cards have room for.
-            // "omarchy-theme" has a theme with a colour of its own.
+            // "omarchy-hidden" has windows minimized and in the scratchpad.
+            // "omarchy-theme" has a theme with a colour of its own. "omarchy-locked" locks a moment after
+            // connecting, and unlocks for its user's password, "linux", and Return.
             if name == "omarchy-asleep" { scenario.displaysSleepAfter = .seconds(8) }
             scenario.desktopEnvironment = .hyprland
             scenario.remoteName = "Omarchy"
             scenario.fileTransferCanBrowse = false
             var setup = ScenarioSetup(scenario)
             setup.providesSSH = true
-            setup.sshNeedsKey = name == "omarchy-new"
+            setup.sshNeedsKey = name == "omarchy-new" || name == "omarchy-no-ssh"
+            if name == "omarchy-no-ssh" { setup.sshRefusals = 2 }
             var desk = ScriptedHyprland.Desk(block: 0)
             desk.clients += [
                 .init(address: "0xd1", app: "hyprland-dialog", title: "", workspace: 3, isOffScreen: true),
@@ -334,8 +347,18 @@ public enum ScenarioCatalog {
                     .init(address: "0xb4", app: "foot", title: "~", workspace: 2),
                 ]
             }
+            if name == "omarchy-hidden" {
+                desk.clients = desk.clients.filter { !$0.isOffScreen } + [
+                    .init(address: "0xe1", app: "obsidian", title: "Reading list", workspace: 1, hidden: .minimized),
+                    .init(address: "0xe2", app: "foot", title: "btop", workspace: 1, hidden: .scratchpad),
+                    .init(address: "0xe3", app: "foot", title: "~/notes — nvim Ideas for the spring release.md", workspace: 1, hidden: .scratchpad),
+                ]
+            }
             if name == "omarchy-theme" { desk.accent = "#7aa2f7" }
-            setup.hyprland = ScriptedHyprland(desk)
+            if name == "omarchy-locked" { desk.password = "linux" }
+            let hyprland = ScriptedHyprland(desk)
+            setup.hyprland = hyprland
+            if name == "omarchy-locked" { setup.lockScreen = ScriptedLockScreen(password: "linux", desktop: hyprland) }
             return setup
         case "mac-apps", "mac-spaces-one", "mac-spaces-eight", "mac-spaces-displays", "mac-spaces-backup", "mac-spaces-off", "mac-accent":
             // A Mac with Remote Login on: its Spaces and running apps on the Apps page, once signed in
@@ -363,12 +386,12 @@ public enum ScenarioCatalog {
             if name == "mac-accent" { mac.accent = 5 }
             setup.mac = ScriptedMac(mac)
             return setup
-        case "locked":
+        case "locked", "locked-asleep":
             // The Mac locks a moment after connecting, and unlocks for its password and Return. Its
             // password needs Face ID, which the simulated device owner always passes.
             var setup = ScenarioSetup(scenario)
             setup.primaryComputer = { $0.passwordProtection.requiresUserPresence = true }
-            setup.lockScreen = ScriptedLockScreen(password: scenario.account?.password ?? "")
+            setup.lockScreen = ScriptedLockScreen(password: scenario.account?.password ?? "", wakes: name == "locked" ? nil : .seconds(6))
             return setup
         case "remote-closed":
             scenario.disconnect = (.seconds(3), .remoteClosed(detail: nil))

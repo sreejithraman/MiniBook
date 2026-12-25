@@ -225,6 +225,8 @@ final class ScriptedMac: Sendable {
         var consoleAnswers: [Bool] = [true]
         /// What the session-select offer lets the viewer do.
         var sessionSelectCommands: [SessionSelectCommand] = [.askConsoleUser, .logInAsSelf]
+        /// Where the Mac closes the connection without a word, if anywhere.
+        var hangsUp: HangUp?
         /// Send a display layout (`0x451`). Older servers send none, only pixels.
         var sendsLayout = true
         /// Standard mode's layout flags. With `.curtain` (Remote Management on) the Mac acts on
@@ -287,6 +289,13 @@ final class ScriptedMac: Sendable {
         var packetPayload = 1100
     }
 
+    enum HangUp: Sendable {
+        /// Once the viewer has logged in, as to one that comes back straight after leaving.
+        case afterLogin
+        /// Once the person at the console has been asked to share.
+        case afterRequestToShare
+    }
+
     enum Received: Sendable, Equatable {
         case setPixelFormat
         case encodings([Int32])
@@ -326,6 +335,11 @@ final class ScriptedMac: Sendable {
         /// The microseconds since the viewer's event before this one (bytes 6–9 of either block).
         var elapsedMicroseconds: UInt32 {
             block.dropFirst(6).prefix(4).reduce(0) { $0 << 8 | UInt32($1) }
+        }
+
+        /// The key code the Mac is told to post, where it is told one.
+        var keyCode: UInt16? {
+            flags == EncryptedInputEvent.keyCodeFlags ? block.suffix(2).reduce(0) { $0 << 8 | UInt16($1) } : nil
         }
     }
 
@@ -431,6 +445,19 @@ final class ScriptedMac: Sendable {
     /// Says where the Mac's pointer is now (encoding `0x44c`), in framebuffer pixels.
     func sendCursorPosition(x: Int, y: Int) {
         send(Self.update(rectangles: [(x, y, 0, 0, Encoding.appleCursorPosition.rawValue, Data())]))
+    }
+
+    /// Says which input source the Mac uses (encoding `0x455`).
+    func sendKeyboardSource(_ id: String) {
+        var source = WireWriter()
+        source.u16(1)
+        source.u32(0)
+        source.u16(UInt16(id.utf8.count))
+        source.bytes(Data(id.utf8))
+        var body = WireWriter()
+        body.u16(UInt16(source.data.count))
+        body.bytes(source.data)
+        send(Self.update(rectangles: [(0, 0, 0, 0, Encoding.appleKeyboardSource.rawValue, body.data)]))
     }
 
     static let ownDragToken: UInt32 = 1
@@ -977,6 +1004,7 @@ final class ScriptedMac: Sendable {
                 try await stream.write(SessionSelectResult.accepted.encoded)
                 return
             case .askConsoleUser:
+                if options.hangsUp == .afterRequestToShare { return await stream.close() }
                 guard !answers.isEmpty else {
                     // Nobody answers: the Mac says nothing until the viewer gives up.
                     _ = try await stream.read(upTo: 1)
@@ -1024,6 +1052,7 @@ final class ScriptedMac: Sendable {
         initialisation.u32(UInt32(nameField.data.count))
         initialisation.bytes(nameField.data)
         try await stream.write(initialisation.data)
+        if options.hangsUp == .afterLogin { return await stream.close() }
         if offersSessionSelect, let consoleUser = options.consoleUser {
             try await serveSessionSelect(consoleUser: consoleUser, wrapKey: wrapKey)
         }
