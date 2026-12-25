@@ -623,6 +623,14 @@ public enum OmarchyShortcut: Sendable, CaseIterable {
     /// The terminal that drops down from the top, since Omarchy 4.5.
     static let console = Shortcut(id: "omarchy.console", title: String(localized: "Console", bundle: #bundle), category: .system, modifiers: .leftCommand, key: .graveAccent)
 
+    /// To the dock, since Omarchy 4.5.
+    static let minimize = Shortcut(id: "omarchy.minimize", title: String(localized: "Minimize Window", bundle: #bundle), category: .windows, modifiers: .leftCommand, key: .m)
+
+    /// Those worth a button on the toolbar, besides the ones with a case here.
+    static let buttons: [Shortcut] = [minimize] + ["layout", "scratchpad", "clipboard", "screenshot", "lock"].compactMap { name in
+        more.first { $0.id == "omarchy.\(name)" }
+    }
+
     /// More of Omarchy's own shortcuts: those that have been the same in every Omarchy 4.
     static let more: [Shortcut] = [
         Shortcut(id: "omarchy.keybindings", title: String(localized: "Keybindings", bundle: #bundle), category: .system, modifiers: .leftCommand, key: .k),

@@ -220,6 +220,9 @@ import Testing
         #expect(ids(mac).isDisjoint(with: ["remote.missionControl", "remote.lockScreen"]), "their shortcuts are there under the same names")
         #expect(ids(omarchy).isSuperset(of: ["key.41", "omarchy.menu", "omarchy.float", "editing.copy", "editing.paste"]))
         #expect(!ids(omarchy).contains("system.spotlight"))
+        let buttons = ["minimize", "layout", "scratchpad", "clipboard", "screenshot", "lock"].map { "omarchy.\($0)" }
+        #expect(ids(omarchy).isSuperset(of: buttons))
+        #expect(Catalog.tray(in: omarchy).flatMap(\.commands).filter { buttons.contains($0.id) }.allSatisfy { $0.systemImage != nil })
         #expect(!ids(vnc).contains { $0.hasPrefix("remote.") || $0.hasPrefix("omarchy.") })
         for context in [mac, omarchy, vnc] {
             let commands = Catalog.tray(in: context).flatMap(\.commands)

@@ -281,6 +281,12 @@ public enum SessionCommand: Sendable, Hashable {
         "system.spotlight": "magnifyingglass",
         "system.missionControl": "rectangle.3.group",
         "screenshots.selection": "camera.viewfinder",
+        "omarchy.minimize": "dock.arrow.down.rectangle",
+        "omarchy.layout": "uiwindow.split.2x1",
+        "omarchy.scratchpad": "tray",
+        "omarchy.clipboard": "doc.on.clipboard",
+        "omarchy.screenshot": "camera.viewfinder",
+        "omarchy.lock": "lock",
     ]
 
     /// What a key's cap says when it has no symbol: "esc", "pg up", "⌘C".

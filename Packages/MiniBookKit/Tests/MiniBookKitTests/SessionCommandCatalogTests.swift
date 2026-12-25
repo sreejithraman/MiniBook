@@ -131,8 +131,6 @@ import Testing
         #expect(commands.filter(macs.contains).map(\.title) == ["Copy", "Cut", "Paste"])
         #expect(commands.starts(with: [.omarchy(.menu), .omarchy(.apps)]))
         #expect(Set(commands.map(\.id)).count == commands.count && Set(commands.map(\.combination)).count == commands.count)
-        // Nothing here is pinned or saved yet, so the toolbar's tray stays as it was.
-        #expect(Catalog.tray(in: omarchy).flatMap(\.commands).filter { commands.contains($0) }.count == OmarchyShortcut.allCases.count + 2)
     }
 
     // MARK: Pinned

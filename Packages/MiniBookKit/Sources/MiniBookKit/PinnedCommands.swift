@@ -246,7 +246,7 @@ extension SessionCommandCatalog {
         }
         var groups = [group(.keys, String(localized: "Keys", bundle: #bundle), trayKeys.map(SessionCommand.key))]
         if desktop == .omarchy {
-            groups.append(group(.omarchy, "Omarchy", OmarchyShortcut.allCases.map(SessionCommand.omarchy)))
+            groups.append(group(.omarchy, "Omarchy", OmarchyShortcut.allCases.map(SessionCommand.omarchy) + OmarchyShortcut.buttons.map(SessionCommand.shortcut)))
             // Omarchy copies and pastes with the same keys. The rest are only a Mac's.
             let editing = ["editing.copy", "editing.paste"].compactMap(ShortcutCatalog.shortcut(withID:))
             groups.append(group(.shortcuts(.editing), ShortcutCatalog.Category.editing.title, editing.map(SessionCommand.shortcut)))
