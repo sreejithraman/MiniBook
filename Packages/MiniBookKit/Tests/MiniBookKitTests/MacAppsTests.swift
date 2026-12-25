@@ -21,7 +21,7 @@ import Testing
         return session
     }
 
-    private static func lock(_ sessions: [[String: Any]], for user: String = "demo") throws -> MacConsole.Lock? {
+    private static func lock(_ sessions: [[String: Any]], for user: String = "demo") throws -> ScreenLock? {
         MacConsole.lock(for: user, from: try PropertyListSerialization.data(fromPropertyList: sessions, format: .xml, options: 0))
     }
 

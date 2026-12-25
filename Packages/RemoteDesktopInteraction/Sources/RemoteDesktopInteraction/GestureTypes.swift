@@ -93,6 +93,11 @@ public struct InteractionContext: Sendable, Hashable {
     }
 }
 
+/// The way fingers went across a trackpad.
+public enum SwipeDirection: Sendable, Hashable, CaseIterable {
+    case up, down, left, right
+}
+
 /// What an interpreter wants done, in order.
 public enum InteractionEffect: Sendable, Hashable {
     public enum Feedback: Sendable, Hashable {
@@ -119,6 +124,8 @@ public enum InteractionEffect: Sendable, Hashable {
     /// display's pixels (outside it). The pointer itself stopped at the edge; the caller may carry it
     /// on to a display beyond.
     case pointerPushedPastEdge(PixelPoint)
+    /// Three fingers swiped. What that does depends on the computer's desktop.
+    case threeFingerSwipe(SwipeDirection)
 }
 
 /// Tuning for both interpreters. Distances are view points, durations are seconds.
@@ -149,9 +156,8 @@ public struct GestureConfiguration: Sendable, Hashable {
     public var pointerMoveSlop = 4.0
     /// The surface is a trackpad of its own, not the remote picture, and behaves like a Mac's: pinch
     /// and rotate go to the remote app as gestures, a two-finger double tap is smart zoom, a
-    /// three-finger tap looks up, and three-finger swipes show Mission Control and Application
-    /// Windows or move between spaces. A two-finger tap then clicks a moment later, once it is clear
-    /// it was not the first half of a double tap.
+    /// three-finger tap looks up, and three-finger swipes are reported. A two-finger tap then clicks a
+    /// moment later, once it is clear it was not the first half of a double tap.
     public var forwardsGestures = false
     /// Three-finger travel that makes a swipe.
     public var threeFingerSwipeDistance = 36.0

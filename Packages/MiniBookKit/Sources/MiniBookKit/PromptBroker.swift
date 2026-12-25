@@ -54,6 +54,10 @@ public final class PromptBroker: PromptHandler, FallbackPromptHandler, SecretAcc
     public private(set) var pending: Pending? {
         didSet { if pending != nil { onPending?() } }
     }
+    var isAskingForLockScreenPassword: Bool {
+        guard case .credentials(let request) = pending?.prompt, case .lockScreen = request.context else { return false }
+        return true
+    }
     /// Called when a question starts waiting for the user.
     @ObservationIgnored var onPending: (() -> Void)?
 
@@ -91,6 +95,11 @@ public final class PromptBroker: PromptHandler, FallbackPromptHandler, SecretAcc
     /// connection.
     private var pendingChoice: SessionChoice?
     private var acceptedChoice: SessionChoice?
+    /// The lock screen's password as typed this session, once the computer had checked it. One that is
+    /// saved is read again each time.
+    private var lockScreenPassword: (password: String, remember: Bool)?
+    /// What the last answer about it asked for.
+    private var remembersLockScreenPassword = false
     /// Called with the user name to save alongside a remembered password (empty when the service
     /// asked for a password only). For a computer that is not saved yet, remembering saves it.
     public var onRememberUsername: ((String) -> Void)?
@@ -329,6 +338,8 @@ public final class PromptBroker: PromptHandler, FallbackPromptHandler, SecretAcc
     public func reply(_ response: PromptResponse, remember: Bool = false) {
         guard let pending else { return }
         switch (pending.prompt, response) {
+        case (.credentials(let request), .credentials) where request.context.isLockScreen:
+            remembersLockScreenPassword = remember
         case (.credentials, .credentials(let username, let password)) where pending.isFromFallbackRung:
             fallbackCredentials = Credentials(username: username, password: password)
         case (.credentials(let request), .credentials(let username, let password)):
@@ -367,8 +378,11 @@ public final class PromptBroker: PromptHandler, FallbackPromptHandler, SecretAcc
     }
 
     /// Whether there is a password for the computer itself: sent this session, or saved. Asks no one.
-    public var hasLoginPassword: Bool {
-        let key = secretKey(for: .remoteDesktop(host: ""))
+    public var hasLoginPassword: Bool { hasPassword(for: .remoteDesktop(host: "")) }
+
+    /// Whether a service's question can be answered without the user.
+    func hasPassword(for context: PromptContext) -> Bool {
+        let key = secretKey(for: context)
         if let known = sessionCredentials[key] { return !known.password.isEmpty }
         return !staleSaved.contains(key) && secrets.hasSecret(for: key)
     }
@@ -394,11 +408,72 @@ public final class PromptBroker: PromptHandler, FallbackPromptHandler, SecretAcc
         return password
     }
 
+    // MARK: The lock screen
+
+    /// Whether the device owner must agree before the lock screen's password is typed. Not for one still to
+    /// be asked for.
+    var lockScreenRequiresOwner: Bool {
+        requiresOwner && (lockScreenPassword != nil || secrets.hasSecret(for: .lockScreenPassword(for: computer)))
+    }
+
+    /// The password of `user`, whose desktop is locked, for typing there: the one that worked before, or else
+    /// the user is asked. `check` has the computer say whether it is right. `nil` when there is none to type.
+    ///
+    /// A saved password that is wrong is removed. One that the computer can't check stays, but isn't given.
+    func lockScreenPassword(of user: String, check: (String) async -> LinuxPassword.Verdict?) async -> String? {
+        let key = SecretKey.lockScreenPassword(for: computer)
+        var request = CredentialRequest(context: .lockScreen(user: user, host: computer.displayName), kind: .passwordOnly, suggestedUsername: user)
+        if lockScreenPassword != nil || secrets.hasSecret(for: key) {
+            let reason = String(localized: "Unlock “\(computer.displayName)”.", bundle: #bundle)
+            guard await unlock(key, reason: reason) else { return nil }
+            let saved = savedPassword(key)
+            if let known = lockScreenPassword?.password ?? savedSecret(key) {
+                switch await check(known) {
+                case .right: return known
+                case nil: return nil
+                case .wrong:
+                    if lockScreenPassword != nil {
+                        lockScreenPassword = nil
+                    } else if saved != nil, saved == savedPassword(key) {
+                        try? secrets.removeSecret(for: key)
+                    }
+                    request.attempt += 1
+                    request.previousFailure = String(localized: "The password you used before is no longer right.", bundle: #bundle)
+                }
+            }
+        }
+        while !Task.isCancelled {
+            guard case .credentials(_, let typed) = await present(.credentials(request), fromFallbackRung: false), !Task.isCancelled else { return nil }
+            let remember = remembersLockScreenPassword
+            switch await check(typed) {
+            case .right:
+                lockScreenPassword = (typed, remember)
+                return typed
+            case nil:
+                // The person sees what comes of it, but it is not kept.
+                return typed
+            case .wrong:
+                request.attempt += 1
+                request.previousFailure = String(localized: "The password is incorrect.", bundle: #bundle)
+            }
+        }
+        return nil
+    }
+
+    /// The desktop was unlocked with the password last given: it is saved now, if that was asked for.
+    func lockScreenPasswordWorked() {
+        guard let worked = lockScreenPassword, worked.remember, isComputerSaved else { return }
+        lockScreenPassword?.remember = false
+        let key = SecretKey.lockScreenPassword(for: computer)
+        guard let protection = protectionForRemembering.map({ $0(key) }) ?? computer.passwordProtection else { return }
+        if (try? secrets.setSecret(worked.password, for: key, protection: protection)) != nil { lockScreenPassword = nil }
+    }
+
     // MARK: Session life cycle
 
-    /// The connection was established: whatever was sent is right. This is the only place saved
-    /// secrets change: what the user asked to keep replaces them, and a saved one that was turned
-    /// down goes once something else has worked.
+    /// The connection was established: whatever was sent is right. But for the lock screen's password, this
+    /// is the only place saved secrets change: what the user asked to keep replaces them, and a saved one
+    /// that was turned down goes once something else has worked.
     public func connectionSucceeded() {
         for key in staleSaved {
             guard let working = sessionCredentials[key], toRemember[key] == nil else { continue }
@@ -466,7 +541,12 @@ public final class PromptBroker: PromptHandler, FallbackPromptHandler, SecretAcc
         switch context {
         case .remoteDesktop: .remoteDesktopPassword(for: computer)
         case .sshTunnel: .sshPassword(for: computer, server: computer.tunnelServer)
+        case .lockScreen: .lockScreenPassword(for: computer)
         case .fileAccess(let host): .sshPassword(for: computer, server: computer.fileAccessServer(at: host))
         }
     }
+}
+
+extension PromptContext {
+    fileprivate var isLockScreen: Bool { if case .lockScreen = self { true } else { false } }
 }

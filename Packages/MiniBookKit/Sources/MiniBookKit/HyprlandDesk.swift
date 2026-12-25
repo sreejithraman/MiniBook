@@ -80,6 +80,8 @@ enum HyprlandCommand {
     /// Anything that changes the desktop is followed by a look at it, in one round trip.
     case look
     case focusWorkspace(Int, perMonitor: Bool)
+    /// To the workspace before or after the one on screen, empty ones included.
+    case stepWorkspace(Int)
     case focusWindow(HyprlandState.Window.ID)
     /// To a workspace by Hyprland's own number, leaving the focus where it is.
     case moveWindow(HyprlandState.Window.ID, toWorkspace: Int)
@@ -114,14 +116,16 @@ enum HyprlandCommand {
         for dispatch in dispatches {
             script += "hyprctl dispatch \"\(dispatch.replacing("\"", with: "\\\""))\" >/dev/null\n"
         }
-        // Before version 4, Omarchy kept its theme in the second of these.
+        // Before version 4, Omarchy kept its theme in the second of these. Version 4.6 moved the
+        // monitors' blocks there from the second of theirs.
         script += #"""
         theme="$HOME/.local/state/omarchy/current"; [ -d "$theme" ] || theme="$HOME/.config/omarchy/current"
+        state="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy"
         printf "{\"clients\":"; hyprctl clients -j
         printf ",\"monitors\":"; hyprctl monitors -j
         printf ",\"window\":"; hyprctl activewindow -j
         printf ",\"accent\":\"%s\"" "$(sed -n "s/^[[:space:]]*accent[[:space:]]*=[[:space:]]*.\(#[0-9a-fA-F]\{6\}\)[^0-9A-Za-z[:space:]].*/\1/p" "$theme/theme/colors.toml" 2>/dev/null | head -n 1)"
-        printf ",\"blocks\":\"%s\"}" "$(cut -f1,2 "${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/monitor-workspaces" 2>/dev/null | tr "\t\n" ":,")"
+        printf ",\"blocks\":\"%s\"}" "$({ cut -f1,2 "$state/monitors/workspaces" || cut -f1,2 "$state/monitor-workspaces"; } 2>/dev/null | tr "\t\n" ":,")"
         """#
         return "exec sh -c '\(script)'"
     }
@@ -133,6 +137,8 @@ enum HyprlandCommand {
         // What Omarchy's own shortcut does.
         case .focusWorkspace(let number, perMonitor: true): ["o.workspaces.focus(\(number))"]
         case .focusWorkspace(let number, perMonitor: false): [#"hl.dsp.focus({ workspace = "\#(number)" })"#]
+        // As Omarchy's own swipe has it.
+        case .stepWorkspace(let step): [#"hl.dsp.focus({ workspace = "r\#(step < 0 ? "" : "+")\#(step)" })"#]
         case .focusWindow(let id): [Self.focus(id)]
         case .moveWindow(let id, let number): [Self.move(id, to: number)]
         case .bringWindow(let id, let number):
@@ -164,7 +170,9 @@ enum HyprlandCommand {
     }
 
     private struct Answer: Decodable {
-        struct Place: Decodable { var id: Int }
+        /// Only a numbered workspace has a number. A scratchpad's or a named one's was negative before
+        /// Hyprland 0.57, which leaves it out.
+        struct Place: Decodable { var id: Int? }
         struct Client: Decodable {
             var address: String
             var mapped: Bool?
@@ -240,16 +248,16 @@ enum HyprlandCommand {
         guard let answer = try? JSONDecoder().decode(Answer.self, from: output) else { return nil }
         let monitor = answer.monitors.first(where: \.focused)
         let block = answer.block(of: monitor)
-        // Scratchpads have negative numbers. Another monitor's workspaces are not on this screen.
-        func number(_ id: Int) -> Int? {
-            guard id > 0 else { return nil }
+        // Another monitor's workspaces are not on this screen.
+        func number(_ id: Int?) -> Int? {
+            guard let id, id > 0 else { return nil }
             guard let block else { return id }
             let slot = id - block * 10
             return (1...10).contains(slot) ? slot : nil
         }
         let clients = answer.clients
             // An address goes back into a command line, so it has to be one.
-            .filter { $0.workspace.id > 0 && $0.mapped != false && isAddress($0.address) }
+            .filter { ($0.workspace.id ?? 0) > 0 && $0.mapped != false && isAddress($0.address) }
             .sorted { ($0.at ?? []).lexicographicallyPrecedes($1.at ?? []) }
         func named(_ clients: [Answer.Client]) -> [HyprlandState.Window] {
             let apps = clients.map { $0.isMessage ? String(localized: "Hyprland Message", bundle: #bundle) : appName(class: $0.class ?? "") }
@@ -261,7 +269,7 @@ enum HyprlandCommand {
                 return HyprlandState.Window(id: client.address, label: label, title: fullTitle, app: app == fullTitle ? nil : app, isMessage: client.isMessage)
             }
         }
-        let currentWorkspace = (monitor?.activeWorkspace.id).flatMap(number)
+        let currentWorkspace = number(monitor?.activeWorkspace.id)
         // Lost on another monitor's workspace is as lost as on this one's. They are brought to the
         // current one, so without it they stay on their own.
         let offScreen = currentWorkspace == nil ? [] : answer.offScreen(clients)
@@ -316,6 +324,8 @@ public final class HyprlandDesk: Desk {
     static let interval: Duration = .seconds(2)
     /// This long without an answer, a request is given up.
     static let patience: Duration = .seconds(8)
+    /// The same for whether it is locked, once the user waits for that: Omarchy's shell alone may take two seconds.
+    static let lockPatience: Duration = .seconds(5)
     /// How long a shortcut takes to reach the desktop and have its effect.
     static let shortcutDelay: Duration = .milliseconds(300)
 
@@ -381,6 +391,12 @@ public final class HyprlandDesk: Desk {
         request(.focusWorkspace(number, perMonitor: state?.block != nil))
     }
 
+    /// Counted by Hyprland: the workspace may have changed since the last look.
+    func step(by step: Int) {
+        state?.focusedWindow = nil
+        request(.stepWorkspace(step))
+    }
+
     func focus(_ window: HyprlandState.Window) {
         state?.focusedWindow = window.id
         request(.focusWindow(window.id))
@@ -436,6 +452,35 @@ public final class HyprlandDesk: Desk {
         line.look = look
         await look.value
         return state != nil
+    }
+
+    /// Whether the desktop is at its lock screen, asked just now. `nil` without a clear answer in time.
+    func lock(thoroughly: Bool = false, within patience: Duration = HyprlandDesk.patience) async -> HyprlandLock? {
+        await answer(within: patience) { try await $0.run(HyprlandLock.commandLine(thoroughly: thoroughly)) }.flatMap(HyprlandLock.init)
+    }
+
+    /// Whether it is the password of the user whose desktop this is. `nil` where the computer couldn't tell in time.
+    func check(password: String) async -> LinuxPassword.Verdict? {
+        guard let input = LinuxPassword.input(password) else { return nil }
+        return await answer(within: Self.patience) { try await $0.run(LinuxPassword.commandLine, input: input) }.flatMap(LinuxPassword.verdict)
+    }
+
+    /// What a command that changes nothing on the desktop printed. It waits for no other and holds none up.
+    private func answer(within patience: Duration, _ ask: @escaping @Sendable (any SSHSessionHandle) async throws -> Data) async -> Data? {
+        // Another would only wait behind the one that is stuck.
+        guard let line, line.overdue == 0 else { return nil }
+        let (answers, answer) = AsyncStream<Data?>.makeStream()
+        let asking = Task { [shell = line.shell] in _ = answer.yield(try? await ask(shell)) }
+        let waiting = Task { [clock] in
+            try await clock.sleep(for: patience)
+            answer.yield(nil)
+        }
+        defer {
+            asking.cancel()
+            waiting.cancel()
+        }
+        for await answer in answers { return line === self.line ? answer : nil }
+        return nil
     }
 
     private var isWatched: Bool { watchers > 0 && !isPaused }
@@ -568,6 +613,39 @@ public enum OmarchyShortcut: Sendable, CaseIterable {
         }
     }
 
+    static let nextWorkspace = Shortcut(id: "omarchy.nextWorkspace", title: String(localized: "Next Workspace", bundle: #bundle), category: .windows, modifiers: .leftCommand, key: .tab)
+    static let previousWorkspace = Shortcut(id: "omarchy.previousWorkspace", title: String(localized: "Previous Workspace", bundle: #bundle), category: .windows, modifiers: [.leftShift, .leftCommand], key: .tab)
+    /// The terminal that drops down from the top, since Omarchy 4.5.
+    static let console = Shortcut(id: "omarchy.console", title: String(localized: "Console", bundle: #bundle), category: .system, modifiers: .leftCommand, key: .graveAccent)
+
+    /// More of Omarchy's own shortcuts: those that have been the same in every Omarchy 4.
+    static let more: [Shortcut] = [
+        Shortcut(id: "omarchy.keybindings", title: String(localized: "Keybindings", bundle: #bundle), category: .system, modifiers: .leftCommand, key: .k),
+        Shortcut(id: "omarchy.clipboard", title: String(localized: "Clipboard Manager", bundle: #bundle), category: .system, modifiers: [.leftControl, .leftCommand], key: .v),
+        Shortcut(id: "omarchy.emojis", title: String(localized: "Emojis", bundle: #bundle), category: .system, modifiers: [.leftControl, .leftCommand], key: .e),
+        Shortcut(id: "omarchy.theme", title: String(localized: "Theme", bundle: #bundle), category: .system, modifiers: [.leftControl, .leftShift, .leftCommand], key: .space),
+        Shortcut(id: "omarchy.background", title: String(localized: "Background", bundle: #bundle), category: .system, modifiers: [.leftControl, .leftCommand], key: .space),
+        Shortcut(id: "omarchy.lock", title: String(localized: "Lock Screen", bundle: #bundle), category: .system, modifiers: [.leftControl, .leftCommand], key: .l),
+        Shortcut(id: "omarchy.system", title: String(localized: "System Menu", bundle: #bundle), category: .system, modifiers: .leftCommand, key: .escape),
+
+        Shortcut(id: "omarchy.browser", title: String(localized: "Browser", bundle: #bundle), category: .windows, modifiers: [.leftShift, .leftCommand], key: .returnOrEnter),
+        Shortcut(id: "omarchy.fileManager", title: String(localized: "File Manager", bundle: #bundle), category: .windows, modifiers: [.leftShift, .leftCommand], key: .f),
+        Shortcut(id: "omarchy.nextWindow", title: String(localized: "Next Window", bundle: #bundle), category: .windows, modifiers: .leftOption, key: .tab),
+        Shortcut(id: "omarchy.fullWidth", title: String(localized: "Full Width", bundle: #bundle), category: .windows, modifiers: [.leftOption, .leftCommand], key: .f),
+        Shortcut(id: "omarchy.popOut", title: String(localized: "Pop Window Out", bundle: #bundle), category: .windows, modifiers: .leftCommand, key: .o),
+        Shortcut(id: "omarchy.split", title: String(localized: "Change Split", bundle: #bundle), category: .windows, modifiers: .leftCommand, key: .j),
+        Shortcut(id: "omarchy.layout", title: String(localized: "Change Layout", bundle: #bundle), category: .windows, modifiers: .leftCommand, key: .l),
+        nextWorkspace,
+        previousWorkspace,
+        Shortcut(id: "omarchy.scratchpad", title: String(localized: "Scratchpad", bundle: #bundle), category: .windows, modifiers: .leftCommand, key: .s),
+        Shortcut(id: "omarchy.toScratchpad", title: String(localized: "Move to Scratchpad", bundle: #bundle), category: .windows, modifiers: [.leftOption, .leftCommand], key: .s),
+
+        Shortcut(id: "omarchy.screenshot", title: String(localized: "Screenshot", bundle: #bundle), category: .screenshots, modifiers: [], key: .printScreen),
+        Shortcut(id: "omarchy.screenRecording", title: String(localized: "Screen Recording", bundle: #bundle), category: .screenshots, modifiers: .leftOption, key: .printScreen),
+        Shortcut(id: "omarchy.copyText", title: String(localized: "Copy Text on Screen", bundle: #bundle), category: .screenshots, modifiers: [.leftControl, .leftCommand], key: .printScreen),
+        Shortcut(id: "omarchy.colorPicker", title: String(localized: "Color Picker", bundle: #bundle), category: .screenshots, modifiers: .leftCommand, key: .printScreen),
+    ]
+
     /// Super and a digit, for workspaces 1 to 10 (0). The others have no shortcut.
     static func workspace(_ number: Int) -> Shortcut? {
         let digits: [KeyCode] = [.digit1, .digit2, .digit3, .digit4, .digit5, .digit6, .digit7, .digit8, .digit9, .digit0]
@@ -592,6 +670,14 @@ final class ScriptedHyprland: Sendable {
     }
 
     struct Desk: Sendable {
+        var user = "demo"
+        var isLocked = false
+        /// Somebody has just entered a password at the lock screen.
+        var isChecking = false
+        /// How many are connected to its WayShare.
+        var viewers = 1
+        /// The user's password. `nil` where there is no tool to check it with.
+        var password: String?
         /// The monitor's block of ten where Omarchy numbers workspaces per monitor.
         var block: Int?
         var current = 1
@@ -613,8 +699,23 @@ final class ScriptedHyprland: Sendable {
         self.desk = Mutex(desk)
     }
 
+    /// Changes the desktop as somebody at it would.
+    func change(_ change: (inout Desk) -> Void) {
+        desk.withLock { change(&$0) }
+    }
+
+    func run(_ command: String, input: Data) -> Data {
+        guard command == LinuxPassword.commandLine else { return Data() }
+        let password = desk.withLock(\.password)
+        return Data("checked \(password.map { input == LinuxPassword.input($0) ? 0 : 7 } ?? 127)\n".utf8)
+    }
+
     func run(_ command: String) -> Data {
         desk.withLock { desk in
+            if command.contains("hyprctl locked") {
+                let shell = command.contains("omarchy-shell") ? #"{"authenticating":\#(desk.isChecking),"fingerprint":false}"# : "null"
+                return Data(#"{"user":"\#(desk.user)","viewers":\#(desk.viewers),"shell":\#(shell),"desktop":{"locked":\#(desk.isLocked)}}"#.utf8)
+            }
             for line in command.replacing("\\\"", with: "\"").split(separator: "\n") { Self.follow(line, on: &desk) }
             let answer: [String: Any] = [
                 "clients": desk.clients.enumerated().map { index, client in
@@ -635,6 +736,7 @@ final class ScriptedHyprland: Sendable {
     private static func follow(_ plain: Substring, on desk: inout Desk) {
         let workspace = plain.firstMatch(of: /focus\({ workspace = "(\d+)" }\)/).flatMap { Int($0.1) }
             ?? plain.firstMatch(of: /o\.workspaces\.focus\((\d+)\)/).flatMap { Int($0.1) }.map { (desk.block ?? 0) * 10 + $0 }
+            ?? plain.firstMatch(of: /focus\({ workspace = "r([+-]\d+)" }\)/).flatMap { Int($0.1) }.map { max(1, desk.current + $0) }
         if let workspace {
             desk.current = workspace
             desk.focused = desk.clients.first { $0.workspace == workspace }?.address

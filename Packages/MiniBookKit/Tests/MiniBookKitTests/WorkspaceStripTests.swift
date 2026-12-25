@@ -79,6 +79,26 @@ import Testing
         #expect(state.shownWorkspaces == [1, 2, 3, 4, 5])
     }
 
+    /// Hyprland 0.57 numbers only numbered workspaces. A window in the scratchpad, in the Quake console,
+    /// minimised to the dock or on a named workspace comes without one, and is no reason to lose the rest.
+    @Test(arguments: [("special", "special:scratchpad"), ("special", "special:minimized"), ("special", "special:qconsole"), ("named", "web")])
+    func windowsOnWorkspacesWithoutANumberAreLeftOut(type: String, name: String) throws {
+        func state(on current: String) throws -> HyprlandState {
+            try #require(HyprlandCommand.state(from: Data("""
+            {"clients":[{"address":"0xa","mapped":true,"at":[10,10],"size":[800,600],"workspace":{"address":"1","id":1,"type":"normal","name":"1"},"floating":false,"class":"foot","title":"a"},
+            {"address":"0xb","mapped":true,"at":[-9000,10],"size":[800,600],"workspace":{"address":"\(name)","type":"\(type)","name":"\(name)"},"floating":true,"class":"foot","title":"b"}],
+            "monitors":[{"name":"DP-1","focused":true,"activeWorkspace":\(current),"x":0,"y":0,"width":1920,"height":1080,"scale":1.0,"transform":0}],
+            "window":{"address":"0xb"},"accent":"#7aa2f7"}
+            """.utf8)))
+        }
+        let known = try state(on: #"{"address":"1","id":1,"type":"normal","name":"1"}"#)
+        #expect(known.currentWorkspace == 1 && known.windows.mapValues { $0.map(\.id) } == [1: ["0xa"]])
+        #expect(known.offScreen.isEmpty && known.accent != nil)
+        // Nor does a named workspace on screen take the others along.
+        let elsewhere = try state(on: #"{"address":"web","type":"named","name":"web"}"#)
+        #expect(elsewhere.currentWorkspace == nil && elsewhere.windows[1]?.count == 1)
+    }
+
     /// Hyprland's "not responding" dialogs were found tens of thousands of points to the left of the
     /// only monitor, where they filled the map with windows that could not be seen.
     @Test(arguments: [
@@ -165,6 +185,17 @@ import Testing
         ("accent_2 = \"#000000\"\naccent=\"#7aa2f7\"", nil, "#7aa2f7"), ("accent = \"#7aa2f7ff\"", nil, nil), ("accent = \"#7aa2f7 x\"", nil, nil), ("accent = \"teal\"", nil, nil),
         (nil, "accent = \"#7daea3\"", "#7daea3"), ("accent = \"#7aa2f7\"", "accent = \"#7daea3\"", "#7aa2f7"), ("cursor = \"#c0caf5\"", "accent = \"#7daea3\"", nil), (nil, nil, nil),
     ] as [(String?, String?, String?)]) func theCommandLineWorksInARealShell(shell: String, theme: (file: String?, older: String?, accent: String?)) throws {
+        try checkCommandLine(shell: shell, theme: theme, blocks: (2, nil), current: 1)
+    }
+
+    /// Omarchy 4.6 keeps the monitors' blocks in another file than 4.5, and moves them there. Omarchy 4.0
+    /// has none, as its monitors share their workspaces.
+    @Test(arguments: [(2, nil, 1), (nil, 2, 1), (2, 7, 1), (nil, nil, 21)] as [(Int?, Int?, Int)])
+    func theMonitorsBlockIsReadWhereverOmarchyKeepsIt(block: Int?, older: Int?, current: Int) throws {
+        try checkCommandLine(shell: "/bin/sh", theme: (nil, nil, nil), blocks: (block, older), current: current)
+    }
+
+    private func checkCommandLine(shell: String, theme: (file: String?, older: String?, accent: String?), blocks: (block: Int?, older: Int?), current: Int) throws {
         let home = FileManager.default.temporaryDirectory.appending(path: "omarchy-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: home) }
         let tools = home.appending(path: "bin"), omarchy = home.appending(path: ".local/state/omarchy")
@@ -187,7 +218,11 @@ import Testing
             ("monitors", #"[{"name":"DP-1","focused":true,"activeWorkspace":{"id":21}}]"#),
             ("activewindow", #"{"address":"0xa"}"#),
         ] { try Data(answer.utf8).write(to: home.appending(path: "\(name).json")) }
-        try Data("0\tHDMI-A-1\tOne monitor\n2\tDP-1\tAnother monitor\n".utf8).write(to: omarchy.appending(path: "monitor-workspaces"))
+        try FileManager.default.createDirectory(at: omarchy.appending(path: "monitors"), withIntermediateDirectories: true)
+        for (file, block) in [("monitor-workspaces", blocks.older), ("monitors/workspaces", blocks.block)] {
+            guard let block else { continue }
+            try Data("0\tHDMI-A-1\tOne monitor\n1\t\tOne unplugged\n\(block)\tDP-1\tAnother monitor\n".utf8).write(to: omarchy.appending(path: file))
+        }
         for (file, place) in [(theme.file, ".local/state"), (theme.older, ".config")] {
             guard let file else { continue }
             let folder = home.appending(path: "\(place)/omarchy/current/theme")
@@ -204,7 +239,7 @@ import Testing
         let output = try pipe.fileHandleForReading.readToEnd() ?? Data()
         process.waitUntilExit()
         let state = try #require(HyprlandCommand.state(from: output))
-        #expect(state.currentWorkspace == 1 && state.windows[1]?.map(\.title) == [#"it is a "test""#])
+        #expect(state.currentWorkspace == current && state.windows[current]?.map(\.title) == [#"it is a "test""#])
         #expect(state.accent?.hex == theme.accent)
         #expect(try String(contentsOf: home.appending(path: "dispatched"), encoding: .utf8) == #"hl.dsp.focus({ window = "address:0xa" })"#)
     }
@@ -603,6 +638,51 @@ private final class HeldFiles: FileTransfer {
         let last = try await docked(fixture)
         #expect(!last.showsWindows)
         last.disconnect()
+    }
+
+    private func swipe(_ model: SessionModel, _ dx: Double, _ dy: Double) {
+        model.setDeckLayout(DeckLayout(in: ViewSize(width: 657, height: 420)), showsKeys: false)
+        for (phase, moved, time) in [(TouchSample.Phase.began, 0.0, 1.0), (.moved, 1, 1.1), (.ended, 1, 1.2)] {
+            model.handleTouches((1...3).map {
+                TouchSample(id: $0, phase: phase, location: ViewPoint(x: 200 + Double($0) * 50 + dx * moved, y: 200 + dy * moved), timestamp: time)
+            }, on: .deck)
+        }
+    }
+
+    @Test func threeFingersSwipeAsOnTheDesktopsOwnTrackpad() async throws {
+        let mac = try Fixture()
+        let onMac = try await docked(mac)
+        for (dx, dy) in [(-60.0, 0.0), (60, 0), (0, -60), (0, 60)] { swipe(onMac, dx, dy) }
+        #expect(keys(mac.backend.sessions[0]) == [.leftControl, .rightArrow, .leftControl, .leftArrow, .leftControl, .upArrow, .leftControl, .downArrow])
+        onMac.disconnect()
+
+        let omarchy = try Fixture([Self.omarchy()])
+        let model = try await docked(omarchy)
+        for (dx, dy) in [(-60.0, 0.0), (60, 0), (0, -60), (0, 60)] { swipe(model, dx, dy) }
+        #expect(keys(omarchy.backend.sessions[0]) == [
+            .leftShift, .leftCommand, .tab, .leftCommand, .tab, .leftCommand, .graveAccent, .leftCommand, .space,
+        ])
+        model.disconnect()
+    }
+
+    @Test func withSSHSwipesGoToTheWorkspaceNextDoor() async throws {
+        let scripted = ScriptedHyprland()
+        let (fixture, _) = try Self.withSSH { $0.shell = { scripted.run($0) } }
+        let model = try await docked(fixture)
+        defer { model.disconnect() }
+        model.setShowsWindows(true)
+        try await trust(model)
+        for (dx, workspace) in [(-60.0, 1), (60, 2), (60, 3), (-60, 2)] {
+            swipe(model, dx, 0)
+            #expect(await model.desk.look())
+            #expect(model.desk.state?.currentWorkspace == workspace)
+        }
+        // Changed at the computer since the last look.
+        _ = scripted.run(HyprlandCommand.focusWorkspace(6, perMonitor: false).commandLine)
+        swipe(model, 60, 0)
+        #expect(await model.desk.look())
+        #expect(model.desk.state?.currentWorkspace == 7)
+        #expect(keys(fixture.backend.sessions[0]).isEmpty)
     }
 
     /// The combination was asked for, not what Omarchy does with it.
@@ -1221,6 +1301,7 @@ private final class HeldFiles: FileTransfer {
         model.setShowsWindows(true)
         try await waitUntil { model.banner != nil }
         #expect(!model.showsWindows && model.offersWindows)
+        #expect(model.files.signInFailure?.contains("SSHD") == true)
     }
 }
 

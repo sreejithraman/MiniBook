@@ -22,6 +22,9 @@ public protocol SSHSessionHandle: Sendable {
     /// Runs a command in the account's login shell and returns what it printed, whether or not it
     /// succeeded. Throws ``TransportError/closed`` only when the connection is gone.
     func run(_ command: String) async throws -> Data
+    /// The same for a command that reads `input`, which is for what must not show in a command line:
+    /// anyone on the computer can see those.
+    func run(_ command: String, input: Data) async throws -> Data
     /// Ends the connection and everything riding on it. Idempotent.
     func close() async
 }
@@ -38,6 +41,12 @@ public protocol SSHConnecting: Sendable {
     func connect(
         _ login: SSHLogin, prompts: any PromptHandler, hostKeys: any HostKeyStore
     ) async throws(SSHConnectionError) -> any SSHSessionHandle
+}
+
+extension SSHSessionHandle {
+    public func run(_ command: String, input: Data) async throws -> Data {
+        throw TransportError.unsupported(detail: "")
+    }
 }
 
 public struct LiveSSHSessionHandle: SSHSessionHandle {
@@ -59,6 +68,10 @@ public struct LiveSSHSessionHandle: SSHSessionHandle {
 
     public func run(_ command: String) async throws -> Data {
         try await connection.run(command, limit: 1 << 20).output
+    }
+
+    public func run(_ command: String, input: Data) async throws -> Data {
+        try await connection.run(command, input: input, limit: 1 << 20).output
     }
 
     public func close() async {
@@ -235,7 +248,7 @@ extension SSHConnectionError {
         case .unreachable(.timedOut):
             .tunnelServerUnreachable(detail: String(localized: "The SSH server at \(server) didn’t answer.", bundle: #bundle))
         case .unreachable(.refused):
-            .tunnelServerUnreachable(detail: String(localized: "The SSH server at \(server) refused the connection. Check that Remote Login is turned on.", bundle: #bundle))
+            .tunnelServerUnreachable(detail: String(localized: "The SSH server at \(server) refused the connection. Check that SSH is turned on. On a Mac, that’s Remote Login.", bundle: #bundle))
         case .unreachable(.unreachable(let detail)):
             .tunnelServerUnreachable(detail: detail.isEmpty
                 ? String(localized: "The SSH server at \(server) couldn’t be reached.", bundle: #bundle)
@@ -255,11 +268,15 @@ extension SSHConnectionError {
         }
     }
 
-    /// The failure of signing in for file access, for the Files panel.
-    public func fileAccessMessage(server: Endpoint) -> String {
+    /// The failure of signing in for file access, for the Files panel. `kind` is the computer's.
+    public func fileAccessMessage(server: Endpoint, on kind: ComputerKind? = nil) -> String {
         switch self {
         case .unreachable(.localNetworkDenied):
             ConnectionFailure.localNetworkMessage
+        case .unreachable(.refused) where kind == .omarchy:
+            String(localized: "“\(server.host)” refused the SSH connection. On Omarchy, turn on SSH in the Omarchy menu: Setup › Security › SSHD.", bundle: #bundle)
+        case .unreachable where kind == .omarchy:
+            String(localized: "“\(server.host)” didn’t answer over SSH. On Omarchy, turn on SSH in the Omarchy menu: Setup › Security › SSHD.", bundle: #bundle)
         case .unreachable(.refused):
             String(localized: "“\(server.host)” refused the SSH connection. Check that Remote Login is turned on.", bundle: #bundle)
         case .unreachable:
@@ -301,6 +318,8 @@ public final class ScriptedSSHConnector: SSHConnecting {
         public var files: (any FileTransfer)?
         /// Answers the commands run on the handed-out connections. Without it there is no shell.
         public var shell: (@Sendable (String) async throws -> Data)?
+        /// The same for the commands that are given an input.
+        public var shellWithInput: (@Sendable (String, Data) async throws -> Data)?
         public var delay: Duration = .zero
 
         public init() {}
@@ -312,6 +331,7 @@ public final class ScriptedSSHConnector: SSHConnecting {
         public let login: SSHLogin
         private let files: (any FileTransfer)?
         private let shell: (@Sendable (String) async throws -> Data)?
+        private let shellWithInput: (@Sendable (String, Data) async throws -> Data)?
         private let closed = Mutex(false)
 
         init(login: SSHLogin, server: Server) {
@@ -319,6 +339,7 @@ public final class ScriptedSSHConnector: SSHConnecting {
             self.login = login
             files = server.files
             shell = server.shell
+            shellWithInput = server.shellWithInput
         }
 
         public var isClosed: Bool { closed.withLock { $0 } }
@@ -334,6 +355,11 @@ public final class ScriptedSSHConnector: SSHConnecting {
         public func run(_ command: String) async throws -> Data {
             if isClosed { throw TransportError.closed }
             return try await shell?(command) ?? Data()
+        }
+
+        public func run(_ command: String, input: Data) async throws -> Data {
+            if isClosed { throw TransportError.closed }
+            return try await shellWithInput?(command, input) ?? Data()
         }
 
         public func close() async {

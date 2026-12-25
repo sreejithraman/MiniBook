@@ -6,15 +6,17 @@ import RemoteDesktopCore
 import SwiftUI
 import MiniBookKit
 
-/// Short numbered instructions for something that has to be done on the Mac or in Settings.
+/// Short numbered instructions for something that has to be done on the computer or in Settings.
 struct HelpSheet: View {
     let topic: HelpTopic
+    /// The computer's, where it is about one.
+    var kind: ComputerKind?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
             List {
-                ForEach(Array(topic.steps.enumerated()), id: \.offset) { index, step in
+                ForEach(Array(topic.steps(on: kind).enumerated()), id: \.offset) { index, step in
                     Label {
                         Text(step)
                     } icon: {
@@ -33,7 +35,7 @@ struct HelpSheet: View {
                     }
                 }
             }
-            .navigationTitle(topic.title)
+            .navigationTitle(topic.title(on: kind))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

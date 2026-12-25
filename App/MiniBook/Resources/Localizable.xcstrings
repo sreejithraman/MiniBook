@@ -3,7 +3,6 @@
   "strings" : {
     "" : {},
     "%@" : {},
-    "%@  %@" : {},
     "%@ %@" : {
       "comment" : "A saved computer’s name, after a picture of what kind of computer it is."
     },
@@ -197,6 +196,7 @@
     "Full Screen" : {},
     "Full screen" : {},
     "Getting ready…" : {},
+    "Getting Your Desktop Ready…" : {},
     "Getting Your Mac Ready…" : {},
     "Go to Window" : {},
     "Goes to this Space and brings it to the front" : {},
@@ -313,6 +313,7 @@
     "Other Window" : {},
     "Passphrase" : {},
     "Password" : {},
+    "Password for “%@” on “%@”" : {},
     "Password Security" : {},
     "Password typed. Press Return to send it." : {},
     "Password…" : {},
@@ -420,6 +421,7 @@
     "SSH Key" : {},
     "SSH Keys" : {},
     "SSH Keys…" : {},
+    "SSH must be turned on at “%@”, in the Omarchy menu: Setup › Security › SSHD." : {},
     "SSH Password" : {},
     "SSH Port" : {},
     "SSH Server" : {},
@@ -460,6 +462,8 @@
     "The key couldn’t be changed." : {},
     "The key is stored in the Secure Enclave. It can’t be backed up, moved or restored in any way: if this device is lost, erased or replaced, the key is gone." : {},
     "The Mac Didn’t Answer" : {},
+    "The password this user unlocks the computer with. MiniBook types it at the lock screen, and you press Return." : {},
+    "The password this user unlocks the computer with. MiniBook types it at the lock screen, and you press Return. It’s saved once it has worked." : {},
     "The user name or password is incorrect." : {},
     "This App" : {},
     "This demo runs entirely on your device." : {},
@@ -493,6 +497,7 @@
     "Types the password for “%@”." : {},
     "Typing" : {},
     "Typing the last words…" : {},
+    "Unlock" : {},
     "Upload" : {},
     "Use Full Tailscale Name" : {},
     "Use SSH Tunnel" : {},

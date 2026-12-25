@@ -29,6 +29,10 @@ made from the section for its version, so write entries as plain text for tester
   was asleep or you had just connected. MiniBook now wakes the Mac first, which can take up to ten
   seconds, and shows "Getting Your Mac Ready…" meanwhile. Typing, tapping the desktop or switching
   displays cancels it.
+- MiniBook now offers Unlock on an Omarchy desktop at its lock screen too, if Show Windows is on. The
+  first time, it asks for the password you unlock that computer with, which isn't the one you connect
+  with. MiniBook types it, you press Return, and it's saved once it has worked. To try it: turn on Show
+  Windows, lock the desktop and tap Unlock.
 - Fixed: on a Mac, ⌥ with a letter or number typed the plain character. Now you get what the Mac's own
   keyboard types, such as @ from ⌥L on a German Mac, and ⌥E then E gives é. To try it: turn on ⌥ and tap C
   for ç. Works with most keyboard layouts in Latin letters, but not yet with punctuation.
@@ -101,11 +105,27 @@ made from the section for its version, so write entries as plain text for tester
 - Fixed: on a Mac with two displays, a quick second tap on another Space could be ignored while the
   pointer was still moving to the first one's display. The Mac now goes to the last Space you tapped,
   and MiniBook tells you if it couldn't get there.
+- Fixed: on the latest Omarchy, your workspaces and windows disappeared from MiniBook as soon as a window
+  was in the scratchpad, minimized to the dock or in the console. (Omarchy with Hyprland 0.57 or later.)
+- Fixed: with more than one monitor on Omarchy 4.6 or later, the second one's workspaces were numbered
+  from 11 in MiniBook. They are 1 to 10 again, as in Omarchy's own bar.
+- On an Omarchy desktop, Keyboard Shortcuts in More now lists Omarchy's own shortcuts, such as
+  Keybindings, Clipboard Manager and Scratchpad, instead of a Mac's. With a keyboard attached to an iPad,
+  so does the menu bar.
+- On an Omarchy desktop, swiping with three fingers on the trackpad now does what it does on Omarchy 4.6's
+  own: right for the next workspace, left for the previous one, up for the console and down for the
+  Omarchy menu. Before, it sent a Mac's shortcuts. The console needs Omarchy 4.5 or later.
+- If SSH is turned off on an Omarchy desktop, MiniBook now says where to turn it on there, instead of
+  asking you to check Remote Login, which only a Mac has.
+- On an Omarchy desktop, the toolbar's Launcher button is now called Apps, as in Omarchy, with a grid
+  instead of a magnifying glass.
 - On an Omarchy desktop, the button that changes workspace and the button for the Workspaces page no
   longer look the same. The first shows # until MiniBook knows your workspace's number, and until
   then VoiceOver calls it Workspace Switcher.
 - If a computer's settings or one of its passwords can't be saved, MiniBook now says which, and keeps
   what you typed so that you can try again.
+- Fixed: if you saved a separate password for SSH, MiniBook now uses it right away when it signs in to
+  show windows, apps or files.
 - If you turn on Require Face ID for a computer and type a new password over the saved one before
   saving, MiniBook asks for Face ID once.
 - App icons on the Apps page now show at once when you connect to a saved Mac again, instead of loading each
