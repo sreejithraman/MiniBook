@@ -230,6 +230,12 @@ public final class ComputerEditorModel: Identifiable {
         resolved().remoteDesktopRoute == original.remoteDesktopRoute ? kind : nil
     }
 
+    /// The colour Automatic gives the computer in the Computers widget, under the same condition.
+    public var automaticColor: DesktopColor {
+        let isHere = resolved().remoteDesktopRoute == original.remoteDesktopRoute
+        return (isHere ? repository.accent(configuration.id) : nil) ?? .standard(for: configuration.chosenKind ?? automaticKind)
+    }
+
     // MARK: Intents
 
     /// Asks the device owner once, then shows the saved passwords in their fields. Returns whether

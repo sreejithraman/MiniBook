@@ -44,6 +44,22 @@ final class ComputerKindTests: XCTestCase {
     }
 
     @MainActor
+    func testChoosingAWidgetColor() {
+        let app = XCUIApplication.minibook()
+        let card = app.buttons["computer-Studio Mac"].waitToExist()
+        _ = openIcon(of: card, in: app)
+        XCTAssertTrue(app.buttons["computer-color-automatic"].isSelected)
+        app.buttons["computer-color-yellow"].tap()
+        XCTAssertTrue(app.buttons["computer-color-yellow"].isSelected)
+        XCTAssertFalse(app.buttons["computer-color-automatic"].isSelected)
+        app.buttons["Save"].tap()
+        XCTAssertTrue(app.buttons["Save"].waitForNonExistence(timeout: 5))
+
+        _ = openIcon(of: card, in: app)
+        XCTAssertTrue(app.buttons["computer-color-yellow"].isSelected)
+    }
+
+    @MainActor
     private func openIcon(of card: XCUIElement, in app: XCUIApplication) -> XCUIElement {
         card.press(forDuration: 1.0)
         app.buttons["Edit"].waitToExist().tap()

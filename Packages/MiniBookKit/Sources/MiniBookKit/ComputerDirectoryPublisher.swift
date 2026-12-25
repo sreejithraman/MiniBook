@@ -12,7 +12,7 @@ extension ComputerRepository {
             computer.configuration.map {
                 ComputerSummary(
                     id: $0.id, name: $0.displayName, kind: $0.chosenKind ?? computer.kindRaw.flatMap(ComputerKind.init(rawValue:)),
-                    lastConnected: computer.lastConnected
+                    color: $0.chosenColor?.color ?? accent($0.id), lastConnected: computer.lastConnected
                 )
             }
         })

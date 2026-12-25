@@ -67,6 +67,7 @@ public struct ComputerConfiguration: Sendable, Hashable, Codable, Identifiable {
     private var wakeOnLAN: String?
     /// Saved as text for the same reason: a kind added later must still load here.
     private var icon: String?
+    private var color: String?
 
     /// How the computer's saved passwords are kept (the remote-desktop one and its SSH ones), and
     /// the marks kept beside them. Never in iCloud Keychain, since the computer is not either.
@@ -102,6 +103,13 @@ public struct ComputerConfiguration: Sendable, Hashable, Codable, Identifiable {
     public var chosenKind: ComputerKind? {
         get { icon.flatMap(ComputerKind.init(rawValue:)) }
         set { icon = newValue?.rawValue }
+    }
+
+    /// The colour the user gave the computer in the Computers widget. `nil` is Automatic: its theme's or
+    /// accent colour as far as MiniBook knows it, or its kind's.
+    public var chosenColor: ComputerColor? {
+        get { color.flatMap(ComputerColor.init(rawValue:)) }
+        set { color = newValue?.rawValue }
     }
 
     /// Whether a hardware address may be filled in for the computer: it never had one. One the
@@ -142,6 +150,7 @@ public struct ComputerConfiguration: Sendable, Hashable, Codable, Identifiable {
         take(\.awayAddress)
         take(\.wakeOnLAN)
         take(\.icon)
+        take(\.color)
     }
 
     /// Fit This Device: ask for a Retina (2x) display wherever the Mac makes one for the pane's
