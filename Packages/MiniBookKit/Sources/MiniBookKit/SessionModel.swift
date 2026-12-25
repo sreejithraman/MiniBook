@@ -607,9 +607,21 @@ public final class SessionModel: Identifiable {
         let (streams, computerID) = (dependencies.recentStreams, computer.id)
         var ladder = dependencies.ladder
         ladder.ownStream = OwnStreamWait(mayBeOwn: { streams.mayLinger(with: computerID, at: clock.uptime) }, clock: clock)
-        let connector = RouteConnector(
+        // Only for someone who has just asked to see the desktop: a poor connection must not keep a locked
+        // computer's display on.
+        let wakesDisplay = mayWake && reconnectAttempt == nil && kind?.isMac != true
+        ladder.wakesDisplay = wakesDisplay
+        var connector = RouteConnector(
             ladder: ladder, network: dependencies.network, clock: clock, allowsUnverifiedIdentity: allowsUnverifiedIdentity
         )
+        if wakesDisplay, wantsWindows, !computer.tunnel.isEnabled, let ssh = ladder.ssh {
+            // The sign-in that brings the windows once connected, a little sooner.
+            connector.wakeDisplay = { [computer] route in
+                var target = (route.kind == .away ? route.configuration : computer).fileAccessTarget
+                target.address = Endpoint(host: route.configuration.host, port: target.server.port)
+                return await DisplayWake.run(at: target, with: ssh, answers: broker, clock: clock)
+            }
+        }
         // Back ends report progress from any thread. A stream keeps the steps in the order they
         // were reported, which separate hops to the main actor would not guarantee.
         let (steps, progress) = AsyncStream<ConnectionPhase>.makeStream(bufferingPolicy: .bufferingNewest(16))
@@ -755,6 +767,11 @@ public final class SessionModel: Identifiable {
     }
 
     private func connectionFailed(_ failure: ConnectionFailure, reconnectAttempt: Int?) {
+        var failure = failure
+        if case .closedUnanswered(let host) = failure, kind?.isMac == true {
+            // A Mac answers with its display off.
+            failure = .unreachable(host: host, detail: String(localized: "The Mac closed the connection.", bundle: #bundle))
+        }
         if failure == .cancelled {
             // Only a user's cancel gets here; a superseded attempt is filtered by its token.
             reconnectAttempt == nil ? close() : (phase = .ended(.connectionLost(detail: "")))
@@ -809,6 +826,7 @@ public final class SessionModel: Identifiable {
         let events = session.events()
         info = session.info
         setFeatures(SessionFeatures(session.capabilities))
+        owesDisplayTouch = false
         hasFirstFrame = false
         forgetPasswordRequest()
         isRemoteScreenLocked = session.isRemoteScreenLocked
@@ -866,6 +884,12 @@ public final class SessionModel: Identifiable {
                 self.handle(event)
             }
         })
+        if let displayWake = outcome.displayWake {
+            sessionTasks.append(Task { [weak self] in
+                guard await displayWake.value == .turnedOn, let self, self.attempt == token else { return }
+                self.owesDisplayTouch = true
+            })
+        }
         let cursor = session.cursor()
         sessionTasks.append(Task { [weak self] in
             var seen: UInt64 = 0
@@ -1159,8 +1183,15 @@ public final class SessionModel: Identifiable {
         })
     }
 
+    /// The display was turned on without a key, and the desktop may turn it off again only some time
+    /// after the last one.
+    @ObservationIgnored private var owesDisplayTouch = false
+
     private func noteScreen(isDark: Bool) {
-        if sleepingScreen.note(isDark: isDark, at: dependencies.clock.uptime) { tapShift() }
+        if sleepingScreen.note(isDark: isDark, at: dependencies.clock.uptime) || owesDisplayTouch {
+            owesDisplayTouch = false
+            tapShift()
+        }
         if isRemoteScreenAsleep != sleepingScreen.isReported { isRemoteScreenAsleep = sleepingScreen.isReported }
     }
 
