@@ -327,6 +327,11 @@ final class ScriptedMac: Sendable {
         var elapsedMicroseconds: UInt32 {
             block.dropFirst(6).prefix(4).reduce(0) { $0 << 8 | UInt32($1) }
         }
+
+        /// The key code the Mac is told to post, where it is told one.
+        var keyCode: UInt16? {
+            flags == EncryptedInputEvent.keyCodeFlags ? block.suffix(2).reduce(0) { $0 << 8 | UInt16($1) } : nil
+        }
     }
 
     struct Record: Sendable {
@@ -431,6 +436,19 @@ final class ScriptedMac: Sendable {
     /// Says where the Mac's pointer is now (encoding `0x44c`), in framebuffer pixels.
     func sendCursorPosition(x: Int, y: Int) {
         send(Self.update(rectangles: [(x, y, 0, 0, Encoding.appleCursorPosition.rawValue, Data())]))
+    }
+
+    /// Says which input source the Mac uses (encoding `0x455`).
+    func sendKeyboardSource(_ id: String) {
+        var source = WireWriter()
+        source.u16(1)
+        source.u32(0)
+        source.u16(UInt16(id.utf8.count))
+        source.bytes(Data(id.utf8))
+        var body = WireWriter()
+        body.u16(UInt16(source.data.count))
+        body.bytes(source.data)
+        send(Self.update(rectangles: [(0, 0, 0, 0, Encoding.appleKeyboardSource.rawValue, body.data)]))
     }
 
     static let ownDragToken: UInt32 = 1
