@@ -69,7 +69,8 @@ final class ComputerKindTests: XCTestCase {
     @MainActor
     private func choose(_ title: String, in app: XCUIApplication) {
         app.buttons["computer-icon"].tap()
-        app.buttons[title].waitToExist().tap()
+        // The widget colors have an Automatic too.
+        app.buttons.matching(NSPredicate(format: "label == %@ AND NOT identifier BEGINSWITH 'computer-color-'", title)).firstMatch.waitToExist().tap()
         app.buttons["Save"].tap()
         XCTAssertTrue(app.buttons["Save"].waitForNonExistence(timeout: 5))
     }
