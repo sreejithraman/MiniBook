@@ -198,7 +198,7 @@ struct RemoteDisplayStage: View {
                             UnlockControl(session: session, offer: unlockOffer)
                                 .transition(.move(edge: .top).combined(with: .opacity))
                         } else if session.isWaitingToTypePassword {
-                            PasswordWait().transition(.opacity)
+                            PasswordWait(isMac: !session.callsCommandSuper).transition(.opacity)
                         }
                     }
                     .padding(.horizontal, edge == .left || edge == .right ? 60 : 16)

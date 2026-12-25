@@ -114,7 +114,7 @@ public enum ScenarioCatalog {
         "unreachable-tailscale", "hp-unavailable",
         "fallback", "unreliable-network", "fit-to-device", "busy", "tunnel-failed", "local-network-denied", "drop",
         "remote-closed", "files-send-only", "file-drag", "remote-drag", "omarchy", "omarchy-crowded", "omarchy-hidden", "omarchy-new", "omarchy-asleep", "omarchy-theme",
-        "showcase",
+        "omarchy-locked", "showcase",
         "mac-apps", "mac-spaces-one", "mac-spaces-eight", "mac-spaces-displays", "mac-spaces-backup", "mac-spaces-off", "mac-accent",
         "locked", "locked-asleep",
     ]
@@ -312,12 +312,13 @@ public enum ScenarioCatalog {
                 scenario.fileDrags?.automaticDrag = (.seconds(1), [movie, "/Users/demo/Documents/Readme.txt"])
             }
             return ScenarioSetup(scenario)
-        case "omarchy", "omarchy-crowded", "omarchy-hidden", "omarchy-new", "omarchy-asleep", "omarchy-theme":
+        case "omarchy", "omarchy-crowded", "omarchy-hidden", "omarchy-new", "omarchy-asleep", "omarchy-theme", "omarchy-locked":
             // A Linux desktop shared by WayShare: workspaces and windows on the laptop deck. "omarchy-new"
             // does not know this device's SSH key yet, and "omarchy-asleep" is locked: its screen goes black.
             // "omarchy-crowded" has more windows on its workspaces than their cards have room for.
             // "omarchy-hidden" has windows minimized and in the scratchpad.
-            // "omarchy-theme" has a theme with a colour of its own.
+            // "omarchy-theme" has a theme with a colour of its own. "omarchy-locked" locks a moment after
+            // connecting, and unlocks for its user's password, "linux", and Return.
             if name == "omarchy-asleep" { scenario.displaysSleepAfter = .seconds(8) }
             scenario.desktopEnvironment = .hyprland
             scenario.remoteName = "Omarchy"
@@ -350,7 +351,10 @@ public enum ScenarioCatalog {
                 ]
             }
             if name == "omarchy-theme" { desk.accent = "#7aa2f7" }
-            setup.hyprland = ScriptedHyprland(desk)
+            if name == "omarchy-locked" { desk.password = "linux" }
+            let hyprland = ScriptedHyprland(desk)
+            setup.hyprland = hyprland
+            if name == "omarchy-locked" { setup.lockScreen = ScriptedLockScreen(password: "linux", desktop: hyprland) }
             return setup
         case "mac-apps", "mac-spaces-one", "mac-spaces-eight", "mac-spaces-displays", "mac-spaces-backup", "mac-spaces-off", "mac-accent":
             // A Mac with Remote Login on: its Spaces and running apps on the Apps page, once signed in

@@ -370,10 +370,10 @@ public final class SSHConnection: Sendable {
 
     /// Runs a command in the account's login shell. Throws ``TransportError/closed`` only when the
     /// connection itself is gone, and another error when just this command could not be run or
-    /// printed more than `limit` bytes.
-    public func run(_ command: String, limit: Int = .max) async throws -> (output: Data, errors: Data, status: Int32) {
+    /// printed more than `limit` bytes. `input`, something short, is what the command reads.
+    public func run(_ command: String, input: Data? = nil, limit: Int = .max) async throws -> (output: Data, errors: Data, status: Int32) {
         do {
-            let result = try await session.run(command, limit: limit)
+            let result = try await session.run(command, input: input, limit: limit)
             return (result.standardOutput, result.standardError, result.exitStatus)
         } catch SSHError.transportClosed, SSHError.transportFailed, SSHError.disconnected {
             throw TransportError.closed

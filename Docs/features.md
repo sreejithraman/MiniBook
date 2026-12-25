@@ -33,6 +33,9 @@ MiniBook shows you the command to add the key before running it in a terminal on
 A locked desktop turns its display off, and WayShare can’t share it until the display is on. MiniBook
 turns it on over SSH, if you connect through SSH or have used Show Windows. It doesn’t unlock anything.
 
+With SSH, MiniBook also offers **Unlock** while the desktop is at its lock screen. It asks once for the
+password you unlock that computer with, then types it. You press Return.
+
 ## Connections and files
 
 - **VNC.** Connect to VNC servers through LibVNCClient. Use Full quality or choose Adaptive to

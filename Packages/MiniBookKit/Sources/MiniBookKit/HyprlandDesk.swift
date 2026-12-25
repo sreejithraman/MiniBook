@@ -392,6 +392,8 @@ public final class HyprlandDesk: Desk {
     static let interval: Duration = .seconds(2)
     /// This long without an answer, a request is given up.
     static let patience: Duration = .seconds(8)
+    /// The same for whether it is locked, once the user waits for that: Omarchy's shell alone may take two seconds.
+    static let lockPatience: Duration = .seconds(5)
     /// How long a shortcut takes to reach the desktop and have its effect.
     static let shortcutDelay: Duration = .milliseconds(300)
 
@@ -525,6 +527,35 @@ public final class HyprlandDesk: Desk {
         line.look = look
         await look.value
         return state != nil
+    }
+
+    /// Whether the desktop is at its lock screen, asked just now. `nil` without a clear answer in time.
+    func lock(thoroughly: Bool = false, within patience: Duration = HyprlandDesk.patience) async -> HyprlandLock? {
+        await answer(within: patience) { try await $0.run(HyprlandLock.commandLine(thoroughly: thoroughly)) }.flatMap(HyprlandLock.init)
+    }
+
+    /// Whether it is the password of the user whose desktop this is. `nil` where the computer couldn't tell in time.
+    func check(password: String) async -> LinuxPassword.Verdict? {
+        guard let input = LinuxPassword.input(password) else { return nil }
+        return await answer(within: Self.patience) { try await $0.run(LinuxPassword.commandLine, input: input) }.flatMap(LinuxPassword.verdict)
+    }
+
+    /// What a command that changes nothing on the desktop printed. It waits for no other and holds none up.
+    private func answer(within patience: Duration, _ ask: @escaping @Sendable (any SSHSessionHandle) async throws -> Data) async -> Data? {
+        // Another would only wait behind the one that is stuck.
+        guard let line, line.overdue == 0 else { return nil }
+        let (answers, answer) = AsyncStream<Data?>.makeStream()
+        let asking = Task { [shell = line.shell] in _ = answer.yield(try? await ask(shell)) }
+        let waiting = Task { [clock] in
+            try await clock.sleep(for: patience)
+            answer.yield(nil)
+        }
+        defer {
+            asking.cancel()
+            waiting.cancel()
+        }
+        for await answer in answers { return line === self.line ? answer : nil }
+        return nil
     }
 
     private var isWatched: Bool { watchers > 0 && !isPaused }
@@ -726,6 +757,14 @@ final class ScriptedHyprland: Sendable {
     }
 
     struct Desk: Sendable {
+        var user = "demo"
+        var isLocked = false
+        /// Somebody has just entered a password at the lock screen.
+        var isChecking = false
+        /// How many are connected to its WayShare.
+        var viewers = 1
+        /// The user's password. `nil` where there is no tool to check it with.
+        var password: String?
         /// The monitor's block of ten where Omarchy numbers workspaces per monitor.
         var block: Int?
         var current = 1
@@ -749,8 +788,23 @@ final class ScriptedHyprland: Sendable {
         self.desk = Mutex(desk)
     }
 
+    /// Changes the desktop as somebody at it would.
+    func change(_ change: (inout Desk) -> Void) {
+        desk.withLock { change(&$0) }
+    }
+
+    func run(_ command: String, input: Data) -> Data {
+        guard command == LinuxPassword.commandLine else { return Data() }
+        let password = desk.withLock(\.password)
+        return Data("checked \(password.map { input == LinuxPassword.input($0) ? 0 : 7 } ?? 127)\n".utf8)
+    }
+
     func run(_ command: String) -> Data {
         desk.withLock { desk in
+            if command.contains("hyprctl locked") {
+                let shell = command.contains("omarchy-shell") ? #"{"authenticating":\#(desk.isChecking),"fingerprint":false}"# : "null"
+                return Data(#"{"user":"\#(desk.user)","viewers":\#(desk.viewers),"shell":\#(shell),"desktop":{"locked":\#(desk.isLocked)}}"#.utf8)
+            }
             for line in command.replacing("\\\"", with: "\"").split(separator: "\n") { Self.follow(line, on: &desk) }
             let answer: [String: Any] = [
                 "clients": desk.clients.enumerated().map { index, client in

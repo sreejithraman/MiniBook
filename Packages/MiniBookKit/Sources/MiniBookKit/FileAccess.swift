@@ -90,6 +90,7 @@ public final class FileAccessModel {
     @ObservationIgnored private let prompts: any PromptHandler
     @ObservationIgnored private let access: SecretAccess
     @ObservationIgnored private let accountCredentials: () -> (username: String, password: String)?
+    @ObservationIgnored private let hasOwnPassword: (PromptContext) -> Bool
     @ObservationIgnored private let onSignedIn: () -> Void
     @ObservationIgnored private let onRefused: (PromptContext) -> Void
 
@@ -116,6 +117,8 @@ public final class FileAccessModel {
     ///   - prompts: Asked about host keys, passwords and passphrases while signing in.
     ///   - accountCredentials: The account and password already used for remote desktop this
     ///     session, if known. Tried first, so that signing in to the same account asks nothing.
+    ///   - hasOwnPassword: Whether `prompts` has a password for this very sign-in. It is used instead: a
+    ///     wrong one would count as a failed sign-in on the computer.
     ///   - access: Unlocks an SSH key that requires the device owner.
     ///   - onSignedIn: Called when signing in succeeded: what was typed on the way was right.
     ///   - onRefused: Called when the server did not accept the login: what was typed was wrong.
@@ -124,6 +127,7 @@ public final class FileAccessModel {
         prompts: any PromptHandler,
         access: SecretAccess = .denied,
         accountCredentials: @escaping () -> (username: String, password: String)? = { nil },
+        hasOwnPassword: @escaping (PromptContext) -> Bool = { _ in false },
         onSignedIn: @escaping () -> Void = {},
         onRefused: @escaping (PromptContext) -> Void = { _ in }
     ) {
@@ -131,6 +135,7 @@ public final class FileAccessModel {
         self.prompts = prompts
         self.access = access
         self.accountCredentials = accountCredentials
+        self.hasOwnPassword = hasOwnPassword
         self.onSignedIn = onSignedIn
         self.onRefused = onRefused
     }
@@ -143,6 +148,7 @@ public final class FileAccessModel {
             prompts: broker,
             access: broker.secretAccess,
             accountCredentials: { [weak broker] in broker?.knownCredentials(for: .remoteDesktop(host: "")) },
+            hasOwnPassword: { [weak broker] in broker?.hasPassword(for: $0) ?? false },
             onSignedIn: { [weak broker] in broker?.connectionSucceeded() },
             onRefused: { [weak broker] in broker?.loginRefused(in: $0) }
         )
@@ -228,8 +234,9 @@ public final class FileAccessModel {
         if target.username.trimmingCharacters(in: .whitespaces).isEmpty, let known, !known.username.isEmpty {
             target.username = known.username
         }
+        let purpose = PromptContext.fileAccess(host: target.server.host)
         // The remote-desktop password is the SSH password only if it is the same account.
-        let preset = known.flatMap { $0.username == target.username && !$0.password.isEmpty ? $0.password : nil }
+        let preset = hasOwnPassword(purpose) ? nil : known.flatMap { $0.username == target.username && !$0.password.isEmpty ? $0.password : nil }
         failure = nil
         wasTurnedDown = false
         wasRefused = false
@@ -237,7 +244,6 @@ public final class FileAccessModel {
         let token = generation
         let prompts = CurrentSignInPrompts(prompts: prompts) { [weak self] in self?.generation == token }
         let access = access
-        let purpose = PromptContext.fileAccess(host: target.server.host)
         signInTask = Task { [weak self] in
             let result: Result<any SSHSessionHandle, SSHConnectionError>
             do throws(SSHConnectionError) {

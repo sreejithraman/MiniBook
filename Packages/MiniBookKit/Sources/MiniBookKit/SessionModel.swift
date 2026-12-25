@@ -124,12 +124,17 @@ public final class SessionModel: Identifiable {
     public private(set) var isRemoteSecureInputActive = false {
         didSet { if isRemoteSecureInputActive { cancelDictation() } }
     }
-    /// The Mac's screen was locked with this user's session on it when last asked over the connection that
-    /// shows its apps. Unlike ``isRemoteScreenLocked`` it can be out of date: see ``answerUnlockOffer()``.
+    /// The Mac's screen was locked with this user's session on it, or the Hyprland desktop was, when last asked
+    /// over the connection that shows its apps or windows. Unlike ``isRemoteScreenLocked`` it can be out of
+    /// date: see ``answerUnlockOffer()``.
     private(set) var isLockedAtItsScreen = false {
         didSet { if isLockedAtItsScreen { cancelDictation() } }
     }
     @ObservationIgnored private var lockWatch: Task<Void, Never>?
+    /// The user whose Hyprland desktop is at its lock screen, when last asked.
+    @ObservationIgnored private var lockedUser: String?
+    /// Its password was typed there, and it hasn't been unlocked since.
+    @ObservationIgnored private var isLockScreenPasswordTyped = false
     @ObservationIgnored private var secureInputSettling: Task<Void, Never>?
     /// When a password field that had kept focus just lost it, unanswered.
     @ObservationIgnored private var secureInputLost: Double?
@@ -145,6 +150,8 @@ public final class SessionModel: Identifiable {
     @ObservationIgnored private var lockedScreenChanges = 0
     /// The one attempt to type the computer's own password that may be under way.
     private var loginPasswordTurn: Int?
+    /// What answers the offer, which may be asking the person for the password.
+    @ObservationIgnored private var unlockAnswer: Task<Void, Never>?
     @ObservationIgnored private var loginPasswordTurns = 0
     var isAnsweringUnlockOffer: Bool { loginPasswordTurn != nil }
     /// The computer's own password is typed as soon as the remote machine takes it, which can be ten seconds if
@@ -1954,7 +1961,8 @@ public final class SessionModel: Identifiable {
         if cancelledSwitchOffset != nil { releaseAllInput(notifyingRemote: true) }
         // The microphone is not left listening for a screen nobody sees, nor a password typed there.
         cancelDictation()
-        cancelLoginPassword()
+        // The person may be fetching the password from another app.
+        if !prompts.isAskingForLockScreenPassword { cancelLoginPassword() }
         // Not even Picture in Picture shows the windows' names.
         for desk in desks { desk.setPaused(true) }
         holdWindowSignIn()
@@ -3843,10 +3851,13 @@ public final class SessionModel: Identifiable {
     /// the password field is up, and when the remote machine stops asking or the session drops.
     public var unlockOffer: UnlockOffer? {
         guard let reason = passwordRequest else { return nil }
-        // Last, since it can read the Keychain.
-        guard !isPasswordRequestAnswered, loginPasswordTurn == nil, !uiState.isPasswordEntryPresented, hasLoginPassword else { return nil }
+        // What can read the Keychain comes last.
+        guard !isPasswordRequestAnswered, loginPasswordTurn == nil, !uiState.isPasswordEntryPresented else { return nil }
         // Read even if it isn't needed yet: a passcode set later can make it so.
         let ownerCheck = ownerCheck
+        // One not known yet is asked for.
+        if lockedUser != nil { return UnlockOffer(reason: reason, ownerCheck: prompts.lockScreenRequiresOwner ? ownerCheck : nil) }
+        guard hasLoginPassword else { return nil }
         return UnlockOffer(reason: reason, ownerCheck: prompts.requiresOwner ? ownerCheck : nil)
     }
 
@@ -3898,6 +3909,10 @@ public final class SessionModel: Identifiable {
         lastSecureInput = nil
         lockWatch?.cancel()
         lockWatch = nil
+        unlockAnswer?.cancel()
+        unlockAnswer = nil
+        lockedUser = nil
+        isLockScreenPasswordTyped = false
         isRemoteScreenLocked = false
         isLockedAtItsScreen = false
         isRemoteSecureInputActive = false
@@ -3919,6 +3934,8 @@ public final class SessionModel: Identifiable {
     private func watchForLockedScreen(after delay: Duration = .zero) {
         lockWatch?.cancel()
         lockWatch = nil
+        guard !canAskHyprland else { return watchHyprlandsLock(after: delay) }
+        lockedUser = nil
         guard canAskWhetherLocked else {
             // What the Mac says by itself counts again.
             settleDoubt()
@@ -4004,7 +4021,7 @@ public final class SessionModel: Identifiable {
 
     /// Asks the Mac about its lock screen, and gets that ready for a password if it is up. `nil` without a clear
     /// answer.
-    private func readyLockScreen(as user: String, for turn: Int) async -> MacConsole.Lock? {
+    private func readyLockScreen(as user: String, for turn: Int) async -> ScreenLock? {
         var changes = lockedScreenChanges
         var lock = await macDesk.screenLock(for: user, within: Self.lockPatience)
         // What the Mac said meanwhile is newer than its answer.
@@ -4079,17 +4096,24 @@ public final class SessionModel: Identifiable {
     /// still says that it is locked or asks for a password. Where it can be asked, that decides, since what it
     /// says by itself comes some tenths of a second late. Without a clear answer the offer goes. If the Mac just
     /// doesn't wake up, the offer stays.
+    ///
+    /// The user of a Hyprland desktop is asked for the password the first time.
     public func answerUnlockOffer() {
         guard unlockOffer != nil, let turn = beginLoginPassword() else { return }
-        let user = prompts.loginUsername
-        Task { [weak self] in
-            let password = await self?.prompts.loginPassword()
+        // Of a Hyprland desktop, whose password isn't the remote desktop's.
+        let desktopUser = lockedUser, user = desktopUser ?? prompts.loginUsername
+        unlockAnswer = Task { [weak self] in
+            let password = desktopUser == nil ? await self?.prompts.loginPassword() : await self?.hyprlandPassword(of: user, for: turn)
             defer { self?.endLoginPassword(turn) }
-            guard let self, let password, self.loginPasswordTurn == turn, let reason = self.passwordRequest else { return }
+            guard let self, let password, self.loginPasswordTurn == turn,
+                  let reason = desktopUser == nil ? self.passwordRequest : .lockScreen
+            else { return }
             self.isWaitingToTypePassword = true
             guard await self.wakeRemote(for: turn) else { return }
             let asks: Bool?
-            if self.canAskWhetherLocked {
+            if desktopUser != nil {
+                asks = await self.hyprlandStillAsks(as: user, for: turn)
+            } else if self.canAskWhetherLocked {
                 asks = await self.stillAsks(for: reason, as: user, turn: turn)
             } else {
                 let isReady = await self.readyLockScreenUnasked(for: turn)
@@ -4099,6 +4123,8 @@ public final class SessionModel: Identifiable {
             guard self.loginPasswordTurn == turn, !self.isInBackground, !self.isPasswordRequestAnswered else { return }
             // Behind a paste the password would wait.
             guard asks == true, !self.isPasteOnItsWay else {
+                // It is asked again all the time, and has withdrawn the offer by itself.
+                guard desktopUser == nil else { return }
                 self.withdrawLockedScreen(withRequest: self.passwordRequest != nil)
                 if asks != false, reason == .lockScreen {
                     self.isRequestInDoubt = self.isPasswordRequestAnswered
@@ -4107,9 +4133,82 @@ public final class SessionModel: Identifiable {
                 return
             }
             self.endLoginPassword(turn)
+            if desktopUser != nil { self.clearHyprlandsField() }
             self.typePassword(password)
             self.loginPasswordsTyped += 1
+            guard desktopUser != nil else { return }
+            self.isLockScreenPasswordTyped = true
+            // An answer still on its way may be older.
+            self.watchForLockedScreen(after: HyprlandDesk.interval)
         }
+    }
+
+    /// A Hyprland desktop can be asked over the connection that shows its windows.
+    private var canAskHyprland: Bool {
+        phase == .connected && info?.desktopEnvironment == .hyprland && desktopShell != nil && !computer.observeOnly && !computer.isDemo
+    }
+
+    /// Asks a Hyprland desktop whether it is locked for as long as it can be asked: it never says so by itself.
+    private func watchHyprlandsLock(after delay: Duration) {
+        let token = attempt
+        lockWatch = Task { [weak self, clock = dependencies.clock] in
+            if delay > .zero { try? await clock.sleep(for: delay) }
+            while !Task.isCancelled {
+                guard let self, self.attempt == token else { return }
+                if !self.isInBackground {
+                    let lock = await self.desk.lock()
+                    guard !Task.isCancelled, self.attempt == token else { return }
+                    self.hyprlandAnswered(lock)
+                }
+                try? await clock.sleep(for: HyprlandDesk.interval)
+            }
+        }
+    }
+
+    private func hyprlandAnswered(_ lock: HyprlandLock?) {
+        let user = lock?.screen.isLocked == true ? lock?.user : nil
+        lockedUser = user
+        if isLockedAtItsScreen != (user != nil) { isLockedAtItsScreen = user != nil }
+        // Without a clear answer the offer goes, but a password already typed isn't asked for again.
+        guard lock?.screen == .unlocked else { return }
+        passwordRequestChanged()
+        if isLockScreenPasswordTyped { prompts.lockScreenPasswordWorked() }
+        isLockScreenPasswordTyped = false
+    }
+
+    private func hyprlandPassword(of user: String, for turn: Int) async -> String? {
+        await prompts.lockScreenPassword(of: user) { [weak self] password in
+            guard let self, self.loginPasswordTurn == turn else { return nil }
+            self.isWaitingToTypePassword = true
+            let verdict = await self.desk.check(password: password)
+            // The person is asked again.
+            if verdict == .wrong, self.loginPasswordTurn == turn { self.isWaitingToTypePassword = false }
+            return verdict
+        }
+    }
+
+    /// Whether the lock screen of `user`'s desktop is up and takes a password, asked right before typing it. Not
+    /// while one entered there is being checked: it may be about to unlock. `nil` without a clear answer.
+    private func hyprlandStillAsks(as user: String, for turn: Int) async -> Bool? {
+        for _ in 0..<Self.mostLooksAtCheck {
+            let lock = await desk.lock(thoroughly: true, within: HyprlandDesk.lockPatience)
+            guard loginPasswordTurn == turn else { return nil }
+            hyprlandAnswered(lock)
+            guard let lock, lock.user == user else { return nil }
+            guard lock.screen == .locked else { return lock.screen == .asking }
+            try? await dependencies.clock.sleep(for: Self.checkInterval)
+            guard loginPasswordTurn == turn else { return nil }
+        }
+        return nil
+    }
+
+    /// A check at a lock screen takes some tenths of a second, or two seconds for a wrong password.
+    private static let mostLooksAtCheck = 10, checkInterval: Duration = .milliseconds(300)
+
+    /// Something may be left in the lock screen's field, which keeps it.
+    private func clearHyprlandsField() {
+        if !uiState.modifiers.isEmpty || hasHeldKeys { releaseAllInput() }
+        send(translator.stroke(.escape, modifiers: []))
     }
 
     /// Whether there is a password for the computer itself to type. See ``pasteLoginPassword()``.
@@ -4121,6 +4220,11 @@ public final class SessionModel: Identifiable {
     /// the saved one. The device owner is asked first if the password requires them. Return is not
     /// pressed: the person sends it.
     public func pasteLoginPassword() {
+        if lockedUser != nil {
+            // The person may want it typed once more.
+            isPasswordRequestAnswered = false
+            return answerUnlockOffer()
+        }
         guard hasLoginPassword, let turn = beginLoginPassword() else { return }
         let user = prompts.loginUsername
         Task { [weak self] in

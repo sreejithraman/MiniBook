@@ -768,7 +768,9 @@ public final class SSHSession: @unchecked Sendable {
 
     /// Runs a command on the server and collects what it prints. Throws if that is more than
     /// `limit` bytes. Cancelled before the server has been asked, the command does not run.
-    public func run(_ command: String, limit: Int = .max) async throws -> CommandResult {
+    ///
+    /// `input` is sent before anything is read, so it is for something short. No error says what it was.
+    public func run(_ command: String, input: Data? = nil, limit: Int = .max) async throws -> CommandResult {
         // libssh2 reports a channel it could not use over a lost connection as refused.
         @Sendable func refusal(_ session: SSHSession) -> SSHError {
             session.transportEnded ?? .channelRefused(session.lastErrorMessage())
@@ -788,6 +790,14 @@ public final class SSHSession: @unchecked Sendable {
                 let status = minibook_ssh2_channel_exec(pointer.raw, command)
                 if status == LIBSSH2_ERROR_EAGAIN { return .again }
                 return status == 0 ? .done(()) : .failed(refusal(session))
+            }
+            if let input {
+                do {
+                    try await channel.write(input)
+                    try await channel.finishWriting()
+                } catch SSHError.library {
+                    // The command ended without reading it, and its exit says more.
+                }
             }
             var output = Data()
             var errors = Data()
