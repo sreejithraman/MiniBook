@@ -115,7 +115,7 @@ public enum ScenarioCatalog {
         "fallback", "unreliable-network", "fit-to-device", "busy", "tunnel-failed", "local-network-denied", "drop",
         "remote-closed", "files-send-only", "file-drag", "remote-drag", "omarchy", "omarchy-crowded", "omarchy-new", "omarchy-asleep", "omarchy-theme", "showcase",
         "mac-apps", "mac-spaces-one", "mac-spaces-eight", "mac-spaces-displays", "mac-spaces-backup", "mac-spaces-off", "mac-accent",
-        "locked",
+        "locked", "locked-asleep",
     ]
 
     /// A screen-sized desktop that fills quickly and animates gently.
@@ -363,12 +363,12 @@ public enum ScenarioCatalog {
             if name == "mac-accent" { mac.accent = 5 }
             setup.mac = ScriptedMac(mac)
             return setup
-        case "locked":
+        case "locked", "locked-asleep":
             // The Mac locks a moment after connecting, and unlocks for its password and Return. Its
             // password needs Face ID, which the simulated device owner always passes.
             var setup = ScenarioSetup(scenario)
             setup.primaryComputer = { $0.passwordProtection.requiresUserPresence = true }
-            setup.lockScreen = ScriptedLockScreen(password: scenario.account?.password ?? "")
+            setup.lockScreen = ScriptedLockScreen(password: scenario.account?.password ?? "", wakes: name == "locked" ? nil : .seconds(6))
             return setup
         case "remote-closed":
             scenario.disconnect = (.seconds(3), .remoteClosed(detail: nil))

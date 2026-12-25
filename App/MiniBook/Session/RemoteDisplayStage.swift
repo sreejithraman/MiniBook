@@ -197,6 +197,8 @@ struct RemoteDisplayStage: View {
                         if let unlockOffer {
                             UnlockControl(session: session, offer: unlockOffer)
                                 .transition(.move(edge: .top).combined(with: .opacity))
+                        } else if session.isWaitingToTypePassword {
+                            PasswordWait().transition(.opacity)
                         }
                     }
                     .padding(.horizontal, edge == .left || edge == .right ? 60 : 16)
@@ -204,6 +206,10 @@ struct RemoteDisplayStage: View {
                     .padding(.top, max(top, ui.isWindowed ? 44 : 8))
                     .environment(\.colorScheme, .dark)
                     .animation(.snappy, value: unlockOffer)
+                    .animation(.snappy, value: session.isWaitingToTypePassword)
+                    .onChange(of: session.loginPasswordsTyped) {
+                        AccessibilityNotification.Announcement(String(localized: "Password typed. Press Return to send it.")).post()
+                    }
                 }
             }
             .onChange(of: metrics, initial: true) { _, new in

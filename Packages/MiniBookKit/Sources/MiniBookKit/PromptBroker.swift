@@ -345,6 +345,11 @@ public final class PromptBroker: PromptHandler, FallbackPromptHandler, SecretAcc
         return !staleSaved.contains(key) && secrets.hasSecret(for: key)
     }
 
+    /// The account that ``loginPassword()`` is for.
+    var loginUsername: String {
+        sessionCredentials[secretKey(for: .remoteDesktop(host: ""))]?.username ?? savedUsername
+    }
+
     /// The computer's own password, for typing at the remote machine: what was sent this session,
     /// else the saved one. A computer whose password requires the device owner asks them first,
     /// also for a password that was typed at sign-in and never read from behind that check. `nil`
