@@ -236,8 +236,11 @@ struct ModifierKeyCap: View {
 
     private var name: String {
         if isSuper { return String(localized: "Left Super") }
-        if let deckKey { return deckKey.accessibilityName }
-        return SessionCommand.modifier(modifier).title
+        if let deckKey, modifier == .option, session.commandContext.desktop == .omarchy {
+            return deckKey.modifierSide == .right ? String(localized: "Right Alt") : String(localized: "Left Alt")
+        }
+        if let deckKey, modifier != .control { return deckKey.accessibilityName }
+        return session.title(of: .modifier(modifier))
     }
 }
 

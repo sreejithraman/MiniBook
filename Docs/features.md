@@ -23,7 +23,9 @@ On a Hyprland desktop shared by WayShare, the laptop keyboard has a row of works
 of the function keys. With SSH, the row also lists each workspace’s windows. Tap one to focus it.
 
 The Workspaces page maps your windows on any iPhone or iPad. Drag a window to another workspace
-or tap **off screen** to find windows that aren’t visible on any display.
+or tap **off screen** to find windows that aren’t visible on any display. When windows are minimized or
+in the scratchpad, tap **hidden** to list them, and one of them to bring it to the workspace you’re on.
+Each workspace shows whether it tiles, floats or scrolls its windows. **Layout** changes the one you’re on.
 
 If the desktop doesn’t recognise your device’s SSH key, you can set it up from the session.
 MiniBook shows you the command to add the key before running it in a terminal on the desktop.

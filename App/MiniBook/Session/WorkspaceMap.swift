@@ -62,6 +62,7 @@ struct WorkspaceMap: View {
                         focus: { window in act { session.focusWindow(window) } },
                         move: { window, workspace in act { session.moveWindow(window.id, toWorkspace: workspace, on: state) } },
                         bring: { window in act { session.bringWindow(window.id) } },
+                        unhide: { window in act { session.unhideWindow(window.id) } },
                         closeOffScreen: { windows in act { session.closeOffScreenWindows(windows) } },
                         dragging: { window in dragging(window, from: card.workspace, on: state, in: layout) }
                     )
@@ -145,41 +146,64 @@ struct WorkspaceMap: View {
 
     // MARK: Actions
 
+    /// How much room the buttons have. The same for all: a name on only some of them looks broken.
+    private enum ActionFace: CaseIterable {
+        case beside, below, iconOnly
+    }
+
     private var actions: some View {
-        HStack(spacing: Self.spacing) {
-            ForEach(SessionCommandCatalog.workspaceMapActions(in: session.commandContext), id: \.self) { action($0) }
+        let commands = SessionCommandCatalog.workspaceMapActions(in: session.commandContext)
+        // On an iPhone the names go under the icons, and beside the picture there is only room for the icons.
+        return ViewThatFits(in: .horizontal) {
+            ForEach(ActionFace.allCases, id: \.self) { face in
+                EqualWidths(spacing: Self.spacing) {
+                    ForEach(commands, id: \.self) { action($0, as: face) }
+                }
+            }
         }
         .buttonStyle(KeyCapButtonStyle())
         .frame(height: WorkspaceMapLayout.actionsHeight)
     }
 
-    /// A short name, for five beside each other, and a symbol as the desktop's own pages have.
+    /// A short name, for six beside each other, and a symbol as the desktop's own pages have.
     private func face(of command: SessionCommand) -> (title: LocalizedStringKey, icon: Image) {
         switch command {
         case .omarchy(.menu): ("Menu", Image(.omarchy))
         case .omarchy(.apps): ("Apps", Image(systemName: "square.grid.2x2"))
         case .omarchy(.fullScreen): ("Full", Image(systemName: command.systemImage ?? ""))
         case .omarchy(.float): ("Float", Image(systemName: "macwindow.on.rectangle"))
+        case .shortcut(OmarchyShortcut.layout): ("Layout", Image(systemName: layout?.symbolName ?? command.systemImage ?? ""))
         case .omarchy(.close): ("Close", Image(systemName: command.systemImage ?? ""))
         default: (LocalizedStringKey(command.title), Image(systemName: command.systemImage ?? ""))
         }
     }
 
-    private func action(_ command: SessionCommand) -> some View {
+    /// Of the workspace on screen, whose layout the button changes.
+    private var layout: HyprlandState.Layout? { session.desk.state.flatMap { state in state.currentWorkspace.flatMap { state.layouts[$0] } } }
+
+    private func action(_ command: SessionCommand, as size: ActionFace) -> some View {
         let (title, icon) = face(of: command)
         return Button { act { session.run(command) } } label: {
-            // Beside the picture there is only room for the icon.
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 6) {
-                    icon
-                    Text(title).font(.footnote.weight(.medium)).lineLimit(1).fixedSize()
+            Group {
+                switch size {
+                case .beside:
+                    HStack(spacing: 6) {
+                        icon
+                        Text(title).font(.footnote.weight(.medium)).lineLimit(1).fixedSize()
+                    }
+                case .below:
+                    VStack(spacing: 2) {
+                        icon.frame(height: 17)
+                        Text(title).font(.caption2.weight(.medium)).lineLimit(1).fixedSize()
+                    }
+                case .iconOnly: icon
                 }
-                icon
             }
             .font(.system(size: 15, weight: .medium))
             .padding(.horizontal, 4)
         }
         .accessibilityLabel(command.title)
+        .accessibilityValue(command == .shortcut(OmarchyShortcut.layout) ? layout.map { Text($0.name) } ?? Text(verbatim: "") : Text(verbatim: ""))
         .accessibilityShowsLargeContentViewer { Label { Text(command.title) } icon: { icon } }
         .accessibilityIdentifier(command.mapIdentifier ?? "")
     }
@@ -190,10 +214,51 @@ struct WorkspaceMap: View {
     }
 }
 
+/// A row of views as wide as each other, whose ideal width leaves room for the widest.
+private struct EqualWidths: Layout {
+    let spacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let ideal = subviews.map { $0.sizeThatFits(.unspecified) }
+        let gaps = spacing * CGFloat(max(subviews.count - 1, 0))
+        return CGSize(
+            width: proposal.width ?? (ideal.map(\.width).max() ?? 0) * CGFloat(subviews.count) + gaps,
+            height: proposal.height ?? ideal.map(\.height).max() ?? 0
+        )
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard !subviews.isEmpty else { return }
+        let width = (bounds.width - spacing * CGFloat(subviews.count - 1)) / CGFloat(subviews.count)
+        for (index, view) in subviews.enumerated() {
+            view.place(at: CGPoint(x: bounds.minX + CGFloat(index) * (width + spacing), y: bounds.minY), proposal: ProposedViewSize(width: width, height: bounds.height))
+        }
+    }
+}
+
 extension View {
     /// The flat surface of a card or a panel above the deck's trackpad, in the tone of the keys.
     func deckPanel(_ fill: Color = KeyTone.flatFill) -> some View {
         background(fill, in: .rect(cornerRadius: KeyTone.surfaceRadius)).flatOutline(cornerRadius: KeyTone.surfaceRadius)
+    }
+}
+
+extension HyprlandState.Layout {
+    /// As the desktop's own bar marks it.
+    var symbolName: String {
+        switch self {
+        case .tiling: "square"
+        case .floating: "triangle"
+        case .scrolling: "circle"
+        }
+    }
+
+    var name: LocalizedStringResource {
+        switch self {
+        case .tiling: "Tiling"
+        case .floating: "Floating"
+        case .scrolling: "Scrolling"
+        }
     }
 }
 
@@ -270,6 +335,7 @@ private struct WorkspaceCard: View {
     let focus: (HyprlandState.Window) -> Void
     let move: (HyprlandState.Window, Int) -> Void
     let bring: (HyprlandState.Window) -> Void
+    let unhide: (HyprlandState.Window) -> Void
     let closeOffScreen: ([HyprlandState.Window]) -> Void
     let dragging: (HyprlandState.Window) -> WindowDragging
 
@@ -277,31 +343,38 @@ private struct WorkspaceCard: View {
 
     @Environment(\.sessionAccent) private var accent
 
-    private var showsOffScreen: Bool { isCurrent && !state.offScreen.isEmpty }
+    /// The windows that are on no card can be brought to the current one.
+    private var showsAway: Bool { isCurrent && !(state.offScreen.isEmpty && state.hidden.isEmpty) }
 
     var body: some View {
         let all = state.windows[workspace] ?? []
-        let tiles = WorkspaceMapLayout.tiles(for: all.count, in: size, isCurrent: isCurrent, headerReserve: showsOffScreen ? 44 : 0)
-        let numberWidth = WorkspaceMapLayout.numberWidth + (tiles.more.map { $0.y == 0 ? $0.width : 0 } ?? 0)
+        let reserve = showsAway ? 44.0 : 0
+        let layout = WorkspaceMapLayout.hasRoomForLayout(in: size.width, windows: all.count, headerReserve: reserve) ? state.layouts[workspace] : nil
+        let startWidth = WorkspaceMapLayout.numberWidth + (layout == nil ? 0 : WorkspaceMapLayout.layoutWidth)
+        let tiles = WorkspaceMapLayout.tiles(for: all.count, in: size, isCurrent: isCurrent, headerReserve: reserve, numberWidth: startWidth)
+        let numberWidth = startWidth + (tiles.more.map { $0.y == 0 ? $0.width : 0 } ?? 0)
         let windows = all.keeping(state.focusedWindow, inFirst: tiles.frames.count)
         ZStack(alignment: .topLeading) {
             // The whole card goes to its workspace, wherever there is no window.
             Button(action: goToWorkspace) {
-                Text(verbatim: "\(workspace)")
-                    .font(.system(.callout, design: .rounded).weight(.semibold))
-                    .foregroundStyle(isCurrent ? accent.glyph : .primary)
-                    .padding(.horizontal, 10)
-                    .frame(height: WorkspaceMapLayout.headerHeight)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .contentShape(.rect)
+                HStack(spacing: 5) {
+                    Text(verbatim: "\(workspace)").font(.system(.callout, design: .rounded).weight(.semibold))
+                    if let layout { Image(systemName: layout.symbolName).font(.system(size: 9, weight: .semibold)).opacity(0.7) }
+                }
+                .foregroundStyle(isCurrent ? accent.glyph : .primary)
+                .padding(.horizontal, 10)
+                .frame(height: WorkspaceMapLayout.headerHeight)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .contentShape(.rect)
             }
             .buttonStyle(StripButtonStyle())
             .accessibilityLabel("Workspace \(workspace)")
-            .accessibilityValue(Text("^[\(windows.count) window](inflect: true)"))
+            .accessibilityValue([Text("^[\(windows.count) window](inflect: true)"), state.layouts[workspace].map { Text($0.name) }].compactMap(\.self)
+                .reduce(Text(verbatim: "")) { $0 == Text(verbatim: "") ? $1 : Text("\($0), \($1)") })
             .accessibilityAddTraits(isCurrent ? .isSelected : [])
             .accessibilityIdentifier("workspace-\(workspace)")
-            if showsOffScreen {
-                offScreen(state.offScreen)
+            if showsAway {
+                away
                     .frame(width: max(0, size.width - numberWidth), height: WorkspaceMapLayout.headerHeight, alignment: .trailing)
                     .offset(x: numberWidth)
             }
@@ -361,29 +434,32 @@ private struct WorkspaceCard: View {
         }
     }
 
-    /// The windows no monitor shows, beside the number of the workspace they can be brought to.
-    private func offScreen(_ windows: [HyprlandState.Window]) -> some View {
-        let messages = windows.filter(\.isMessage)
+    /// The windows put away and those no monitor shows, beside the number of the workspace they can be
+    /// brought to.
+    private var away: some View {
+        let hidden = state.hidden.values.map(\.count).reduce(0, +)
+        let count = hidden + state.offScreen.count
+        let name: LocalizedStringKey = hidden > 0 ? "\(count) hidden" : "\(count) off screen"
         return Menu {
-            Section("No screen shows these windows") {
-                ForEach(windows) { window in
-                    Menu {
-                        Button("Bring Here", systemImage: "arrow.down.right.and.arrow.up.left") { bring(window) }
-                        Button("Close", systemImage: "xmark", role: .destructive) { closeOffScreen([window]) }
-                    } label: {
-                        Text(verbatim: window.title)
+            ForEach(HyprlandState.HiddenPlace.allCases, id: \.self) { place in
+                if let windows = state.hidden[place] {
+                    Section {
+                        ForEach(windows) { window in
+                            listed(window) { Button { unhide(window) } label: { title(of: window) } }
+                        }
+                    } header: {
+                        switch place {
+                        case .minimized: Text("Minimized")
+                        case .scratchpad: Text("Scratchpad")
+                        }
                     }
                 }
             }
-            // Only Hyprland's own: any other window may have work in it that was not saved.
-            if messages.count > 1 {
-                Button("Close All Messages", systemImage: "xmark", role: .destructive) { closeOffScreen(messages) }
-                    .accessibilityIdentifier("close-all-messages")
-            }
+            if !state.offScreen.isEmpty { offScreen }
         } label: {
             ViewThatFits(in: .horizontal) {
-                Text("\(windows.count) off screen")
-                Label { Text(verbatim: "\(windows.count)") } icon: { Image(systemName: "questionmark.square.dashed") }
+                Text(name)
+                Label { Text(verbatim: "\(count)") } icon: { Image(systemName: hidden > 0 ? "eye.slash" : "questionmark.square.dashed") }
             }
             .font(.footnote.weight(.medium).monospacedDigit())
             .lineLimit(1)
@@ -396,8 +472,28 @@ private struct WorkspaceCard: View {
         .menuOrder(.fixed)
         .tint(.primary)
         .buttonStyle(StripButtonStyle())
-        .accessibilityLabel("\(windows.count) off screen")
-        .accessibilityIdentifier("off-screen-windows")
+        .accessibilityLabel(name)
+        .accessibilityHint(hidden > 0 ? "Choose a window to bring it to this workspace" : "")
+        .accessibilityIdentifier(hidden > 0 ? "hidden-windows" : "off-screen-windows")
+    }
+
+    @ViewBuilder private var offScreen: some View {
+        let messages = state.offScreen.filter(\.isMessage)
+        Section("No screen shows these windows") {
+            ForEach(state.offScreen) { window in
+                Menu {
+                    Button("Bring Here", systemImage: "arrow.down.right.and.arrow.up.left") { bring(window) }
+                    Button("Close", systemImage: "xmark", role: .destructive) { closeOffScreen([window]) }
+                } label: {
+                    Text(verbatim: window.title)
+                }
+            }
+        }
+        // Only Hyprland's own: any other window may have work in it that was not saved.
+        if messages.count > 1 {
+            Button("Close All Messages", systemImage: "xmark", role: .destructive) { closeOffScreen(messages) }
+                .accessibilityIdentifier("close-all-messages")
+        }
     }
 
     /// A window in a menu, by its whole title and its app.

@@ -1379,6 +1379,35 @@ final class SessionFlowTests: XCTestCase {
         wait(for: [moved], timeout: 10)
     }
 
+    /// Windows minimized or in the scratchpad are on no card, and come back to the workspace on screen.
+    @MainActor
+    func testHiddenWindowsComeBackToTheWorkspaceOnScreen() {
+        let app = XCUIApplication.minibook(scenario: "omarchy-hidden", autoConnect: true)
+        app.element("desktop-zone").waitToExist(30).tap()
+        app.buttons["map-show-windows"].waitToExist().tap()
+        app.buttons["Trust"].firstMatch.waitToExist().tap()
+        app.buttons["workspace-3"].waitToExist().tap()
+        XCTAssertTrue(app.buttons["workspace-3"].wait(for: \.isSelected, toEqual: true, timeout: 10))
+        // How the workspaces arrange their windows, here and on the button that changes it.
+        XCTAssertEqual(app.buttons["map-layout"].value as? String, "Scrolling")
+        XCTAssertEqual(app.buttons["workspace-2"].value as? String, "2 windows, Floating")
+        XCTAssertEqual(app.buttons["workspace-4"].value as? String, "0 windows, Tiling")
+        let hidden = app.buttons["hidden-windows"].waitToExist()
+        XCTAssertEqual(hidden.label, "3 hidden")
+        hidden.tap()
+        app.staticTexts["Minimized"].waitToExist()
+        XCTAssertTrue(app.staticTexts["Scratchpad"].exists)
+        XCTAssertTrue(app.buttons["btop, Foot"].exists)
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "hidden-windows"
+        shot.lifetime = .keepAlways
+        add(shot)
+        app.buttons["Reading list, Obsidian"].tap()
+        let window = app.buttons["window-0xe1"].waitToExist()
+        XCTAssertTrue(window.isSelected && app.buttons["workspace-3"].isSelected)
+        XCTAssertEqual(hidden.label, "2 hidden")
+    }
+
     /// Holding a workspace's card lists its windows, wherever it is held. A tap and a drag are as before.
     @MainActor
     func testAHeldWorkspaceListsItsWindows() {

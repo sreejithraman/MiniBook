@@ -73,7 +73,7 @@ final class MoreMenuTests: XCTestCase {
     /// A Mac's shortcuts do something else on Omarchy, which has its own.
     @MainActor
     func testKeyboardShortcutsAreTheDesktopsOwn() {
-        for (scenario, own, others) in [(nil, ".+  .*⌘.+", ".+  .*Super-.+"), ("omarchy", ".+  .*Super-.+", ".+  .*⌘.+")] {
+        for (scenario, own, others) in [(nil, ".+  .*⌘.+", ".+  .*Super-.+"), ("omarchy", ".+  .*Super-.+", ".+  .*(⌘|Control-|Option-|Print Screen).*")] {
             let app = XCUIApplication.minibook(scenario: scenario, autoConnect: true)
             app.element("desktop-zone").waitToExist(30)
             app.showControls()

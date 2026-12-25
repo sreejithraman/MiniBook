@@ -99,6 +99,26 @@ import Testing
         #expect(elsewhere.currentWorkspace == nil && elsewhere.windows[1]?.count == 1)
     }
 
+    /// Omarchy's own words for where they are. The console's windows belong to it, and it has a key.
+    @Test func minimizedAndScratchpadWindowsAreApartFromTheWorkspaces() throws {
+        func client(_ address: String, _ app: String, on workspace: String) -> String {
+            #"{"address":"\#(address)","mapped":true,"at":[12,38],"size":[1096,580],"workspace":\#(workspace),"floating":false,"class":"\#(app)","title":"\#(app)"}"#
+        }
+        func special(_ name: String, _ id: Int?) -> String { #"{\#(id.map { #""id":\#($0),"# } ?? #""type":"special","#)"name":"special:\#(name)"}"# }
+        // Before Hyprland 0.57 they had negative numbers.
+        for ids in [[nil, nil, nil], [-98, -97, -96]] as [[Int?]] {
+            let state = try #require(HyprlandCommand.state(from: Data("""
+            {"clients":[\(client("0xa", "foot", on: #"{"id":1,"name":"1"}"#)),\(client("0xb", "zed", on: special("minimized", ids[0]))),
+            \(client("0xc", "signal", on: special("scratchpad", ids[1]))),\(client("0xd", "spotify", on: special("scratchpad", ids[1]))),
+            \(client("0xe", "agent", on: special("qconsole", ids[2])))],
+            "monitors":[{"name":"DP-1","focused":true,"activeWorkspace":{"id":1,"name":"1"},"x":0,"y":0,"width":1920,"height":1080,"scale":1.0}],"window":{"address":"0xa"}}
+            """.utf8)))
+            #expect(state.windows.mapValues { $0.map(\.id) } == [1: ["0xa"]])
+            #expect(state.hidden.mapValues { $0.map(\.id) } == [.minimized: ["0xb"], .scratchpad: ["0xc", "0xd"]])
+            #expect(state.offScreen.isEmpty)
+        }
+    }
+
     /// Hyprland's "not responding" dialogs were found tens of thousands of points to the left of the
     /// only monitor, where they filled the map with windows that could not be seen.
     @Test(arguments: [
@@ -155,6 +175,9 @@ import Testing
         #expect(act.contains(#"((hl.get_active_window() or {}).class == "hyprland-dialog" and hl.dsp.window.kill() or hl.dsp.window.close())"#))
         let bring = HyprlandCommand.bringWindow("0xa1", toWorkspace: 21).commandLine.replacing("\\\"", with: "\"")
         #expect(bring.contains(#"(hl.get_window("address:0xa1") or {}).monitor and hl.dsp.window.center({ window = "address:0xa1" })"#))
+        // One that floats would otherwise come back behind the windows floating there.
+        let unhide = HyprlandCommand.unhideWindow("0xa1", toWorkspace: 21).commandLine.replacing("\\\"", with: "\"")
+        #expect(unhide.contains(#"(hl.get_window("address:0xa1") or {}).floating and hl.dsp.window.alter_zorder({ mode = "top", window = "address:0xa1" })"#))
     }
 
     /// They are counted where they can be brought to, so without that they stay on their workspace.
@@ -170,7 +193,7 @@ import Testing
     /// The script is one single-quoted argument, so nothing in it may end the quotes.
     @Test func commandsAreOneArgumentForAnyShell() {
         let actions = HyprlandCommand.WindowAction.allCases.map { HyprlandCommand.act($0, shown: "0xa1") }
-        for command in actions + [HyprlandCommand.look, .bringWindow("0xa1", toWorkspace: 21), .closeWindows([window("0xa1", isMessage: true), window("0xa2")]), .focusWorkspace(21, perMonitor: false), .focusWorkspace(2, perMonitor: true), .focusWindow("0xa1"), .moveWindow("0xa1", toWorkspace: 22)] {
+        for command in actions + [HyprlandCommand.look, .bringWindow("0xa1", toWorkspace: 21), .unhideWindow("0xa1", toWorkspace: 21), .closeWindows([window("0xa1", isMessage: true), window("0xa2")]), .focusWorkspace(21, perMonitor: false), .focusWorkspace(2, perMonitor: true), .focusWindow("0xa1"), .moveWindow("0xa1", toWorkspace: 22)] {
             #expect(command.commandLine.hasPrefix("exec sh -c '") && command.commandLine.hasSuffix("'"))
             #expect(command.commandLine.count { $0 == "'" } == 2)
         }
@@ -188,6 +211,31 @@ import Testing
         try checkCommandLine(shell: shell, theme: theme, blocks: (2, nil), current: 1)
     }
 
+    /// Hyprland knows only tiled layouts, so Omarchy saves its own for a workspace, or for all without one.
+    @Test(arguments: [
+        ([:], .scrolling), (["21": "mode = \"floating\""], .floating), (["default": "default = \"floating\""], .floating),
+        (["21": "mode = \"dwindle\"", "default": "default = \"floating\""], .tiling),
+        // Omarchy 4.0's, which Hyprland has too.
+        (["21": "layout = \"dwindle\""], .scrolling), (["21": "mode = \"master\""], nil), (["22": "mode = \"floating\""], .scrolling),
+        // Edited by hand. A second line would end the answer's text early, and the windows with it.
+        (["21": "mode = \"floating\"\n-- mode = \"dwindle\""], .floating),
+    ] as [([String: String], HyprlandState.Layout?)])
+    func theLayoutIsOmarchysOrElseHyprlands(files: [String: String], layout: HyprlandState.Layout?) throws {
+        try checkCommandLine(shell: "/bin/sh", theme: (nil, nil, nil), blocks: (2, nil), current: 1, layouts: files, layout: layout)
+    }
+
+    /// Hyprland lists only workspaces that have been opened. The rest will open as Omarchy says.
+    @Test(arguments: [("", .tiling, .tiling), ("default:floating,23:scrolling,", .floating, .scrolling)] as [(String, HyprlandState.Layout, HyprlandState.Layout)])
+    func aWorkspaceYetToBeOpenedHasItsLayoutToo(modes: String, second: HyprlandState.Layout, third: HyprlandState.Layout) throws {
+        let state = try #require(HyprlandCommand.state(from: Data(#"""
+        {"clients":[],"monitors":[{"name":"DP-1","focused":true,"activeWorkspace":{"id":21}}],"window":{},"blocks":"2:DP-1,",
+        "workspaces":[{"id":21,"tiledLayout":"scrolling"}],"modes":"\#(modes)"}
+        """#.utf8)))
+        #expect(state.layouts[2] == second && state.layouts[3] == third && state.layouts.count == 10)
+        let simulated = HyprlandCommand.state(from: ScriptedHyprland(.init()).run(HyprlandCommand.look.commandLine))
+        #expect(simulated?.layouts[2] == .floating && simulated?.layouts[4] == .tiling)
+    }
+
     /// Omarchy 4.6 keeps the monitors' blocks in another file than 4.5, and moves them there. Omarchy 4.0
     /// has none, as its monitors share their workspaces.
     @Test(arguments: [(2, nil, 1), (nil, 2, 1), (2, 7, 1), (nil, nil, 21)] as [(Int?, Int?, Int)])
@@ -195,7 +243,8 @@ import Testing
         try checkCommandLine(shell: "/bin/sh", theme: (nil, nil, nil), blocks: (block, older), current: current)
     }
 
-    private func checkCommandLine(shell: String, theme: (file: String?, older: String?, accent: String?), blocks: (block: Int?, older: Int?), current: Int) throws {
+    private func checkCommandLine(shell: String, theme: (file: String?, older: String?, accent: String?), blocks: (block: Int?, older: Int?), current: Int,
+                                  layouts: [String: String] = [:], layout: HyprlandState.Layout? = .scrolling) throws {
         let home = FileManager.default.temporaryDirectory.appending(path: "omarchy-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: home) }
         let tools = home.appending(path: "bin"), omarchy = home.appending(path: ".local/state/omarchy")
@@ -216,12 +265,16 @@ import Testing
         for (name, answer) in [
             ("clients", #"[\#(client("0xa", "foot", #"it is a \"test\""#, workspace: 21))]"#),
             ("monitors", #"[{"name":"DP-1","focused":true,"activeWorkspace":{"id":21}}]"#),
-            ("activewindow", #"{"address":"0xa"}"#),
+            ("activewindow", #"{"address":"0xa"}"#), ("workspaces", #"[{"id":21,"tiledLayout":"scrolling"},{"name":"special:scratchpad","tiledLayout":"dwindle"}]"#),
         ] { try Data(answer.utf8).write(to: home.appending(path: "\(name).json")) }
         try FileManager.default.createDirectory(at: omarchy.appending(path: "monitors"), withIntermediateDirectories: true)
         for (file, block) in [("monitor-workspaces", blocks.older), ("monitors/workspaces", blocks.block)] {
             guard let block else { continue }
             try Data("0\tHDMI-A-1\tOne monitor\n1\t\tOne unplugged\n\(block)\tDP-1\tAnother monitor\n".utf8).write(to: omarchy.appending(path: file))
+        }
+        try FileManager.default.createDirectory(at: omarchy.appending(path: "workspace-layouts"), withIntermediateDirectories: true)
+        for (name, line) in layouts {
+            try Data("o.workspace_mode({ workspace = \"\(name)\", \(line) })\n".utf8).write(to: omarchy.appending(path: "workspace-layouts/\(name).lua"))
         }
         for (file, place) in [(theme.file, ".local/state"), (theme.older, ".config")] {
             guard let file else { continue }
@@ -241,6 +294,7 @@ import Testing
         let state = try #require(HyprlandCommand.state(from: output))
         #expect(state.currentWorkspace == current && state.windows[current]?.map(\.title) == [#"it is a "test""#])
         #expect(state.accent?.hex == theme.accent)
+        #expect(state.layouts[current] == layout)
         #expect(try String(contentsOf: home.appending(path: "dispatched"), encoding: .utf8) == #"hl.dsp.focus({ window = "address:0xa" })"#)
     }
     #endif
@@ -409,6 +463,28 @@ import Testing
         desk.closeOffScreen(lost)
         #expect(await desk.look())
         #expect(changes() == made)
+    }
+
+    @Test func aHiddenWindowComesBackToTheWorkspaceOnScreen() async throws {
+        let scripted = ScriptedHyprland(.init(block: 2, current: 21, clients: [
+            .init(address: "0xa1", app: "foot", title: "~", workspace: 21),
+            .init(address: "0xb1", app: "zed", title: "Deck.swift", workspace: 0, hidden: .minimized),
+            .init(address: "0xb2", app: "signal", title: "Signal", workspace: 0, hidden: .scratchpad),
+        ]))
+        let desk = HyprlandDesk(clock: SystemClock())
+        desk.connect(Shell { scripted.run($0) })
+        #expect(await desk.look())
+        #expect(desk.state?.hidden.mapValues { $0.map(\.id) } == [.minimized: ["0xb1"], .scratchpad: ["0xb2"]])
+        desk.unhide("0xb1")
+        // At once, and still so once Hyprland has answered.
+        for _ in 0..<2 {
+            #expect(desk.state?.hidden.keys.sorted { "\($0)" < "\($1)" } == [.scratchpad])
+            #expect(desk.state?.windows[1]?.map(\.id) == ["0xa1", "0xb1"] && desk.state?.focusedWindow == "0xb1")
+            #expect(await desk.look())
+        }
+        // Brought back by someone else meanwhile, it stays where it is.
+        desk.unhide("0xa1")
+        #expect(desk.state?.windows[1]?.count == 2)
     }
 
     @Test func aBrokenConnectionIsReportedOnce() async throws {
@@ -1371,6 +1447,15 @@ private final class HeldFiles: FileTransfer {
         // With no room there, the count has the window's place.
         let crowded = WorkspaceMapLayout.tiles(for: 3, in: card, isCurrent: true, headerReserve: 44)
         #expect(crowded.frames.isEmpty && crowded.more?.y == 30)
+    }
+
+    /// The button for more windows matters more than the sign of the layout.
+    @Test func theLayoutsSignTakesNoRoomFromTheOtherWindows() {
+        #expect(WorkspaceMapLayout.hasRoomForLayout(in: 68, windows: 1) && !WorkspaceMapLayout.hasRoomForLayout(in: 68, windows: 2))
+        #expect(!WorkspaceMapLayout.hasRoomForLayout(in: 44, windows: 0))
+        let card = ViewSize(width: 78, height: 90), start = WorkspaceMapLayout.numberWidth + WorkspaceMapLayout.layoutWidth
+        #expect(WorkspaceMapLayout.hasRoomForLayout(in: card.width, windows: 9))
+        #expect(WorkspaceMapLayout.tiles(for: 9, in: ViewSize(width: 78, height: 60), isCurrent: false, numberWidth: start).more?.x == start)
     }
 
     @Test func theMapNeedsRoomForItsButtonsAndATrackpad() {

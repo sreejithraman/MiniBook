@@ -218,7 +218,7 @@ public enum SessionCommand: Sendable, Hashable {
         case .shortcut(let shortcut) where shortcut.id == "screenshots.screen": String(localized: "Screenshot of Entire Screen", bundle: #bundle)
         case .shortcut(let shortcut) where shortcut.id == "screenshots.toolbar": String(localized: "Screenshot Options", bundle: #bundle)
         case .shortcut(let shortcut): shortcut.title
-        case .recorded(let shortcut): shortcut.name
+        case .recorded(let shortcut): shortcut.name(on: .mac)
         case .pinnedKeys: String(localized: "Keys", bundle: #bundle)
         case .connection: String(localized: "Connection", bundle: #bundle)
         case .desktopPage(.workspaces): String(localized: "Workspaces", bundle: #bundle)
@@ -281,6 +281,12 @@ public enum SessionCommand: Sendable, Hashable {
         "system.spotlight": "magnifyingglass",
         "system.missionControl": "rectangle.3.group",
         "screenshots.selection": "camera.viewfinder",
+        "omarchy.minimize": "dock.arrow.down.rectangle",
+        "omarchy.layout": "uiwindow.split.2x1",
+        "omarchy.scratchpad": "tray",
+        "omarchy.clipboard": "doc.on.clipboard",
+        "omarchy.screenshot": "camera.viewfinder",
+        "omarchy.lock": "lock",
     ]
 
     /// What a key's cap says when it has no symbol: "esc", "pg up", "⌘C".
@@ -337,14 +343,30 @@ public enum SessionCommand: Sendable, Hashable {
 
     /// The identifier on the map of Omarchy's workspaces.
     public var mapIdentifier: String? {
-        if case .omarchy(let shortcut) = self { "map-\(shortcut)" } else { nil }
+        switch self {
+        case .omarchy(let shortcut): "map-\(shortcut)"
+        case .shortcut(OmarchyShortcut.layout): "map-layout"
+        default: nil
+        }
+    }
+
+    /// A key's or a modifier's name on that desktop. Omarchy has a PC's, as its own list of keys does.
+    public func keyName(on desktop: DesktopKind) -> String {
+        guard desktop == .omarchy else { return title }
+        return switch self {
+        case .modifier(.control): String(localized: "Ctrl", bundle: #bundle)
+        case .modifier(.option): String(localized: "Alt", bundle: #bundle)
+        case .modifier(.command): String(localized: "Super", bundle: #bundle)
+        case .key(.printScreen): String(localized: "Print", bundle: #bundle)
+        default: title
+        }
     }
 
     /// The name and the keys in the menu of keyboard shortcuts, where the section's title says the rest.
     public func shortcutTitle(on desktop: DesktopKind) -> String {
         let name = if case .shortcut(let shortcut) = self { shortcut.title } else { title }
         guard let combination else { return name }
-        return "\(name)  \(desktop == .omarchy ? combination.name(callsCommandSuper: true) : combination.symbols)"
+        return "\(name)  \(combination.text(on: desktop))"
     }
 
     public var availability: CommandAvailability {
@@ -756,7 +778,8 @@ public enum SessionCommandCatalog {
 
     /// Under the map of the workspaces.
     public static func workspaceMapActions(in context: SessionCommandContext) -> [SessionCommand] {
-        [OmarchyShortcut.menu, .apps, .fullScreen, .float, .close].map(SessionCommand.omarchy).filter { isAvailable($0, in: context) }
+        guard context.desktop == .omarchy else { return [] }
+        return [OmarchyShortcut.menu, .apps, .fullScreen, .float].map(SessionCommand.omarchy) + [.shortcut(OmarchyShortcut.layout), .omarchy(.close)]
     }
 }
 
