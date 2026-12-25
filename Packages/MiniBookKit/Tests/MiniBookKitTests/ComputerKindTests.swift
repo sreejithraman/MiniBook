@@ -398,6 +398,8 @@ import Testing
         let model = try await mac.connectedModel()
         #expect(model.shownKind == .omarchy && model.kind == .macStudio)
         #expect(model.showsAppsPage && !model.showsWorkspaceStrip)
+        // Nor does it move Remote Login to another menu.
+        #expect(model.likelyKind == .macStudio)
         model.disconnect()
 
         var unknown = try Fixture()
