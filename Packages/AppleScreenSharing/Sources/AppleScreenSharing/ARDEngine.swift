@@ -411,6 +411,7 @@ actor ARDEngine {
         case .keyboardSource(let source):
             let changed: Bool = core.shared.withLock { shared in
                 defer { shared.isSecureInputActive = source.isSecureInputActive }
+                shared.inputSourceID = source.inputSourceID
                 // Not secure is the normal state; only a change is worth a notice.
                 return (shared.isSecureInputActive ?? false) != source.isSecureInputActive
             }
