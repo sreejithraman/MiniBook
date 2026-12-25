@@ -231,6 +231,7 @@
     "return" : {},
     "Right" : {},
     "Right Arrow" : {},
+    "Run it in a terminal on “%@”, then open Files again." : {},
     "Run it in a terminal on “%@”, then tap Show Windows." : {},
     "Run “wayshare setup”. Choose a password, the network and, if it asks, the monitor to share. Let it add the firewall rules it suggests." : {},
     "scr lk" : {},

@@ -23,7 +23,7 @@ public struct WindowSetup: Identifiable, Sendable, Hashable {
     /// The key to sign in with once the command has run.
     var key: String?
     /// It was begun in Files, which come back once it has worked.
-    var isForFiles = false
+    public internal(set) var isForFiles = false
     /// A terminal was asked for, to run ``command`` in.
     public internal(set) var hasTerminal = false
     /// A terminal was asked for a moment ago, and what is typed could still reach another window.
@@ -31,8 +31,8 @@ public struct WindowSetup: Identifiable, Sendable, Hashable {
     /// What went wrong the last time.
     public internal(set) var problem: String?
 
-    func startup(isCopied: Bool) -> SSHStartup? {
-        key.map { SSHStartup(isCopied: isCopied, key: $0, isForFiles: isForFiles) }
+    func startup(isCopied: Bool) -> SSHStartup {
+        SSHStartup(isCopied: isCopied, isForFiles: isForFiles)
     }
 
     /// The name of the key MiniBook makes by itself, one for all computers.
@@ -51,6 +51,24 @@ public struct WindowSetup: Identifiable, Sendable, Hashable {
         case .ssh: #"omarchy-setup-security-sshd --key="\#(line)""#
         }
     }
+
+    static let onlyKeys = "minibook-only-keys"
+
+    /// Answers with ``onlyKeys`` if the key is let in and SSH there takes no passwords. Omarchy 4.0.0 and
+    /// 4.0.1 leave those on.
+    static func commandAsking(whetherOnly key: SSHKeyInfo) -> String? {
+        guard let publicKey = key.publicKey else { return nil }
+        return "grep -qF '\(publicKey.base64EncodedString())' ~/.ssh/authorized_keys"
+            + " && grep -rqsi '^[[:space:]]*PasswordAuthentication[[:space:]]*no' /etc/ssh/sshd_config /etc/ssh/sshd_config.d"
+            + " && echo \(onlyKeys)"
+    }
+}
+
+extension ComputerConfiguration {
+    /// Every address its SSH server is known by.
+    var sshHosts: Set<String> {
+        Set((tunnelServerIsComputer ? [host, awayHost] : [tunnelServer.host]).filter { !$0.isEmpty }.map { $0.lowercased() })
+    }
 }
 
 /// Between entering the command that turns SSH on and the first connection: the user runs it, types
@@ -58,7 +76,6 @@ public struct WindowSetup: Identifiable, Sendable, Hashable {
 public struct SSHStartup: Sendable, Hashable {
     /// The user runs the command from the clipboard rather than where MiniBook entered it.
     public let isCopied: Bool
-    let key: String
     var isForFiles: Bool
     /// Why connecting didn't work the last time.
     public internal(set) var problem: String?

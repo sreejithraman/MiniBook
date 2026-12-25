@@ -139,6 +139,7 @@ public final class AppEnvironment {
         repository.onForgotten = { [weak repository] in
             appIcons?.removeAll(of: $0)
             defaults.removeObject(forKey: SessionModel.desktopAccentKey(of: $0))
+            defaults.removeObject(forKey: SessionModel.keyOnItsWayKey(of: $0))
             repository?.accentDidChange()
         }
         let isUITestMode = options.isUITestMode

@@ -443,7 +443,7 @@ public final class SessionModel: Identifiable {
         files.onShellChanged = { [weak self] shell in
             self?.connectDesk()
             guard let self, let shell else { return }
-            self.sshAnswered()
+            self.sshAnswered(over: shell)
             self.learnWakeAddress(over: shell)
             self.learnModel(over: shell)
         }
@@ -1125,6 +1125,8 @@ public final class SessionModel: Identifiable {
         files.sessionInterrupted()
         windowSetup = nil
         sshStartup = nil
+        filesReturn?.cancel()
+        filesReturn = nil
         clipboard.disconnected()
         fileDrags.disconnected()
         // The renderer keeps the last frame on screen for the "reconnecting" state.
@@ -1498,9 +1500,7 @@ public final class SessionModel: Identifiable {
             if isRequested, !isMac, self.files.wasRefused, self.files.usesChosenKey, self.canPresent(.composeText) {
                 let isAgain = delay != nil || self.sshStartup != nil
                 self.sshStartup = nil
-                self.windowSetup = WindowSetup(need: .key, problem: isAgain
-                    ? String(localized: "“\(self.title)” still didn’t accept this iPhone. If its screen was locked, unlock it and try again. Otherwise check in the terminal that the command ran without an error, and as the user you sign in as.", bundle: #bundle)
-                    : nil)
+                self.offerKey(forFiles: false, isAgain: isAgain)
             } else if isRequested, self.sshStartup != nil {
                 self.sshStartup?.isForFiles = false
                 self.sshStartupFailed()
@@ -1511,6 +1511,12 @@ public final class SessionModel: Identifiable {
                 self.show(SessionBanner(kind: .information, title: title, message: message))
             }
         }
+    }
+
+    private func offerKey(forFiles: Bool, isAgain: Bool) {
+        windowSetup = WindowSetup(need: .key, isForFiles: forFiles, problem: isAgain
+            ? String(localized: "“\(title)” still didn’t accept this iPhone. If its screen was locked, unlock it and try again. Otherwise check in the terminal that the command ran without an error, and as the user you sign in as.", bundle: #bundle)
+            : nil)
     }
 
     /// Set while the computer does not know this device's SSH key, or has SSH turned off, and the user
@@ -1575,7 +1581,11 @@ public final class SessionModel: Identifiable {
         switch setup.need {
         case .key:
             send(translator.events(forInsertedText: command + "\n", modifiers: []))
-            openWindows(isRequested: true, after: Self.setupDelay)
+            if setup.isForFiles {
+                openFiles(after: Self.setupDelay)
+            } else {
+                openWindows(isRequested: true, after: Self.setupDelay)
+            }
         case .ssh:
             send(translator.events(forInsertedText: command, modifiers: []))
             sshStartup = setup.startup(isCopied: false)
@@ -1593,7 +1603,9 @@ public final class SessionModel: Identifiable {
         }
         show(SessionBanner(
             kind: .information, title: String(localized: "Command Copied", bundle: #bundle),
-            message: String(localized: "Run it in a terminal on “\(title)”, then tap Show Windows.", bundle: #bundle)
+            message: setup.isForFiles
+                ? String(localized: "Run it in a terminal on “\(title)”, then open Files again.", bundle: #bundle)
+                : String(localized: "Run it in a terminal on “\(title)”, then tap Show Windows.", bundle: #bundle)
         ))
     }
 
@@ -1629,20 +1641,34 @@ public final class SessionModel: Identifiable {
     public func connectAfterSSHStartup() {
         guard let startup = sshStartup, !isOpeningWindows else { return }
         sshStartup?.problem = nil
-        guard startup.isForFiles else { return openWindows(isRequested: true) }
-        files.signIn()
+        if startup.isForFiles { openFiles() } else { openWindows(isRequested: true) }
+    }
+
+    @ObservationIgnored private var filesReturn: Task<Void, Never>?
+
+    /// Signs in for Files, which made way for a setup, and shows them again.
+    private func openFiles(after delay: Duration? = nil) {
+        if delay == nil { files.signIn() }
         let token = attempt
-        Task { [weak self] in
+        let clock = dependencies.clock
+        filesReturn?.cancel()
+        filesReturn = Task { [weak self] in
+            if let delay {
+                try? await clock.sleep(for: delay)
+                guard let self, self.attempt == token, !Task.isCancelled else { return }
+                self.files.signIn()
+            }
             await self?.files.waitUntilSettled()
-            guard let self, self.attempt == token else { return }
-            if self.sshStartup == nil {
-                if self.files.shell != nil { self.setFilesPresented(true) }
-            } else if self.files.wasRefused {
-                // Files say so, and offer to try again.
+            guard let self, self.attempt == token, !Task.isCancelled else { return }
+            self.filesReturn = nil
+            if self.files.shell == nil, self.files.wasRefused, self.canPresent(.composeText) {
                 self.sshStartup = nil
-                self.setFilesPresented(true)
-            } else {
+                self.offerKey(forFiles: true, isAgain: true)
+            } else if self.sshStartup != nil {
                 self.sshStartupFailed()
+            } else {
+                self.setFilesPresented(true)
+                self.showKeyNotice()
             }
         }
     }
@@ -1650,12 +1676,13 @@ public final class SessionModel: Identifiable {
     public func cancelSSHStartup() {
         guard sshStartup != nil else { return }
         sshStartup = nil
+        filesReturn?.cancel()
+        filesReturn = nil
         if windowSignIn != nil {
             cancelWindowSignIn()
             wantsWindows = false
-        } else if files.isSigningIn {
-            files.signOut()
         }
+        if files.isSigningIn { files.signOut() }
     }
 
     private func sshStartupFailed() {
@@ -1664,36 +1691,69 @@ public final class SessionModel: Identifiable {
             : files.signInFailure
     }
 
-    /// Omarchy's command leaves only keys to sign in with. What else this device has saved for the
+    /// The key of the command that turns SSH on for keys only, from when it was handed over until it is
+    /// known to have run. That can be in a later session.
+    private var keyOnItsWay: String? {
+        get { savedDefaults?.string(forKey: Self.keyOnItsWayKey(of: computer.id)) }
+        set { savedDefaults?.set(newValue, forKey: Self.keyOnItsWayKey(of: computer.id)) }
+    }
+
+    static func keyOnItsWayKey(of computer: UUID) -> String { "session.sshKeyOnItsWay.\(computer.uuidString)" }
+
+    /// Once Omarchy's command has run, only keys can sign in. What else this device has saved for the
     /// same account gets the key too, and the user is told of the rest.
-    private func sshAnswered() {
-        guard let startup = sshStartup else { return }
+    private func sshAnswered(over shell: any SSHSessionHandle) {
         sshStartup = nil
-        guard !computer.isDemo, let repository = dependencies.repository else { return }
-        let server = computer.tunnelServer
+        guard !computer.isDemo, let name = keyOnItsWay, let key = dependencies.ladder.ssh?.keys.key(named: name),
+              let check = WindowSetup.commandAsking(whetherOnly: key)
+        else { return }
+        Task { [weak self] in
+            guard let output = try? await shell.run(check), String(decoding: output, as: UTF8.self).contains(WindowSetup.onlyKeys),
+                  let self, self.keyOnItsWay == name
+            else { return }
+            self.keyOnItsWay = nil
+            self.passOn(keyNamed: name)
+        }
+    }
+
+    private func passOn(keyNamed name: String) {
+        guard let repository = dependencies.repository else { return }
+        let keys = dependencies.ladder.ssh?.keys
         let account = computer.tunnelUsername.isEmpty
             ? prompts.knownCredentials(for: .remoteDesktop(host: ""))?.username ?? "" : computer.tunnelUsername
         var left: [String] = []
         for var other in repository.records().map(\.configuration) where other.id != computer.id {
-            let target = other.fileAccessTarget
-            if other.tunnelServer.port == server.port, other.tunnelServer.host.caseInsensitiveCompare(server.host) == .orderedSame {
-                guard other.tunnel.keyName == nil else { continue }
+            let hasPassword = { [secrets = dependencies.secrets] in
+                secrets.hasSecret(for: .sshPassword(for: other, server: $0))
+            }
+            if other.tunnelServer.port == computer.tunnelServer.port, !other.sshHosts.isDisjoint(with: computer.sshHosts) {
+                if let own = other.tunnel.keyName, keys?.key(named: own) != nil { continue }
                 if other.tunnelUsername.isEmpty || other.tunnelUsername == account {
-                    other.tunnel.keyName = startup.key
+                    other.tunnel.keyName = name
                     repository.save(other, now: dependencies.clock.now)
-                } else if other.tunnel.isEnabled || dependencies.secrets.hasSecret(for: .sshPassword(for: other, server: other.tunnelServer)) {
+                } else if other.tunnel.isEnabled || hasPassword(other.tunnelServer) {
                     left.append(other.displayName)
                 }
-            } else if target.server.port == server.port, target.server.host.caseInsensitiveCompare(server.host) == .orderedSame,
-                      dependencies.secrets.hasSecret(for: .sshPassword(for: other, server: target.server)) {
+            } else if !other.tunnelServerIsComputer, computer.sshHosts.contains(other.host.lowercased()),
+                      hasPassword(other.fileAccessTarget.server) {
                 left.append(other.displayName)
             }
         }
         guard !left.isEmpty else { return }
-        show(SessionBanner(
+        keyNotice = SessionBanner(
             kind: .information, title: String(localized: "Password Sign-In over SSH Is Off", bundle: #bundle),
             message: String(localized: "In MiniBook, this affects \(left.map { "“\($0)”" }.formatted(.list(type: .and))). Add an SSH key for that account to keep using SSH there.", bundle: #bundle)
-        ))
+        )
+        showKeyNotice()
+    }
+
+    /// Waits while Files cover the banner.
+    @ObservationIgnored private var keyNotice: SessionBanner?
+
+    private func showKeyNotice() {
+        guard let keyNotice, !uiState.isFilesPresented, filesReturn == nil else { return }
+        self.keyNotice = nil
+        show(keyNotice)
     }
 
     /// Ends the setup with its key chosen for the computer, which serves Files and later sessions too.
@@ -1706,6 +1766,7 @@ public final class SessionModel: Identifiable {
             saved.tunnel.keyName = name
             repository.save(saved, now: dependencies.clock.now)
         }
+        if setup.need == .ssh { keyOnItsWay = name }
         computer.tunnel.keyName = name
         prompts.computer = computer
         files.chooseKey(named: name)
@@ -1722,6 +1783,8 @@ public final class SessionModel: Identifiable {
     /// ask them something, which waits for the app to be on screen.
     private func reopenWindows() {
         guard !isInBackground, mayReopenWindows, wantsWindows, offersWindows, !showsWindows else { return }
+        // The user is setting SSH up, and says when to connect.
+        guard windowSetup == nil, sshStartup == nil else { return }
         openWindows(isRequested: false)
     }
 
@@ -2650,6 +2713,7 @@ public final class SessionModel: Identifiable {
         guard !presented || uiState.presentedTool == nil && windowSetup == nil else { return }
         if presented { cancelDictation() }
         uiState.isFilesPresented = presented
+        showKeyNotice()
     }
 
     /// A session tool needs the keyboard and an unobstructed sheet presentation.

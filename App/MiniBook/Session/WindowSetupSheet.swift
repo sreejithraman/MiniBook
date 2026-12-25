@@ -49,7 +49,7 @@ struct WindowSetupSheet: View {
                         Text("“\(session.title)” doesn’t answer over SSH, so it’s probably turned off there. MiniBook can open a terminal and enter Omarchy’s own command to turn it on:")
                         command
                         VStack(alignment: .leading, spacing: 8) {
-                            change("SSH turns on now and whenever “\(session.title)” starts, and its firewall lets SSH in.", systemImage: "power")
+                            change("SSH turns on now and whenever “\(session.title)” starts, and its firewall lets SSH in. If the SSH server isn’t installed, it’s installed first.", systemImage: "power")
                             change("This device gets a key to sign in to your account there, for windows and files.", systemImage: "key")
                             change("Signing in over SSH with a password is turned off. Any device that does so needs a key first.", systemImage: "lock")
                         }
@@ -77,7 +77,7 @@ struct WindowSetupSheet: View {
                     .padding(.horizontal, 20)
                     .padding(.bottom, 8)
             }
-            .navigationTitle(setup.need == .ssh ? "Turn On SSH" : "Set Up Windows")
+            .navigationTitle(setup.need == .ssh ? "Turn On SSH" : setup.isForFiles ? "Set Up Files" : "Set Up Windows")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
