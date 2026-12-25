@@ -58,9 +58,9 @@ struct SessionTiming: Sendable {
     var holdsInputAroundDisplayChanges = true
     /// A Mac throws away a viewer's keys for two seconds after its pointer was put somewhere other than by the
     /// viewer, which it does as it takes a session's first picture and as its displays wake, along with the
-    /// layout it sends (macOS 27.2: lost up to 1.98 s after it, arriving from 2.2 s).
+    /// layout it sends (macOS 27.3: lost up to 1.98 s after it, arriving from 2.2 s).
     var inputLossAfterLayout: Duration = .milliseconds(2300)
-    /// How long displays that said they woke may take to send their layout: 1.4 to 6.1 s, on macOS 27.2.
+    /// How long displays that said they woke may take to send their layout: 1.4 to 6.1 s, on macOS 27.3.
     var wakeLayoutLimit: Duration = .seconds(12)
     /// How long High Performance waits for the Mac's own layout before making its displays like
     /// those. A Mac answers at once (in a few milliseconds on the LAN).

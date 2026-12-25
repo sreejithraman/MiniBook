@@ -783,7 +783,7 @@ Nothing reports the loss itself.
   new layout was lost (four runs); from 0.52–0.64 s on, all arrived. Holding input from the request
   until 1 s after the layout delivers it.
 - **And while its displays wake.** The Mac sends status 5 when they sleep and 6 when they wake, which
-  the first key makes them do. After 6 comes a layout, 1.4–6.1 s later on a macOS 27.2 VM. That first
+  the first key makes them do. After 6 comes a layout, 1.4–6.1 s later on a macOS 27.3 VM. That first
   key arrived; the ones after it were lost until 2 s after the layout (letters every 0.3 s, eight wakes
   in both modes). The service refuses a viewer's keys for two seconds from when it last set its own
   pointer *(static analysis)*, which its log shows it doing with that layout, and once more as a session's
