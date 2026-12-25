@@ -8,7 +8,7 @@
 # in the source are removed unless they carry translations (those are listed instead).
 #
 #   xcodebuild build -project MiniBook.xcodeproj -scheme MiniBook \
-#       -destination 'generic/platform=iOS Simulator' -derivedDataPath DerivedData
+#       -destination 'generic/platform=iOS Simulator' -derivedDataPath DerivedData ARCHS=arm64
 #   Scripts/sync-string-catalogs.py [--check] [derived data folder]
 #
 # --check changes nothing, and fails where a catalog would change.

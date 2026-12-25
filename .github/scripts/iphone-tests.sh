@@ -23,7 +23,7 @@ case "${1:-}" in
         xcodegen generate --quiet
         xcodebuild build-for-testing -project MiniBook.xcodeproj -scheme MiniBook \
             -destination 'generic/platform=iOS Simulator' -derivedDataPath DerivedData \
-            CODE_SIGNING_ALLOWED=NO "${@:2}" -quiet ;;
+            ARCHS=arm64 CODE_SIGNING_ALLOWED=NO "${@:2}" -quiet ;;
     test)
         # The test run file the build wrote. Unlike the project, it needs no package resolution.
         runs=(DerivedData/Build/Products/*.xctestrun)
