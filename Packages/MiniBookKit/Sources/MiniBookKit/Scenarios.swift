@@ -110,7 +110,7 @@ public enum ScenarioCatalog {
 
     public static let names = [
         "hp", "controls", "standard", "ssh", "vnc", "two-displays", "tone", "empty", "slow", "credentials", "bad-password",
-        "host-key", "host-key-changed", "session-select", "keyboard-interactive", "unreachable", "refused", "waking",
+        "host-key", "host-key-changed", "session-select", "keyboard-interactive", "unreachable", "refused", "display-off", "waking",
         "unreachable-tailscale", "hp-unavailable",
         "fallback", "unreliable-network", "fit-to-device", "busy", "tunnel-failed", "local-network-denied", "drop",
         "remote-closed", "files-send-only", "file-drag", "remote-drag", "omarchy", "omarchy-crowded", "omarchy-new", "omarchy-asleep", "omarchy-theme", "showcase",
@@ -231,6 +231,12 @@ public enum ScenarioCatalog {
         case "refused":
             scenario.failure = (.reachingHost, .refused(host: "studio-mac.local"))
             return ScenarioSetup(scenario)
+        case "display-off":
+            scenario.failure = (.negotiating, .closedUnanswered(host: "omarchy.local"))
+            scenario.desktopEnvironment = .hyprland
+            var setup = ScenarioSetup(scenario)
+            setup.primaryComputer = { ($0.name, $0.host) = ("Omarchy", "omarchy.local") }
+            return setup
         case "waking":
             var setup = ScenarioSetup(scenario)
             setup.primaryComputer = { $0.wakeAddress = HardwareAddress("3c:22:fb:5d:9a:10") }

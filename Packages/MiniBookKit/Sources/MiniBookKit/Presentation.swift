@@ -89,6 +89,7 @@ extension ConnectionFailure {
         switch self {
         case .unreachable: String(localized: "Can’t Reach Computer", bundle: #bundle)
         case .refused: String(localized: "Connection Refused", bundle: #bundle)
+        case .closedUnanswered: String(localized: "Display May Be Off", bundle: #bundle)
         case .timedOut: String(localized: "Connection Timed Out", bundle: #bundle)
         case .authenticationFailed: String(localized: "Sign-In Failed", bundle: #bundle)
         case .permissionDenied: String(localized: "Not Allowed", bundle: #bundle)
@@ -116,6 +117,8 @@ extension ConnectionFailure {
             String(localized: "The computer refused the connection. Check that Screen Sharing is turned on.", bundle: #bundle)
         case .refused(let host):
             String(localized: "“\(host)” refused the connection. Check that Screen Sharing is turned on.", bundle: #bundle)
+        case .closedUnanswered(let host):
+            String(localized: "“\(host)” closed the connection without showing its screen. Its display may be off. Press a key on the computer, then try again.", bundle: #bundle)
         case .timedOut(let phase):
             phase.timedOutMessage
         case .authenticationFailed(let detail):
@@ -190,6 +193,7 @@ extension ConnectionFailure {
     public var symbolName: String {
         switch self {
         case .unreachable, .refused, .timedOut: "wifi.exclamationmark"
+        case .closedUnanswered: "display.trianglebadge.exclamationmark"
         case .authenticationFailed, .permissionDenied: "person.badge.key"
         case .hostKeyRejected: "exclamationmark.shield"
         case .localNetworkDenied: "network.slash"
