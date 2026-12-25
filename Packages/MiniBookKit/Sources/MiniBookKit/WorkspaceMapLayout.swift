@@ -109,9 +109,9 @@ public struct WorkspaceMapLayout: Sendable, Hashable {
         cards.first { $0.frame.contains(point) }?.workspace
     }
 
-    /// Whether a card this wide has room for its layout's sign, with the button for more windows beside it.
-    public static func hasRoomForLayout(in width: Double, headerReserve: Double = 0) -> Bool {
-        width - numberWidth - headerReserve - layoutWidth >= moreWidth
+    /// Whether a card this wide has room for its layout's sign, beside the button for more windows.
+    public static func hasRoomForLayout(in width: Double, windows: Int, headerReserve: Double = 0) -> Bool {
+        width - numberWidth - headerReserve - layoutWidth >= (windows > 1 ? moreWidth : 0)
     }
 
     /// - Parameters:

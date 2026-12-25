@@ -309,7 +309,7 @@ private struct WorkspaceCard: View {
     var body: some View {
         let all = state.windows[workspace] ?? []
         let reserve = showsAway ? 44.0 : 0
-        let layout = WorkspaceMapLayout.hasRoomForLayout(in: size.width, headerReserve: reserve) ? state.layouts[workspace] : nil
+        let layout = WorkspaceMapLayout.hasRoomForLayout(in: size.width, windows: all.count, headerReserve: reserve) ? state.layouts[workspace] : nil
         let startWidth = WorkspaceMapLayout.numberWidth + (layout == nil ? 0 : WorkspaceMapLayout.layoutWidth)
         let tiles = WorkspaceMapLayout.tiles(for: all.count, in: size, isCurrent: isCurrent, headerReserve: reserve, numberWidth: startWidth)
         let numberWidth = startWidth + (tiles.more.map { $0.y == 0 ? $0.width : 0 } ?? 0)
@@ -321,11 +321,11 @@ private struct WorkspaceCard: View {
                     Text(verbatim: "\(workspace)").font(.system(.callout, design: .rounded).weight(.semibold))
                     if let layout { Image(systemName: layout.symbolName).font(.system(size: 9, weight: .semibold)).opacity(0.7) }
                 }
-                    .foregroundStyle(isCurrent ? accent.glyph : .primary)
-                    .padding(.horizontal, 10)
-                    .frame(height: WorkspaceMapLayout.headerHeight)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .contentShape(.rect)
+                .foregroundStyle(isCurrent ? accent.glyph : .primary)
+                .padding(.horizontal, 10)
+                .frame(height: WorkspaceMapLayout.headerHeight)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .contentShape(.rect)
             }
             .buttonStyle(StripButtonStyle())
             .accessibilityLabel("Workspace \(workspace)")
@@ -405,8 +405,9 @@ private struct WorkspaceCard: View {
                 if let windows = state.hidden[place] {
                     Section {
                         ForEach(windows) { window in
-                            listed(window) { Button { unhide(window) } label: { title(of: window) } }
-                                .accessibilityHint("Brings it to this workspace")
+                            listed(window) {
+                                Button { unhide(window) } label: { title(of: window) }.accessibilityHint("Brings it to this workspace")
+                            }
                         }
                     } header: {
                         switch place {

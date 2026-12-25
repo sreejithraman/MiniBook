@@ -1432,6 +1432,15 @@ private final class HeldFiles: FileTransfer {
         #expect(crowded.frames.isEmpty && crowded.more?.y == 30)
     }
 
+    /// The button for more windows matters more than the sign of the layout.
+    @Test func theLayoutsSignTakesNoRoomFromTheOtherWindows() {
+        #expect(WorkspaceMapLayout.hasRoomForLayout(in: 68, windows: 1) && !WorkspaceMapLayout.hasRoomForLayout(in: 68, windows: 2))
+        #expect(!WorkspaceMapLayout.hasRoomForLayout(in: 44, windows: 0))
+        let card = ViewSize(width: 78, height: 90), start = WorkspaceMapLayout.numberWidth + WorkspaceMapLayout.layoutWidth
+        #expect(WorkspaceMapLayout.hasRoomForLayout(in: card.width, windows: 9))
+        #expect(WorkspaceMapLayout.tiles(for: 9, in: ViewSize(width: 78, height: 60), isCurrent: false, numberWidth: start).more?.x == start)
+    }
+
     @Test func theMapNeedsRoomForItsButtonsAndATrackpad() {
         #expect(WorkspaceMapLayout.cardsHeight(inDeckOf: 301) == nil)
         #expect(WorkspaceMapLayout.cardsHeight(inDeckOf: 302) == 150)
