@@ -367,8 +367,11 @@ public final class PromptBroker: PromptHandler, FallbackPromptHandler, SecretAcc
     }
 
     /// Whether there is a password for the computer itself: sent this session, or saved. Asks no one.
-    public var hasLoginPassword: Bool {
-        let key = secretKey(for: .remoteDesktop(host: ""))
+    public var hasLoginPassword: Bool { hasPassword(for: .remoteDesktop(host: "")) }
+
+    /// Whether a service's question can be answered without the user.
+    func hasPassword(for context: PromptContext) -> Bool {
+        let key = secretKey(for: context)
         if let known = sessionCredentials[key] { return !known.password.isEmpty }
         return !staleSaved.contains(key) && secrets.hasSecret(for: key)
     }

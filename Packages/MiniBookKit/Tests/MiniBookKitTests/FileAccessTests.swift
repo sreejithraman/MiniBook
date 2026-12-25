@@ -465,6 +465,49 @@ final class Unhurried: SSHConnecting {
         #expect(model.state == .ready)
         #expect(broker.pending == nil)
     }
+
+    /// The connector that signs in, noting every password it was given.
+    private final class Noting: SSHConnecting {
+        private struct Prompts: PromptHandler {
+            let base: any PromptHandler
+            let given: @Sendable (String) -> Void
+            func resolve(_ prompt: SessionPrompt) async -> PromptResponse {
+                let response = await base.resolve(prompt)
+                if case .credentials(_, let password) = response { given(password) }
+                return response
+            }
+        }
+
+        let inner: ScriptedSSHConnector
+        let passwords = Mutex<[String]>([])
+
+        init(_ inner: ScriptedSSHConnector) { self.inner = inner }
+
+        func connect(_ login: SSHLogin, prompts: any PromptHandler, hostKeys: any HostKeyStore) async throws(SSHConnectionError) -> any SSHSessionHandle {
+            try await inner.connect(login, prompts: Prompts(base: prompts) { password in self.passwords.withLock { $0.append(password) } }, hostKeys: hostKeys)
+        }
+    }
+
+    /// An Omarchy desktop's remote desktop password is not its SSH password, and every wrong one counts there.
+    @Test(arguments: [true, false]) func aSavedSSHPasswordIsUsedInsteadOfTheRemoteDesktopOne(isSaved: Bool) async throws {
+        let rig = Rig()
+        let secrets = InMemorySecretStore()
+        try secrets.setSecret(isSaved ? "other" : "right", for: .remoteDesktopPassword(for: rig.computer))
+        if isSaved { try secrets.setSecret("right", for: .sshPassword(for: rig.computer, server: rig.computer.fileAccessTarget.server)) }
+        let broker = PromptBroker(computer: rig.computer, secrets: secrets)
+        _ = await broker.resolve(.credentials(CredentialRequest(context: .remoteDesktop(host: "studio-mac.local"))))
+        let connector = Noting(rig.connector)
+        var services = rig.services
+        services.connector = connector
+        let model = FileAccessModel(ssh: services, broker: broker)
+        model.sessionConnected(computer: rig.computer, tunnel: nil, builtIn: nil)
+        model.signIn()
+        try await waitUntil { broker.pending != nil }
+        broker.reply(.trustHostKey(remember: true))
+        await model.waitUntilSettled()
+        #expect(model.state == .ready && broker.pending == nil)
+        #expect(connector.passwords.withLock { $0 } == ["right"])
+    }
 }
 
 @MainActor
