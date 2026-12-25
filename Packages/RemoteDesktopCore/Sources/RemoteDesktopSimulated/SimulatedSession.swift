@@ -33,6 +33,7 @@ public final class SimulatedSession: RemoteSession {
     public var layout: DesktopLayout { core.shared.withLock { $0.layout } }
     public var capabilities: SessionCapabilities { core.shared.withLock { $0.capabilities } }
     public var isRemoteScreenLocked: Bool { core.scenario.isScreenLocked }
+    public var isTakingInput: Bool { core.shared.withLock { $0.isTakingInput } }
     public var input: any InputSink { core }
 
     public func events() -> AsyncStream<SessionEvent> { core.events.subscribe() }
@@ -91,6 +92,11 @@ public final class SimulatedSession: RemoteSession {
     /// Posts a notice, as if the remote machine's state changed.
     public func simulateNotice(_ notice: SessionNotice) {
         core.events.send(.notice(notice))
+    }
+
+    /// Whether the remote machine takes input, as while its displays wake. All of it still counts as received.
+    public func simulateTakingInput(_ isTaking: Bool) {
+        core.shared.withLock { $0.isTakingInput = isTaking }
     }
 
     /// What the simulated machine saw of drags of files.
@@ -164,6 +170,7 @@ final class SimulatedSessionCore: Sendable, InputSink {
         var hubs: [DisplayID: FrameHub] = [:]
         var pendingInput: [InputEvent] = []
         var receivedInput: [InputEvent] = []
+        var isTakingInput = true
         var performedActions: [RemoteAction] = []
         var requestedDisplays: [[VirtualDisplayRequest]] = []
         var remoteClipboard: [ClipboardItem] = []

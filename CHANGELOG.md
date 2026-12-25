@@ -25,6 +25,10 @@ made from the section for its version, so write entries as plain text for tester
   first. It works if Remote Management is turned on in the Mac's Sharing settings, except in High
   Performance, and for most Macs whose apps you see on the Apps page while your own account is on
   the screen. Otherwise, choose Login Password in the Paste button's menu.
+- Fixed: the password that Unlock or Login Password types could arrive incomplete if your Mac's display
+  was asleep or you had just connected. MiniBook now wakes the Mac first, which can take up to ten
+  seconds, and shows "Getting Your Mac Ready…" meanwhile. Typing, tapping the desktop or switching
+  displays cancels it.
 - The hint on the trackpad now goes away once you've used it.
 - If a computer is on but Screen Sharing or SSH is turned off, MiniBook now says that it refused the
   connection and what to turn on, instead of saying that it didn't respond. Through an SSH tunnel it

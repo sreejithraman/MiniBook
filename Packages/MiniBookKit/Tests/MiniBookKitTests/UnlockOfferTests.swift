@@ -4,6 +4,7 @@
 import Foundation
 import Observation
 import RemoteDesktopCore
+import RemoteDesktopInteraction
 import RemoteDesktopSimulated
 import Synchronization
 import Testing
@@ -71,6 +72,143 @@ import Testing
         session.simulateNotice(.remoteSecureInput(false))
         try await waitUntil { model.unlockOffer == nil }
         model.disconnect()
+    }
+
+    /// A lock screen left alone puts its password field away or rests, and Shift wakes it. The Mac says when the
+    /// field goes and comes back, but not that it was there already when the session connected.
+    @Test(arguments: ["stays", "comes back", "goes", "is unlocked"], [false, true])
+    func theLockScreenIsWokenBeforeTyping(then: String, isByHand: Bool) async throws {
+        var fixture = try Fixture()
+        let clock = StillClock(runs: true) { $0 == SessionModel.fieldInterval ? .held : .usual }
+        fixture.clock = clock
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        session.simulateNotice(.remoteScreenLocked(true))
+        try await waitUntil { model.unlockOffer != nil }
+        clock.stop()
+        if isByHand { model.pasteLoginPassword() } else { model.answerUnlockOffer() }
+        var looks = 0
+        func look(until count: Int) async throws {
+            while looks < count, model.isAnsweringUnlockOffer {
+                try await waitUntil { clock.waits(for: SessionModel.fieldInterval) == 1 || !model.isAnsweringUnlockOffer }
+                #expect(text(sentTo: session).isEmpty, "after \(looks) looks")
+                clock.advance(by: SessionModel.fieldInterval)
+                looks += 1
+                try await settle()
+            }
+        }
+        try await look(until: 3)
+        #expect(session.receivedInput.compactMap(\.key).map(\.key) == [.leftShift, .leftShift])
+        switch then {
+        case "comes back":
+            session.simulateNotice(.remoteSecureInput(false))
+            try await settle()
+            try await look(until: 6)
+            session.simulateNotice(.remoteSecureInput(true))
+        case "goes": session.simulateNotice(.remoteSecureInput(false))
+        case "is unlocked": session.simulateNotice(.remoteScreenLocked(false))
+        default: break
+        }
+        try await settle()
+        try await look(until: 60)
+        #expect(!model.isAnsweringUnlockOffer)
+        if then == "comes back" { #expect(looks >= 6 + SessionModel.looksWithoutAWord) }
+        #expect(text(sentTo: session) == (then == "is unlocked" || then == "goes" && !isByHand ? "" : "demo"))
+    }
+
+    /// A Mac whose displays sleep wakes them for the first key, and throws the next ones away until it is done.
+    @Test(arguments: [SessionNotice.remoteScreenLocked(true), .remoteSecureInput(true)], [false, true])
+    func theMacIsAwakeBeforeAPasswordIsTyped(notice: SessionNotice, isByHand: Bool) async throws {
+        var fixture = try Fixture()
+        let clock = StillClock(runs: true) { $0 == SessionModel.fieldInterval ? .held : .usual }
+        fixture.clock = clock
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        session.simulateNotice(notice)
+        try await waitUntil { model.unlockOffer != nil }
+        clock.stop()
+        session.simulateTakingInput(false)
+        if isByHand { model.pasteLoginPassword() } else { model.answerUnlockOffer() }
+        func look() async throws {
+            try await waitUntil { clock.waits(for: SessionModel.fieldInterval) == 1 || !model.isAnsweringUnlockOffer }
+            clock.advance(by: SessionModel.fieldInterval)
+            try await settle()
+        }
+        for _ in 0..<30 { try await look() }
+        #expect(session.receivedInput.compactMap(\.key).map(\.key) == [.leftShift, .leftShift])
+        #expect(text(sentTo: session).isEmpty)
+        session.simulateTakingInput(true)
+        while model.isAnsweringUnlockOffer { try await look() }
+        #expect(text(sentTo: session) == "demo")
+    }
+
+    /// Whatever the person does at the Mac while it wakes calls the password off, and it is offered again.
+    @Test(arguments: ["types", "types a key", "taps", "points", "lets go", "acts", "pastes", "opens the password field", "switches displays", "leaves", "disconnects", "taps the offer again"])
+    func whatThePersonDoesMeanwhileCallsThePasswordOff(then: String) async throws {
+        var fixture = try Fixture([fastScenario(.twoDisplays)])
+        let clock = StillClock(runs: true) { $0 == SessionModel.fieldInterval ? .held : .usual }
+        fixture.clock = clock
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        session.simulateNotice(.remoteScreenLocked(true))
+        try await waitUntil { model.unlockOffer != nil }
+        clock.stop()
+        session.simulateTakingInput(false)
+        model.answerUnlockOffer()
+        try await waitUntil { clock.waits(for: SessionModel.fieldInterval) == 1 }
+        #expect(model.isWaitingToTypePassword && model.unlockOffer == nil)
+        let goesOn = ["points", "lets go", "taps the offer again"].contains(then)
+        switch then {
+        case "types": model.insertText("x")
+        case "types a key": model.keyDown(.a); model.keyUp(.a)
+        case "taps": for samples in tap(at: ViewPoint(x: 300, y: 200)) { model.handleTouches(samples, on: .stage) }
+        case "points": model.pointerMoved(to: ViewPoint(x: 300, y: 200))
+        case "lets go": model.sceneDidResignActive(); model.sceneDidBecomeActive()
+        case "acts": model.perform(RemoteAction.missionControl)
+        case "pastes": model.paste("x", changeCount: nil)
+        case "opens the password field": model.setPasswordEntryPresented(true)
+        case "switches displays": model.selectDisplay(try #require(model.layout.displays.first { $0.id != model.selectedDisplay?.id }).id)
+        case "leaves": model.sceneDidEnterBackground()
+        case "disconnects": model.disconnect()
+        default: model.answerUnlockOffer(); model.pasteLoginPassword()
+        }
+        #expect(model.isWaitingToTypePassword == goesOn && model.isAnsweringUnlockOffer == goesOn)
+        #expect((model.unlockOffer != nil) == !(goesOn || ["opens the password field", "disconnects"].contains(then)))
+        session.simulateTakingInput(true)
+        for _ in 0..<40 {
+            clock.advance(by: SessionModel.fieldInterval)
+            try await settle()
+        }
+        #expect(model.loginPasswordsTyped == (goesOn ? 1 : 0))
+        #expect(text(sentTo: session).components(separatedBy: "demo").count == (goesOn ? 2 : 1))
+    }
+
+    /// One that never wakes gets no password. The offer comes back, and the person who chose Login Password is
+    /// told.
+    @Test(arguments: [false, true]) func aMacThatNeverWakesGetsNoPassword(isByHand: Bool) async throws {
+        var fixture = try Fixture()
+        let clock = StillClock(runs: true) { $0 == SessionModel.fieldInterval ? .held : .usual }
+        fixture.clock = clock
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        session.simulateNotice(.remoteSecureInput(true))
+        try await waitUntil { model.unlockOffer != nil }
+        session.simulateTakingInput(false)
+        if isByHand { model.pasteLoginPassword() } else { model.answerUnlockOffer() }
+        for _ in 0..<SessionModel.mostLooksAtWaking {
+            try await waitUntil { clock.waits(for: SessionModel.fieldInterval) == 1 }
+            #expect(model.isWaitingToTypePassword)
+            clock.advance(by: SessionModel.fieldInterval)
+            await Task.yield()
+        }
+        try await waitUntil { !model.isAnsweringUnlockOffer }
+        #expect(text(sentTo: session).isEmpty)
+        #expect(model.unlockOffer != nil && !model.isWaitingToTypePassword)
+        #expect((model.banner != nil) == isByHand)
     }
 
     /// As a Mac locks, its password field can lose focus and get it back within a millisecond.
@@ -170,7 +308,7 @@ import Testing
         model.answerUnlockOffer()
         #expect(model.unlockOffer == nil, "not offered twice while the password is on its way")
         try await waitUntil { text(sentTo: session) == "demo" }
-        #expect(session.receivedInput.compactMap(\.key).isEmpty, "no Return, and no keys at all")
+        #expect(session.receivedInput.compactMap(\.key).allSatisfy { $0.key == .leftShift }, "no Return, and no keys at all")
         #expect(model.clipboard.sendCount == 0)
         #expect(session.remoteClipboard == remoteClipboard)
         #expect(model.inputTally.typed.isEmpty)

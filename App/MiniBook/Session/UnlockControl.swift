@@ -20,7 +20,7 @@ struct UnlockControl: View {
         }
         .buttonStyle(.glass)
         .environment(\.colorScheme, .dark)
-        .accessibilityHint("Types the password for “\(session.title)”. Press Return to send it.")
+        .accessibilityHint("Types the password for “\(session.title)”.")
         .accessibilityIdentifier("unlock-offer")
     }
 
@@ -31,5 +31,23 @@ struct UnlockControl: View {
         case .opticID: "opticid"
         case .passcode, .unavailable, nil: offer.reason == .lockScreen ? "lock.open.fill" : "key.fill"
         }
+    }
+}
+
+/// In the offer's place until the Mac takes the password, which it doesn't while its displays wake.
+struct PasswordWait: View {
+    var body: some View {
+        HStack(spacing: 8) {
+            ProgressView().controlSize(.small)
+            Text("Getting Your Mac Ready…")
+        }
+        .font(.subheadline.weight(.semibold))
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .glassEffect(.regular, in: .capsule)
+        .environment(\.colorScheme, .dark)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("password-wait")
+        .onAppear { AccessibilityNotification.Announcement(String(localized: "Getting Your Mac Ready…")).post() }
     }
 }

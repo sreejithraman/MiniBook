@@ -793,7 +793,7 @@ import Testing
         #expect(typed(session).isEmpty)
         model.answerUnlockOffer()
         try await waitUntil { typed(session) == "demo" }
-        #expect(keys(session).isEmpty, "no Return")
+        #expect(keys(session) == [.leftShift], "it wakes the lock screen, and sends no Return")
         #expect(offer(model) == nil)
         // Unlocked, and locked again: that is a new request.
         scripted.change { $0.isLocked = false }
@@ -857,8 +857,8 @@ import Testing
         #expect(typed(fixture.backend.sessions[0]).isEmpty)
     }
 
-    /// The field closes after half a minute, and the first letter opens it.
-    @Test func aLockScreenWithoutItsFieldIsTypedAt() async throws {
+    /// The field closes after half a minute, and typing is for one that is open.
+    @Test func theLockScreensFieldIsOpenedFirst() async throws {
         let scripted = ScriptedMac()
         scripted.change { ($0.isLocked, $0.asksForPassword) = (true, false) }
         let fixture = try Self.fixture(ssh: scripted)
@@ -866,7 +866,12 @@ import Testing
         defer { model.disconnect() }
         try await waitUntil { offer(model) == .lockScreen }
         model.answerUnlockOffer()
-        try await waitUntil { typed(fixture.backend.sessions[0]) == "demo" }
+        let session = fixture.backend.sessions[0]
+        try await waitUntil { keys(session) == [.leftShift] }
+        #expect(typed(session).isEmpty)
+        scripted.change { $0.asksForPassword = true }
+        try await waitUntil { typed(session) == "demo" }
+        #expect(keys(session) == [.leftShift])
     }
 
     /// The Mac's word that its field is gone comes late.
@@ -928,7 +933,7 @@ import Testing
     /// The Mac locks during the session and says so, or that a password field has focus. Its answer decides
     /// all the same.
     @Test(arguments: [
-        ("lock", "asking", true), ("lock", "locked", true), ("lock", "unlocked", false), ("lock", "elsewhere", false), ("lock", "silent", false),
+        ("lock", "asking", true), ("lock", "locked", false), ("lock", "unlocked", false), ("lock", "elsewhere", false), ("lock", "silent", false),
         ("field", "asking", true), ("field", "field", true), ("field", "unlocked", false), ("field", "elsewhere", true), ("field", "silent", false),
     ])
     func theMacsAnswerDecidesOverWhatItSaidBefore(said: String, answer: String, isTyped: Bool) async throws {
@@ -949,7 +954,7 @@ import Testing
         try await waitUntil { offer(model) == (said == "lock" ? .lockScreen : .passwordField) }
         model.answerUnlockOffer()
         try await waitUntil { !model.isAnsweringUnlockOffer }
-        #expect(typed(session) == (isTyped ? "demo" : "") && keys(session).isEmpty)
+        #expect(typed(session) == (isTyped ? "demo" : "") && keys(session) == (["asking", "locked"].contains(answer) ? [.leftShift] : []))
         #expect(offer(model) == nil && model.banner == nil)
         guard said == "lock", answer == "silent" else { return }
         scripted.change { ($0.user, $0.isLocked, $0.asksForPassword) = ("demo", true, nil) }

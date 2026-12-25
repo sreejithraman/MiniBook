@@ -126,6 +126,10 @@ public protocol RemoteSession: AnyObject, Sendable {
     /// The remote machine said that its lock screen is up. `false` also where it says nothing of it.
     var isRemoteScreenLocked: Bool { get }
 
+    /// Whether what is typed now reaches the remote machine. A Mac throws input away for a while after a
+    /// session connects and while its displays wake, which the first input makes them do.
+    var isTakingInput: Bool { get }
+
     /// State, layout, capability and notice changes. Every call returns an independent stream that
     /// ends after the terminal `stateChanged(.disconnected)`.
     func events() -> AsyncStream<SessionEvent>
@@ -151,6 +155,7 @@ public protocol RemoteSession: AnyObject, Sendable {
 
 extension RemoteSession {
     public var isRemoteScreenLocked: Bool { false }
+    public var isTakingInput: Bool { true }
 }
 
 /// What the user asked for when connecting.

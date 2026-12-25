@@ -362,7 +362,10 @@ actor ARDEngine {
             // identity when the account may only observe, 9 on an update request when it may control.
             core.setRemoteControlAllowed(status == .controlAllowed)
         case .displaysAsleep, .displaysAwake:
-            core.shared.withLock { $0.areRemoteDisplaysAsleep = status == .displaysAsleep }
+            core.shared.withLock {
+                $0.areRemoteDisplaysAsleep = status == .displaysAsleep
+                $0.displaysWakeUntil = status == .displaysAwake ? .now + core.timing.wakeLayoutLimit : nil
+            }
         default:
             break
         }
@@ -541,7 +544,11 @@ actor ARDEngine {
         let previous = layout
         layout = newLayout
         let isVirtual = newLayout.flags.contains(.onVirtualDisplay)
-        core.shared.withLock { $0.isScreenLocked = newLayout.flags.contains(.lockScreen) }
+        core.shared.withLock {
+            $0.isScreenLocked = newLayout.flags.contains(.lockScreen)
+            $0.displaysWakeUntil = nil
+            $0.inputLostUntil = .now + core.timing.inputLossAfterLayout
+        }
 
         if previous?.flags.intersection([.lockScreen, .loginWindow]) != newLayout.flags.intersection([.lockScreen, .loginWindow]) {
             core.events.send(.notice(.remoteScreenLocked(!newLayout.flags.intersection([.lockScreen, .loginWindow]).isEmpty)))
