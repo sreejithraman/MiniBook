@@ -172,8 +172,10 @@ public struct AppleScreenSharingBackend: RemoteDesktopBackend {
                 let wasUnanswered = await connection.hasHeardNothing && opened.duration(to: .now) >= unansweredAfter
                 await connection.close()
                 guard case .failed(let failure) = error else { throw .timedOut(phase: .negotiating) }
-                if wasUnanswered, case .unreachable = failure { throw .closedUnanswered(host: host) }
-                throw failure
+                switch failure {
+                case .unreachable, .closed: throw wasUnanswered ? .closedUnanswered(host: host) : failure
+                default: throw failure
+                }
             }
 
             let prompt = SessionPrompt.credentials(CredentialRequest(
@@ -459,7 +461,7 @@ public struct AppleScreenSharingBackend: RemoteDesktopBackend {
         case .transport(.unreachable(let detail)), .transport(.other(let detail)), .transport(.unsupported(let detail)):
             return .unreachable(host: host, detail: detail)
         case .transport(.addressInUse(let port)): return .busy(detail: String(localized: "Port \(port) is in use on this device.", bundle: #bundle))
-        case .transport(.closed), .closedByPeer: return .unreachable(host: host, detail: String(localized: "The Mac closed the connection.", bundle: #bundle))
+        case .transport(.closed), .closedByPeer: return .closed(host: host)
         case .refused(let reason): return .permissionDenied(detail: reason)
         case .authenticationFailed, .credentialTooLong: return .authenticationFailed(detail: nil)
         case .unsupported(let detail): return .unsupportedServer(detail: detail)
@@ -525,6 +527,9 @@ public struct AppleScreenSharingBackend: RemoteDesktopBackend {
                 }
             } catch .timedOut {
                 throw .failed(.timedOut(phase: .waitingForRemoteUser))
+            } catch .failed(.closed(let host)) {
+                // An answer of its own, if not in words: the person at the Mac is not asked again.
+                throw .failed(.unreachable(host: host, detail: String(localized: "The Mac closed the connection.", bundle: #bundle)))
             }
             switch result {
             case .accepted:
@@ -608,6 +613,7 @@ extension ConnectionFailure {
         switch self {
         case .unreachable("", let detail): .unreachable(host: host, detail: detail)
         case .refused(""): .refused(host: host)
+        case .closed(""): .closed(host: host)
         default: self
         }
     }

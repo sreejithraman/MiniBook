@@ -1467,7 +1467,8 @@ final class ARDSessionCore: Sendable, InputSink {
     static func connectionFailure(for reason: DisconnectReason) -> ConnectionFailure {
         switch reason {
         case .userInitiated: .cancelled
-        case .remoteClosed(let detail): .unreachable(host: "", detail: detail ?? String(localized: "the Mac closed the connection", bundle: #bundle))
+        case .remoteClosed(let detail?): .unreachable(host: "", detail: detail)
+        case .remoteClosed(nil): .closed(host: "")
         case .connectionLost(let detail): .unreachable(host: "", detail: detail)
         case .mediaStalled: .modeUnavailable(mode: .highPerformance, reason: .notSupportedByServer)
         case .protocolViolation(let detail): .protocolViolation(detail: detail)

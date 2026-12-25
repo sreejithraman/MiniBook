@@ -15,6 +15,8 @@ public enum ConnectionPhase: Sendable, Hashable {
     case openingTunnel
     /// The computer was asleep, and has been sent a wake: it is given time to come up.
     case waking
+    /// The computer is still closing the session this device has just left, and is given time to.
+    case closingLastSession
     case reachingHost
     case negotiating
     case authenticating

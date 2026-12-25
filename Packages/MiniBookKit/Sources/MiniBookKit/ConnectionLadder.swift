@@ -178,6 +178,8 @@ public struct ConnectionLadder: Sendable {
     public var transports: any TransportFactory
     /// How to wait for a High Performance stream that this device may itself still hold.
     var ownStream: OwnStreamWait?
+    /// How to wait for a Mac that may still be closing this device's last session.
+    var lastSession: LastSessionWait?
     /// Turns on the display of a computer reached through its own SSH server, where that takes nothing
     /// but a command; see ``DisplayWake``.
     var wakesDisplay = false
@@ -229,7 +231,7 @@ public struct ConnectionLadder: Sendable {
             next.backendID != step.backendID
         case .protocolViolation:
             next.backendID != step.backendID
-        case .unreachable, .refused, .closedUnanswered, .timedOut, .authenticationFailed, .permissionDenied, .hostKeyRejected,
+        case .unreachable, .refused, .closedUnanswered, .closed, .timedOut, .authenticationFailed, .permissionDenied, .hostKeyRejected,
              .localNetworkDenied, .tunnelFailed, .tunnelServerUnreachable, .cancelled:
             false
         case .serverNotAuthenticated, .identityUnverifiable:
@@ -294,7 +296,9 @@ public struct ConnectionLadder: Sendable {
             let stepPrompts = isOwn ? prompts : FallbackRungPrompts(base: prompts)
             do throws(ConnectionFailure) {
                 let request = ConnectionRequest(options: stepOptions, transport: transport.provider, prompts: stepPrompts, progress: progress)
-                let session = try await Self.connect(with: backend, request, ownStream: step.mode == .highPerformance ? ownStream : nil, displayWake: displayWake)
+                let session = try await Self.connect(
+                    with: backend, request, ownStream: step.mode == .highPerformance ? ownStream : nil, lastSession: lastSession, displayWake: displayWake
+                )
                 // Whatever a back end let through, a session that must be encrypted and is not
                 // ends here, before the user types into it.
                 if options.requiresEncryption, !session.info.isEncrypted, !session.info.isTunnelled {
@@ -323,7 +327,8 @@ public struct ConnectionLadder: Sendable {
     }
 
     private static func connect(
-        with backend: any RemoteDesktopBackend, _ request: ConnectionRequest, ownStream: OwnStreamWait?, displayWake: Task<DisplayWake?, Never>?
+        with backend: any RemoteDesktopBackend, _ request: ConnectionRequest, ownStream: OwnStreamWait?, lastSession: LastSessionWait?,
+        displayWake: Task<DisplayWake?, Never>?
     ) async throws(ConnectionFailure) -> any RemoteSession {
         var retries = 0
         // Settled at the first refusal: the wait itself must not turn the stream into another viewer's.
@@ -337,6 +342,15 @@ public struct ConnectionLadder: Sendable {
                 if case .closedUnanswered = error, !hasWaitedForDisplay, await displayWake?.value != nil, !Task.isCancelled {
                     hasWaitedForDisplay = true
                     continue
+                }
+                switch error {
+                case .closed, .closedUnanswered:
+                    guard !Task.isCancelled, let lastSession, lastSession.isStillClosing() else { throw error }
+                    request.progress(.closingLastSession)
+                    try? await lastSession.clock.sleep(for: RecentDepartures.block)
+                    if Task.isCancelled { throw .cancelled }
+                    continue
+                default: break
                 }
                 guard let ownStream, case .busy = error else { throw error }
                 if mayBeOwn == nil { mayBeOwn = ownStream.mayBeOwn() }

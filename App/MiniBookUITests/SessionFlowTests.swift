@@ -182,6 +182,26 @@ final class SessionFlowTests: XCTestCase {
     }
 
     @MainActor
+    func testOpeningAMacStraightAfterLeavingItSaysThatItIsClosingTheLastSession() {
+        let app = XCUIApplication.minibook()
+        let mac = app.buttons["computer-Studio Mac"]
+        mac.waitToExist().tap()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        app.disconnectSession()
+        mac.waitToExist().tap()
+        let progress = app.progressIndicators["Connection Progress"].waitToExist()
+        XCTAssertTrue(progress.waitForValue(containing: "Closing the last session…"))
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = "closing-last-session"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        app.buttons["Cancel"].tap()
+        // It still opens, once the Mac has had its time.
+        mac.waitToExist().tap()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+    }
+
+    @MainActor
     func testAnUnreachableTailscaleAddressOffersToOpenTailscale() {
         let app = XCUIApplication.minibook(scenario: "unreachable-tailscale", autoConnect: true)
         app.element("connection-failure").waitToExist()

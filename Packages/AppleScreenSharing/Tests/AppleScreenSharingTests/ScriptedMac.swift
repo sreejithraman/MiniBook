@@ -225,6 +225,8 @@ final class ScriptedMac: Sendable {
         var consoleAnswers: [Bool] = [true]
         /// What the session-select offer lets the viewer do.
         var sessionSelectCommands: [SessionSelectCommand] = [.askConsoleUser, .logInAsSelf]
+        /// Where the Mac closes the connection without a word, if anywhere.
+        var hangsUp: HangUp?
         /// Send a display layout (`0x451`). Older servers send none, only pixels.
         var sendsLayout = true
         /// Standard mode's layout flags. With `.curtain` (Remote Management on) the Mac acts on
@@ -285,6 +287,13 @@ final class ScriptedMac: Sendable {
         var pictureInterval: Duration?
         /// The most bytes of picture in one packet; small ones make many packets of a picture.
         var packetPayload = 1100
+    }
+
+    enum HangUp: Sendable {
+        /// Once the viewer has logged in, as to one that comes back straight after leaving.
+        case afterLogin
+        /// Once the person at the console has been asked to share.
+        case afterRequestToShare
     }
 
     enum Received: Sendable, Equatable {
@@ -995,6 +1004,7 @@ final class ScriptedMac: Sendable {
                 try await stream.write(SessionSelectResult.accepted.encoded)
                 return
             case .askConsoleUser:
+                if options.hangsUp == .afterRequestToShare { return await stream.close() }
                 guard !answers.isEmpty else {
                     // Nobody answers: the Mac says nothing until the viewer gives up.
                     _ = try await stream.read(upTo: 1)
@@ -1042,6 +1052,7 @@ final class ScriptedMac: Sendable {
         initialisation.u32(UInt32(nameField.data.count))
         initialisation.bytes(nameField.data)
         try await stream.write(initialisation.data)
+        if options.hangsUp == .afterLogin { return await stream.close() }
         if offersSessionSelect, let consoleUser = options.consoleUser {
             try await serveSessionSelect(consoleUser: consoleUser, wrapKey: wrapKey)
         }
