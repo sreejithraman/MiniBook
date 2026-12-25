@@ -4,7 +4,8 @@
 import XCTest
 
 /// The offer to type the computer's password while the Mac asks for one. In the "locked" scenario
-/// the simulated Mac locks a moment after connecting, and unlocks for its password and Return.
+/// the simulated Mac locks a moment after connecting, and unlocks for its password and Return. In
+/// "omarchy-locked" an Omarchy desktop does, for a password MiniBook has to ask for first.
 final class UnlockOfferTests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
@@ -67,5 +68,23 @@ final class UnlockOfferTests: XCTestCase {
         XCTAssertTrue(unlock.exists, "still asking until Return")
         app.typeText("\n")
         XCTAssertTrue(unlock.waitForNonExistence(timeout: 5), "the Mac unlocked")
+    }
+
+    @MainActor
+    func testAnOmarchyDesktopsPasswordIsAskedForOnce() {
+        let app = XCUIApplication.minibook(scenario: "omarchy-locked", autoConnect: true, extra: ["-MiniBookFoldOverride", "docked"])
+        app.buttons["strip-show-windows"].waitToExist().tap()
+        app.buttons["Trust"].firstMatch.waitToExist().tap()
+        let unlock = app.buttons["unlock-offer"].waitToExist()
+        unlock.tap()
+        let password = app.secureTextFields["prompt-password"].waitToExist()
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS[c] %@", "Password for “demo” on")).firstMatch.exists)
+        password.typeText("wrong\n")
+        app.element("prompt-error").waitToExist()
+        password.tap()
+        password.typeText("linux\n")
+        XCTAssertTrue(password.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 passwords"), "\(app.remoteDisplay.value ?? "")")
+        XCTAssertFalse(unlock.exists, "a password went for this request")
     }
 }

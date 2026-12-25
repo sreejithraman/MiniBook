@@ -3,26 +3,27 @@
 
 import Foundation
 
+/// What a computer's own screen shows of the user's desktop, as the computer says when it is asked.
+enum ScreenLock: Sendable, Hashable {
+    /// Another desktop is on the screen, or none: another user's, or one nobody views.
+    case elsewhere
+    case unlocked
+    /// Unlocked, and a password field of an app is open.
+    case field
+    /// Locked, with no password field open. On a Mac a key opens it, and it also closes a moment before the Mac
+    /// is unlocked. An Omarchy desktop's takes nothing while a password is being checked.
+    case locked
+    /// Locked, and its password field is open.
+    case asking
+
+    var isLocked: Bool { self == .locked || self == .asking }
+}
+
 /// Who is at a Mac's own screen, as `IOConsoleUsers` in the I/O Registry tells it.
 enum MacConsole {
-    enum Lock: Sendable, Hashable {
-        /// Another user's session is on the screen, or nobody's.
-        case elsewhere
-        case unlocked
-        /// Unlocked, and a password field of an app is open.
-        case field
-        /// Locked, with no password field open. A key opens it. It also closes a moment before the Mac is
-        /// unlocked.
-        case locked
-        /// Locked, and its password field is open.
-        case asking
-
-        var isLocked: Bool { self == .locked || self == .asking }
-    }
-
     /// Whether the Mac's screen is locked with the session of `user` on it, who may go by the full name too.
     /// `nil` where the answer doesn't say so clearly.
-    static func lock(for user: String, from output: Data) -> Lock? {
+    static func lock(for user: String, from output: Data) -> ScreenLock? {
         guard !user.isEmpty, let sessions = try? PropertyListSerialization.propertyList(from: output, format: nil) as? [[String: Any]]
         else { return nil }
         let shown = sessions.filter { $0["kCGSSessionOnConsoleKey"] as? Bool == true }

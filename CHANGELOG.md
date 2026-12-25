@@ -29,6 +29,10 @@ made from the section for its version, so write entries as plain text for tester
   was asleep or you had just connected. MiniBook now wakes the Mac first, which can take up to ten
   seconds, and shows "Getting Your Mac Ready…" meanwhile. Typing, tapping the desktop or switching
   displays cancels it.
+- MiniBook now offers Unlock on an Omarchy desktop at its lock screen too, if Show Windows is on. The
+  first time, it asks for the password you unlock that computer with, which isn't the one you connect
+  with. MiniBook types it, you press Return, and it's saved once it has worked. To try it: turn on Show
+  Windows, lock the desktop and tap Unlock.
 - Fixed: on a Mac, ⌥ with a letter or number typed the plain character. Now you get what the Mac's own
   keyboard types, such as @ from ⌥L on a German Mac, and ⌥E then E gives é. To try it: turn on ⌥ and tap C
   for ç. Works with most keyboard layouts in Latin letters, but not yet with punctuation.
@@ -97,6 +101,8 @@ made from the section for its version, so write entries as plain text for tester
   then VoiceOver calls it Workspace Switcher.
 - If a computer's settings or one of its passwords can't be saved, MiniBook now says which, and keeps
   what you typed so that you can try again.
+- Fixed: if you saved a separate password for SSH, MiniBook now uses it right away when it signs in to
+  show windows, apps or files.
 - If you turn on Require Face ID for a computer and type a new password over the saved one before
   saving, MiniBook asks for Face ID once.
 - App icons on the Apps page now show at once when you connect to a saved Mac again, instead of loading each

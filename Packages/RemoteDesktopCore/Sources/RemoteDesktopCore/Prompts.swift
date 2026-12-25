@@ -17,10 +17,12 @@ public enum PromptContext: Sendable, Hashable {
     case sshTunnel(host: String)
     /// An SSH sign-in for moving files, apart from the remote desktop session.
     case fileAccess(host: String)
+    /// For typing at the computer's own lock screen, which only says that it is locked. Not a sign-in.
+    case lockScreen(user: String, host: String)
 
     public var isSSH: Bool {
         switch self {
-        case .remoteDesktop: false
+        case .remoteDesktop, .lockScreen: false
         case .sshTunnel, .fileAccess: true
         }
     }

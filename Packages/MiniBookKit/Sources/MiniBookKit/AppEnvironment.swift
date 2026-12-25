@@ -261,7 +261,10 @@ public final class AppEnvironment {
         await SeedData.seed(setup, into: repository, secrets: secrets, clock: clock, thumbnails: options.thumbnailFolder)
         var sshServer = ScriptedSSHConnector.Server()
         sshServer.acceptsOnlyKeys = setup.sshNeedsKey
-        if let desk = setup.hyprland { sshServer.shell = { desk.run($0) } }
+        if let desk = setup.hyprland {
+            sshServer.shell = { desk.run($0) }
+            sshServer.shellWithInput = { desk.run($0, input: $1) }
+        }
         if let mac = setup.mac { sshServer.shell = { mac.run($0) } }
         return AppEnvironment(
             options: options,
