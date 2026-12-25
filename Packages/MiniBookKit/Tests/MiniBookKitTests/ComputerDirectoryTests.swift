@@ -44,6 +44,7 @@ import Testing
         let directory = try JSONDecoder().decode(ComputerDirectory.self, from: Data(json.utf8))
         #expect(directory.computers.map(\.name) == ["Future"])
         #expect(directory.computers.first?.kind == nil)
+        #expect(directory.computers.first?.color == .macBlue, "nor did it have a colour before 1.3")
     }
 
     @Test func roundTripsThroughAFile() throws {

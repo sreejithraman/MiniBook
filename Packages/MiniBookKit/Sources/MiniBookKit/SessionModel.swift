@@ -1303,10 +1303,13 @@ public final class SessionModel: Identifiable {
             if knownAccent != newValue { knownAccent = newValue }
             let key = Self.desktopAccentKey(of: computer.id), kept = savedDefaults?.string(forKey: key)
             if let newValue {
-                if keepsWhatItSees, kept != newValue.hex { savedDefaults?.set(newValue.hex, forKey: key) }
-            } else if kept != nil {
+                guard keepsWhatItSees, kept != newValue.hex else { return }
+                savedDefaults?.set(newValue.hex, forKey: key)
+            } else {
+                guard kept != nil else { return }
                 savedDefaults?.removeObject(forKey: key)
             }
+            dependencies.repository?.accentDidChange()
         }
     }
 

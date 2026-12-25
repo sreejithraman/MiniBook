@@ -14,13 +14,13 @@ public struct DesktopColor: Sendable, Hashable {
     }
 
     /// "#7aa2f7". It is a computer's own text, so anything else is no colour.
-    init?(hex: some StringProtocol) {
+    package init?(hex: some StringProtocol) {
         guard hex.utf8.count == 7, hex.first == "#", hex.dropFirst().allSatisfy({ $0.isASCII && $0.isHexDigit }),
               let value = Int(hex.dropFirst(), radix: 16) else { return nil }
         self.init(red: Double(value >> 16) / 255, green: Double(value >> 8 & 255) / 255, blue: Double(value & 255) / 255)
     }
 
-    var hex: String {
+    package var hex: String {
         "#" + [red, green, blue].map { String(format: "%02x", Int(($0 * 255).rounded())) }.joined()
     }
 
@@ -28,11 +28,17 @@ public struct DesktopColor: Sendable, Hashable {
     public static let macBlue = DesktopColor(red: 10 / 255, green: 132 / 255, blue: 1)
 
     /// A Mac's accent colour, by the number System Settings saves for it. Multicolor saves none.
-    init?(macAccent number: Int) {
-        let hexes = [-1: "#98989d", 0: "#ff453a", 1: "#ff9f0a", 2: "#ffd60a", 3: "#30d158", 4: Self.macBlue.hex, 5: "#bf5af2", 6: "#ff375f"]
-        guard let hex = hexes[number] else { return nil }
-        self.init(hex: hex)
+    package init?(macAccent number: Int) {
+        let colors: [Int: ComputerColor] = [-1: .graphite, 0: .red, 1: .orange, 2: .yellow, 3: .green, 4: .blue, 5: .purple, 6: .pink]
+        guard let color = colors[number] else { return nil }
+        self = color.color
     }
+
+    /// The green of the Omarchy app icon's screen.
+    package static let omarchyGreen = DesktopColor(red: 0.224, green: 0.839, blue: 0.353)
+
+    /// A computer's colour until it has told or been given one.
+    package static func standard(for kind: ComputerKind?) -> DesktopColor { kind == .omarchy ? .omarchyGreen : .macBlue }
 
     /// The same hue at another lightness, from 0 to 1 as the eye sees it (Oklab's). `saturation` is what is kept
     /// of its own, which leaves a muted theme muted, up to `limit`. Themes choose their accents for text on their
@@ -54,6 +60,38 @@ public struct DesktopColor: Sendable, Hashable {
     public var accentTile: DesktopColor { toned(lightness: 0.38, saturation: 0.6, limit: 0.085) }
     public var accentGlyph: DesktopColor { toned(lightness: 0.89, saturation: 1, limit: 0.12) }
     public var accentSolid: DesktopColor { toned(lightness: 0.7, saturation: 1, limit: 0.2) }
+
+    /// A computer's block in the Computers widget: a wash from ``top`` to ``bottom``, with its name and picture in
+    /// ``text`` and what else it says in ``secondary``. Both can be read anywhere on it.
+    public struct Block: Sendable, Hashable {
+        public var top, bottom, text, secondary: DesktopColor
+    }
+
+    public func block(isDark: Bool) -> Block {
+        if isDark {
+            return Block(
+                top: toned(lightness: 0.31, saturation: 0.7, limit: 0.075), bottom: toned(lightness: 0.17, saturation: 0.6, limit: 0.045),
+                text: accentGlyph, secondary: toned(lightness: 0.74, saturation: 1, limit: 0.09)
+            )
+        }
+        if isSunny {
+            return Block(
+                top: toned(lightness: 0.87, saturation: 1, limit: 0.18), bottom: toned(lightness: 0.79, saturation: 1, limit: 0.18),
+                text: toned(lightness: 0.26, saturation: 1, limit: 0.08), secondary: toned(lightness: 0.36, saturation: 1, limit: 0.09)
+            )
+        }
+        return Block(
+            top: toned(lightness: 0.525, saturation: 1.15, limit: 0.18), bottom: toned(lightness: 0.42, saturation: 1.15, limit: 0.18),
+            text: DesktopColor(red: 1, green: 1, blue: 1), secondary: toned(lightness: 0.97, saturation: 1, limit: 0.02)
+        )
+    }
+
+    /// From orange to yellow-green. Dark enough for white text these turn to brown and olive, so they stay
+    /// light and their text is dark.
+    private var isSunny: Bool {
+        let (a, b) = oklab
+        return hypot(a, b) > 0.06 && (50...132).contains(atan2(b, a) * 180 / .pi)
+    }
 
     private var oklab: (a: Double, b: Double) {
         let (red, green, blue) = (Self.linear(red), Self.linear(green), Self.linear(blue))
@@ -81,7 +119,7 @@ public struct DesktopColor: Sendable, Hashable {
         return DesktopColor(red: encoded[0], green: encoded[1], blue: encoded[2])
     }
 
-    static func linear(_ part: Double) -> Double {
+    package static func linear(_ part: Double) -> Double {
         part <= 0.04045 ? part / 12.92 : pow((part + 0.055) / 1.055, 2.4)
     }
 }

@@ -29,3 +29,7 @@ extension Image {
         }
     }
 }
+
+extension Color {
+    init(_ color: DesktopColor) { self.init(red: color.red, green: color.green, blue: color.blue) }
+}

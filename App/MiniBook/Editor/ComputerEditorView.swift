@@ -139,6 +139,7 @@ struct ComputerEditorView: View {
                     .accessibilityIdentifier("name")
             }
             icon
+            ComputerColorRow(selection: $model.configuration.chosenColor, automatic: model.automaticColor)
         } footer: {
             if let problem = model.addressProblem ?? model.awayAddressProblem {
                 Label(problem, systemImage: "exclamationmark.circle")
