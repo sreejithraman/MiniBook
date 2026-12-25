@@ -29,6 +29,9 @@ made from the section for its version, so write entries as plain text for tester
   was asleep or you had just connected. MiniBook now wakes the Mac first, which can take up to ten
   seconds, and shows "Getting Your Mac Ready…" meanwhile. Typing, tapping the desktop or switching
   displays cancels it.
+- Fixed: on a Mac, ⌥ with a letter or number typed the plain character. Now you get what the Mac's own
+  keyboard types, such as @ from ⌥L on a German Mac, and ⌥E then E gives é. To try it: turn on ⌥ and tap C
+  for ç. Works with most keyboard layouts in Latin letters, but not yet with punctuation.
 - The hint on the trackpad now goes away once you've used it.
 - If a computer is on but Screen Sharing or SSH is turned off, MiniBook now says that it refused the
   connection and what to turn on, instead of saying that it didn't respond. Through an SSH tunnel it
@@ -62,8 +65,7 @@ made from the section for its version, so write entries as plain text for tester
 - On an iPhone Duo folded like a laptop, holding ⌘, ⌥, ⌃, ⇧, fn or Super on the Mac keyboard now
   applies to every key you tap until you lift, not only the first, and to clicks on the trackpad. A
   quick tap still applies to the next key only. Holding one and lifting without pressing anything
-  else no longer leaves it on. To try it: hold ⌘ and tap C, then V. On a Mac, ⌥ with a letter or number
-  still types the plain character.
+  else no longer leaves it on. To try it: hold ⌘ and tap C, then V.
 - Holding ⌘, ⌥, ⌃, ⇧, fn or Super in the bar above the iOS keyboard works the same way now: it applies
   to every key you tap, there or on the keyboard, until you lift. A quick tap still applies to the next
   key only, and Paste now counts as that key. To try it: show the keyboard in a session, hold ⌘ in the

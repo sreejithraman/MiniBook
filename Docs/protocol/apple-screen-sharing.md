@@ -674,12 +674,16 @@ Keys are X11 keysyms in `KeyEvent` (`0x04`) or inside `0x10` blocks.
   👩‍💻 arrive intact one scalar or surrogate per keysym. (TigerVNC takes the plain `0x01xxxxxx`
   keysyms instead.)
 - Keysyms are typed as the characters they name, so dead keys do not compose: Option-E then E gives
-  "ee", not "é".
+  "ee", not "é". Sent as key codes they do.
 - **Option is dropped from a letter or digit sent as its keysym** *(live, macOS 27.3, sealed input,
   2026-12-24)*: with Option held, `c` types "c" with no modifier, and Option-Control-C arrives as
   Control-C. Command with Option, and Option with an arrow, arrive whole, and the keysym `ç` types "ç"
   with Option. Sent as a key code (flags `03`), Option-C types "ç" and Option-E is the dead key, but a
-  key code is a place on the Mac's keyboard layout, not a letter. MiniBook sends keysyms.
+  key code is a place on the Mac's keyboard layout, not a letter. With Option and without Command,
+  MiniBook sends letters and digits as key codes where it knows the layout (`LatinKeyLayout`), which the
+  Mac names in its keyboard source rectangle (`0x455`) at the start and at each change. Everything else
+  goes as keysyms. A layout changed while keys are pressed every 0.1–0.2 s was a press late once in nine
+  changes *(live, 2026-12-25)*.
 - Typed text with quotes, `&` and non-ASCII letters arrives intact; Return, ⌘N, ⌘Q and ⌘⇧3 act.
 
 ### System keys

@@ -140,6 +140,13 @@ final class ARDSessionCore: Sendable, InputSink {
         case symbol(UInt32)
     }
 
+    /// What a key goes to the Mac as.
+    enum WireKey {
+        case keysym(UInt32)
+        /// The place on the Mac's own keyboard, which only sealed input can carry.
+        case keyCode(UInt16)
+    }
+
     /// What a move that may replace an earlier one moves: only a move of the same kind does.
     enum MoveKind {
         case pointer
@@ -162,7 +169,9 @@ final class ARDSessionCore: Sendable, InputSink {
         var placements: [DisplayID: DisplayPlacement] = [:]
         var controlMode: ControlMode = .control
         var isSuspended = false
-        var keysDown: [KeyIdentity: UInt32] = [:]
+        var keysDown: [KeyIdentity: WireKey] = [:]
+        /// The Mac's keyboard layout or input method, once it has said.
+        var inputSourceID: String?
         var buttonsDown: PointerButtons = []
         var lastPointer: (x: UInt16, y: UInt16) = (0, 0)
         /// The latest move with no button down, while it waits to be nudged: where it went, where
@@ -460,40 +469,38 @@ final class ARDSessionCore: Sendable, InputSink {
                     // A key a Mac takes only as its own key code goes sealed, as one tap when
                     // pressed: what it does is a toggle (Do Not Disturb) or one step (brightness),
                     // never held.
-                    guard isMac, let inputCipher, key.phase == .down, !key.isRepeat else { return }
-                    for isDown in [true, false] {
-                        let block = EncryptedInputEvent.keyBlock(keysym: 0, isDown: isDown, elapsedMicroseconds: Self.elapsedMicroseconds(&shared), keyCode: code)
-                        messages.append(inputCipher.message(flags: EncryptedInputEvent.keyCodeFlags, block: block))
-                    }
+                    guard isMac, inputCipher != nil, key.phase == .down, !key.isRepeat else { return }
+                    for isDown in [true, false] { messages.append(keyMessage(.keyCode(code), isDown: isDown, &shared)) }
                     return
                 }
                 let identity: KeyIdentity? = key.key.map(KeyIdentity.position)
                 if key.phase == .down {
                     guard let keysym = Keysym.forEvent(key, style: keyStyle) else { return }
                     if X11Keysym.isPressOnly(keysym) {
-                        if !key.isRepeat { messages.append(keyMessage(keysym: keysym, isDown: true, &shared)) }
+                        if !key.isRepeat { messages.append(keyMessage(.keysym(keysym), isDown: true, &shared)) }
                         return
                     }
                     let slot = identity ?? .symbol(keysym)
+                    let wireKey = optionKeyCode(key, shared).map(WireKey.keyCode) ?? .keysym(keysym)
                     // A key already down goes down again only as a repeat (the Mac does not repeat a
                     // key a viewer holds), and as what it was pressed as.
                     if let pressed = shared.keysDown[slot] {
                         guard key.isRepeat else { return }
-                        messages.append(keyMessage(keysym: pressed, isDown: true, &shared))
+                        messages.append(keyMessage(pressed, isDown: true, &shared))
                         return
                     }
-                    shared.keysDown[slot] = keysym
-                    messages.append(keyMessage(keysym: keysym, isDown: true, &shared))
+                    shared.keysDown[slot] = wireKey
+                    messages.append(keyMessage(wireKey, isDown: true, &shared))
                 } else {
-                    // Release the keysym that was pressed, whatever the event now says it types.
+                    // Release what was pressed, whatever the event now says it types.
                     let slot = identity ?? Keysym.forEvent(key, style: keyStyle).map(KeyIdentity.symbol)
-                    guard let slot, let keysym = shared.keysDown.removeValue(forKey: slot) else { return }
-                    messages.append(keyMessage(keysym: keysym, isDown: false, &shared))
+                    guard let slot, let pressed = shared.keysDown.removeValue(forKey: slot) else { return }
+                    messages.append(keyMessage(pressed, isDown: false, &shared))
                 }
             case .text(let text):
                 for keysym in text.flatMap({ X11Keysym.keysyms(for: $0, style: keyStyle) }) {
-                    messages.append(keyMessage(keysym: keysym, isDown: true, &shared))
-                    messages.append(keyMessage(keysym: keysym, isDown: false, &shared))
+                    messages.append(keyMessage(.keysym(keysym), isDown: true, &shared))
+                    messages.append(keyMessage(.keysym(keysym), isDown: false, &shared))
                 }
             case .pointer(let pointer):
                 guard pointer.layoutGeneration == shared.layout.generation,
@@ -623,7 +630,7 @@ final class ARDSessionCore: Sendable, InputSink {
         let message: Data? = shared.withLock { shared in
             guard !shared.state.isDisconnected, !shared.isSuspended, shared.controlMode != .observe,
                   shared.capabilities.remoteActions.isAvailable else { return nil }
-            return keyMessage(keysym: keysym, isDown: true, &shared)
+            return keyMessage(.keysym(keysym), isDown: true, &shared)
         }
         if let message { deliverInput([message]) }
     }
@@ -888,7 +895,7 @@ final class ARDSessionCore: Sendable, InputSink {
 
     private func releaseEverything(_ shared: inout Shared) -> [Data] {
         shared.restingPointer = nil
-        var messages = shared.keysDown.values.map { keyMessage(keysym: $0, isDown: false, &shared) }
+        var messages = shared.keysDown.values.map { keyMessage($0, isDown: false, &shared) }
         shared.keysDown.removeAll()
         if !shared.buttonsDown.isEmpty {
             shared.buttonsDown = []
@@ -942,10 +949,28 @@ final class ARDSessionCore: Sendable, InputSink {
     }
 
     /// One key event on the wire: encrypted when the session can, as Screen Sharing.app sends it.
-    func keyMessage(keysym: UInt32, isDown: Bool, _ shared: inout Shared) -> Data {
+    func keyMessage(_ key: WireKey, isDown: Bool, _ shared: inout Shared) -> Data {
+        let (keysym, keyCode): (UInt32, UInt16?) = switch key {
+        case .keysym(let keysym): (keysym, nil)
+        case .keyCode(let keyCode): (0, keyCode)
+        }
         guard let inputCipher else { return ClientMessage.keyEvent(keysym: keysym, isDown: isDown) }
-        let block = EncryptedInputEvent.keyBlock(keysym: keysym, isDown: isDown, elapsedMicroseconds: Self.elapsedMicroseconds(&shared))
-        return inputCipher.message(flags: EncryptedInputEvent.plainFlags, block: block)
+        let block = EncryptedInputEvent.keyBlock(keysym: keysym, isDown: isDown, elapsedMicroseconds: Self.elapsedMicroseconds(&shared), keyCode: keyCode)
+        return inputCipher.message(flags: keyCode == nil ? EncryptedInputEvent.plainFlags : EncryptedInputEvent.keyCodeFlags, block: block)
+    }
+
+    /// The place on the Mac's layout of a letter or digit pressed with ⌥, or `nil` to send its keysym: the
+    /// Mac drops ⌥ from that, unless ⌘ is held too. A hardware keyboard's device makes most ⌥ characters
+    /// itself, and those are typed as they are.
+    private func optionKeyCode(_ event: KeyEvent, _ shared: Shared) -> UInt16? {
+        guard isMac, inputCipher != nil, let key = event.key,
+              event.modifiers.hasOption, !event.modifiers.hasCommand, event.characters == nil || event.modifiers.hasControl,
+              let layout = shared.inputSourceID.flatMap(LatinKeyLayout.init(inputSourceID:))
+        else { return nil }
+        if let digit = [KeyCode.digit0, .digit1, .digit2, .digit3, .digit4, .digit5, .digit6, .digit7, .digit8, .digit9].firstIndex(of: key) {
+            return LatinKeyLayout.digits[digit]
+        }
+        return event.charactersIgnoringModifiers?.lowercased().first.flatMap(layout.keyCode(for:))
     }
 
     func pointerMessage(buttonMask: UInt8, x: UInt16, y: UInt16, _ shared: inout Shared) -> Data {
