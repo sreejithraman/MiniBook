@@ -137,8 +137,13 @@ made from the section for its version, so write entries as plain text for tester
 - On an Omarchy desktop, swiping with three fingers on the trackpad now does what it does on Omarchy 4.6's
   own: right for the next workspace, left for the previous one, up for the console and down for the
   Omarchy menu. Before, it sent a Mac's shortcuts. The console needs Omarchy 4.5 or later.
-- If SSH is turned off on an Omarchy desktop, MiniBook now says where to turn it on there, instead of
-  asking you to check Remote Login, which only a Mac has.
+- If SSH is turned off on an Omarchy desktop, MiniBook can now turn it on for you. Tap Show Windows, or in
+  Files tap Sign In over SSH and then Turn On SSH. MiniBook shows Omarchy's own command, opens a terminal
+  there and enters it. You press Return and type that computer's password, and your windows or files appear.
+  From then on, SSH there accepts only keys, no passwords. MiniBook adds one for this device.
+- New help for sharing an Omarchy desktop with MiniBook: choose How to Set Up Omarchy in Computers.
+- MiniBook now also says where to turn SSH on in the Omarchy menu, instead of asking you to check Remote
+  Login, which only a Mac has.
 - On an Omarchy desktop, the toolbar's Launcher button is now called Apps, as in Omarchy, with a grid
   instead of a magnifying glass.
 - On an Omarchy desktop, the button that changes workspace and the button for the Workspaces page no

@@ -1498,6 +1498,67 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "authorized_keys"))
     }
 
+    /// SSH is off at first, and still off the first time the user says it is on.
+    @MainActor
+    func testSSHIsTurnedOnFromTheSessionToShowAnOmarchyDesktopsWindows() {
+        let app = XCUIApplication.minibook(scenario: "omarchy-no-ssh", autoConnect: true, extra: ["-MiniBookFoldOverride", "docked"])
+        app.buttons["strip-show-windows"].waitToExist().tap()
+        turnOnSSH(in: app)
+        app.buttons["window-0xa1"].waitToExist()
+        XCTAssertFalse(app.buttons["ssh-startup-connect"].exists)
+    }
+
+    @MainActor
+    func testFilesTurnOnSSHAtAnOmarchyDesktopAndComeBack() {
+        let app = XCUIApplication.minibook(scenario: "omarchy-no-ssh", autoConnect: true)
+        app.tapSessionControl("open-files")
+        app.buttons["Sign In over SSH"].waitToExist().tap()
+        app.buttons["files-turn-on-ssh"].waitToExist().tap()
+        turnOnSSH(in: app)
+        app.navigationBars.buttons["Done"].waitToExist()
+        XCTAssertFalse(app.buttons["ssh-startup-connect"].exists)
+    }
+
+    @MainActor
+    private func turnOnSSH(in app: XCUIApplication) {
+        let command = app.staticTexts["window-setup-command"].waitToExist()
+        XCTAssertTrue(command.label.hasPrefix("omarchy-setup-security-sshd --key="))
+        keepPicture(of: app, "ssh-offer")
+        app.buttons["window-setup-begin"].tap()
+        let enter = app.buttons["window-setup-add"].waitToExist()
+        wait(for: [expectation(for: NSPredicate(format: "isEnabled == true"), evaluatedWith: enter)], timeout: 10)
+        keepPicture(of: app, "ssh-terminal")
+        enter.tap()
+        let connect = app.buttons["ssh-startup-connect"].waitToExist()
+        XCTAssertEqual(connect.label, "Connect")
+        // The end of the command: the display tells only the last of what was typed.
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "MiniBook"))
+        keepPicture(of: app, "ssh-startup")
+        connect.tap()
+        wait(for: [expectation(for: NSPredicate(format: "label == 'Try Again'"), evaluatedWith: connect)], timeout: 10)
+        keepPicture(of: app, "ssh-still-off")
+        connect.tap()
+        app.buttons["Trust"].firstMatch.waitToExist().tap()
+    }
+
+    @MainActor
+    private func keepPicture(of app: XCUIApplication, _ name: String) {
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    @MainActor
+    func testSettingUpOmarchyIsExplainedBesideAMac() {
+        let app = XCUIApplication.minibook(scenario: "empty")
+        app.buttons["How to Set Up Omarchy"].waitToExist().tap()
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'omarchy pkg add wayshare'")).firstMatch.waitForExistence(timeout: 10))
+        keepPicture(of: app, "omarchy-help")
+        app.buttons["Done"].tap()
+        XCTAssertTrue(app.buttons["How to Turn On Screen Sharing"].waitForExistence(timeout: 5))
+    }
+
     @MainActor
     func testDesktopOnlyClearsTheInputDeckAndRestoresControlsOnDemand() {
         let app = openSessionForControls()

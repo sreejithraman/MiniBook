@@ -273,6 +273,7 @@ extension HelpTopic {
     /// `kind` is that of the computer the help is about, if known.
     public func title(on kind: ComputerKind?) -> String {
         switch self {
+        case .enableScreenSharing where kind == .omarchy: String(localized: "How to Set Up Omarchy", bundle: #bundle)
         case .enableScreenSharing: String(localized: "How to Turn On Screen Sharing", bundle: #bundle)
         case .enableRemoteLogin where kind == .omarchy: String(localized: "How to Turn On SSH", bundle: #bundle)
         case .enableRemoteLogin: String(localized: "How to Turn On Remote Login", bundle: #bundle)
@@ -285,6 +286,13 @@ extension HelpTopic {
     /// Short steps, one per element.
     public func steps(on kind: ComputerKind?) -> [String] {
         switch self {
+        case .enableScreenSharing where kind == .omarchy:
+            [
+                String(localized: "On the computer, open a terminal with Super-Return and run “omarchy pkg add wayshare”. If it isn’t found, update Omarchy first.", bundle: #bundle),
+                String(localized: "Run “wayshare setup”. Choose a password, the network and, if it asks, the monitor to share. Let it add the firewall rules it suggests.", bundle: #bundle),
+                String(localized: "In Computers in MiniBook, tap + and enter the address and user name that it shows, with the password you chose.", bundle: #bundle),
+                String(localized: "To see your windows too, connect, open Workspaces and tap Show Windows. If SSH is off, MiniBook offers to turn it on.", bundle: #bundle),
+            ]
         case .enableScreenSharing:
             [
                 String(localized: "On the Mac, open System Settings and choose General, then Sharing.", bundle: #bundle),

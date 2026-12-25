@@ -75,6 +75,9 @@ public final class FileAccessModel {
     @ObservationIgnored private(set) var wasTurnedDown = false
     /// The last sign-in failed because the server did not accept the login.
     @ObservationIgnored private(set) var wasRefused = false
+    /// The last sign-in failed because nothing there answers for SSH.
+    public var isUnanswered: Bool { signInFailure != nil && wasUnanswered }
+    @ObservationIgnored private var wasUnanswered = false
     /// Called whenever ``transfer`` changes, with the new value. The session hands it to its
     /// ``TransferQueue``.
     @ObservationIgnored public var onTransferChanged: (((any FileTransfer)?) -> Void)?
@@ -240,6 +243,7 @@ public final class FileAccessModel {
         failure = nil
         wasTurnedDown = false
         wasRefused = false
+        wasUnanswered = false
         generation += 1
         let token = generation
         let prompts = CurrentSignInPrompts(prompts: prompts) { [weak self] in self?.generation == token }
@@ -267,6 +271,7 @@ public final class FileAccessModel {
                 self.wasRefused = error == .authenticationFailed
                 if self.wasRefused { self.onRefused(purpose) }
                 self.wasTurnedDown = error == .hostKeyRejected || self.wasRefused
+                if case .unreachable(let cause) = error, cause != .localNetworkDenied { self.wasUnanswered = true }
                 self.failure = error.fileAccessMessage(server: target.server, on: self.kind)
             }
             self.refresh(transferChanged: self.own != nil)

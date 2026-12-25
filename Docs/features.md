@@ -29,6 +29,8 @@ Each workspace shows whether it tiles, floats or scrolls its windows. **Layout**
 
 If the desktop doesn’t recognise your device’s SSH key, you can set it up from the session.
 MiniBook shows you the command to add the key before running it in a terminal on the desktop.
+If SSH is off at an Omarchy desktop, MiniBook can enter Omarchy’s own command to turn it on, for keys only.
+You see the command first, press Return yourself and type your password there.
 
 A locked desktop turns its display off, and WayShare can’t share it until the display is on. MiniBook
 turns it on over SSH, if you connect through SSH or have used Show Windows. It doesn’t unlock anything.

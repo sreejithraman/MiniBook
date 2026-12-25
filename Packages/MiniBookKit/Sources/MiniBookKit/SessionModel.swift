@@ -443,6 +443,7 @@ public final class SessionModel: Identifiable {
         files.onShellChanged = { [weak self] shell in
             self?.connectDesk()
             guard let self, let shell else { return }
+            self.sshAnswered()
             self.learnWakeAddress(over: shell)
             self.learnModel(over: shell)
         }
@@ -1123,6 +1124,7 @@ public final class SessionModel: Identifiable {
         audio.stop()
         files.sessionInterrupted()
         windowSetup = nil
+        sshStartup = nil
         clipboard.disconnected()
         fileDrags.disconnected()
         // The renderer keeps the last frame on screen for the "reconnecting" state.
@@ -1494,8 +1496,16 @@ public final class SessionModel: Identifiable {
             // Behind another sheet it would wait unseen.
             // Only Omarchy has a terminal a shortcut opens, to add the key in.
             if isRequested, !isMac, self.files.wasRefused, self.files.usesChosenKey, self.canPresent(.composeText) {
-                self.windowSetup = WindowSetup(problem: delay == nil ? nil
-                    : String(localized: "“\(self.title)” still didn’t accept this iPhone. If its screen was locked, unlock it and try again. Otherwise check in the terminal that the command ran without an error, and as the user you sign in as.", bundle: #bundle))
+                let isAgain = delay != nil || self.sshStartup != nil
+                self.sshStartup = nil
+                self.windowSetup = WindowSetup(need: .key, problem: isAgain
+                    ? String(localized: "“\(self.title)” still didn’t accept this iPhone. If its screen was locked, unlock it and try again. Otherwise check in the terminal that the command ran without an error, and as the user you sign in as.", bundle: #bundle)
+                    : nil)
+            } else if isRequested, self.sshStartup != nil {
+                self.sshStartup?.isForFiles = false
+                self.sshStartupFailed()
+            } else if isRequested, self.canTurnOnSSH, self.canPresent(.composeText) {
+                self.offerToTurnOnSSH(forFiles: false)
             } else if isRequested, let message {
                 let title = isMac ? String(localized: "Apps Aren’t Available", bundle: #bundle) : String(localized: "Windows Aren’t Available", bundle: #bundle)
                 self.show(SessionBanner(kind: .information, title: title, message: message))
@@ -1503,7 +1513,8 @@ public final class SessionModel: Identifiable {
         }
     }
 
-    /// Set while the computer does not know this device's SSH key and the user can have MiniBook add it.
+    /// Set while the computer does not know this device's SSH key, or has SSH turned off, and the user
+    /// can have MiniBook change that.
     public private(set) var windowSetup: WindowSetup? {
         didSet { if windowSetup != nil { cancelDictation() } }
     }
@@ -1518,22 +1529,31 @@ public final class SessionModel: Identifiable {
 
     /// Sees to it that there is a key for the computer, and opens a terminal there to add it in.
     public func beginWindowSetup() {
-        guard windowSetup != nil, acceptsInput, let keys = dependencies.ladder.ssh?.keys else { return }
+        guard let setup = windowSetup, !setup.hasTerminal, acceptsInput else { return }
+        if setup.command == nil { windowSetup = withCommand(setup) }
+        if windowSetup?.command != nil { openTerminal() }
+    }
+
+    private func withCommand(_ setup: WindowSetup) -> WindowSetup {
+        guard let keys = dependencies.ladder.ssh?.keys else { return setup }
+        var setup = setup
         do throws(SSHKeyError) {
-            let key = try keys.setupKey(chosen: computer.tunnel.keyName)
-            windowSetup?.key = key.name
-            windowSetup?.command = key.command
-            windowSetup?.problem = nil
-            openTerminal()
+            let key = try keys.setupKey(chosen: computer.tunnel.keyName, for: setup.need)
+            setup.key = key.name
+            setup.command = key.command
+            setup.problem = nil
         } catch {
-            windowSetup?.problem = error.message
+            setup.problem = error.message
         }
+        return setup
     }
 
     public func openTerminal() {
+        guard windowSetup?.command != nil else { return }
         // A modifier held on the deck would make another shortcut of this one.
         releaseAllInput()
         perform(OmarchyShortcut.terminal)
+        windowSetup?.hasTerminal = true
         windowSetup?.isTerminalOpening = true
         terminalWait?.cancel()
         let clock = dependencies.clock
@@ -1544,20 +1564,33 @@ public final class SessionModel: Identifiable {
         }
     }
 
-    /// Runs the command in the terminal the user sees, then signs in with the key it added.
+    /// Runs the command in the terminal the user sees, then signs in with the key it added. One that
+    /// turns SSH on is only entered: it changes more there, asks for the user's password and takes its time.
     public func finishWindowSetup() {
-        guard acceptsInput, windowSetup?.isTerminalOpening == false, let command = takeWindowSetupCommand() else { return }
+        guard acceptsInput, let setup = windowSetup, setup.hasTerminal, !setup.isTerminalOpening,
+              let command = takeWindowSetupCommand()
+        else { return }
         // A modifier still down there would make shortcuts of the characters.
         releaseAllInput()
-        send(translator.events(forInsertedText: command + "\n", modifiers: []))
-        openWindows(isRequested: true, after: Self.setupDelay)
+        switch setup.need {
+        case .key:
+            send(translator.events(forInsertedText: command + "\n", modifiers: []))
+            openWindows(isRequested: true, after: Self.setupDelay)
+        case .ssh:
+            send(translator.events(forInsertedText: command, modifiers: []))
+            sshStartup = setup.startup(isCopied: false)
+        }
     }
 
     /// The user runs the command themselves, and asks for the windows again afterwards.
     public func copyWindowSetupCommand() {
-        guard let command = takeWindowSetupCommand() else { return }
+        guard let setup = windowSetup, let command = takeWindowSetupCommand() else { return }
         let pasteboard = dependencies.pasteboard
         Task { await pasteboard.write([ClipboardItem(text: command)], localOnly: true) }
+        if setup.need == .ssh {
+            sshStartup = setup.startup(isCopied: true)
+            return
+        }
         show(SessionBanner(
             kind: .information, title: String(localized: "Command Copied", bundle: #bundle),
             message: String(localized: "Run it in a terminal on “\(title)”, then tap Show Windows.", bundle: #bundle)
@@ -1566,6 +1599,101 @@ public final class SessionModel: Identifiable {
 
     public func cancelWindowSetup() {
         windowSetup = nil
+    }
+
+    // MARK: Turning SSH on
+
+    /// The command that turns SSH on was handed over, and the user is running it.
+    public private(set) var sshStartup: SSHStartup?
+
+    /// Nothing answers for SSH at an Omarchy desktop that this session could turn it on at.
+    public var canTurnOnSSH: Bool {
+        phase == .connected && info?.desktopEnvironment == .hyprland && acceptsInput && !computer.isDemo && windowSetup == nil
+            && files.isUnanswered && files.usesChosenKey && computer.fileAccessTarget.server.port == 22
+    }
+
+    /// Files make way for the offer, which needs the desktop in view, and come back once it has worked.
+    public func turnOnSSHForFiles() {
+        guard canTurnOnSSH, prompts.pending == nil else { return }
+        setFilesPresented(false)
+        sshStartup = nil
+        offerToTurnOnSSH(forFiles: true)
+    }
+
+    /// The command is in the offer already, for the user to read before anything happens there.
+    private func offerToTurnOnSSH(forFiles: Bool) {
+        windowSetup = withCommand(WindowSetup(need: .ssh, isForFiles: forFiles))
+    }
+
+    /// The user says that SSH is on.
+    public func connectAfterSSHStartup() {
+        guard let startup = sshStartup, !isOpeningWindows else { return }
+        sshStartup?.problem = nil
+        guard startup.isForFiles else { return openWindows(isRequested: true) }
+        files.signIn()
+        let token = attempt
+        Task { [weak self] in
+            await self?.files.waitUntilSettled()
+            guard let self, self.attempt == token else { return }
+            if self.sshStartup == nil {
+                if self.files.shell != nil { self.setFilesPresented(true) }
+            } else if self.files.wasRefused {
+                // Files say so, and offer to try again.
+                self.sshStartup = nil
+                self.setFilesPresented(true)
+            } else {
+                self.sshStartupFailed()
+            }
+        }
+    }
+
+    public func cancelSSHStartup() {
+        guard sshStartup != nil else { return }
+        sshStartup = nil
+        if windowSignIn != nil {
+            cancelWindowSignIn()
+            wantsWindows = false
+        } else if files.isSigningIn {
+            files.signOut()
+        }
+    }
+
+    private func sshStartupFailed() {
+        sshStartup?.problem = files.isUnanswered
+            ? String(localized: "“\(title)” still doesn’t answer over SSH. Check that the command in the terminal has finished without an error.", bundle: #bundle)
+            : files.signInFailure
+    }
+
+    /// Omarchy's command leaves only keys to sign in with. What else this device has saved for the
+    /// same account gets the key too, and the user is told of the rest.
+    private func sshAnswered() {
+        guard let startup = sshStartup else { return }
+        sshStartup = nil
+        guard !computer.isDemo, let repository = dependencies.repository else { return }
+        let server = computer.tunnelServer
+        let account = computer.tunnelUsername.isEmpty
+            ? prompts.knownCredentials(for: .remoteDesktop(host: ""))?.username ?? "" : computer.tunnelUsername
+        var left: [String] = []
+        for var other in repository.records().map(\.configuration) where other.id != computer.id {
+            let target = other.fileAccessTarget
+            if other.tunnelServer.port == server.port, other.tunnelServer.host.caseInsensitiveCompare(server.host) == .orderedSame {
+                guard other.tunnel.keyName == nil else { continue }
+                if other.tunnelUsername.isEmpty || other.tunnelUsername == account {
+                    other.tunnel.keyName = startup.key
+                    repository.save(other, now: dependencies.clock.now)
+                } else if other.tunnel.isEnabled || dependencies.secrets.hasSecret(for: .sshPassword(for: other, server: other.tunnelServer)) {
+                    left.append(other.displayName)
+                }
+            } else if target.server.port == server.port, target.server.host.caseInsensitiveCompare(server.host) == .orderedSame,
+                      dependencies.secrets.hasSecret(for: .sshPassword(for: other, server: target.server)) {
+                left.append(other.displayName)
+            }
+        }
+        guard !left.isEmpty else { return }
+        show(SessionBanner(
+            kind: .information, title: String(localized: "Password Sign-In over SSH Is Off", bundle: #bundle),
+            message: String(localized: "In MiniBook, this affects \(left.map { "“\($0)”" }.formatted(.list(type: .and))). Add an SSH key for that account to keep using SSH there.", bundle: #bundle)
+        ))
     }
 
     /// Ends the setup with its key chosen for the computer, which serves Files and later sessions too.
