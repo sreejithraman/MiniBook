@@ -83,9 +83,9 @@ made from the section for its version, so write entries as plain text for tester
 - On an Omarchy desktop, Keyboard Shortcuts in More now lists Omarchy's own shortcuts, such as
   Keybindings, Clipboard Manager and Scratchpad, instead of a Mac's. With a keyboard attached to an iPad,
   so does the menu bar.
-- On an Omarchy desktop, swiping with three fingers on the trackpad now does what it does on Omarchy's own:
-  right for the next workspace, left for the previous one, up for the console and down for the Omarchy
-  menu. Before, it sent a Mac's shortcuts.
+- On an Omarchy desktop, swiping with three fingers on the trackpad now does what it does on Omarchy 4.6's
+  own: right for the next workspace, left for the previous one, up for the console and down for the
+  Omarchy menu. Before, it sent a Mac's shortcuts. The console needs Omarchy 4.5 or later.
 - If SSH is turned off on an Omarchy desktop, MiniBook now says where to turn it on there, instead of
   asking you to check Remote Login, which only a Mac has.
 - On an Omarchy desktop, the toolbar's Launcher button is now called Apps, as in Omarchy, with a grid

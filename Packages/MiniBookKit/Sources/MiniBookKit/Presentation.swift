@@ -289,7 +289,7 @@ extension HelpTopic {
             [
                 String(localized: "On the computer, press Super-Space to open the Omarchy menu.", bundle: #bundle),
                 String(localized: "Choose Setup, then Security, then SSHD.", bundle: #bundle),
-                String(localized: "If it asks for a key, paste a public key from SSH Keys in MiniBook. Omarchy then accepts only keys, not passwords.", bundle: #bundle),
+                String(localized: "If it asks for a key, paste a public key from SSH Keys in MiniBook. Most versions of Omarchy then accept only keys, not passwords.", bundle: #bundle),
             ]
         case .enableRemoteLogin:
             [

@@ -110,7 +110,7 @@ struct FailureView: View {
     }
 
     /// The help is about the SSH server too, which can be another computer.
-    private var helpKind: ComputerKind? { session.computer.tunnelServerIsComputer ? session.shownKind : nil }
+    private var helpKind: ComputerKind? { session.computer.tunnelServerIsComputer ? session.likelyKind : nil }
 
     /// Opens the Tailscale app, where it is installed and may be what is off.
     private var tailscaleApp: URL? {

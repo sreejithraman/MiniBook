@@ -117,7 +117,7 @@
     "How to Turn On SSH" : {},
     "Hyprland Message" : {},
     "iCloud Keychain" : {},
-    "If it asks for a key, paste a public key from SSH Keys in MiniBook. Omarchy then accepts only keys, not passwords." : {},
+    "If it asks for a key, paste a public key from SSH Keys in MiniBook. Most versions of Omarchy then accept only keys, not passwords." : {},
     "If you connect through Tailscale, check that it’s connected on both devices." : {},
     "Imported Key" : {},
     "ins" : {},

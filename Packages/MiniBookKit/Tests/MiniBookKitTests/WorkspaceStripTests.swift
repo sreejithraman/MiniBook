@@ -188,7 +188,7 @@ import Testing
         try checkCommandLine(shell: shell, theme: theme, blocks: (2, nil), current: 1)
     }
 
-    /// Omarchy 4.6 keeps the monitors' blocks in another file than 4.5, whose own stays behind. Omarchy 4.0
+    /// Omarchy 4.6 keeps the monitors' blocks in another file than 4.5, and moves them there. Omarchy 4.0
     /// has none, as its monitors share their workspaces.
     @Test(arguments: [(2, nil, 1), (nil, 2, 1), (2, 7, 1), (nil, nil, 21)] as [(Int?, Int?, Int)])
     func theMonitorsBlockIsReadWhereverOmarchyKeepsIt(block: Int?, older: Int?, current: Int) throws {
@@ -666,15 +666,22 @@ private final class HeldFiles: FileTransfer {
     }
 
     @Test func withSSHSwipesGoToTheWorkspaceNextDoor() async throws {
-        let (fixture, _) = try Self.withSSH()
+        let scripted = ScriptedHyprland()
+        let (fixture, _) = try Self.withSSH { $0.shell = { scripted.run($0) } }
         let model = try await docked(fixture)
         defer { model.disconnect() }
         model.setShowsWindows(true)
         try await trust(model)
         for (dx, workspace) in [(-60.0, 1), (60, 2), (60, 3), (-60, 2)] {
             swipe(model, dx, 0)
+            #expect(await model.desk.look())
             #expect(model.desk.state?.currentWorkspace == workspace)
         }
+        // Changed at the computer since the last look.
+        _ = scripted.run(HyprlandCommand.focusWorkspace(6, perMonitor: false).commandLine)
+        swipe(model, 60, 0)
+        #expect(await model.desk.look())
+        #expect(model.desk.state?.currentWorkspace == 7)
         #expect(keys(fixture.backend.sessions[0]).isEmpty)
     }
 
@@ -1294,6 +1301,7 @@ private final class HeldFiles: FileTransfer {
         model.setShowsWindows(true)
         try await waitUntil { model.banner != nil }
         #expect(!model.showsWindows && model.offersWindows)
+        #expect(model.files.signInFailure?.contains("SSHD") == true)
     }
 }
 

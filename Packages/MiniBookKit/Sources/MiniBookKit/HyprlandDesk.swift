@@ -80,6 +80,8 @@ enum HyprlandCommand {
     /// Anything that changes the desktop is followed by a look at it, in one round trip.
     case look
     case focusWorkspace(Int, perMonitor: Bool)
+    /// To the workspace before or after the one on screen, empty ones included.
+    case stepWorkspace(Int)
     case focusWindow(HyprlandState.Window.ID)
     /// To a workspace by Hyprland's own number, leaving the focus where it is.
     case moveWindow(HyprlandState.Window.ID, toWorkspace: Int)
@@ -114,8 +116,8 @@ enum HyprlandCommand {
         for dispatch in dispatches {
             script += "hyprctl dispatch \"\(dispatch.replacing("\"", with: "\\\""))\" >/dev/null\n"
         }
-        // Before version 4, Omarchy kept its theme in the second of these. Version 4.5 kept the monitors'
-        // blocks in the second of theirs, where they stay behind.
+        // Before version 4, Omarchy kept its theme in the second of these. Version 4.6 moved the
+        // monitors' blocks there from the second of theirs.
         script += #"""
         theme="$HOME/.local/state/omarchy/current"; [ -d "$theme" ] || theme="$HOME/.config/omarchy/current"
         state="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy"
@@ -135,6 +137,8 @@ enum HyprlandCommand {
         // What Omarchy's own shortcut does.
         case .focusWorkspace(let number, perMonitor: true): ["o.workspaces.focus(\(number))"]
         case .focusWorkspace(let number, perMonitor: false): [#"hl.dsp.focus({ workspace = "\#(number)" })"#]
+        // As Omarchy's own swipe has it.
+        case .stepWorkspace(let step): [#"hl.dsp.focus({ workspace = "r\#(step < 0 ? "" : "+")\#(step)" })"#]
         case .focusWindow(let id): [Self.focus(id)]
         case .moveWindow(let id, let number): [Self.move(id, to: number)]
         case .bringWindow(let id, let number):
@@ -383,6 +387,12 @@ public final class HyprlandDesk: Desk {
         state?.currentWorkspace = number
         state?.focusedWindow = nil
         request(.focusWorkspace(number, perMonitor: state?.block != nil))
+    }
+
+    /// Counted by Hyprland: the workspace may have changed since the last look.
+    func step(by step: Int) {
+        state?.focusedWindow = nil
+        request(.stepWorkspace(step))
     }
 
     func focus(_ window: HyprlandState.Window) {
@@ -672,6 +682,7 @@ final class ScriptedHyprland: Sendable {
     private static func follow(_ plain: Substring, on desk: inout Desk) {
         let workspace = plain.firstMatch(of: /focus\({ workspace = "(\d+)" }\)/).flatMap { Int($0.1) }
             ?? plain.firstMatch(of: /o\.workspaces\.focus\((\d+)\)/).flatMap { Int($0.1) }.map { (desk.block ?? 0) * 10 + $0 }
+            ?? plain.firstMatch(of: /focus\({ workspace = "r([+-]\d+)" }\)/).flatMap { Int($0.1) }.map { max(1, desk.current + $0) }
         if let workspace {
             desk.current = workspace
             desk.focused = desk.clients.first { $0.workspace == workspace }?.address
