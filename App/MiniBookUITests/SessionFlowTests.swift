@@ -800,7 +800,7 @@ final class SessionFlowTests: XCTestCase {
         let app = XCUIApplication.minibook()
         app.buttons["computer-Studio Mac"].waitToExist().press(forDuration: 1.0)
         app.buttons["Edit"].waitToExist().tap()
-        app.staticTexts["Password Security"].waitToExist().tap()
+        app.openPasswordSecurity()
         let owner = app.switches["require-owner"].waitToExist()
         let backups = app.switches["include-in-backups"]
         XCTAssertEqual(owner.value as? String, "0")
@@ -1011,8 +1011,9 @@ final class SessionFlowTests: XCTestCase {
         grip.coordinate(withNormalizedOffset: centre).press(forDuration: 0.15, thenDragTo: left)
         let middle = app.remoteDisplay.frame
         strip.waitForFrame("down the left side") { $0.width < $0.height && $0.midX < middle.midX }
-        XCTAssertLessThanOrEqual(app.buttons["toggle-input-mode"].frame.maxY, grip.frame.minY)
-        // The folded iPhone Duo's side has room only for the Keys button.
+        // The closed iPhone Duo's side has room for the Keys button only, and for no Touch Mode.
+        let mode = app.buttons["toggle-input-mode"]
+        if mode.exists { XCTAssertLessThanOrEqual(mode.frame.maxY, grip.frame.minY) }
         let keys = app.buttons["pinned-key.41"].exists ? app.buttons["pinned-key.41"] : app.buttons["pinned-keys"].waitToExist()
         XCTAssertFalse(keys.frame.intersects(app.buttons["show-trackpad"].frame))
         let value = try XCTUnwrap(app.remoteDisplay.value as? String)
@@ -1362,12 +1363,22 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertTrue(app.buttons["wake-screen"].waitForNonExistence(timeout: 5))
     }
 
+    /// Half of a closed iPhone Duo's screen is too short for the Workspaces page. The strip has its place there.
     @MainActor
-    func testAWindowIsDraggedToAnotherWorkspaceOnTheMap() {
-        let app = XCUIApplication.minibook(scenario: "omarchy", autoConnect: true, extra: ["-MiniBookFoldOverride", "docked"])
+    private func showWindowsOnTheMap(in app: XCUIApplication) throws {
         app.element("desktop-zone").waitToExist().tap()
-        app.buttons["map-show-windows"].waitToExist().tap()
+        let show = app.buttons["map-show-windows"]
+        if app.frame.height < 700, !show.waitForExistence(timeout: 5), app.element("workspace-strip").exists {
+            throw XCTSkip("this screen has no room for the Workspaces page")
+        }
+        show.waitToExist().tap()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
+    }
+
+    @MainActor
+    func testAWindowIsDraggedToAnotherWorkspaceOnTheMap() throws {
+        let app = XCUIApplication.minibook(scenario: "omarchy", autoConnect: true, extra: ["-MiniBookFoldOverride", "docked"])
+        try showWindowsOnTheMap(in: app)
         // Alone on its workspace, so that it has a tile on the smallest phone too.
         let window = app.buttons["window-0xc1"].waitToExist()
         let source = app.buttons["workspace-3"].waitToExist()
@@ -1465,11 +1476,9 @@ final class SessionFlowTests: XCTestCase {
     }
 
     @MainActor
-    func testWindowsOffEveryScreenAreBroughtBackOrClosedFromTheMap() {
+    func testWindowsOffEveryScreenAreBroughtBackOrClosedFromTheMap() throws {
         let app = XCUIApplication.minibook(scenario: "omarchy", autoConnect: true, extra: ["-MiniBookFoldOverride", "docked"])
-        app.element("desktop-zone").waitToExist().tap()
-        app.buttons["map-show-windows"].waitToExist().tap()
-        app.buttons["Trust"].firstMatch.waitToExist().tap()
+        try showWindowsOnTheMap(in: app)
         let offScreen = app.buttons["off-screen-windows"].waitToExist()
         offScreen.tap()
         app.buttons["close-all-messages"].waitToExist().tap()
@@ -1565,7 +1574,7 @@ final class SessionFlowTests: XCTestCase {
         app.buttons["show-system-keyboard"].waitToExist().tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
         app.buttons["more-menu"].tap()
-        app.buttons["desktop-only"].waitToExist().tap()
+        app.menuItem("Desktop Only").tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.buttons["more-menu"].waitForNonExistence(timeout: 5))
         XCTAssertFalse(app.buttons["enter-full-screen"].exists)

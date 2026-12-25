@@ -132,8 +132,7 @@ final class ScreenshotTests: XCTestCase {
         capture("04c-editor-password-security") { app in
             app.buttons["computer-Studio Mac"].waitToExist().press(forDuration: 1.0)
             app.buttons["Edit"].waitToExist().tap()
-            app.staticTexts["Password Security"].waitToExist().tap()
-            app.switches["include-in-backups"].waitToExist()
+            app.openPasswordSecurity()
         }
     }
 

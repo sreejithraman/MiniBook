@@ -143,8 +143,8 @@ package final class ScriptedServer: Sendable {
         /// For ``sendTwoRectanglesWaitingForInput(generation:)``: whether the key came before the
         /// second rectangle was sent.
         package var inputArrivedBetweenRectangles: Bool?
-        /// For the same: whether the client has the first half of the first rectangle and waits for the
-        /// second, which goes out once this is false again.
+        /// For the same: whether the client has taken what was sent so far. The first rectangle goes out once
+        /// this is false again.
         package var isHoldingUpdate = false
 
         package var encodings: [Int32] { encodingLists.last ?? [] }
@@ -372,17 +372,17 @@ package final class ScriptedServer: Sendable {
         steps.withLock { $0.append(.resize(width: width, height: height, generation: generation)) }
     }
 
-    /// An update of two rectangles, the first sent in two halves, the second half once the test
-    /// clears ``Recorded/isHoldingUpdate``, the second rectangle only once a key event arrives (or after
-    /// ten seconds). Records whether the key came in between.
+    /// An update of a cursor and two rectangles. The client tells of the cursor as it reads it, so a test knows
+    /// that the client is inside the update. The first rectangle comes once the test clears
+    /// ``Recorded/isHoldingUpdate``, the second only once a key event arrives (or after ten seconds). Records
+    /// whether the key came in between.
     package func sendTwoRectanglesWaitingForInput(generation: Int) {
         let (width, height) = (self.width, self.height)
+        let cursor = Self.rectangleHeader(x: 0, y: 0, width: 1, height: 1, encoding: -239) + Self.pixel(x: 0, y: 0) + [0xff]
         let first = Self.rawRectangle(x: 0, y: 0, width: width, height: height / 2, generation: generation)
         let second = Self.rawRectangle(x: 0, y: height / 2, width: width, height: height - height / 2, generation: generation)
-        let start = Data([0, 0] + Self.u16(2)) + first
-        let half = start.count / 2
         steps.withLock {
-            $0 += [.bytes(start.prefix(half)), .hold, .bytes(start.dropFirst(half)), .awaitKey(.seconds(10), then: second)]
+            $0 += [.bytes(Data([0, 0] + Self.u16(3)) + cursor), .hold, .bytes(first), .awaitKey(.seconds(10), then: second)]
         }
     }
 

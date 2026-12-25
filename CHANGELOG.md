@@ -6,166 +6,135 @@ made from the section for its version, so write entries as plain text for tester
 
 ## 1.3.0
 
-- On an iPhone Duo folded like a laptop, the keyboard and trackpad have a quieter look: flat keys that
-  light up under your finger. Where a Mac's top row has its own keys, such as brightness, their F1 to
-  F12 names show only while fn is on.
 - What is on in the toolbar and on the keyboard is now marked in the app icon's colors: blue for a Mac,
-  green for an Omarchy desktop. Once MiniBook can see the computer's windows or apps over SSH, it uses the
-  computer's own colors instead: the accent of the Omarchy theme, or the Mac's accent color. The mark slides as you switch between the keyboard, trackpad and other
-  pages, and a small dot shows what else is on.
-- The map of a Mac's Spaces and apps, and an Omarchy desktop's workspaces, are marked the same way: the
-  workspace or app you're on is a lit tile that slides to the next one, and the Space you're on has a
-  thin lit edge.
-- On an iPhone Duo folded like a laptop, the toolbar no longer repeats what is right below it, such as
-  esc, tab and return on the keyboard, or Spotlight on the Apps page. They come back when you switch to a
-  page without them. The toolbar also dims while you type, until you touch it or pause.
-- Zoom in the toolbar now has a plus in its magnifying glass, so it no longer looks like Spotlight.
-- If you connect to a Mac that's already locked, MiniBook now offers Unlock in more cases. It types the
-  password you use for that Mac, and you press Return yourself. Before, you often had to press a key
-  first. It works if Remote Management is turned on in the Mac's Sharing settings, except in High
-  Performance, and for most Macs whose apps you see on the Apps page while your own account is on
-  the screen. Otherwise, choose Login Password in the Paste button's menu.
-- Fixed: the password that Unlock or Login Password types could arrive incomplete if your Mac's display
-  was asleep or you had just connected. MiniBook now wakes the Mac first, which can take up to ten
-  seconds, and shows "Getting Your Mac Ready…" meanwhile. Typing, tapping the desktop or switching
-  displays cancels it.
+  green for an Omarchy desktop. Once MiniBook can see the computer's windows or apps over SSH, it uses
+  the computer's own color instead: the accent of the Omarchy theme, or the Mac's accent color. The mark
+  slides as you switch between the keyboard, trackpad and other pages, and a small dot shows what else is
+  on. The app, Space or workspace you're on is marked the same way.
+- On an iPhone Duo folded like a laptop, the keyboard and trackpad have a quieter look, with flat keys
+  that light up under your finger. Where a Mac's top row has its own keys, such as brightness, their F1
+  to F12 names show only while fn is on. The toolbar no longer repeats what is right below it, such as
+  esc and tab on the keyboard, and dims while you type. The hint on the trackpad goes away once you've
+  used it.
+- The Computers widget has a new look: each computer is a block of its own color, with its picture and
+  when you last used it. The colors are blue for a Mac and green for an Omarchy desktop until MiniBook
+  has seen the Mac's accent color or the Omarchy theme's. To choose one yourself, touch and hold the
+  computer in MiniBook, tap Edit, and pick it under Widget Color. Widgets you already have change by
+  themselves.
+- The Computers widget and the Connect control now let iOS hide your computers' names while your iPhone
+  or iPad is locked. For the widget, this follows what you allow when locked in Settings, under Face ID &
+  Passcode or Touch ID & Passcode.
 - MiniBook now offers Unlock on an Omarchy desktop at its lock screen too, if Show Windows is on. The
   first time, it asks for the password you unlock that computer with, which isn't the one you connect
   with. MiniBook types it, you press Return, and it's saved once it has worked. To try it: turn on Show
   Windows, lock the desktop and tap Unlock.
-- Fixed: on a Mac, ⌥ with a letter or number typed the plain character. Now you get what the Mac's own
-  keyboard types, such as @ from ⌥L on a German Mac, and ⌥E then E gives é. To try it: turn on ⌥ and tap C
-  for ç. Works with most keyboard layouts in Latin letters, but not yet with punctuation.
-- The hint on the trackpad now goes away once you've used it.
-- If a computer is on but Screen Sharing or SSH is turned off, MiniBook now says that it refused the
-  connection and what to turn on, instead of saying that it didn't respond. Through an SSH tunnel it
-  can only tell this about SSH, not about Screen Sharing.
-- Computers set up to be woken are no longer sent a wake message when they're already on but refuse
-  the connection, so MiniBook tells you sooner.
-- If a computer refuses the connection over Tailscale, MiniBook now says so within about ten seconds. It
-  no longer waits up to half a minute for the computer's other address, nor sends it a wake message
-  first.
-- Fixed: you couldn't connect to an Omarchy desktop that had locked and turned its display off. MiniBook now
-  turns the display on and connects, if you connect through SSH or have used Show Windows with that
-  computer. It can take about ten seconds. If MiniBook can't do that, it says that the display may be off
-  and what to try.
-- While MiniBook waits for a sleeping computer it has just woken, the connecting screen now says
-  Waking… instead of Contacting computer….
-- Fixed: if you chose Sleep on the Apps page just as the connection that shows the Mac's apps had ended,
-  the session ended although the Mac was still awake. Now it goes on, and you can choose Sleep again
-  once the apps are back.
-- Fixed: if the Mac turned down going to sleep when you chose Sleep on the Apps page, the session ended
-  as if it had. Now it goes on, and MiniBook tells you.
-- Fixed: if the session ended while the Mac was falling asleep, the connection for files stayed open
-  until you tapped Close.
-- Fixed: if you chose Sleep and then opened the same Mac again straight away, from the library or with
-  Siri, a widget or a control, MiniBook could end on Disconnected. Now it connects again. If the Mac is
-  set up to be woken, MiniBook waits up to ten seconds for it to fall asleep, then wakes it.
-- Fixed: if you left a Mac and opened it again straight away, you could get an error saying the Mac closed
-  the connection. On macOS 27.3 a Mac may briefly turn away whoever has just left. MiniBook now shows
-  Closing the last session… for up to two seconds, or five after High Performance. If the Mac still closes
-  the connection, it waits about eight seconds more and tries once more. You can cancel at any time.
-- Fixed: if High Performance couldn't start, for example because a firewall blocks its video, a Mac on macOS
-  27.3 could close the connection just as MiniBook switched to Standard, and you got an error. Now MiniBook
-  waits about eight seconds and tries once more.
-- Fixed: if someone at the Mac disconnected you, MiniBook could connect again by itself a few seconds later.
-  Now the session ends, and you choose whether to reconnect.
-- Returning to MiniBook just after iOS had ended a session in the background could take fifteen seconds or
-  more on macOS 27.3. That's now usually a few seconds.
-- Fixed: with clipboard sharing off, pasting while a key such as ⌘ or ⇧ was on in MiniBook could press
-  shortcuts on the Mac instead of typing the text. With ⌘ on, pasting a word with a q in it could quit the
-  app. Now you get the text as you copied it, and the key turns off.
-- The Computers widget and the Connect control now let iOS hide your computers' names while your iPhone
-  or iPad is locked. For the widget, this follows what you allow when locked in Settings, under Face ID
-  & Passcode or Touch ID & Passcode. Connecting still asks you to unlock first.
-- The Computers widget has a new look: each computer is a block of its own color, with its picture and when
-  you last used it. Tap one to connect. The colors are blue for a Mac and green for an Omarchy desktop
-  until MiniBook has seen the computer's own, the Mac's accent color or the Omarchy theme's. Widgets you
-  already have change by themselves.
-- You can also choose a computer's color for the widget: touch and hold the computer, tap Edit, and pick
-  one under Widget Color.
-- If a shortcut connects to a computer you've since deleted, it now asks you to choose one that's saved
-  in MiniBook. Before, the question said only Computer.
-- On an iPhone Duo folded like a laptop, holding ⌘, ⌥, ⌃, ⇧, fn or Super on the Mac keyboard now
-  applies to every key you tap until you lift, not only the first, and to clicks on the trackpad. A
-  quick tap still applies to the next key only. Holding one and lifting without pressing anything
-  else no longer leaves it on. To try it: hold ⌘ and tap C, then V.
-- Holding ⌘, ⌥, ⌃, ⇧, fn or Super in the bar above the iOS keyboard works the same way now: it applies
-  to every key you tap, there or on the keyboard, until you lift. A quick tap still applies to the next
-  key only, and Paste now counts as that key. To try it: show the keyboard in a session, hold ⌘ in the
-  bar and tap C, then V.
-- Fixed: with quick, overlapping fingers, a modifier could be lost. On the Mac keyboard, one you tap while
-  another key is still down now applies to the next key. One you hold and lift a moment early still
-  applies to the key or trackpad click you had already started, including a two-finger tap.
-- Fixed: ⇧ in the bar above the iOS keyboard did nothing to letters, numbers and punctuation. Now it
-  makes them capitals and symbols, as on a Mac keyboard.
-- Fixed: a very quick key combination on the bar above the iOS keyboard, such as ⌘ with →, could send the
-  arrow without ⌘ and leave ⌘ on for the next key. Swiping the bar still works as before.
-- Fixed: on an iPad, the iOS keyboard's own key for hiding it left System Keyboard on in MiniBook, and a
-  hardware keyboard stopped typing until you tapped the button twice. Now System Keyboard goes off, you
-  can go on typing, and one tap brings the keyboard back. The same goes if iOS closes the keyboard by
-  itself.
-- Fixed: if you started sliding from the Mac's apps button and it was cancelled straight away, the Mac
-  could still switch to the last app. Now the Mac's app switcher is closed first.
-- If Move Left a Space or Move Right a Space on your toolbar can't work because the shortcut is turned
-  off on the Mac, MiniBook now says so and where to turn it on, as the Apps page does. It can
-  only tell for a Mac whose apps you see on the Apps page.
-- On a Mac with two displays, the Spaces on the Apps page now follow the display you're looking at in
-  MiniBook, and turn to its Space when you choose the other display. A Space that changes on the other
-  display, or while you're scrolling through them, no longer moves the page.
-- Fixed: on a Mac with two displays, a quick second tap on another Space could be ignored while the
-  pointer was still moving to the first one's display. The Mac now goes to the last Space you tapped,
-  and MiniBook tells you if it couldn't get there.
-- The Workspaces page now also shows an Omarchy desktop's windows that are minimized or in the
-  scratchpad. Tap “hidden” beside the number of the workspace you're on to list them, and tap one to bring
-  it back to that workspace.
-- The Workspaces page now shows how each workspace of an Omarchy desktop arranges its windows, with the
-  signs of Omarchy's own bar: a square for tiling, a triangle for floating and a circle for scrolling. The
-  new Layout button below changes the workspace you're on.
+- If you connect to a Mac that's already locked, MiniBook now offers Unlock in more cases. Before, you
+  often had to press a key first. It works if Remote Management is turned on in the Mac's Sharing
+  settings, except in High Performance, and for most Macs whose apps you see on the Apps page while your
+  own account is on the screen. Otherwise, choose Login Password in the Paste button's menu.
+- Fixed: the password that Unlock or Login Password types could arrive incomplete if your Mac's display
+  was asleep or you had just connected. MiniBook now wakes the Mac first, which can take up to ten
+  seconds, and shows Getting Your Mac Ready… meanwhile. Typing, tapping the desktop or switching displays
+  cancels it.
+- If SSH is turned off on an Omarchy desktop, MiniBook can now turn it on for you. Tap Show Windows, or
+  in Files tap Sign In over SSH and then Turn On SSH. MiniBook shows Omarchy's own command, opens a
+  terminal there and enters it. You press Return, type that computer's password and, once it's done, tap
+  Connect. From then on, SSH there accepts only keys, no passwords. MiniBook adds a key for this device.
+- New help for sharing an Omarchy desktop with MiniBook: choose How to Set Up Omarchy in Computers.
+- The Workspaces page now shows more of an Omarchy desktop. Tap “hidden” beside the number of the
+  workspace you're on to list windows that are minimized or in the scratchpad, and tap one to bring it
+  back. Each workspace shows how it arranges its windows, with the signs of Omarchy's own bar: a square
+  for tiling, a triangle for floating and a circle for scrolling. The new Layout button below changes the
+  workspace you're on.
 - On an Omarchy desktop, you can add more buttons to the toolbar: Minimize Window, Change Layout,
   Scratchpad, Clipboard Manager, Screenshot and Lock Screen. Choose Edit Toolbar in More. Minimize Window
   needs Omarchy 4.6 or later with its dock turned on. On 4.5 it works only on floating workspaces.
-- On an Omarchy desktop, the Keyboard Shortcuts menu, Edit Toolbar and VoiceOver now name the keys as
-  Omarchy does: Ctrl, Alt, Super and Print.
-- Fixed: on the latest Omarchy, your workspaces and windows disappeared from MiniBook as soon as a window
-  was in the scratchpad, minimized to the dock or in the console. (Omarchy with Hyprland 0.57 or later.)
-- Fixed: with more than one monitor on Omarchy 4.6 or later, the second one's workspaces were numbered
-  from 11 in MiniBook. They are 1 to 10 again, as in Omarchy's own bar.
-- On an Omarchy desktop, Keyboard Shortcuts in More now lists Omarchy's own shortcuts, such as
-  Keybindings, Clipboard Manager and Scratchpad, instead of a Mac's. With a keyboard attached to an iPad,
-  so does the menu bar.
-- On an Omarchy desktop, swiping with three fingers on the trackpad now does what it does on Omarchy 4.6's
-  own: right for the next workspace, left for the previous one, up for the console and down for the
+- On an Omarchy desktop, Keyboard Shortcuts in More, and in the menu bar of an iPad with a keyboard, now
+  lists Omarchy's own shortcuts, such as Keybindings, Clipboard Manager and Scratchpad, instead of a
+  Mac's. There, in Edit Toolbar and in VoiceOver, keys have Omarchy's names: Ctrl, Alt, Super and Print.
+- On an Omarchy desktop, swiping with three fingers on the trackpad now does what it does on Omarchy
+  4.6's own: right for the next workspace, left for the previous one, up for the console and down for the
   Omarchy menu. Before, it sent a Mac's shortcuts. The console needs Omarchy 4.5 or later.
-- If SSH is turned off on an Omarchy desktop, MiniBook can now turn it on for you. Tap Show Windows, or in
-  Files tap Sign In over SSH and then Turn On SSH. MiniBook shows Omarchy's own command, opens a terminal
-  there and enters it. You press Return, type that computer's password and, once it's done, tap Connect.
-  From then on, SSH there accepts only keys, no passwords. MiniBook adds one for this device.
-- New help for sharing an Omarchy desktop with MiniBook: choose How to Set Up Omarchy in Computers.
-- MiniBook now also says where to turn SSH on in the Omarchy menu, instead of asking you to check Remote
-  Login, which only a Mac has.
 - On an Omarchy desktop, the toolbar's Launcher button is now called Apps, as in Omarchy, with a grid
-  instead of a magnifying glass.
-- On an Omarchy desktop, the button that changes workspace and the button for the Workspaces page no
-  longer look the same. The first shows # until MiniBook knows your workspace's number, and until
-  then VoiceOver calls it Workspace Switcher.
-- If a computer's settings or one of its passwords can't be saved, MiniBook now says which, and keeps
-  what you typed so that you can try again.
-- Fixed: if you saved a separate password for SSH, MiniBook now uses it right away when it signs in to
-  show windows, apps or files.
-- If you turn on Require Face ID for a computer and type a new password over the saved one before
-  saving, MiniBook asks for Face ID once.
-- App icons on the Apps page now show at once when you connect to a saved Mac again, instead of loading each
-  time. MiniBook keeps them on your device, out of backups, and deletes them when you delete the Mac, change
-  its address or turn Show Apps off.
+  instead of a magnifying glass. The button that changes workspace no longer looks like the one for the
+  Workspaces page: it shows the workspace's number, or # until MiniBook knows it. On any computer, Zoom
+  now has a plus in its magnifying glass, so it no longer looks like Spotlight.
+- Fixed: you couldn't connect to an Omarchy desktop that had locked and turned its display off. MiniBook
+  now turns the display on and connects, if you connect through SSH or have used Show Windows with that
+  computer. It can take about ten seconds. If MiniBook can't do that, it says that the display may be off
+  and what to try.
+- Fixed: on the latest Omarchy, your workspaces and windows disappeared from MiniBook as soon as a window
+  was in the scratchpad, minimized to the dock or in the console. With more than one monitor on Omarchy
+  4.6 or later, the second one's workspaces were numbered from 11. They are 1 to 10 again, as in
+  Omarchy's own bar.
+- Holding ⌘, ⌥, ⌃, ⇧, fn or Super now applies to every key you tap until you lift, not only the first.
+  This works on the Mac keyboard of an iPhone Duo folded like a laptop, where it applies to clicks on the
+  trackpad too, and in the bar above the iOS keyboard. A quick tap still applies to the next key only,
+  and Paste in the bar now counts as that key. To try it: hold ⌘ and tap C, then V.
+- Fixed: on a Mac, ⌥ with a letter or number typed the plain character. Now you get what the Mac's own
+  keyboard types, such as @ from ⌥L on a German Mac, and ⌥E then E gives é. To try it: turn on ⌥ and tap
+  C for ç. Works with most keyboard layouts in Latin letters, but not yet with punctuation.
+- Fixed: ⇧ in the bar above the iOS keyboard did nothing to letters, numbers and punctuation. Now it
+  makes them capitals and symbols, as on a Mac keyboard.
+- Fixed: a modifier could be lost when you typed quickly. A quick ⌘ with → in the bar above the iOS
+  keyboard could send the arrow without ⌘, and on the Mac keyboard a modifier you tapped while another
+  key was still down was forgotten.
+- Fixed: with clipboard sharing off, pasting while a key such as ⌘ or ⇧ was on in MiniBook could press
+  shortcuts on the Mac instead of typing the text. With ⌘ on, pasting a word with a q in it could quit
+  the app. Now you get the text as you copied it, and the key turns off.
+- Fixed: on an iPad, the iOS keyboard's own key for hiding it left System Keyboard on in MiniBook, and a
+  hardware keyboard stopped typing until you tapped the button twice. Now System Keyboard goes off, you
+  can go on typing, and one tap brings the keyboard back.
+- If a computer is on but Screen Sharing or SSH is turned off, MiniBook now says that it refused the
+  connection and what to turn on, instead of saying that it didn't respond. For an Omarchy desktop, it
+  says where SSH is in the Omarchy menu. It tells you sooner, too: it no longer sends a wake message to a
+  computer that is on, and over Tailscale it says so within about ten seconds. Through an SSH tunnel it
+  can only tell this about SSH, not about Screen Sharing.
+- While MiniBook waits for a sleeping computer it has just woken, the connecting screen now says Waking…
+  instead of Contacting computer….
+- Fixed: if you left a Mac and opened it again straight away, you could get an error saying the Mac
+  closed the connection. On macOS 27.3 a Mac may briefly turn away whoever has just left. MiniBook now
+  shows Closing the last session… for up to two seconds, or five after High Performance. If the Mac still
+  closes the connection, it waits about eight seconds more and tries once more. You can cancel at any
+  time.
+- Fixed: if High Performance couldn't start, for example because a firewall blocks its video, a Mac on
+  macOS 27.3 could close the connection just as MiniBook switched to Standard, and you got an error. Now
+  MiniBook waits about eight seconds and tries once more.
+- Fixed: if someone at the Mac disconnected you, MiniBook could connect again by itself a few seconds
+  later. Now the session ends, and you choose whether to reconnect.
+- Returning to MiniBook just after iOS had ended a session in the background could take fifteen seconds
+  or more on macOS 27.3. That's now usually a few seconds.
+- App icons on the Apps page now show at once when you connect to a saved Mac again, instead of loading
+  each time. MiniBook keeps them on your device, out of backups, and deletes them when you delete the
+  Mac, change its address or turn Show Apps off.
 - The Mac's battery and Sleep are now on the Apps page also where there's only room for its row of keys.
 - More now has Applications, under On the Computer, which opens the Mac's Applications panel. In Edit
   Toolbar you can put it on the toolbar too. On macOS 15 and earlier it should open Launchpad instead,
   but we haven't been able to try that. If you have such a Mac, let us know what it does.
+- On a Mac with two displays, the Spaces on the Apps page now follow the display you're looking at in
+  MiniBook, and turn to its Space when you choose the other display. If you quickly tap another Space
+  while the Mac is still on its way to the first, it now goes to the last one you tapped, and MiniBook
+  tells you if it couldn't get there.
+- If Move Left a Space or Move Right a Space on your toolbar can't work because the shortcut is turned
+  off on the Mac, MiniBook now says so and where to turn it on, as the Apps page does. It can only tell
+  for a Mac whose apps you see on the Apps page.
+- Fixed: several problems with Sleep on the Apps page. If you opened the same Mac again straight away,
+  MiniBook could end on Disconnected. Now it connects again, and wakes the Mac if it's set up for that.
+  If the Mac turned down going to sleep, or hadn't heard you, the session ended all the same. Now it goes
+  on.
+- Fixed: if you started sliding from the Mac's apps button and it was cancelled straight away, the Mac
+  could still switch to the last app. Now the Mac's app switcher is closed first.
+- If a computer's settings or one of its passwords can't be saved, MiniBook now says which, and keeps
+  what you typed so that you can try again.
+- Fixed: if you saved a separate password for SSH, MiniBook now uses it right away when it signs in to
+  show windows, apps or files.
+- If you turn on Require Face ID for a computer and type a new password over the saved one before saving,
+  MiniBook asks for Face ID once.
+- If a shortcut connects to a computer you've since deleted, it now asks you to choose one that's saved
+  in MiniBook. Before, the question said only Computer.
 - In More, Show Apps and Show Windows now say that they use SSH, and Curtain Mode says why it isn't
-  available. Both were meant to before, but iOS left them out.
-- For a computer set to View Only, Keyboard Shortcuts in More is now dimmed, like everything else there
-  that you can't use.
+  available. For a computer set to View Only, Keyboard Shortcuts is dimmed there, like everything else
+  you can't use.
 - VoiceOver now tells you about every file that couldn't be sent or received. A second one that failed
   shortly after the first could go unsaid.
 

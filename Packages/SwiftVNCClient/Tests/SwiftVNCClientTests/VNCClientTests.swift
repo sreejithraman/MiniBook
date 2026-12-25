@@ -346,9 +346,8 @@ private final class Observed: Sendable {
         let pointersBefore = server.recorded.withLock { $0.pointers.count }
         server.sendTwoRectanglesWaitingForInput(generation: 5)
         client.requestFullUpdate()
-        await waitUntil("the first rectangle is half read") { server.recorded.withLock { $0.isHoldingUpdate } }
-        // Its bytes still have to get from the client's bridge to its reader.
-        try await Task.sleep(for: .milliseconds(80))
+        await waitUntil("the update has begun") { server.recorded.withLock { $0.isHoldingUpdate } }
+        await observed.wait("the client is reading it") { !$0.cursors.isEmpty }
         for x in 0..<30 { client.sendPointer(x: x, y: 7, buttonMask: 0) }
         client.sendKey(keysym: 0x61, isDown: true)
         server.recorded.withLock { $0.isHoldingUpdate = false }

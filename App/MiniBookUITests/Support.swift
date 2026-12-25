@@ -307,8 +307,32 @@ extension XCUIApplication {
         for _ in 0..<4 where !viewOnly.waitForExistence(timeout: 1) || !viewOnly.isHittable { swipeUp() }
         viewOnly.switches.firstMatch.tap()
         XCTAssertEqual(viewOnly.value as? String, "1")
-        buttons["Save"].tap()
-        XCTAssertTrue(buttons["Save"].waitForNonExistence(timeout: 5))
+        let save = titleBarButton("Save")
+        save.tap()
+        XCTAssertTrue(save.waitForNonExistence(timeout: 5))
+    }
+
+    /// A button in the title bar of the sheet on screen. A closed iPhone Duo puts the bar away while a list
+    /// scrolls down, until the list is pulled back a little.
+    func titleBarButton(_ identifier: String, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+        let button = buttons[identifier]
+        if !button.waitForExistence(timeout: 1) { slideList(from: 0.5, to: 0.56) }
+        return button.waitToExist(file: file, line: line)
+    }
+
+    /// Slides a finger along the list on screen, slowly enough that it does not go on by itself.
+    func slideList(from start: CGFloat, to end: CGFloat) {
+        let list = collectionViews.firstMatch
+        list.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: start))
+            .press(forDuration: 0.02, thenDragTo: list.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: end)))
+    }
+
+    /// Opens a computer's Password Security, whose switches a closed iPhone Duo has below the screen's end.
+    func openPasswordSecurity() {
+        staticTexts["Password Security"].waitToExist().tap()
+        let backups = switches["include-in-backups"]
+        for _ in 0..<3 where !backups.waitForExistence(timeout: 1) || !backups.isHittable { slideList(from: 0.6, to: 0.4) }
+        backups.waitToExist()
     }
 
     /// Opens the toolbar's editor from More.
