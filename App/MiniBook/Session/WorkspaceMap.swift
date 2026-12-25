@@ -62,6 +62,7 @@ struct WorkspaceMap: View {
                         focus: { window in act { session.focusWindow(window) } },
                         move: { window, workspace in act { session.moveWindow(window.id, toWorkspace: workspace, on: state) } },
                         bring: { window in act { session.bringWindow(window.id) } },
+                        unhide: { window in act { session.unhideWindow(window.id) } },
                         closeOffScreen: { windows in act { session.closeOffScreenWindows(windows) } },
                         dragging: { window in dragging(window, from: card.workspace, on: state, in: layout) }
                     )
@@ -270,6 +271,7 @@ private struct WorkspaceCard: View {
     let focus: (HyprlandState.Window) -> Void
     let move: (HyprlandState.Window, Int) -> Void
     let bring: (HyprlandState.Window) -> Void
+    let unhide: (HyprlandState.Window) -> Void
     let closeOffScreen: ([HyprlandState.Window]) -> Void
     let dragging: (HyprlandState.Window) -> WindowDragging
 
@@ -277,11 +279,12 @@ private struct WorkspaceCard: View {
 
     @Environment(\.sessionAccent) private var accent
 
-    private var showsOffScreen: Bool { isCurrent && !state.offScreen.isEmpty }
+    /// The windows that are on no card can be brought to the current one.
+    private var showsAway: Bool { isCurrent && !(state.offScreen.isEmpty && state.hidden.isEmpty) }
 
     var body: some View {
         let all = state.windows[workspace] ?? []
-        let tiles = WorkspaceMapLayout.tiles(for: all.count, in: size, isCurrent: isCurrent, headerReserve: showsOffScreen ? 44 : 0)
+        let tiles = WorkspaceMapLayout.tiles(for: all.count, in: size, isCurrent: isCurrent, headerReserve: showsAway ? 44 : 0)
         let numberWidth = WorkspaceMapLayout.numberWidth + (tiles.more.map { $0.y == 0 ? $0.width : 0 } ?? 0)
         let windows = all.keeping(state.focusedWindow, inFirst: tiles.frames.count)
         ZStack(alignment: .topLeading) {
@@ -300,8 +303,8 @@ private struct WorkspaceCard: View {
             .accessibilityValue(Text("^[\(windows.count) window](inflect: true)"))
             .accessibilityAddTraits(isCurrent ? .isSelected : [])
             .accessibilityIdentifier("workspace-\(workspace)")
-            if showsOffScreen {
-                offScreen(state.offScreen)
+            if showsAway {
+                away
                     .frame(width: max(0, size.width - numberWidth), height: WorkspaceMapLayout.headerHeight, alignment: .trailing)
                     .offset(x: numberWidth)
             }
@@ -361,29 +364,33 @@ private struct WorkspaceCard: View {
         }
     }
 
-    /// The windows no monitor shows, beside the number of the workspace they can be brought to.
-    private func offScreen(_ windows: [HyprlandState.Window]) -> some View {
-        let messages = windows.filter(\.isMessage)
+    /// The windows put away and those no monitor shows, beside the number of the workspace they can be
+    /// brought to.
+    private var away: some View {
+        let hidden = state.hidden.values.map(\.count).reduce(0, +)
+        let count = hidden + state.offScreen.count
+        let name: LocalizedStringKey = hidden > 0 ? "\(count) hidden" : "\(count) off screen"
         return Menu {
-            Section("No screen shows these windows") {
-                ForEach(windows) { window in
-                    Menu {
-                        Button("Bring Here", systemImage: "arrow.down.right.and.arrow.up.left") { bring(window) }
-                        Button("Close", systemImage: "xmark", role: .destructive) { closeOffScreen([window]) }
-                    } label: {
-                        Text(verbatim: window.title)
+            ForEach(HyprlandState.HiddenPlace.allCases, id: \.self) { place in
+                if let windows = state.hidden[place] {
+                    Section {
+                        ForEach(windows) { window in
+                            listed(window) { Button { unhide(window) } label: { title(of: window) } }
+                                .accessibilityHint("Brings it to this workspace")
+                        }
+                    } header: {
+                        switch place {
+                        case .minimized: Text("Minimized")
+                        case .scratchpad: Text("Scratchpad")
+                        }
                     }
                 }
             }
-            // Only Hyprland's own: any other window may have work in it that was not saved.
-            if messages.count > 1 {
-                Button("Close All Messages", systemImage: "xmark", role: .destructive) { closeOffScreen(messages) }
-                    .accessibilityIdentifier("close-all-messages")
-            }
+            if !state.offScreen.isEmpty { offScreen }
         } label: {
             ViewThatFits(in: .horizontal) {
-                Text("\(windows.count) off screen")
-                Label { Text(verbatim: "\(windows.count)") } icon: { Image(systemName: "questionmark.square.dashed") }
+                Text(name)
+                Label { Text(verbatim: "\(count)") } icon: { Image(systemName: hidden > 0 ? "eye.slash" : "questionmark.square.dashed") }
             }
             .font(.footnote.weight(.medium).monospacedDigit())
             .lineLimit(1)
@@ -396,8 +403,27 @@ private struct WorkspaceCard: View {
         .menuOrder(.fixed)
         .tint(.primary)
         .buttonStyle(StripButtonStyle())
-        .accessibilityLabel("\(windows.count) off screen")
-        .accessibilityIdentifier("off-screen-windows")
+        .accessibilityLabel(name)
+        .accessibilityIdentifier(hidden > 0 ? "hidden-windows" : "off-screen-windows")
+    }
+
+    @ViewBuilder private var offScreen: some View {
+        let messages = state.offScreen.filter(\.isMessage)
+        Section("No screen shows these windows") {
+            ForEach(state.offScreen) { window in
+                Menu {
+                    Button("Bring Here", systemImage: "arrow.down.right.and.arrow.up.left") { bring(window) }
+                    Button("Close", systemImage: "xmark", role: .destructive) { closeOffScreen([window]) }
+                } label: {
+                    Text(verbatim: window.title)
+                }
+            }
+        }
+        // Only Hyprland's own: any other window may have work in it that was not saved.
+        if messages.count > 1 {
+            Button("Close All Messages", systemImage: "xmark", role: .destructive) { closeOffScreen(messages) }
+                .accessibilityIdentifier("close-all-messages")
+        }
     }
 
     /// A window in a menu, by its whole title and its app.

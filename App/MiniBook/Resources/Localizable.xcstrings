@@ -23,6 +23,7 @@
     "%lld computers" : {
       "comment" : "A number of saved computers, in Shortcuts."
     },
+    "%lld hidden" : {},
     "%lld Items" : {},
     "%lld off screen" : {},
     "%lld transfers failed" : {},
@@ -69,6 +70,7 @@
     },
     "Bring Here" : {},
     "Brings it to the front" : {},
+    "Brings it to this workspace" : {},
     "Browse the Mac’s Files" : {},
     "Cancel" : {},
     "Cancel Connection" : {},
@@ -252,6 +254,7 @@
     "MiniBook needs it to find computers near you." : {},
     "MiniBook signed in, but the Mac didn’t say which apps are open. It may be at its login window, or someone else may be using its screen. Meanwhile, the keys below act on the app in front." : {},
     "MiniBook version" : {},
+    "Minimized" : {},
     "Mission Control" : {},
     "Mode" : {},
     "Modifier Keys" : {},
@@ -361,6 +364,7 @@
     "Saved" : {},
     "Saved to Files" : {},
     "Scale to Fit" : {},
+    "Scratchpad" : {},
     "Screen asleep. Tap to wake." : {},
     "Screen Sharing failed. This password is for a VNC connection and isn’t saved." : {},
     "Screen sharing travels inside an encrypted SSH connection. High Performance mode and audio are turned off." : {},

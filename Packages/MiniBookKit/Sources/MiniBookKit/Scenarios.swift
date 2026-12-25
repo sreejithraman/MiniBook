@@ -113,7 +113,8 @@ public enum ScenarioCatalog {
         "host-key", "host-key-changed", "session-select", "keyboard-interactive", "unreachable", "refused", "waking",
         "unreachable-tailscale", "hp-unavailable",
         "fallback", "unreliable-network", "fit-to-device", "busy", "tunnel-failed", "local-network-denied", "drop",
-        "remote-closed", "files-send-only", "file-drag", "remote-drag", "omarchy", "omarchy-crowded", "omarchy-new", "omarchy-asleep", "omarchy-theme", "showcase",
+        "remote-closed", "files-send-only", "file-drag", "remote-drag", "omarchy", "omarchy-crowded", "omarchy-hidden", "omarchy-new", "omarchy-asleep", "omarchy-theme",
+        "showcase",
         "mac-apps", "mac-spaces-one", "mac-spaces-eight", "mac-spaces-displays", "mac-spaces-backup", "mac-spaces-off", "mac-accent",
         "locked",
     ]
@@ -305,10 +306,11 @@ public enum ScenarioCatalog {
                 scenario.fileDrags?.automaticDrag = (.seconds(1), [movie, "/Users/demo/Documents/Readme.txt"])
             }
             return ScenarioSetup(scenario)
-        case "omarchy", "omarchy-crowded", "omarchy-new", "omarchy-asleep", "omarchy-theme":
+        case "omarchy", "omarchy-crowded", "omarchy-hidden", "omarchy-new", "omarchy-asleep", "omarchy-theme":
             // A Linux desktop shared by WayShare: workspaces and windows on the laptop deck. "omarchy-new"
             // does not know this device's SSH key yet, and "omarchy-asleep" is locked: its screen goes black.
             // "omarchy-crowded" has more windows on its workspaces than their cards have room for.
+            // "omarchy-hidden" has windows minimized and in the scratchpad.
             // "omarchy-theme" has a theme with a colour of its own.
             if name == "omarchy-asleep" { scenario.displaysSleepAfter = .seconds(8) }
             scenario.desktopEnvironment = .hyprland
@@ -332,6 +334,13 @@ public enum ScenarioCatalog {
                     .init(address: "0xa7", app: "obsidian", title: "Reading list", workspace: 1),
                     .init(address: "0xb3", app: "chromium", title: "Weather", workspace: 2),
                     .init(address: "0xb4", app: "foot", title: "~", workspace: 2),
+                ]
+            }
+            if name == "omarchy-hidden" {
+                desk.clients = desk.clients.filter { !$0.isOffScreen } + [
+                    .init(address: "0xe1", app: "obsidian", title: "Reading list", workspace: 1, hidden: .minimized),
+                    .init(address: "0xe2", app: "foot", title: "btop", workspace: 1, hidden: .scratchpad),
+                    .init(address: "0xe3", app: "foot", title: "~/notes — nvim Ideas for the spring release.md", workspace: 1, hidden: .scratchpad),
                 ]
             }
             if name == "omarchy-theme" { desk.accent = "#7aa2f7" }

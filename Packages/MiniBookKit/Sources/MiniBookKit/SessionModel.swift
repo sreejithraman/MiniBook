@@ -1557,6 +1557,12 @@ public final class SessionModel: Identifiable {
         desk.bring(window)
     }
 
+    /// Brings a window that was put away to the workspace on screen.
+    public func unhideWindow(_ window: HyprlandState.Window.ID) {
+        guard acceptsInput else { return }
+        desk.unhide(window)
+    }
+
     public func closeOffScreenWindows(_ windows: [HyprlandState.Window]) {
         guard acceptsInput else { return }
         desk.closeOffScreen(windows)

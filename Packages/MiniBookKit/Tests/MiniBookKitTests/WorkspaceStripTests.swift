@@ -99,6 +99,26 @@ import Testing
         #expect(elsewhere.currentWorkspace == nil && elsewhere.windows[1]?.count == 1)
     }
 
+    /// Omarchy's own words for where they are. The console's windows belong to it, and it has a key.
+    @Test func minimizedAndScratchpadWindowsAreApartFromTheWorkspaces() throws {
+        func client(_ address: String, _ app: String, on workspace: String) -> String {
+            #"{"address":"\#(address)","mapped":true,"at":[12,38],"size":[1096,580],"workspace":\#(workspace),"floating":false,"class":"\#(app)","title":"\#(app)"}"#
+        }
+        func special(_ name: String, _ id: Int?) -> String { #"{\#(id.map { #""id":\#($0),"# } ?? #""type":"special","#)"name":"special:\#(name)"}"# }
+        // Before Hyprland 0.57 they had negative numbers.
+        for ids in [[nil, nil, nil], [-98, -97, -96]] as [[Int?]] {
+            let state = try #require(HyprlandCommand.state(from: Data("""
+            {"clients":[\(client("0xa", "foot", on: #"{"id":1,"name":"1"}"#)),\(client("0xb", "zed", on: special("minimized", ids[0]))),
+            \(client("0xc", "signal", on: special("scratchpad", ids[1]))),\(client("0xd", "spotify", on: special("scratchpad", ids[1]))),
+            \(client("0xe", "agent", on: special("qconsole", ids[2])))],
+            "monitors":[{"name":"DP-1","focused":true,"activeWorkspace":{"id":1,"name":"1"},"x":0,"y":0,"width":1920,"height":1080,"scale":1.0}],"window":{"address":"0xa"}}
+            """.utf8)))
+            #expect(state.windows.mapValues { $0.map(\.id) } == [1: ["0xa"]])
+            #expect(state.hidden.mapValues { $0.map(\.id) } == [.minimized: ["0xb"], .scratchpad: ["0xc", "0xd"]])
+            #expect(state.offScreen.isEmpty)
+        }
+    }
+
     /// Hyprland's "not responding" dialogs were found tens of thousands of points to the left of the
     /// only monitor, where they filled the map with windows that could not be seen.
     @Test(arguments: [
@@ -409,6 +429,28 @@ import Testing
         desk.closeOffScreen(lost)
         #expect(await desk.look())
         #expect(changes() == made)
+    }
+
+    @Test func aHiddenWindowComesBackToTheWorkspaceOnScreen() async throws {
+        let scripted = ScriptedHyprland(.init(block: 2, current: 21, clients: [
+            .init(address: "0xa1", app: "foot", title: "~", workspace: 21),
+            .init(address: "0xb1", app: "zed", title: "Deck.swift", workspace: 0, hidden: .minimized),
+            .init(address: "0xb2", app: "signal", title: "Signal", workspace: 0, hidden: .scratchpad),
+        ]))
+        let desk = HyprlandDesk(clock: SystemClock())
+        desk.connect(Shell { scripted.run($0) })
+        #expect(await desk.look())
+        #expect(desk.state?.hidden.mapValues { $0.map(\.id) } == [.minimized: ["0xb1"], .scratchpad: ["0xb2"]])
+        desk.unhide("0xb1")
+        // At once, and still so once Hyprland has answered.
+        for _ in 0..<2 {
+            #expect(desk.state?.hidden.keys.sorted { "\($0)" < "\($1)" } == [.scratchpad])
+            #expect(desk.state?.windows[1]?.map(\.id) == ["0xa1", "0xb1"] && desk.state?.focusedWindow == "0xb1")
+            #expect(await desk.look())
+        }
+        // Brought back by someone else meanwhile, it stays where it is.
+        desk.unhide("0xa1")
+        #expect(desk.state?.windows[1]?.count == 2)
     }
 
     @Test func aBrokenConnectionIsReportedOnce() async throws {

@@ -23,6 +23,12 @@ public struct HyprlandState: Sendable, Hashable {
         public var isMessage = false
     }
 
+    /// Where Omarchy keeps windows that are on no workspace. Its console is another such place, with
+    /// windows that belong to it.
+    public enum HiddenPlace: String, Sendable, Hashable, CaseIterable {
+        case minimized, scratchpad
+    }
+
     /// The workspace on the screen that has the focus. `nil` if it is not a numbered one.
     public var currentWorkspace: Int?
     public var focusedWindow: Window.ID?
@@ -30,6 +36,8 @@ public struct HyprlandState: Sendable, Hashable {
     public var windows: [Int: [Window]]
     /// Windows that no monitor shows, whichever workspace they belong to. They are not in ``windows``.
     public var offScreen: [Window] = []
+    /// Windows put away, by where they are. They are not in ``windows``.
+    public var hidden: [HiddenPlace: [Window]] = [:]
     /// Where Omarchy gives every monitor workspaces 1 to 10 of its own, which ten of Hyprland's the
     /// screen with the focus has. `nil` if the numbers are Hyprland's, which all monitors share.
     var block: Int?
@@ -63,6 +71,15 @@ public struct HyprlandState: Sendable, Hashable {
         focusedWindow = id
     }
 
+    mutating func unhide(_ id: Window.ID) {
+        guard let currentWorkspace, let place = hidden.first(where: { $0.value.contains { $0.id == id } })?.key,
+              let index = hidden[place]?.firstIndex(where: { $0.id == id }), let window = hidden[place]?.remove(at: index)
+        else { return }
+        if hidden[place]?.isEmpty == true { hidden[place] = nil }
+        windows[currentWorkspace, default: []].append(window)
+        focusedWindow = id
+    }
+
     /// The workspaces worth a button: the first five, which Omarchy's bar always shows too, every
     /// other one with windows, and the current one.
     public var shownWorkspaces: [Int] {
@@ -88,6 +105,8 @@ enum HyprlandCommand {
     /// To the middle of the screen a workspace is on, by Hyprland's own number, with the focus.
     case bringWindow(HyprlandState.Window.ID, toWorkspace: Int)
     case closeWindows([HyprlandState.Window])
+    /// From where it is put away to a workspace, by Hyprland's own number, with the focus.
+    case unhideWindow(HyprlandState.Window.ID, toWorkspace: Int)
     /// To the window with the focus, if the one last shown to have it is still there.
     case act(WindowAction, shown: HyprlandState.Window.ID)
 
@@ -149,6 +168,8 @@ enum HyprlandCommand {
                 #"(hl.get_window("address:\#(id)") or {}).monitor and hl.dsp.window.center({ window = "address:\#(id)" }) or hl.dsp.no_op()"#,
                 Self.focus(id),
             ]
+        // As Omarchy's dock brings back a minimized window.
+        case .unhideWindow(let id, let number): [Self.move(id, to: number), Self.focus(id)]
         case .closeWindows(let windows):
             windows.map { window in
                 // Another window may have a message's address by now, and work in it.
@@ -172,7 +193,10 @@ enum HyprlandCommand {
     private struct Answer: Decodable {
         /// Only a numbered workspace has a number. A scratchpad's or a named one's was negative before
         /// Hyprland 0.57, which leaves it out.
-        struct Place: Decodable { var id: Int? }
+        struct Place: Decodable {
+            var id: Int?
+            var name: String?
+        }
         struct Client: Decodable {
             var address: String
             var mapped: Bool?
@@ -255,10 +279,14 @@ enum HyprlandCommand {
             let slot = id - block * 10
             return (1...10).contains(slot) ? slot : nil
         }
-        let clients = answer.clients
+        let mapped = answer.clients
             // An address goes back into a command line, so it has to be one.
-            .filter { ($0.workspace.id ?? 0) > 0 && $0.mapped != false && isAddress($0.address) }
+            .filter { $0.mapped != false && isAddress($0.address) }
             .sorted { ($0.at ?? []).lexicographicallyPrecedes($1.at ?? []) }
+        let clients = mapped.filter { ($0.workspace.id ?? 0) > 0 }
+        let hidden = Dictionary(grouping: mapped) { client in
+            HyprlandState.HiddenPlace.allCases.first { client.workspace.name == "special:\($0.rawValue)" }
+        }
         func named(_ clients: [Answer.Client]) -> [HyprlandState.Window] {
             let apps = clients.map { $0.isMessage ? String(localized: "Hyprland Message", bundle: #bundle) : appName(class: $0.class ?? "") }
             let counts = Dictionary(grouping: apps, by: \.self).mapValues(\.count)
@@ -280,7 +308,8 @@ enum HyprlandCommand {
             // Nobody means one they cannot see by the buttons for the window with the focus.
             focusedWindow: answer.window.address.flatMap { isAddress($0) && !lost.contains($0) ? $0 : nil },
             windows: Dictionary(grouping: shown, by: { number($0.workspace.id) ?? 0 }).mapValues(named),
-            offScreen: named(offScreen), block: block, accent: answer.accent.flatMap { DesktopColor(hex: $0) }
+            offScreen: named(offScreen),
+            hidden: hidden.reduce(into: [:]) { result, group in if let place = group.key { result[place] = named(group.value) } }, block: block, accent: answer.accent.flatMap { DesktopColor(hex: $0) }
         )
     }
 
@@ -413,6 +442,13 @@ public final class HyprlandDesk: Desk {
         guard let state, let workspace = state.currentWorkspace, state.offScreen.contains(where: { $0.id == window }) else { return }
         self.state?.bring(window)
         request(.bringWindow(window, toWorkspace: state.hyprlandNumber(of: workspace)))
+    }
+
+    /// Brings a window that was put away to the workspace on screen.
+    func unhide(_ window: HyprlandState.Window.ID) {
+        guard let state, let workspace = state.currentWorkspace, state.hidden.values.joined().contains(where: { $0.id == window }) else { return }
+        self.state?.unhide(window)
+        request(.unhideWindow(window, toWorkspace: state.hyprlandNumber(of: workspace)))
     }
 
     /// Closes windows that are off screen. One that has been brought back since is left alone.
@@ -636,6 +672,8 @@ final class ScriptedHyprland: Sendable {
         var workspace: Int
         /// Floats far to the left of the only monitor.
         var isOffScreen = false
+        /// Put away, whatever ``workspace`` says.
+        var hidden: HyprlandState.HiddenPlace?
     }
 
     struct Desk: Sendable {
@@ -667,7 +705,7 @@ final class ScriptedHyprland: Sendable {
                 "clients": desk.clients.enumerated().map { index, client in
                     ["address": client.address, "class": client.app, "title": client.title, "mapped": true,
                      "at": [client.isOffScreen ? -40_000 : index * 100, 0], "size": [550, 150], "floating": client.isOffScreen,
-                     "workspace": ["id": client.workspace]] as [String: Any]
+                     "workspace": client.hidden.map { ["type": "special", "name": "special:\($0.rawValue)"] } ?? ["id": client.workspace]] as [String: Any]
                 },
                 "monitors": [["name": "HEADLESS-1", "focused": true, "activeWorkspace": ["id": desk.current],
                               "x": 0, "y": 0, "width": 1920, "height": 1080, "scale": 1, "transform": 0] as [String: Any]],
@@ -685,7 +723,7 @@ final class ScriptedHyprland: Sendable {
             ?? plain.firstMatch(of: /focus\({ workspace = "r([+-]\d+)" }\)/).flatMap { Int($0.1) }.map { max(1, desk.current + $0) }
         if let workspace {
             desk.current = workspace
-            desk.focused = desk.clients.first { $0.workspace == workspace }?.address
+            desk.focused = desk.clients.first { $0.workspace == workspace && $0.hidden == nil }?.address
         } else if let match = plain.firstMatch(of: /focus\({ window = "address:(0x[0-9a-f]+)" }\)/),
                   let client = desk.clients.first(where: { $0.address == match.1 }) {
             desk.current = client.workspace
@@ -698,6 +736,7 @@ final class ScriptedHyprland: Sendable {
         } else if let match = plain.firstMatch(of: /window\.move\({ workspace = "(\d+)", follow = false, window = "address:(0x[0-9a-f]+)" }\)/),
                   let index = desk.clients.firstIndex(where: { $0.address == match.2 }), let workspace = Int(match.1) {
             desk.clients[index].workspace = workspace
+            desk.clients[index].hidden = nil
             if desk.focused == desk.clients[index].address {
                 desk.focused = desk.clients.first { $0.workspace == desk.current }?.address
             }
