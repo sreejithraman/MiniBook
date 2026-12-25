@@ -44,7 +44,7 @@ echo 0 > "$work/bin/ends"
 run 0 --device GIVEN --set /devices -only-testing:MiniBookUITests/SessionFlowTests
 if grep -vE '^(xcodegen|xcodebuild) ' "$work/bin/asked"; then fail "It did more than build and test."; fi
 grep -q '^xcodebuild build-for-testing ' "$work/bin/asked" || fail "It didn't build."
-grep -q '^xcodebuild build-for-testing .* ARCHS=arm64' "$work/bin/asked" || fail "It built the packages for Intel too."
+grep -qE '^xcodebuild build-for-testing .* ARCHS=arm64( |$)' "$work/bin/asked" || fail "It built the packages for Intel too."
 [[ "$(tested | wc -l | tr -d ' ')" == 1 ]] || fail "It didn't test once."
 grep -qF -- "-destination platform=iOS Simulator,id=GIVEN " <<<"$(tested)" || fail "It tested on another simulator."
 grep -qF -- "-DVTSimulatorSetLocation=/devices " <<<"$(tested)" || fail "It didn't look in the device set."
