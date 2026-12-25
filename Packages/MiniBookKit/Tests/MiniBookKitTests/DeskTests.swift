@@ -143,8 +143,11 @@ import Testing
         #expect(!shown.isSeen && accent != nil && model.desktopAccent == accent)
         let fixture = shown.fixture, key = SessionModel.desktopAccentKey(of: model.computer.id)
         #expect(fixture.defaults.string(forKey: key) == accent?.hex && fixture.makeModel().desktopAccent == accent)
+        var changes = 0
+        fixture.repository.onChange { changes += 1 }
         model.setShowsWindows(false)
         #expect(model.desktopAccent == nil && fixture.defaults.string(forKey: key) == nil)
+        #expect(changes == 1, "the widget hears of it")
     }
 
     @Test func aThemesColorIsNotKeptForAComputerThatMoved() async throws {

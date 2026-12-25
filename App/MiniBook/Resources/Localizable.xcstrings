@@ -35,6 +35,9 @@
     "^[%lld more window](inflect: true)" : {},
     "^[%lld more window](inflect: true) on Workspace %lld" : {},
     "^[%lld window](inflect: true)" : {},
+    "A" : {
+      "comment" : "On the swatch of the Automatic colour: the first letter of Automatic."
+    },
     "A terminal is opening on “%@”. Once you see it, tap Add This iPhone. MiniBook types this there for you:" : {},
     "About" : {},
     "About Dragging Files" : {},
@@ -64,6 +67,9 @@
     "Away Address" : {},
     "Away from Home" : {},
     "Battery" : {},
+    "Blue" : {
+      "comment" : "A computer's colour."
+    },
     "Both" : {
       "comment" : "The app icon for a Mac and an Omarchy desktop, beside the icons named Mac and Omarchy."
     },
@@ -200,6 +206,12 @@
     "Getting Your Mac Ready…" : {},
     "Go to Window" : {},
     "Goes to this Space and brings it to the front" : {},
+    "Graphite" : {
+      "comment" : "A computer's colour, a neutral grey, as macOS calls it."
+    },
+    "Green" : {
+      "comment" : "A computer's colour."
+    },
     "HDR" : {},
     "Hidden" : {},
     "Hide" : {},
@@ -309,6 +321,9 @@
     },
     "Opens this folder" : {},
     "Optional" : {},
+    "Orange" : {
+      "comment" : "A computer's colour."
+    },
     "Other Spaces\nor Minimized" : {},
     "Other Window" : {},
     "Passphrase" : {},
@@ -324,6 +339,9 @@
     "Picture in Picture" : {},
     "Pinch the desktop to zoom. Choose Scale to Fit to see the whole desktop." : {},
     "Pinch the desktop, or press and slide the magnifying glass on the toolbar to zoom at the pointer. Tap it to see the whole desktop. Where the toolbar has no room for it, choose View in More." : {},
+    "Pink" : {
+      "comment" : "A computer's colour."
+    },
     "Play Sound" : {},
     "Plays the computer’s sound on this device in High Performance mode." : {},
     "Port" : {},
@@ -337,6 +355,9 @@
     "Private Key" : {},
     "Progress" : {},
     "Protected by a passphrase" : {},
+    "Purple" : {
+      "comment" : "A computer's colour."
+    },
     "Put “%@” to Sleep?" : {},
     "Quality" : {},
     "Quit" : {},
@@ -344,6 +365,9 @@
     "Reconnecting…" : {},
     "Record Shortcut" : {},
     "Record Shortcut…" : {},
+    "Red" : {
+      "comment" : "A computer's colour."
+    },
     "Refresh" : {},
     "Remember Password" : {},
     "Remember This Server" : {},
@@ -515,11 +539,15 @@
     "Warning" : {},
     "When you tap Send, MiniBook types the text at the cursor on %@." : {},
     "Where there’s less room, the last ones move behind the ⌘ button first." : {},
+    "Widget Color" : {},
     "With its MAC address, MiniBook can wake the computer on the same network. On a Mac, find it in System Settings → Network → Details → Hardware, or sign in to Files over SSH to fill it in. For now the wake goes straight to the computer’s IP address; waking it by its network name is coming." : {},
     "Workspace" : {},
     "Workspace %lld" : {},
     "Workspace Switcher" : {},
     "Workspaces" : {},
+    "Yellow" : {
+      "comment" : "A computer's colour."
+    },
     "Zoom" : {},
     "“%@” couldn’t be read." : {},
     "“%@” doesn’t know this iPhone yet. MiniBook can make a key for it, then open a terminal there to add the key. If its screen is locked, unlock it first." : {},

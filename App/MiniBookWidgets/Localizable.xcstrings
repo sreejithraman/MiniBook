@@ -56,6 +56,9 @@
     "That computer is no longer in MiniBook." : {
       "comment" : "Siri or Shortcuts asked to connect to a computer that was deleted."
     },
+    "Used %@" : {
+      "comment" : "For VoiceOver, when a computer in the Computers widget was last connected to: “Used 2 hours ago”, “Used yesterday”."
+    },
     "Workstation" : {
       "comment" : "A sample computer name in the widget gallery."
     }

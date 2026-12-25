@@ -12,15 +12,21 @@ public struct ComputerSummary: Sendable, Hashable, Codable, Identifiable {
     public var lastConnected: Date?
     /// A ``ComputerKind``, kept raw so that a kind added later still decodes in an older reader.
     private var kindRaw: String?
+    /// "#7aa2f7", or none for the one its kind has.
+    private var colorHex: String?
 
-    public init(id: UUID, name: String, kind: ComputerKind? = nil, lastConnected: Date? = nil) {
+    public init(id: UUID, name: String, kind: ComputerKind? = nil, color: DesktopColor? = nil, lastConnected: Date? = nil) {
         self.id = id
         self.name = name
         self.kindRaw = kind?.rawValue
+        self.colorHex = color?.hex
         self.lastConnected = lastConnected
     }
 
     public var kind: ComputerKind? { kindRaw.flatMap(ComputerKind.init(rawValue:)) }
+
+    /// The one it was given or told of, or else its kind's.
+    public var color: DesktopColor { colorHex.flatMap { DesktopColor(hex: $0) } ?? .standard(for: kind) }
 }
 
 /// The saved computers, in the library's order, and the ways the system looks one up.
