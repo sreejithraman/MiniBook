@@ -142,6 +142,7 @@ public final class AppEnvironment {
         let isUITestMode = options.isUITestMode
         let recentStreams = RecentStreams()
         let recentSleeps = RecentSleeps()
+        let recentDepartures = RecentDepartures()
         let microphone = DictationMicrophone()
         sessions = SessionStore {
             var dependencies = SessionModel.Dependencies(
@@ -151,6 +152,7 @@ public final class AppEnvironment {
             dependencies.network = network
             dependencies.recentStreams = recentStreams
             dependencies.recentSleeps = recentSleeps
+            dependencies.recentDepartures = recentDepartures
             dependencies.appIcons = appIcons
             dependencies.nearbyEndpoint = library.nearbyEndpoint(of:)
             dependencies.dictation = dictation

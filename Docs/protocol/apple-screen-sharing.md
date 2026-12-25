@@ -211,6 +211,41 @@ The Mac's verdict: `u16 length (80) | u16 version 1 | u8 status | u8 0 | 76 byte
 A request nobody answers stays open on both ends with no time limit; only the viewer can give up, by
 closing the connection.
 
+### Opening a Mac again straight after leaving it
+
+On macOS 27.3 a viewer that leaves and comes back at once is often thrown out, and kept out for
+8 seconds. The Mac does this by itself *(observed; Mac log; static analysis)*:
+
+1. The last viewer leaves. `screensharingd` greets no new connection until it has removed the old
+   session: 0.2 to 1.0 s after a Standard session, 0.9 to 4.8 s after High Performance, and up to
+   10.7 s with the Mac locked and its display off.
+2. `ScreenSharingLiveActivityAgent` then ends its own Live Activity, takes its end for somebody
+   dismissing it, and orders every viewer disconnected ("disconnect all"). That came 0.01 s after the
+   removal at the median, within 1.1 s in 99 of 100 cases and 2.5 s at most (407 disconnects).
+3. Whoever has connected meanwhile is closed on, without a reason. For 480 ticks of 1/60 s from then on,
+   so is every new connection ("prevent new connection").
+
+A connection already waiting is let in the moment step 1 ends, so step 2 nearly always finds it:
+
+| Opened again after | Standard | High Performance | Standard, locked and dark |
+|---|---|---|---|
+| 0 s | 4 of 8 failed | 5 of 6 | 5 of 6 |
+| 0.5 s | 1 of 8 | 1 of 6 | |
+| 1 s | 0 of 8 | 0 of 6 | 3 of 6 |
+| 2 s | 0 of 8 | 0 of 6 | 1 of 6 |
+| 4 s | | | 0 of 6 |
+
+- One more try 8.2 s after the Mac closed the connection worked 22 times out of 22.
+- After such a race the agent can stay at "processing a 'disconnect all' command" for a while, and
+  then does nothing of the kind. Tests run back to back therefore fail less often than people do.
+- The agent knows viewers by address. Ending one of two sessions from the same device makes it think
+  that nobody is left, and the other is thrown out, even one that is long under way.
+- A `connect()` that says nothing takes a viewer's place too, so looking whether the Mac is awake
+  has to wait as well.
+
+A person at the Mac who chooses Disconnect gives the same order. The viewer is told nothing that
+would tell the two apart.
+
 ## Encryption
 
 ### Prelude and rekey

@@ -176,7 +176,10 @@ private extension SessionModel {
         desk.fixture.kind = .macMini
         desk.fixture.reconnection.attempts = 0
         let model = try await desk.fixture.startedModel { if case .failed = $0.phase { true } else { false } }
-        guard case .failed(.unreachable) = model.phase else { Issue.record("\(model.phase)"); return }
+        guard case .failed(let failure) = model.phase else { return }
+        let host = desk.fixture.computer.host
+        #expect(failure == .closed(host: host))
+        #expect(failure.message == ConnectionFailure.unreachable(host: host, detail: "The Mac closed the connection.").message)
         #expect(desk.connector.logins.isEmpty)
     }
 

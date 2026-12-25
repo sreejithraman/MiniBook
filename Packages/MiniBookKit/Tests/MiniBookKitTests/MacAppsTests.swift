@@ -1597,7 +1597,7 @@ import Testing
             },
             wake: { _, _ in wakes.withLock { $0 += 1 } }
         )
-        let sleeps = RecentSleeps()
+        let (sleeps, departures) = (RecentSleeps(), RecentDepartures())
         let sessions = SessionStore { [fixture] in
             var dependencies = SessionModel.Dependencies(
                 ladder: fixture.ladder, secrets: fixture.secrets, pasteboard: fixture.pasteboard,
@@ -1605,6 +1605,7 @@ import Testing
             )
             dependencies.network = network
             dependencies.recentSleeps = sleeps
+            dependencies.recentDepartures = departures
             // The redial by itself is still to come.
             dependencies.reconnection = ReconnectionPolicy(attempts: 1, initialDelay: .seconds(600), maximumDelay: .seconds(600), jitter: 0)
             return dependencies
@@ -1638,7 +1639,10 @@ import Testing
             model.sceneWillEnterForeground()
             model.sceneDidBecomeActive()
         }
-        try await waitUntil(timeout: .seconds(20)) { fixture.backend.attempts == 2 && sessions.presented?.phase == .connected }
+        try await waitUntil(timeout: .seconds(20)) {
+            #expect(sessions.presented?.phase != .connecting(.closingLastSession))
+            return fixture.backend.attempts == 2 && sessions.presented?.phase == .connected
+        }
         #expect((sessions.presented === model) == (asked != .onceItIsClosed))
         #expect(wakes.withLock { $0 } == 1)
     }
