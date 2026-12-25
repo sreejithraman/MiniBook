@@ -647,7 +647,11 @@ public final class SessionModel: Identifiable {
         let followsLastSession = timeToSleep == .zero && !computer.isDemo
         // Not for a redial, which is followed by others.
         if followsLastSession, reconnectAttempt == nil {
-            connector.ladder.lastSession = LastSessionWait(isStillClosing: { departures.turnedAway(from: computerID, at: clock.uptime) }, clock: clock)
+            let mayBeMac = kind?.isMac != false
+            connector.ladder.lastSession = LastSessionWait(
+                isStillClosing: { departures.turnedAway(from: computerID, at: clock.uptime) },
+                hasLeft: { if mayBeMac { departures.left(computerID, mode: $0, at: clock.uptime) } }, clock: clock
+            )
         }
         let needsPane = configuration.display == .fitToDevice
         let needsScreen = isHDREnabled && configuration.mode != .standard

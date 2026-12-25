@@ -319,6 +319,7 @@ public struct ConnectionLadder: Sendable {
                     }
                     throw Self.explanation(for: error, at: step, ownBackendID: ownBackendID, after: fallbacks)
                 }
+                if next.backendID == step.backendID { lastSession?.hasLeft(step.mode) }
                 fallbacks.append(Fallback(step: step, failure: error))
             }
         }

@@ -96,6 +96,25 @@ private func readExactly(_ count: Int, from stream: any ByteStream) async throws
         await stream.close()
     }
 
+    /// A Mac says a last thing and closes, and both are there by the time the stream is read.
+    @Test func aCloseThatComesWithTheLastBytesIsStillAClose() async throws {
+        let last = Data("0123456789".utf8)
+        let listener = try NWListener(using: .tcp, on: .any)
+        defer { listener.cancel() }
+        let hasClosed = AsyncStream.makeStream(of: Void.self)
+        listener.newConnectionHandler = { connection in
+            connection.start(queue: .global())
+            connection.send(content: last, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in hasClosed.continuation.finish() })
+        }
+        let stream = try await TCPByteStream.connect(to: Endpoint(host: "127.0.0.1", port: try await startedPort(of: listener)))
+        for await _ in hasClosed.stream {}
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(try await stream.read(upTo: 1024) == last)
+        #expect(try await stream.read(upTo: 1024) == nil)
+        #expect(try await stream.read(upTo: 1024) == nil)
+        await stream.close()
+    }
+
     @Test func connectHonoursTimeout() async {
         // 203.0.113.0/24 is reserved for documentation and routes nowhere.
         let start = ContinuousClock.now

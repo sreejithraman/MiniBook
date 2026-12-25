@@ -143,6 +143,23 @@ struct ReopeningTests {
         model.disconnect()
     }
 
+    /// The step down from High Performance leaves the Mac too, and comes straight back. Most of the time the
+    /// Mac lets it, so there is no wait before.
+    @Test(arguments: [false, true])
+    func aStepDownToStandardThatIsTurnedAwayIsTriedOnceMore(staysClosed: Bool) async throws {
+        var blocked = fastScenario()
+        blocked.failure = (.startingMedia, .modeUnavailable(mode: .highPerformance, reason: .mediaBlocked))
+        let fixture = try fixture(first: blocked, [ending(in: Self.closed), staysClosed ? ending(in: Self.closed) : fastScenario(.standard)])
+        let model = fixture.makeModel()
+        model.start()
+        try await waitUntil { clock.waits(for: RecentDepartures.block) == 1 && model.phase == Self.closing }
+        #expect(fixture.backend.attempts == 2 && !clock.hasBegun(Self.hold) && !clock.hasBegun(Self.highPerformanceHold))
+        clock.advance(by: RecentDepartures.block)
+        try await waitUntil { staysClosed ? model.phase == .failed(Self.closed) : model.phase == .connected }
+        #expect(fixture.backend.attempts == 3 && model.info?.mode == (staysClosed ? nil : .standard))
+        model.disconnect()
+    }
+
     @Test func theSecondTimeTheMacClosesTheConnectionIsShown() async throws {
         let fixture = try fixture([ending(in: Self.closed)])
         let model = try await turnedAway(fixture)

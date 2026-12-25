@@ -65,6 +65,11 @@ made from the section for its version, so write entries as plain text for tester
   the connection. On macOS 27.3 a Mac may briefly turn away whoever has just left. MiniBook now shows
   Closing the last session… for up to two seconds, or five after High Performance. If the Mac still closes
   the connection, it waits about eight seconds more and tries once more. You can cancel at any time.
+- Fixed: if High Performance couldn't start, for example because a firewall blocks its video, a Mac on macOS
+  27.3 could close the connection just as MiniBook switched to Standard, and you got an error. Now MiniBook
+  waits about eight seconds and tries once more.
+- Fixed: if someone at the Mac disconnected you, MiniBook could connect again by itself a few seconds later.
+  Now the session ends, and you choose whether to reconnect.
 - Returning to MiniBook just after iOS had ended a session in the background could take fifteen seconds or
   more on macOS 27.3. That's now usually a few seconds.
 - Fixed: with clipboard sharing off, pasting while a key such as ⌘ or ⇧ was on in MiniBook could press

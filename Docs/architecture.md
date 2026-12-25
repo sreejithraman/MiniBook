@@ -53,7 +53,7 @@ Each layer depends only on the ones below it.
   to Standard (`RecentStreams`). A stream another viewer holds gets no wait.
 - **A Mac can throw out whoever comes straight back.** After this device ends a session, a new one with the
   same Mac waits until 2 seconds after that, or 5 after High Performance, and is tried once more if the Mac
-  still closes it (`RecentDepartures`). [Why](protocol/apple-screen-sharing.md#opening-a-mac-again-straight-after-leaving-it).
+  still closes it (`RecentDepartures`). A step down from High Performance gets the second try alone. [Why](protocol/apple-screen-sharing.md#opening-a-mac-again-straight-after-leaving-it).
   Neither happens after a session the Mac ended, a lost connection or a failure with another reason. A return
   to the app waits too, if it comes right after the time in the background ran out and the session was ended.
 - **A fallback never weakens security.** A computer that has proved its identity is never handed to a
