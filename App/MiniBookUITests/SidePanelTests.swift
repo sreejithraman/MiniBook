@@ -58,10 +58,20 @@ final class SidePanelTests: XCTestCase {
             try XCTSkipUnless(app.turnToLandscape(), "the interface did not rotate to landscape on this device")
             app.element("deck-trackpad").waitToExist()
             XCTAssertEqual(app.element("side-panel-handle").waitForExistence(timeout: 5), hasHandle)
-            app.buttons["gesture-guide"].waitToExist().tap()
+            // An iPhone on its side is in full screen, without the title bar that has the demo's button.
+            if app.buttons["gesture-guide"].exists {
+                app.buttons["gesture-guide"].tap()
+            } else {
+                app.buttons["more-menu"].tap()
+                app.menuItem("Controls and Gestures").tap()
+            }
             app.staticTexts["Move and Click"].waitToExist()
             let row = app.staticTexts["Change Its Width"]
-            for _ in 0..<2 where !row.exists { app.swipeUp() }
+            // A swipe carries past the row on an iPhone on its side.
+            for _ in 0..<3 where !row.exists {
+                let start = app.collectionViews.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+                start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -120)), withVelocity: .slow, thenHoldForDuration: 0.2)
+            }
             XCTAssertEqual(row.exists, hasHandle)
             app.terminate()
         }
