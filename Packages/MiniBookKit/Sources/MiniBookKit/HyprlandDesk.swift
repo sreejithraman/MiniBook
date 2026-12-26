@@ -21,6 +21,8 @@ public struct HyprlandState: Sendable, Hashable {
         /// A box Hyprland itself put up, such as for an app that is not responding. There is no work
         /// in it to lose, and closing it answers nothing.
         public var isMessage = false
+        /// What the app calls itself to the desktop, by which its icon is known. `nil` where there is none to ask for.
+        public var appID: String?
     }
 
     /// Where Omarchy keeps windows that are on no workspace. Its console is another such place, with
@@ -333,7 +335,8 @@ enum HyprlandCommand {
                 let title = (client.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 let fullTitle = title.isEmpty ? app ?? String(localized: "Window", bundle: #bundle) : title
                 let label = counts[app] == 1 ? app ?? fullTitle : fullTitle
-                return HyprlandState.Window(id: client.address, label: label, title: fullTitle, app: app == fullTitle ? nil : app, isMessage: client.isMessage)
+                return HyprlandState.Window(id: client.address, label: label, title: fullTitle, app: app == fullTitle ? nil : app, isMessage: client.isMessage,
+                                            appID: client.class.flatMap { !client.isMessage && HyprlandIcons.isClass($0) ? $0 : nil })
             }
         }
         let currentWorkspace = number(monitor?.activeWorkspace.id)
@@ -379,6 +382,9 @@ public final class HyprlandDesk: Desk {
     /// the answers stop making sense.
     public private(set) var state: HyprlandState?
 
+    /// The apps' icons as PNG files, by ``HyprlandState/Window/appID``. Fetched once and kept for the session.
+    public private(set) var icons: [String: Data] = [:]
+
     /// The workspaces to offer: Omarchy's first five until it is known what there is.
     public var shownWorkspaces: [Int] { state?.shownWorkspaces ?? Array(1...5) }
 
@@ -420,6 +426,9 @@ public final class HyprlandDesk: Desk {
         var hasAnswered = false
         /// The last answer made no sense. One can be bad luck, such as a monitor just coming or going.
         var isDoubtful = false
+        /// Icons asked for on this connection, whether or not there were any, and whether some are on their way.
+        var iconsAsked: Set<String> = []
+        var isFetchingIcons = false
 
         init(_ shell: any SSHSessionHandle) { self.shell = shell }
     }
@@ -605,6 +614,7 @@ public final class HyprlandDesk: Desk {
             line.isSuspect = false
             if state != found { state = found }
             onAccent?(found.accent)
+            fetchIcons(for: found, on: line)
         case .nonsense:
             if line.isDoubtful { state = nil }
             line.isDoubtful = true
@@ -612,6 +622,22 @@ public final class HyprlandDesk: Desk {
             state = nil
             // Nobody misses what is not on screen. Whoever looks next finds out again.
             if isWatched, loss == .closed || line.isSuspect { onConnectionLost?(loss, line.hasAnswered) }
+        }
+    }
+
+    /// A few at a time. The next look asks for the rest.
+    private func fetchIcons(for state: HyprlandState, on line: Line) {
+        guard !line.isFetchingIcons else { return }
+        let windows = [Array(state.windows.values.joined()), state.offScreen, Array(state.hidden.values.joined())].joined()
+        let wanted = Set(windows.compactMap(\.appID)).subtracting(icons.keys).subtracting(line.iconsAsked).sorted().prefix(HyprlandIcons.perRequest)
+        guard !wanted.isEmpty else { return }
+        line.isFetchingIcons = true
+        line.iconsAsked.formUnion(wanted)
+        Task {
+            let output = await answer(within: Self.patience) { try await $0.run(HyprlandIcons.commandLine(Array(wanted))) }
+            line.isFetchingIcons = false
+            let found = output.map { MacCommand.icons(from: $0, asked: Set(wanted)) } ?? [:]
+            if !found.isEmpty { icons.merge(found) { $1 } }
         }
     }
 
