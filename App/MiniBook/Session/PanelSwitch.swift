@@ -130,8 +130,8 @@ struct PanelSwitchFace: View {
 }
 
 /// The switch folded into one button, for the row above the iOS keyboard: a tap swaps the keyboard for a
-/// trackpad in its place, or back, and nothing else moves. Held or slid, the whole switch opens where the toolbar has
-/// it the rest of the time, and the finger takes the one it lifts from.
+/// trackpad in its place, or back, and nothing else moves. Held or slid, the whole switch opens where the
+/// toolbar has it the rest of the time, and the finger takes the one it lifts from.
 struct PanelButton: View {
     let session: SessionModel
     @State private var isPressed = false
@@ -153,7 +153,7 @@ struct PanelButton: View {
             .accessibilityElement(children: .ignore)
             .accessibilityAddTraits(.isButton)
             .accessibilityLabel(page.title)
-            .accessibilityHint("Swaps the keyboard and the trackpad")
+            .accessibilityHint("Swaps the keyboard and the trackpad. Other panels are in the actions.")
             .accessibilityAction { swap() }
             .accessibilityActions {
                 ForEach(session.deckPages.filter { $0 != .keyboard }, id: \.self) { other in
@@ -192,6 +192,7 @@ struct PanelButton: View {
         case .tapped:
             swap()
         case .opened:
+            PanelHoldTip(page: session.trackpadPage).invalidate(reason: .actionPerformed)
             isOpen = true
             target = page
         case .moved:

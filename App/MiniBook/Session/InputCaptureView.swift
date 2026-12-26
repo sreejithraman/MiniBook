@@ -226,15 +226,7 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
 
     // MARK: Touches, Pencil and mouse buttons
 
-    /// Fingers that put the trackpad over the keyboard away. They do nothing else, as with a popover.
-    private var closingTouches: Set<UITouch> = []
-
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        if surface == .stage, showsTrackpad, showsSoftwareKeyboard, touches.allSatisfy({ $0.type == .direct }) {
-            closingTouches.formUnion(touches)
-            session?.setTrackpadInKeyboard(false)
-            return
-        }
         forward(touches, phase: .began, event: event)
     }
 
@@ -252,10 +244,7 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
 
     /// One call per UIKit event, with all of its finger touches: two-finger gestures depend on seeing
     /// both fingers move together. The Pencil and the mouse are each a pointer of their own.
-    private func forward(_ all: Set<UITouch>, phase: TouchSample.Phase, event: UIEvent?) {
-        let touches = all.subtracting(closingTouches)
-        if phase == .ended || phase == .cancelled { closingTouches.subtract(all) }
-        guard !touches.isEmpty else { return }
+    private func forward(_ touches: Set<UITouch>, phase: TouchSample.Phase, event: UIEvent?) {
         var samples: [TouchSample] = []
         for touch in touches {
             let location = ViewPoint(touch.preciseLocation(in: self))

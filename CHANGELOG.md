@@ -6,11 +6,12 @@ made from the section for its version, so write entries as plain text for tester
 
 ## 1.3.0
 
-- With the iOS keyboard up, the trackpad button swaps it for a trackpad in the same place, and back. So
-  does a swipe along the row of keys, and a touch on the desktop brings the keyboard back. Hold the button
-  for the other panels.
-- The row of keys above the iOS keyboard has a backspace key, for when the trackpad is in the keyboard's
-  place.
+- With the iOS keyboard up, the trackpad button above it now puts a trackpad in the keyboard's place, and
+  tapping it again brings the keyboard back. The desktop and the row of keys stay where they are. Before,
+  the button closed the keyboard. Touch and hold it for the larger trackpad, the Workspaces page or the
+  Apps page.
+- The row of keys above the iOS keyboard now has a backspace key, for when the trackpad is in the
+  keyboard's place. Swipe along the row to find it.
 - What is on in the toolbar and on the keyboard is now marked in the app icon's colors: blue for a Mac,
   green for an Omarchy desktop. Once MiniBook can see the computer's windows or apps over SSH, it uses
   the computer's own color instead: the accent of the Omarchy theme, or the Mac's accent color. The mark

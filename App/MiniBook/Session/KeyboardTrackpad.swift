@@ -4,6 +4,7 @@
 import MiniBookKit
 import RemoteDesktopInteraction
 import SwiftUI
+import TipKit
 import UIKit
 
 /// A trackpad in the place of the system keyboard, under the row of Mac keys and as tall as the keyboard was.
@@ -68,6 +69,14 @@ struct KeyboardTrackpad: View {
                     isInKeyboard: true
                 )
             }
+            .overlay(alignment: .top) {
+                if session.trackpadPage.isAboveTrackpad {
+                    TipView(PanelHoldTip(page: session.trackpadPage))
+                        .frame(maxWidth: 340)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(8)
+                }
+            }
         }
         .padding(.horizontal, 8)
         .padding(.top, 6)
@@ -75,4 +84,12 @@ struct KeyboardTrackpad: View {
         .environment(\.colorScheme, .dark)
         .environment(\.sessionAccent, session.accent)
     }
+}
+
+/// For whoever used the map or the apps last. They are not on the toolbar while its row of keys is shown.
+struct PanelHoldTip: Tip {
+    let page: DeckPage
+
+    var title: Text { page == .apps ? Text("Touch and hold for Apps") : Text("Touch and hold for Workspaces") }
+    var message: Text? { Text("Hold the keyboard button above, then let go. Slide along it first to choose another panel.") }
 }

@@ -392,7 +392,42 @@ final class SessionFlowTests: XCTestCase {
     }
 
     @MainActor
-    func testTheKeyboardRowGoesBackToThePanelUsedLast() {
+    func testTheKeyboardRowSwapsTheKeyboardForATrackpadInItsPlace() {
+        let app = XCUIApplication.minibook(autoConnect: true)
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        app.showInputPanel("System Keyboard")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+        let row = app.element("keyboard-accessory").waitToExist()
+        let place = row.frame
+        let button = row.buttons["show-trackpad"].waitToExist()
+        button.tap()
+        let trackpad = app.element("deck-trackpad").waitToExist()
+        XCTAssertFalse(app.keyboards.keys["q"].exists)
+        XCTAssertEqual(row.frame.minY, place.minY, accuracy: 1, "The row stays where it is")
+        XCTAssertGreaterThanOrEqual(trackpad.frame.minY, row.frame.maxY - 1)
+        // Both the trackpad and the desktop take a tap as always.
+        trackpad.tap()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 clicks"))
+        app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.42)).tap()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "2 clicks"))
+        XCTAssertTrue(trackpad.exists)
+        // The row's keys still type, and the keyboard comes back to type on.
+        app.element("key-Escape").tap()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 key presses"))
+        row.buttons["show-system-keyboard"].tap()
+        XCTAssertTrue(app.keyboards.keys["q"].waitForExistence(timeout: 5))
+        XCTAssertEqual(row.frame.minY, place.minY, accuracy: 1)
+        app.typeText("ok")
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “ok”"))
+        row.buttons["show-trackpad"].tap()
+        trackpad.waitToExist()
+        app.buttons["accessory-dismiss"].tap()
+        XCTAssertTrue(row.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(trackpad.exists)
+    }
+
+    @MainActor
+    func testHoldingTheKeyboardRowsButtonGoesToTheMap() {
         let app = XCUIApplication.minibook(scenario: "omarchy", autoConnect: true)
         let keyboard = app.buttons["show-system-keyboard"].waitToExist(30)
         // The finger takes the panel it lifts from. A narrow toolbar has the map only on the Desktop zone.
@@ -402,10 +437,15 @@ final class SessionFlowTests: XCTestCase {
         app.buttons["hide-panel"].waitToExist().tap()
         XCTAssertTrue(map.waitForNonExistence(timeout: 5))
         keyboard.tap()
-        app.buttons["accessory-dismiss"].waitToExist()
-        app.buttons["show-workspaces"].waitToExist().tap()
+        let row = app.element("keyboard-accessory").waitToExist()
+        let button = row.buttons["show-trackpad"].waitToExist()
+        button.tap()
+        // Whoever used the map last is told of the hold.
+        app.staticTexts["Touch and hold for Workspaces"].waitToExist()
+        // The switch opens with its end over the button, and the map is the last of it.
+        row.buttons["show-system-keyboard"].press(forDuration: 0.8)
         map.waitToExist()
-        XCTAssertTrue(app.buttons["accessory-dismiss"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(row.waitForNonExistence(timeout: 5))
     }
 
     @MainActor
