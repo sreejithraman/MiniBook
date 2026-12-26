@@ -1,0 +1,120 @@
+// Copyright © 2026 MiniBook contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import RemoteDesktopCore
+import RemoteDesktopInteraction
+import Testing
+
+private func rig(momentum: Double = 1, at start: PixelPoint = PixelPoint(x: 100, y: 300)) -> Rig<TrackpadInterpreter> {
+    var configuration = GestureConfiguration()
+    configuration.pointerAcceleration = false
+    configuration.pointerMomentum = momentum
+    var rig = Rig(TrackpadInterpreter(configuration: configuration))
+    rig.context.pointer = start
+    return rig
+}
+
+extension Rig {
+    /// Five moves of `step` points, 10 ms apart, ending at 0.05 s, then a lift.
+    fileprivate mutating func flick(step: Double, liftAt lift: Double = 0.055) {
+        down(100, 100, at: 0)
+        for n in 1...5 { move(100 + step * Double(n), 100, at: 0.01 * Double(n)) }
+        up(100 + step * 5, 100, at: lift)
+    }
+}
+
+@Suite struct PointerMomentumTests {
+    @Test func aFlickGlidesOnSlowsDownAndStops() {
+        var rig = rig()
+        rig.flick(step: 6)                       // 600 pt/s
+        let lifted = rig.context.pointer
+        #expect(!rig.interpreter.isIdle)
+        let moves = rig.runTimers(until: 5).pointers
+        let steps = zip([lifted.x] + moves.map(\.position.x), moves.map(\.position.x)).map { $1 - $0 }
+        #expect(steps.allSatisfy { $0 > 0 })
+        #expect(zip(steps, steps.dropFirst()).allSatisfy { $0 >= $1 - 1e-9 }, "it only ever slows down")
+        #expect(moves.allSatisfy { $0.buttons.isEmpty && $0.position.y == lifted.y })
+        // Speed over decay rate: about 109 points, 218 pixels at this scale.
+        #expect((190...225).contains(rig.context.pointer.x - lifted.x))
+        #expect(rig.interpreter.isIdle && rig.interpreter.nextDeadline == nil)
+    }
+
+    @Test func twiceTheMomentumGoesTwiceAsFar() {
+        func distance(_ momentum: Double) -> Double {
+            var rig = rig(momentum: momentum)
+            rig.flick(step: 4)
+            let lifted = rig.context.pointer.x
+            rig.runTimers(until: 9)
+            #expect(rig.interpreter.isIdle)
+            return rig.context.pointer.x - lifted
+        }
+        let ratio = distance(2) / distance(1)
+        #expect((1.9...2.1).contains(ratio))
+    }
+
+    @Test func slowPausedOrUnwantedStrokesDoNotGlide() {
+        var slow = rig()
+        slow.flick(step: 2)                      // 200 pt/s
+        #expect(slow.interpreter.isIdle)
+        var paused = rig()
+        paused.flick(step: 6, liftAt: 0.15)
+        #expect(paused.interpreter.isIdle)
+        var off = rig(momentum: 0)
+        off.flick(step: 6)
+        #expect(off.interpreter.isIdle)
+    }
+
+    @Test func aTouchCatchesThePointerWithoutClickingAndTheNextTapClicks() {
+        var rig = rig()
+        rig.flick(step: 6)
+        rig.runTimers(until: 0.1)
+        let caught = rig.context.pointer
+        rig.down(50, 50, at: 0.1)
+        #expect(rig.up(50, 50, at: 0.15).isEmpty)
+        #expect(rig.runTimers(until: 2).isEmpty && rig.context.pointer == caught)
+        rig.down(50, 50, at: 0.3)
+        #expect(rig.up(50, 50, at: 0.35).pointers.contains { $0.buttons == .primary && $0.position == caught })
+    }
+
+    @Test func aTapOnceThePointerHasStoppedClicks() {
+        var rig = rig()
+        rig.flick(step: 6)
+        rig.runTimers(until: 2)
+        rig.down(50, 50, at: 2)
+        #expect(rig.up(50, 50, at: 2.05).pointers.contains { $0.buttons == .primary })
+    }
+
+    @Test func aDragNeverGlides() {
+        var rig = rig()
+        rig.down(100, 100, at: 0)
+        rig.up(100, 100, at: 0.05)
+        rig.down(100, 100, at: 0.1)
+        for n in 1...5 { rig.move(100 + 8 * Double(n), 100, at: 0.1 + 0.01 * Double(n)) }
+        #expect(rig.context.buttons == .primary)
+        rig.up(140, 100, at: 0.155)
+        #expect(rig.context.buttons.isEmpty && rig.interpreter.isIdle)
+    }
+
+    @Test func itStopsAtTheEdgeWithoutGoingOnToAnotherDisplay() {
+        var rig = rig(at: PixelPoint(x: 700, y: 300))
+        rig.flick(step: 6)
+        let effects = rig.runTimers(until: 5)
+        #expect(rig.context.pointer.x == 799)
+        #expect(!effects.contains { if case .pointerPushedPastEdge = $0 { true } else { false } })
+        #expect(rig.interpreter.isIdle)
+    }
+
+    @Test func anythingElseThatTakesThePointerEndsIt() {
+        var moved = rig()
+        moved.flick(step: 6)
+        moved.context.pointer = PixelPoint(x: 20, y: 20)
+        #expect(moved.runTimers(until: 5).isEmpty && moved.context.pointer == PixelPoint(x: 20, y: 20))
+        var lost = rig()
+        lost.flick(step: 6)
+        lost.context.target = nil
+        #expect(lost.runTimers(until: 5).isEmpty && lost.interpreter.isIdle)
+        var cancelled = rig()
+        cancelled.flick(step: 6)
+        #expect(cancelled.cancel().isEmpty && cancelled.interpreter.isIdle)
+    }
+}

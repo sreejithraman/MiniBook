@@ -201,7 +201,7 @@ private struct Fuzzer<Interpreter: GestureInterpreter> {
     func trackpadInterpreterNeverLeavesAnythingStuck(seed: Int) {
         let anchor: TrackpadInterpreter.ZoomAnchor = seed.isMultiple(of: 3) ? .pointer : .touchCentroid
         var fuzzer = Fuzzer(
-            interpreter: TrackpadInterpreter(zoomAnchor: anchor),
+            interpreter: TrackpadInterpreter(configuration: gliding(Double(seed % 3)), zoomAnchor: anchor),
             context: seed.isMultiple(of: 2) ? fittedContext() : zoomedContext(),
             generator: SplitMix64(seed: UInt64(seed) &+ 1000)
         )
@@ -215,6 +215,7 @@ private struct Fuzzer<Interpreter: GestureInterpreter> {
         var configuration = GestureConfiguration()
         configuration.forwardsGestures = true
         configuration.pinchZoomsView = pinchZoomsView
+        configuration.pointerMomentum = Double(seed % 3)
         var fuzzer = Fuzzer(
             interpreter: TrackpadInterpreter(configuration: configuration, zoomAnchor: .pointer),
             context: seed.isMultiple(of: 2) ? fittedContext() : zoomedContext(),
@@ -238,4 +239,10 @@ private struct Fuzzer<Interpreter: GestureInterpreter> {
         fuzzer.finish()
         #expect(fuzzer.events > 0)
     }
+}
+
+private func gliding(_ momentum: Double) -> GestureConfiguration {
+    var configuration = GestureConfiguration()
+    configuration.pointerMomentum = momentum
+    return configuration
 }
