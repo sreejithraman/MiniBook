@@ -40,6 +40,17 @@ import Testing
                           isTight: true, isJoined: true)),
     ]
 
+    @Test func aKeptButtonMovesFromWhereItCanBeReached() {
+        let pins = SessionCommandCatalog.defaultPins(for: .mac)
+        let last = ToolbarButton.pinned(pins[pins.count - 1])
+        #expect(plan(1000).origin(of: last, pins: pins) == last)
+        #expect(plan(550).origin(of: last, pins: pins) == .keys)
+        #expect(plan(320).origin(of: last, pins: pins) == .more)
+        #expect(plan(320).origin(of: .zoom, pins: pins) == .more)
+        #expect(plan(320).origin(of: .page(.apps), pins: pins) == .desktop)
+        #expect(plan(320).origin(of: .page(.trackpad), pins: pins) == .page(.trackpad))
+    }
+
     @Test func eachRungHoldsDownToItsOwnLength() {
         #expect(ToolbarPlan.ladder(for: mac, vertical: false) == Self.rungs.map(\.plan))
         for (index, rung) in Self.rungs.enumerated() {

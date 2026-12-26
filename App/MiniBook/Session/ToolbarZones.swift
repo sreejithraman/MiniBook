@@ -21,6 +21,7 @@ extension SessionModel {
             hasDisplays: layout.displays.count > 1,
             pinnedCount: SessionCommandCatalog.pinnedCommands(in: context).count,
             pageCount: offersInput ? deckPages.count : 0,
+            keptButton: keptButton,
             hasDesktopPage: desktopPage != nil,
             hasPaste: hasPasteMenu,
             isTransferring: transfers.hasActivity,

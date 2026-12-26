@@ -13,6 +13,8 @@ struct ZoomControl: View {
     /// The toolbar's, along which the finger slides.
     let space: NamedCoordinateSpace
     let length: CGFloat
+    /// From the start of the track to the handle, while collapsed.
+    var offset: CGFloat = 0
     var vertical = false
     @Binding var slider: ZoomSlider?
     @Binding var isPressed: Bool
@@ -39,7 +41,7 @@ struct ZoomControl: View {
     private var isEnabled: Bool { session.externalDisplayMode != .externalOnly }
 
     private func follow(_ phase: PressAndSlide.Phase, _ location: CGPoint) {
-        let position = vertical ? location.y : location.x
+        let position = (vertical ? location.y : location.x) + offset
         switch phase {
         case .tapped:
             session.toggleZoom()

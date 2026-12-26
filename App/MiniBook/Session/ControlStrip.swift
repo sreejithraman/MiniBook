@@ -17,6 +17,7 @@ struct ControlStrip: View {
     /// No floating layout when the deck has a pane of its own.
     var placement: ControlStripLayout?
 
+    @Namespace private var collapseMotion
     @State private var collapseFeedback = false
     private var keyboard = LaptopKeyboardSettings()
     /// Where the Desktop zone was as a finger began to slide along it.
@@ -79,7 +80,8 @@ struct ControlStrip: View {
         return Group {
             if collapsed {
                 stack(vertical: vertical) {
-                    if session.offersInput { keyboardButton.disabled(!session.acceptsInput) }
+                    keptControl(placement)
+                        .toolbarPosition(placement.contents.keptButton)
                     if session.transfers.hasActivity { StripTransferIndicator(session: session) }
                     end(placement)
                 }
@@ -89,11 +91,15 @@ struct ControlStrip: View {
                         length: vertical ? placement.frame.height : placement.frame.width)
             }
         }
+        .environment(\.toolbarMotion, motion(for: placement))
         .frame(width: placement.frame.width, height: placement.frame.height)
         .overlay {
             if let zoomSlider {
+                let track = placement.zoomTrack
                 ZoomTrack(session: session, slider: zoomSlider, vertical: vertical, valueEdge: inward(from: placement.edge),
                           distance: placement.distanceFromDesktop)
+                    .frame(width: track.width, height: track.height)
+                    .offset(x: track.midX - placement.frame.midX, y: track.midY - placement.frame.midY)
             }
         }
         .coordinateSpace(Self.space)
@@ -205,36 +211,36 @@ struct ControlStrip: View {
     private func sessionZone(_ plan: ToolbarPlan, contents: ToolbarContents, vertical: Bool, length: CGFloat) -> some View {
         // Something is always before Zoom, for a finger on it to have room to slide that way.
         if plan.showsComputer {
-            ComputerMenu(session: session, contents: contents, plan: plan)
+            ComputerMenu(session: session, contents: contents, plan: plan).toolbarPosition(.connection)
         } else {
-            SessionMoreMenu(session: session, plan: plan)
+            SessionMoreMenu(session: session, plan: plan).toolbarPosition(.more)
         }
         if plan.showsDisplays {
-            let view = SessionCommand.view
-            StripMenu(title: view.title, systemImage: view.systemImage ?? "") { SessionViewMenu(session: session, includesZoom: false) }
-                .accessibilityIdentifier(view.identifier() ?? "")
+            displayMenu.toolbarPosition(.view)
         }
         if plan.showsZoom {
-            ZoomControl(session: session, space: Self.space, length: length, vertical: vertical,
-                        slider: $zoomSlider, isPressed: $isZoomPressed, isLaptopRow: placement == nil)
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("session-stage")) } action: { zoomFrame = $0 }
+            zoomControl(vertical: vertical, length: length).toolbarPosition(.zoom)
         }
         if contents.isTransferring, plan.showsTransfer { StripTransferIndicator(session: session) }
-        if plan.showsComputer { SessionMoreMenu(session: session, plan: plan) }
+        if plan.showsComputer { SessionMoreMenu(session: session, plan: plan).toolbarPosition(.more) }
     }
 
     @ViewBuilder
     private func desktopZone(_ plan: ToolbarPlan, contents: ToolbarContents, vertical: Bool) -> some View {
         if contents.desktopLength != nil {
             ZoneDivider(vertical: vertical)
-            Tracked { frame in
-                DesktopZone(session: session, contents: contents, plan: plan, vertical: vertical, isInColumn: placement?.isInColumn ?? false, isPressed: $isDesktopPressed,
-                            workspaces: $workspaces, willSlide: { desktopFrame = frame.wrappedValue }) {
-                    leavePage(from: frame.wrappedValue, for: $0, isTap: true)
-                }
-            }
-            .takesInput(of: session)
+            desktopButton(plan, contents: contents, vertical: vertical).toolbarPosition(.desktop)
         }
+    }
+
+    private func desktopButton(_ plan: ToolbarPlan, contents: ToolbarContents, vertical: Bool) -> some View {
+        Tracked { frame in
+            DesktopZone(session: session, contents: contents, plan: plan, vertical: vertical, isInColumn: placement?.isInColumn ?? false,
+                        isPressed: $isDesktopPressed, workspaces: $workspaces, willSlide: { desktopFrame = frame.wrappedValue }) {
+                leavePage(from: frame.wrappedValue, for: $0, isTap: true)
+            }
+        }
+        .takesInput(of: session)
     }
 
     @ViewBuilder
@@ -242,17 +248,19 @@ struct ControlStrip: View {
         let context = session.commandContext
         ForEach(SessionCommandCatalog.pinnedCommands(in: context).prefix(plan.pinnedCount), id: \.self) { command in
             PinnedKeyButton(session: session, command: command, isEnabled: SessionCommandCatalog.isEnabled(command, in: context))
+                .toolbarPosition(.pinned(command))
         }
         if plan.showsKeys {
             PinnedKeysButton(session: session, commands: SessionCommandCatalog.foldedCommands(plan, in: context),
                              isEnabled: SessionCommandCatalog.isEnabled(.pinnedKeys, in: context))
+                .toolbarPosition(.keys)
         }
     }
 
     @ViewBuilder
     private func inputZone(_ plan: ToolbarPlan, contents: ToolbarContents, vertical: Bool) -> some View {
-        if contents.hasPaste { PasteMenu(session: session).takesInput(of: session) }
-        if plan.showsTouchMode { InputModeButton(session: session, inMenu: false) }
+        if contents.hasPaste { PasteMenu(session: session).takesInput(of: session).toolbarPosition(.pasteMenu) }
+        if plan.showsTouchMode { InputModeButton(session: session, inMenu: false).toolbarPosition(.touchMode) }
         if contents.hasKeyPreviewToggle { keyPreviewToggle }
         if session.offersInput {
             Tracked { frame in
@@ -327,7 +335,7 @@ struct ControlStrip: View {
     /// On the stage, beside the toolbar: an island takes no touches outside its own shape.
     @ViewBuilder
     private func zoomTip(_ placement: ControlStripLayout) -> some View {
-        if let zoomFrame, placement.plan.showsZoom, !placement.isCollapsed {
+        if let zoomFrame, placement.isCollapsed ? placement.contents.keptButton == .zoom : placement.plan.showsZoom {
             // Across the screen the control is near the edge, too near for a tip with its arrow in the
             // middle. With the trackpad between them there is nothing beside the tip to point at.
             TipView(ZoomTip(), arrowEdge: placement.vertical && placement.distanceFromDesktop < 60 ? tipEdge(placement.edge) : nil)
@@ -383,15 +391,52 @@ struct ControlStrip: View {
         }
     }
 
-    /// Collapsed, the keyboard stays in reach. It is where a tap on the handle leaves the finger.
-    private var keyboardButton: some View {
-        let isShown = session.deckPage == .keyboard
+    private var displayMenu: some View {
+        let view = SessionCommand.view
+        return StripMenu(title: view.title, systemImage: view.systemImage ?? "") { SessionViewMenu(session: session, includesZoom: false) }
+            .accessibilityIdentifier(view.identifier() ?? "")
+    }
+
+    private func zoomControl(vertical: Bool, length: CGFloat, offset: CGFloat = 0) -> some View {
+        ZoomControl(session: session, space: Self.space, length: length, offset: offset, vertical: vertical,
+                    slider: $zoomSlider, isPressed: $isZoomPressed, isLaptopRow: placement == nil)
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("session-stage")) } action: { zoomFrame = $0 }
+    }
+
+    @ViewBuilder
+    private func keptControl(_ placement: ControlStripLayout) -> some View {
+        let contents = placement.contents
+        let context = session.commandContext
+        switch contents.keptButton {
+        case .nothing: EmptyView()
+        case .page(let page): pageButton(page).disabled(!session.acceptsInput)
+        case .connection: ComputerMenu(session: session, contents: contents, plan: .collapsed)
+        case .view: displayMenu
+        case .zoom:
+            let track = placement.zoomTrack
+            zoomControl(vertical: placement.vertical, length: placement.vertical ? track.height : track.width,
+                        offset: placement.vertical ? placement.frame.minY - track.minY : placement.frame.minX - track.minX)
+        case .more: SessionMoreMenu(session: session, plan: .collapsed)
+        case .desktop: desktopButton(.collapsed, contents: contents, vertical: placement.vertical)
+        case .keys:
+            PinnedKeysButton(session: session, commands: SessionCommandCatalog.pinnedCommands(in: context),
+                             isEnabled: SessionCommandCatalog.isEnabled(.pinnedKeys, in: context))
+        case .pasteMenu: PasteMenu(session: session).takesInput(of: session)
+        case .touchMode: InputModeButton(session: session, inMenu: false)
+        case .pinned(let command):
+            PinnedKeyButton(session: session, command: command, isEnabled: SessionCommandCatalog.isEnabled(command, in: context))
+                .id(command)
+        }
+    }
+
+    private func pageButton(_ page: DeckPage) -> some View {
+        let isShown = session.visiblePage == page
         return Tracked { frame in
             Button {
-                previousTarget = PreviousTarget(frame: frame.wrappedValue)
-                session.setInputPanel(isShown ? .hidden : .systemKeyboard)
+                guard leavePage(from: frame.wrappedValue, for: page, isTap: true) else { return }
+                if isShown { session.setInputPanel(.hidden) } else { session.setDeckPage(page) }
             } label: {
-                DeckPage.keyboard.glyph
+                page.glyph
                     .foregroundStyle(isShown ? accent.glyph : .primary)
                     .background {
                         if isShown { ToolbarTile(fill: accent.tile) }
@@ -399,10 +444,17 @@ struct ControlStrip: View {
             }
         }
         .buttonStyle(StripButtonStyle())
-        .accessibilityLabel(DeckPage.keyboard.title)
+        .accessibilityLabel(page.title)
         .accessibilityAddTraits(isShown ? .isSelected : [])
         .accessibilityHint(isShown ? "Hides this panel" : "Shows this panel")
-        .accessibilityIdentifier(DeckPage.keyboard.controlIdentifier)
+        .accessibilityIdentifier(page.controlIdentifier)
+    }
+
+    private func motion(for placement: ControlStripLayout) -> ToolbarMotion? {
+        let button = placement.contents.keptButton
+        guard !reduceMotion, button != .nothing else { return nil }
+        let origin = placement.plan.origin(of: button, pins: SessionCommandCatalog.pinnedCommands(in: session.commandContext))
+        return ToolbarMotion(button: placement.isCollapsed ? button : origin, namespace: collapseMotion)
     }
 
     /// In the handle's place while a panel is up, as at the end of the row above the keyboard. The
@@ -470,6 +522,34 @@ private struct FadesWhileTyping: ViewModifier {
     private func wake() {
         presses = 0
         isFaded = false
+    }
+}
+
+private struct ToolbarMotion {
+    let button: ToolbarButton
+    let namespace: Namespace.ID
+}
+
+private extension EnvironmentValues {
+    @Entry var toolbarMotion: ToolbarMotion?
+}
+
+private struct ToolbarPosition: ViewModifier {
+    let button: ToolbarButton
+    @Environment(\.toolbarMotion) private var motion
+
+    func body(content: Content) -> some View {
+        if let motion, motion.button == button {
+            content.matchedGeometryEffect(id: "kept", in: motion.namespace, properties: .position)
+        } else {
+            content
+        }
+    }
+}
+
+extension View {
+    func toolbarPosition(_ button: ToolbarButton) -> some View {
+        modifier(ToolbarPosition(button: button))
     }
 }
 

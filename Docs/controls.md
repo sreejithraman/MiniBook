@@ -43,9 +43,14 @@
 - **Move the toolbar.** Drag the double chevron to another edge of the display. The toolbar turns to
   follow the edge and remembers its position. On an open iPhone Duo in full screen it starts in the
   empty column beside the camera; drag it out to use another edge, and back to return it. Tap the double
-  chevron to collapse or reopen it. The keyboard stays one tap away when the toolbar is collapsed.
-  Files, Mute Sound and Full Screen are in More. During a transfer, tap the progress ring to open
-  Files. Disconnect is in More and in the computer's menu.
+  chevron to collapse or reopen it.
+- **Choose what stays when you collapse the toolbar.** In **More → Edit Toolbar**, tap **When
+  collapsed, keep**. The default is **Keyboard**. Pick a different button, including a shortcut
+  you've added, or choose **Nothing** to leave just the double chevron. Transfer progress still
+  shows. Each kind of desktop remembers its own choice. If a computer can't use your button,
+  Keyboard takes its place on that computer. Removing the chosen key restores Keyboard.
+- **Find other controls.** Files, Mute Sound and Full Screen are in More. During a transfer, tap
+  the progress ring to open Files. Disconnect is in More and in the computer's menu.
 - **Fold like a laptop.** Type on the Mac keyboard and use the trackpad below the space bar.
   The switch at the end of the toolbar expands the trackpad or brings back the keys. Tap the computer
   at the start to check the connection or disconnect. In **Settings → Mac Keyboard**, choose

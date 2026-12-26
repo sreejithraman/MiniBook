@@ -122,6 +122,35 @@ import Testing
         }
     }
 
+    @Test(arguments: DisplayEdge.allCases)
+    func nothingLeavesNoButtonOrTouchTargetBesideExpand(_ edge: DisplayEdge) {
+        var contents = mac
+        contents.keptButton = .nothing
+        for transferring in [false, true, false] {
+            contents.isTransferring = transferring
+            let handle = layout(edge, in: phone, collapsed: true, contents: contents)
+            let length: CGFloat = transferring ? 88 : 44
+            #expect((handle.vertical ? handle.frame.height : handle.frame.width) == length)
+            let before = handle.vertical
+                ? CGPoint(x: handle.frame.midX, y: phone.midY - length / 2 - 10)
+                : CGPoint(x: phone.midX - length / 2 - 10, y: handle.frame.midY)
+            #expect(!handle.frame.contains(before))
+        }
+    }
+
+    @Test(arguments: DisplayEdge.allCases)
+    func theZoomTrackStillSpansTheEdgeWhenOnlyZoomAndExpandAreShowing(_ edge: DisplayEdge) {
+        var contents = mac
+        contents.keptButton = .zoom
+        let narrow = CGRect(x: 8, y: 8, width: 320, height: 320)
+        let handle = layout(edge, in: narrow, fraction: 0.8, collapsed: true, contents: contents)
+        #expect(!handle.plan.showsZoom)
+        #expect(handle.zoomTrack.contains(handle.frame))
+        #expect((handle.vertical ? handle.zoomTrack.height : handle.zoomTrack.width) == 320)
+        let expanded = layout(edge, in: phone, contents: mac)
+        #expect(expanded.zoomTrack == expanded.frame)
+    }
+
     @Test func aTransferTakesAButtonInTheHandle() {
         var contents = mac
         contents.isTransferring = true

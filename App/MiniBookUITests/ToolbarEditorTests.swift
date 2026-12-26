@@ -136,6 +136,109 @@ final class ToolbarEditorTests: XCTestCase {
     }
 
     @MainActor
+    func testChoosingNothingLeavesTheDesktopBesideExpandAndCanBeReset() {
+        let app = connect()
+        pinnedZone(app).press(forDuration: 1)
+        app.element("keep-when-collapsed").waitToExist().tap()
+        app.buttons["Nothing"].waitToExist().tap()
+        app.buttons["close-toolbar-editor"].tap()
+        app.buttons["collapse-controls"].waitToExist().tap()
+        let expand = app.buttons["expand-controls"].waitToExist()
+        XCTAssertFalse(app.buttons["show-system-keyboard"].exists)
+        let strip = app.element("control-strip")
+        strip.waitForFrame("one button") { $0.width <= 45 && $0.height <= 45 }
+        expand.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).withOffset(CGVector(dx: -40, dy: 0)).tap()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 clicks"))
+        expand.tap()
+        pinnedZone(app).press(forDuration: 1)
+        app.buttons["close-toolbar-editor"].waitToExist()
+        let reset = app.scrollEditor(to: app.buttons["reset-toolbar"])
+        XCTAssertTrue(reset.isEnabled)
+        reset.tap()
+        app.buttons.matching(NSPredicate(format: "label == 'Reset to Defaults' AND identifier != 'reset-toolbar'")).firstMatch.waitToExist().tap()
+        app.buttons["close-toolbar-editor"].tap()
+        app.buttons["collapse-controls"].waitToExist().tap()
+        expand.waitToExist()
+        app.buttons["show-system-keyboard"].waitToExist()
+    }
+
+    @MainActor
+    func testTheKeptTrackpadCanOpenAndCloseWithTheToolbarFolded() {
+        let app = connect()
+        pinnedZone(app).press(forDuration: 1)
+        app.element("keep-when-collapsed").waitToExist().tap()
+        app.buttons["Trackpad"].firstMatch.waitToExist().tap()
+        app.buttons["close-toolbar-editor"].tap()
+        app.buttons["collapse-controls"].waitToExist().tap()
+        app.buttons["expand-controls"].waitToExist()
+        let trackpad = app.buttons["show-trackpad"].waitToExist()
+        XCTAssertEqual(trackpad.label, "Trackpad")
+        trackpad.tap()
+        app.element("deck-trackpad").waitToExist()
+        XCTAssertTrue(trackpad.isSelected)
+        trackpad.tap()
+        XCTAssertTrue(app.element("deck-trackpad").waitForNonExistence(timeout: 5))
+        app.buttons["expand-controls"].waitToExist().tap()
+        app.buttons["collapse-controls"].waitToExist()
+    }
+
+    @MainActor
+    func testAnOverflowedRecordingCanBePressedAndHeldBesideExpand() {
+        let keys = (4..<24).map { "\"recorded.option+command.\($0)\"" }.joined(separator: ", ")
+        let app = connect(extra: ["-toolbar.pinned.mac", "(\(keys))", "-toolbar.kept.mac", "pinned.\(recorded)"])
+        app.buttons["pinned-keys"].waitToExist()
+        app.buttons["collapse-controls"].tap()
+        app.buttons["expand-controls"].waitToExist()
+        let button = app.buttons["pinned-\(recorded)"].waitToExist()
+        XCTAssertEqual(button.label, "Option-Command-K")
+        button.tap()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 3 key presses, 0 clicks"))
+        button.press(forDuration: 1)
+        app.buttons["close-toolbar-editor"].waitToExist().tap()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 3 key presses, 0 clicks"))
+    }
+
+    @MainActor
+    func testADisabledButtonCanStillBeHeldToChangeTheChoice() {
+        let app = connect(extra: ["-toolbar.pinned.mac", "(\"curtain\")", "-toolbar.kept.mac", "pinned.curtain"])
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        app.buttons["collapse-controls"].tap()
+        app.buttons["expand-controls"].waitToExist()
+        let curtain = app.buttons["pinned-curtain"].waitToExist()
+        XCTAssertFalse(curtain.isEnabled)
+        curtain.press(forDuration: 1)
+        app.element("keep-when-collapsed").waitToExist()
+    }
+
+    @MainActor
+    func testKeptZoomStillSlidesWithoutMovingTheHandle() {
+        let app = connect(extra: ["-toolbar.kept.mac", "zoom"])
+        app.buttons["collapse-controls"].tap()
+        let expand = app.buttons["expand-controls"].waitToExist()
+        let zoom = app.element("zoom").waitToExist()
+        let original = expand.frame
+        let value = zoom.value as? String
+        let start = zoom.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.5, thenDragTo: start.withOffset(CGVector(dx: 100, dy: 0)))
+        XCTAssertNotEqual(zoom.value as? String, value)
+        XCTAssertEqual(expand.frame, original)
+        zoom.tap()
+        XCTAssertEqual(zoom.value as? String, value)
+    }
+
+    @MainActor
+    func testAViewOnlySessionKeepsOnlyExpand() {
+        let app = XCUIApplication.minibook(extra: ["-toolbar.kept.mac", "more"])
+        app.makeViewOnly("Studio Mac")
+        app.buttons["computer-Studio Mac"].tap()
+        app.remoteDisplay.waitToExist(30)
+        app.buttons["collapse-controls"].waitToExist().tap()
+        app.buttons["expand-controls"].waitToExist()
+        XCTAssertFalse(app.buttons["more-menu"].exists)
+        app.element("control-strip").waitForFrame("one button") { $0.width <= 45 && $0.height <= 45 }
+    }
+
+    @MainActor
     func testTheToolbarCanBeEmptiedAndReset() {
         let app = connect()
         app.openToolbarEditor()

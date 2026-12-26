@@ -61,6 +61,9 @@ made from the section for its version, so write entries as plain text for tester
   windows in a wider list, with room for their titles. Tap one, or slide to it and let go, to go to it.
   The arrow beside a window moves it to any of the ten workspaces, also an empty one from 6 to 10. With a
   mouse, right-click a workspace instead. An app whose icon can't be found shows its first letter.
+- In More → Edit Toolbar, choose what stays beside the double chevron when you collapse the toolbar.
+  Keep Keyboard, pick another button such as Trackpad or a shortcut you recorded, or choose Nothing.
+  The button slides into place and back unless Reduce Motion is on.
 - On an Omarchy desktop, you can add more buttons to the toolbar: Minimize Window, Change Layout,
   Scratchpad, Clipboard Manager, Screenshot and Lock Screen. Choose Edit Toolbar in More. Minimize Window
   needs Omarchy 4.6 or later with its dock turned on. On 4.5 it works only on floating workspaces.

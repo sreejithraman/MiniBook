@@ -21,6 +21,15 @@ struct ToolbarEditor: View {
         NavigationStack {
             List {
                 Section {
+                    Picker("When collapsed, keep", selection: Binding(get: { session.keptButton }, set: session.setKeptButton)) {
+                        ForEach(session.toolbarButtons) { button in
+                            Text(title(of: button)).tag(button)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .accessibilityIdentifier("keep-when-collapsed")
+                }
+                Section {
                     if pinned.isEmpty {
                         Text("No keys on the toolbar. Add some from below.").foregroundStyle(Color.supportingText)
                     }
@@ -58,12 +67,16 @@ struct ToolbarEditor: View {
                 }
                 Section {
                     Button("Reset to Defaults", role: .destructive) { confirmsReset = true }
-                        .disabled(!session.hasChosenPins)
+                        .disabled(!session.hasCustomizedToolbar)
                         .accessibilityIdentifier("reset-toolbar")
                         .confirmationDialog("Reset the toolbar?", isPresented: $confirmsReset, titleVisibility: .visible) {
-                            Button("Reset to Defaults", role: .destructive) { change { session.resetPinnedCommands() } }
+                            Button("Reset to Defaults", role: .destructive) { change { session.resetToolbar() } }
                         } message: {
-                            Text("Shortcuts you recorded for this kind of computer will be removed.")
+                            if session.hasChosenPins {
+                                Text("This restores the default keys and keeps Keyboard when collapsed. Shortcuts you recorded for this kind of computer will be removed.")
+                            } else {
+                                Text("The toolbar will keep Keyboard when collapsed.")
+                            }
                         }
                 } footer: {
                     Text(scope)
@@ -86,6 +99,23 @@ struct ToolbarEditor: View {
                     isRecording = false
                 }
             }
+        }
+    }
+
+    private func title(of button: ToolbarButton) -> String {
+        switch button {
+        case .nothing: String(localized: "Nothing")
+        case .page(.keyboard): String(localized: "Keyboard")
+        case .page(let page): page.title
+        case .connection: SessionCommand.connection.title
+        case .view: SessionCommand.view.title
+        case .zoom: SessionCommand.zoom.title
+        case .more: String(localized: "More")
+        case .desktop: session.showsWorkspaceStrip ? String(localized: "Workspace Switcher") : String(localized: "App Switcher")
+        case .keys: SessionCommand.pinnedKeys.title
+        case .pasteMenu: String(localized: "Paste Menu")
+        case .touchMode: SessionCommand.toggleInputMode.title
+        case .pinned(let command): session.title(of: command)
         }
     }
 

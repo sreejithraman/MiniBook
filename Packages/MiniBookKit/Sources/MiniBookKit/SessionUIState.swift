@@ -374,6 +374,7 @@ public final class SessionUIState {
     public internal(set) var isSidePanelResizable = false
     /// What the person pinned to each kind of desktop's toolbar, for those they have chosen it for.
     var pinned: [DesktopKind: PinnedCommands] = [:]
+    var keptButtonIDs: [DesktopKind: String] = [:]
     /// Insets left for the keyboard and deck. Separate so toolbar layout need not observe every pan.
     public internal(set) var inputInsets = ViewInsets.zero
     public var bottomObstruction: Double { inputInsets.bottom }

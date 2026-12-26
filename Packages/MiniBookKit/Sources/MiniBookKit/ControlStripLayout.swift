@@ -78,8 +78,7 @@ public struct ControlStripLayout: Sendable {
         isCollapsed = collapsed
         let start = min(max(rowStart ?? bounds.minX + rowMargin, bounds.minX), bounds.maxX - ToolbarPlan.button)
         row = CGRect(x: start, y: bounds.minY, width: max(ToolbarPlan.button, bounds.maxX - rowMargin - start), height: bounds.height)
-        // The keyboard and the way back, beside a transfer's progress.
-        let handle = CGFloat((contents.pageCount > 0 ? 2 : 1) + (contents.isTransferring ? 1 : 0)) * ToolbarPlan.button
+        let handle = CGFloat(1 + [contents.keptButton != .nothing, contents.isTransferring].count { $0 }) * ToolbarPlan.button
         let least = collapsed ? handle : ToolbarPlan.leastLength(for: contents)
         let side = position.edge.isVertical
         isInColumn = usesColumn && column != nil
@@ -118,6 +117,16 @@ public struct ControlStripLayout: Sendable {
         let x = min(max(frame.minX + translation.width, area.minX), area.maxX - frame.width)
         let y = min(max(frame.minY + translation.height, area.minY), area.maxY - frame.height)
         return CGPoint(x: x + frame.width / 2, y: y + frame.height / 2)
+    }
+
+    /// A finger sliding on Zoom still has the length of the edge when the handle is short.
+    public var zoomTrack: CGRect {
+        guard isCollapsed else { return frame }
+        if vertical {
+            let rail = isInColumn ? column ?? bounds : bounds
+            return CGRect(x: frame.minX, y: rail.minY, width: frame.width, height: rail.height)
+        }
+        return CGRect(x: row.minX, y: frame.minY, width: row.width, height: frame.height)
     }
 
     /// How far a toolbar in the column is from the desktop: the trackpad can be between them.

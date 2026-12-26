@@ -467,6 +467,7 @@ public final class SessionModel: Identifiable {
         wantsWindows = savedDefaults?.bool(forKey: wantsWindowsKey) ?? false
         for desktop in DesktopKind.allCases {
             uiState.pinned[desktop] = savedDefaults.flatMap { PinnedCommands(savedFor: desktop, in: $0) }
+            uiState.keptButtonIDs[desktop] = savedDefaults?.string(forKey: ToolbarButton.preferenceKey(desktop))
         }
         transfers.destinationDirectory = dependencies.downloadsDirectory
         prompts.isComputerSaved = computer.isDemo || dependencies.repository?.record(id: computer.id) != nil
@@ -2825,7 +2826,23 @@ public final class SessionModel: Identifiable {
         choosePins(nil)
     }
 
+    public func setKeptButton(_ button: ToolbarButton) {
+        let id = button == .page(.keyboard) ? nil : button.id
+        uiState.keptButtonIDs[desktopKind] = id
+        savedDefaults?.set(id, forKey: ToolbarButton.preferenceKey(desktopKind))
+    }
+
+    public func resetToolbar() {
+        resetPinnedCommands()
+        setKeptButton(.page(.keyboard))
+    }
+
     private func choosePins(_ pinned: PinnedCommands?) {
+        if let id = uiState.keptButtonIDs[desktopKind],
+           pinnedCommands.contains(where: { ToolbarButton.pinned($0).id == id }),
+           pinned?.commands.contains(where: { ToolbarButton.pinned($0).id == id }) != true {
+            setKeptButton(.page(.keyboard))
+        }
         uiState.pinned[desktopKind] = pinned
         if let savedDefaults { PinnedCommands.save(pinned, for: desktopKind, in: savedDefaults) }
     }
