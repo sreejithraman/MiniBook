@@ -116,7 +116,7 @@ struct SimulatedDisplayConfiguration: DisplayConfiguration {
         let displays = requests.enumerated().map { index, request in
             SimulationScenario.Display(
                 name: index == 0 ? String(localized: "Virtual Display", bundle: #bundle) : String(localized: "Virtual Display #\(index + 1)", bundle: #bundle),
-                pixelSize: PixelSize(
+                pixelSize: core.scenario.fixedVirtualPixelSize ?? PixelSize(
                     width: min(request.pointSize.width * request.scale, limits.maximumPixelSize.width),
                     height: min(request.pointSize.height * request.scale, limits.maximumPixelSize.height)
                 ),

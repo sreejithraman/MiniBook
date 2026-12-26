@@ -107,6 +107,9 @@ public struct SimulationScenario: Sendable {
     /// Reject virtual display requests smaller than this, as real servers do.
     public var minimumVirtualPointSize = PixelSize(width: 800, height: 600)
     public var maximumVirtualDisplays = 2
+    /// Takes requests for virtual displays, and answers each with this size: a server that shares a
+    /// monitor which has no other.
+    public var fixedVirtualPixelSize: PixelSize?
     /// Virtual displays asked for in HDR (``VirtualDisplayRequest/wantsHDR``) get HDR pictures, as
     /// from a Mac and a device that both take them.
     public var makesHDRDisplays = true
