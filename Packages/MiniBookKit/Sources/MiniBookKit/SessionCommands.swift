@@ -711,11 +711,13 @@ public enum SessionCommandCatalog {
             let others = ModifierLatch.Modifier.allCases.filter { $0 != .command }.map(SessionCommand.modifier)
             let arrows: [SessionCommand] = [.key(.leftArrow), .key(.downArrow), .key(.upArrow), .key(.rightArrow)]
             let paste: [SessionCommand] = isAvailable(.paste, in: context) ? [.paste] : []
+            // Backspace too: the trackpad can be in the keyboard's place.
+            let deletes: [SessionCommand] = [.key(.deleteBackward), .key(.deleteForward)]
             if compact {
-                groups = [editing + [.modifier(.command)] + arrows + paste + others + [.key(.deleteForward)]]
+                groups = [editing + [.modifier(.command)] + arrows + paste + others + deletes]
             } else {
                 groups = [editing + others + [.modifier(.command)] + arrows + paste,
-                          [.key(.deleteForward), .accessoryPage(.functionKeys)]]
+                          deletes + [.accessoryPage(.functionKeys)]]
             }
         case .functionKeys:
             groups = [[.accessoryPage(.keys)], SessionCommand.functionKeys.map(SessionCommand.key)]
