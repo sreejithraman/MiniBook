@@ -164,7 +164,10 @@ struct KeyboardAccessoryBar: View {
             if compact {
                 Image(systemName: "chevron.backward")
             } else {
-                Text(verbatim: "⌘ ⌥ …")
+                let symbols = [ModifierLatch.Modifier.command, .option].map { modifier in
+                    (session.callsCommandSuper ? ModifierKeyCap.pcLabel(of: modifier) : nil) ?? modifier.symbol
+                }
+                Text(verbatim: symbols.joined(separator: " ") + " …")
             }
         }
         .fixedSize(horizontal: !compact, vertical: false)

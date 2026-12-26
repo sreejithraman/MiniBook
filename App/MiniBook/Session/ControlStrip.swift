@@ -575,7 +575,7 @@ private struct SessionMenuItem: View {
         let isOn = session.isOn(command)
         let enabled = SessionCommandCatalog.isEnabled(command, in: context)
         let title = command.title(isOn: isOn)
-        let symbol = command.systemImage(isOn: isOn) ?? ""
+        let symbol = command.systemImage(isOn: isOn, on: context.desktop) ?? ""
         switch command {
         case .accessoryPage:
             Button(title) { session.run(command) }

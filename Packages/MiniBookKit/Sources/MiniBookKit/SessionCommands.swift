@@ -350,6 +350,12 @@ public enum SessionCommand: Sendable, Hashable {
         }
     }
 
+    /// The symbol on that desktop. Where no key says ⌘, neither does the button for the keys.
+    public func systemImage(isOn: Bool = false, on desktop: DesktopKind) -> String? {
+        if self == .pinnedKeys, desktop == .omarchy { return "keyboard.badge.ellipsis" }
+        return systemImage(isOn: isOn)
+    }
+
     /// A key's or a modifier's name on that desktop. Omarchy has a PC's, as its own list of keys does.
     public func keyName(on desktop: DesktopKind) -> String {
         guard desktop == .omarchy else { return title }
