@@ -55,11 +55,12 @@ import Testing
         }
 
         /// The picture printed for each class that has one.
-        func icons(of classes: [String], in shell: String = "/bin/sh") throws -> [String: String] {
+        func icons(of classes: [String], in shell: String = "/bin/sh", dataHome: URL? = nil) throws -> [String: String] {
             let process = Process(), output = Pipe(), input = Pipe()
             process.executableURL = URL(filePath: shell)
             process.arguments = ["-c", HyprlandIcons.commandLine]
             process.environment = ["HOME": home.path, "PATH": "\(home.path)/bin:/usr/bin:/bin"]
+            process.environment?["XDG_DATA_HOME"] = dataHome?.path
             process.standardOutput = output
             process.standardInput = input
             try process.run()
@@ -94,6 +95,17 @@ import Testing
             == ["foot": "rsvg-convert", "signal": "magick", "chrome-mail.example.com__-Default": "magick", "Obsidian": "magick", "chrome-listen.tidal.com__-Default": "rsvg-convert"])
         // The tools read what they are given, and never a file by its name.
         #expect(desktop.drawn.count == 5 && desktop.drawn.allSatisfy { !$0.contains("/") })
+    }
+
+    @Test func aLauncherSearchNeverReadsTheFirstLineOfADirectoryNameAsAFile() throws {
+        let desktop = try Desktop()
+        let directory = desktop.home.appending(path: "prefix\nshare")
+        try FileManager.default.createSymbolicLink(at: directory, withDestinationURL: desktop.share)
+        try desktop.app("Tidal", "Icon=music")
+        try desktop.icon("music.png")
+        try Data("Icon=music".utf8).write(to: desktop.home.appending(path: "prefix"))
+        let web = "chrome-listen.tidal.com__-Default"
+        #expect(try desktop.icons(of: [web], dataHome: directory).isEmpty)
     }
 
     /// Anybody on the computer can see what its processes were given.

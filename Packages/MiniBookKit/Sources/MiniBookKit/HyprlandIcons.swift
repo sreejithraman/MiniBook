@@ -45,7 +45,7 @@ enum HyprlandIcons {
         types="png svg"; command -v rsvg-convert >/dev/null || types=png
         line="
         "
-        find_apps() { case "$1" in *"$line"*) return;; esac; { printf "%s\n" "$3"; find -L "$1/applications" -maxdepth 1 -type f -name "*.desktop" ! -name "*$line*" -size -\#(mostRead + 1) | sort; } | awk -v whole="$2" "NR == 1 { text = whole ? tolower(\$0) : \$0; next }
+        find_apps() { { printf "%s\n" "$3"; find -L "$1/applications" -maxdepth 1 -type f -name "*.desktop" ! -name "*$line*" -size -\#(mostRead + 1) | sort; } | awk -v whole="$2" "NR == 1 { text = whole ? tolower(\$0) : \$0; next }
         { file = \$0; while ((getline line < file) > 0) if (whole ? tolower(line) == text : index(line, text)) { print file; exit }; close(file) }"; }
         for class in $(cat); do
         printf "%s\n" "$class"
@@ -54,6 +54,7 @@ enum HyprlandIcons {
         for dir; do for try in "$class" "$lower"; do
         [ -n "$file" ] || [ ! -f "$dir/applications/$try.desktop" ] || file="$dir/applications/$try.desktop"; done; done
         for dir; do
+        case "$dir" in *"$line"*) continue;; esac
         [ -n "$file" ] || file="$(find_apps "$dir" 1 "StartupWMClass=$class")"
         [ -n "$file" ] || [ -z "$site" ] || file="$(find_apps "$dir" 0 "//$site")"
         [ -n "$file" ] || [ -z "$name" ] || file="$(find -L "$dir/applications" -maxdepth 1 -type f -iname "$name.desktop" | sort | head -n 1)"; done
