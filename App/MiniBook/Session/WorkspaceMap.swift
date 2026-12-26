@@ -49,9 +49,10 @@ struct WorkspaceMap: View {
 
     private func map(_ state: HyprlandState) -> some View {
         GeometryReader { proxy in
+            // As on the desktop's own bar. A window's menu can still send it to one that is not in use.
             let layout = WorkspaceMapLayout(
-                workspaces: state.allWorkspaces, current: state.currentWorkspace,
-                empty: Set(state.allWorkspaces.filter { state.windows[$0]?.isEmpty != false }), in: ViewSize(width: proxy.size.width, height: proxy.size.height)
+                workspaces: state.shownWorkspaces, current: state.currentWorkspace,
+                empty: Set(state.shownWorkspaces.filter { state.windows[$0]?.isEmpty != false }), in: ViewSize(width: proxy.size.width, height: proxy.size.height)
             )
             ZStack(alignment: .topLeading) {
                 ForEach(layout.cards) { card in
