@@ -94,6 +94,14 @@ private func cell(of layout: DeckLayout) -> (width: Double, height: Double) {
         #expect(size.width - width >= 310)
     }
 
+    @Test func theToolbarsPartOfTheColumnIsClearOfTheCamera() {
+        #expect(DeckLayout.freeSpan(height: 663, occluded: [29..<66, 0..<82]) == 86..<651)
+        #expect(DeckLayout.freeSpan(height: 663, occluded: [581..<663]) == 12..<577)
+        // The Dynamic Island is in the middle, and what is left on either side is too short.
+        #expect(DeckLayout.freeSpan(height: 402, occluded: [138..<264]) == nil)
+        #expect(DeckLayout.freeSpan(height: 663, occluded: []) == 12..<651)
+    }
+
     @Test func bookPlacesTheTrackpadBeyondTheHingeWhenBothPanesFit() {
         let size = ViewSize(width: 870, height: 800)
         #expect(DeckLayout.sidePanelWidth(in: size, bookFold: 428..<440) == 430)

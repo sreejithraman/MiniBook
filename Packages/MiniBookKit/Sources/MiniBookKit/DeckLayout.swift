@@ -71,6 +71,20 @@ public struct DeckLayout: Sendable, Hashable {
         return min(420, max(minimum, (size.width * 0.36).rounded()))
     }
 
+    /// The part of a column at the screen's edge, `height` tall, that the camera and the clock leave free
+    /// for a toolbar: the longest one between `occluded`. `nil` if not even a short toolbar fits.
+    public static func freeSpan(height: Double, occluded: [Range<Double>]) -> Range<Double>? {
+        let margin = 12.0, least = 320.0
+        var spans: [Range<Double>] = [], y = margin
+        for region in occluded.sorted(by: { $0.lowerBound < $1.lowerBound }) {
+            if region.lowerBound - 4 > y { spans.append(y..<region.lowerBound - 4) }
+            y = max(y, region.upperBound + 4)
+        }
+        if height - margin > y { spans.append(y..<height - margin) }
+        return spans.max { $0.upperBound - $0.lowerBound < $1.upperBound - $1.lowerBound }
+            .flatMap { $0.upperBound - $0.lowerBound >= least ? $0 : nil }
+    }
+
     /// `functionRow`: whether the keys may include esc and F1 to F12. Not where something above the
     /// keys stands in for that row. `systemKeys`: these keys of a MacBook's top row, which a Mac acts
     /// on itself, take their F-keys' places (``MacKeyboardLayout/ansi(systemKeys:)``).

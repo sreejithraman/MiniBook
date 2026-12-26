@@ -191,6 +191,9 @@ public struct SessionPreferences: Sendable, Hashable {
     /// Display 3); it comes back across the opposite side.
     public var secondaryDisplayEdge: DisplayEdge = .right
 
+    /// The toolbar is in the free column at the screen's edge, where the screen has one.
+    public var isToolbarBesideTrackpad = true
+
     public static let pointerSpeedRange: ClosedRange<Double> = 0.5...2.0
 
     public init() {}
@@ -216,6 +219,7 @@ public struct SessionPreferences: Sendable, Hashable {
     private static let controlsCollapsedKey = "session.controlsCollapsed"
     private static let naturalScrollingKey = "input.naturalScrolling"
     private static let pointerSpeedKey = "input.pointerSpeed"
+    private static let toolbarBesideTrackpadKey = "session.toolbarBesideTrackpad"
     private static let clipboardModeKey = "clipboard.mode"
     private static let accessoryPageKey = "session.accessoryPage"
     private static let zoomModeKey = "session.zoomMode"
@@ -244,6 +248,7 @@ public struct SessionPreferences: Sendable, Hashable {
             let stored = defaults.double(forKey: Self.pointerSpeedKey)
             if stored.isFinite { pointerSpeed = min(max(stored, Self.pointerSpeedRange.lowerBound), Self.pointerSpeedRange.upperBound) }
         }
+        if defaults.object(forKey: Self.toolbarBesideTrackpadKey) != nil { isToolbarBesideTrackpad = defaults.bool(forKey: Self.toolbarBesideTrackpadKey) }
         if let raw = defaults.string(forKey: Self.clipboardModeKey), let mode = ClipboardMode(rawValue: raw) { clipboardMode = mode }
         if let raw = defaults.string(forKey: Self.accessoryPageKey), let page = AccessoryPage(rawValue: raw) { accessoryPage = page }
         switch defaults.string(forKey: Self.zoomModeKey) {
@@ -267,6 +272,7 @@ public struct SessionPreferences: Sendable, Hashable {
         defaults.set(areControlsCollapsed, forKey: Self.controlsCollapsedKey)
         defaults.set(naturalScrolling, forKey: Self.naturalScrollingKey)
         defaults.set(pointerSpeed, forKey: Self.pointerSpeedKey)
+        defaults.set(isToolbarBesideTrackpad, forKey: Self.toolbarBesideTrackpadKey)
         defaults.set(clipboardMode.rawValue, forKey: Self.clipboardModeKey)
         defaults.set(accessoryPage.rawValue, forKey: Self.accessoryPageKey)
         let zoom: String = switch zoomMode {
@@ -340,6 +346,8 @@ public final class SessionUIState {
     public internal(set) var areControlsCollapsed: Bool
     /// Until the first drag, the toolbar follows the system's bar placement.
     public internal(set) var controlStripPosition: ControlStripPosition?
+    /// See ``SessionPreferences/isToolbarBesideTrackpad``.
+    public internal(set) var isToolbarBesideTrackpad: Bool
     /// What the person pinned to each kind of desktop's toolbar, for those they have chosen it for.
     var pinned: [DesktopKind: PinnedCommands] = [:]
     /// Insets left for the keyboard and deck. Separate so toolbar layout need not observe every pan.
@@ -360,6 +368,7 @@ public final class SessionUIState {
         isFullScreen = preferences.isFullScreen
         areControlsCollapsed = preferences.areControlsCollapsed
         controlStripPosition = preferences.controlStripPosition
+        isToolbarBesideTrackpad = preferences.isToolbarBesideTrackpad
         accessoryPage = preferences.accessoryPage
         viewport.setMode(preferences.zoomMode)
         zoomMode = viewport.mode
@@ -380,6 +389,10 @@ public final class SessionUIState {
 
     /// Only the overlay needs space in the viewport. A docked deck has a separate pane.
     public var hasOverlayDeck: Bool { !isDeckDocked && deckSurface != nil }
+
+    /// How much of the free column at the screen's edge the desktop has, while neither the toolbar nor the
+    /// trackpad is there. The row above the system keyboard is as wide.
+    public internal(set) var openColumn = 0.0
 
     var keyboardAccessoryVisible = false
 

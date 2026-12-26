@@ -2700,12 +2700,17 @@ public final class SessionModel: Identifiable {
     }
 
     /// Only a deliberate move changes the saved position, including when other sessions are open.
-    public func moveControls(to position: ControlStripPosition) {
+    /// `columnEdge`: the edge with a free column, if there is one now. A move there is
+    /// into the column and leaves the place the toolbar has without it; any other is out of it.
+    public func moveControls(to position: ControlStripPosition, columnEdge: DisplayEdge? = nil) {
         guard !uiState.isDeckDocked else { return }
-        uiState.controlStripPosition = position
+        let isIntoColumn = position.edge == columnEdge
+        if columnEdge != nil { uiState.isToolbarBesideTrackpad = isIntoColumn }
+        if !isIntoColumn { uiState.controlStripPosition = position }
         guard let savedDefaults else { return }
         var preferences = SessionPreferences(defaults: savedDefaults)
-        preferences.controlStripPosition = position
+        if columnEdge != nil { preferences.isToolbarBesideTrackpad = isIntoColumn }
+        if !isIntoColumn { preferences.controlStripPosition = position }
         preferences.save(to: savedDefaults)
     }
 
@@ -2794,6 +2799,11 @@ public final class SessionModel: Identifiable {
             pushGeometry()
             paneChanged()
         }
+    }
+
+    /// See ``SessionUIState/openColumn``.
+    public func setOpenColumn(_ width: Double) {
+        if uiState.openColumn != width { uiState.openColumn = width }
     }
 
     /// How far the software keyboard reaches up into the stage view.
