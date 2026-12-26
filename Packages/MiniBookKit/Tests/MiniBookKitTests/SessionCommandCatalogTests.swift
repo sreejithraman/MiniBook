@@ -387,11 +387,11 @@ import Testing
         let arrows: [SessionCommand] = [.key(.leftArrow), .key(.downArrow), .key(.upArrow), .key(.rightArrow)]
         let others: [SessionCommand] = [.modifier(.control), .modifier(.option), .modifier(.shift), .modifier(.function)]
         #expect(Catalog.keysRow(.keys, compact: true, in: mac) == [
-            [.key(.escape), .key(.tab), .modifier(.command)] + arrows + [.paste] + others + [.key(.deleteForward)],
+            [.key(.escape), .key(.tab), .modifier(.command)] + arrows + [.paste] + others + [.key(.deleteBackward), .key(.deleteForward)],
         ])
         #expect(Catalog.keysRow(.keys, compact: false, in: mac) == [
             [.key(.escape), .key(.tab)] + others + [.modifier(.command)] + arrows + [.paste],
-            [.key(.deleteForward), .accessoryPage(.functionKeys)],
+            [.key(.deleteBackward), .key(.deleteForward), .accessoryPage(.functionKeys)],
         ])
         var demo = mac
         demo.capabilities.remove(.devicePaste)

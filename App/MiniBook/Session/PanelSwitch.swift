@@ -129,8 +129,8 @@ struct PanelSwitchFace: View {
     }
 }
 
-/// The switch folded into one button, for the row above the iOS keyboard: a tap shows the trackpad
-/// or the map, whichever was used last. Held or slid, the whole switch opens where the toolbar has
+/// The switch folded into one button, for the row above the iOS keyboard: a tap swaps the keyboard for a
+/// trackpad in its place, or back, and nothing else moves. Held or slid, the whole switch opens where the toolbar has
 /// it the rest of the time, and the finger takes the one it lifts from.
 struct PanelButton: View {
     let session: SessionModel
@@ -142,8 +142,9 @@ struct PanelButton: View {
     private static let space = NamedCoordinateSpace.named("panel-button")
 
     var body: some View {
-        let page = session.trackpadPage
+        let page: DeckPage = session.uiState.isTrackpadInKeyboard ? .keyboard : .trackpad
         page.glyph
+            .contentTransition(.opacity)
             .opacity(isPressed && !isOpen ? 0.6 : 1)
             .contentShape(.rect)
             .coordinateSpace(Self.space)
@@ -152,10 +153,10 @@ struct PanelButton: View {
             .accessibilityElement(children: .ignore)
             .accessibilityAddTraits(.isButton)
             .accessibilityLabel(page.title)
-            .accessibilityHint("Shows this panel")
-            .accessibilityAction { session.setDeckPage(page) }
+            .accessibilityHint("Swaps the keyboard and the trackpad")
+            .accessibilityAction { swap() }
             .accessibilityActions {
-                ForEach(session.deckPages.filter { $0 != .keyboard && $0 != page }, id: \.self) { other in
+                ForEach(session.deckPages.filter { $0 != .keyboard }, id: \.self) { other in
                     Button(other.title) { session.setDeckPage(other) }
                 }
             }
@@ -176,6 +177,8 @@ struct PanelButton: View {
             .animation(.snappy(duration: 0.15), value: isOpen)
     }
 
+    private func swap() { session.setTrackpadInKeyboard(!session.uiState.isTrackpadInKeyboard) }
+
     private func follow(_ phase: PressAndSlide.Phase, _ location: CGPoint) {
         let pages = session.deckPages
         let width = PanelSwitchFace.segment * CGFloat(pages.count)
@@ -187,7 +190,7 @@ struct PanelButton: View {
         )
         switch phase {
         case .tapped:
-            session.setDeckPage(session.trackpadPage)
+            swap()
         case .opened:
             isOpen = true
             target = page

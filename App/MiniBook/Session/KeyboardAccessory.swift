@@ -149,7 +149,7 @@ struct KeyboardAccessoryBar: View {
 
     private func width(of command: SessionCommand, on page: AccessoryPage) -> CGFloat {
         switch page {
-        case .keys: command == .key(.deleteForward) ? 42 : 40
+        case .keys: [.key(.deleteBackward), .key(.deleteForward)].contains(command) ? 42 : 40
         case .functionKeys: 42
         case .moreKeys: (command.keyCap?.count ?? 0) > 3 ? 50 : 40
         }
@@ -184,7 +184,7 @@ struct KeyboardAccessoryBar: View {
 }
 
 /// Hosts the bar as a UIKit input accessory view.
-final class KeyboardAccessoryView: UIView {
+final class KeyboardAccessoryView: UIView, UIGestureRecognizerDelegate {
     private let host: UIHostingController<KeyboardAccessoryBar>
 
     init(session: SessionModel) {
@@ -195,6 +195,12 @@ final class KeyboardAccessoryView: UIView {
         host.view.backgroundColor = .clear
         host.safeAreaRegions = []
         addSubview(host.view)
+        for direction in [UISwipeGestureRecognizer.Direction.left, .right] {
+            let swipe = UISwipeGestureRecognizer(target: self, action: #selector(swiped))
+            swipe.direction = direction
+            swipe.delegate = self
+            addGestureRecognizer(swipe)
+        }
     }
 
     override func didMoveToWindow() {
@@ -211,9 +217,29 @@ final class KeyboardAccessoryView: UIView {
         super.layoutSubviews()
         // The keyboard runs edge to edge in landscape, including behind the camera. The first
         // modifier and the dismiss button have to stay reachable on either side of the cutout.
-        let insets = window?.safeAreaInsets ?? safeAreaInsets
+        let insets = Self.insets(of: self)
         let width = max(0, bounds.width - insets.left - insets.right)
         host.view.frame = CGRect(x: insets.left, y: 0, width: width, height: bounds.height)
+    }
+
+    static func insets(of view: UIView) -> UIEdgeInsets { view.window?.safeAreaInsets ?? view.safeAreaInsets }
+
+    @objc private func swiped() {
+        let session = host.rootView.session
+        session.setTrackpadInKeyboard(!session.uiState.isTrackpadInKeyboard)
+    }
+
+    /// A swipe along the row swaps the keyboard and the trackpad, except where it scrolls the keys, and on the
+    /// button that opens under a sliding finger.
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        let x = touch.location(in: host.view).x
+        let fromEnd = effectiveUserInterfaceLayoutDirection == .leftToRight ? host.view.bounds.width - x : x
+        return !(50...94).contains(fromEnd) && !scrolls(at: touch, in: host.view)
+    }
+
+    private func scrolls(at touch: UITouch, in view: UIView) -> Bool {
+        if let scroll = view as? UIScrollView, scroll.bounds.contains(touch.location(in: scroll)), scroll.contentSize.width > scroll.bounds.width + 1 { return true }
+        return view.subviews.contains { scrolls(at: touch, in: $0) }
     }
 
     @available(*, unavailable)

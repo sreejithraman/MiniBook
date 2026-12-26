@@ -120,6 +120,7 @@ struct RemoteDisplayStage: View {
                     takesKeyboard: session.phase == .connected && session.prompts.pending == nil
                         && !session.uiState.isPasswordEntryPresented && session.uiState.presentedTool == nil,
                     showsKeyboard: session.uiState.isKeyboardRequested,
+                    showsTrackpad: session.uiState.isTrackpadInKeyboard,
                     accessibilityLabel: String(localized: "Remote Display, \(session.selectedDisplay?.name ?? session.title)"),
                     accessibilityHint: session.computer.isDemo
                         ? String(localized: "Try clicking, scrolling with two fingers, pressing Command-C and typing a few words. Choose Disconnect in More to leave the demo.")

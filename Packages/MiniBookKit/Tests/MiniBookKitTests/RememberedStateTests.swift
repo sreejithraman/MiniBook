@@ -71,6 +71,25 @@ import Testing
         #expect(!model.uiState.usesKeyboardToolbar)
     }
 
+    @Test func aTrackpadStandsInForTheKeyboardWithoutClosingIt() throws {
+        let model = try Fixture().makeModel()
+        model.setTrackpadInKeyboard(true)
+        #expect(!model.uiState.isTrackpadInKeyboard)
+        model.setInputPanel(.systemKeyboard)
+        model.setKeyboardAccessoryVisible(true)
+        model.setKeyboardOverlap(316)
+        model.setTrackpadInKeyboard(true)
+        #expect(model.uiState.isTrackpadInKeyboard && model.uiState.usesKeyboardToolbar && model.uiState.deckSurface == nil)
+        #expect(model.uiState.bottomObstruction == 316 && model.deckPage == .keyboard)
+        // Choosing the keyboard in the switch brings it back, and so does opening it anew.
+        model.setDeckPage(.keyboard)
+        #expect(!model.uiState.isTrackpadInKeyboard && model.uiState.isKeyboardRequested)
+        model.setTrackpadInKeyboard(true)
+        model.setInputPanel(.hidden)
+        model.setInputPanel(.systemKeyboard)
+        #expect(!model.uiState.isTrackpadInKeyboard)
+    }
+
     @Test func passwordEntryProtectsTheHiddenStripFromCommands() async throws {
         let fixture = try Fixture()
         let model = try await fixture.connectedModel()
