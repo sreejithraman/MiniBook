@@ -201,7 +201,8 @@ final class ToolbarEditorTests: XCTestCase {
     /// Behind the Keys button a held key repeats, as above the keyboard, and a tapped one is pressed once.
     @MainActor
     func testAKeyBehindTheKeysButtonRepeatsWhileHeld() throws {
-        let keys = (["key.42"] + (0..<12).map { "recorded.option+command.\(4 + $0)" }).map { "\"\($0)\"" }.joined(separator: ", ")
+        // The last ones are behind the button, on the widest iPad too.
+        let keys = ((0..<20).map { "recorded.option+command.\(4 + $0)" } + ["key.42"]).map { "\"\($0)\"" }.joined(separator: ", ")
         let app = connect(extra: ["-toolbar.pinned.mac", "(\(keys))"])
         XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses"))
         app.buttons["pinned-keys"].waitToExist().tap()
