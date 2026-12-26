@@ -47,11 +47,13 @@ const server = createServer(async (request, response) => {
 }).listen(0, '127.0.0.1');
 await new Promise((ready) => server.once('listening', ready));
 
+// Without the last two flags, Chrome gives a page no new graphics once it has lost them.
 /** Makes one picture, and a strip's frames, in a browser of its own: the tracer's memory is not given back in one page. */
 async function make(picture, size, scale) {
-  const browser = await puppeteer.launch({ executablePath: chrome, args: ['--use-angle=metal', '--ignore-gpu-blocklist', '--force-color-profile=srgb'], protocolTimeout: 4 * 3_600_000 });
+  const browser = await puppeteer.launch({ executablePath: chrome, args: ['--use-angle=metal', '--ignore-gpu-blocklist', '--force-color-profile=srgb', '--disable-domain-blocking-for-3d-apis', '--disable-gpu-process-crash-limit'], protocolTimeout: 4 * 3_600_000 });
   try {
     const page = await browser.newPage();
+    page.on('console', (message) => message.text().startsWith('Device') && console.log(`    ${message.text()}`));
     page.on('pageerror', (error) => console.log(`    ${error.message}`));
     await page.goto(`http://127.0.0.1:${server.address().port}/`);
     await page.waitForFunction('window.shoot');

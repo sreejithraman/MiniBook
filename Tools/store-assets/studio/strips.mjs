@@ -80,7 +80,7 @@ export default {
       shot(edge(4) + 40, 1830, 3000, 2076, 150, omarchy('hm-lap-omarchy-map', { turn: [20, 16, 0], at: [0, -0.3, 0] })),
       shot(from(6) + 1290, 1760, 3000, 2676, 168, omarchy('hm-lap-omarchy', { open: 100, focus: [0, -1.4, 1.5], turn: [60, 14, 0], at: [0, -1.1, 0] })),
       shot(from(7) + 660, 1800, 1320, 2136, 132, phone('phone-home-dark', { ...night, at: [0, -1.6, 0] })),
-      { area: [from(8), 0, ...FRAME], tall: 21, room: 'night', device: { ...closed, ...night, at: [0, -2.2, 0] } },
+      { area: [from(8), 0, ...FRAME], tall: 22, room: 'night', device: { ...closed, ...night, at: [-0.35, -2.2, 0] } },
     ],
     words: [
       say('Control\nyour Mac.', from(1) + 84, 130, 196),
