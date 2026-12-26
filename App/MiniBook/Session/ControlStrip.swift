@@ -5,6 +5,7 @@
 import RemoteDesktopCore
 import RemoteDesktopInteraction
 import SwiftUI
+import TipKit
 import UIKit
 import MiniBookKit
 
@@ -26,6 +27,8 @@ struct ControlStrip: View {
     @State private var previousTarget: PreviousTarget?
     /// Open while a finger is on the zoom control.
     @State private var zoomSlider: ZoomSlider?
+    @State private var zoomFrame: CGRect?
+    @State private var zoomTipSize = CGSize.zero
     /// Open while a finger is on an Omarchy desktop's zone.
     @State private var workspaces: WorkspaceSlide?
     @State private var panelSize = CGSize.zero
@@ -42,6 +45,7 @@ struct ControlStrip: View {
             ZStack {
                 if !session.uiState.usesKeyboardToolbar {
                     floatingControls(placement)
+                    zoomTip(placement)
                     slidePanel(room: placement.panelRoom) { placement.panelCentre(beside: desktopFrame, size: $0) }
                 }
                 // A second tap can reach a button or the desktop even after the strip has gone.
@@ -208,7 +212,8 @@ struct ControlStrip: View {
         }
         if plan.showsZoom {
             ZoomControl(session: session, space: Self.space, length: length, vertical: vertical,
-                        slider: $zoomSlider, isPressed: $isZoomPressed, tipArrowEdge: placement.map { tipEdge($0.edge) })
+                        slider: $zoomSlider, isPressed: $isZoomPressed, isLaptopRow: placement == nil)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("session-stage")) } action: { zoomFrame = $0 }
         }
         if contents.isTransferring, plan.showsTransfer { StripTransferIndicator(session: session) }
         if plan.showsComputer { SessionMoreMenu(session: session, plan: plan) }
@@ -315,6 +320,21 @@ struct ControlStrip: View {
         .allowsHitTesting(false)
     }
 
+    /// On the stage, beside the toolbar: an island takes no touches outside its own shape.
+    @ViewBuilder
+    private func zoomTip(_ placement: ControlStripLayout) -> some View {
+        if let zoomFrame, placement.plan.showsZoom, !placement.isCollapsed {
+            // Across the screen the control is near the edge, too near for a tip with its arrow in the
+            // middle.
+            TipView(ZoomTip(), arrowEdge: placement.vertical ? tipEdge(placement.edge) : nil)
+                .frame(width: 230)
+                .fixedSize(horizontal: false, vertical: true)
+                .environment(\.layoutDirection, layoutDirection)
+                .onGeometryChange(for: CGSize.self) { $0.size } action: { zoomTipSize = $0 }
+                .position(placement.panelCentre(beside: zoomFrame, size: zoomTipSize))
+        }
+    }
+
     private func grip(_ placement: ControlStripLayout, frame: Binding<CGRect>) -> some View {
         let collapsed = placement.isCollapsed
         let title: LocalizedStringKey = collapsed ? "Show Controls" : "Hide Controls"
@@ -339,6 +359,7 @@ struct ControlStrip: View {
         .accessibilityIdentifier(collapsed ? "expand-controls" : "collapse-controls")
     }
 
+    /// The side of a tip its arrow is on: the toolbar's side, seen from the tip.
     private func tipEdge(_ edge: DisplayEdge) -> Edge {
         switch edge {
         case .left: layoutDirection == .leftToRight ? .leading : .trailing
