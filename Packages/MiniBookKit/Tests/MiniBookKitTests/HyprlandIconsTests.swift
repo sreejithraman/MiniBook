@@ -89,10 +89,11 @@ import Testing
         try Desktop.png.write(to: web)
         try desktop.app("Mail", "Exec=launch https://mail.example.com/", "Icon=\(web.path)")
         try desktop.icon("obsidian.png")
-        #expect(try desktop.icons(of: ["foot", "signal", "chrome-mail.example.com__-Default", "Obsidian", "nothing"], in: shell)
-            == ["foot": "rsvg-convert", "signal": "magick", "chrome-mail.example.com__-Default": "magick", "Obsidian": "magick"])
+        try desktop.app("Tidal", "Exec=tidal", "Icon=foot")
+        #expect(try desktop.icons(of: ["foot", "signal", "chrome-mail.example.com__-Default", "Obsidian", "chrome-listen.tidal.com__-Default", "nothing"], in: shell)
+            == ["foot": "rsvg-convert", "signal": "magick", "chrome-mail.example.com__-Default": "magick", "Obsidian": "magick", "chrome-listen.tidal.com__-Default": "rsvg-convert"])
         // The tools read what they are given, and never a file by its name.
-        #expect(desktop.drawn.count == 4 && desktop.drawn.allSatisfy { !$0.contains("/") })
+        #expect(desktop.drawn.count == 5 && desktop.drawn.allSatisfy { !$0.contains("/") })
     }
 
     /// Anybody on the computer can see what its processes were given.
@@ -144,6 +145,10 @@ import Testing
                              "above": "../../../../../../huge", "option": "-version", "command": "$(touch $HOME/ran)`touch $HOME/ran`"] {
             try desktop.app(name, "Icon=\(icon)")
         }
+        // A name of two lines is no list of two files, the first of which nobody has looked at.
+        let long = desktop.share.appending(path: "applications/split")
+        try Data("StartupWMClass=split\nIcon=found\n\(String(repeating: "a", count: 70_000))".utf8).write(to: long)
+        try desktop.app("split\nb", "Icon=found")
         // Too long to be searched, or to be looked through to its end.
         let filler = String(repeating: "a", count: 70_000)
         try desktop.icon("found.png")
@@ -154,7 +159,7 @@ import Testing
         try files.createSymbolicLink(at: icons.appending(path: "loop.png"), withDestinationURL: icons.appending(path: "loop.png"))
         try files.createSymbolicLink(at: icons.appending(path: "linked.png"), withDestinationURL: icons.appending(path: "real.png"))
         try desktop.icon("real.png")
-        #expect(try desktop.icons(of: ["secret", "huge", "pipe", "pipe2", "device", "folder", "above", "option", "command", "linked-secret", "loop", "other", "long", "linked"]) == ["linked": "magick"])
+        #expect(try desktop.icons(of: ["secret", "huge", "pipe", "pipe2", "device", "folder", "above", "option", "command", "linked-secret", "loop", "other", "long", "split", "linked"]) == ["linked": "magick"])
         #expect(desktop.drawn.count == 1 && !files.fileExists(atPath: desktop.home.appending(path: "ran").path))
     }
     #endif
