@@ -58,7 +58,7 @@ struct GestureGuide: View {
                             instruction("keyboard", "Keyboard and Trackpad", "Tap a panel in the toolbar, or press and slide across them. Swipe along the row above the keyboard for more keys. Tap the keyboard with a down arrow to hide the panel.")
                         }
                         if session.showsWorkspaceStrip {
-                            instruction("rectangle.split.3x1", "Workspaces", "Tap a window to go to it, or drag it to another workspace. Slide up from the trackpad to use the whole panel as one.")
+                            instruction("rectangle.split.3x1", "Workspaces", "Tap a window to go to it, or drag it to another workspace. Hold it to move it to one that isn’t shown. Slide up from the trackpad to use the whole panel as one.")
                         }
                         instruction(session.callsCommandSuper ? "keyboard" : "command", "Modifier Keys", "Hold one while you tap other keys. Or tap it once for the next key, twice to lock, and again to release.")
                         instruction("square.and.pencil", "Compose Text", "Type or dictate on this device, then tap Send to type the finished text on the computer.")

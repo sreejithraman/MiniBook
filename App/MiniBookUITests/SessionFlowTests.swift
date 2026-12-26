@@ -1390,6 +1390,35 @@ final class SessionFlowTests: XCTestCase {
         wait(for: [moved], timeout: 10)
     }
 
+    /// An empty workspace after the first five has no card to drag to. It is in the menu of a held window, and
+    /// has a card for as long as it is in use or on screen.
+    @MainActor
+    func testAWindowIsMovedToAnEmptyWorkspaceThatHasNoCard() throws {
+        let app = XCUIApplication.minibook(scenario: "omarchy", autoConnect: true, extra: ["-MiniBookFoldOverride", "docked"])
+        try showWindowsOnTheMap(in: app)
+        let window = app.buttons["window-0xc1"].waitToExist(), card = app.buttons["workspace-9"]
+        XCTAssertFalse(card.exists)
+        window.press(forDuration: 1.2)
+        app.buttons["Move to Workspace"].waitToExist().tap()
+        app.buttons["Workspace 9"].waitToExist()
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "move-to-workspace"
+        shot.lifetime = .keepAlways
+        add(shot)
+        app.buttons["Workspace 9"].tap()
+        card.waitToExist()
+        wait(for: [expectation(for: NSPredicate { _, _ in window.exists && card.frame.contains(window.frame) }, evaluatedWith: nil)], timeout: 10)
+        XCTAssertFalse(app.buttons["workspace-8"].exists)
+        // Its last window closes: on screen it stays, and then it goes.
+        window.tap()
+        XCTAssertTrue(card.wait(for: \.isSelected, toEqual: true, timeout: 10))
+        app.buttons["map-close"].waitToExist().tap()
+        XCTAssertTrue(window.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(card.exists && card.isSelected)
+        app.buttons["workspace-1"].tap()
+        XCTAssertTrue(card.waitForNonExistence(timeout: 10))
+    }
+
     /// Windows minimized or in the scratchpad are on no card, and come back to the workspace on screen.
     @MainActor
     func testHiddenWindowsComeBackToTheWorkspaceOnScreen() {

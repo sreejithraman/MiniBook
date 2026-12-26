@@ -6,8 +6,6 @@ made from the section for its version, so write entries as plain text for tester
 
 ## 1.3.0
 
-- The map of workspaces shows those on the Omarchy bar: 1 to 5, and any other in use.
-- On a narrow map of workspaces, the button for hidden windows no longer covers the number.
 - What is on in the toolbar and on the keyboard is now marked in the app icon's colors: blue for a Mac,
   green for an Omarchy desktop. Once MiniBook can see the computer's windows or apps over SSH, it uses
   the computer's own color instead: the accent of the Omarchy theme, or the Mac's accent color. The mark
@@ -48,6 +46,10 @@ made from the section for its version, so write entries as plain text for tester
   back. Each workspace shows how it arranges its windows, with the signs of Omarchy's own bar: a square
   for tiling, a triangle for floating and a circle for scrolling. The new Layout button below changes the
   workspace you're on.
+- The Workspaces page now shows the same workspaces as Omarchy's own bar: 1 to 5, and any other in use.
+  That leaves more room for your windows and their names. To move a window to an empty workspace from 6 to
+  10, touch and hold it and choose Move to Workspace. On a narrow page, the button for hidden windows no
+  longer covers the workspace's number.
 - On an Omarchy desktop, you can add more buttons to the toolbar: Minimize Window, Change Layout,
   Scratchpad, Clipboard Manager, Screenshot and Lock Screen. Choose Edit Toolbar in More. Minimize Window
   needs Omarchy 4.6 or later with its dock turned on. On 4.5 it works only on floating workspaces.

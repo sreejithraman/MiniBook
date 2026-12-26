@@ -416,6 +416,7 @@ private struct WorkspaceCard: View {
             ForEach(all) { window in
                 listed(window) { Button { focus(window) } label: { title(of: window) } }
             }
+            if !all.isEmpty { destinations(for: all) }
         }
         .accessibilityElement(children: .contain)
     }
@@ -440,6 +441,25 @@ private struct WorkspaceCard: View {
     private func moves(of window: HyprlandState.Window) -> some View {
         ForEach(state.allWorkspaces.filter { $0 != workspace }, id: \.self) { other in
             Button("Move to Workspace \(other)") { move(window, other) }
+        }
+    }
+
+    /// Every workspace a window can go to. The map has no card for an empty one after the first five to drag it to.
+    private func destinations(for windows: [HyprlandState.Window]) -> some View {
+        func numbers(_ window: HyprlandState.Window) -> some View {
+            ForEach(state.allWorkspaces.filter { $0 != workspace }, id: \.self) { other in
+                Button("Workspace \(other)") { move(window, other) }
+            }
+        }
+        return Section {
+            Menu("Move to Workspace", systemImage: "arrow.right.square") {
+                if windows.count == 1 {
+                    numbers(windows[0])
+                } else {
+                    ForEach(windows) { window in Menu { numbers(window) } label: { title(of: window) } }
+                }
+            }
+            .accessibilityIdentifier("move-to-workspace")
         }
     }
 
