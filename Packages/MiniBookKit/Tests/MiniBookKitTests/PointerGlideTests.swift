@@ -49,6 +49,26 @@ import Testing
         #expect(fixture.backend.sessions[0].receivedInput.compactMap(\.pointer).allSatisfy { $0.buttons.isEmpty })
     }
 
+    @Test(arguments: [SessionModel.TouchSurface.stage, .deck])
+    func aFlickCannotMoveHyprlandsFocusWhileTextIsBeingComposed(surface: SessionModel.TouchSurface) async throws {
+        var scenario = fastScenario()
+        scenario.desktopEnvironment = .hyprland
+        let fixture = try Fixture([scenario])
+        let model = try await trackpadModel(fixture)
+        defer { model.disconnect() }
+        flick(model, on: surface)
+        #expect(!hasStopped(model))
+        let revision = model.inputRevision
+        model.beginComposingText()
+        var marked = "かな"
+        model.takeMarkedText = {
+            defer { marked = "" }
+            return marked
+        }
+        try await waitUntil { hasStopped(model) }
+        #expect(model.inputRevision == revision && marked == "かな")
+    }
+
     @Test func openingTheKeyboardEndsIt() async throws {
         let model = try await trackpadModel(try Fixture())
         defer { model.disconnect() }

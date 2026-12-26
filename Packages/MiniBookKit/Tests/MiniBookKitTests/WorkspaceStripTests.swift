@@ -787,6 +787,32 @@ private final class HeldFiles: FileTransfer {
         #expect(keys(fixture.backend.sessions[0]).isEmpty)
     }
 
+    @Test func pointingAtAnotherHyprlandWindowCommitsBeforeThePointerMoves() async throws {
+        let (fixture, _) = try Self.withSSH()
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        var marked = "かな"
+        model.takeMarkedText = {
+            defer { marked = "" }
+            return marked
+        }
+        let revision = model.inputRevision
+        let frame = try #require(session.layout.displays.first).frameInDesktop
+        session.simulateRemotePointerMove(to: PixelPoint(x: Double(frame.x + 30), y: Double(frame.y + 20)))
+        try await waitUntil { model.uiState.pointer == PixelPoint(x: 30, y: 20) }
+        #expect(marked == "かな" && model.inputRevision == revision)
+        model.pointerMoved(to: ViewPoint(x: 100, y: 75))
+        #expect(session.receivedInput.first == .text("かな") && session.receivedInput.last?.pointer != nil)
+        #expect(model.inputRevision > revision)
+        let next = model.inputRevision
+        model.pointerMoved(to: ViewPoint(x: 130, y: 75))
+        #expect(model.inputRevision > next)
+        model.pointerButtons(.primary, at: ViewPoint(x: 130, y: 75))
+        model.pointerButtons([], at: ViewPoint(x: 130, y: 75))
+        #expect(session.receivedInput.filter { $0 == .text("かな") }.count == 1)
+    }
+
     @Test func aStageSwipeWithAnExternalDisplaySettlesTextBeforeChangingWorkspace() async throws {
         let (fixture, _) = try Self.withSSH()
         let model = try await fixture.connectedModel()
@@ -838,7 +864,6 @@ private final class HeldFiles: FileTransfer {
         }
         #expect(!model.perform(OmarchyShortcut.close))
         #expect(marked == "か")
-        model.takeMarkedText = nil
         #expect(await model.desk.look())
         #expect(model.desk.state?.focusedWindow == front && model.inputRevision == before)
         #expect(model.banner?.kind == .information && closes.withLock { $0 } == 0)
@@ -849,6 +874,9 @@ private final class HeldFiles: FileTransfer {
         #expect(keys(session).contains(.v) == succeeds)
         #expect(closes.withLock { $0 } == 0)
         if !succeeds { #expect(model.banner?.title == "Couldn’t Paste") }
+        #expect(!model.perform(OmarchyShortcut.close))
+        #expect(marked.isEmpty && session.receivedInput.suffix(2) == [.text("rest"), .text("か")])
+        #expect(closes.withLock { $0 } == 0)
         #expect(model.perform(OmarchyShortcut.close))
         #expect(await model.desk.look())
         #expect(model.desk.state?.focusedWindow != front && closes.withLock { $0 } == 1)

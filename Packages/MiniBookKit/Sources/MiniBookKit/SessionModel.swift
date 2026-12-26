@@ -153,10 +153,13 @@ public final class SessionModel: Identifiable {
     /// How often the Mac said something that may mean that somebody unlocked it.
     @ObservationIgnored private var lockedScreenChanges = 0
     /// The one attempt to type the computer's own password that may be under way.
-    private var loginPasswordTurn: Int?
+    private var loginPasswordTurn: PasswordTurn?
+    private struct PasswordTurn: Equatable {
+        let id = UUID()
+        let answersOffer: Bool
+    }
     /// What answers the offer, which may be asking the person for the password.
     @ObservationIgnored private var unlockAnswer: Task<Void, Never>?
-    @ObservationIgnored private var loginPasswordTurns = 0
     var isAnsweringUnlockOffer: Bool { loginPasswordTurn != nil }
     /// The computer's own password is typed as soon as the remote machine takes it, which can be ten seconds if
     /// its displays sleep. Whatever the person does there meanwhile calls it off.
@@ -257,6 +260,7 @@ public final class SessionModel: Identifiable {
     @ObservationIgnored private var connectTask: Task<Void, Never>?
     @ObservationIgnored private var sessionTasks: [Task<Void, Never>] = []
     @ObservationIgnored private var bannerTask: Task<Void, Never>?
+    @ObservationIgnored private var waitingForTextNotice: UUID?
     @ObservationIgnored private var timerTask: Task<Void, Never>?
     @ObservationIgnored private var sizerTask: Task<Void, Never>?
     /// The latest pending request. It passes the displays actually applied to the next queued request.
@@ -2469,12 +2473,13 @@ public final class SessionModel: Identifiable {
         Task { try? await control.setPreset(preset) }
     }
 
-    public func perform(_ action: RemoteAction) {
-        guard acceptsInput, let actions = session?.capabilities.remoteActions.value else { return }
-        // These go another way than input, which would let go of its keys.
+    @discardableResult
+    public func perform(_ action: RemoteAction) -> Bool {
+        guard acceptsInput, let actions = session?.capabilities.remoteActions.value,
+              actions.supportedActions.contains(action), canChangeWindows() else { return false }
         finishShortcut()
-        cancelLoginPassword()
         Task { try? await actions.perform(action) }
+        return true
     }
 
     /// Raises or lowers the curtain on the remote machine's own screen. `features.isCurtained`
@@ -2647,6 +2652,7 @@ public final class SessionModel: Identifiable {
     /// they are, and so does a modifier that is on.
     public func setTrackpadInKeyboard(_ shown: Bool) {
         guard uiState.isKeyboardRequested, uiState.wantsTrackpadInKeyboard != shown else { return }
+        if shown { commitMarkedText() }
         // With the keyboard back no finger can stop the pointer there.
         if !shown, deckTrackpad.stopGlide() { scheduleTimer() }
         uiState.wantsTrackpadInKeyboard = shown
@@ -3543,6 +3549,7 @@ public final class SessionModel: Identifiable {
             case .input(let event):
                 // Mouse, Pencil and finger clicks share this path. Hover and cancelled touches do not press.
                 if case .pointer(let pointer) = event, !pointer.buttons.isEmpty {
+                    if fileDrags.holdsRemotePointer { continue }
                     if !pressed, !fromDeck { settleTouches() }
                     pressed = true
                 }
@@ -3692,7 +3699,12 @@ public final class SessionModel: Identifiable {
 
     /// Live dictation while it runs, or after it has failed until the failure is dismissed.
     public private(set) var dictation: DictationState? {
-        didSet { if dictationPhase != dictation?.phase { dictationPhase = dictation?.phase } }
+        didSet {
+            if dictationPhase != dictation?.phase {
+                dictationPhase = dictation?.phase
+                if !isDictating || dictationPhase == .finishing { dismissWaitingForText() }
+            }
+        }
     }
     /// ``dictation``'s phase, kept apart so that the session's controls are not drawn again at every
     /// word heard.
@@ -3853,10 +3865,22 @@ public final class SessionModel: Identifiable {
 
     // MARK: Keyboard input
 
+    /// A flick from before typing must not move the focus out from under the keyboard.
+    public func beginComposingText() {
+        guard desktopKind == .omarchy else { return }
+        stopPointerGlide()
+    }
+
+    private func stopPointerGlide() {
+        let stageWasGliding = stageTrackpad.stopGlide()
+        if deckTrackpad.stopGlide() || stageWasGliding { scheduleTimer() }
+    }
+
     /// Text from the software keyboard, an input method or dictation.
-    public func insertText(_ text: String) {
+    public func insertText(_ text: String, completingComposition: Bool = false) {
         guard acceptsInput, !text.isEmpty else { return }
-        settleTouches()
+        beginComposingText()
+        if !completingComposition { settleTouches() }
         type(text)
     }
 
@@ -3899,11 +3923,11 @@ public final class SessionModel: Identifiable {
             return false
         }
         settleTouches()
-        return press(shortcut)
+        press(shortcut)
+        return true
     }
 
-    @discardableResult
-    private func press(_ shortcut: Shortcut) -> Bool {
+    private func press(_ shortcut: Shortcut) {
         sendWhatWaits()
         let chord: (press: [InputEvent], release: [InputEvent]), modifiersUp: [InputEvent]
         if let active = activeShortcut, active.keepsControl, shortcut.modifiers == .leftControl {
@@ -3925,7 +3949,6 @@ public final class SessionModel: Identifiable {
             keepsControl: desktopKind == .mac && shortcut.modifiers == .leftControl && !keyboard.modifiers.hasControl && modifiersUp.count == 1
         ))
         if ["system.spaceLeft", "system.spaceRight"].contains(shortcut.id) { explainStepsIfOff() }
-        return true
     }
 
     /// Pressed twice within about 0.35 seconds, Control starts Dictation on a Mac, also with an arrow
@@ -4362,7 +4385,7 @@ public final class SessionModel: Identifiable {
 
     /// Waits until the remote machine takes what is typed, waking its displays if they sleep, which they do half
     /// a minute after a lock screen was last touched.
-    private func wakeRemote(for turn: Int) async -> Bool {
+    private func wakeRemote(for turn: PasswordTurn) async -> Bool {
         guard session?.isTakingInput == false else { return true }
         tapShift()
         for _ in 0..<Self.mostLooksAtWaking {
@@ -4375,7 +4398,7 @@ public final class SessionModel: Identifiable {
 
     /// Asks the Mac about its lock screen, and gets that ready for a password if it is up. `nil` without a clear
     /// answer.
-    private func readyLockScreen(as user: String, for turn: Int) async -> ScreenLock? {
+    private func readyLockScreen(as user: String, for turn: PasswordTurn) async -> ScreenLock? {
         var changes = lockedScreenChanges
         var lock = await macDesk.screenLock(for: user, within: Self.lockPatience)
         // What the Mac said meanwhile is newer than its answer.
@@ -4400,7 +4423,7 @@ public final class SessionModel: Identifiable {
 
     /// The same for a Mac that can't be asked. It says when its field goes and comes back, but not that it was
     /// there already when this session connected. Returns whether the field seems ready.
-    private func readyLockScreenUnasked(for turn: Int) async -> Bool {
+    private func readyLockScreenUnasked(for turn: PasswordTurn) async -> Bool {
         guard isRemoteScreenLocked else { return true }
         tapShift()
         var notices = secureInputNotices, quiet = 0
@@ -4416,7 +4439,7 @@ public final class SessionModel: Identifiable {
 
     /// Whether the Mac asks for the password it was offered, asked right before typing it. `nil` without a clear
     /// answer.
-    private func stillAsks(for reason: UnlockOffer.Reason, as user: String, turn: Int) async -> Bool? {
+    private func stillAsks(for reason: UnlockOffer.Reason, as user: String, turn: PasswordTurn) async -> Bool? {
         switch await readyLockScreen(as: user, for: turn) {
         case .asking: true
         case .field: reason == .passwordField
@@ -4428,14 +4451,14 @@ public final class SessionModel: Identifiable {
     }
 
     /// Starts typing the computer's own password, unless that is under way. Tapping twice types it once.
-    private func beginLoginPassword() -> Int? {
+    private func beginLoginPassword(answersOffer: Bool) -> PasswordTurn? {
         guard loginPasswordTurn == nil else { return nil }
-        loginPasswordTurns += 1
-        loginPasswordTurn = loginPasswordTurns
-        return loginPasswordTurns
+        let turn = PasswordTurn(answersOffer: answersOffer)
+        loginPasswordTurn = turn
+        return turn
     }
 
-    private func endLoginPassword(_ turn: Int) {
+    private func endLoginPassword(_ turn: PasswordTurn) {
         if loginPasswordTurn == turn { cancelLoginPassword() }
     }
 
@@ -4444,6 +4467,7 @@ public final class SessionModel: Identifiable {
         guard loginPasswordTurn != nil else { return }
         loginPasswordTurn = nil
         isWaitingToTypePassword = false
+        dismissWaitingForText()
     }
 
     /// The ``unlockOffer`` was taken. Types the password as ``pasteLoginPassword()`` does, but only if the Mac
@@ -4453,7 +4477,7 @@ public final class SessionModel: Identifiable {
     ///
     /// The user of a Hyprland desktop is asked for the password the first time.
     public func answerUnlockOffer() {
-        guard unlockOffer != nil, let turn = beginLoginPassword() else { return }
+        guard unlockOffer != nil, let turn = beginLoginPassword(answersOffer: true) else { return }
         // Of a Hyprland desktop, whose password isn't the remote desktop's.
         let desktopUser = lockedUser, user = desktopUser ?? prompts.loginUsername
         unlockAnswer = Task { [weak self] in
@@ -4530,7 +4554,7 @@ public final class SessionModel: Identifiable {
         isLockScreenPasswordTyped = false
     }
 
-    private func hyprlandPassword(of user: String, for turn: Int) async -> String? {
+    private func hyprlandPassword(of user: String, for turn: PasswordTurn) async -> String? {
         await prompts.lockScreenPassword(of: user) { [weak self] password in
             guard let self, self.loginPasswordTurn == turn else { return nil }
             self.isWaitingToTypePassword = true
@@ -4543,7 +4567,7 @@ public final class SessionModel: Identifiable {
 
     /// Whether the lock screen of `user`'s desktop is up and takes a password, asked right before typing it. Not
     /// while one entered there is being checked: it may be about to unlock. `nil` without a clear answer.
-    private func hyprlandStillAsks(as user: String, for turn: Int) async -> Bool? {
+    private func hyprlandStillAsks(as user: String, for turn: PasswordTurn) async -> Bool? {
         for _ in 0..<Self.mostLooksAtCheck {
             let lock = await desk.lock(thoroughly: true, within: HyprlandDesk.lockPatience)
             guard loginPasswordTurn == turn else { return nil }
@@ -4579,7 +4603,7 @@ public final class SessionModel: Identifiable {
             isPasswordRequestAnswered = false
             return answerUnlockOffer()
         }
-        guard hasLoginPassword, let turn = beginLoginPassword() else { return }
+        guard hasLoginPassword, let turn = beginLoginPassword(answersOffer: false) else { return }
         let user = prompts.loginUsername
         Task { [weak self] in
             let password = await self?.prompts.loginPassword()
@@ -4655,6 +4679,7 @@ public final class SessionModel: Identifiable {
             let paste = pastesOnTheirWay.removeFirst()
             guard paste.attempt == attempt, acceptsInput else { continue }
             if hasArrived {
+                if !isPasteOnItsWay { dismissWaitingForText() }
                 for event in paste.keys { transmit(event, isSecret: false) }
             } else {
                 show(SessionBanner(
@@ -4730,20 +4755,18 @@ public final class SessionModel: Identifiable {
     }
 
     private func deliver(_ event: InputEvent, isSecret: Bool = false, isByPerson: Bool = true) {
-        if isByPerson, event.actsOnRemote { noteAction() }
+        // While a file drag holds a remote button, even a move from here would release it.
+        if case .pointer = event, fileDrags.holdsRemotePointer { return }
+        // On Hyprland even pointing at another window can give it the focus.
+        if isByPerson, event.actsOnRemote(on: desktopKind) {
+            noteAction()
+            cancelLoginPassword()
+        }
         finishShortcut()
-        if isByPerson, event.actsOnRemote { cancelLoginPassword() }
         switch event {
-        case .pointer(let pointer):
-            // While a drag of this device's files is over the picture, its place is the pointer's
-            // and the back end holds the button down for it. A pointer event from here would let
-            // go of it on the remote machine.
-            if fileDrags.holdsRemotePointer { return }
-            fileDrags.pointerEventWillBeSent(pointer)
-        case .releaseAll:
-            fileDrags.allInputReleased()
-        default:
-            break
+        case .pointer(let pointer): fileDrags.pointerEventWillBeSent(pointer)
+        case .releaseAll: fileDrags.allInputReleased()
+        default: break
         }
         noteForSpaces(event)
         if isPasteOnItsWay {
@@ -4756,16 +4779,32 @@ public final class SessionModel: Identifiable {
     /// SSH and keystrokes travel separately. Never replay a command after waiting for text:
     /// it could act on a different window.
     private func canChangeWindows() -> Bool {
-        if !isPasteOnItsWay, session?.input.hasHeldInput == false, !commitMarkedText() {
-            inputRevision += 1
-            return true
+        let message: String
+        switch dictationPhase {
+        case .starting, .listening:
+            message = String(localized: "Stop dictation, then try again.", bundle: #bundle)
+        case .finishing:
+            message = String(localized: "Wait for dictation to finish, then try again.", bundle: #bundle)
+        case nil, .failed:
+            // An action calls off Unlock. An explicit Login Password waits for the chosen field.
+            if loginPasswordTurn?.answersOffer != false, !isPasteOnItsWay, session?.input.hasHeldInput == false, !commitMarkedText() {
+                cancelLoginPassword()
+                dismissWaitingForText()
+                inputRevision += 1
+                return true
+            }
+            message = String(localized: "Wait for typing or pasting to finish, then try again.", bundle: #bundle)
         }
-        show(SessionBanner(
-            kind: .information,
-            title: String(localized: "Waiting for Text", bundle: #bundle),
-            message: String(localized: "Wait for typing or pasting to finish, then try again.", bundle: #bundle)
-        ))
+        let notice = SessionBanner(kind: .information, title: String(localized: "Waiting for Text", bundle: #bundle), message: message)
+        waitingForTextNotice = notice.id
+        show(notice)
         return false
+    }
+
+    private func dismissWaitingForText() {
+        guard let waitingForTextNotice else { return }
+        self.waitingForTextNotice = nil
+        if banner?.id == waitingForTextNotice { dismissBanner() }
     }
 
     private func noteAction() {
@@ -5022,10 +5061,10 @@ extension ConnectionFailure {
 private extension InputEvent {
     /// A person who does this has something else in mind than waiting for a password to be typed. The pointer may
     /// just pass over, and keys are let go of for many reasons.
-    var actsOnRemote: Bool {
+    func actsOnRemote(on desktop: DesktopKind) -> Bool {
         switch self {
         case .key(let key): key.phase == .down
-        case .pointer(let pointer): !pointer.buttons.isEmpty
+        case .pointer(let pointer): desktop == .omarchy || !pointer.buttons.isEmpty
         case .text, .gesture, .touch: true
         case .scroll, .releaseAll: false
         }

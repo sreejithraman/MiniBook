@@ -243,7 +243,7 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
             let zoom = Int((session.uiState.viewport.magnification * 100).rounded())
             let mode = session.uiState.inputMode == .touch ? "touch mode" : "trackpad mode"
             let display = session.selectedDisplay.map { "display \($0.pixelSize.width)×\($0.pixelSize.height)" } ?? "no display"
-            return "\(status), \(mode), zoom \(zoom) %, \(display), \(session.inputTally.summary), \(session.clipboard.sendCount) clipboard sends, \(isFirstResponder ? "has keyboard focus" : "no keyboard focus")"
+            return "\(status), \(mode), zoom \(zoom) %, \(display), \(session.inputTally.summary), \(session.inputTally.deletes) deletes, \(session.clipboard.sendCount) clipboard sends, \(isFirstResponder ? "has keyboard focus" : "no keyboard focus")"
         }
         set {}
     }
@@ -506,7 +506,7 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
     }
 
     private func leaveKeyboard() {
-        if let text = takeMarkedText() { session?.insertText(text) }
+        if let text = takeMarkedText() { session?.insertText(text, completingComposition: true) }
         placeholder = PlaceholderText()
     }
 
@@ -587,16 +587,17 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
             lastHardwareText = nil
             return
         }
-        send(placeholder.insert(text))
+        let completes = placeholder.markedRange != nil
+        send(placeholder.insert(text), completingComposition: completes)
     }
 
     func deleteBackward() {
         send(placeholder.delete())
     }
 
-    func send(_ edit: PlaceholderText.Edit) {
+    func send(_ edit: PlaceholderText.Edit, completingComposition: Bool = false) {
         for _ in 0..<edit.deletions { session?.deleteBackward() }
-        if !edit.text.isEmpty { session?.insertText(edit.text) }
+        if !edit.text.isEmpty { session?.insertText(edit.text, completingComposition: completingComposition) }
         document.revision = session?.inputRevision
     }
 

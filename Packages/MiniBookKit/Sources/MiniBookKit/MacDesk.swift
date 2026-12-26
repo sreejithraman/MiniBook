@@ -544,13 +544,12 @@ public final class MacDesk: Desk {
     /// Brings an app to the front. Shown at once: over a slow connection the answer is too late to
     /// feel like a button.
     func activate(_ app: MacState.App.ID) {
-        bringForward(app, endsTrip: true)
+        if bringForward(app) { endTrip() }
     }
 
     @discardableResult
-    private func bringForward(_ app: MacState.App.ID, endsTrip: Bool = false) -> Bool {
+    private func bringForward(_ app: MacState.App.ID) -> Bool {
         guard MacCommand.isBundleID(app), state != nil, beforeWindowChange?() != false else { return false }
-        if endsTrip { endTrip() }
         state?.frontApp = app
         if let index = state?.apps.firstIndex(where: { $0.id == app }) { state?.apps[index].isHidden = false }
         request(.activate(app))
@@ -866,7 +865,13 @@ public final class MacDesk: Desk {
             return
         }
         // Control-arrows travel in order with the other keys. Bringing an app forward uses SSH.
-        if app != nil || !map.canStep, beforeWindowChange?() == false { return }
+        switch map.route(to: space, for: app) {
+        case nil: break
+        case .steps, .here:
+            if app != nil, beforeWindowChange?() == false { return }
+        case .app:
+            guard beforeWindowChange?() != false else { return }
+        }
         destination = space
         passenger = app
         isFindingWay = true

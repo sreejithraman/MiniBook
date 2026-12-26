@@ -34,10 +34,11 @@ extension InputCaptureView: UITextInput {
     }
 
     func replace(_ range: UITextRange, withText text: String) {
-        guard let range = current(range),
-              // Dictation adds words, and never swaps the last one without saying which.
-              let edit = placeholder.replace(range, with: text, corrects: textInputMode?.primaryLanguage != "dictation") else { return }
-        send(edit)
+        guard let range = current(range) else { return }
+        let completes = range == placeholder.markedRange
+        // Dictation adds words, and never swaps the last one without saying which.
+        guard let edit = placeholder.replace(range, with: text, corrects: textInputMode?.primaryLanguage != "dictation") else { return }
+        send(edit, completingComposition: completes)
     }
 
     var selectedTextRange: UITextRange? {
@@ -52,11 +53,12 @@ extension InputCaptureView: UITextInput {
     }
     func setMarkedText(_ markedText: String?, selectedRange: NSRange) {
         let text = markedText ?? ""
+        if !text.isEmpty { session?.beginComposingText() }
         let selection = Range(selectedRange, in: text).map { text.distance(from: text.startIndex, to: $0.lowerBound)..<text.distance(from: text.startIndex, to: $0.upperBound) }
         placeholder.mark(text, selecting: selection)
     }
 
-    func unmarkText() { send(placeholder.unmark()) }
+    func unmarkText() { send(placeholder.unmark(), completingComposition: true) }
 
     var beginningOfDocument: UITextPosition { Position(0, in: placeholder.id) }
     var endOfDocument: UITextPosition { Position(placeholder.count, in: placeholder.id) }

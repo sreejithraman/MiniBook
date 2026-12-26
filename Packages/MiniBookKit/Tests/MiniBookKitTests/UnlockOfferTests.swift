@@ -198,7 +198,13 @@ import Testing
         session.simulateNotice(.remoteSecureInput(true))
         try await waitUntil { model.unlockOffer != nil }
         session.simulateTakingInput(false)
-        if isByHand { model.pasteLoginPassword() } else { model.answerUnlockOffer() }
+        if isByHand {
+            model.pasteLoginPassword()
+            #expect(model.run(.remoteAction(.launchpad)) == .disabled)
+            #expect(model.banner?.title == "Waiting for Text")
+        } else {
+            model.answerUnlockOffer()
+        }
         for _ in 0..<SessionModel.mostLooksAtWaking {
             try await waitUntil { clock.waits(for: SessionModel.fieldInterval) == 1 }
             #expect(model.isWaitingToTypePassword)
@@ -209,6 +215,13 @@ import Testing
         #expect(text(sentTo: session).isEmpty)
         #expect(model.unlockOffer != nil && !model.isWaitingToTypePassword)
         #expect((model.banner != nil) == isByHand)
+        if isByHand {
+            #expect(model.banner?.title == "Password Not Typed" && session.performedActions.isEmpty)
+            session.simulateTakingInput(true)
+            #expect(model.run(.remoteAction(.launchpad)) == .done)
+            try await waitUntil { !session.performedActions.isEmpty }
+            #expect(session.performedActions == [.launchpad])
+        }
     }
 
     /// As a Mac locks, its password field can lose focus and get it back within a millisecond.

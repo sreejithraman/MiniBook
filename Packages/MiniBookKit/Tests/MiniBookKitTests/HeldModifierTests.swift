@@ -484,6 +484,31 @@ import Testing
         #expect(deck.down.isEmpty)
     }
 
+    @Test func switchingToTheTrackpadSettlesTextBeforeAPendingCommand() async throws {
+        let deck = try await Deck(docked: false)
+        let model = deck.model
+        defer { model.disconnect() }
+        model.setInputPanel(.systemKeyboard)
+        var text = PlaceholderText()
+        text.mark("q")
+        model.takeMarkedText = { text.unmark().text }
+        model.touchAccessoryKey(.leftCommand, .began)
+        model.setTrackpadInKeyboard(true)
+        #expect(deck.session.receivedInput.first == .text("q") && text.markedRange == nil)
+        model.touchAccessoryKey(.leftCommand, .cancelled)
+        #expect(deck.down.isEmpty)
+    }
+
+    @Test func aCandidateReplacesTheMarkBeforeANewerModifierTakesEffect() async throws {
+        let deck = try await Deck(docked: false)
+        let model = deck.model
+        defer { model.disconnect() }
+        model.touchAccessoryKey(.leftCommand, .began)
+        model.insertText("q", completingComposition: true)
+        model.touchAccessoryKey(.leftCommand, .cancelled)
+        #expect(deck.session.receivedInput == [.text("q")] && deck.down.isEmpty)
+    }
+
     @Test func scrollingFromAModifierLeavesTheCompositionAlone() async throws {
         let deck = try await Deck(docked: false)
         let model = deck.model

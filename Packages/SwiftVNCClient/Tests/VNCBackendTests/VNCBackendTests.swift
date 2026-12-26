@@ -442,6 +442,26 @@ private func until(_ what: String, timeout: Duration = .seconds(30), _ condition
         await session.disconnect()
     }
 
+    @Test func inputDuringTheFlushFollowsAllHeldKeys() async throws {
+        let transport = ScriptedTransport { end, _ in ScriptedServer(end: end, version: "RFB 003.889\n") }
+        var backend = VNCBackend()
+        backend.inputSettlingTimeForMacs = .milliseconds(500)
+        let session = try await backend.connect(ConnectionRequest(transport: transport, prompts: StaticPromptHandler(username: "", password: "")))
+        let core = try #require(session.input as? VNCSessionCore)
+        let server = transport.latest
+        session.input.send(.key(KeyEvent(key: .a, characters: "a", charactersIgnoringModifiers: "a", phase: .down)))
+        core.shared.withLock { state in
+            state.heldInput.insert({ [weak core] _ in
+                core?.send(.text("b"))
+                _ = core?.setSuspended(true)
+            }, at: 0)
+        }
+        await until("the held press, later typing and suspension release") { server.recorded.withLock { $0.keys.count >= 4 } }
+        #expect(server.recorded.withLock { $0.keys }.map(\.keysym) == [0x61, 0x62, 0x62, 0x61])
+        #expect(!session.input.hasHeldInput)
+        await session.disconnect()
+    }
+
     /// A Mac drops input for a while after a login; input from then is held and sent in order.
     @Test func inputToAMacWaitsUntilItListens() async throws {
         let transport = ScriptedTransport { end, _ in ScriptedServer(end: end, version: "RFB 003.889\n") }
