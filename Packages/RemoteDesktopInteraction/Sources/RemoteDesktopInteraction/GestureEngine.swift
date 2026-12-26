@@ -699,11 +699,10 @@ struct GestureEngine: Sendable, Hashable {
             let together = centroid.distance(to: gesture.startCentroid)
             let apart = abs(spacing - gesture.startSpacing)
             let zoomsView = !configuration.forwardsGestures || configuration.pinchZoomsView
-            // One finger often sets off before the other in a scroll too, which looks like a pinch at first. Not
-            // where one had been resting: undecided, that would be a drag or a click of its own on lifting.
+            // One finger often sets off before the other in a scroll too, which looks like a pinch at first.
             let first = a - gesture.startA, second = b - gesture.startB
             let goSameWay = first.dx * second.dx + first.dy * second.dy > 0 && min(first.length, second.length) >= 2
-            let isUnclear = zoomsView && apart > together * 1.2 && pinch < (goSameWay && gesture.rested == nil ? 2 : 1)
+            let isUnclear = zoomsView && apart > together * 1.2 && pinch < (goSameWay ? 2 : 1)
             if max(scroll, pinch, rotate) >= 1, !isUnclear {
                 // Not a tap after all: an earlier tap's click is due now.
                 if configuration.forwardsGestures { firePendingSecondaryClick(&context, &out) }
@@ -821,10 +820,12 @@ struct GestureEngine: Sendable, Hashable {
     }
 
     /// Two fingers that came to nothing leave a long press as it was, whichever lifts first: the other only
-    /// brushed the surface. The finger that rested can still drag, or click where it is by lifting.
+    /// brushed the surface. The finger that rested can still drag, or click where it is by lifting. Not after
+    /// they moved apart as in a pinch, only too little to tell it from a scroll: that comes to nothing.
     private mutating func resumeLongPress(before lift: TouchSample, _ context: inout InteractionContext, _ out: inout [InteractionEffect]) {
         guard case .twoFinger(let gesture) = state, gesture.latch == .undecided, gesture.contains(lift.id),
-              let finger = gesture.rested, let location = touches[finger.id]
+              let finger = gesture.rested, let location = touches[finger.id],
+              abs(gesture.lastSpacing - gesture.startSpacing) < configuration.twoFingerPinchThreshold
         else { return }
         state = .longPressed(finger)
         // What it did meanwhile.

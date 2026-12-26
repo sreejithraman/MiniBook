@@ -421,7 +421,7 @@ private func twoUp<I: GestureInterpreter>(
         check(&trackpad)
     }
 
-    /// A hand drifts as it pinches. A finger that rested first is no late starter of a scroll.
+    /// A hand drifts as it pinches, so for a while this could still be a scroll.
     @Test(arguments: [true, false], [true, false]) func aShortPinchAfterALongPressNeitherDragsNorClicks(rightRests: Bool, rightLiftsFirst: Bool) {
         func check(_ rig: inout Rig<some GestureInterpreter>) {
             let right = rightRests ? 0 : 1, left = rightRests ? 1 : 0
@@ -435,7 +435,6 @@ private func twoUp<I: GestureInterpreter>(
             rig.up(rightLiftsFirst ? right : left, rightLiftsFirst ? 230 : 103, 150, at: 0.7)
             rig.up(rightLiftsFirst ? left : right, rightLiftsFirst ? 103 : 230, 150, at: 0.72)
             #expect(rig.log.pointers.allSatisfy { $0.buttons.isEmpty })
-            #expect(rig.log.changesViewport)
             #expect(rig.interpreter.isIdle)
         }
         var touch = Rig(TouchInterpreter()), trackpad = Rig(TrackpadInterpreter())
@@ -446,27 +445,37 @@ private func twoUp<I: GestureInterpreter>(
     /// The finger in front is reported first, so for a moment only it seems to move.
     @Test(arguments: [false, true], [[(3.0, 14.0), (17, 28), (31, 42)], [(3, 14), (5, 30), (19, 44), (33, 58)]])
     func aScrollWhoseFingersSetOffOneAfterTheOtherScrolls(isVertical: Bool, moves: [(Double, Double)]) {
-        func check(_ rig: inout Rig<some GestureInterpreter>) {
+        func check(_ rig: inout Rig<some GestureInterpreter>, rests: Int?) {
             let viewport = rig.context.viewport
-            func send(_ phase: TouchSample.Phase, _ first: Double, _ second: Double, _ time: Double) {
-                rig.send([
-                    isVertical ? sample(0, phase, 150, 100 + first, time) : sample(0, phase, 100 + first, 150, time),
-                    isVertical ? sample(1, phase, 150, 200 + second, time) : sample(1, phase, 200 + second, 150, time),
-                ])
+            func finger(_ id: Int, _ phase: TouchSample.Phase, _ along: Double, _ time: Double) -> TouchSample {
+                let place = Double(100 * (id + 1)) + along
+                return isVertical ? sample(id, phase, 150, place, time) : sample(id, phase, place, 150, time)
             }
-            send(.began, 0, 0, 0)
+            func send(_ phase: TouchSample.Phase, _ first: Double, _ second: Double, _ time: Double) {
+                rig.send([finger(0, phase, first, time), finger(1, phase, second, time)])
+            }
+            if let rests {
+                rig.send([finger(rests, .began, 0, -0.6)])
+                rig.advance(to: -0.1)
+                rig.send([finger(1 - rests, .began, 0, 0)])
+            } else {
+                send(.began, 0, 0, 0)
+            }
             for (index, move) in moves.enumerated() { send(.moved, move.0, move.1, Double(index + 1) * 0.016) }
             #expect(rig.log.scrolls.first?.phase == .began)
             #expect(rig.context.viewport == viewport, "it zoomed")
+            #expect(rig.log.pointers.allSatisfy { $0.buttons.isEmpty })
             send(.ended, moves.last!.0, moves.last!.1, 0.4)
             #expect(rig.interpreter.isIdle)
         }
         var configuration = GestureConfiguration()
         configuration.forwardsGestures = true
         configuration.pinchZoomsView = true
-        var touch = Rig(TouchInterpreter()), trackpad = Rig(TrackpadInterpreter(configuration: configuration, zoomAnchor: .pointer))
-        check(&touch)
-        check(&trackpad)
+        for rests in [nil, 0, 1] {
+            var touch = Rig(TouchInterpreter()), trackpad = Rig(TrackpadInterpreter(configuration: configuration, zoomAnchor: .pointer))
+            check(&touch, rests: rests)
+            check(&trackpad, rests: rests)
+        }
     }
 
     /// As the hand leaves after a pinch or a scroll, a finger can touch down again for a moment.
