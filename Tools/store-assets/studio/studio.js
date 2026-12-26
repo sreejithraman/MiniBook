@@ -237,6 +237,12 @@ function setWords(context, { rows, px, line, x, top, ink: chosen, bold }, omarch
   });
 }
 
+/** A canvas as a PNG data URL. */
+const asPNG = async (canvas) => {
+  const file = await canvas.convertToBlob({ type: 'image/png' });
+  return new Promise((done) => { const reader = new FileReader(); reader.onload = () => done(reader.result); reader.readAsDataURL(file); });
+};
+
 /** Makes a picture from pictures.mjs, as a PNG data URL. */
 window.shoot = async ({ size: [width, height], halves, samples, scale }) => {
   const renderer = new THREE.WebGLRenderer({ antialias: false });
@@ -254,8 +260,7 @@ window.shoot = async ({ size: [width, height], halves, samples, scale }) => {
     context.putImageData(await photograph(renderer, context.getImageData(x, y, w, h), { ...scene, ...whole }, [w, h], samples, scale), x, y);
     setWords(context, laid, omarchy);
   }
-  const file = await canvas.convertToBlob({ type: 'image/png' });
-  return new Promise((done) => { const reader = new FileReader(); reader.onload = () => done(reader.result); reader.readAsDataURL(file); });
+  return asPNG(canvas);
 };
 
 // MARK: A strip
@@ -290,10 +295,10 @@ function drawStripCells(context, [x0, y0, w, h], scale, laid, density) {
   context.globalAlpha = 1;
 }
 
+const plainRenderer = () => { const renderer = new THREE.WebGLRenderer({ antialias: false }); renderer.setPixelRatio(1); return renderer; };
 /** Makes a whole strip, from which the frames are cut. Everything is in full-size pixels. */
 window.strip = async ({ full: [W, H], page, shots, words, samples, scale }) => {
-  const renderer = new THREE.WebGLRenderer({ antialias: false });
-  renderer.setPixelRatio(1);
+  let renderer = plainRenderer();
   const width = Math.round(W * scale), height = Math.round(H * scale), canvas = new OffscreenCanvas(width, height), context = canvas.getContext('2d', { alpha: false });
   drawPage(context, page, width, height, scale);
   const laid = [];
@@ -304,7 +309,18 @@ window.strip = async ({ full: [W, H], page, shots, words, samples, scale }) => {
   for (const { area, clip = [0, 0, W, H], fade, ...scene } of shots) {
     // What is off the strip isn't made, but the lens still sees the whole area.
     const [x, y, w, h] = area.map((side) => Math.round(side * scale)), [cx, cy, cw, ch] = clip.map((side) => Math.round(side * scale)), left = Math.max(x, cx, 0), top = Math.max(y, cy, 0), right = Math.min(x + w, cx + cw, width), bottom = Math.min(y + h, cy + ch, height), size = [right - left, bottom - top];
-    const under = context.getImageData(left, top, ...size), over = await photograph(renderer, under, { ...scene, frame: [w, h], crop: [left - x, top - y] }, size, samples, scale);
+    // A strip takes hours at full size, so a lost graphics context costs one shot, not all of them.
+    let over;
+    for (let attempt = 1; !over; attempt++) {
+      try {
+        over = await photograph(renderer, context.getImageData(left, top, ...size), { ...scene, frame: [w, h], crop: [left - x, top - y] }, size, samples, scale);
+      } catch (error) {
+        if (attempt === 5) throw error;
+        await new Promise((done) => setTimeout(done, 5000));
+        renderer.dispose();
+        renderer = plainRenderer();
+      }
+    }
     // A floor ends where its area does: fade it into the page at the sides and the top.
     if (fade) {
       const page = context.getImageData(left, top, ...size), reach = fade * scale;
@@ -323,6 +339,12 @@ window.strip = async ({ full: [W, H], page, shots, words, samples, scale }) => {
     context.textAlign = words[i].align ?? 'left';
     setWords(context, word, words[i].pixel);
   }
-  const file = await canvas.convertToBlob({ type: 'image/png' });
-  return new Promise((done) => { const reader = new FileReader(); reader.onload = () => done(reader.result); reader.readAsDataURL(file); });
+  made = canvas;
+};
+let made;
+/** A part of the finished strip. One at a time, because a whole strip is large to pass on. */
+window.cut = (x, y, width, height) => {
+  const part = new OffscreenCanvas(width, height);
+  part.getContext('2d', { alpha: false }).drawImage(made, x, y, width, height, 0, 0, width, height);
+  return asPNG(part);
 };

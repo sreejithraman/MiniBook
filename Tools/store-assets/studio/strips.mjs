@@ -3,9 +3,10 @@
 //
 // The store's strips: one wide scene each, cut into frames that stand beside each other in the App
 // Store. Sizes and places are in pixels of the whole strip. The Store puts a gap between frames, so
-// the cut leaves GAP out: what crosses it then runs on in a straight line.
+// the cut leaves `gap` out: what crosses it then runs on in a straight line. On the product page the
+// gap is about 7% of an iPhone frame and 3.5% of an iPad's.
 
-export const FRAME = [1320, 2868], GAP = 56;
+export const FRAME = [1320, 2868], GAP = 92;
 const from = (frame) => (frame - 1) * (FRAME[0] + GAP), long = (frames) => frames * FRAME[0] + (frames - 1) * GAP;
 /** The middle of the gap after a frame. */
 const edge = (frame) => from(frame + 1) - GAP / 2;
@@ -14,7 +15,7 @@ const paper = { color: '#ffffff', roughness: 0.55 }, slab = { color: '#1a1b26', 
 const HALF = FRAME[1] / 2;
 
 /** A shot `w` wide and `h` high whose middle is at `x`, `y`; `size` is how many pixels a centimetre has. */
-const shot = (x, y, w, h, size, device, rest = {}) => ({ area: [x - w / 2, y - h / 2, w, h], tall: h / size, room: device.finish === 'night' ? (device.kind === 'duo' ? 'night' : 'night') : (device.kind === 'duo' ? 'desk' : 'day'), device, ...rest });
+const shot = (x, y, w, h, size, device, rest = {}) => ({ area: [x - w / 2, y - h / 2, w, h], tall: h / size, room: device.finish === 'night' ? 'night' : (device.kind === 'duo' ? 'desk' : 'day'), device, ...rest });
 const top = (x, w, size, device, rest) => shot(x, HALF / 2, w, HALF, size, device, rest);
 const low = (x, w, size, device, rest) => shot(x, HALF * 1.5, w, HALF, size, device, rest);
 
@@ -33,7 +34,8 @@ const typing = { open: 122, focus: [0, -2.6, 0] };
 export default {
   // A white band for the Mac over a night band for Omarchy, with the Duos staggered like tiles.
   'strip/bands': {
-    full: [long(8), FRAME[1]],
+    frame: FRAME, gap: GAP, full: [long(8), FRAME[1]],
+    frames: ['mac-and-omarchy', 'laptop', 'spaces', 'keys', 'super', 'sideways', 'widget', 'pocket'],
     page: { bands: true },
     shots: [
       top(edge(1) - 95, 2400, 108, mac('lap-mac', { turn: [20, -16, 0], at: [0, -0.4, 0] }), { floor: paper, fade: 160, fadeTop: false }),
@@ -68,7 +70,8 @@ export default {
   },
   // One day that turns from the Mac's white, through a blue dusk, to Omarchy's night.
   'strip/day': {
-    full: [long(8), FRAME[1]],
+    frame: FRAME, gap: GAP, full: [long(8), FRAME[1]],
+    frames: ['mac-and-omarchy', 'laptop', 'spaces', 'omarchy', 'workspaces', 'super', 'widget', 'pocket'],
     page: { lean: 0.5, stars: 0.42, sky: dusk },
     shots: [
       shot(edge(1) - 145, 1830, 3000, 2076, 150, mac('lap-mac', { turn: [20, -16, 0], at: [0, -0.3, 0] }), { floor: paper, fade: 140 }),
@@ -95,15 +98,16 @@ export default {
   },
   // The iPhone Duo's own: every way it folds, in the same day.
   'strip/duo': (() => {
-    const F = [2007, 2853], G = 85, at = (frame) => (frame - 1) * (F[0] + G), seam = (frame) => at(frame + 1) - G / 2;
+    const F = [2007, 2853], G = 120, at = (frame) => (frame - 1) * (F[0] + G), seam = (frame) => at(frame + 1) - G / 2;
     return {
       frame: F, gap: G, full: [8 * F[0] + 7 * G, F[1]],
+      frames: ['mac-and-omarchy', 'laptop', 'keys', 'trackpad', 'omarchy', 'workspaces', 'open', 'pocket'],
       page: { lean: 0.5, stars: 0.42, sky: dusk },
       shots: [
         shot(seam(1) - 172, 1723, 4100, 2460, 178, mac('lap-mac', { turn: [20, -16, 0], at: [0, -1.85, 0] }), { floor: paper, fade: 140 }),
         shot(seam(3), 1580, 4300, 2700, 186, mac('lap-mac', { open: 98, focus: [0, -2.6, 0.8], turn: [73, -10, 0], at: [0, -1.95, 0] })),
         shot(seam(5) + 60, 1850, 4100, 2126, 186, omarchy('hm-lap-omarchy-map', { turn: [20, 16, 0], at: [0, -0.2, 0] })),
-        shot(at(7) + 1330, 1760, 3600, 2406, 158, { kind: 'duo', screen: 'open-omarchy', finish: 'night', open: 180, tip: 90, turn: [-6, 14, -90], at: [0, 0, 0] }),
+        shot(at(7) + 1330, 1760, 3600, 2406, 158, { kind: 'duo', screen: 'hm-open-omarchy', finish: 'night', open: 180, tip: 90, turn: [-6, 14, -90], at: [0, 0, 0] }),
         shot(at(8) + 1060, 1860, 2000, 1986, 150, { ...closed, ...night, at: [0, -0.6, 3] }),
       ],
       words: [
@@ -120,21 +124,22 @@ export default {
     };
   })(),
   'strip/ipad': (() => {
-    const F = [2752, 2064], G = 80, at = (frame) => (frame - 1) * (F[0] + G), seam = (frame) => at(frame + 1) - G / 2;
+    const F = [2752, 2064], G = 98, at = (frame) => (frame - 1) * (F[0] + G), seam = (frame) => at(frame + 1) - G / 2;
     const pad = (screen, rest) => ({ kind: 'pad', screen, landscape: true, ...rest });
     return {
       frame: F, gap: G, full: [4 * F[0] + 3 * G, F[1]],
+      frames: ['mac-and-omarchy', 'spaces', 'omarchy', 'workspaces'],
       page: { lean: 0.5, stars: 0.42, sky: dusk },
       shots: [
         shot(seam(1) + 60, 1130, 3400, 2064, 92, pad('pad-mac-map', { turn: [4, -14, 0], at: [0, -0.6, 0] })),
         shot(seam(3) + 60, 1130, 3400, 2064, 92, pad('hm-pad-omarchy-map', { ...night, turn: [4, 14, 0], at: [0, -0.6, 0] })),
       ],
       words: [
-        say('Control\nyour Mac.', at(1) + 130, 640, 230),
-        say('And\nOmarchy.', at(1) + 130, 1130, 230, { ...lime, ink: '#3f7a12', bold: 0.028 }),
-        say('Every Space,\nat the side.', at(2) + 1560, 760, 190, white),
-        say('Omarchy.\nTiles\nand all.', at(3) + 130, 640, 220, lime),
-        say('Your\nworkspaces,\non one map.', at(4) + 1560, 640, 190, white),
+        say('Control\nyour Mac.', at(1) + 130, 380, 320),
+        say('And\nOmarchy.', at(1) + 130, 1055, 316, { ...lime, ink: '#3f7a12', bold: 0.028 }),
+        say('Every\nSpace, at\nthe side.', at(2) + 1430, 610, 270, white),
+        say('Omarchy.\nTiles\nand all.', at(3) + 130, 550, 310, lime),
+        say('Your\nworkspaces,\non one map.', at(4) + 1425, 670, 230, white),
       ],
     };
   })(),

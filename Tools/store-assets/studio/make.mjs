@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // node make.mjs <captures folder> <output folder> [--draft] [name…]
-// Photographs the devices in pictures.mjs with a path tracer, and sets the words over them. A name
-// is a picture's, or the start of some ("iphone"). A draft is 0.4 of the size, and
-// goes in the output folder's drafts/.
+// Photographs the devices in pictures.mjs and strips.mjs with a path tracer, and sets the words over
+// them. A name is a picture's, or the start of some ("iphone"). A strip's frames go in a folder of
+// its name. A draft is 0.4 of the size (or SCALE), and goes in the output folder's drafts/. SAMPLES
+// is how long the tracer works on a pixel.
 // Scripts/store-assets.sh studio runs this.
 
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
@@ -46,16 +47,21 @@ const server = createServer(async (request, response) => {
 }).listen(0, '127.0.0.1');
 await new Promise((ready) => server.once('listening', ready));
 
-/** Makes one picture in a browser of its own: the tracer's memory is not given back in one page. */
+/** Makes one picture, and a strip's frames, in a browser of its own: the tracer's memory is not given back in one page. */
 async function make(picture, size, scale) {
-  const browser = await puppeteer.launch({ executablePath: chrome, args: ['--use-angle=metal', '--ignore-gpu-blocklist', '--force-color-profile=srgb'], protocolTimeout: 3_600_000 });
+  const browser = await puppeteer.launch({ executablePath: chrome, args: ['--use-angle=metal', '--ignore-gpu-blocklist', '--force-color-profile=srgb'], protocolTimeout: 4 * 3_600_000 });
   try {
     const page = await browser.newPage();
     page.on('pageerror', (error) => console.log(`    ${error.message}`));
     await page.goto(`http://127.0.0.1:${server.address().port}/`);
     await page.waitForFunction('window.shoot');
-    const png = await page.evaluate((spec) => (spec.shots ? window.strip(spec) : window.shoot(spec)), { ...picture, size, scale, samples: Number(process.env.SAMPLES) || (draft ? 60 : 240) });
-    return Buffer.from(png.split(',')[1], 'base64');
+    const spec = { ...picture, size, scale, samples: Number(process.env.SAMPLES) || (draft ? 60 : 240) }, bytes = (png) => Buffer.from(png.split(',')[1], 'base64');
+    if (!picture.shots) return { '': bytes(await page.evaluate((spec) => window.shoot(spec), spec)) };
+    await page.evaluate((spec) => window.strip(spec), spec);
+    const cut = async (...part) => bytes(await page.evaluate((...part) => window.cut(...part), ...part.map((side) => Math.round(side * scale))));
+    const made = { '': await cut(0, 0, ...picture.full) }, [width, height] = picture.frame;
+    for (const [i, name] of picture.frames.entries()) made[`/${String(i + 1).padStart(2, '0')}-${name}`] = await cut(i * (width + picture.gap), 0, width, height);
+    return made;
   } finally {
     // Chrome can hang on quitting after a long trace, and it has nothing left to save.
     browser.process().kill('SIGKILL');
@@ -64,18 +70,20 @@ async function make(picture, size, scale) {
 
 for (const [name, picture] of wanted) {
   const started = Date.now(), scale = draft ? Number(process.env.SCALE) || 0.4 : 1, size = (picture.size ?? picture.full).map((side) => Math.round(side * scale));
-  let png;
-  for (let attempt = 1; !png; attempt++) {
+  let made;
+  for (let attempt = 1; !made; attempt++) {
     try {
-      png = await make(picture, size, scale);
+      made = await make(picture, size, scale);
     } catch (error) {
       if (attempt === 4) throw error;
       console.log(`    ${name}: ${error.message}. Trying again.`);
     }
   }
-  const file = path.join(output, draft ? 'drafts' : '', `${name}.png`);
-  await mkdir(path.dirname(file), { recursive: true });
-  await writeFile(file, png);
-  console.log(`    ${file}  ${size.join('×')}  ${Math.round((Date.now() - started) / 1000)} s`);
+  const file = path.join(output, draft ? 'drafts' : '', name);
+  for (const [part, png] of Object.entries(made)) {
+    await mkdir(path.dirname(file + part), { recursive: true });
+    await writeFile(`${file}${part}.png`, png);
+  }
+  console.log(`    ${file}.png  ${size.join('×')}  ${Math.round((Date.now() - started) / 1000)} s`);
 }
 process.exit(0);

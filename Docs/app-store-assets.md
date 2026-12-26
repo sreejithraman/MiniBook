@@ -26,16 +26,38 @@ showing a real capture, and sets a few words beside them. The finished pictures 
 - Each half has its own device with its own real screen. Never split one screen between two
   computers. The last Duo is closed, so the seam can run through it.
 - The first picture of each set has to say "Mac and Omarchy" at the size of a search result.
-- Scenes and words are in `Tools/store-assets/studio/pictures.mjs`. Try a change with
+- Scenes and words of these are in `Tools/store-assets/studio/pictures.mjs`. Try a change with
   `studio --draft <name>`, which takes about a minute and goes in `studio/drafts/`. The studio needs
   Node 22.12 or later and Google Chrome.
 - The Spaces map, Omarchy's workspaces and the app switcher came with 1.2.0. Don't put these
   pictures on an earlier version.
 
+### Strips
+
+A strip is one wide scene, cut into frames that stand beside each other in the App Store, so a
+device can cross from one screenshot to the next. Strips are in
+`Tools/store-assets/studio/strips.mjs`. `studio strip/<name>` makes the whole scene in
+`studio/strip/<name>.png` and its frames, at the size to upload, in `studio/strip/<name>/`.
+
+| Strip | Frames | Size of a frame |
+|---|---|---|
+| `strip/day` | 8 for iPhone, from the Mac's white to Omarchy's night | 1320 × 2868 |
+| `strip/bands` | 8 for iPhone, the Mac's band over Omarchy's | 1320 × 2868 |
+| `strip/duo` | 8 for iPhone Duo | 2007 × 2853 |
+| `strip/ipad` | 4 for iPad | 2752 × 2064 |
+
+- The Store shows a gap between screenshots. Each strip leaves its `gap` out between frames, so a
+  crossing device runs on in a straight line. Upload a strip's frames in order and all together.
+- A device and its one screen can cross a gap. Words, labels and logos can't. Each frame also has to
+  make sense alone, and the first three have to work at the size of a search result.
+- `SAMPLES` sets how long the tracer works on each pixel, 240 at full size and 60 in a draft.
+  `SCALE` sets a draft's size, 0.4 at first. `SCALE=0.2 SAMPLES=6` is enough to judge a layout. At
+  full size, an iPhone or iPhone Duo strip takes more than an hour.
+
 ### Captures for the studio
 
 They are real sessions, brought to the picture with `direct`, `cue` (first `cue launch`) and `shot`, and go in
-`captures/studio/` under the names `pictures.mjs` uses. The desktop fills the screen, with no black
+`captures/studio/` under the names `pictures.mjs` and `strips.mjs` use. The desktop fills the screen, with no black
 around it:
 
 - Turn on Full Screen and fold the toolbar. A drag can move the toolbar, so launch with
