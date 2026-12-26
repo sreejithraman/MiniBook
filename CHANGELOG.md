@@ -6,13 +6,6 @@ made from the section for its version, so write entries as plain text for tester
 
 ## 1.3.0
 
-- Turning the device no longer restarts the picture of a Linux desktop whose monitor keeps its size.
-- On Omarchy, the modifier keys say ctrl, alt and super, and so does the button that goes back to them.
-- On Omarchy, the toolbar's button for the keys it has no room for has a keyboard on it in place of ⌘.
-- The keys behind the toolbar's Keys button repeat while you hold them.
-- A pinch on the desktop zooms at the first try with one finger still, after a finger rested, and again with
-  only one finger lifted in between.
-- Pinch the trackpad to zoom the desktop at the pointer. A Mac still gets the pinch for its app.
 - What is on in the toolbar and on the keyboard is now marked in the app icon's colors: blue for a Mac,
   green for an Omarchy desktop. Once MiniBook can see the computer's windows or apps over SSH, it uses
   the computer's own color instead: the accent of the Omarchy theme, or the Mac's accent color. The mark
@@ -59,9 +52,19 @@ made from the section for its version, so write entries as plain text for tester
 - On an Omarchy desktop, Keyboard Shortcuts in More, and in the menu bar of an iPad with a keyboard, now
   lists Omarchy's own shortcuts, such as Keybindings, Clipboard Manager and Scratchpad, instead of a
   Mac's. There, in Edit Toolbar and in VoiceOver, keys have Omarchy's names: Ctrl, Alt, Super and Print.
+- On an Omarchy desktop, the modifier keys above the iOS keyboard and on the iPhone Duo's keyboard now
+  say ctrl, alt and super instead of showing a Mac's symbols. The toolbar's Keys button, which holds the
+  keys there's no room for, shows a keyboard instead of ⌘.
 - On an Omarchy desktop, swiping with three fingers on the trackpad now does what it does on Omarchy
   4.6's own: right for the next workspace, left for the previous one, up for the console and down for the
   Omarchy menu. Before, it sent a Mac's shortcuts. The console needs Omarchy 4.5 or later.
+- On an Omarchy desktop, and on any other computer that isn't a Mac, pinching on the trackpad now zooms
+  the desktop at the pointer. Before, it did nothing. On a Mac, a pinch still goes to the app you're in.
+- Zooming with a pinch on the desktop now works the first time more often: when one finger stays still,
+  when a finger was already resting on the screen, and when you pinch again after lifting only one finger.
+  To try it: pinch several times in a row, then scroll with two fingers and check that it still scrolls.
+- Fixed: turning your device restarted the picture of an Omarchy desktop whose monitor can't change size,
+  and could end the connection. Now the picture is only fitted to the new shape.
 - On an Omarchy desktop, the toolbar's Launcher button is now called Apps, as in Omarchy, with a grid
   instead of a magnifying glass. The button that changes workspace no longer looks like the one for the
   Workspaces page: it shows the workspace's number, or # until MiniBook knows it. On any computer, Zoom
@@ -83,6 +86,8 @@ made from the section for its version, so write entries as plain text for tester
   C for ç. Works with most keyboard layouts in Latin letters, but not yet with punctuation.
 - Fixed: ⇧ in the bar above the iOS keyboard did nothing to letters, numbers and punctuation. Now it
   makes them capitals and symbols, as on a Mac keyboard.
+- The keys behind the toolbar's Keys button, such as Delete and the arrows, now repeat while you hold
+  them.
 - Fixed: a modifier could be lost when you typed quickly. A quick ⌘ with → in the bar above the iOS
   keyboard could send the arrow without ⌘, and on the Mac keyboard a modifier you tapped while another
   key was still down was forgotten.
