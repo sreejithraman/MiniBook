@@ -12,10 +12,10 @@ import Testing
 @Suite struct HyprlandIconsTests {
     /// The script is one single-quoted argument, so nothing in it may end the quotes.
     @Test func iconsAreAskedForInOneArgumentAndOnlyByHarmlessNames() {
-        let web = "chrome-mail.example.com__me@example.com-Default"
-        let line = HyprlandIcons.commandLine(["foot", "1Password", web, "a$(reboot)", "it's", "-n", "..", "two words", "a\nb", "é", ""])
+        let line = HyprlandIcons.commandLine
         #expect(line.hasPrefix("exec timeout 6 sh -c '") && line.hasSuffix("'") && line.count { $0 == "'" } == 2)
-        #expect(line.contains("for class in foot 1Password \(web); do"))
+        let web = "chrome-mail.example.com__me@example.com-Default"
+        #expect(HyprlandIcons.input(["foot", "1Password", web, "a$(reboot)", "it's", "-n", "..", "*", "two words", "a\nb", "é", ""]) == Data("foot\n1Password\n\(web)".utf8))
         #expect(!HyprlandIcons.isClass(String(repeating: "a", count: 256)))
     }
 
@@ -54,18 +54,22 @@ import Testing
             try contents.write(to: share.appending(path: "icons/hicolor/\(name.hasSuffix(".svg") ? "scalable" : "128x128")/apps/\(name)"))
         }
 
-        /// What was printed for each class.
+        /// The picture printed for each class that has one.
         func icons(of classes: [String], in shell: String = "/bin/sh") throws -> [String: String] {
-            let process = Process(), output = Pipe()
+            let process = Process(), output = Pipe(), input = Pipe()
             process.executableURL = URL(filePath: shell)
-            process.arguments = ["-c", HyprlandIcons.commandLine(classes)]
+            process.arguments = ["-c", HyprlandIcons.commandLine]
             process.environment = ["HOME": home.path, "PATH": "\(home.path)/bin:/usr/bin:/bin"]
             process.standardOutput = output
+            process.standardInput = input
             try process.run()
+            try input.fileHandleForWriting.write(contentsOf: HyprlandIcons.input(classes))
+            try input.fileHandleForWriting.close()
             let data = try output.fileHandleForReading.readToEnd() ?? Data()
             process.waitUntilExit()
             return String(decoding: data, as: UTF8.self).split(separator: "\n").reduce(into: [:]) { result, line in
                 let parts = line.split(separator: "\t", omittingEmptySubsequences: false)
+                guard parts.count == 2 else { return }
                 result[String(parts[0])] = Data(base64Encoded: String(parts[1])).map { String(decoding: $0.dropFirst(4), as: UTF8.self) }
             }
         }
@@ -89,6 +93,24 @@ import Testing
             == ["foot": "rsvg-convert", "signal": "magick", "chrome-mail.example.com__-Default": "magick", "Obsidian": "magick"])
         // The tools read what they are given, and never a file by its name.
         #expect(desktop.drawn.count == 4 && desktop.drawn.allSatisfy { !$0.contains("/") })
+    }
+
+    /// Anybody on the computer can see what its processes were given.
+    @Test func aWebAppsAccountIsGivenToNoProcess() throws {
+        let desktop = try Desktop()
+        for tool in ["grep", "find", "sed", "tr", "sort", "head"] {
+            try desktop.install(tool, #"echo "$*" >> "$HOME/given"; PATH="${PATH#*:}" exec \#(tool) "$@""#)
+        }
+        try desktop.app("Mail", "Exec=launch https://mail.example.com/", "Icon=mail")
+        try desktop.icon("mail.png")
+        let web = "chrome-mail.example.com__me@example.com-Default"
+        #expect(try desktop.icons(of: [web]) == [web: "magick"])
+        // Nor where the launcher and its picture have the class as their name.
+        try desktop.app(web, "Icon=\(web)")
+        try desktop.icon("\(web).png")
+        #expect(try desktop.icons(of: [web]) == [web: "magick"])
+        let given = try String(contentsOf: desktop.home.appending(path: "given"), encoding: .utf8)
+        #expect(given.contains("-exec grep") && !given.contains("me@"))
     }
 
     @Test func withoutTheToolsASmallPictureIsSentAsItIs() throws {
@@ -122,12 +144,17 @@ import Testing
                              "above": "../../../../../../huge", "option": "-version", "command": "$(touch $HOME/ran)`touch $HOME/ran`"] {
             try desktop.app(name, "Icon=\(icon)")
         }
+        // Too long to be searched, or to be looked through to its end.
+        let filler = String(repeating: "a", count: 70_000)
+        try desktop.icon("found.png")
+        try desktop.app("searched", "StartupWMClass=other", "Icon=found", filler)
+        try desktop.app("long", filler, "Icon=found")
         let icons = desktop.share.appending(path: "icons/hicolor/128x128/apps")
         try files.createSymbolicLink(at: icons.appending(path: "linked-secret.png"), withDestinationURL: secret)
         try files.createSymbolicLink(at: icons.appending(path: "loop.png"), withDestinationURL: icons.appending(path: "loop.png"))
         try files.createSymbolicLink(at: icons.appending(path: "linked.png"), withDestinationURL: icons.appending(path: "real.png"))
         try desktop.icon("real.png")
-        #expect(try desktop.icons(of: ["secret", "huge", "pipe", "pipe2", "device", "folder", "above", "option", "command", "linked-secret", "loop", "linked"]) == ["linked": "magick"])
+        #expect(try desktop.icons(of: ["secret", "huge", "pipe", "pipe2", "device", "folder", "above", "option", "command", "linked-secret", "loop", "other", "long", "linked"]) == ["linked": "magick"])
         #expect(desktop.drawn.count == 1 && !files.fileExists(atPath: desktop.home.appending(path: "ran").path))
     }
     #endif
@@ -137,19 +164,21 @@ import Testing
 @Suite(.timeLimit(.minutes(10))) struct HyprlandDeskIconTests {
     private struct Shell: SSHSessionHandle {
         var server = Endpoint(host: "omarchy", port: 22)
-        var answer: @Sendable (String) async throws -> Data
+        var answer: @Sendable (String, Data?) async throws -> Data
         func makeTunnel(to peer: Endpoint, hostFromServer: String) -> any TransportProvider { SimulatedTransport(peer: peer, isTunnelled: true) }
         func makeFileTransfer() -> any FileTransfer { fatalError("not used") }
-        func run(_ command: String) async throws -> Data { try await answer(command) }
+        func run(_ command: String) async throws -> Data { try await answer(command, nil) }
+        func run(_ command: String, input: Data) async throws -> Data { try await answer(command, input) }
         func close() async {}
     }
 
     @Test func eachIconIsAskedForOnce() async throws {
         let scripted = ScriptedHyprland(), asked = Mutex<[String]>([])
         let desk = HyprlandDesk(clock: TurnClock())
-        desk.connect(Shell { command in
-            if HyprlandIcons.isRequest(command) { asked.withLock { $0.append(command) } }
-            return scripted.run(command)
+        desk.connect(Shell { command, input in
+            guard let input else { return scripted.run(command) }
+            asked.withLock { $0.append(command) }
+            return scripted.run(command, input: input)
         })
         #expect(await desk.look())
         try await waitUntil { desk.icons["spotify"] != nil }
@@ -159,12 +188,31 @@ import Testing
         #expect(asked.withLock { $0.count } == 1)
     }
 
+    /// The desktop stops at a time limit, whatever is left. It is asked for that the next time.
+    @Test func whatAnAnswerNeverCameToIsAskedForAgain() async throws {
+        let scripted = ScriptedHyprland(), asked = Mutex<[String]>([])
+        let desk = HyprlandDesk(clock: TurnClock())
+        desk.connect(Shell { command, input in
+            guard let input else { return scripted.run(command) }
+            let classes = HyprlandIcons.classes(in: input)
+            asked.withLock { $0.append(classes.joined(separator: " ")) }
+            return Data(classes.prefix(1).joined().utf8)
+        })
+        for look in 1...2 {
+            #expect(await desk.look())
+            try await waitUntil { asked.withLock { $0.count } == look }
+            try await settle()
+        }
+        let requests = asked.withLock { $0 }
+        #expect(requests[0].split(separator: " ").dropFirst() == requests[1].split(separator: " ")[...])
+    }
+
     /// The windows are looked at and changed while the desktop is still at its icons.
     @Test func slowIconsHoldUpNothing() async throws {
         let scripted = ScriptedHyprland(), isAsking = Mutex(false)
         let desk = HyprlandDesk(clock: StillClock())
-        desk.connect(Shell { command in
-            guard HyprlandIcons.isRequest(command) else { return scripted.run(command) }
+        desk.connect(Shell { command, input in
+            guard input != nil else { return scripted.run(command) }
             isAsking.withLock { $0 = true }
             try await Task.sleep(for: .seconds(3600))
             return Data()
@@ -179,8 +227,8 @@ import Testing
     @Test func aRequestThatFailsIsMadeAgainAFewTimes() async throws {
         let scripted = ScriptedHyprland(), asked = Mutex(0)
         let desk = HyprlandDesk(clock: StillClock())
-        desk.connect(Shell { command in
-            guard HyprlandIcons.isRequest(command) else { return scripted.run(command) }
+        desk.connect(Shell { command, input in
+            guard input != nil else { return scripted.run(command) }
             asked.withLock { $0 += 1 }
             throw TransportError.timedOut
         })

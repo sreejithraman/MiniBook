@@ -308,8 +308,7 @@ import Testing
         var answer: @Sendable (String) async throws -> Data
         func makeTunnel(to peer: Endpoint, hostFromServer: String) -> any TransportProvider { SimulatedTransport(peer: peer, isTunnelled: true) }
         func makeFileTransfer() -> any FileTransfer { fatalError("not used") }
-        /// The icons are asked for now and then, which is not what these tests count.
-        func run(_ command: String) async throws -> Data { HyprlandIcons.isRequest(command) ? Data() : try await answer(command) }
+        func run(_ command: String) async throws -> Data { try await answer(command) }
         func close() async {}
     }
 

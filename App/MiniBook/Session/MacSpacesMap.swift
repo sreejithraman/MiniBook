@@ -315,7 +315,7 @@ private struct SpaceCard: View {
     }
 }
 
-/// An app's icon as the Mac sent it, or its initial until then.
+/// An app's icon as the computer sent it, or its initial until then.
 struct MacAppIcon: View {
     let name: String
     let image: UIImage?

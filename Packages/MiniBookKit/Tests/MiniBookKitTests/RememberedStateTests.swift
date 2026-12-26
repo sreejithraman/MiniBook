@@ -80,7 +80,7 @@ import Testing
         model.setKeyboardOverlap(316)
         model.setTrackpadInKeyboard(true)
         #expect(model.uiState.isTrackpadInKeyboard && model.uiState.usesKeyboardToolbar && model.uiState.deckSurface == nil)
-        #expect(model.uiState.bottomObstruction == 316 && model.deckPage == .keyboard)
+        #expect(model.uiState.bottomObstruction == 316 && model.deckPage == .keyboard && model.visiblePage == .trackpad)
         // Choosing the keyboard in the switch brings it back, and so does opening it anew.
         model.setDeckPage(.keyboard)
         #expect(!model.uiState.isTrackpadInKeyboard && model.uiState.isKeyboardRequested)

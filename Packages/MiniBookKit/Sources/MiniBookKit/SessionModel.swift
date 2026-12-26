@@ -1283,6 +1283,9 @@ public final class SessionModel: Identifiable {
         }
     }
 
+    /// The page in sight: a trackpad can stand in the keyboard's place without another panel being opened.
+    public var visiblePage: DeckPage? { uiState.isTrackpadInKeyboard ? .trackpad : deckPage }
+
     /// The trackpad or the page above it: whichever was used last with this computer.
     public var trackpadPage: DeckPage { uiState.isWorkspaceMapChosen ? pageAboveTrackpad ?? .trackpad : .trackpad }
 
@@ -2631,7 +2634,6 @@ public final class SessionModel: Identifiable {
     /// they are, and so does a modifier that is on.
     public func setTrackpadInKeyboard(_ shown: Bool) {
         guard uiState.isKeyboardRequested, uiState.wantsTrackpadInKeyboard != shown else { return }
-        cancelGestures()
         uiState.wantsTrackpadInKeyboard = shown
     }
 

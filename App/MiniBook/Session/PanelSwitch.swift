@@ -67,7 +67,7 @@ struct PanelSwitchFace: View {
 
     var body: some View {
         let layout = vertical ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
-        let shown = session.uiState.isTrackpadInKeyboard ? .trackpad : session.deckPage
+        let shown = session.visiblePage
         // One tile, which moves to the page that is shown or under the finger.
         let marked = target ?? shown.flatMap { pages.contains($0) ? $0 : nil }
         // Folded like a laptop one of them always shows.

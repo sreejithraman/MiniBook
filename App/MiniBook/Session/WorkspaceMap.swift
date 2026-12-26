@@ -455,7 +455,8 @@ private struct WorkspaceCard: View {
                 // Held first, the finger is on its way to a row of the list.
                 if location == nil || !slide.isHolding { dragging.onChange(location) }
             } onDrop: { if !slide.isHolding { dragging.onDrop($0) } })
-            // The tile has room for only one of them.
+            // The tile has room for only one of them, and may show no more than the icon.
+            .accessibilityLabel(Text(verbatim: window.label))
             .accessibilityValue(Text(verbatim: window.label == window.title ? window.app ?? "" : window.title))
             .accessibilityHint("Drag to move it to another workspace")
             .accessibilityAddTraits(isFocused ? .isSelected : [])
@@ -481,7 +482,7 @@ private struct WorkspaceCard: View {
         let symbol = Image(systemName: hidden > 0 ? "eye.slash" : "questionmark.square.dashed")
         return WindowListButton(isHeld: { slide.isHolding || isListOpen }) {
             ForEach(HyprlandState.HiddenPlace.allCases, id: \.self) { place in
-                if let windows = state.hidden[place], !windows.isEmpty {
+                if let windows = state.hidden[place] {
                     WindowListTitle(title: place == .minimized ? "Minimized" : "Scratchpad")
                     ForEach(windows) { window in
                         WindowListRow(window: window, image: icon(window), hint: "Brings it to this workspace") { unhide(window) } accessory: {}
@@ -592,24 +593,14 @@ private struct WindowTile: View {
         // By the size of the tile and never by the name, so that the tiles of a card look alike.
         ViewThatFits {
             if image != nil {
-                HStack(spacing: 5) {
-                    WindowIcon(window: window, image: image, side: 18)
-                    Text(verbatim: window.label)
-                }
-                .frame(minWidth: 110, idealWidth: 110, maxWidth: .infinity)
-                .padding(.horizontal, 6)
+                nameBesideIcon(width: 110)
                 VStack(spacing: 2) {
                     WindowIcon(window: window, image: image, side: 20)
                     Text(verbatim: window.label)
                 }
                 .frame(minWidth: 48, idealWidth: 48, maxWidth: .infinity)
                 .padding(.horizontal, 4)
-                HStack(spacing: 5) {
-                    WindowIcon(window: window, image: image, side: 18)
-                    Text(verbatim: window.label)
-                }
-                .frame(minWidth: 62, idealWidth: 62, maxWidth: .infinity)
-                .padding(.horizontal, 6)
+                nameBesideIcon(width: 62)
                 WindowIcon(window: window, image: image, side: 22)
             }
             Text(verbatim: window.label)
@@ -626,5 +617,14 @@ private struct WindowTile: View {
             .background(isFocused ? accent.highlight : .primary.opacity(isOnTile ? 0.05 : 0.1), in: .rect(cornerRadius: KeyTone.cornerRadius))
             .flatOutline()
             .contentShape(.rect)
+    }
+
+    private func nameBesideIcon(width: CGFloat) -> some View {
+        HStack(spacing: 5) {
+            WindowIcon(window: window, image: image, side: 18)
+            Text(verbatim: window.label)
+        }
+        .frame(minWidth: width, idealWidth: width, maxWidth: .infinity)
+        .padding(.horizontal, 6)
     }
 }

@@ -504,11 +504,16 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
         keyboardReach[ViewSize(width: bounds.width, height: bounds.height)] ?? KeyboardAccessoryView.height + min(max(bounds.height * 0.42, 180), 380)
     }
 
+    /// Where the bar of Mac keys is on screen, in this view.
+    private var accessoryFrame: CGRect? {
+        guard let accessory, let window, let accessoryWindow = accessory.window else { return nil }
+        return convert(accessory.convert(accessory.bounds, to: accessoryWindow.screen.coordinateSpace), from: window.screen.coordinateSpace)
+    }
+
     /// Keeps the desktop above where it was with the keyboard, whatever is reported on the way there.
     private func placeTrackpad(measuring: Bool = false) {
         let reach = trackpadReach
-        if measuring, let accessory, let window, let accessoryWindow = accessory.window {
-            let row = convert(accessory.convert(accessory.bounds, to: accessoryWindow.screen.coordinateSpace), from: window.screen.coordinateSpace)
+        if measuring, let row = accessoryFrame {
             let missing = row.minY - (bounds.maxY - reach)
             // The system may add the home indicator's margin, or a gap under the row.
             if abs(missing) > 1, abs(trackpadCorrection + missing) <= 80 { trackpadCorrection += missing }
@@ -580,12 +585,11 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
         }
         var top = max(keyboard.minY, bounds.minY)
         // The bar comes with this view's keyboard only, not with one another field brought up.
-        if let accessory, showsSoftwareKeyboard, isFirstResponder {
+        if accessory != nil, showsSoftwareKeyboard, isFirstResponder {
             func isSame(_ frame: CGRect) -> Bool {
                 abs(frame.minY - keyboard.minY) <= 1 && abs(frame.height - keyboard.height) <= 1 && abs(frame.width - keyboard.width) <= 1
             }
-            if notification.name == UIResponder.keyboardDidChangeFrameNotification, let accessoryWindow = accessory.window {
-                let frame = convert(accessory.convert(accessory.bounds, to: accessoryWindow.screen.coordinateSpace), from: window.screen.coordinateSpace)
+            if notification.name == UIResponder.keyboardDidChangeFrameNotification, let frame = accessoryFrame {
                 keyboardFrameOmitsAccessory = frame.minY < keyboard.minY - 1
                 top = min(top, max(frame.minY, bounds.minY))
                 measuredTops.removeAll { isSame($0.keyboard) }
@@ -605,7 +609,7 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
         }
         let reach = max(0, bounds.maxY - top)
         if notification.name == UIResponder.keyboardDidChangeFrameNotification, showsSoftwareKeyboard, isFirstResponder,
-           reach >= KeyboardAccessoryView.height + 160 { keyboardReach[ViewSize(width: bounds.width, height: bounds.height)] = reach }
+           keyboard.maxY >= bounds.maxY - 1, reach >= KeyboardAccessoryView.height + 160 { keyboardReach[ViewSize(width: bounds.width, height: bounds.height)] = reach }
         session?.setKeyboardOverlap(reach)
     }
 }

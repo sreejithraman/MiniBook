@@ -470,6 +470,20 @@ import Testing
         #expect(deck.session.receivedInput.last == .text("q"))
     }
 
+    @Test func aModifierHeldOnTheBarStaysDownWhileTheTrackpadIsSwappedIn() async throws {
+        let deck = try await Deck(docked: false)
+        let model = deck.model
+        defer { model.disconnect() }
+        model.setInputPanel(.systemKeyboard)
+        try await deck.holdBar(.leftCommand)
+        for shown in [true, false] {
+            model.setTrackpadInKeyboard(shown)
+            #expect(model.uiState.isTrackpadInKeyboard == shown && deck.down == [.leftCommand])
+        }
+        model.touchAccessoryKey(.leftCommand, .ended)
+        #expect(deck.down.isEmpty)
+    }
+
     @Test func shiftHeldOnTheBarGoesWithTheLettersOfTheSystemKeyboard() async throws {
         let deck = try await Deck(docked: false)
         let model = deck.model

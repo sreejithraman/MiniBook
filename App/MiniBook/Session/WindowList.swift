@@ -13,15 +13,10 @@ struct WindowIcon: View {
 
     var body: some View {
         Group {
-            if let image {
-                Image(uiImage: image).resizable().interpolation(.high).scaledToFit()
-            } else if window.isMessage {
+            if window.isMessage {
                 Image(systemName: "exclamationmark.bubble").font(.system(size: side * 0.6))
             } else {
-                Text(verbatim: String((window.app ?? window.title).prefix(1)).uppercased())
-                    .font(.system(size: side * 0.5, weight: .semibold, design: .rounded))
-                    .frame(width: side, height: side)
-                    .background(.primary.opacity(0.12), in: .rect(cornerRadius: side * 0.24))
+                MacAppIcon(name: (window.app ?? window.title).uppercased(), image: image)
             }
         }
         .frame(width: side, height: side)
@@ -89,6 +84,7 @@ final class WindowListSlide {
     /// From when the finger has been held until just after it lifts, so whatever is under it does not act too.
     @ObservationIgnored private(set) var isHolding = false
     @ObservationIgnored private var start = CGPoint.zero
+    @ObservationIgnored private var last = CGPoint.zero
     @ObservationIgnored private var hasMoved = false
     @ObservationIgnored fileprivate var rows: [HyprlandState.Window.ID: WeakView] = [:]
 
@@ -98,11 +94,13 @@ final class WindowListSlide {
 
     /// - Parameter point: in the window, as every point here.
     fileprivate func begin(at point: CGPoint) {
-        (isHolding, start, hasMoved, highlighted) = (true, point, false, nil)
+        (isHolding, start, last, hasMoved, highlighted) = (true, point, point, false, nil)
     }
 
     fileprivate func move(to point: CGPoint) {
-        guard isHolding else { return }
+        // The rows can change under a finger that rests. It stays with the one it came to.
+        guard isHolding, point != last else { return }
+        last = point
         // The list can open right under a finger that has not chosen anything.
         hasMoved = hasMoved || hypot(point.x - start.x, point.y - start.y) > 12
         let row = hasMoved ? rows.first { $0.value.view.map { Self.visibleFrame(of: $0).contains(point) } ?? false }?.key : nil
