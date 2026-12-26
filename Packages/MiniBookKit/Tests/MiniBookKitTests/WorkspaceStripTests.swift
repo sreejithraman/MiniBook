@@ -66,6 +66,7 @@ import Testing
         let plain = try #require(HyprlandCommand.state(from: Data(json.replacing("2:HEADLESS-1", with: "").utf8)))
         #expect(plain.block == nil && plain.hyprlandNumber(of: 21) == 21 && plain.currentWorkspace == 21)
         #expect(plain.windows.keys.sorted() == [2, 21, 30])
+        #expect(plain.shownWorkspaces == [1, 2, 3, 4, 5, 21, 30] && plain.allWorkspaces == Array(1...10) + [21, 30])
     }
 
     /// Scratchpads have negative numbers, and an address goes back into a command line.
@@ -722,6 +723,31 @@ private final class HeldFiles: FileTransfer {
             model.handleTouches((1...3).map {
                 TouchSample(id: $0, phase: phase, location: ViewPoint(x: 200 + Double($0) * 50 + dx * moved, y: 200 + dy * moved), timestamp: time)
             }, on: .deck)
+        }
+    }
+
+    /// Its apps have no use for the gesture, which a Mac's Screen Sharing passes on.
+    @Test func aPinchOnTheTrackpadZoomsTheDesktopHereUnlessItIsAMac() async throws {
+        for (fixture, zooms) in [(try Fixture([Self.omarchy()]), true), (try Fixture(), false)] {
+            #expect(!fixture.makeModel().zoomsWithTrackpad, "it may be a Mac until it has answered")
+            let model = try await fixture.connectedModel()
+            model.setInputPanel(.trackpad)
+            model.setDeckLayout(DeckLayout(in: ViewSize(width: 400, height: 300), mapHeight: 0), showsKeys: false)
+            let before = model.uiState.viewport.scale
+            func pair(_ phase: TouchSample.Phase, spread: Double, _ time: Double) -> [TouchSample] {
+                [
+                    TouchSample(id: 1, phase: phase, location: ViewPoint(x: 200 - spread, y: 200), timestamp: time),
+                    TouchSample(id: 2, phase: phase, location: ViewPoint(x: 200 + spread, y: 200), timestamp: time),
+                ]
+            }
+            model.handleTouches(pair(.began, spread: 30, 1), on: .deck, hitTested: true)
+            model.handleTouches(pair(.moved, spread: 60, 1.1), on: .deck, hitTested: true)
+            model.handleTouches(pair(.moved, spread: 90, 1.2), on: .deck, hitTested: true)
+            model.handleTouches(pair(.ended, spread: 90, 1.3), on: .deck, hitTested: true)
+            #expect(model.zoomsWithTrackpad == zooms)
+            #expect((model.uiState.viewport.scale > before * 1.5) == zooms)
+            #expect(zooms || model.uiState.viewport.scale == before)
+            model.disconnect()
         }
     }
 
@@ -1745,6 +1771,22 @@ private final class HeldFiles: FileTransfer {
         #expect(abs(widths[2] - 64) < 0.01)
         #expect(abs(widths[0] - 118) < 0.01)
         #expect(abs((layout.cards[4].frame.x + widths[4]) - 366) < 0.01)
+    }
+
+    /// Ten in use leave the current card as narrow as the others: a closed iPhone Duo, a panel beside the
+    /// desktop, and the same on a taller screen.
+    @Test(arguments: [ViewSize(width: 366, height: 150), ViewSize(width: 294, height: 150), ViewSize(width: 294, height: 214)], [0, 1, 3])
+    func theButtonForWindowsPutAwayLeavesRoomForTheNumberAndAWindow(size: ViewSize, windows: Int) {
+        let layout = WorkspaceMapLayout(workspaces: Array(1...10), current: 10, in: size)
+        var card = ViewSize(width: layout.cards[9].frame.width, height: layout.cards[9].frame.height)
+        let place = WorkspaceMapLayout.awayPlace(in: card, windows: windows)
+        #expect(place == (windows == 0 || size.height > 150 ? .bottom : .tightHeader))
+        if place == .bottom { card.height -= WorkspaceMapLayout.headerHeight }
+        let tiles = WorkspaceMapLayout.tiles(for: windows, in: card, isCurrent: true, headerReserve: place == .bottom ? 0 : card.width)
+        #expect(tiles.frames.count + (tiles.more == nil ? 0 : 1) == min(windows, tiles.frames.isEmpty ? 1 : 2))
+        #expect((tiles.frames + [tiles.more].compactMap(\.self)).allSatisfy { $0.height >= 30 })
+        #expect(card.width - WorkspaceMapLayout.tightNumberWidth >= 25)
+        #expect(WorkspaceMapLayout.awayPlace(in: ViewSize(width: 80, height: 71), windows: 1) == .header)
     }
 
     @Test func aCardWithRoomForOneWindowShowsItAndCountsTheRestInItsHeader() {

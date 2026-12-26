@@ -196,6 +196,8 @@ final class ARDSessionCore: Sendable, InputSink {
         /// High Performance: the displays that were live when the display change now out was asked
         /// for. They are live again if the Mac never takes the change up.
         var liveBeforeChange: Set<DisplayID> = []
+        /// High Performance: the first displays asked for got no answer, and the opening ones were asked for.
+        var fellBackToOpeningDisplays = false
         /// High Performance: displays have been asked for, so pictures of the ones laid out may end
         /// the wait for the session's start.
         var hasSessionDisplays = false

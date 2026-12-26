@@ -49,9 +49,10 @@ struct WorkspaceMap: View {
 
     private func map(_ state: HyprlandState) -> some View {
         GeometryReader { proxy in
+            // As on the desktop's own bar. A window's menu can still send it to one that is not in use.
             let layout = WorkspaceMapLayout(
-                workspaces: state.allWorkspaces, current: state.currentWorkspace,
-                empty: Set(state.allWorkspaces.filter { state.windows[$0]?.isEmpty != false }), in: ViewSize(width: proxy.size.width, height: proxy.size.height)
+                workspaces: state.shownWorkspaces, current: state.currentWorkspace,
+                empty: Set(state.shownWorkspaces.filter { state.windows[$0]?.isEmpty != false }), in: ViewSize(width: proxy.size.width, height: proxy.size.height)
             )
             ZStack(alignment: .topLeading) {
                 ForEach(layout.cards) { card in
@@ -348,10 +349,16 @@ private struct WorkspaceCard: View {
 
     var body: some View {
         let all = state.windows[workspace] ?? []
-        let reserve = showsAway ? 44.0 : 0
+        let awayPlace = showsAway ? WorkspaceMapLayout.awayPlace(in: size, windows: all.count) : nil
+        let reserve = switch awayPlace {
+        case nil, .bottom: 0.0
+        case .header: WorkspaceMapLayout.awayWidth
+        case .tightHeader: size.width
+        }
+        let tileArea = ViewSize(width: size.width, height: size.height - (awayPlace == .bottom ? WorkspaceMapLayout.headerHeight : 0))
         let layout = WorkspaceMapLayout.hasRoomForLayout(in: size.width, windows: all.count, headerReserve: reserve) ? state.layouts[workspace] : nil
         let startWidth = WorkspaceMapLayout.numberWidth + (layout == nil ? 0 : WorkspaceMapLayout.layoutWidth)
-        let tiles = WorkspaceMapLayout.tiles(for: all.count, in: size, isCurrent: isCurrent, headerReserve: reserve, numberWidth: startWidth)
+        let tiles = WorkspaceMapLayout.tiles(for: all.count, in: tileArea, isCurrent: isCurrent, headerReserve: reserve, numberWidth: startWidth)
         let numberWidth = startWidth + (tiles.more.map { $0.y == 0 ? $0.width : 0 } ?? 0)
         let windows = all.keeping(state.focusedWindow, inFirst: tiles.frames.count)
         ZStack(alignment: .topLeading) {
@@ -362,7 +369,8 @@ private struct WorkspaceCard: View {
                     if let layout { Image(systemName: layout.symbolName).font(.system(size: 9, weight: .semibold)).opacity(0.7) }
                 }
                 .foregroundStyle(isCurrent ? accent.glyph : .primary)
-                .padding(.horizontal, 10)
+                .fixedSize()
+                .padding(.horizontal, size.width < 44 || awayPlace == .tightHeader ? 6 : 10)
                 .frame(height: WorkspaceMapLayout.headerHeight)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .contentShape(.rect)
@@ -373,10 +381,18 @@ private struct WorkspaceCard: View {
                 .reduce(Text(verbatim: "")) { $0 == Text(verbatim: "") ? $1 : Text("\($0), \($1)") })
             .accessibilityAddTraits(isCurrent ? .isSelected : [])
             .accessibilityIdentifier("workspace-\(workspace)")
-            if showsAway {
+            switch awayPlace {
+            case .bottom:
                 away
-                    .frame(width: max(0, size.width - numberWidth), height: WorkspaceMapLayout.headerHeight, alignment: .trailing)
-                    .offset(x: numberWidth)
+                    .frame(width: size.width, height: WorkspaceMapLayout.headerHeight)
+                    .offset(y: tileArea.height)
+            case .header, .tightHeader:
+                let start = awayPlace == .header ? numberWidth : WorkspaceMapLayout.tightNumberWidth
+                away
+                    .frame(width: max(0, size.width - start), height: WorkspaceMapLayout.headerHeight, alignment: .trailing)
+                    .offset(x: start)
+            case nil:
+                EmptyView()
             }
             ForEach(Array(zip(windows, tiles.frames)), id: \.0.id) { window, frame in
                 tile(window)
@@ -407,6 +423,7 @@ private struct WorkspaceCard: View {
             ForEach(all) { window in
                 listed(window) { Button { focus(window) } label: { title(of: window) } }
             }
+            if !all.isEmpty { destinations(for: all) }
         }
         .accessibilityElement(children: .contain)
     }
@@ -434,12 +451,32 @@ private struct WorkspaceCard: View {
         }
     }
 
+    /// Every workspace a window can go to. The map has no card for an empty one after the first five to drag it to.
+    private func destinations(for windows: [HyprlandState.Window]) -> some View {
+        func numbers(_ window: HyprlandState.Window) -> some View {
+            ForEach(state.allWorkspaces.filter { $0 != workspace }, id: \.self) { other in
+                Button("Workspace \(other)") { move(window, other) }
+            }
+        }
+        return Section {
+            Menu("Move to Workspace", systemImage: "arrow.right.square") {
+                if windows.count == 1 {
+                    numbers(windows[0])
+                } else {
+                    ForEach(windows) { window in Menu { numbers(window) } label: { title(of: window) } }
+                }
+            }
+            .accessibilityIdentifier("move-to-workspace")
+        }
+    }
+
     /// The windows put away and those no monitor shows, beside the number of the workspace they can be
     /// brought to.
     private var away: some View {
         let hidden = state.hidden.values.map(\.count).reduce(0, +)
         let count = hidden + state.offScreen.count
         let name: LocalizedStringKey = hidden > 0 ? "\(count) hidden" : "\(count) off screen"
+        let symbol = Image(systemName: hidden > 0 ? "eye.slash" : "questionmark.square.dashed")
         return Menu {
             ForEach(HyprlandState.HiddenPlace.allCases, id: \.self) { place in
                 if let windows = state.hidden[place] {
@@ -459,13 +496,14 @@ private struct WorkspaceCard: View {
         } label: {
             ViewThatFits(in: .horizontal) {
                 Text(name)
-                Label { Text(verbatim: "\(count)") } icon: { Image(systemName: hidden > 0 ? "eye.slash" : "questionmark.square.dashed") }
+                Label { Text(verbatim: "\(count)") } icon: { symbol }
+                symbol
             }
             .font(.footnote.weight(.medium).monospacedDigit())
             .lineLimit(1)
             .labelIconToTitleSpacing(2)
             .padding(.leading, 2)
-            .padding(.trailing, 7)
+            .padding(.trailing, size.width < WorkspaceMapLayout.numberWidth + WorkspaceMapLayout.awayWidth ? 4 : 7)
             .frame(maxHeight: .infinity)
             .contentShape(.rect)
         }

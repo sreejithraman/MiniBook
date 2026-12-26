@@ -65,6 +65,51 @@ import Testing
         #expect(SessionPreferences(defaults: fixture.defaults).inputMode == .touch)
     }
 
+    /// The monitor shows the whole desktop, so a pinch there must not zoom the picture hidden on the device.
+    @Test func aPinchDuringExternalOnlyZoomsNothing() async throws {
+        var scenario = fastScenario()
+        scenario.desktopEnvironment = .hyprland
+        let model = try await Fixture([scenario]).connectedModel()
+        #expect(model.zoomsWithTrackpad)
+        model.externalScreenChanged(monitor, preferredMode: .externalOnly)
+        #expect(!model.zoomsWithTrackpad)
+        let viewport = model.uiState.viewport
+        for (phase, spread, time) in [(TouchSample.Phase.began, 30.0, 1.0), (.moved, 60, 1.1), (.ended, 60, 1.2)] {
+            model.handleTouches([
+                TouchSample(id: 1, phase: phase, location: ViewPoint(x: 200 - spread, y: 150), timestamp: time),
+                TouchSample(id: 2, phase: phase, location: ViewPoint(x: 200 + spread, y: 150), timestamp: time),
+            ], on: .stage)
+        }
+        #expect(model.uiState.viewport == viewport)
+        model.externalScreenDisconnected()
+        #expect(model.zoomsWithTrackpad)
+        model.disconnect()
+    }
+
+    /// The monitor can be plugged in with two fingers down.
+    @Test func aPinchThatIsOnWhenThePictureLeavesZoomsNoFurther() async throws {
+        var scenario = fastScenario()
+        scenario.desktopEnvironment = .hyprland
+        let model = try await Fixture([scenario]).connectedModel()
+        model.uiState.inputMode = .trackpad
+        func pinch(_ phase: TouchSample.Phase, _ spread: Double, _ time: Double) {
+            model.handleTouches([
+                TouchSample(id: 1, phase: phase, location: ViewPoint(x: 200 - spread, y: 150), timestamp: time),
+                TouchSample(id: 2, phase: phase, location: ViewPoint(x: 200 + spread, y: 150), timestamp: time),
+            ], on: .deck)
+        }
+        let fitted = model.uiState.viewport
+        pinch(.began, 30, 1)
+        pinch(.moved, 60, 1.1)
+        #expect(model.uiState.viewport != fitted)
+        model.externalScreenChanged(monitor, preferredMode: .externalOnly)
+        let viewport = model.uiState.viewport
+        pinch(.moved, 90, 1.2)
+        pinch(.ended, 90, 1.3)
+        #expect(model.uiState.viewport == viewport)
+        model.disconnect()
+    }
+
     @Test func closingDuringExternalOnlySavesTheUsersInputMode() async throws {
         let fixture = try Fixture()
         let model = try await fixture.connectedModel()
