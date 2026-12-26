@@ -6,6 +6,8 @@ made from the section for its version, so write entries as plain text for tester
 
 ## 1.3.0
 
+- Drag the inner edge of the trackpad beside the desktop to make it wider or narrower. Double-tap the
+  handle for the usual width.
 - What is on in the toolbar and on the keyboard is now marked in the app icon's colors: blue for a Mac,
   green for an Omarchy desktop. Once MiniBook can see the computer's windows or apps over SSH, it uses
   the computer's own color instead: the accent of the Omarchy theme, or the Mac's accent color. The mark
