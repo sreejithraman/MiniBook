@@ -63,7 +63,7 @@ async function make(picture, size, scale) {
 }
 
 for (const [name, picture] of wanted) {
-  const started = Date.now(), scale = draft ? 0.4 : 1, size = (picture.size ?? picture.full).map((side) => Math.round(side * scale));
+  const started = Date.now(), scale = draft ? Number(process.env.SCALE) || 0.4 : 1, size = (picture.size ?? picture.full).map((side) => Math.round(side * scale));
   let png;
   for (let attempt = 1; !png; attempt++) {
     try {

@@ -210,7 +210,7 @@ function drawCells(context, [x0, y0, w, h], scale, words) {
 }
 
 /** Where a half's words go. `x` and `y` are fractions of the picture, `size` of its width. */
-async function layWords(context, { text, x, y, size, align = 'left', middle, ink }, omarchy) {
+async function layWords(context, { text, x, y, size, align = 'left', middle, ink, bold }, omarchy) {
   const { width, height } = context.canvas, px = size * width, line = px * (omarchy ? 1 : 1.03), rows = text.split('\n');
   context.font = omarchy ? `400 ${px}px 'Geist Pixel'` : `600 ${px}px 'SF Pro Display'`;
   await document.fonts.load(context.font);
@@ -218,11 +218,11 @@ async function layWords(context, { text, x, y, size, align = 'left', middle, ink
   context.textAlign = align;
   context.textBaseline = 'alphabetic';
   const top = y * height - (middle ? (line * rows.length) / 2 : 0), long = Math.max(...rows.map((row) => context.measureText(row).width)), left = x * width - (align === 'right' ? long : 0);
-  return { rows, px, line, ink, x: x * width, left, right: left + long, top, bottom: top + line * rows.length };
+  return { rows, px, line, ink, bold, x: x * width, left, right: left + long, top, bottom: top + line * rows.length };
 }
 
 /** Sets the words that `layWords` has just laid. */
-function setWords(context, { rows, px, line, x, top, ink: chosen }, omarchy) {
+function setWords(context, { rows, px, line, x, top, ink: chosen, bold }, omarchy) {
   rows.forEach((row, i) => {
     const base = top + i * line + px * 0.86;
     if (chosen) context.fillStyle = chosen;
@@ -231,6 +231,8 @@ function setWords(context, { rows, px, line, x, top, ink: chosen }, omarchy) {
       for (const [at, colour] of [[0, '#e6f3d4'], [0.4, '#b9dd92'], [0.62, '#9ece6a'], [1, '#7ba352']]) ink.addColorStop(at, colour);
       context.fillStyle = ink;
     } else context.fillStyle = '#1d1d1f';
+    // Geist Pixel has one weight: a line around it makes it bolder.
+    if (bold) Object.assign(context, { strokeStyle: context.fillStyle, lineWidth: bold * px, lineJoin: 'miter' }).strokeText(row, x, base);
     context.fillText(row, x, base);
   });
 }
