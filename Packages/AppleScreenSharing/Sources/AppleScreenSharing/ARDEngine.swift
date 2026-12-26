@@ -204,6 +204,7 @@ actor ARDEngine {
         let modes = Array(repeating: VirtualDisplayMode.opening, count: state.offer.videos.count)
         connection.send(ClientMessage.setDisplayConfiguration(modes, dynamic: false))
         core.note("asked for virtual displays at the opening size: " + Self.describe(modes))
+        core.shared.withLock { $0.fellBackToOpeningDisplays = true }
         state.desired = modes
         state.applied = modes
         state.changeOutstanding = true

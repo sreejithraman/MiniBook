@@ -16,6 +16,9 @@ struct GestureGuide: View {
                     Section("Trackpad") {
                         instruction("hand.draw", "Move and Click", "Slide one finger to move the pointer. Tap to click, or tap with two fingers to right-click.")
                         instruction("arrow.up.and.down", "Scroll", "Slide two fingers up, down or sideways.")
+                        if session.zoomsWithTrackpad {
+                            instruction("plus.magnifyingglass", "Zoom", "Pinch to zoom the desktop at the pointer.")
+                        }
                         instruction("hand.point.up.left", "Drag", "Touch and hold until you feel a tap, then slide your finger. Lift to drop.")
                     }
                 }
@@ -55,9 +58,9 @@ struct GestureGuide: View {
                             instruction("keyboard", "Keyboard and Trackpad", "Tap a panel in the toolbar, or press and slide across them. Swipe along the row above the keyboard for more keys. Tap the keyboard with a down arrow to hide the panel.")
                         }
                         if session.showsWorkspaceStrip {
-                            instruction("rectangle.split.3x1", "Workspaces", "Tap a window to go to it, or drag it to another workspace. Slide up from the trackpad to use the whole panel as one.")
+                            instruction("rectangle.split.3x1", "Workspaces", "Tap a window to go to it, or drag it to another workspace. Hold it to move it to one that isn’t shown. Slide up from the trackpad to use the whole panel as one.")
                         }
-                        instruction("command", "Modifier Keys", "Hold one while you tap other keys. Or tap it once for the next key, twice to lock, and again to release.")
+                        instruction(session.callsCommandSuper ? "keyboard" : "command", "Modifier Keys", "Hold one while you tap other keys. Or tap it once for the next key, twice to lock, and again to release.")
                         instruction("square.and.pencil", "Compose Text", "Type or dictate on this device, then tap Send to type the finished text on the computer.")
                         if !session.computer.isDemo {
                             instruction("list.clipboard", "Paste", "Tap the clipboard in the toolbar to paste from this device, or to enter the computer’s password or another one. As you type, tap the clipboard above the keyboard; passwords are in More beside it. Tap ⌘V below the trackpad to paste from the computer’s clipboard.")

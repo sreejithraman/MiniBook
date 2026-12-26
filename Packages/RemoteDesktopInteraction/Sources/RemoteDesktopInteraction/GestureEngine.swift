@@ -93,6 +93,11 @@ struct GestureEngine: Sendable, Hashable {
         var gestureTarget: PointerTarget?
         /// Started soon after a two-finger tap: if this is a tap too, the pair is a double tap.
         var followsTwoFingerTap = false
+        /// The first finger as it was if it had rested long enough for a long press.
+        var rested: Finger?
+        /// Began beside a finger left over from the gesture before, so it is never a tap: a finger can
+        /// bounce as the hand leaves.
+        var continues = false
 
         func contains(_ id: Int) -> Bool { id == first || id == second }
     }
@@ -163,6 +168,9 @@ struct GestureEngine: Sendable, Hashable {
     /// Every finger currently down, including ones the active gesture ignores.
     private var touches: [Int: ViewPoint] = [:]
     private var state = State.idle
+    /// The finger of a two-finger gesture that stayed down when the other lifted. Another beside it begins the
+    /// next gesture, so pinching again and again needs only one finger to lift.
+    private var remainingFinger: Int?
     private var lastTap: Tap?
     private var momentum: Momentum?
     private var pendingSecondaryClick: PendingSecondaryClick?
@@ -241,6 +249,7 @@ struct GestureEngine: Sendable, Hashable {
         stopMomentum(&context, &out)
         pendingSecondaryClick = nil
         touches.removeAll()
+        remainingFinger = nil
         state = .idle
         return out
     }
@@ -259,6 +268,7 @@ struct GestureEngine: Sendable, Hashable {
         }
         stopMomentum(&context, &out)
         touches[sample.id] = sample.location
+        defer { remainingFinger = nil }
 
         switch state {
         case .idle:
@@ -280,6 +290,9 @@ struct GestureEngine: Sendable, Hashable {
             state = .pending(finger)
         case .pending(let finger), .moving(let finger):
             beginTwoFinger(first: finger.id, second: sample.id, time: sample.timestamp)
+        case .longPressed(let finger):
+            // It has not pressed anything yet either.
+            beginTwoFinger(first: finger.id, second: sample.id, time: sample.timestamp, rested: finger)
         case .panning(let id, _):
             beginTwoFinger(first: id, second: sample.id, time: sample.timestamp)
         case .twoFinger(let gesture) where configuration.forwardsGestures && gesture.latch == .undecided && touches.count == 3:
@@ -287,7 +300,9 @@ struct GestureEngine: Sendable, Hashable {
             state = .threeFinger(ThreeFinger(ids: Array(touches.keys), startCentroid: centroid(of: Array(touches.keys)), startTime: sample.timestamp))
         case .twoFingerTap:
             state = .ignoring
-        case .longPressed, .dragging, .twoFinger, .threeFinger, .ignoring:
+        case .ignoring where touches.count == 2 && remainingFinger != nil:
+            if let remainingFinger { beginTwoFinger(first: remainingFinger, second: sample.id, time: sample.timestamp, continues: true) }
+        case .dragging, .twoFinger, .threeFinger, .ignoring:
             // Extra fingers never disturb a drag or a latched two-finger gesture.
             break
         }
@@ -405,7 +420,10 @@ struct GestureEngine: Sendable, Hashable {
     }
 
     private mutating func ended(_ sample: TouchSample, _ context: inout InteractionContext, _ out: inout [InteractionEffect]) {
-        guard touches.removeValue(forKey: sample.id) != nil else { return }
+        guard touches[sample.id] != nil else { return }
+        resumeLongPress(before: sample, &context, &out)
+        touches[sample.id] = nil
+        remainingFinger = nil
 
         switch state {
         case .pending(let finger) where finger.id == sample.id:
@@ -434,6 +452,7 @@ struct GestureEngine: Sendable, Hashable {
 
         case .twoFinger(let gesture) where gesture.contains(sample.id):
             finishTwoFinger(gesture, lifted: sample.id, time: sample.timestamp, &context, &out)
+            if state == .idle, touches.count == 1 { remainingFinger = touches.keys.first }
 
         case .twoFingerTap(let tap) where tap.id == sample.id:
             state = .idle
@@ -474,6 +493,7 @@ struct GestureEngine: Sendable, Hashable {
 
     private mutating func cancelled(_ sample: TouchSample, _ context: inout InteractionContext, _ out: inout [InteractionEffect]) {
         guard touches.removeValue(forKey: sample.id) != nil else { return }
+        remainingFinger = nil
         abandon(&context, &out)
         state = touches.isEmpty ? .idle : .ignoring
     }
@@ -609,7 +629,7 @@ struct GestureEngine: Sendable, Hashable {
         if case .twoFinger(let gesture) = state { gesture.contains(id) } else { false }
     }
 
-    private mutating func beginTwoFinger(first: Int, second: Int, time: Double) {
+    private mutating func beginTwoFinger(first: Int, second: Int, time: Double, rested: Finger? = nil, continues: Bool = false) {
         lastTap = nil
         guard let a = touches[first], let b = touches[second] else {
             state = .ignoring
@@ -632,7 +652,9 @@ struct GestureEngine: Sendable, Hashable {
                 velocityCentroid: centroid,
                 lastMoveTime: time,
                 lastVector: b - a,
-                followsTwoFingerTap: pendingSecondaryClick.map { time - $0.tapTime <= configuration.doubleTapInterval } ?? false
+                followsTwoFingerTap: pendingSecondaryClick.map { time - $0.tapTime <= configuration.doubleTapInterval } ?? false,
+                rested: rested,
+                continues: continues
             )
         )
     }
@@ -673,23 +695,30 @@ struct GestureEngine: Sendable, Hashable {
             // How far the fingers have moved around each other, as distance: rotating one finger
             // about the other moves their midpoint too, so this is weighed against it below.
             let turned = abs(gesture.rotation) * gesture.startSpacing
-            let rotate = configuration.forwardsGestures ? Self.progress(turned, towards: configuration.twoFingerPinchThreshold) : 0
-            if max(scroll, pinch, rotate) >= 1 {
-                if configuration.forwardsGestures {
-                    // Not a tap after all: an earlier tap's click is due now.
-                    firePendingSecondaryClick(&context, &out)
+            let rotate = configuration.forwardsGestures && !configuration.pinchZoomsView ? Self.progress(turned, towards: configuration.twoFingerPinchThreshold) : 0
+            let together = centroid.distance(to: gesture.startCentroid)
+            let apart = abs(spacing - gesture.startSpacing)
+            let zoomsView = !configuration.forwardsGestures || configuration.pinchZoomsView
+            // One finger often sets off before the other in a scroll too, which looks like a pinch at first.
+            let first = a - gesture.startA, second = b - gesture.startB
+            let goSameWay = first.dx * second.dx + first.dy * second.dy > 0 && min(first.length, second.length) >= 2
+            let isUnclear = zoomsView && apart > together * 1.2 && pinch < (goSameWay ? 2 : 1)
+            if max(scroll, pinch, rotate) >= 1, !isUnclear {
+                // Not a tap after all: an earlier tap's click is due now.
+                if configuration.forwardsGestures { firePendingSecondaryClick(&context, &out) }
+                if !zoomsView {
                     // Both fingers moving together scroll; fingers moving relative to each other
                     // pinch or rotate, whichever they do more.
-                    let together = centroid.distance(to: gesture.startCentroid)
-                    let apart = abs(spacing - gesture.startSpacing)
                     if together > max(apart, turned) {
                         gesture.latch = .scroll
                     } else {
                         gesture.latch = turned > apart ? .rotate : .magnify
                     }
                 } else {
-                    // Whichever is further past its threshold wins, and stays until the fingers lift.
-                    gesture.latch = pinch > scroll ? .zoom : .scroll
+                    // Decided once, until the fingers lift. In a pinch with one finger still, the other takes
+                    // their midpoint half as far as it takes them apart; scrolling, they stay about as far
+                    // apart as they were.
+                    gesture.latch = apart > together * 1.2 ? .zoom : .scroll
                 }
                 if gesture.latch == .scroll {
                     gesture.scrollPosition = style == .touch
@@ -790,6 +819,20 @@ struct GestureEngine: Sendable, Hashable {
         )
     }
 
+    /// Two fingers that came to nothing leave a long press as it was, whichever lifts first: the other only
+    /// brushed the surface. The finger that rested can still drag, or click where it is by lifting. Not after
+    /// they moved apart as in a pinch, only too little to tell it from a scroll: that comes to nothing.
+    private mutating func resumeLongPress(before lift: TouchSample, _ context: inout InteractionContext, _ out: inout [InteractionEffect]) {
+        guard case .twoFinger(let gesture) = state, gesture.latch == .undecided, gesture.contains(lift.id),
+              let finger = gesture.rested, let location = touches[finger.id],
+              abs(gesture.lastSpacing - gesture.startSpacing) < configuration.twoFingerPinchThreshold
+        else { return }
+        state = .longPressed(finger)
+        // What it did meanwhile.
+        touches[finger.id] = finger.last
+        moved(TouchSample(id: finger.id, phase: .moved, location: location, timestamp: gesture.lastMoveTime), &context, &out)
+    }
+
     /// One of the two fingers lifted.
     private mutating func finishTwoFinger(
         _ gesture: TwoFinger,
@@ -802,7 +845,7 @@ struct GestureEngine: Sendable, Hashable {
         switch gesture.latch {
         case .undecided:
             let remaining = lifted == gesture.first ? gesture.second : gesture.first
-            if gesture.maxTravel <= configuration.tapSlop,
+            if !gesture.continues, gesture.maxTravel <= configuration.tapSlop,
                time - gesture.startTime <= configuration.maximumTapDuration,
                let location = touches[remaining] {
                 state = .twoFingerTap(

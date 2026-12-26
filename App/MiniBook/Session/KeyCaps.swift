@@ -124,7 +124,7 @@ private struct FlatOutline: ViewModifier {
 
 /// Reads the finger on a key inside a scroll view, from when it lands. It never recognizes anything, so
 /// it takes the finger from nobody. A scroll that recognizes takes the finger from it.
-private struct KeyTouch: UIGestureRecognizerRepresentable {
+struct KeyTouch: UIGestureRecognizerRepresentable {
     let onTouch: (TouchSample.Phase) -> Void
 
     func makeUIGestureRecognizer(context: Context) -> Recognizer { Recognizer() }
@@ -202,6 +202,17 @@ struct ModifierKeyCap: View {
 
     private var side: ModifierLatch.Side { deckKey?.modifierSide ?? .left }
     private var isSuper: Bool { modifier == .command && session.callsCommandSuper }
+    /// What a PC's key has on it, where the computer has a PC's keys.
+    private var pcLabel: String? { session.callsCommandSuper ? Self.pcLabel(of: modifier) : nil }
+
+    static func pcLabel(of modifier: ModifierLatch.Modifier) -> String? {
+        switch modifier {
+        case .control: String(localized: "ctrl")
+        case .option: String(localized: "alt")
+        case .command: String(localized: "super")
+        default: nil
+        }
+    }
 
     var body: some View {
         let state = session.uiState.modifiers.state(of: modifier, side: side)
@@ -217,11 +228,11 @@ struct ModifierKeyCap: View {
             onTouch: { session.touchAccessoryKey(modifier.key ?? .function, $0) }
         ) {
             VStack(spacing: 0) {
-                Text(isSuper ? String(localized: "super") : deckKey?.label ?? modifier.symbol)
-                    .font(.system(isSuper ? .footnote : .body, design: .rounded).weight(.medium))
-                    .minimumScaleFactor(isSuper ? 0.4 : 0.6)
+                Text(pcLabel ?? deckKey?.label ?? modifier.symbol)
+                    .font(.system(pcLabel == nil ? .body : .footnote, design: .rounded).weight(.medium))
+                    .minimumScaleFactor(pcLabel == nil ? 0.6 : 0.4)
                     .lineLimit(1)
-                    .padding(.horizontal, isSuper ? 3 : 0)
+                    .padding(.horizontal, pcLabel == nil ? 0 : 3)
                 // The lock mark is what tells "locked" from "next key only" without relying on colour.
                 Image(systemName: "lock.fill")
                     .font(.system(size: lockSize, weight: .bold))

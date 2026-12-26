@@ -33,6 +33,12 @@ import Testing
 
     // MARK: Identifiers
 
+    @Test func theKeysButtonHasNoCommandSignOnOmarchy() {
+        #expect(SessionCommand.pinnedKeys.systemImage(on: .omarchy) == "keyboard.badge.ellipsis")
+        #expect(SessionCommand.pinnedKeys.systemImage(on: .mac) == "command")
+        #expect(SessionCommand.view.systemImage(on: .omarchy) == SessionCommand.view.systemImage)
+    }
+
     @Test func whatCanBePinnedComesBackFromItsIdentifier() throws {
         for context in [mac, omarchy, vnc] {
             let commands = Catalog.tray(in: context).flatMap(\.commands) + Catalog.defaultPins(for: context.desktop)

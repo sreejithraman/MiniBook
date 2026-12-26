@@ -46,15 +46,29 @@ made from the section for its version, so write entries as plain text for tester
   back. Each workspace shows how it arranges its windows, with the signs of Omarchy's own bar: a square
   for tiling, a triangle for floating and a circle for scrolling. The new Layout button below changes the
   workspace you're on.
+- The Workspaces page now shows the same workspaces as Omarchy's own bar: 1 to 5, and any other in use.
+  That leaves more room for your windows and their names. To move a window to an empty workspace from 6 to
+  10, touch and hold it and choose Move to Workspace. On a narrow page, the button for hidden windows no
+  longer covers the workspace's number.
 - On an Omarchy desktop, you can add more buttons to the toolbar: Minimize Window, Change Layout,
   Scratchpad, Clipboard Manager, Screenshot and Lock Screen. Choose Edit Toolbar in More. Minimize Window
   needs Omarchy 4.6 or later with its dock turned on. On 4.5 it works only on floating workspaces.
 - On an Omarchy desktop, Keyboard Shortcuts in More, and in the menu bar of an iPad with a keyboard, now
   lists Omarchy's own shortcuts, such as Keybindings, Clipboard Manager and Scratchpad, instead of a
   Mac's. There, in Edit Toolbar and in VoiceOver, keys have Omarchy's names: Ctrl, Alt, Super and Print.
+- On an Omarchy desktop, the modifier keys above the iOS keyboard and on the iPhone Duo's keyboard now
+  say ctrl, alt and super instead of showing a Mac's symbols. The toolbar's Keys button, which holds the
+  keys there's no room for, shows a keyboard instead of ⌘.
 - On an Omarchy desktop, swiping with three fingers on the trackpad now does what it does on Omarchy
   4.6's own: right for the next workspace, left for the previous one, up for the console and down for the
   Omarchy menu. Before, it sent a Mac's shortcuts. The console needs Omarchy 4.5 or later.
+- On an Omarchy desktop, and on any other computer that isn't a Mac, pinching on the trackpad now zooms
+  the desktop at the pointer. Before, it did nothing. On a Mac, a pinch still goes to the app you're in.
+- Zooming with a pinch on the desktop now works the first time more often: when one finger stays still,
+  when a finger was already resting on the screen, and when you pinch again after lifting only one finger.
+  To try it: pinch several times in a row, then scroll with two fingers and check that it still scrolls.
+- Fixed: turning your device restarted the picture of an Omarchy desktop whose monitor can't change size,
+  and could end the connection. Now the picture is only fitted to the new shape.
 - On an Omarchy desktop, the toolbar's Launcher button is now called Apps, as in Omarchy, with a grid
   instead of a magnifying glass. The button that changes workspace no longer looks like the one for the
   Workspaces page: it shows the workspace's number, or # until MiniBook knows it. On any computer, Zoom
@@ -76,12 +90,16 @@ made from the section for its version, so write entries as plain text for tester
   C for ç. Works with most keyboard layouts in Latin letters, but not yet with punctuation.
 - Fixed: ⇧ in the bar above the iOS keyboard did nothing to letters, numbers and punctuation. Now it
   makes them capitals and symbols, as on a Mac keyboard.
+- The keys behind the toolbar's Keys button, such as Delete and the arrows, now repeat while you hold
+  them.
 - Fixed: a modifier could be lost when you typed quickly. A quick ⌘ with → in the bar above the iOS
   keyboard could send the arrow without ⌘, and on the Mac keyboard a modifier you tapped while another
   key was still down was forgotten.
 - Fixed: with clipboard sharing off, pasting while a key such as ⌘ or ⇧ was on in MiniBook could press
   shortcuts on the Mac instead of typing the text. With ⌘ on, pasting a word with a q in it could quit
   the app. Now you get the text as you copied it, and the key turns off.
+- Fixed: the tip about pressing and sliding on Zoom covered the button and was partly off the screen, and
+  tapping its Close button could click on the computer instead. Now it's beside the toolbar and closes.
 - Fixed: on an iPad, the iOS keyboard's own key for hiding it left System Keyboard on in MiniBook, and a
   hardware keyboard stopped typing until you tapped the button twice. Now System Keyboard goes off, you
   can go on typing, and one tap brings the keyboard back.
