@@ -303,7 +303,7 @@ booted, ready to use.
 | `-MiniBookScenario <name>` | Uses the simulated back end in the named scenario (`hp`, `standard`, `vnc`, `ssh`, `bad-password`, `host-key-changed`, `session-select`, `unreliable-network`, `omarchy`, `omarchy-new` (which does not know this device's SSH key yet), `omarchy-no-ssh` (which has SSH off until the third try), `omarchy-asleep` (whose screen goes black), `showcase`, …). For input tests, `controls` uses the same desktop in points as `hp` at 1× and two frames per second. See `ScenarioCatalog` in `Packages/MiniBookKit`. |
 | `-MiniBookUITestMode` | A seeded library, a fixed clock and no animations. |
 | `-MiniBookAutoConnect` | Opens the scenario's computer at launch. |
-| `-MiniBookFoldOverride docked\|book` | Lays a session out as on a partly open iPhone Duo. |
+| `-MiniBookFoldOverride docked\|book\|open` | Lays a session out as on a partly open iPhone Duo. `open`, on an iPad, stands for one opened flat on its side, with an empty column at the trailing edge in full screen. |
 | `-MiniBookAppearance light\|dark` | Forces the appearance (XCUITest does not apply the simulator's). |
 | `-MiniBookClipboardMode explicit\|automatic\|off` | Overrides the clipboard setting. |
 | `-MiniBookExternalMode mirror\|externalOnly\|dual` | Overrides the external display mode. |

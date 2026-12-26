@@ -52,19 +52,17 @@ struct RemoteDisplayStage: View {
     /// The column beyond the desktop, or the trackpad beside it, where the toolbar can be. `nil` if there is
     /// none now.
     private func column(in size: CGSize, insets: EdgeInsets) -> CGRect? {
-        guard !isDocked, session.hasFreeColumn else { return nil }
-        return fold.freeColumn(in: size, inset: insets.trailing, isTrailing: layoutDirection == .leftToRight, bottom: session.uiState.bottomObstruction)
+        guard !isDocked, session.hasFreeColumn, let inset = fold.columnWidth(of: size, insets: insets) else { return nil }
+        return fold.freeColumn(in: size, inset: inset, isTrailing: layoutDirection == .leftToRight, bottom: session.uiState.bottomObstruction)
     }
 
     /// How much of that column the desktop has: all but what the camera covers, while nothing else is there,
-    /// such as when the system keyboard's row has taken the toolbar's place. Only a screen with a column at one
-    /// side has it. A phone's margins are the same at both, and keep the picture in the middle.
+    /// such as when the system keyboard's row has taken the toolbar's place.
     private func openColumn(in size: CGSize, insets: EdgeInsets, strip: ControlStripLayout) -> CGFloat {
         let ui = session.uiState
-        guard !isDocked, session.hasFreeColumn, insets.trailing > insets.leading, ui.inputInsets.left == 0, ui.inputInsets.right == 0,
+        guard !isDocked, session.hasFreeColumn, let inset = fold.columnWidth(of: size, insets: insets), ui.inputInsets.left == 0, ui.inputInsets.right == 0,
               !strip.isInColumn || ui.usesKeyboardToolbar || ui.isPasswordEntryPresented else { return 0 }
-        return insets.trailing - fold.coveredWidth(in: size, inset: insets.trailing, isTrailing: layoutDirection == .leftToRight,
-                                                   from: 0, to: size.height - ui.bottomObstruction)
+        return inset - fold.coveredWidth(in: size, inset: inset, isTrailing: layoutDirection == .leftToRight, from: 0, to: size.height - ui.bottomObstruction)
     }
 
     private func controlStrip(in size: CGSize, safe: ViewInsets, column: CGRect?) -> ControlStripLayout {
@@ -76,7 +74,7 @@ struct RemoteDisplayStage: View {
             position: ui.controlStripPosition ?? ControlStripPosition(edge: .bottom), collapsed: ui.areControlsCollapsed,
             contents: session.toolbarContents(textSize: dynamicTypeSize),
             rowStart: spansBook ? fold.division.map { $0.maxX + 8 } : nil, rowMargin: 4,
-            column: column, usesColumn: ui.isToolbarBesideTrackpad
+            column: column, usesColumn: ui.isToolbarInColumn
         )
     }
 

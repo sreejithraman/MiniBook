@@ -48,10 +48,10 @@ struct InputDeck: View {
             let insets = proxy.safeAreaInsets
             let screen = CGSize(width: size.width + insets.leading + insets.trailing, height: size.height + insets.top + insets.bottom)
             let isTrailing = layoutDirection == .leftToRight
-            let isColumnFree = width != nil && session.hasFreeColumn && insets.trailing > 0
-            let hasToolbar = isColumnFree && session.uiState.isToolbarBesideTrackpad
-                && fold.freeColumn(in: screen, inset: insets.trailing, isTrailing: isTrailing) != nil
-            let reach = isColumnFree && !hasToolbar ? insets.trailing : 0
+            let column = width != nil && session.hasFreeColumn ? fold.columnWidth(of: screen, insets: insets) : nil
+            let hasToolbar = session.uiState.isToolbarInColumn
+                && column.flatMap { fold.freeColumn(in: screen, inset: $0, isTrailing: isTrailing) } != nil
+            let reach = hasToolbar ? 0 : column ?? 0
             // Up to the toolbar, and as near to the bottom of the screen as to its top.
             let extra = hasToolbar ? CGSize(width: FoldContext.toolbarMargin(inset: insets.trailing), height: insets.bottom) : CGSize(width: reach, height: 0)
             let covered = { (top: CGFloat, bottom: CGFloat) in
@@ -83,7 +83,8 @@ struct InputDeck: View {
             .allowsHitTesting(isDocked || surface != nil)
             .overlay(alignment: alignment) {
                 if !isDocked, !isSettled {
-                    Color.clear.contentShape(.rect).onTapGesture {}.frame(width: width, height: height)
+                    Color.clear.contentShape(.rect).onTapGesture {}.frame(width: width.map { $0 + extra.width }, height: height)
+                        .padding(.trailing, -extra.width)
                 }
             }
             // The outgoing panel can still change size while sliding away.
@@ -168,8 +169,9 @@ private struct DeckPanel: View {
                 : WorkspaceMapLayout.cardsHeight(inDeckOf: area.size.height)
             // Where the map does not fit, the strip has its place.
             let hasStrip = session.showsWorkspaceStrip && (docked || wantsMap) && cardsHeight == nil
+            let coveredBelow = covered(area.size.height - 40, area.size.height + 14)
             let tools = trackpadOnly && cardsHeight == nil && area.size.height >= 120
-                ? TrackpadTools.commands(for: session, width: area.size.width, hasStrip: hasStrip) : []
+                ? TrackpadTools.commands(for: session, width: area.size.width - coveredBelow, hasStrip: hasStrip) : []
             let hasTools = !tools.isEmpty
             VStack(spacing: hasStrip ? DeckLayout.keySpacing : 8) {
                 if hasStrip {
@@ -180,7 +182,7 @@ private struct DeckPanel: View {
                     .padding(.trailing, cardsHeight == nil ? 0 : covered(0, area.size.height))
                 if hasTools {
                     TrackpadTools(session: session, commands: tools)
-                        .padding(.trailing, covered(area.size.height - 40, area.size.height + 14))
+                        .padding(.trailing, coveredBelow)
                 }
             }
         }

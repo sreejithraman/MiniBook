@@ -2709,11 +2709,11 @@ public final class SessionModel: Identifiable {
     public func moveControls(to position: ControlStripPosition, columnEdge: DisplayEdge? = nil) {
         guard !uiState.isDeckDocked else { return }
         let isIntoColumn = position.edge == columnEdge
-        if columnEdge != nil { uiState.isToolbarBesideTrackpad = isIntoColumn }
+        if columnEdge != nil { uiState.isToolbarInColumn = isIntoColumn }
         if !isIntoColumn { uiState.controlStripPosition = position }
         guard let savedDefaults else { return }
         var preferences = SessionPreferences(defaults: savedDefaults)
-        if columnEdge != nil { preferences.isToolbarBesideTrackpad = isIntoColumn }
+        if columnEdge != nil { preferences.isToolbarInColumn = isIntoColumn }
         if !isIntoColumn { preferences.controlStripPosition = position }
         preferences.save(to: savedDefaults)
     }

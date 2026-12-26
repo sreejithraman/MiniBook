@@ -225,7 +225,7 @@ struct ControlStrip: View {
         if contents.desktopLength != nil {
             ZoneDivider(vertical: vertical)
             Tracked { frame in
-                DesktopZone(session: session, contents: contents, plan: plan, vertical: vertical, isPressed: $isDesktopPressed,
+                DesktopZone(session: session, contents: contents, plan: plan, vertical: vertical, isInColumn: placement?.isInColumn ?? false, isPressed: $isDesktopPressed,
                             workspaces: $workspaces, willSlide: { desktopFrame = frame.wrappedValue }) {
                     leavePage(from: frame.wrappedValue, for: $0, isTap: true)
                 }
@@ -350,7 +350,7 @@ struct ControlStrip: View {
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(collapsed ? Color.black : Color.white)
                 .frame(minWidth: 30, maxWidth: 38, minHeight: 30, maxHeight: 38)
-                .background(.white.opacity(collapsed ? 0.94 : placement.vertical ? 0 : 0.18), in: .capsule)
+                .background(.white.opacity(collapsed ? 0.94 : placement.isInColumn ? 0 : 0.18), in: .capsule)
                 .padding(3)
                 .controlStripTarget()
         }

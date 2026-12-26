@@ -49,11 +49,19 @@ struct FoldContext: Hashable {
         return proxy.reservedRegions(kind: .occlusion).filter(\.isActive).map(\.frame)
     }
 
-    /// The part of the column at the screen's edge where a toolbar fits, in the coordinates of the whole
-    /// screen, `size`. It is as wide as the column. `inset` is the column's width, and `bottom` what a panel
-    /// or a keyboard covers of it.
+    /// The width of the column that an open iPhone Duo on its side keeps for its camera and clock. `nil` on
+    /// every other screen: a phone's margins are the same at both sides, and a closed iPhone Duo is too small
+    /// to be `size`, the whole screen.
+    func columnWidth(of size: CGSize, insets: EdgeInsets) -> CGFloat? {
+        guard occlusions != nil, min(size.width, size.height) >= 600,
+              insets.trailing > insets.leading, insets.trailing >= ToolbarPlan.button + 12 else { return nil }
+        return insets.trailing
+    }
+
+    /// The part of that column, `inset` wide, where a toolbar fits, in the coordinates of the whole screen,
+    /// `size`. It is as wide as the column. `bottom` is what a panel or a keyboard covers of it.
     func freeColumn(in size: CGSize, inset: CGFloat, isTrailing: Bool, bottom: CGFloat = 0) -> CGRect? {
-        guard let occlusions, inset >= ToolbarPlan.button + 12 else { return nil }
+        guard let occlusions else { return nil }
         let column = CGRect(x: isTrailing ? size.width - inset : 0, y: 0, width: inset, height: size.height)
         let toolbar = column.insetBy(dx: (inset - ToolbarPlan.button) / 2 - 2, dy: 0)
         let covered = occlusions.filter { $0.intersects(toolbar) }.map { Double($0.minY)..<Double($0.maxY) }
