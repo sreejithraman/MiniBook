@@ -69,16 +69,19 @@ final class SidePanelTests: XCTestCase {
         let strip = app.element("control-strip"), pad = app.element("deck-trackpad")
         strip.waitForFrame("in the column") { $0.minX >= screen.maxX - 84 }
         pad.waitForFrame("up to the column") { $0.maxX <= strip.frame.minX }
+        // An iPad less the column is not wide enough for that, and has the trackpad below the desktop.
+        let isBeside = pad.frame.minX > screen.midX
+        if isDuo { XCTAssertTrue(isBeside) }
         save("column")
 
-        // Out: the trackpad goes on to the edge, and the buttons stay clear of the camera.
+        // Out: the trackpad beside the desktop goes on to the edge, and the buttons stay clear of the camera.
         func drag(to x: CGFloat) {
             app.buttons["hide-panel"].waitToExist().coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
                 .press(forDuration: 0.15, thenDragTo: app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.5)))
         }
         drag(to: 0.02)
         strip.waitForFrame("on the left") { $0.maxX < screen.midX && $0.width < $0.height }
-        pad.waitForFrame("up to the edge") { $0.maxX > screen.maxX - 20 }
+        if isBeside { pad.waitForFrame("up to the edge") { $0.maxX > screen.maxX - 20 } }
         save("dragged-out")
 
         drag(to: 0.98)
