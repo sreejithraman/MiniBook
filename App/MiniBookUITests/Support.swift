@@ -317,11 +317,11 @@ extension XCUIApplication {
         buttons["Edit"].waitToExist().tap()
         element("address").waitToExist()
         let connection = staticTexts["Connection"]
-        for _ in 0..<4 where !connection.isHittable { swipeUp() }
+        for _ in 0..<4 where !connection.exists || !connection.isHittable { slideList(from: 0.7, to: 0.35) }
         connection.waitToExist().tap()
         // On an iPad's short sheet the form has not made it until it is near.
         let viewOnly = switches["View Only"]
-        for _ in 0..<4 where !viewOnly.waitForExistence(timeout: 1) || !viewOnly.isHittable { swipeUp() }
+        for _ in 0..<4 where !viewOnly.waitForExistence(timeout: 1) || !viewOnly.isHittable { slideList(from: 0.7, to: 0.35) }
         viewOnly.switches.firstMatch.tap()
         XCTAssertEqual(viewOnly.value as? String, "1")
         let save = titleBarButton("Save")
@@ -366,7 +366,7 @@ extension XCUIApplication {
         let list = collectionViews.firstMatch.waitToExist()
         let bar = navigationBars["Edit Toolbar"]
         // A row under the title bar, or partly above the screen, can count as hittable too.
-        func isShown() -> Bool { element.exists && element.isHittable && element.frame.minY >= bar.frame.maxY }
+        func isShown() -> Bool { element.exists && element.frame.minY >= bar.frame.maxY && element.isHittable }
         for _ in 0..<40 where !isShown() {
             // Off the rows' handles, which would take the finger.
             let start = list.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: up ? 0.3 : 0.75))

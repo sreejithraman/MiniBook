@@ -19,6 +19,7 @@ struct ControlStrip: View {
 
     @Namespace private var collapseMotion
     @State private var collapseFeedback = false
+    @State private var showsMoveChoices = false
     private var keyboard = LaptopKeyboardSettings()
     /// Where the Desktop zone was as a finger began to slide along it.
     @State private var desktopFrame = CGRect.zero
@@ -310,14 +311,18 @@ struct ControlStrip: View {
             if !placement.isCollapsed, session.offersInput, session.deckPage != nil {
                 hideButton(frame)
             } else if placement.isInColumn {
-                Menu {
-                    moveActions(placement)
-                } label: {
-                    ControlStripGlyph(systemImage: "arrow.up.and.down.and.arrow.left.and.right")
+                // A Menu takes the drag as soon as the finger touches down.
+                let symbol = "arrow.up.and.down.and.arrow.left.and.right"
+                Button { showsMoveChoices = true } label: {
+                    ControlStripGlyph(systemImage: symbol)
                 }
-                .tint(.primary)
+                .buttonStyle(StripButtonStyle())
                 .accessibilityLabel("Move Toolbar")
+                .accessibilityShowsLargeContentViewer { Label("Move Toolbar", systemImage: symbol) }
                 .accessibilityIdentifier("move-toolbar")
+                .confirmationDialog("Move Toolbar", isPresented: $showsMoveChoices) {
+                    moveActions(placement)
+                }
             } else {
                 grip(placement, frame: frame)
             }

@@ -43,13 +43,15 @@ final class FileDragTests: XCTestCase {
         let strip = app.element("control-strip")
         strip.waitForFrame("progress and expand") { $0.width == 88 && $0.height == 44 }
         let centre = CGVector(dx: 0.5, dy: 0.5)
+        // The drag began with a primary press. Each tap beside the handle adds one more.
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 1 clicks", timeout: 3), "\(app.remoteDisplay.value ?? "")")
         progress.coordinate(withNormalizedOffset: centre).withOffset(CGVector(dx: -40, dy: 0)).tap()
         XCTAssertTrue(progress.exists)
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 clicks"))
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 2 clicks"), "\(app.remoteDisplay.value ?? "")")
         XCTAssertTrue(progress.waitForNonExistence(timeout: 20))
         strip.waitForFrame("only expand") { $0.width == 44 && $0.height == 44 }
         expand.coordinate(withNormalizedOffset: centre).withOffset(CGVector(dx: -40, dy: 0)).tap()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "2 clicks"))
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 3 clicks"), "\(app.remoteDisplay.value ?? "")")
     }
 
     @MainActor

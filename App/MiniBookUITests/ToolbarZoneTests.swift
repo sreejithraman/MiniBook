@@ -221,7 +221,7 @@ final class ToolbarZoneTests: XCTestCase {
                 XCTAssertFalse(frame.intersects(strip.frame), "\(key) at the \(edge): \(frame) over \(strip.frame)")
             }
             opened.append(edge)
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap()
+            app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap()
             for key in folded.keys { XCTAssertTrue(app.buttons[key].waitForNonExistence(timeout: 5), key) }
         }
         try XCTSkipIf(opened.isEmpty, "The toolbar has room for every key at every edge")

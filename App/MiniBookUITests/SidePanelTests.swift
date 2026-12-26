@@ -93,8 +93,10 @@ final class SidePanelTests: XCTestCase {
         XCTAssertEqual(move.waitToExist().label, "Move Toolbar")
         XCTAssertFalse(app.buttons["collapse-controls"].exists || app.buttons["expand-controls"].exists)
         let centre = CGVector(dx: 0.5, dy: 0.5)
-        move.coordinate(withNormalizedOffset: centre).press(forDuration: 0.1, thenDragTo:
-            app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.5)))
+        // A slow drag from the grip must not be taken by the menu for a tap.
+        move.coordinate(withNormalizedOffset: centre).press(forDuration: 0.12, thenDragTo:
+            app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.5)),
+            withVelocity: .slow, thenHoldForDuration: 0.15)
         let expand = app.buttons["expand-controls"].waitToExist()
         strip.waitForFrame("folded on the left") { $0.maxX < screen.midX && $0.height == 88 }
         app.buttons["show-trackpad"].waitToExist()
