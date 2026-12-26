@@ -3038,10 +3038,11 @@ public final class SessionModel: Identifiable {
             guard let self, !Task.isCancelled, let configuration = self.session?.capabilities.displayConfiguration.value else { return }
             // A new size, or the one there is: a pane that moved to another screen may need HDR, or
             // no longer have it, at any size.
+            let keepsItsSize = self.keepsItsOwnSize
             let proposal = self.sizer?.poll(at: clock.uptime)
             guard let first = proposal?.request ?? self.sizer?.lastProposal?.request ?? self.requestedDisplay?.request else { return }
             let requests = self.displayRequests(first: first)
-            let resizes = proposal.map { !self.isCloseEnough($0.request) } ?? false
+            let resizes = proposal.map { !keepsItsSize && !self.isCloseEnough($0.request) } ?? false
             guard resizes || requests.map(\.wantsHDR) != self.requestedHDR else { return }
             self.requestDisplays(requests, from: configuration)
         }
@@ -3192,6 +3193,16 @@ public final class SessionModel: Identifiable {
         let current = displayOnItsWay.map { PixelSize(width: $0.pointSize.width * $0.scale, height: $0.pointSize.height * $0.scale) } ?? display.pixelSize
         func close(_ a: Int, _ b: Int) -> Bool { abs(a - b) * 100 <= max(a, b) * 8 }
         return close(wanted.width, current.width) && close(wanted.height, current.height)
+    }
+
+    /// Whether the display is another size than the one last asked for, on a computer that is not a Mac:
+    /// it shares a monitor that stays as it is. Asking again, as when the device turns, would only stop
+    /// the picture and start it anew. A Mac makes the display, and may only have bounded its size.
+    private var keepsItsOwnSize: Bool {
+        guard desktopKind != .mac, displayOnItsWay == nil, !isDisplayReconfiguring,
+              let asked = sizer?.lastProposal?.request, selectedDisplay != nil
+        else { return false }
+        return !isCloseEnough(asked)
     }
 
     // MARK: Touch input

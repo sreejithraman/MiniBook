@@ -240,7 +240,7 @@ final class SimulatedSessionCore: Sendable, InputSink {
             displays = requests.prefix(scenario.maximumVirtualDisplays).enumerated().map { index, request in
                 SimulationScenario.Display(
                     name: index == 0 ? String(localized: "Virtual Display", bundle: #bundle) : String(localized: "Virtual Display #\(index + 1)", bundle: #bundle),
-                    pixelSize: PixelSize(width: request.pointSize.width * request.scale, height: request.pointSize.height * request.scale),
+                    pixelSize: scenario.fixedVirtualPixelSize ?? PixelSize(width: request.pointSize.width * request.scale, height: request.pointSize.height * request.scale),
                     scale: Double(request.scale),
                     isHDR: request.wantsHDR && scenario.makesHDRDisplays
                 )
