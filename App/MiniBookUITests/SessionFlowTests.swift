@@ -1448,25 +1448,27 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertTrue(app.buttons["wake-screen"].waitForNonExistence(timeout: 5))
     }
 
-    /// Half of a closed iPhone Duo's screen is too short for the Workspaces page. The strip has its place there.
+    /// Use the Duo’s own posture. Dividing even its open screen in half can leave room for only the strip.
     @MainActor
-    private func showWindowsOnTheMap(in app: XCUIApplication) throws {
+    private func showWindowsOnTheMap() throws -> XCUIApplication {
+        let extra = XCUIApplication.isOnDuo ? [] : ["-MiniBookFoldOverride", "docked"]
+        let app = XCUIApplication.minibook(scenario: "omarchy", autoConnect: true, extra: extra)
         // The toolbar slides to its place as the session starts, and a tap meanwhile misses.
         let zone = app.element("desktop-zone").waitToExist()
         zone.waitForFrame("at rest") { !$0.isEmpty }
         zone.tap()
         let show = app.buttons["map-show-windows"]
-        if app.frame.height < 700, !show.waitForExistence(timeout: 5), app.element("workspace-strip").exists {
+        if app.windowFrame.height < 700, !show.waitForExistence(timeout: 5), app.element("workspace-strip").exists {
             throw XCTSkip("this screen has no room for the Workspaces page")
         }
         show.waitToExist().tap()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
+        return app
     }
 
     @MainActor
     func testAWindowIsDraggedToAnotherWorkspaceOnTheMap() throws {
-        let app = XCUIApplication.minibook(scenario: "omarchy", autoConnect: true, extra: ["-MiniBookFoldOverride", "docked"])
-        try showWindowsOnTheMap(in: app)
+        let app = try showWindowsOnTheMap()
         // Alone on its workspace, so that it has a tile on the smallest phone too.
         let window = app.buttons["window-0xc1"].waitToExist()
         let source = app.buttons["workspace-3"].waitToExist()
@@ -1482,8 +1484,7 @@ final class SessionFlowTests: XCTestCase {
     /// has a card for as long as it is in use or on screen.
     @MainActor
     func testAWindowIsMovedToAnEmptyWorkspaceThatHasNoCard() throws {
-        let app = XCUIApplication.minibook(scenario: "omarchy", autoConnect: true, extra: ["-MiniBookFoldOverride", "docked"])
-        try showWindowsOnTheMap(in: app)
+        let app = try showWindowsOnTheMap()
         let window = app.buttons["window-0xc1"].waitToExist(), card = app.buttons["workspace-9"]
         XCTAssertFalse(card.exists)
         window.press(forDuration: 1.2)
@@ -1539,6 +1540,16 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertEqual(hidden.label, "2 hidden")
     }
 
+    /// On the open Duo the app frame is upright, but the list is on the right of a landscape window.
+    @MainActor
+    private func tapOutsideWindowList(in app: XCUIApplication) {
+        if app.windowFrame.width > app.frame.width {
+            app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.5)).tap()
+        } else {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)).tap()
+        }
+    }
+
     /// Holding a workspace's card lists its windows, wherever it is held. A tap and a drag are as before.
     @MainActor
     func testAHeldWorkspaceListsItsWindows() {
@@ -1549,7 +1560,7 @@ final class SessionFlowTests: XCTestCase {
         let tile = app.buttons["window-0xc1"].waitToExist()
         let listed = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'listed-window-'"))
         func dismiss() {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)).tap()
+            tapOutsideWindowList(in: app)
             XCTAssertTrue(listed.firstMatch.waitForNonExistence(timeout: 5))
         }
         func hold(_ element: XCUIElement, at offset: CGVector = CGVector(dx: 0.5, dy: 0.5)) {
@@ -1605,10 +1616,10 @@ final class SessionFlowTests: XCTestCase {
         let card = app.buttons["workspace-1"].waitToExist(), start = card.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.1))
         // Aim at a fully visible row. The closed Duo clips the sixth row above its map.
         start.press(forDuration: 1.2)
-        let row = app.buttons["listed-window-0xa3"].waitToExist(), frame = row.frame, origin = app.windowFrame.origin
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)).tap()
+        let row = app.buttons["listed-window-0xa3"].waitToExist(), frame = row.frame, origin = app.remoteDisplay.frame.origin
+        tapOutsideWindowList(in: app)
         XCTAssertTrue(row.waitForNonExistence(timeout: 5))
-        let end = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX - origin.x, dy: frame.midY - origin.y))
+        let end = app.remoteDisplay.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX - origin.x, dy: frame.midY - origin.y))
         start.press(forDuration: 1.2, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.3)
         XCTAssertTrue(row.waitForNonExistence(timeout: 5), "letting go chooses the window")
         start.press(forDuration: 1.2)
@@ -1627,8 +1638,7 @@ final class SessionFlowTests: XCTestCase {
 
     @MainActor
     func testWindowsOffEveryScreenAreBroughtBackOrClosedFromTheMap() throws {
-        let app = XCUIApplication.minibook(scenario: "omarchy", autoConnect: true, extra: ["-MiniBookFoldOverride", "docked"])
-        try showWindowsOnTheMap(in: app)
+        let app = try showWindowsOnTheMap()
         let offScreen = app.buttons["off-screen-windows"].waitToExist()
         offScreen.tap()
         app.buttons["close-all-messages"].waitToExist().tap()
