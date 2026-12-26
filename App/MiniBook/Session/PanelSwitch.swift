@@ -67,7 +67,7 @@ struct PanelSwitchFace: View {
 
     var body: some View {
         let layout = vertical ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
-        let shown = session.deckPage
+        let shown = session.visiblePage
         // One tile, which moves to the page that is shown or under the finger.
         let marked = target ?? shown.flatMap { pages.contains($0) ? $0 : nil }
         // Folded like a laptop one of them always shows.
@@ -129,9 +129,9 @@ struct PanelSwitchFace: View {
     }
 }
 
-/// The switch folded into one button, for the row above the iOS keyboard: a tap shows the trackpad
-/// or the map, whichever was used last. Held or slid, the whole switch opens where the toolbar has
-/// it the rest of the time, and the finger takes the one it lifts from.
+/// The switch folded into one button, for the row above the iOS keyboard: a tap swaps the keyboard for a
+/// trackpad in its place, or back, and nothing else moves. Held or slid, the whole switch opens where the
+/// toolbar has it the rest of the time, and the finger takes the one it lifts from.
 struct PanelButton: View {
     let session: SessionModel
     @State private var isPressed = false
@@ -142,22 +142,23 @@ struct PanelButton: View {
     private static let space = NamedCoordinateSpace.named("panel-button")
 
     var body: some View {
-        let page = session.trackpadPage
+        let page: DeckPage = session.uiState.isTrackpadInKeyboard ? .keyboard : .trackpad
         page.glyph
+            .contentTransition(.opacity)
             .opacity(isPressed && !isOpen ? 0.6 : 1)
             .contentShape(.rect)
             .coordinateSpace(Self.space)
             .pressAndSlide(PressAndSlide(space: Self.space, isPressed: $isPressed, onChange: follow))
-            .sensoryFeedback(.selection, trigger: target) { _, new in new != nil }
+            // A firm tap as it opens, then a light one for each panel the finger comes to.
+            .sensoryFeedback(.impact(weight: .medium), trigger: isOpen) { _, new in new }
+            .sensoryFeedback(.selection, trigger: target) { old, new in old != nil && new != nil }
             .accessibilityElement(children: .ignore)
             .accessibilityAddTraits(.isButton)
             .accessibilityLabel(page.title)
-            .accessibilityHint("Shows this panel")
-            .accessibilityAction { session.setDeckPage(page) }
+            .accessibilityHint("Swaps the keyboard and the trackpad")
+            .accessibilityAction { swap() }
             .accessibilityActions {
-                ForEach(session.deckPages.filter { $0 != .keyboard && $0 != page }, id: \.self) { other in
-                    Button(other.title) { session.setDeckPage(other) }
-                }
+                if let other = session.desktopPage { Button(other.title) { session.setDeckPage(other) } }
             }
             .accessibilityShowsLargeContentViewer { Label { Text(page.title) } icon: { page.glyph } }
             .accessibilityIdentifier(page.controlIdentifier)
@@ -176,6 +177,13 @@ struct PanelButton: View {
             .animation(.snappy(duration: 0.15), value: isOpen)
     }
 
+    /// The keyboard and the trackpad are each in the other's place. The map and the apps have a panel.
+    private func choose(_ page: DeckPage) {
+        if page == .trackpad { session.setTrackpadInKeyboard(true) } else { session.setDeckPage(page) }
+    }
+
+    private func swap() { session.setTrackpadInKeyboard(!session.uiState.isTrackpadInKeyboard) }
+
     private func follow(_ phase: PressAndSlide.Phase, _ location: CGPoint) {
         let pages = session.deckPages
         let width = PanelSwitchFace.segment * CGFloat(pages.count)
@@ -187,8 +195,9 @@ struct PanelButton: View {
         )
         switch phase {
         case .tapped:
-            session.setDeckPage(session.trackpadPage)
+            swap()
         case .opened:
+            PanelHoldTip(page: session.trackpadPage).invalidate(reason: .actionPerformed)
             isOpen = true
             target = page
         case .moved:
@@ -196,7 +205,7 @@ struct PanelButton: View {
         case .lifted, .cancelled:
             isOpen = false
             target = nil
-            if phase == .lifted, let page { session.setDeckPage(page) }
+            if phase == .lifted, let page { choose(page) }
         }
     }
 }

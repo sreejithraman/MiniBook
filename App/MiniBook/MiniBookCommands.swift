@@ -197,7 +197,7 @@ struct MiniBookCommands: Commands {
                 let isDocked = session?.uiState.isDeckDocked == true
                 ForEach(session?.deckPages ?? [.keyboard, .trackpad], id: \.self) { page in
                     Toggle(page.title(isDocked: isDocked),
-                           isOn: Binding(get: { session?.deckPage == page }, set: { if $0 { session?.setDeckPage(page) } }))
+                           isOn: Binding(get: { session?.visiblePage == page }, set: { if $0 { session?.setDeckPage(page) } }))
                         .keyboardShortcut(inputShortcut(for: page))
                 }
                 if !isDocked {

@@ -415,6 +415,10 @@ public final class SessionUIState {
     /// Only the overlay needs space in the viewport. A docked deck has a separate pane.
     public var hasOverlayDeck: Bool { !isDeckDocked && deckSurface != nil }
 
+    /// A trackpad stands in the system keyboard's place, under its row of keys.
+    var wantsTrackpadInKeyboard = false
+    public var isTrackpadInKeyboard: Bool { wantsTrackpadInKeyboard && isKeyboardRequested }
+
     /// How much of the free column at the screen's edge the desktop has, while neither the toolbar nor the
     /// trackpad is there. The row above the system keyboard is as wide.
     public internal(set) var openColumn = 0.0

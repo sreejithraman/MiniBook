@@ -1283,6 +1283,9 @@ public final class SessionModel: Identifiable {
         }
     }
 
+    /// The page in sight: a trackpad can stand in the keyboard's place without another panel being opened.
+    public var visiblePage: DeckPage? { uiState.isTrackpadInKeyboard ? .trackpad : deckPage }
+
     /// The trackpad or the page above it: whichever was used last with this computer.
     public var trackpadPage: DeckPage { uiState.isWorkspaceMapChosen ? pageAboveTrackpad ?? .trackpad : .trackpad }
 
@@ -1295,6 +1298,7 @@ public final class SessionModel: Identifiable {
     private var showsPageAboveTrackpad: Bool { deckPage?.isAboveTrackpad == true }
 
     public func setDeckPage(_ page: DeckPage) {
+        if page == .keyboard { setTrackpadInKeyboard(false) }
         guard deckPages.contains(page), page != deckPage else { return }
         // The trackpad moves down to make room for the map, and back.
         cancelGestures()
@@ -2617,11 +2621,22 @@ public final class SessionModel: Identifiable {
         // the choice back.
         guard InputPanel.choices(docked: uiState.isDeckDocked).contains(panel) else { return }
         cancelGestures()
+        // It comes up as a keyboard.
+        uiState.wantsTrackpadInKeyboard = false
         uiState.inputPanel = panel
         if panel != .hidden, !uiState.isDeckDocked { lastShownPanel = panel }
         if uiState.deckSurface == nil { setDeckOverlap(0) }
         if uiState.isDeckDocked { saveDeckPage() } else { savePreferences() }
         reopenWindows()
+    }
+
+    /// Swaps the system keyboard for a trackpad in its place, or back. The row of keys and the desktop stay as
+    /// they are, and so does a modifier that is on.
+    public func setTrackpadInKeyboard(_ shown: Bool) {
+        guard uiState.isKeyboardRequested, uiState.wantsTrackpadInKeyboard != shown else { return }
+        // With the keyboard back no finger can stop the pointer there.
+        if !shown, deckTrackpad.stopGlide() { scheduleTimer() }
+        uiState.wantsTrackpadInKeyboard = shown
     }
 
     /// The keyboard control was pressed: it shows the last panel shown (or the one chosen in

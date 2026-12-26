@@ -1426,13 +1426,13 @@ final class ScriptedMac: Sendable {
     private static func icons(asked command: String, of apps: [App]) -> Data {
         let ids = command.matches(of: /"([A-Za-z0-9.-]+)"/).map { String($0.1) }
         let lines = apps.filter { ids.contains($0.id) }.compactMap { app in
-            icon(for: app).map { "\(app.id)\t\($0.base64EncodedString())" }
+            icon(initial: String(app.name.prefix(1)), color: app.color).map { "\(app.id)\t\($0.base64EncodedString())" }
         }
         return Data(lines.joined(separator: "\n").utf8)
     }
 
     /// A rounded square of the app's colour with its initial, as a PNG file.
-    private static func icon(for app: App) -> Data? {
+    static func icon(initial: String, color: (Double, Double, Double)) -> Data? {
         let side = MacCommand.iconSide
         guard let context = CGContext(
             data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
@@ -1441,10 +1441,10 @@ final class ScriptedMac: Sendable {
         let inset = CGFloat(side) * 0.1
         let square = CGRect(x: 0, y: 0, width: side, height: side).insetBy(dx: inset, dy: inset)
         context.addPath(CGPath(roundedRect: square, cornerWidth: square.width * 0.225, cornerHeight: square.width * 0.225, transform: nil))
-        context.setFillColor(CGColor(srgbRed: app.color.0, green: app.color.1, blue: app.color.2, alpha: 1))
+        context.setFillColor(CGColor(srgbRed: color.0, green: color.1, blue: color.2, alpha: 1))
         context.fillPath()
         let font = CTFontCreateWithName("Helvetica-Bold" as CFString, square.height * 0.55, nil)
-        let text = NSAttributedString(string: String(app.name.prefix(1)), attributes: [
+        let text = NSAttributedString(string: initial, attributes: [
             NSAttributedString.Key(kCTFontAttributeName as String): font,
             NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(gray: 1, alpha: 1),
         ])

@@ -78,6 +78,17 @@ import Testing
         #expect(hasStopped(model))
     }
 
+    @Test func theKeyboardComingBackInTheTrackpadsPlaceEndsIt() async throws {
+        let model = try await trackpadModel(try Fixture())
+        defer { model.disconnect() }
+        model.setInputPanel(.systemKeyboard)
+        model.setTrackpadInKeyboard(true)
+        flick(model, on: .deck)
+        #expect(!model.deckTrackpad.isIdle)
+        model.setTrackpadInKeyboard(false)
+        #expect(hasStopped(model))
+    }
+
     @Test func aLostConnectionEndsIt() async throws {
         let fixture = try Fixture()
         let model = try await trackpadModel(fixture)

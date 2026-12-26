@@ -392,7 +392,54 @@ final class SessionFlowTests: XCTestCase {
     }
 
     @MainActor
-    func testTheKeyboardRowGoesBackToThePanelUsedLast() {
+    func testTheKeyboardRowSwapsTheKeyboardForATrackpadInItsPlace() {
+        let app = XCUIApplication.minibook(autoConnect: true)
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        app.showInputPanel("System Keyboard")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+        let row = app.element("keyboard-accessory").waitToExist()
+        let place = row.frame
+        let button = row.buttons["show-trackpad"].waitToExist()
+        button.tap()
+        let trackpad = app.element("deck-trackpad").waitToExist()
+        XCTAssertFalse(app.keyboards.keys["q"].exists)
+        XCTAssertEqual(row.frame.minY, place.minY, accuracy: 1, "The row stays where it is")
+        XCTAssertGreaterThanOrEqual(trackpad.frame.minY, row.frame.maxY - 1)
+        // Both the trackpad and the desktop take a tap as always.
+        trackpad.tap()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 clicks"))
+        app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.42)).tap()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "2 clicks"))
+        XCTAssertTrue(trackpad.exists)
+        // The row's keys still type, and the keyboard comes back to type on.
+        app.element("key-Escape").tap()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 key presses"))
+        row.buttons["show-system-keyboard"].tap()
+        XCTAssertTrue(app.keyboards.keys["q"].waitForExistence(timeout: 5))
+        XCTAssertEqual(row.frame.minY, place.minY, accuracy: 1)
+        app.typeText("ok")
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “ok”"))
+        // Held, the button opens the whole switch, with its last panel under the finger. Slid to, the
+        // keyboard and the trackpad are swapped as by a tap.
+        func slide(to index: Double) {
+            let start = row.buttons.matching(NSPredicate(format: "identifier IN {'show-trackpad', 'show-system-keyboard'}")).firstMatch
+                .coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            start.press(forDuration: 0.6, thenDragTo: start.withOffset(CGVector(dx: (index - 2) * 44, dy: 0)))
+        }
+        slide(to: 1)
+        trackpad.waitToExist()
+        XCTAssertEqual(row.frame.minY, place.minY, accuracy: 1)
+        slide(to: 0)
+        XCTAssertTrue(app.keyboards.keys["q"].waitForExistence(timeout: 5))
+        slide(to: 1)
+        trackpad.waitToExist()
+        app.buttons["accessory-dismiss"].tap()
+        XCTAssertTrue(row.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(trackpad.exists)
+    }
+
+    @MainActor
+    func testHoldingTheKeyboardRowsButtonGoesToTheMap() {
         let app = XCUIApplication.minibook(scenario: "omarchy", autoConnect: true)
         let keyboard = app.buttons["show-system-keyboard"].waitToExist(30)
         // The finger takes the panel it lifts from. A narrow toolbar has the map only on the Desktop zone.
@@ -402,10 +449,15 @@ final class SessionFlowTests: XCTestCase {
         app.buttons["hide-panel"].waitToExist().tap()
         XCTAssertTrue(map.waitForNonExistence(timeout: 5))
         keyboard.tap()
-        app.buttons["accessory-dismiss"].waitToExist()
-        app.buttons["show-workspaces"].waitToExist().tap()
+        let row = app.element("keyboard-accessory").waitToExist()
+        let button = row.buttons["show-trackpad"].waitToExist()
+        button.tap()
+        // Whoever used the map last is told of the hold.
+        app.staticTexts["Touch and hold for Workspaces"].waitToExist()
+        // The switch opens with its end over the button, and the map is the last of it.
+        row.buttons["show-system-keyboard"].press(forDuration: 0.8)
         map.waitToExist()
-        XCTAssertTrue(app.buttons["accessory-dismiss"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(row.waitForNonExistence(timeout: 5))
     }
 
     @MainActor
@@ -1363,22 +1415,27 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertTrue(app.buttons["wake-screen"].waitForNonExistence(timeout: 5))
     }
 
-    /// Half of a closed iPhone Duo's screen is too short for the Workspaces page. The strip has its place there.
+    /// Use the Duo’s own posture. Dividing even its open screen in half can leave room for only the strip.
     @MainActor
-    private func showWindowsOnTheMap(in app: XCUIApplication) throws {
-        app.element("desktop-zone").waitToExist().tap()
+    private func showWindowsOnTheMap() throws -> XCUIApplication {
+        let extra = XCUIApplication.isOnDuo ? [] : ["-MiniBookFoldOverride", "docked"]
+        let app = XCUIApplication.minibook(scenario: "omarchy", autoConnect: true, extra: extra)
+        // The toolbar slides to its place as the session starts, and a tap meanwhile misses.
+        let zone = app.element("desktop-zone").waitToExist()
+        zone.waitForFrame("at rest") { !$0.isEmpty }
+        zone.tap()
         let show = app.buttons["map-show-windows"]
-        if app.frame.height < 700, !show.waitForExistence(timeout: 5), app.element("workspace-strip").exists {
+        if app.windowFrame.height < 700, !show.waitForExistence(timeout: 5), app.element("workspace-strip").exists {
             throw XCTSkip("this screen has no room for the Workspaces page")
         }
         show.waitToExist().tap()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
+        return app
     }
 
     @MainActor
     func testAWindowIsDraggedToAnotherWorkspaceOnTheMap() throws {
-        let app = XCUIApplication.minibook(scenario: "omarchy", autoConnect: true, extra: ["-MiniBookFoldOverride", "docked"])
-        try showWindowsOnTheMap(in: app)
+        let app = try showWindowsOnTheMap()
         // Alone on its workspace, so that it has a tile on the smallest phone too.
         let window = app.buttons["window-0xc1"].waitToExist()
         let source = app.buttons["workspace-3"].waitToExist()
@@ -1390,22 +1447,24 @@ final class SessionFlowTests: XCTestCase {
         wait(for: [moved], timeout: 10)
     }
 
-    /// An empty workspace after the first five has no card to drag to. It is in the menu of a held window, and
+    /// An empty workspace after the first five has no card to drag to. It is in the list of a held window, and
     /// has a card for as long as it is in use or on screen.
     @MainActor
     func testAWindowIsMovedToAnEmptyWorkspaceThatHasNoCard() throws {
-        let app = XCUIApplication.minibook(scenario: "omarchy", autoConnect: true, extra: ["-MiniBookFoldOverride", "docked"])
-        try showWindowsOnTheMap(in: app)
+        let app = try showWindowsOnTheMap()
         let window = app.buttons["window-0xc1"].waitToExist(), card = app.buttons["workspace-9"]
         XCTAssertFalse(card.exists)
         window.press(forDuration: 1.2)
-        app.buttons["Move to Workspace"].waitToExist().tap()
+        let move = app.buttons["move-window-0xc1"].waitToExist()
+        XCTAssertEqual(move.label, "Move Night Drive to Workspace")
+        move.tap()
         app.buttons["Workspace 9"].waitToExist()
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = "move-to-workspace"
         shot.lifetime = .keepAlways
         add(shot)
         app.buttons["Workspace 9"].tap()
+        XCTAssertTrue(move.waitForNonExistence(timeout: 5), "the list closes")
         card.waitToExist()
         wait(for: [expectation(for: NSPredicate { _, _ in window.exists && card.frame.contains(window.frame) }, evaluatedWith: nil)], timeout: 10)
         XCTAssertFalse(app.buttons["workspace-8"].exists)
@@ -1448,6 +1507,16 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertEqual(hidden.label, "2 hidden")
     }
 
+    /// On the open Duo the app frame is upright, but the list is on the right of a landscape window.
+    @MainActor
+    private func tapOutsideWindowList(in app: XCUIApplication) {
+        if app.windowFrame.width > app.frame.width {
+            app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.5)).tap()
+        } else {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)).tap()
+        }
+    }
+
     /// Holding a workspace's card lists its windows, wherever it is held. A tap and a drag are as before.
     @MainActor
     func testAHeldWorkspaceListsItsWindows() {
@@ -1458,7 +1527,7 @@ final class SessionFlowTests: XCTestCase {
         let tile = app.buttons["window-0xc1"].waitToExist()
         let listed = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'listed-window-'"))
         func dismiss() {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.3)).tap()
+            tapOutsideWindowList(in: app)
             XCTAssertTrue(listed.firstMatch.waitForNonExistence(timeout: 5))
         }
         func hold(_ element: XCUIElement, at offset: CGVector = CGVector(dx: 0.5, dy: 0.5)) {
@@ -1504,10 +1573,39 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertTrue(app.buttons["workspace-2"].isSelected)
     }
 
+    /// As in a system menu, the finger that holds the card open slides to a window and is let go of on it.
+    @MainActor
+    func testAFingerHoldsAWorkspaceAndSlidesToAWindow() throws {
+        let app = XCUIApplication.minibook(scenario: "omarchy-crowded", autoConnect: true)
+        app.element("desktop-zone").waitToExist(30).tap()
+        app.buttons["map-show-windows"].waitToExist().tap()
+        app.buttons["Trust"].firstMatch.waitToExist().tap()
+        let card = app.buttons["workspace-1"].waitToExist(), start = card.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.1))
+        // Aim at a fully visible row. The closed Duo clips the sixth row above its map.
+        start.press(forDuration: 1.2)
+        let row = app.buttons["listed-window-0xa3"].waitToExist(), frame = row.frame, origin = app.remoteDisplay.frame.origin
+        tapOutsideWindowList(in: app)
+        XCTAssertTrue(row.waitForNonExistence(timeout: 5))
+        let end = app.remoteDisplay.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX - origin.x, dy: frame.midY - origin.y))
+        start.press(forDuration: 1.2, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.3)
+        XCTAssertTrue(row.waitForNonExistence(timeout: 5), "letting go chooses the window")
+        start.press(forDuration: 1.2)
+        XCTAssertTrue(row.waitToExist().wait(for: \.isSelected, toEqual: true, timeout: 5))
+        XCTAssertFalse(app.buttons["listed-window-0xa1"].isSelected)
+        // The lower rows can be scrolled into view and chosen by tapping.
+        let downloads = app.buttons["listed-window-0xa6"].waitToExist()
+        end.withOffset(CGVector(dx: 0, dy: 55)).press(
+            forDuration: 0.05, thenDragTo: end.withOffset(CGVector(dx: 0, dy: -50)), withVelocity: .slow, thenHoldForDuration: 0.2
+        )
+        downloads.tap()
+        XCTAssertTrue(downloads.waitForNonExistence(timeout: 5))
+        start.press(forDuration: 1.2)
+        XCTAssertTrue(downloads.waitToExist().wait(for: \.isSelected, toEqual: true, timeout: 5))
+    }
+
     @MainActor
     func testWindowsOffEveryScreenAreBroughtBackOrClosedFromTheMap() throws {
-        let app = XCUIApplication.minibook(scenario: "omarchy", autoConnect: true, extra: ["-MiniBookFoldOverride", "docked"])
-        try showWindowsOnTheMap(in: app)
+        let app = try showWindowsOnTheMap()
         let offScreen = app.buttons["off-screen-windows"].waitToExist()
         offScreen.tap()
         app.buttons["close-all-messages"].waitToExist().tap()
@@ -1517,8 +1615,9 @@ final class SessionFlowTests: XCTestCase {
         card.tap()
         wait(for: [expectation(for: NSPredicate { _, _ in offScreen.exists && card.frame.contains(offScreen.frame) }, evaluatedWith: nil)], timeout: 10)
         offScreen.tap()
-        app.buttons["Calculator"].waitToExist().tap()
-        app.buttons["Bring Here"].waitToExist().tap()
+        app.buttons["More for Calculator"].waitToExist().tap()
+        XCTAssertTrue(app.buttons["Close"].waitForExistence(timeout: 5))
+        app.buttons["Bring Here"].tap()
         XCTAssertTrue(offScreen.waitForNonExistence(timeout: 10))
         app.buttons["window-0xd3"].waitToExist()
     }

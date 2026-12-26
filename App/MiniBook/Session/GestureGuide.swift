@@ -61,10 +61,10 @@ struct GestureGuide: View {
                         if session.uiState.isDeckDocked {
                             instruction("keyboard", "Mac Keyboard", "Use the switch at the end of the toolbar to choose the Mac keyboard or a larger trackpad.")
                         } else {
-                            instruction("keyboard", "Keyboard and Trackpad", "Tap a panel in the toolbar, or press and slide across them. Swipe along the row above the keyboard for more keys. Tap the keyboard with a down arrow to hide the panel.")
+                            instruction("keyboard", "Keyboard and Trackpad", "Tap a panel in the toolbar, or press and slide across them. Swipe along the row above the keyboard for more keys. Tap the trackpad there to put one in the keyboard’s place, and tap again for the keyboard. Or hold it, slide to a panel and let go. Tap the keyboard with a down arrow to hide the panel.")
                         }
                         if session.showsWorkspaceStrip {
-                            instruction("rectangle.split.3x1", "Workspaces", "Tap a window to go to it, or drag it to another workspace. Hold it to move it to one that isn’t shown. Slide up from the trackpad to use the whole panel as one.")
+                            instruction("rectangle.split.3x1", "Workspaces", "Tap a window to go to it, or drag it to another workspace. Hold a workspace to list its windows, and tap the arrow beside one to move it to any workspace. Slide up from the trackpad to use the whole panel as one.")
                         }
                         instruction(session.callsCommandSuper ? "keyboard" : "command", "Modifier Keys", "Hold one while you tap other keys. Or tap it once for the next key, twice to lock, and again to release.")
                         instruction("square.and.pencil", "Compose Text", "Type or dictate on this device, then tap Send to type the finished text on the computer.")

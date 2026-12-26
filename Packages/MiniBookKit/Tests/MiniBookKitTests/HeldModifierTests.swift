@@ -439,6 +439,15 @@ import Testing
 
     // MARK: The bar above the system keyboard
 
+    @Test func backspaceInTheBarRepeatsWhileItIsHeld() async throws {
+        let deck = try await Deck(docked: false)
+        defer { deck.model.disconnect() }
+        deck.model.touchAccessoryKey(.deleteBackward, .began)
+        try await waitUntil { deck.keys.filter { $0.key == .deleteBackward && $0.phase == .down }.count > 3 }
+        deck.model.touchAccessoryKey(.deleteBackward, .ended)
+        #expect(deck.keys.last?.phase == .up && deck.down.isEmpty)
+    }
+
     /// Held for a while, or used at once.
     @Test(arguments: [KeyCode.leftCommand, .leftOption, .leftControl], [true, false])
     func aModifierHeldOnTheBarGoesWithEveryKey(key: KeyCode, waits: Bool) async throws {
@@ -459,6 +468,20 @@ import Testing
         #expect(model.uiState.modifiers.isEmpty && deck.down.isEmpty)
         model.insertText("q")
         #expect(deck.session.receivedInput.last == .text("q"))
+    }
+
+    @Test func aModifierHeldOnTheBarStaysDownWhileTheTrackpadIsSwappedIn() async throws {
+        let deck = try await Deck(docked: false)
+        let model = deck.model
+        defer { model.disconnect() }
+        model.setInputPanel(.systemKeyboard)
+        try await deck.holdBar(.leftCommand)
+        for shown in [true, false] {
+            model.setTrackpadInKeyboard(shown)
+            #expect(model.uiState.isTrackpadInKeyboard == shown && deck.down == [.leftCommand])
+        }
+        model.touchAccessoryKey(.leftCommand, .ended)
+        #expect(deck.down.isEmpty)
     }
 
     @Test func shiftHeldOnTheBarGoesWithTheLettersOfTheSystemKeyboard() async throws {

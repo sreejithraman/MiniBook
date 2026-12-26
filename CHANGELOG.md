@@ -6,6 +6,12 @@ made from the section for its version, so write entries as plain text for tester
 
 ## 1.3.0
 
+- With the iOS keyboard up, the trackpad button above it now puts a trackpad in the keyboard's place, and
+  tapping it again brings the keyboard back. The desktop and the row of keys stay where they are. Before,
+  the button closed the keyboard. To choose any panel, hold the button, slide to one and let go. That's
+  also the way to the Workspaces or Apps page from there.
+- The row of keys above the iOS keyboard now has a backspace key, for when the trackpad is in the
+  keyboard's place. Swipe along the row to find it.
 - What is on in the toolbar and on the keyboard is now marked in the app icon's colors: blue for a Mac,
   green for an Omarchy desktop. Once MiniBook can see the computer's windows or apps over SSH, it uses
   the computer's own color instead: the accent of the Omarchy theme, or the Mac's accent color. The mark
@@ -49,9 +55,12 @@ made from the section for its version, so write entries as plain text for tester
   for tiling, a triangle for floating and a circle for scrolling. The new Layout button below changes the
   workspace you're on.
 - The Workspaces page now shows the same workspaces as Omarchy's own bar: 1 to 5, and any other in use.
-  That leaves more room for your windows and their names. To move a window to an empty workspace from 6 to
-  10, touch and hold it and choose Move to Workspace. On a narrow page, the button for hidden windows no
-  longer covers the workspace's number.
+  That leaves more room for your windows and their names. On a narrow page, the button for hidden windows
+  no longer covers the workspace's number.
+- On the Workspaces page, windows now have their apps' icons. Touch and hold a workspace to list its
+  windows in a wider list, with room for their titles. Tap one, or slide to it and let go, to go to it.
+  The arrow beside a window moves it to any of the ten workspaces, also an empty one from 6 to 10. With a
+  mouse, right-click a workspace instead. An app whose icon can't be found shows its first letter.
 - On an Omarchy desktop, you can add more buttons to the toolbar: Minimize Window, Change Layout,
   Scratchpad, Clipboard Manager, Screenshot and Lock Screen. Choose Edit Toolbar in More. Minimize Window
   needs Omarchy 4.6 or later with its dock turned on. On 4.5 it works only on floating workspaces.

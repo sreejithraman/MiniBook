@@ -20,6 +20,8 @@ struct InputCapture: UIViewRepresentable {
     /// Whether the view should hold first responder (remote display only).
     var takesKeyboard = false
     var showsKeyboard = false
+    /// In place of the keyboard, while that is shown.
+    var showsTrackpad = false
     var accessibilityLabel = ""
     var accessibilityHint = ""
     /// UI tests read what was sent from the view's accessibility value. Nobody else may: it holds
@@ -32,6 +34,8 @@ struct InputCapture: UIViewRepresentable {
     /// The deck only: the parts of the view that are trackpad while no finger is down, in the view's
     /// coordinates. Each is an element of its own for VoiceOver and UI tests.
     var trackpadFrames: [CGRect] = []
+    /// The deck only: it is in the keyboard's window, where what lies in front is the system's own.
+    var isInKeyboard = false
 
     func makeUIView(context: Context) -> InputCaptureView {
         InputCaptureView(surface: surface)
@@ -45,6 +49,7 @@ struct InputCapture: UIViewRepresentable {
         view.deckLayout = deckLayout
         view.deckShowsKeys = deckShowsKeys
         view.trackpadFrames = trackpadFrames
+        view.isInKeyboard = isInKeyboard
         // Read so that this view is refreshed when the status changes; the value itself is computed
         // on demand in the view.
         _ = session.statusLine
@@ -52,9 +57,9 @@ struct InputCapture: UIViewRepresentable {
         // keyboard-tracking layout at once, which re-renders SwiftUI from within this update. On
         // iOS 27.1 (iPhone Duo) that re-entry traps the view graph in a cycle and the app freezes
         // when the keyboard is hidden.
-        let wanted = takesKeyboard, visible = showsKeyboard
+        let wanted = takesKeyboard, visible = showsKeyboard, trackpad = showsTrackpad
         DispatchQueue.main.async { [weak view] in
-            view?.setKeyboard(wanted: wanted, visible: visible)
+            view?.setKeyboard(wanted: wanted, visible: visible, trackpad: trackpad)
         }
     }
 
@@ -70,7 +75,7 @@ struct InputCapture: UIViewRepresentable {
 final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
     weak var session: SessionModel? {
         didSet {
-            if session !== oldValue { accessory = nil }
+            if session !== oldValue { (accessory, trackpadInput) = (nil, nil) }
         }
     }
 
@@ -78,6 +83,7 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
     var reportsDiagnostics = false
     var deckLayout: DeckLayout?
     var deckShowsKeys = false
+    var isInKeyboard = false
     var trackpadFrames: [CGRect] = [] {
         didSet {
             guard surface == .deck, trackpadFrames != oldValue else { return }
@@ -94,6 +100,14 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
     /// hardware keyboard keeps working, but nothing appears on screen.
     private let emptyInputView = UIView(frame: .zero)
     private var accessory: KeyboardAccessoryView?
+    /// The trackpad that stands in for the keyboard, and whether it does now.
+    private var trackpadInput: KeyboardTrackpadView?
+    private var showsTrackpad = false
+    /// How far the keyboard and its row last reached up, for each size of this view. The trackpad does the same.
+    private var keyboardReach: [ViewSize: CGFloat] = [:]
+    /// What the trackpad's height lacks for its row to be where the keyboard's was, as measured.
+    private var trackpadCorrection: CGFloat = 0
+    private var lastSwap: TimeInterval = -.infinity
     /// The characters of the last hardware key that went down, and when, to recognise the same text
     /// arriving a second time through the text-input path.
     private var lastHardwareText: (text: String, time: TimeInterval)?
@@ -140,7 +154,7 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
     // under the finger.
 
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        guard super.point(inside: point, with: event), !isClosingMenu(with: event) else { return false }
+        guard super.point(inside: point, with: event), isInKeyboard || !isClosingMenu(with: event) else { return false }
         guard surface == .deck else { return true }
         guard let session, let deckLayout else { return false }
         session.setDeckLayout(deckLayout, showsKeys: deckShowsKeys)
@@ -418,11 +432,23 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
 
     // MARK: Software keyboard
 
-    func setKeyboard(wanted: Bool, visible: Bool) {
+    func setKeyboard(wanted: Bool, visible: Bool, trackpad: Bool) {
         wantsKeyboardFocus = wanted
-        if showsSoftwareKeyboard != visible {
-            showsSoftwareKeyboard = visible
-            if isFirstResponder { reloadInputViews() }
+        let isSwap = showsSoftwareKeyboard && visible && showsTrackpad != trackpad
+        // Made before it is wanted: UIKit asks for `inputView` while it makes an input view on an iPad.
+        if trackpad, trackpadInput == nil, let session {
+            trackpadInput = KeyboardTrackpadView(session: session, height: trackpadReach - KeyboardAccessoryView.height + trackpadCorrection)
+        }
+        if showsSoftwareKeyboard != visible || showsTrackpad != trackpad {
+            (showsSoftwareKeyboard, showsTrackpad) = (visible, trackpad)
+            if isSwap {
+                lastSwap = ProcessInfo.processInfo.systemUptime
+                if trackpad, isFirstResponder { placeTrackpad() }
+                // In place, not one sliding out and the other in.
+                UIView.performWithoutAnimation { if isFirstResponder { reloadInputViews() } }
+            } else if isFirstResponder {
+                reloadInputViews()
+            }
         }
         updateFirstResponder()
     }
@@ -468,7 +494,33 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
         return !isDescendant(of: top.view)
     }
 
-    override var inputView: UIView? { showsSoftwareKeyboard ? nil : emptyInputView }
+    override var inputView: UIView? {
+        guard showsSoftwareKeyboard else { return emptyInputView }
+        return showsTrackpad ? trackpadInput : nil
+    }
+
+    /// As far up as the keyboard was. With a hardware keyboard there may have been only its row.
+    private var trackpadReach: CGFloat {
+        keyboardReach[ViewSize(width: bounds.width, height: bounds.height)] ?? KeyboardAccessoryView.height + min(max(bounds.height * 0.42, 180), 380)
+    }
+
+    /// Where the bar of Mac keys is on screen, in this view.
+    private var accessoryFrame: CGRect? {
+        guard let accessory, let window, let accessoryWindow = accessory.window else { return nil }
+        return convert(accessory.convert(accessory.bounds, to: accessoryWindow.screen.coordinateSpace), from: window.screen.coordinateSpace)
+    }
+
+    /// Keeps the desktop above where it was with the keyboard, whatever is reported on the way there.
+    private func placeTrackpad(measuring: Bool = false) {
+        let reach = trackpadReach
+        if measuring, let row = accessoryFrame {
+            let missing = row.minY - (bounds.maxY - reach)
+            // The system may add the home indicator's margin, or a gap under the row.
+            if abs(missing) > 1, abs(trackpadCorrection + missing) <= 80 { trackpadCorrection += missing }
+        }
+        trackpadInput?.height = reach - KeyboardAccessoryView.height + trackpadCorrection
+        session?.setKeyboardOverlap(reach)
+    }
 
     /// The bar of Mac keys rides on top of the system keyboard and goes away with it.
     override var inputAccessoryView: UIView? {
@@ -519,6 +571,12 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
     @objc private func keyboardFrameChanged(_ notification: Notification) {
         guard let window, let end = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
         let hidden = notification.name == UIResponder.keyboardWillHideNotification
+        if showsTrackpad, showsSoftwareKeyboard, isFirstResponder {
+            if !hidden { placeTrackpad(measuring: notification.name == UIResponder.keyboardDidChangeFrameNotification) }
+            return
+        }
+        // The keyboard is on its way back from a swap, not gone.
+        if hidden || end.height <= 0, showsSoftwareKeyboard, isFirstResponder, ProcessInfo.processInfo.systemUptime - lastSwap < 0.6 { return }
         let keyboard = convert(end, from: window.screen.coordinateSpace)
         guard !hidden, keyboard.height > 0 else {
             measuredTops = []
@@ -527,12 +585,11 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
         }
         var top = max(keyboard.minY, bounds.minY)
         // The bar comes with this view's keyboard only, not with one another field brought up.
-        if let accessory, showsSoftwareKeyboard, isFirstResponder {
+        if accessory != nil, showsSoftwareKeyboard, isFirstResponder {
             func isSame(_ frame: CGRect) -> Bool {
                 abs(frame.minY - keyboard.minY) <= 1 && abs(frame.height - keyboard.height) <= 1 && abs(frame.width - keyboard.width) <= 1
             }
-            if notification.name == UIResponder.keyboardDidChangeFrameNotification, let accessoryWindow = accessory.window {
-                let frame = convert(accessory.convert(accessory.bounds, to: accessoryWindow.screen.coordinateSpace), from: window.screen.coordinateSpace)
+            if notification.name == UIResponder.keyboardDidChangeFrameNotification, let frame = accessoryFrame {
                 keyboardFrameOmitsAccessory = frame.minY < keyboard.minY - 1
                 top = min(top, max(frame.minY, bounds.minY))
                 measuredTops.removeAll { isSame($0.keyboard) }
@@ -550,6 +607,9 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
                 top -= KeyboardAccessoryView.height
             }
         }
-        session?.setKeyboardOverlap(max(0, bounds.maxY - top))
+        let reach = max(0, bounds.maxY - top)
+        if notification.name == UIResponder.keyboardDidChangeFrameNotification, showsSoftwareKeyboard, isFirstResponder,
+           keyboard.maxY >= bounds.maxY - 1, reach >= KeyboardAccessoryView.height + 160 { keyboardReach[ViewSize(width: bounds.width, height: bounds.height)] = reach }
+        session?.setKeyboardOverlap(reach)
     }
 }

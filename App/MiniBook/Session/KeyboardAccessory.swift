@@ -149,7 +149,7 @@ struct KeyboardAccessoryBar: View {
 
     private func width(of command: SessionCommand, on page: AccessoryPage) -> CGFloat {
         switch page {
-        case .keys: command == .key(.deleteForward) ? 42 : 40
+        case .keys: [.key(.deleteBackward), .key(.deleteForward)].contains(command) ? 42 : 40
         case .functionKeys: 42
         case .moreKeys: (command.keyCap?.count ?? 0) > 3 ? 50 : 40
         }
