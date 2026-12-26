@@ -247,14 +247,20 @@ struct ControlStrip: View {
     private func pinnedKeys(_ plan: ToolbarPlan) -> some View {
         let context = session.commandContext
         ForEach(SessionCommandCatalog.pinnedCommands(in: context).prefix(plan.pinnedCount), id: \.self) { command in
-            PinnedKeyButton(session: session, command: command, isEnabled: SessionCommandCatalog.isEnabled(command, in: context))
-                .toolbarPosition(.pinned(command))
+            pinnedKey(command, in: context).toolbarPosition(.pinned(command))
         }
         if plan.showsKeys {
-            PinnedKeysButton(session: session, commands: SessionCommandCatalog.foldedCommands(plan, in: context),
-                             isEnabled: SessionCommandCatalog.isEnabled(.pinnedKeys, in: context))
-                .toolbarPosition(.keys)
+            keysButton(plan, in: context).toolbarPosition(.keys)
         }
+    }
+
+    private func pinnedKey(_ command: SessionCommand, in context: SessionCommandContext) -> some View {
+        PinnedKeyButton(session: session, command: command, isEnabled: SessionCommandCatalog.isEnabled(command, in: context))
+    }
+
+    private func keysButton(_ plan: ToolbarPlan, in context: SessionCommandContext) -> some View {
+        PinnedKeysButton(session: session, commands: SessionCommandCatalog.foldedCommands(plan, in: context),
+                         isEnabled: SessionCommandCatalog.isEnabled(.pinnedKeys, in: context))
     }
 
     @ViewBuilder
@@ -298,7 +304,7 @@ struct ControlStrip: View {
         .accessibilityIdentifier("toggle-key-preview")
     }
 
-    /// Hide while a panel is up, and otherwise the handle that folds every island together.
+    /// Hide the open panel first. The column has room for the whole toolbar, so its handle only moves it.
     private func end(_ placement: ControlStripLayout) -> some View {
         Tracked { frame in
             if !placement.isCollapsed, session.offersInput, session.deckPage != nil {
@@ -424,7 +430,6 @@ struct ControlStrip: View {
     @ViewBuilder
     private func keptControl(_ placement: ControlStripLayout) -> some View {
         let contents = placement.contents
-        let context = session.commandContext
         switch contents.keptButton {
         case .nothing: EmptyView()
         case .page(let page): pageButton(page).disabled(!session.acceptsInput)
@@ -436,14 +441,10 @@ struct ControlStrip: View {
                         offset: placement.vertical ? placement.frame.minY - track.minY : placement.frame.minX - track.minX)
         case .more: SessionMoreMenu(session: session, plan: .collapsed)
         case .desktop: desktopButton(.collapsed, contents: contents, vertical: placement.vertical)
-        case .keys:
-            PinnedKeysButton(session: session, commands: SessionCommandCatalog.pinnedCommands(in: context),
-                             isEnabled: SessionCommandCatalog.isEnabled(.pinnedKeys, in: context))
+        case .keys: keysButton(.collapsed, in: session.commandContext)
         case .pasteMenu: PasteMenu(session: session).takesInput(of: session)
         case .touchMode: InputModeButton(session: session, inMenu: false)
-        case .pinned(let command):
-            PinnedKeyButton(session: session, command: command, isEnabled: SessionCommandCatalog.isEnabled(command, in: context))
-                .id(command)
+        case .pinned(let command): pinnedKey(command, in: session.commandContext).id(command)
         }
     }
 

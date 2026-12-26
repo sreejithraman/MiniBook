@@ -2848,7 +2848,8 @@ public final class SessionModel: Identifiable {
     }
 
     /// The stage view's geometry, in its own coordinate space.
-    public func stageLayoutChanged(size: CGSize, safeArea: ViewInsets, deviceScale: Double) {
+    public func stageLayoutChanged(size: CGSize, safeArea: ViewInsets, deviceScale: Double, toolbarInColumn: Bool = false) {
+        uiState.toolbarOccupiesColumn = toolbarInColumn
         var viewport = uiState.viewport
         viewport.viewSize = ViewSize(width: size.width, height: size.height)
         viewport.safeAreaInsets = safeArea
@@ -2868,10 +2869,6 @@ public final class SessionModel: Identifiable {
     /// See ``SessionUIState/isToolbarDraggedPastTrackpad``.
     public func setToolbarDraggedPastTrackpad(_ dragged: Bool) {
         if uiState.isToolbarDraggedPastTrackpad != dragged { uiState.isToolbarDraggedPastTrackpad = dragged }
-    }
-
-    public func setToolbarColumnOccupied(_ occupied: Bool) {
-        uiState.toolbarOccupiesColumn = occupied
     }
 
     /// See ``SessionUIState/openColumn``.

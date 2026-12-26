@@ -41,7 +41,7 @@ public struct ControlStripLayout: Sendable {
     public let vertical: Bool
     public let contents: ToolbarContents
     public let plan: ToolbarPlan
-    public let isCollapsed: Bool
+    public var isCollapsed: Bool { !isInColumn && floatingHandleLength != nil }
     /// The whole edge for islands, which spread along it. The bar and the handle are only as long as
     /// their buttons.
     public let frame: CGRect
@@ -78,12 +78,12 @@ public struct ControlStripLayout: Sendable {
         columnEdge = column.map { $0.midX < bounds.midX ? .left : .right }
         self.contents = contents
         isInColumn = usesColumn && column != nil
-        isCollapsed = collapsed && !isInColumn
         let start = min(max(rowStart ?? bounds.minX + rowMargin, bounds.minX), bounds.maxX - ToolbarPlan.button)
         row = CGRect(x: start, y: bounds.minY, width: max(ToolbarPlan.button, bounds.maxX - rowMargin - start), height: bounds.height)
         let handle = CGFloat(1 + [contents.keptButton != .nothing, contents.isTransferring].count { $0 }) * ToolbarPlan.button
         floatingHandleLength = collapsed ? handle : nil
-        let least = isCollapsed ? handle : ToolbarPlan.leastLength(for: contents)
+        let handleLength = isInColumn ? nil : floatingHandleLength
+        let least = handleLength ?? ToolbarPlan.leastLength(for: contents)
         let side = position.edge.isVertical
         if isInColumn, let columnEdge {
             edge = columnEdge
@@ -104,16 +104,16 @@ public struct ControlStripLayout: Sendable {
         }
         let available = vertical ? rail.height : row.width
         plan = ToolbarPlan.fitting(available, contents: contents, vertical: vertical)
-        let extent = isCollapsed ? handle : plan.isJoined ? min(available, plan.length(of: contents)) : available
+        let extent = handleLength ?? (plan.isJoined ? min(available, plan.length(of: contents)) : available)
         let offset = (available - extent) * (isInColumn ? 0.5 : position.fraction)
         if vertical {
             frame = CGRect(x: rail.minX, y: rail.minY + offset, width: ToolbarPlan.button, height: extent)
-            zoomTrack = isCollapsed ? rail : frame
         } else {
             frame = CGRect(x: row.minX + offset, y: edge == .top ? bounds.minY : bounds.maxY - ToolbarPlan.button,
                            width: extent, height: ToolbarPlan.button)
-            zoomTrack = isCollapsed ? CGRect(x: row.minX, y: frame.minY, width: row.width, height: frame.height) : frame
         }
+        let track = vertical ? rail : CGRect(x: row.minX, y: frame.minY, width: row.width, height: frame.height)
+        zoomTrack = handleLength == nil ? frame : track
     }
 
     /// Add only the space the floating toolbar needs to the insets already reserved by the stage.

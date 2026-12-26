@@ -25,6 +25,7 @@ struct RemoteDisplayStage: View {
         var size: CGSize
         var insets: ViewInsets
         var scale: CGFloat
+        var toolbarInColumn: Bool
     }
 
     /// Folded like a laptop the stage has the pane above the fold and nothing under it: below are
@@ -117,7 +118,8 @@ struct RemoteDisplayStage: View {
             let strip = controlStrip(in: size, safe: safe, column: column)
             let openColumn = openColumn(in: size, insets: insets, strip: strip)
             let metrics = Metrics(
-                size: size, insets: fittedInsets(size: size, safe: safe, strip: strip, openColumn: openColumn), scale: displayScale
+                size: size, insets: fittedInsets(size: size, safe: safe, strip: strip, openColumn: openColumn),
+                scale: displayScale, toolbarInColumn: strip.isInColumn
             )
             ZStack {
                 ScreenHDRReader { session.windowScreenChanged(showsHDR: $0 || launchOptions.isHDRScreenOverride, screen: $1) }
@@ -253,10 +255,9 @@ struct RemoteDisplayStage: View {
                     }
                 }
             }
-            .onChange(of: strip.isInColumn, initial: true) { _, new in session.setToolbarColumnOccupied(new) }
             .onChange(of: openColumn, initial: true) { _, new in session.setOpenColumn(new) }
             .onChange(of: metrics, initial: true) { _, new in
-                session.stageLayoutChanged(size: new.size, safeArea: new.insets, deviceScale: new.scale)
+                session.stageLayoutChanged(size: new.size, safeArea: new.insets, deviceScale: new.scale, toolbarInColumn: new.toolbarInColumn)
             }
         }
         // The keyboard must not resize the stage; the viewport model slides the desktop instead.
