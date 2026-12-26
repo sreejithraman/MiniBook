@@ -214,8 +214,9 @@ fi
 if [[ "$build" -eq 1 ]]; then
     if command -v xcodegen >/dev/null 2>&1; then xcodegen generate --quiet; fi
     echo "==> Building"
+    # The project's excluded architectures don't reach the packages, which would build for Intel too.
     xcodebuild build-for-testing -project MiniBook.xcodeproj -scheme MiniBook \
-        -destination "generic/platform=iOS Simulator" -derivedDataPath "$DERIVED" -quiet
+        -destination "generic/platform=iOS Simulator" -derivedDataPath "$DERIVED" -quiet ARCHS=arm64
 fi
 
 status=0

@@ -288,7 +288,7 @@ install it over a copy from TestFlight.
 
 ```
 xcodebuild build-for-testing -project MiniBook.xcodeproj -scheme MiniBook \
-    -destination 'generic/platform=iOS Simulator' -derivedDataPath DerivedData
+    -destination 'generic/platform=iOS Simulator' -derivedDataPath DerivedData ARCHS=arm64
 Scripts/with-test-host.sh Scripts/add-test-computers.sh <simulator udid>…
 ```
 

@@ -45,7 +45,9 @@ cat > "$work/bin/xcodebuild" <<'FAKE'
 here="$(dirname "$0")"
 case "$1" in
     -version) printf 'Xcode 27.3\nBuild version 27C47\n' ;;
-    build-for-testing) mkdir -p DerivedData/Build/Products; touch DerivedData/Build/Products/App.xctestrun ;;
+    build-for-testing)
+        [[ " $* " == *" ARCHS=arm64 "* ]] || { echo "It built the packages for Intel too." >&2; exit 1; }
+        mkdir -p DerivedData/Build/Products; touch DerivedData/Build/Products/App.xctestrun ;;
     test-without-building)
         printf '%s\n' "$@" > "$here/tested"
         env > "$here/environment"

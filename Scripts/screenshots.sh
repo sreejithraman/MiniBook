@@ -47,7 +47,7 @@ sys.exit(1)' "$1" "$2"
 
 echo "==> Building"
 xcodebuild build-for-testing -project MiniBook.xcodeproj -scheme MiniBook \
-    -destination "generic/platform=iOS Simulator" -derivedDataPath "$DERIVED" -quiet
+    -destination "generic/platform=iOS Simulator" -derivedDataPath "$DERIVED" -quiet ARCHS=arm64
 
 status=0
 for row in "${MATRIX[@]}"; do
