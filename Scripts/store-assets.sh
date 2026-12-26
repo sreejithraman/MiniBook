@@ -37,8 +37,9 @@
 #   Scripts/store-assets.sh studio [--draft] [name...]
 #       Makes the store's screenshots from captures/studio/: the devices photographed with a path
 #       tracer, and the words. Names are in Tools/store-assets/studio/pictures.mjs; "iphone", "duo"
-#       and "ipad" make a whole set. Drafts go in studio/drafts/. Needs Node 22.12 or later and Google
-#       Chrome. About a minute a picture, and 15 for the open Duo.
+#       and "ipad" make a whole set. Those in strips.mjs, "strip/...", are wide scenes, cut into
+#       frames. Drafts go in studio/drafts/. Needs Node 22.12 or later and Google Chrome. About a
+#       minute a picture, 15 for the open Duo, and more than an hour for a long strip.
 #
 #   Scripts/store-assets.sh render [iphone|ipad|duo|creative|sheet|vectors]
 #       Makes the finished pictures from the captures: screenshots/, previews/, creative/, proofs/
@@ -55,13 +56,13 @@ document="Monday planning.rtf"
 
 usage() { sed '1,/^#$/d; /^set -/,$d; s/^# \{0,1\}//' "$0" >&2; exit 2; }
 
-picture() {
+picture_tool() {
     if [[ ! -x "$tool" || "$kit/picture.swift" -nt "$tool" ]]; then
         mkdir -p "$(dirname "$tool")"
         swiftc -O "$kit/picture.swift" -o "$tool"
     fi
-    "$tool" "$@"
 }
+picture() { picture_tool; "$tool" "$@"; }
 
 # MARK: capture
 
@@ -173,7 +174,8 @@ shot_by_hand() {
 
 studio() {
     [[ -d "$kit/studio/node_modules" ]] || npm ci --prefix "$kit/studio" --legacy-peer-deps --no-fund --no-audit
-    node "$kit/studio/make.mjs" "$out/captures/studio" "$out/studio" "$@"
+    picture_tool
+    PICTURE="$tool" node "$kit/studio/make.mjs" "$out/captures/studio" "$out/studio" "$@"
 }
 
 # MARK: the Mac in the pictures

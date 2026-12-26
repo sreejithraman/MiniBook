@@ -43,9 +43,10 @@ function environment({ wall, boxes }) {
 }
 
 /** Puts a device where a scene wants it, seen from the front, with the room fixed to the camera. */
-async function place({ kind, screen, turn = [0, 0, 0], focus = [0, 0, 0], at = [0, 0, 0], tip = 0, floor, ...options }) {
+async function place({ kind, screen, turn = [0, 0, 0], lean = 0, focus = [0, 0, 0], at = [0, 0, 0], tip = 0, floor, ...options }) {
   const root = new THREE.Group(), stand = new THREE.Group(), picture = screen && (await texture(screen));
   root.rotation.set(...turn.map(degToRad));
+  root.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), degToRad(lean)));
   const middle = new THREE.Vector3(...focus);
   if (kind === 'duo') {
     stand.rotation.x = degToRad(tip - 90);
@@ -62,6 +63,9 @@ async function place({ kind, screen, turn = [0, 0, 0], focus = [0, 0, 0], at = [
   root.position.copy(middle.applyEuler(root.rotation).negate()).add(new THREE.Vector3(...at));
   return root;
 }
+
+/** Chrome says that it lost the graphics only a moment later. Until then, what it reads back is black. */
+const turn = () => new Promise((done) => setTimeout(done, 300));
 
 /** Traces what the camera sees, as linear light with the first row at the top. */
 async function trace(renderer, scene, camera, samples, screen) {
@@ -85,6 +89,8 @@ async function trace(renderer, scene, camera, samples, screen) {
   });
   const { width, height } = tracer.target, read = new Float32Array(width * height * 4), light = new Float32Array(width * height * 3);
   renderer.readRenderTargetPixels(tracer.target, 0, 0, width, height, read);
+  await turn();
+  if (context.isContextLost()) throw new Error('The system took the graphics away');
   for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) for (let c = 0; c < 3; c++) light[(y * width + x) * 3 + c] = read[((height - 1 - y) * width + x) * 4 + c];
   tracer.dispose();
   return light;
@@ -163,15 +169,26 @@ async function photograph(renderer, page, scene, [w, h], samples, scale) {
   set.traverse((o) => { if (o.name === 'floor') o.visible = false; else if (o.isMesh) o.material = white; });
   const mask = await trace(renderer, set, camera, 64), n = w * h, cover = Float32Array.from({ length: n }, (_, i) => Math.min(mask[i * 3], 1));
   const smooth = floor && blurred(bare, w, h, 24 * scale), falls = floor && cast(photo, smooth, cover, w, h, scale);
-  // At a silhouette the photo has some floor in it: take the device's own light from beside it.
-  const whole = falls && cover.map((part) => (part > 0.985 ? 1 : 0)), weight = falls && blur(whole.slice(), w, h, 1), own = falls && [0, 1, 2].map((c) => blur(Float32Array.from({ length: n }, (_, i) => whole[i] * Math.min(photo[i * 3 + c], 1.5)), w, h, 1));
+  // At a silhouette the photo has some floor in it: take the device's own light from the nearest
+  // pixels that are all device. From any further in, a rim's thin dark edge would come out as dashes.
+  const own = (i) => {
+    const x = i % w, y = (i - x) / w, sum = [0, 0, 0];
+    let weight = 0;
+    for (let v = Math.max(y - 2, 0); v <= Math.min(y + 2, h - 1); v++) for (let u = Math.max(x - 2, 0); u <= Math.min(x + 2, w - 1); u++) {
+      if (cover[v * w + u] <= 0.985) continue;
+      const part = Math.exp(-2 * ((u - x) ** 2 + (v - y) ** 2));
+      weight += part;
+      for (let c = 0; c < 3; c++) sum[c] += part * Math.min(photo[(v * w + u) * 3 + c], 1);
+    }
+    return weight && sum.map((light) => light / weight);
+  };
   const { data } = page;
   for (let i = 0; i < n; i++) {
-    const clear = 1 - cover[i], edge = falls && cover[i] > 0.002 && cover[i] <= 0.985 && weight[i] > 0.01;
+    const clear = 1 - cover[i], edge = falls && cover[i] > 0.002 && cover[i] <= 0.985 && own(i);
     for (let c = 0; c < 3; c++) {
       const under = toLight(data[i * 4 + c] / 255), change = falls ? falls[i * 3 + c] : 1;
       let light = under * change * clear;
-      if (edge) light += (own[c][i] / weight[i]) * cover[i];
+      if (edge) light += edge[c] * cover[i];
       else if (cover[i] > 0.002) light += photo[i * 3 + c] - (falls ? smooth[i * 3 + c] * change * clear : 0);
       // Dithered, or the long gradients would show bands.
       data[i * 4 + c] = toScreen(Math.min(Math.max(light, 0), 1)) * 255 + (falls && clear > 0.99 && Math.abs(change - 1) > 0.002 ? Math.random() - 0.5 : 0);
@@ -210,7 +227,7 @@ function drawCells(context, [x0, y0, w, h], scale, words) {
 }
 
 /** Where a half's words go. `x` and `y` are fractions of the picture, `size` of its width. */
-async function layWords(context, { text, x, y, size, align = 'left', middle }, omarchy) {
+async function layWords(context, { text, x, y, size, align = 'left', middle, ink, bold }, omarchy) {
   const { width, height } = context.canvas, px = size * width, line = px * (omarchy ? 1 : 1.03), rows = text.split('\n');
   context.font = omarchy ? `400 ${px}px 'Geist Pixel'` : `600 ${px}px 'SF Pro Display'`;
   await document.fonts.load(context.font);
@@ -218,28 +235,49 @@ async function layWords(context, { text, x, y, size, align = 'left', middle }, o
   context.textAlign = align;
   context.textBaseline = 'alphabetic';
   const top = y * height - (middle ? (line * rows.length) / 2 : 0), long = Math.max(...rows.map((row) => context.measureText(row).width)), left = x * width - (align === 'right' ? long : 0);
-  return { rows, px, line, x: x * width, left, right: left + long, top, bottom: top + line * rows.length };
+  return { rows, px, line, ink, bold, x: x * width, left, right: left + long, top, bottom: top + line * rows.length };
 }
 
 /** Sets the words that `layWords` has just laid. */
-function setWords(context, { rows, px, line, x, top }, omarchy) {
+function setWords(context, { rows, px, line, x, top, ink: chosen, bold }, omarchy) {
   rows.forEach((row, i) => {
     const base = top + i * line + px * 0.86;
-    if (omarchy) {
+    if (chosen) context.fillStyle = chosen;
+    else if (omarchy) {
       const ink = context.createLinearGradient(0, base - px * 0.78, 0, base + px * 0.12);
       for (const [at, colour] of [[0, '#e6f3d4'], [0.4, '#b9dd92'], [0.62, '#9ece6a'], [1, '#7ba352']]) ink.addColorStop(at, colour);
       context.fillStyle = ink;
     } else context.fillStyle = '#1d1d1f';
+    // Geist Pixel has one weight: a line around it makes it bolder.
+    if (bold) Object.assign(context, { strokeStyle: context.fillStyle, lineWidth: bold * px, lineJoin: 'miter' }).strokeText(row, x, base);
     context.fillText(row, x, base);
   });
 }
+
+/** A canvas to draw on. */
+const pageContext = (canvas) => canvas.getContext('2d', { alpha: false });
+
+/** Draws on a new canvas. The system can take that away too, and then it is black, so draw it again. */
+async function drawn(width, height, draw) {
+  for (let attempt = 1; ; attempt++) {
+    const canvas = new OffscreenCanvas(width, height), context = pageContext(canvas), result = await draw(context, canvas);
+    await turn();
+    if (!context.isContextLost()) return result;
+    if (attempt === 5) throw new Error('The system took the page away');
+  }
+}
+
+/** A canvas as a PNG data URL. */
+const asPNG = async (canvas) => {
+  const file = await canvas.convertToBlob({ type: 'image/png' });
+  return new Promise((done) => { const reader = new FileReader(); reader.onload = () => done(reader.result); reader.readAsDataURL(file); });
+};
 
 /** Makes a picture from pictures.mjs, as a PNG data URL. */
 window.shoot = async ({ size: [width, height], halves, samples, scale }) => {
   const renderer = new THREE.WebGLRenderer({ antialias: false });
   renderer.setPixelRatio(1);
-  // Opaque, because the App Store refuses an alpha channel.
-  const canvas = new OffscreenCanvas(width, height), context = canvas.getContext('2d', { alpha: false });
+  const canvas = new OffscreenCanvas(width, height), context = pageContext(canvas);
   for (const { omarchy, area, scene, words } of halves) {
     const [x, y, w, h] = area.map((part, i) => Math.round(part * (i % 2 ? height : width)));
     context.fillStyle = omarchy ? '#1a1b26' : '#ffffff';
@@ -251,6 +289,84 @@ window.shoot = async ({ size: [width, height], halves, samples, scale }) => {
     context.putImageData(await photograph(renderer, context.getImageData(x, y, w, h), { ...scene, ...whole }, [w, h], samples, scale), x, y);
     setWords(context, laid, omarchy);
   }
-  const file = await canvas.convertToBlob({ type: 'image/png' });
-  return new Promise((done) => { const reader = new FileReader(); reader.onload = () => done(reader.result); reader.readAsDataURL(file); });
+  return asPNG(canvas);
 };
+
+// MARK: A strip
+
+/** A strip's sky, from its first card to its last. */
+function drawSky(context, colours, W, H) {
+  const sky = context.createLinearGradient(0, 0, W, 0);
+  for (const [at, colour] of colours) sky.addColorStop(at, colour);
+  context.fillStyle = sky;
+  context.fillRect(0, 0, W, H);
+}
+
+/** Omarchy's cells over a strip's nights, thick and thin along them, and never on a word. */
+function drawStripCells(context, nights, [w, h], scale, laid) {
+  const size = Math.round(20 * scale), step = Math.round(36 * scale);
+  const wave = (x) => 0.5 + 0.5 * Math.sin(x * 23) * Math.sin(x * 7 + 1);
+  const density = (x, y) => Math.max(...nights.map(([from, to]) => smoothstep(x, from, from + 0.05) * (1 - smoothstep(x, to - 0.03, to)))) * 0.07 * (0.35 + 0.65 * wave(x + y * 0.4));
+  for (let j = 0; j * step < h; j++) for (let i = 0; i * step < w; i++) {
+    const x = i * step, y = j * step, clear = 2 * step;
+    if (noise(i, j) >= density(x / w, y / h)) continue;
+    if (laid.some((word) => x + clear > word.left && x - clear < word.right && y + clear > word.top && y - clear < word.bottom)) continue;
+    context.globalAlpha = 0.25 + 0.75 * noise(i * 3.1, j * 5.3);
+    context.fillStyle = LIME[Math.floor(noise(i * 1.3, j * 2.9) * LIME.length)];
+    context.fillRect(x, y, size, size);
+  }
+  context.globalAlpha = 1;
+}
+
+const plainRenderer = () => { const renderer = new THREE.WebGLRenderer({ antialias: false }); renderer.setPixelRatio(1); return renderer; };
+/** Makes a whole strip, from which the frames are cut. Everything is in full-size pixels. */
+window.strip = async ({ full: [W, H], sky, nights, shots, words, samples, scale }) => {
+  let renderer;
+  const width = Math.round(W * scale), height = Math.round(H * scale), laid = [];
+  // Between drawings the strip is plain numbers, which outlive the graphics.
+  const whole = await drawn(width, height, async (context) => {
+    drawSky(context, sky, width, height);
+    laid.length = 0;
+    for (const word of words) laid.push(await layWords(context, { ...word, x: word.x / W, y: word.y / H, size: word.size / W }, word.pixel));
+    drawStripCells(context, nights, [width, height], scale, laid);
+    return context.getImageData(0, 0, width, height);
+  });
+  const rows = (left, top, part, copy) => { for (let j = 0; j < part.height; j++) copy(((top + j) * width + left) * 4, j * part.width * 4, part.width * 4); };
+  const take = (left, top, w, h) => { const part = new ImageData(w, h); rows(left, top, part, (from, to, long) => part.data.set(whole.data.subarray(from, from + long), to)); return part; };
+  const put = (part, left, top) => rows(left, top, part, (to, from, long) => whole.data.set(part.data.subarray(from, from + long), to));
+  for (const [index, { area, clip = [0, 0, W, H], ...scene }] of shots.entries()) {
+    // What is off the strip isn't made, but the lens still sees the whole area.
+    const [x, y, w, h] = area.map((side) => Math.round(side * scale)), [cx, cy, cw, ch] = clip.map((side) => Math.round(side * scale)), left = Math.max(x, cx, 0), top = Math.max(y, cy, 0), right = Math.min(x + w, cx + cw, width), bottom = Math.min(y + h, cy + ch, height), size = [right - left, bottom - top];
+    // A strip takes hours at full size, so a lost graphics context costs one shot, not all of them.
+    let over;
+    for (let attempt = 1; !over; attempt++) {
+      try {
+        renderer ??= plainRenderer();
+        over = await photograph(renderer, take(left, top, ...size), { ...scene, frame: [w, h], crop: [left - x, top - y] }, size, samples, scale);
+      } catch (error) {
+        if (attempt === 5) throw error;
+        console.log(`Device ${index + 1}: ${error.message}. Trying again.`);
+        renderer?.dispose();
+        renderer = undefined;
+        await new Promise((done) => setTimeout(done, 10_000));
+      }
+    }
+    put(over, left, top);
+  }
+  made = await drawn(width, height, (context) => {
+    context.putImageData(whole, 0, 0);
+    for (const [i, word] of laid.entries()) {
+      context.font = words[i].pixel ? `400 ${word.px}px 'Geist Pixel'` : `600 ${word.px}px 'SF Pro Display'`;
+      context.letterSpacing = `${(words[i].pixel ? -0.06 : -0.035) * word.px}px`;
+      context.textAlign = words[i].align ?? 'left';
+      setWords(context, word, words[i].pixel);
+    }
+    return context.getImageData(0, 0, width, height);
+  });
+};
+let made;
+/** A part of the finished strip. One at a time, because a whole strip is large to pass on. */
+window.cut = (x, y, width, height) => drawn(width, height, (context, canvas) => {
+  context.putImageData(made, -x, -y);
+  return asPNG(canvas);
+});
