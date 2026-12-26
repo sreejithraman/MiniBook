@@ -28,6 +28,8 @@ made from the section for its version, so write entries as plain text for tester
   first time, it asks for the password you unlock that computer with, which isn't the one you connect
   with. MiniBook types it, you press Return, and it's saved once it has worked. To try it: turn on Show
   Windows, lock the desktop and tap Unlock.
+- If you need to try again when signing in or unlocking a computer, the next question no longer
+  disappears as the previous one closes.
 - If you connect to a Mac that's already locked, MiniBook now offers Unlock in more cases. Before, you
   often had to press a key first. It works if Remote Management is turned on in the Mac's Sharing
   settings, except in High Performance, and for most Macs whose apps you see on the Apps page while your

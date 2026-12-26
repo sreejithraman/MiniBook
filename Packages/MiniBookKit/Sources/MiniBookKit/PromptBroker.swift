@@ -320,7 +320,7 @@ public final class PromptBroker: PromptHandler, FallbackPromptHandler, SecretAcc
             }
         } onCancel: {
             Task { @MainActor in
-                if self.pending?.id == id { self.finish(with: .cancel) }
+                self.cancelPending(id: id)
             }
         }
     }
@@ -358,6 +358,12 @@ public final class PromptBroker: PromptHandler, FallbackPromptHandler, SecretAcc
             break
         }
         finish(with: response)
+    }
+
+    /// A sheet can finish dismissing after the next question has arrived.
+    public func cancelPending(id: UUID) {
+        guard pending?.id == id else { return }
+        cancelPending()
     }
 
     /// Declines the pending prompt, which ends the connection attempt.
