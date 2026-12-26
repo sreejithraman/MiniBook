@@ -78,7 +78,7 @@ struct ControlStrip: View {
         let ui = session.uiState
         let collapsed = placement.isCollapsed
         let vertical = placement.vertical
-        return Group {
+        return ZStack {
             if collapsed {
                 stack(vertical: vertical) {
                     keptControl(placement)
@@ -401,6 +401,7 @@ struct ControlStrip: View {
         .accessibilityLabel(title)
         .accessibilityShowsLargeContentViewer { Label(title, systemImage: arrows) }
         .accessibilityIdentifier(collapsed ? "expand-controls" : "collapse-controls")
+        .matchedGeometryEffect(id: "handle", in: collapseMotion, properties: reduceMotion ? [] : .position)
     }
 
     /// The side of a tip its arrow is on: the toolbar's side, seen from the tip.
