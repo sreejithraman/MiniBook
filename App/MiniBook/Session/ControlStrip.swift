@@ -83,7 +83,7 @@ struct ControlStrip: View {
                     if session.transfers.hasActivity { StripTransferIndicator(session: session) }
                     end(placement)
                 }
-                .modifier(IslandSurface(isFloating: !placement.isInColumn))
+                .modifier(IslandSurface(placement: placement))
             } else {
                 islands(placement.plan, contents: placement.contents, vertical: vertical,
                         length: vertical ? placement.frame.height : placement.frame.width)
@@ -152,7 +152,7 @@ struct ControlStrip: View {
             .fixedSize()
             // On its own, or the glass gives the Keys button an accessibility frame as big as the island.
             .accessibilityElement(children: .contain)
-            .modifier(IslandSurface(isFloating: placement.map { !$0.isInColumn } ?? false))
+            .modifier(IslandSurface(placement: placement))
     }
 
     private func stack(vertical: Bool, @ViewBuilder _ content: () -> some View) -> some View {
@@ -478,18 +478,24 @@ private struct PreviousTarget: Equatable {
     var page: DeckPage?
 }
 
-/// Glass over the picture, and on the deck a flat tile as its keys are. Its corners are around those of a
-/// ``ToolbarTile`` in it.
+/// Glass over the picture, and on the deck or in an iPhone Duo's column a flat tile as the deck's keys are.
+/// Its corners are around those of a ``ToolbarTile`` in it.
 private struct IslandSurface: ViewModifier {
-    let isFloating: Bool
+    /// `nil` for a toolbar that is never over the picture.
+    let placement: ControlStripLayout?
 
     func body(content: Content) -> some View {
-        if isFloating {
-            content.toolbarGlass()
+        if let placement {
+            // One view on its way in and out of the column: the toolbar's accessibility frame would go on
+            // to cover the place of a first one.
+            content.background { if placement.isInColumn { tile } }.toolbarGlass(isOn: !placement.isInColumn)
         } else {
-            content.background(KeyTone.flatFill, in: .rect(cornerRadius: KeyTone.cornerRadius + 4))
-                .flatOutline(cornerRadius: KeyTone.cornerRadius + 4)
+            content.background { tile }
         }
+    }
+
+    private var tile: some View {
+        RoundedRectangle(cornerRadius: KeyTone.cornerRadius + 4).fill(KeyTone.flatFill).flatOutline(cornerRadius: KeyTone.cornerRadius + 4)
     }
 }
 
@@ -839,9 +845,9 @@ struct ControlStripGlyph: View {
 
 extension View {
     /// Dark enough for white glyphs, even over a white window on the remote desktop.
-    fileprivate func toolbarGlass() -> some View {
-        glassEffect(.regular.tint(.black.opacity(0.4)), in: .capsule)
-            .contentShape(.capsule)
+    fileprivate func toolbarGlass(isOn: Bool) -> some View {
+        glassEffect(isOn ? .regular.tint(.black.opacity(0.4)) : .identity, in: .capsule)
+            .contentShape(isOn ? AnyShape(.capsule) : AnyShape(.rect(cornerRadius: KeyTone.cornerRadius + 4)))
     }
 
     /// Preserve the hit area of controls that move the strip when tapped.

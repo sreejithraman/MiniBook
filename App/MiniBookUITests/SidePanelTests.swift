@@ -52,28 +52,40 @@ final class SidePanelTests: XCTestCase {
         handle.doubleTap()
         pad.waitForFrame("as before") { abs($0.width - usual.width) < 1 }
         drag(400)
-        // A panel of 68 points, less its margins. The keys below, which would not fit, are gone.
-        pad.waitForFrame("held to the narrowest") { abs($0.width - 52) < 1 && abs($0.maxX - usual.maxX) < 1 }
+        // A panel of 68 points, less its margins, and up to the toolbar where that has the column of an open iPhone
+        // Duo. The keys below, which would not fit, are gone.
+        pad.waitForFrame("held to the narrowest") { $0.width > 51 && $0.width < 80 && abs($0.maxX - usual.maxX) < 1 }
         XCTAssertFalse(app.buttons["quick-editing.copy"].exists)
         save("narrowest")
     }
 
+    /// On an open iPhone Duo, or an iPad that stands for one.
     @MainActor
     func testTheToolbarHasTheColumnOfAnOpenDuoUntilItIsDraggedOut() throws {
-        let app = try launch(["-MiniBookFoldOverride", "open"])
-        try XCTSkipUnless(app.windowFrame.height > 500, "needs a screen as tall as an open iPhone Duo's")
+        let isDuo = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] == "iPhone19,4"
+        let app = try launch(isDuo ? [] : ["-MiniBookFoldOverride", "open"])
         let screen = app.windowFrame
+        try XCTSkipUnless(min(screen.width, screen.height) >= 600, "needs a screen as large as an open iPhone Duo's")
         let strip = app.element("control-strip"), pad = app.element("deck-trackpad")
         strip.waitForFrame("in the column") { $0.minX >= screen.maxX - 84 }
-        pad.waitForFrame("up to the column") { $0.maxX <= screen.maxX - 84 }
+        pad.waitForFrame("up to the column") { $0.maxX <= strip.frame.minX }
         save("column")
 
         // Out: the trackpad goes on to the edge, and the buttons stay clear of the camera.
-        let grip = app.buttons["hide-panel"].exists ? app.buttons["hide-panel"] : strip
-        grip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            .press(forDuration: 0.15, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.5)))
+        func drag(to x: CGFloat) {
+            app.buttons["hide-panel"].waitToExist().coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                .press(forDuration: 0.15, thenDragTo: app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.5)))
+        }
+        drag(to: 0.02)
         strip.waitForFrame("on the left") { $0.maxX < screen.midX && $0.width < $0.height }
         pad.waitForFrame("up to the edge") { $0.maxX > screen.maxX - 20 }
         save("dragged-out")
+
+        drag(to: 0.98)
+        strip.waitForFrame("back in the column") { $0.minX >= screen.maxX - 84 }
+        pad.waitForFrame("up to the column again") { $0.maxX <= strip.frame.minX }
+        app.showInputPanel("System Keyboard")
+        app.element("keyboard-accessory").waitForFrame("up to the edge") { $0.maxX > screen.maxX - 20 }
+        save("keyboard")
     }
 }

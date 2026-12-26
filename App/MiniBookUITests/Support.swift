@@ -272,8 +272,7 @@ extension XCUIApplication {
     /// sideways, so the tap is placed on the picture. There a toolbar down the right side has its menu
     /// open where the tap would be, so it goes to the left.
     func closeMore() {
-        let strip = element("control-strip"), picture = remoteDisplay.frame
-        let isAtRight = strip.exists && strip.frame.width < strip.frame.height && strip.frame.midX > picture.midX
+        let more = buttons["more-menu"], isAtRight = more.exists && more.frame.midX > remoteDisplay.frame.midX
         remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: isAtRight ? 0.03 : 0.97, dy: isAtRight ? 0.5 : 0.2)).tap()
         XCTAssertTrue(buttons["Compose Text…"].firstMatch.waitForNonExistence(timeout: 5))
         XCTAssertTrue(pasteItem(.other).waitForNonExistence(timeout: 5))
