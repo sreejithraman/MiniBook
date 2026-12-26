@@ -49,6 +49,23 @@ private extension [InteractionEffect] {
         #expect(rig.interpreter.isIdle)
     }
 
+    /// Turned or not: where a pinch zooms the view, there is nobody to send a rotation to.
+    @Test(arguments: [0.0, 40]) func aPinchZoomsTheViewWhereTheComputerHasNoUseForIt(turn: Double) {
+        var trackpad = macTrackpad()
+        trackpad.configuration.pinchZoomsView = true
+        var rig = Rig(trackpad)
+        let before = rig.context.viewport.scale
+        rig.send([sample(0, .began, 100, 150, 0), sample(1, .began, 200, 150, 0)])
+        rig.send([sample(0, .moved, 70, 150 + turn / 2, 0.05), sample(1, .moved, 230, 150 - turn / 2, 0.05)])
+        rig.send([sample(0, .ended, 70, 150 + turn / 2, 0.2), sample(1, .ended, 230, 150 - turn / 2, 0.2)])
+        #expect(rig.context.viewport.scale > before * 1.4)
+        #expect(rig.log.inputs.isEmpty)
+        // It still scrolls.
+        rig.send([sample(0, .began, 100, 150, 1), sample(1, .began, 200, 150, 1)])
+        rig.send([sample(0, .moved, 100, 180, 1.05), sample(1, .moved, 200, 180, 1.05)])
+        #expect(!rig.log.scrolls.isEmpty && rig.log.gestures.isEmpty)
+    }
+
     @Test func turningTwoFingersIsARotateGesture() {
         var rig = Rig(macTrackpad())
         rig.down(0, 100, 150, at: 0)
