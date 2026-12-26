@@ -159,6 +159,9 @@ import Testing
         #expect(!outside.isInColumn && outside.edge == .left && desktop.contains(outside.frame))
         #expect(outside.drop(at: CGPoint(x: 900, y: 300), translation: CGSize(width: 870, height: 0)).edge == outside.columnEdge)
 
+        // Straight from the bottom, by the end of the row, which hardly leaves its edge.
+        #expect(strip(false, edge: .bottom).drop(at: CGPoint(x: 900, y: 599), translation: CGSize(width: 385, height: 0)).edge == .right)
+
         // What opens beside it is on the desktop: the trackpad would cover it.
         let button = CGRect(x: inside.frame.minX, y: 180, width: 44, height: 44), tip = CGSize(width: 230, height: 90)
         let place = inside.panelCentre(beside: button, size: tip)
@@ -180,11 +183,20 @@ import Testing
         let across = middle.drop(at: CGPoint(x: 20, y: start.y), translation: CGSize(width: 20 - start.x, height: 0))
         let left = ControlStripLayout(bounds: desktop, position: across, collapsed: true, contents: mac, column: column, usesColumn: false)
         #expect(across.edge == .left && abs(left.frame.midY - start.y) < 0.001)
+        let back = left.drop(at: start, translation: CGSize(width: start.x - left.frame.midX, height: 0))
+        #expect(back.edge == .right && abs(handle(back.fraction).frame.midY - start.y) < 0.001)
+        // Unfolded and nudged, it is still there when it folds again.
+        let islands = ControlStripLayout(bounds: desktop, position: .init(edge: .bottom), collapsed: false, contents: mac, column: column, columnFraction: 0.25)
+        for x in [890.0, 840] {
+            #expect(islands.drop(at: CGPoint(x: x, y: 300), translation: CGSize(width: -10, height: 0)) == .init(edge: .right, fraction: 0.25))
+        }
     }
 
     /// ``DeckLayout/freeSpan(height:occluded:)`` gives a column at least 320 points.
     @Test func everyToolbarFitsInTheShortestColumn() {
         #expect(DeckLayout.freeSpan(height: 344, occluded: []) != nil && DeckLayout.freeSpan(height: 343, occluded: []) == nil)
+        // With the lower camera and a keyboard, the part above both.
+        #expect(DeckLayout.freeSpan(height: 300, occluded: [581..<663]) == nil && DeckLayout.freeSpan(height: 400, occluded: [581..<663]) == 12..<388)
         let full = ToolbarContents(computerLength: 400, desktopLength: 400, hasDisplays: true, pinnedCount: 12, pageCount: 3, hasDesktopPage: true,
                                    hasPaste: true, isTransferring: true)
         #expect(ToolbarPlan.leastLength(for: full) <= 320)

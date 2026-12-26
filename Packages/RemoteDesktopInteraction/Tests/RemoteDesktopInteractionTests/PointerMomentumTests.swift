@@ -80,13 +80,13 @@ extension Rig {
         var rig = rig()
         rig.flick(step: 6)
         var time = 0.1
-        while case _ = rig.runTimers(until: time), !rig.interpreter.isIdle {
+        while case _ = rig.runTimers(until: time), !rig.interpreter.isIdle, time < 5 {
             var tapped = rig
             tapped.down(50, 50, at: time)
             #expect(tapped.up(50, 50, at: time + 0.05).pointers.isEmpty && tapped.context.pointer == rig.context.pointer)
             time += 0.02
         }
-        #expect(time > 0.4)
+        #expect(time > 0.4 && rig.interpreter.isIdle)
     }
 
     /// Long enough for a long press, which would right-click, or drag what is under the pointer.
@@ -114,6 +114,41 @@ extension Rig {
         rig.move(151, 100, at: 0.25)
         rig.up(151, 100, at: 0.255)
         #expect(rig.interpreter.isIdle)
+    }
+
+    @Test func slowlyOntoAButtonAtTheEndOfAFastStrokeIsNoFlick() {
+        var rig = rig()
+        rig.interpreter.configuration.pointerAcceleration = true
+        rig.down(100, 100, at: 0)
+        for n in 1...5 { rig.move(100 + 8 * Double(n), 100, at: 0.01 * Double(n)) }
+        var flick = rig
+        flick.up(140, 100, at: 0.055)
+        #expect(!flick.interpreter.isIdle)
+        rig.move(141, 100, at: 0.09)
+        rig.up(141, 100, at: 0.105)
+        #expect(rig.interpreter.isIdle)
+    }
+
+    /// The other trackpad had the flick, and this one a tap or a resting finger just before.
+    @Test func catchingWhatAnotherTrackpadSentGlidingPressesNothing() {
+        var tapped = rig()
+        tapped.down(50, 50, at: 0)
+        tapped.up(50, 50, at: 0.05)
+        tapped.log = []
+        tapped.interpreter.catchNextTouch()
+        tapped.down(50, 50, at: 0.2)
+        tapped.move(60, 50, at: 0.25)
+        tapped.up(60, 50, at: 0.3)
+        #expect(tapped.log.pointers.count == 1 && tapped.log.pointers.allSatisfy { $0.buttons.isEmpty })
+
+        var resting = rig()
+        resting.down(1, 50, 50, at: 0)
+        resting.interpreter.catchNextTouch()
+        resting.down(2, 90, 50, at: 0.1)
+        resting.up(1, 50, 50, at: 0.15)
+        resting.up(2, 90, 50, at: 0.16)
+        resting.runTimers(until: 2)
+        #expect(resting.log.pointers.isEmpty)
     }
 
     @Test func twoFingersCatchThePointerWithoutARightClick() {

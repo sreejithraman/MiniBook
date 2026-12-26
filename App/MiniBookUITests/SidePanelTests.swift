@@ -47,6 +47,26 @@ final class SidePanelTests: XCTestCase {
         XCTAssertFalse(app.buttons["quick-editing.copy"].exists)
     }
 
+    /// Held like a book, the fold sets the trackpad's width.
+    @MainActor
+    func testTheGuideHasTheHandleOnlyWhereThereIsOne() throws {
+        for (pose, hasHandle) in [([], true), (["-MiniBookFoldOverride", "book"], false)] {
+            XCUIDevice.shared.orientation = .landscapeLeft
+            let app = XCUIApplication.minibook(scenario: "empty", extra: pose)
+            app.buttons["try-demo"].waitToExist().tap()
+            app.remoteDisplay.waitToExist()
+            try XCTSkipUnless(app.turnToLandscape(), "the interface did not rotate to landscape on this device")
+            app.element("deck-trackpad").waitToExist()
+            XCTAssertEqual(app.element("side-panel-handle").waitForExistence(timeout: 5), hasHandle)
+            app.buttons["gesture-guide"].waitToExist().tap()
+            app.staticTexts["Move and Click"].waitToExist()
+            let row = app.staticTexts["Change Its Width"]
+            for _ in 0..<2 where !row.exists { app.swipeUp() }
+            XCTAssertEqual(row.exists, hasHandle)
+            app.terminate()
+        }
+    }
+
     /// On an open iPhone Duo, or an iPad that stands for one.
     @MainActor
     func testTheToolbarHasTheColumnOfAnOpenDuoUntilItIsDraggedOut() throws {
@@ -62,9 +82,9 @@ final class SidePanelTests: XCTestCase {
         if isDuo { XCTAssertTrue(isBeside) }
 
         // Out: the trackpad beside the desktop goes on to the edge, and the buttons stay clear of the camera.
-        func drag(to x: CGFloat) {
+        func drag(to x: CGFloat, _ y: CGFloat = 0.5) {
             app.buttons["hide-panel"].waitToExist().coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-                .press(forDuration: 0.15, thenDragTo: app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.5)))
+                .press(forDuration: 0.15, thenDragTo: app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)))
         }
         drag(to: 0.02)
         strip.waitForFrame("on the left") { $0.maxX < screen.midX && $0.width < $0.height }
@@ -72,6 +92,14 @@ final class SidePanelTests: XCTestCase {
 
         drag(to: 0.98)
         strip.waitForFrame("back in the column") { $0.minX >= screen.maxX - 84 }
+        if isBeside {
+            // From the end of the row at the bottom, straight across the trackpad.
+            drag(to: 0.3, 0.97)
+            strip.waitForFrame("at the bottom") { $0.width > $0.height }
+            let row = strip.frame.midY
+            drag(to: 0.98, (row - app.remoteDisplay.frame.minY) / app.remoteDisplay.frame.height)
+            strip.waitForFrame("in the column from the bottom") { $0.minX >= screen.maxX - 84 }
+        }
         pad.waitForFrame("up to the column again") { $0.maxX <= strip.frame.minX }
         app.showInputPanel("System Keyboard")
         app.element("keyboard-accessory").waitForFrame("up to the edge") { $0.maxX > screen.maxX - 20 }

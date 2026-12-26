@@ -38,6 +38,8 @@ struct GestureEngine: Sendable, Hashable {
     static let glideStartSpeed = 350.0
     static let glideMaximumSpeed = 3000.0
     static let glideStopSpeed = 30.0
+    /// How fast a stroke's earlier speed is forgotten, per second: 60% of it in 10 ms.
+    static let strokeDecayRate = 100.0
     /// Shorter than for a scroll, since a pointer that was being placed must stay where it is.
     static let glideMaximumPause = 0.05
     /// The pointer is drawn on this device, where 60 steps a second would show.
@@ -304,6 +306,8 @@ struct GestureEngine: Sendable, Hashable {
         stopMomentum(&context, &out)
         let catchesGlide = stopGlide() || catchesNextTouch
         catchesNextTouch = false
+        // Nor is it the second half of a double tap, which would drag.
+        if catchesGlide { lastTap = nil }
         touches[sample.id] = sample.location
         defer { remainingFinger = nil }
 
@@ -329,7 +333,7 @@ struct GestureEngine: Sendable, Hashable {
         case .pending(let finger), .moving(let finger):
             // Two fingers that catch the pointer do not click either, nor does one that joins a stroke.
             beginTwoFinger(first: finger.id, second: sample.id, time: sample.timestamp,
-                           continues: finger.catchesGlide || finger.maxTravel > configuration.tapSlop)
+                           continues: catchesGlide || finger.catchesGlide || finger.maxTravel > configuration.tapSlop)
         case .longPressed(let finger):
             // It has not pressed anything yet either.
             beginTwoFinger(first: finger.id, second: sample.id, time: sample.timestamp, rested: finger)
@@ -685,8 +689,9 @@ struct GestureEngine: Sendable, Hashable {
     private func notePointerVelocity(of finger: inout Finger, delta: ViewVector, elapsed: Double) {
         guard elapsed > 0, delta.length.isFinite else { return }
         let instant = delta * (pointerGain(distance: delta.length, elapsed: elapsed) / elapsed)
-        // A finger that paused starts afresh: a nudge onto a button is no part of the stroke before it.
-        finger.pointerVelocity = finger.pointerVelocity == .zero || elapsed > Self.glideMaximumPause ? instant : finger.pointerVelocity * 0.4 + instant * 0.6
+        // The longer a move took, the less is left of the stroke before it: slowly onto a button is no flick.
+        let kept = finger.pointerVelocity == .zero ? 0 : Self.decay(at: Self.strokeDecayRate, over: elapsed).left
+        finger.pointerVelocity = finger.pointerVelocity * kept + instant * (1 - kept)
     }
 
     /// The finger that moved the pointer has lifted: after a flick the pointer goes on by itself.
