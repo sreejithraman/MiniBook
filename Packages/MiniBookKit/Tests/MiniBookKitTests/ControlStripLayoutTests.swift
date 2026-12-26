@@ -169,27 +169,15 @@ import Testing
         #expect(inside.distanceFromDesktop == inside.frame.minX - desktop.maxX && outside.distanceFromDesktop == 0)
     }
 
-    @Test func theHandleStaysWhereItIsPutInTheColumn() {
+    @Test func theHandleIsInTheMiddleOfTheColumnAndLeavesItLevelWithTheFinger() {
         let desktop = CGRect(x: 8, y: 8, width: 533, height: 613), column = CGRect(x: 859, y: 86, width: 83, height: 565)
-        func handle(_ fraction: Double) -> ControlStripLayout {
-            ControlStripLayout(bounds: desktop, position: .init(edge: .bottom, fraction: 0), collapsed: true, contents: mac, column: column, columnFraction: fraction)
+        func handle(at position: ControlStripPosition, usesColumn: Bool) -> ControlStripLayout {
+            ControlStripLayout(bounds: desktop, position: position, collapsed: true, contents: mac, column: column, usesColumn: usesColumn)
         }
-        let middle = handle(0.5)
-        #expect(middle.frame.midY == column.midY)
-        let start = CGPoint(x: middle.frame.midX, y: middle.frame.midY)
-        let lower = middle.drop(at: CGPoint(x: start.x, y: start.y + 100), translation: CGSize(width: 0, height: 100))
-        #expect(lower.edge == .right && abs(handle(lower.fraction).frame.midY - start.y - 100) < 0.001)
-        // Straight across, it stays level with the finger.
-        let across = middle.drop(at: CGPoint(x: 20, y: start.y), translation: CGSize(width: 20 - start.x, height: 0))
-        let left = ControlStripLayout(bounds: desktop, position: across, collapsed: true, contents: mac, column: column, usesColumn: false)
-        #expect(across.edge == .left && abs(left.frame.midY - start.y) < 0.001)
-        let back = left.drop(at: start, translation: CGSize(width: start.x - left.frame.midX, height: 0))
-        #expect(back.edge == .right && abs(handle(back.fraction).frame.midY - start.y) < 0.001)
-        // Unfolded and nudged, it is still there when it folds again.
-        let islands = ControlStripLayout(bounds: desktop, position: .init(edge: .bottom), collapsed: false, contents: mac, column: column, columnFraction: 0.25)
-        for x in [890.0, 840] {
-            #expect(islands.drop(at: CGPoint(x: x, y: 300), translation: CGSize(width: -10, height: 0)) == .init(edge: .right, fraction: 0.25))
-        }
+        let inside = handle(at: .init(edge: .bottom, fraction: 0), usesColumn: true)
+        #expect(inside.frame.midX == column.midX && inside.frame.midY == column.midY)
+        let across = inside.drop(at: CGPoint(x: 20, y: column.midY), translation: CGSize(width: 20 - column.midX, height: 0))
+        #expect(across.edge == .left && abs(handle(at: across, usesColumn: false).frame.midY - column.midY) < 0.001)
     }
 
     /// ``DeckLayout/freeSpan(height:occluded:)`` gives a column at least 320 points.

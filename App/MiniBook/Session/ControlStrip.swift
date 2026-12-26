@@ -116,7 +116,6 @@ struct ControlStrip: View {
         .animation(reduceMotion ? nil : .snappy(duration: 0.28), value: collapsed)
         .animation(reduceMotion ? nil : .snappy, value: ui.controlStripPosition)
         .animation(reduceMotion ? nil : .snappy, value: placement.isInColumn)
-        .animation(reduceMotion ? nil : .snappy, value: ui.toolbarColumnFraction)
         .animation(reduceMotion ? nil : .snappy, value: ui.inputInsets)
     }
 

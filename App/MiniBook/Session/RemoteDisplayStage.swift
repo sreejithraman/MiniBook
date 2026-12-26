@@ -74,7 +74,7 @@ struct RemoteDisplayStage: View {
             position: ui.controlStripPosition ?? ControlStripPosition(edge: .bottom), collapsed: ui.areControlsCollapsed,
             contents: session.toolbarContents(textSize: dynamicTypeSize),
             rowStart: spansBook ? fold.division.map { $0.maxX + 8 } : nil, rowMargin: 4,
-            column: column, usesColumn: ui.isToolbarInColumn, columnFraction: ui.toolbarColumnFraction
+            column: column, usesColumn: ui.isToolbarInColumn
         )
     }
 

@@ -198,8 +198,6 @@ public struct SessionPreferences: Sendable, Hashable {
 
     /// The toolbar is in the free column at the screen's edge, where the screen has one.
     public var isToolbarInColumn = true
-    /// How far down that column the toolbar is while it is folded into its handle, from 0 to 1.
-    public var toolbarColumnFraction = 0.5
 
     public static let pointerSpeedRange: ClosedRange<Double> = 0.5...2.0
     public static let pointerMomentumRange: ClosedRange<Double> = 0...2
@@ -233,7 +231,6 @@ public struct SessionPreferences: Sendable, Hashable {
     private static let sidePanelWidthKey = "session.sidePanelWidth"
     private static let pointerMomentumKey = "input.pointerMomentum"
     private static let toolbarInColumnKey = "session.toolbarInColumn"
-    private static let toolbarColumnFractionKey = "session.toolbarColumnFraction"
     private static let clipboardModeKey = "clipboard.mode"
     private static let accessoryPageKey = "session.accessoryPage"
     private static let zoomModeKey = "session.zoomMode"
@@ -269,9 +266,6 @@ public struct SessionPreferences: Sendable, Hashable {
             if stored.isFinite { pointerMomentum = min(max(stored, Self.pointerMomentumRange.lowerBound), Self.pointerMomentumRange.upperBound) }
         }
         if defaults.object(forKey: Self.toolbarInColumnKey) != nil { isToolbarInColumn = defaults.bool(forKey: Self.toolbarInColumnKey) }
-        if let stored = defaults.object(forKey: Self.toolbarColumnFractionKey) as? Double {
-            toolbarColumnFraction = ControlStripPosition(edge: .right, fraction: stored).fraction
-        }
         if let raw = defaults.string(forKey: Self.clipboardModeKey), let mode = ClipboardMode(rawValue: raw) { clipboardMode = mode }
         if let raw = defaults.string(forKey: Self.accessoryPageKey), let page = AccessoryPage(rawValue: raw) { accessoryPage = page }
         switch defaults.string(forKey: Self.zoomModeKey) {
@@ -298,7 +292,6 @@ public struct SessionPreferences: Sendable, Hashable {
         defaults.set(sidePanelWidth, forKey: Self.sidePanelWidthKey)
         defaults.set(pointerMomentum == Self.defaultPointerMomentum ? nil : pointerMomentum, forKey: Self.pointerMomentumKey)
         defaults.set(isToolbarInColumn, forKey: Self.toolbarInColumnKey)
-        defaults.set(toolbarColumnFraction, forKey: Self.toolbarColumnFractionKey)
         defaults.set(clipboardMode.rawValue, forKey: Self.clipboardModeKey)
         defaults.set(accessoryPage.rawValue, forKey: Self.accessoryPageKey)
         let zoom: String = switch zoomMode {
@@ -377,8 +370,6 @@ public final class SessionUIState {
     public internal(set) var sidePanelWidth: Double?
     /// See ``SessionPreferences/isToolbarInColumn``.
     public internal(set) var isToolbarInColumn: Bool
-    /// See ``SessionPreferences/toolbarColumnFraction``.
-    public internal(set) var toolbarColumnFraction: Double
     /// The trackpad is beside the desktop with an edge to drag: not where a fold sets its width.
     public internal(set) var isSidePanelResizable = false
     /// What the person pinned to each kind of desktop's toolbar, for those they have chosen it for.
@@ -403,7 +394,6 @@ public final class SessionUIState {
         controlStripPosition = preferences.controlStripPosition
         sidePanelWidth = preferences.sidePanelWidth
         isToolbarInColumn = preferences.isToolbarInColumn
-        toolbarColumnFraction = preferences.toolbarColumnFraction
         accessoryPage = preferences.accessoryPage
         viewport.setMode(preferences.zoomMode)
         zoomMode = viewport.mode
