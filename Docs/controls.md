@@ -6,8 +6,8 @@
 - **Switch between typing and pointing.** Tap the keyboard or trackpad on the toolbar. With the
   iOS keyboard open, swipe along the row above it for more keys. Tap **More** for session controls,
   or the keyboard with a down arrow to hide the panel. Tap the trackpad to put one in the keyboard's
-  place, and tap again for the keyboard. Touch and hold it to choose another panel. On the toolbar, you
-  can press and slide along the buttons, and lift on the one you want.
+  place, and tap again for the keyboard. Or hold it, slide to a panel and let go. On
+  the toolbar, you can also press and slide along the buttons.
   In landscape the trackpad can sit beside the desktop.
   Hold iPhone Duo like a book to put the desktop on one side and the trackpad on the other.
 - **Use the trackpad.** Tap to click, tap with two fingers to right-click, or slide two fingers

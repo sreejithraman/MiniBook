@@ -419,7 +419,19 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertEqual(row.frame.minY, place.minY, accuracy: 1)
         app.typeText("ok")
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “ok”"))
-        row.buttons["show-trackpad"].tap()
+        // Held, the button opens the whole switch, with its last panel under the finger. Slid to, the
+        // keyboard and the trackpad are swapped as by a tap.
+        func slide(to index: Double) {
+            let start = row.buttons.matching(NSPredicate(format: "identifier IN {'show-trackpad', 'show-system-keyboard'}")).firstMatch
+                .coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            start.press(forDuration: 0.6, thenDragTo: start.withOffset(CGVector(dx: (index - 2) * 44, dy: 0)))
+        }
+        slide(to: 1)
+        trackpad.waitToExist()
+        XCTAssertEqual(row.frame.minY, place.minY, accuracy: 1)
+        slide(to: 0)
+        XCTAssertTrue(app.keyboards.keys["q"].waitForExistence(timeout: 5))
+        slide(to: 1)
         trackpad.waitToExist()
         app.buttons["accessory-dismiss"].tap()
         XCTAssertTrue(row.waitForNonExistence(timeout: 5))

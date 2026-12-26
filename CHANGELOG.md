@@ -8,8 +8,8 @@ made from the section for its version, so write entries as plain text for tester
 
 - With the iOS keyboard up, the trackpad button above it now puts a trackpad in the keyboard's place, and
   tapping it again brings the keyboard back. The desktop and the row of keys stay where they are. Before,
-  the button closed the keyboard. Touch and hold it for the larger trackpad, the Workspaces page or the
-  Apps page.
+  the button closed the keyboard. To choose any panel, hold the button, slide to one and let go. That's
+  also the way to the Workspaces or Apps page from there.
 - The row of keys above the iOS keyboard now has a backspace key, for when the trackpad is in the
   keyboard's place. Swipe along the row to find it.
 - What is on in the toolbar and on the keyboard is now marked in the app icon's colors: blue for a Mac,

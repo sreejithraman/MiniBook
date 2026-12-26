@@ -54,11 +54,12 @@ struct KeyboardTrackpad: View {
     let session: SessionModel
 
     var body: some View {
+        let hasTip = session.trackpadPage.isAboveTrackpad
         GeometryReader { proxy in
             let size = ViewSize(width: proxy.size.width, height: proxy.size.height)
             ZStack {
                 // The corners below follow the screen's own.
-                TrackpadSurface(hasHint: true, bottomRadius: UIDevice.current.userInterfaceIdiom == .phone ? 36 : nil)
+                TrackpadSurface(hasHint: !hasTip, bottomRadius: UIDevice.current.userInterfaceIdiom == .phone ? 36 : nil)
                 InputCapture(
                     session: session,
                     surface: .deck,
@@ -70,7 +71,7 @@ struct KeyboardTrackpad: View {
                 )
             }
             .overlay(alignment: .top) {
-                if session.trackpadPage.isAboveTrackpad {
+                if hasTip {
                     TipView(PanelHoldTip(page: session.trackpadPage))
                         .frame(maxWidth: 340)
                         .fixedSize(horizontal: false, vertical: true)
@@ -91,5 +92,5 @@ struct PanelHoldTip: Tip {
     let page: DeckPage
 
     var title: Text { page == .apps ? Text("Touch and hold for Apps") : Text("Touch and hold for Workspaces") }
-    var message: Text? { Text("Hold the keyboard button above, then let go. Slide along it first to choose another panel.") }
+    var message: Text? { Text("Hold the keyboard button above and let go, or slide to another panel first.") }
 }

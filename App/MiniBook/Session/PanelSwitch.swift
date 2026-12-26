@@ -67,7 +67,7 @@ struct PanelSwitchFace: View {
 
     var body: some View {
         let layout = vertical ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
-        let shown = session.deckPage
+        let shown = session.uiState.isTrackpadInKeyboard ? .trackpad : session.deckPage
         // One tile, which moves to the page that is shown or under the finger.
         let marked = target ?? shown.flatMap { pages.contains($0) ? $0 : nil }
         // Folded like a laptop one of them always shows.
@@ -149,16 +149,16 @@ struct PanelButton: View {
             .contentShape(.rect)
             .coordinateSpace(Self.space)
             .pressAndSlide(PressAndSlide(space: Self.space, isPressed: $isPressed, onChange: follow))
-            .sensoryFeedback(.selection, trigger: target) { _, new in new != nil }
+            // A firm tap as it opens, then a light one for each panel the finger comes to.
+            .sensoryFeedback(.impact(weight: .medium), trigger: isOpen) { _, new in new }
+            .sensoryFeedback(.selection, trigger: target) { old, new in old != nil && new != nil }
             .accessibilityElement(children: .ignore)
             .accessibilityAddTraits(.isButton)
             .accessibilityLabel(page.title)
-            .accessibilityHint("Swaps the keyboard and the trackpad. Other panels are in the actions.")
+            .accessibilityHint("Swaps the keyboard and the trackpad")
             .accessibilityAction { swap() }
             .accessibilityActions {
-                ForEach(session.deckPages.filter { $0 != .keyboard }, id: \.self) { other in
-                    Button(other.title) { session.setDeckPage(other) }
-                }
+                if let other = session.desktopPage { Button(other.title) { session.setDeckPage(other) } }
             }
             .accessibilityShowsLargeContentViewer { Label { Text(page.title) } icon: { page.glyph } }
             .accessibilityIdentifier(page.controlIdentifier)
@@ -175,6 +175,11 @@ struct PanelButton: View {
                 }
             }
             .animation(.snappy(duration: 0.15), value: isOpen)
+    }
+
+    /// The keyboard and the trackpad are each in the other's place. The map and the apps have a panel.
+    private func choose(_ page: DeckPage) {
+        if page == .trackpad { session.setTrackpadInKeyboard(true) } else { session.setDeckPage(page) }
     }
 
     private func swap() { session.setTrackpadInKeyboard(!session.uiState.isTrackpadInKeyboard) }
@@ -200,7 +205,7 @@ struct PanelButton: View {
         case .lifted, .cancelled:
             isOpen = false
             target = nil
-            if phase == .lifted, let page { session.setDeckPage(page) }
+            if phase == .lifted, let page { choose(page) }
         }
     }
 }
