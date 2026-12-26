@@ -336,7 +336,7 @@ struct GestureEngine: Sendable, Hashable {
                            continues: catchesGlide || finger.catchesGlide || finger.maxTravel > configuration.tapSlop)
         case .longPressed(let finger):
             // It has not pressed anything yet either.
-            beginTwoFinger(first: finger.id, second: sample.id, time: sample.timestamp, rested: finger)
+            beginTwoFinger(first: finger.id, second: sample.id, time: sample.timestamp, rested: catchesGlide ? nil : finger, continues: catchesGlide)
         case .panning(let id, _):
             beginTwoFinger(first: id, second: sample.id, time: sample.timestamp)
         case .twoFinger(let gesture) where configuration.forwardsGestures && gesture.latch == .undecided && touches.count == 3:
@@ -474,11 +474,7 @@ struct GestureEngine: Sendable, Hashable {
         switch state {
         case .pending(let finger) where finger.id == sample.id:
             state = .idle
-            if finger.catchesGlide {
-                lastTap = nil
-            } else {
-                tap(finger, time: sample.timestamp, &context, &out)
-            }
+            if !finger.catchesGlide { tap(finger, time: sample.timestamp, &context, &out) }
 
         case .moving(let finger) where finger.id == sample.id:
             // A finger that moved the pointer was pointing, however short and quick its stroke: only
@@ -688,7 +684,9 @@ struct GestureEngine: Sendable, Hashable {
 
     private func notePointerVelocity(of finger: inout Finger, delta: ViewVector, elapsed: Double) {
         guard elapsed > 0, delta.length.isFinite else { return }
-        let instant = delta * (pointerGain(distance: delta.length, elapsed: elapsed) / elapsed)
+        let speed = delta.length * pointerGain(distance: delta.length, elapsed: elapsed) / elapsed
+        guard speed.isFinite else { return }
+        let instant = speed > 0 ? delta * (min(speed, Self.glideMaximumSpeed) / delta.length) : .zero
         // The longer a move took, the less is left of the stroke before it: slowly onto a button is no flick.
         let kept = finger.pointerVelocity == .zero ? 0 : Self.decay(at: Self.strokeDecayRate, over: elapsed).left
         finger.pointerVelocity = finger.pointerVelocity * kept + instant * (1 - kept)
@@ -703,8 +701,7 @@ struct GestureEngine: Sendable, Hashable {
               speed.isFinite, speed >= Self.glideStartSpeed
         else { return }
         glide = Glide(
-            velocity: finger.pointerVelocity * min(Self.glideMaximumSpeed / speed, 1),
-            display: target.display, pointer: context.pointer, lastTick: time
+            velocity: finger.pointerVelocity, display: target.display, pointer: context.pointer, lastTick: time
         )
     }
 

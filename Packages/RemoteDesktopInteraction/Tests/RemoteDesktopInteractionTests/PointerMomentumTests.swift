@@ -116,16 +116,18 @@ extension Rig {
         #expect(rig.interpreter.isIdle)
     }
 
-    @Test func slowlyOntoAButtonAtTheEndOfAFastStrokeIsNoFlick() {
+    /// Points for each of the 10 ms of the stroke, then how long the last point takes.
+    @Test(arguments: [(8.0, 0.04), (16, 0.04), (26, 0.055), (60, 0.055)])
+    func slowlyOntoAButtonAtTheEndOfAFastStrokeIsNoFlick(step: Double, last: Double) {
         var rig = rig()
         rig.interpreter.configuration.pointerAcceleration = true
         rig.down(100, 100, at: 0)
-        for n in 1...5 { rig.move(100 + 8 * Double(n), 100, at: 0.01 * Double(n)) }
+        for n in 1...5 { rig.move(100 + step * Double(n), 100, at: 0.01 * Double(n)) }
         var flick = rig
-        flick.up(140, 100, at: 0.055)
+        flick.up(100 + step * 5, 100, at: 0.055)
         #expect(!flick.interpreter.isIdle)
-        rig.move(141, 100, at: 0.09)
-        rig.up(141, 100, at: 0.105)
+        rig.move(101 + step * 5, 100, at: 0.05 + last)
+        rig.up(101 + step * 5, 100, at: 0.055 + last)
         #expect(rig.interpreter.isIdle)
     }
 
@@ -141,14 +143,18 @@ extension Rig {
         tapped.up(60, 50, at: 0.3)
         #expect(tapped.log.pointers.count == 1 && tapped.log.pointers.allSatisfy { $0.buttons.isEmpty })
 
-        var resting = rig()
-        resting.down(1, 50, 50, at: 0)
-        resting.interpreter.catchNextTouch()
-        resting.down(2, 90, 50, at: 0.1)
-        resting.up(1, 50, 50, at: 0.15)
-        resting.up(2, 90, 50, at: 0.16)
-        resting.runTimers(until: 2)
-        #expect(resting.log.pointers.isEmpty)
+        // The second time it has rested long enough for a long press.
+        for (time, first) in [(0.1, 1), (0.6, 1), (0.6, 2)] {
+            var resting = rig()
+            resting.down(1, 50, 50, at: 0)
+            resting.runTimers(until: time)
+            resting.interpreter.catchNextTouch()
+            resting.down(2, 90, 50, at: time)
+            resting.up(first, first == 1 ? 50 : 90, 50, at: time + 0.05)
+            resting.up(3 - first, first == 1 ? 90 : 50, 50, at: time + 0.06)
+            resting.runTimers(until: 2)
+            #expect(resting.log.pointers.isEmpty && resting.interpreter.isIdle)
+        }
     }
 
     @Test func twoFingersCatchThePointerWithoutARightClick() {
