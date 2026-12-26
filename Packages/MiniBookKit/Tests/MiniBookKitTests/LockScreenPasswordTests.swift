@@ -70,6 +70,22 @@ import Testing
         #expect(rig.broker.pending == nil && rig.checked == ["wrong", "right", "right"])
     }
 
+    @Test func dismissingTheFirstQuestionCannotCancelItsRetry() async throws {
+        let rig = Rig()
+        let answer = rig.password()
+        defer { answer.cancel() }
+        _ = try await rig.question()
+        let first = try #require(rig.broker.pending?.id)
+        rig.type("wrong")
+        #expect(try await rig.question().attempt == 2)
+        let retry = try #require(rig.broker.pending?.id)
+        rig.broker.cancelPending(id: first)
+        #expect(rig.broker.pending?.id == retry)
+        rig.broker.cancelPending(id: retry)
+        #expect(rig.broker.pending == nil)
+        #expect(await answer.value == nil)
+    }
+
     @Test func oneNotToBeRememberedServesTheSession() async throws {
         let rig = Rig()
         let first = rig.password()

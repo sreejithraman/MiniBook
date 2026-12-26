@@ -3929,6 +3929,8 @@ public final class SessionModel: Identifiable {
 
     private func press(_ shortcut: Shortcut) {
         sendWhatWaits()
+        // The next pointer event would release the chord before the app could read its modifiers.
+        stopPointerGlide()
         let chord: (press: [InputEvent], release: [InputEvent]), modifiersUp: [InputEvent]
         if let active = activeShortcut, active.keepsControl, shortcut.modifiers == .leftControl {
             active.timer?.cancel()

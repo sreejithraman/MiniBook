@@ -64,7 +64,7 @@ struct SessionScreen: View {
         }
         .background { TransferAnnouncer(session: session) }
 
-        .sheet(item: pendingPrompt) { pending in
+        .sheet(item: session.promptForSheet(inFiles: false)) { pending in
             PromptSheet(pending: pending, broker: session.prompts, computerName: session.title)
                 .preferredColorScheme(userColorScheme)
         }
@@ -116,14 +116,6 @@ struct SessionScreen: View {
         case .failed(let failure): failure.title
         default: session.statusLine
         }
-    }
-
-    private var pendingPrompt: Binding<PromptBroker.Pending?> {
-        // While the Files sheet is up it shows the questions itself; two sheets cannot share them.
-        Binding(
-            get: { session.uiState.isFilesPresented ? nil : session.prompts.pending },
-            set: { if $0 == nil, !session.uiState.isFilesPresented { session.prompts.cancelPending() } }
-        )
     }
 
     @ViewBuilder

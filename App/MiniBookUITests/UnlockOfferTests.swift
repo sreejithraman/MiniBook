@@ -71,12 +71,28 @@ final class UnlockOfferTests: XCTestCase {
     }
 
     @MainActor
-    func testAnOmarchyDesktopsPasswordIsAskedForOnce() {
+    private func openOmarchyUnlock() -> XCUIApplication {
         let app = XCUIApplication.minibook(scenario: "omarchy-locked", autoConnect: true, extra: ["-MiniBookFoldOverride", "docked"])
         app.buttons["strip-show-windows"].waitToExist().tap()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
-        let unlock = app.buttons["unlock-offer"].waitToExist()
-        unlock.tap()
+        app.buttons["unlock-offer"].waitToExist().tap()
+        return app
+    }
+
+    @MainActor
+    func testCancellingTheQuestionOffersUnlockAgain() {
+        let app = openOmarchyUnlock()
+        let password = app.secureTextFields["prompt-password"].waitToExist()
+        app.buttons["Cancel"].tap()
+        XCTAssertTrue(password.waitForNonExistence(timeout: 5))
+        app.buttons["unlock-offer"].waitToExist().tap()
+        password.waitToExist()
+    }
+
+    @MainActor
+    func testAnOmarchyDesktopsPasswordIsAskedForOnce() {
+        let app = openOmarchyUnlock()
+        let unlock = app.buttons["unlock-offer"]
         let password = app.secureTextFields["prompt-password"].waitToExist()
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS[c] %@", "Password for “demo” on")).firstMatch.exists)
         password.typeText("wrong\n")
