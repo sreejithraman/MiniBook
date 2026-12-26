@@ -699,10 +699,11 @@ struct GestureEngine: Sendable, Hashable {
             let together = centroid.distance(to: gesture.startCentroid)
             let apart = abs(spacing - gesture.startSpacing)
             let zoomsView = !configuration.forwardsGestures || configuration.pinchZoomsView
-            // One finger often sets off before the other in a scroll too, which looks like a pinch at first.
+            // One finger often sets off before the other in a scroll too, which looks like a pinch at first. Not
+            // where one had been resting: undecided, that would be a drag or a click of its own on lifting.
             let first = a - gesture.startA, second = b - gesture.startB
             let goSameWay = first.dx * second.dx + first.dy * second.dy > 0 && min(first.length, second.length) >= 2
-            let isUnclear = zoomsView && apart > together * 1.2 && pinch < (goSameWay ? 2 : 1)
+            let isUnclear = zoomsView && apart > together * 1.2 && pinch < (goSameWay && gesture.rested == nil ? 2 : 1)
             if max(scroll, pinch, rotate) >= 1, !isUnclear {
                 // Not a tap after all: an earlier tap's click is due now.
                 if configuration.forwardsGestures { firePendingSecondaryClick(&context, &out) }

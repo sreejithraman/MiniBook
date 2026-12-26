@@ -421,6 +421,28 @@ private func twoUp<I: GestureInterpreter>(
         check(&trackpad)
     }
 
+    /// A hand drifts as it pinches. A finger that rested first is no late starter of a scroll.
+    @Test(arguments: [true, false], [true, false]) func aShortPinchAfterALongPressNeitherDragsNorClicks(rightRests: Bool, rightLiftsFirst: Bool) {
+        func check(_ rig: inout Rig<some GestureInterpreter>) {
+            let right = rightRests ? 0 : 1, left = rightRests ? 1 : 0
+            rig.down(0, rightRests ? 200 : 100, 150, at: 0)
+            rig.advance(to: 0.5)
+            rig.down(1, rightRests ? 100 : 200, 150, at: 0.6)
+            for (index, (far, near)) in [(10.0, 2.0), (20, 3), (30, 3)].enumerated() {
+                let time = 0.62 + Double(index) * 0.016
+                rig.send([sample(right, .moved, 200 + far, 150, time), sample(left, .moved, 100 + near, 150, time)])
+            }
+            rig.up(rightLiftsFirst ? right : left, rightLiftsFirst ? 230 : 103, 150, at: 0.7)
+            rig.up(rightLiftsFirst ? left : right, rightLiftsFirst ? 103 : 230, 150, at: 0.72)
+            #expect(rig.log.pointers.allSatisfy { $0.buttons.isEmpty })
+            #expect(rig.log.changesViewport)
+            #expect(rig.interpreter.isIdle)
+        }
+        var touch = Rig(TouchInterpreter()), trackpad = Rig(TrackpadInterpreter())
+        check(&touch)
+        check(&trackpad)
+    }
+
     /// The finger in front is reported first, so for a moment only it seems to move.
     @Test(arguments: [false, true], [[(3.0, 14.0), (17, 28), (31, 42)], [(3, 14), (5, 30), (19, 44), (33, 58)]])
     func aScrollWhoseFingersSetOffOneAfterTheOtherScrolls(isVertical: Bool, moves: [(Double, Double)]) {
