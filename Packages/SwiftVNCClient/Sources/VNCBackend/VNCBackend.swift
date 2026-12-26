@@ -300,7 +300,7 @@ final class VNCSessionCore: Sendable, InputSink {
         }
     }
 
-    private func sendHeldInput() {
+    func sendHeldInput() {
         // New keys and suspension releases still join the queue until the last batch is sent.
         while true {
             let (held, client) = shared.withLock { shared in

@@ -288,6 +288,55 @@ import Testing
         #expect(!rig.typed().contains("tux"))
     }
 
+    @Test(arguments: [true, false]) func changingWorkspaceDuringTheLockCheck(fromMenu: Bool) async throws {
+        let rig = try await rig(saved: "tux")
+        defer { rig.model.disconnect() }
+        try await waitUntil { isOffered(rig) }
+        let desk = rig.model.desk
+        let command = HyprlandCommand.focusWorkspace(2, perMonitor: desk.state?.block != nil).commandLine
+        #expect(desk.state?.currentWorkspace == 1)
+        rig.computer.desktop.change { $0.isChecking = true }
+        if fromMenu { rig.model.pasteLoginPassword() } else { rig.model.answerUnlockOffer() }
+        try await waitUntil { rig.model.isWaitingToTypePassword && rig.computer.asked.contains { $0.contains("omarchy-shell") } }
+        rig.model.goToWorkspace(2)
+        #expect(rig.model.isWaitingToTypePassword == fromMenu)
+        if fromMenu {
+            #expect(desk.state?.currentWorkspace == 1)
+            #expect(rig.model.banner?.message == "Wait for typing or pasting to finish, then try again.")
+        }
+        rig.computer.desktop.change { $0.isChecking = false }
+        try await waitUntil { !rig.model.isAnsweringUnlockOffer }
+        #expect(await desk.look())
+        #expect(rig.typed().filter { $0 == "tux" }.count == (fromMenu ? 1 : 0))
+        #expect(rig.model.banner == nil)
+        if fromMenu {
+            #expect(!rig.computer.asked.contains(command))
+            rig.model.goToWorkspace(2)
+            #expect(await desk.look())
+        }
+        #expect(desk.state?.currentWorkspace == 2)
+        #expect(rig.computer.asked.count { $0 == command } == 1)
+    }
+
+    @Test func unlockingDiscardsCompositionAtTheLockScreen() async throws {
+        let rig = try await rig(saved: "tux")
+        defer { rig.model.disconnect() }
+        try await waitUntil { isOffered(rig) }
+        var mark: String? = "か"
+        rig.model.takeMarkedText = {
+            defer { mark = nil }
+            return mark
+        }
+        let revision = rig.model.inputRevision
+        try await letItBeAsked(rig)
+        #expect(mark != nil && rig.model.inputRevision == revision)
+        rig.computer.desktop.change { $0.isLocked = false }
+        try await waitUntil { !rig.model.isLockedAtItsScreen }
+        #expect(mark == nil && rig.model.inputRevision > revision)
+        rig.model.pressKey(.tab)
+        #expect(!rig.typed().contains("か"))
+    }
+
     /// Login Password in the menu means the same one there, also once more after it was turned down.
     @Test func loginPasswordIsTheUsersOwnAtTheLockScreen() async throws {
         let rig = try await rig(saved: "tux")

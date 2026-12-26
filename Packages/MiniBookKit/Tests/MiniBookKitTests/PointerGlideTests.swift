@@ -89,6 +89,28 @@ import Testing
         #expect(session.receivedInput.compactMap(\.key) == copy.events.compactMap(\.key))
     }
 
+    @Test(arguments: [false, true]) func theFirstDeleteStopsAnEarlierFlick(onMonitor: Bool) async throws {
+        var scenario = fastScenario()
+        scenario.desktopEnvironment = .hyprland
+        let fixture = try Fixture([scenario])
+        let model = try await trackpadModel(fixture)
+        defer { model.disconnect() }
+        if onMonitor {
+            model.externalScreenChanged(ExternalScreen(size: ViewSize(width: 1920, height: 1080), scale: 1), preferredMode: .externalOnly)
+        }
+        model.setInputPanel(.systemKeyboard)
+        flick(model)
+        #expect(!hasStopped(model))
+        let session = fixture.backend.sessions[0]
+        let before = session.receivedInput.count
+        model.deleteBackward()
+        try await waitUntil { hasStopped(model) }
+        model.deleteBackward()
+        let sent = session.receivedInput.dropFirst(before)
+        #expect(sent.compactMap(\.pointer).isEmpty)
+        #expect(sent.compactMap(\.key).map(\.phase) == [.down, .up, .down, .up])
+    }
+
     @Test func openingTheKeyboardEndsIt() async throws {
         let model = try await trackpadModel(try Fixture())
         defer { model.disconnect() }

@@ -487,7 +487,7 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
         if wantsKeyboardFocus, !isFirstResponder {
             becomeFirstResponder()
         } else if !wantsKeyboardFocus, isFirstResponder {
-            resignFirstResponder()
+            _ = resignFirstResponder()
         }
     }
 
@@ -515,9 +515,9 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
         guard document.markedRange != nil else { return nil }
         // The input method starts afresh.
         inputDelegate?.textWillChange(self)
-        let edit = document.unmark()
+        let edit = placeholder.unmark()
         inputDelegate?.textDidChange(self)
-        return edit.text
+        return edit.text.isEmpty ? nil : edit.text
     }
 
     /// iOS took the keyboard away: the person tapped the iPad keyboard's own Hide key, or iOS did it by

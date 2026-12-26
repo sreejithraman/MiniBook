@@ -121,7 +121,10 @@ public final class SessionModel: Identifiable {
     public private(set) var demoProgress: String?
     /// The remote machine shows its lock screen or login window.
     public private(set) var isRemoteScreenLocked = false {
-        didSet { if isRemoteScreenLocked { cancelDictation() } }
+        didSet {
+            noteLock(isRemoteScreenLocked)
+            if isRemoteScreenLocked { cancelDictation() }
+        }
     }
     /// A secure text field, such as a password field or the lock screen's, has had focus on the
     /// remote machine for ``Dependencies/secureInputSettleDelay``.
@@ -149,6 +152,8 @@ public final class SessionModel: Identifiable {
     @ObservationIgnored private var isRequestInDoubt = false
     /// The last that the remote machine said of whether a password field has focus.
     @ObservationIgnored private var lastSecureInput: Bool?
+    /// Screen Sharing and SSH can report the same transition at different times.
+    @ObservationIgnored private var lastLock = false
     @ObservationIgnored private var secureInputNotices = 0
     /// How often the Mac said something that may mean that somebody unlocked it.
     @ObservationIgnored private var lockedScreenChanges = 0
@@ -156,7 +161,8 @@ public final class SessionModel: Identifiable {
     private var loginPasswordTurn: PasswordTurn?
     private struct PasswordTurn: Equatable {
         let id = UUID()
-        let answersOffer: Bool
+        enum Source { case unlockOffer, loginPassword }
+        let source: Source
     }
     /// What answers the offer, which may be asking the person for the password.
     @ObservationIgnored private var unlockAnswer: Task<Void, Never>?
@@ -274,10 +280,7 @@ public final class SessionModel: Identifiable {
     @ObservationIgnored private var wantsHDRAtConnect = false
     /// Bumped for every connection attempt so late callbacks from an old one are ignored.
     @ObservationIgnored private var attempt = 0 {
-        didSet {
-            _ = takeMarkedText?()
-            inputRevision += 1
-        }
+        didSet { leaveTextField() }
     }
     @ObservationIgnored private var touchInterpreter = TouchInterpreter()
     /// Touch mode, when the remote machine takes fingers as they are: it stands in for
@@ -3865,6 +3868,12 @@ public final class SessionModel: Identifiable {
 
     // MARK: Keyboard input
 
+    /// A new field cannot receive an unfinished word or an edit meant for the previous one.
+    private func leaveTextField() {
+        inputRevision += 1
+        _ = takeMarkedText?()
+    }
+
     /// A flick from before typing must not move the focus out from under the keyboard.
     public func beginComposingText() {
         guard desktopKind == .omarchy else { return }
@@ -3899,6 +3908,7 @@ public final class SessionModel: Identifiable {
 
     public func deleteBackward() {
         guard acceptsInput else { return }
+        beginComposingText()
         settleTouches()
         send(translator.eventsForDeleteBackward(modifiers: keyboard.onScreenModifiers))
         consumeOneShotModifiers()
@@ -4245,8 +4255,15 @@ public final class SessionModel: Identifiable {
         isRemoteScreenLocked || isLockedAtItsScreen ? .lockScreen : isRemoteSecureInputActive ? .passwordField : nil
     }
 
+    private func noteLock(_ locked: Bool) {
+        guard locked != lastLock else { return }
+        lastLock = locked
+        leaveTextField()
+    }
+
     private func remoteSecureInputChanged(_ isActive: Bool) {
         secureInputNotices += 1
+        if (lastSecureInput ?? false) != isActive { leaveTextField() }
         lastSecureInput = isActive
         secureInputSettling?.cancel()
         secureInputSettling = nil
@@ -4331,6 +4348,7 @@ public final class SessionModel: Identifiable {
                 if !self.isInBackground {
                     let lock = await self.macDesk.screenLock(for: user)
                     guard !Task.isCancelled, self.attempt == token else { return }
+                    if let lock { self.noteLock(lock.isLocked) }
                     let isLocked = lock?.isLocked == true
                     if isLocked {
                         unclear = 0
@@ -4403,15 +4421,18 @@ public final class SessionModel: Identifiable {
     private func readyLockScreen(as user: String, for turn: PasswordTurn) async -> ScreenLock? {
         var changes = lockedScreenChanges
         var lock = await macDesk.screenLock(for: user, within: Self.lockPatience)
-        // What the Mac said meanwhile is newer than its answer.
-        guard lock?.isLocked == true else { return lockedScreenChanges == changes ? lock : nil }
         guard loginPasswordTurn == turn else { return nil }
+        // What the Mac said meanwhile is newer than its answer.
+        if let lock, lockedScreenChanges == changes { noteLock(lock.isLocked) }
+        guard lock?.isLocked == true else { return lockedScreenChanges == changes ? lock : nil }
         tapShift()
         var open = 0
         for _ in 0..<Self.mostLooksAtField {
             try? await dependencies.clock.sleep(for: Self.fieldInterval)
             guard loginPasswordTurn == turn else { return nil }
             lock = await macDesk.screenLock(for: user, within: Self.lockPatience)
+            guard loginPasswordTurn == turn else { return nil }
+            if let lock, lockedScreenChanges == changes { noteLock(lock.isLocked) }
             guard lock?.isLocked == true else { return lock }
             open = lock == .asking && session?.isTakingInput == true && lockedScreenChanges == changes ? open + 1 : 0
             changes = lockedScreenChanges
@@ -4453,9 +4474,9 @@ public final class SessionModel: Identifiable {
     }
 
     /// Starts typing the computer's own password, unless that is under way. Tapping twice types it once.
-    private func beginLoginPassword(answersOffer: Bool) -> PasswordTurn? {
+    private func beginLoginPassword(from source: PasswordTurn.Source) -> PasswordTurn? {
         guard loginPasswordTurn == nil else { return nil }
-        let turn = PasswordTurn(answersOffer: answersOffer)
+        let turn = PasswordTurn(source: source)
         loginPasswordTurn = turn
         return turn
     }
@@ -4479,7 +4500,11 @@ public final class SessionModel: Identifiable {
     ///
     /// The user of a Hyprland desktop is asked for the password the first time.
     public func answerUnlockOffer() {
-        guard unlockOffer != nil, let turn = beginLoginPassword(answersOffer: true) else { return }
+        fillPassword(from: .unlockOffer)
+    }
+
+    private func fillPassword(from source: PasswordTurn.Source) {
+        guard unlockOffer != nil, let turn = beginLoginPassword(from: source) else { return }
         // Of a Hyprland desktop, whose password isn't the remote desktop's.
         let desktopUser = lockedUser, user = desktopUser ?? prompts.loginUsername
         unlockAnswer = Task { [weak self] in
@@ -4546,6 +4571,7 @@ public final class SessionModel: Identifiable {
     }
 
     private func hyprlandAnswered(_ lock: HyprlandLock?) {
+        if let lock { noteLock(lock.screen.isLocked) }
         let user = lock?.screen.isLocked == true ? lock?.user : nil
         lockedUser = user
         if isLockedAtItsScreen != (user != nil) { isLockedAtItsScreen = user != nil }
@@ -4603,9 +4629,9 @@ public final class SessionModel: Identifiable {
         if lockedUser != nil {
             // The person may want it typed once more.
             isPasswordRequestAnswered = false
-            return answerUnlockOffer()
+            return fillPassword(from: .loginPassword)
         }
-        guard hasLoginPassword, let turn = beginLoginPassword(answersOffer: false) else { return }
+        guard hasLoginPassword, let turn = beginLoginPassword(from: .loginPassword) else { return }
         let user = prompts.loginUsername
         Task { [weak self] in
             let password = await self?.prompts.loginPassword()
@@ -4789,7 +4815,7 @@ public final class SessionModel: Identifiable {
             message = String(localized: "Wait for dictation to finish, then try again.", bundle: #bundle)
         case nil, .failed:
             // An action calls off Unlock. An explicit Login Password waits for the chosen field.
-            if loginPasswordTurn?.answersOffer != false, !isPasteOnItsWay, session?.input.hasHeldInput == false, !commitMarkedText() {
+            if loginPasswordTurn?.source != .loginPassword, !isPasteOnItsWay, session?.input.hasHeldInput == false, !commitMarkedText() {
                 cancelLoginPassword()
                 dismissWaitingForText()
                 inputRevision += 1

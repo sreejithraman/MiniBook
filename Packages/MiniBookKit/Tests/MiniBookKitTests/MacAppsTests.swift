@@ -780,6 +780,35 @@ import Testing
         session.receivedInput.map { if case .text(let text) = $0 { text } else { "" } }.joined()
     }
 
+    @Test func theSameLockReportedTwiceLeavesNewCompositionAlone() async throws {
+        let scripted = ScriptedMac()
+        scripted.change { $0.isLocked = true }
+        let fixture = try Self.fixture(ssh: scripted)
+        let model = try await showingApps(fixture)
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        try await waitUntil { model.isLockedAtItsScreen }
+        var mark: String? = "か"
+        model.takeMarkedText = {
+            defer { mark = nil }
+            return mark
+        }
+        let locked = model.inputRevision
+        session.simulateNotice(.remoteScreenLocked(true))
+        try await waitUntil { model.isRemoteScreenLocked }
+        #expect(model.inputRevision == locked && mark != nil)
+        scripted.change { $0.isLocked = false }
+        try await waitUntil { !model.isLockedAtItsScreen }
+        #expect(model.inputRevision > locked && mark == nil)
+        mark = "な"
+        let unlocked = model.inputRevision
+        session.simulateNotice(.remoteScreenLocked(false))
+        try await waitUntil { !model.isRemoteScreenLocked }
+        #expect(model.inputRevision == unlocked && mark == "な")
+        model.pressKey(.tab)
+        #expect(typed(session) == "な")
+    }
+
     /// Screen Sharing alone doesn't say so.
     @Test func aMacFoundLockedOverTheAppsConnectionIsOfferedThePassword() async throws {
         let scripted = ScriptedMac()

@@ -17,6 +17,68 @@ import Testing
         session.receivedInput.map { if case .text(let text) = $0 { text } else { "" } }.joined()
     }
 
+    @Test(arguments: [false, true]) func secureFocusChangesForgetThePreviousField(locked: Bool) async throws {
+        let fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        var mark: String?
+        model.takeMarkedText = {
+            defer { mark = nil }
+            return mark
+        }
+        for active in [true, false] {
+            mark = "か"
+            let revision = model.inputRevision
+            session.simulateNotice(locked ? .remoteScreenLocked(active) : .remoteSecureInput(active))
+            try await waitUntil { (locked ? model.isRemoteScreenLocked : model.isRemoteSecureInputActive) == active }
+            #expect(mark == nil && model.inputRevision > revision)
+            model.pressKey(.tab)
+            #expect(text(sentTo: session).isEmpty)
+            mark = "な"
+            let fresh = model.inputRevision
+            session.simulateNotice(locked ? .remoteScreenLocked(active) : .remoteSecureInput(active))
+            try await settle()
+            #expect(mark == "な" && model.inputRevision == fresh)
+        }
+        model.pressKey(.tab)
+        #expect(text(sentTo: session) == "な")
+    }
+
+    @Test func theFirstSecureNoticeEndsCompositionEvenIfTheOfferHasYetToSettle() async throws {
+        var fixture = try Fixture()
+        let delay = fixture.secureInputSettleDelay
+        let clock = StillClock(runs: true) { $0 == delay ? .held : .usual }
+        fixture.clock = clock
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        var document = PlaceholderText()
+        document.synchronize(at: model.inputRevision)
+        _ = document.insert("word")
+        document.select(document.count - 4..<document.count)
+        document.mark("か")
+        model.takeMarkedText = { document.unmark().text }
+        let id = document.id
+        session.simulateNotice(.remoteSecureInput(true))
+        try await waitUntil { clock.waits(for: delay) == 1 }
+        #expect(!model.isRemoteSecureInputActive)
+        #expect(document.markedRange == nil)
+        document.synchronize(at: model.inputRevision)
+        #expect(document.id != id && document.selection.isEmpty)
+        let late = document.unmark()
+        #expect(late.text.isEmpty && late.deletions == 0)
+        document.mark("な")
+        let fresh = document.id
+        try await clock.runOut(delay)
+        try await waitUntil { model.isRemoteSecureInputActive }
+        document.synchronize(at: model.inputRevision)
+        #expect(document.id == fresh && document.markedRange != nil)
+        model.pressKey(.tab)
+        #expect(text(sentTo: session) == "な")
+        #expect(document.unmark().text.isEmpty)
+    }
+
     @Test func theLockScreenIsOfferedTheSavedPasswordUntilItGoes() async throws {
         let fixture = try Fixture()
         let model = try await fixture.connectedModel()
