@@ -725,6 +725,30 @@ private final class HeldFiles: FileTransfer {
         }
     }
 
+    /// Its apps have no use for the gesture, which a Mac's Screen Sharing passes on.
+    @Test func aPinchOnTheTrackpadZoomsTheDesktopHereUnlessItIsAMac() async throws {
+        for (fixture, zooms) in [(try Fixture([Self.omarchy()]), true), (try Fixture(), false)] {
+            let model = try await fixture.connectedModel()
+            model.setInputPanel(.trackpad)
+            model.setDeckLayout(DeckLayout(in: ViewSize(width: 400, height: 300), mapHeight: 0), showsKeys: false)
+            let before = model.uiState.viewport.scale
+            func pair(_ phase: TouchSample.Phase, spread: Double, _ time: Double) -> [TouchSample] {
+                [
+                    TouchSample(id: 1, phase: phase, location: ViewPoint(x: 200 - spread, y: 200), timestamp: time),
+                    TouchSample(id: 2, phase: phase, location: ViewPoint(x: 200 + spread, y: 200), timestamp: time),
+                ]
+            }
+            model.handleTouches(pair(.began, spread: 30, 1), on: .deck, hitTested: true)
+            model.handleTouches(pair(.moved, spread: 60, 1.1), on: .deck, hitTested: true)
+            model.handleTouches(pair(.moved, spread: 90, 1.2), on: .deck, hitTested: true)
+            model.handleTouches(pair(.ended, spread: 90, 1.3), on: .deck, hitTested: true)
+            #expect(model.zoomsWithTrackpad == zooms)
+            #expect((model.uiState.viewport.scale > before * 1.5) == zooms)
+            #expect(zooms || model.uiState.viewport.scale == before)
+            model.disconnect()
+        }
+    }
+
     @Test func threeFingersSwipeAsOnTheDesktopsOwnTrackpad() async throws {
         let mac = try Fixture()
         let onMac = try await docked(mac)

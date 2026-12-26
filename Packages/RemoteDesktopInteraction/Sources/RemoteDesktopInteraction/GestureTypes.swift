@@ -159,6 +159,9 @@ public struct GestureConfiguration: Sendable, Hashable {
     /// three-finger tap looks up, and three-finger swipes are reported. A two-finger tap then clicks a
     /// moment later, once it is clear it was not the first half of a double tap.
     public var forwardsGestures = false
+    /// With ``forwardsGestures``: the computer has no use for a pinch, which zooms this device's view of it
+    /// instead.
+    public var pinchZoomsView = false
     /// Three-finger travel that makes a swipe.
     public var threeFingerSwipeDistance = 36.0
 
@@ -238,7 +241,7 @@ public struct TouchInterpreter: GestureInterpreter, Hashable {
 ///
 /// | Gesture | Result |
 /// |---|---|
-/// | Pinch / rotate | magnify / rotate gesture to the remote app |
+/// | Pinch / rotate | magnify / rotate gesture to the remote app, or zoom with ``GestureConfiguration/pinchZoomsView`` |
 /// | Two-finger double tap | smart zoom |
 /// | Three-finger tap | look up (Quick Look) |
 /// | Three-finger swipe up / down | Mission Control / Application Windows |

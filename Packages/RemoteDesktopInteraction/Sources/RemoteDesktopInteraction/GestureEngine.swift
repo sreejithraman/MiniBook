@@ -673,11 +673,11 @@ struct GestureEngine: Sendable, Hashable {
             // How far the fingers have moved around each other, as distance: rotating one finger
             // about the other moves their midpoint too, so this is weighed against it below.
             let turned = abs(gesture.rotation) * gesture.startSpacing
-            let rotate = configuration.forwardsGestures ? Self.progress(turned, towards: configuration.twoFingerPinchThreshold) : 0
+            let rotate = configuration.forwardsGestures && !configuration.pinchZoomsView ? Self.progress(turned, towards: configuration.twoFingerPinchThreshold) : 0
             if max(scroll, pinch, rotate) >= 1 {
-                if configuration.forwardsGestures {
-                    // Not a tap after all: an earlier tap's click is due now.
-                    firePendingSecondaryClick(&context, &out)
+                // Not a tap after all: an earlier tap's click is due now.
+                if configuration.forwardsGestures { firePendingSecondaryClick(&context, &out) }
+                if configuration.forwardsGestures, !configuration.pinchZoomsView {
                     // Both fingers moving together scroll; fingers moving relative to each other
                     // pinch or rotate, whichever they do more.
                     let together = centroid.distance(to: gesture.startCentroid)

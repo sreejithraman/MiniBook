@@ -3353,6 +3353,9 @@ public final class SessionModel: Identifiable {
         }
     }
 
+    /// A pinch on a trackpad of its own zooms the desktop here. Only a Mac's Screen Sharing takes it for the app.
+    public var zoomsWithTrackpad: Bool { desktopKind != .mac }
+
     private func run(
         on surface: TouchSurface,
         _ body: (inout any GestureInterpreter, inout InteractionContext) -> [InteractionEffect]
@@ -3361,6 +3364,7 @@ public final class SessionModel: Identifiable {
         case (.deck, _),
              (.stage, .trackpad) where externalDisplayMode == .externalOnly:
             // The deck always has a trackpad. The stage shares it when the monitor has the picture.
+            deckTrackpad.configuration.pinchZoomsView = zoomsWithTrackpad
             interact(relative: true, fromDeck: surface == .deck) { context in
                 var interpreter: any GestureInterpreter = deckTrackpad
                 defer { deckTrackpad = interpreter as? TrackpadInterpreter ?? deckTrackpad }

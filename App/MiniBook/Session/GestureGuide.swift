@@ -16,6 +16,9 @@ struct GestureGuide: View {
                     Section("Trackpad") {
                         instruction("hand.draw", "Move and Click", "Slide one finger to move the pointer. Tap to click, or tap with two fingers to right-click.")
                         instruction("arrow.up.and.down", "Scroll", "Slide two fingers up, down or sideways.")
+                        if session.zoomsWithTrackpad {
+                            instruction("plus.magnifyingglass", "Zoom", "Pinch to zoom the desktop at the pointer.")
+                        }
                         instruction("hand.point.up.left", "Drag", "Touch and hold until you feel a tap, then slide your finger. Lift to drop.")
                     }
                 }
