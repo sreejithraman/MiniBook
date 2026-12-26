@@ -40,8 +40,8 @@ around it:
 
 - Turn on Full Screen and fold the toolbar. A drag can move the toolbar, so launch with
   `-session.controlsEdge bottom -session.controlsFraction 0.5`.
-- A Mac's desktop seldom has the screen's shape. `pinch` until it just covers the screen, then
-  `drag` it into place. Pinching needs the input mode in which two fingers zoom, and no open panel.
+- A Mac's desktop seldom has the screen's shape. Tap Actual Size in the Zoom menu or `slide` the Zoom
+  control until it just covers the screen, then `drag` it into place. `pinch` doesn't zoom a session.
 - Omarchy's desktop can take the exact shape. Give Hyprland a reduced-blanking modeline with the
   screen's pixels and a scale that divides both sides evenly, such as 1320 × 2868 at 2.4. An iPad's
   desktop beside the side panel has 1912 × 2064 pixels, at 2.

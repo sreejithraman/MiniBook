@@ -13,7 +13,10 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { buildSync } from 'esbuild';
 import puppeteer from 'puppeteer-core';
-import pictures from './pictures.mjs';
+import separate from './pictures.mjs';
+import strips from './strips.mjs';
+
+const pictures = { ...separate, ...strips };
 
 const here = import.meta.dirname;
 const [captures, output, ...rest] = process.argv.slice(2);
@@ -51,7 +54,7 @@ async function make(picture, size, scale) {
     page.on('pageerror', (error) => console.log(`    ${error.message}`));
     await page.goto(`http://127.0.0.1:${server.address().port}/`);
     await page.waitForFunction('window.shoot');
-    const png = await page.evaluate((spec) => window.shoot(spec), { ...picture, size, scale, samples: draft ? 60 : 240 });
+    const png = await page.evaluate((spec) => (spec.shots ? window.strip(spec) : window.shoot(spec)), { ...picture, size, scale, samples: Number(process.env.SAMPLES) || (draft ? 60 : 240) });
     return Buffer.from(png.split(',')[1], 'base64');
   } finally {
     // Chrome can hang on quitting after a long trace, and it has nothing left to save.
@@ -60,7 +63,7 @@ async function make(picture, size, scale) {
 }
 
 for (const [name, picture] of wanted) {
-  const started = Date.now(), scale = draft ? 0.4 : 1, size = picture.size.map((side) => Math.round(side * scale));
+  const started = Date.now(), scale = draft ? 0.4 : 1, size = (picture.size ?? picture.full).map((side) => Math.round(side * scale));
   let png;
   for (let attempt = 1; !png; attempt++) {
     try {

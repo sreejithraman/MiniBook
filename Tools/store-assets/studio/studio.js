@@ -210,7 +210,7 @@ function drawCells(context, [x0, y0, w, h], scale, words) {
 }
 
 /** Where a half's words go. `x` and `y` are fractions of the picture, `size` of its width. */
-async function layWords(context, { text, x, y, size, align = 'left', middle }, omarchy) {
+async function layWords(context, { text, x, y, size, align = 'left', middle, ink }, omarchy) {
   const { width, height } = context.canvas, px = size * width, line = px * (omarchy ? 1 : 1.03), rows = text.split('\n');
   context.font = omarchy ? `400 ${px}px 'Geist Pixel'` : `600 ${px}px 'SF Pro Display'`;
   await document.fonts.load(context.font);
@@ -218,14 +218,15 @@ async function layWords(context, { text, x, y, size, align = 'left', middle }, o
   context.textAlign = align;
   context.textBaseline = 'alphabetic';
   const top = y * height - (middle ? (line * rows.length) / 2 : 0), long = Math.max(...rows.map((row) => context.measureText(row).width)), left = x * width - (align === 'right' ? long : 0);
-  return { rows, px, line, x: x * width, left, right: left + long, top, bottom: top + line * rows.length };
+  return { rows, px, line, ink, x: x * width, left, right: left + long, top, bottom: top + line * rows.length };
 }
 
 /** Sets the words that `layWords` has just laid. */
-function setWords(context, { rows, px, line, x, top }, omarchy) {
+function setWords(context, { rows, px, line, x, top, ink: chosen }, omarchy) {
   rows.forEach((row, i) => {
     const base = top + i * line + px * 0.86;
-    if (omarchy) {
+    if (chosen) context.fillStyle = chosen;
+    else if (omarchy) {
       const ink = context.createLinearGradient(0, base - px * 0.78, 0, base + px * 0.12);
       for (const [at, colour] of [[0, '#e6f3d4'], [0.4, '#b9dd92'], [0.62, '#9ece6a'], [1, '#7ba352']]) ink.addColorStop(at, colour);
       context.fillStyle = ink;
@@ -250,6 +251,75 @@ window.shoot = async ({ size: [width, height], halves, samples, scale }) => {
     const whole = scene.over && { frame: [width, height], crop: [x, y] };
     context.putImageData(await photograph(renderer, context.getImageData(x, y, w, h), { ...scene, ...whole }, [w, h], samples, scale), x, y);
     setWords(context, laid, omarchy);
+  }
+  const file = await canvas.convertToBlob({ type: 'image/png' });
+  return new Promise((done) => { const reader = new FileReader(); reader.onload = () => done(reader.result); reader.readAsDataURL(file); });
+};
+
+// MARK: A strip
+
+const NIGHT = '#1a1b26';
+/** A strip's page: two bands, or one day that turns to night. */
+function drawPage(context, page, W, H, scale) {
+  if (page.bands) {
+    context.fillStyle = '#ffffff';
+    context.fillRect(0, 0, W, H / 2);
+    context.fillStyle = NIGHT;
+    context.fillRect(0, H / 2, W, H / 2);
+    return;
+  }
+  const lean = (page.lean ?? 0) * H, sky = context.createLinearGradient(0, H / 2 - lean / 2, W, H / 2 + lean / 2);
+  for (const [at, colour] of page.sky) sky.addColorStop(at, colour);
+  context.fillStyle = sky;
+  context.fillRect(0, 0, W, H);
+}
+
+/** Omarchy's cells over a strip's night, thick and thin along it, and never on a word. */
+function drawStripCells(context, [x0, y0, w, h], scale, laid, density) {
+  const size = Math.round(20 * scale), step = Math.round(36 * scale);
+  for (let j = 0; j * step < h; j++) for (let i = 0; i * step < w; i++) {
+    if (noise(i, j) >= density((i * step) / w, (j * step) / h)) continue;
+    const x = x0 + i * step, y = y0 + j * step, clear = 2 * step;
+    if (laid.some((word) => x + clear > word.left && x - clear < word.right && y + clear > word.top && y - clear < word.bottom)) continue;
+    context.globalAlpha = 0.25 + 0.75 * noise(i * 3.1, j * 5.3);
+    context.fillStyle = LIME[Math.floor(noise(i * 1.3, j * 2.9) * LIME.length)];
+    context.fillRect(x, y, size, size);
+  }
+  context.globalAlpha = 1;
+}
+
+/** Makes a whole strip, from which the frames are cut. Everything is in full-size pixels. */
+window.strip = async ({ full: [W, H], page, shots, words, samples, scale }) => {
+  const renderer = new THREE.WebGLRenderer({ antialias: false });
+  renderer.setPixelRatio(1);
+  const width = Math.round(W * scale), height = Math.round(H * scale), canvas = new OffscreenCanvas(width, height), context = canvas.getContext('2d', { alpha: false });
+  drawPage(context, page, width, height, scale);
+  const laid = [];
+  for (const word of words) laid.push(await layWords(context, { ...word, x: word.x / W, y: word.y / H, size: word.size / W }, word.pixel));
+  const wave = (x) => 0.5 + 0.5 * Math.sin(x * 23) * Math.sin(x * 7 + 1);
+  if (page.bands) drawStripCells(context, [0, height / 2, width, height / 2], scale, laid, (x) => 0.012 + 0.075 * wave(x) ** 2);
+  else drawStripCells(context, [0, 0, width, height], scale, laid, (x, y) => Math.max(0, x - page.stars) * 0.16 * (0.35 + 0.65 * wave(x + y * 0.4)));
+  for (const { area, clip = [0, 0, W, H], fade, ...scene } of shots) {
+    // What is off the strip isn't made, but the lens still sees the whole area.
+    const [x, y, w, h] = area.map((side) => Math.round(side * scale)), [cx, cy, cw, ch] = clip.map((side) => Math.round(side * scale)), left = Math.max(x, cx, 0), top = Math.max(y, cy, 0), right = Math.min(x + w, cx + cw, width), bottom = Math.min(y + h, cy + ch, height), size = [right - left, bottom - top];
+    const under = context.getImageData(left, top, ...size), over = await photograph(renderer, under, { ...scene, frame: [w, h], crop: [left - x, top - y] }, size, samples, scale);
+    // A floor ends where its area does: fade it into the page at the sides and the top.
+    if (fade) {
+      const page = context.getImageData(left, top, ...size), reach = fade * scale;
+      for (let j = 0; j < size[1]; j++) for (let i = 0; i < size[0]; i++) {
+        const near = Math.min(left + i - x, x + w - left - i, scene.fadeTop === false ? Infinity : top + j - y) / reach;
+        if (near >= 1) continue;
+        const keep = Math.max(near, 0) ** 2 * (3 - 2 * Math.max(near, 0)), at = (j * size[0] + i) * 4;
+        for (let c = 0; c < 3; c++) over.data[at + c] = page.data[at + c] + (over.data[at + c] - page.data[at + c]) * keep;
+      }
+    }
+    context.putImageData(over, left, top);
+  }
+  for (const [i, word] of laid.entries()) {
+    context.font = words[i].pixel ? `400 ${word.px}px 'Geist Pixel'` : `600 ${word.px}px 'SF Pro Display'`;
+    context.letterSpacing = `${(words[i].pixel ? -0.06 : -0.035) * word.px}px`;
+    context.textAlign = words[i].align ?? 'left';
+    setWords(context, word, words[i].pixel);
   }
   const file = await canvas.convertToBlob({ type: 'image/png' });
   return new Promise((done) => { const reader = new FileReader(); reader.onload = () => done(reader.result); reader.readAsDataURL(file); });
