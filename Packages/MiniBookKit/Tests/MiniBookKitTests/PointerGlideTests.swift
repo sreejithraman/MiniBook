@@ -49,6 +49,26 @@ import Testing
         #expect(fixture.backend.sessions[0].receivedInput.compactMap(\.pointer).allSatisfy { $0.buttons.isEmpty })
     }
 
+    @Test(arguments: [SessionModel.TouchSurface.stage, .deck])
+    func aShortcutStopsThePointerAndStaysDownForItsWholePress(surface: SessionModel.TouchSurface) async throws {
+        let clock = StillClock(runs: true) { $0 == Shortcut.holdDuration ? .held : .usual }
+        var fixture = try Fixture()
+        fixture.clock = clock
+        let model = try await trackpadModel(fixture)
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        let copy = try #require(ShortcutCatalog.shortcut(withID: "editing.copy"))
+        flick(model, on: surface)
+        let lifted = model.uiState.pointer
+        #expect(model.perform(copy))
+        try await waitUntil { hasStopped(model) }
+        #expect(model.uiState.pointer == lifted)
+        try #require(session.receivedInput.compactMap(\.key).map(\.phase) == [.down, .down])
+        try await clock.runOut(Shortcut.holdDuration)
+        try await waitUntil { session.receivedInput.compactMap(\.key).count == 4 }
+        #expect(session.receivedInput.compactMap(\.key) == copy.events.compactMap(\.key))
+    }
+
     @Test func openingTheKeyboardEndsIt() async throws {
         let model = try await trackpadModel(try Fixture())
         defer { model.disconnect() }
