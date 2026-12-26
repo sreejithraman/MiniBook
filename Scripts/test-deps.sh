@@ -12,5 +12,5 @@ Scripts/bootstrap.sh
 for platform in iOS "iOS Simulator"; do
     xcodebuild build -project MiniBook.xcodeproj -scheme MiniBook -configuration Release \
         -destination "generic/platform=$platform" -derivedDataPath DerivedData-native \
-        CODE_SIGNING_ALLOWED=NO -quiet
+        ARCHS=arm64 CODE_SIGNING_ALLOWED=NO -quiet
 done
