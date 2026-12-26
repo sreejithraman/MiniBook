@@ -7,6 +7,7 @@ made from the section for its version, so write entries as plain text for tester
 ## 1.3.0
 
 - The map of workspaces shows those on the Omarchy bar: 1 to 5, and any other in use.
+- On a narrow map of workspaces, the button for hidden windows no longer covers the number.
 - What is on in the toolbar and on the keyboard is now marked in the app icon's colors: blue for a Mac,
   green for an Omarchy desktop. Once MiniBook can see the computer's windows or apps over SSH, it uses
   the computer's own color instead: the accent of the Omarchy theme, or the Mac's accent color. The mark
