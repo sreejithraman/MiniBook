@@ -452,6 +452,7 @@ private func until(_ what: String, timeout: Duration = .seconds(30), _ condition
         let server = transport.latest
         session.input.send(.text("ab"))
         await until("the held keys") { server.recorded.withLock { $0.keys.count >= 4 } }
+        #expect(!session.input.hasHeldInput)
         #expect(ContinuousClock.now - started >= .milliseconds(400))
         #expect(server.recorded.withLock { $0.keys }.map(\.keysym) == [0x61, 0x61, 0x62, 0x62])
         await session.disconnect()
@@ -460,6 +461,7 @@ private func until(_ what: String, timeout: Duration = .seconds(30), _ condition
         backend.inputSettlingTimeForMacs = .seconds(3600)
         let waiting = try await backend.connect(ConnectionRequest(transport: transport, prompts: StaticPromptHandler(username: "", password: "")))
         waiting.input.send(.text("ab"))
+        #expect(waiting.input.hasHeldInput)
         try await #require(waiting.capabilities.clipboard.value).sendToRemote([ClipboardItem(text: "copied after")])
         await until("the copy") { transport.latest.recorded.withLock { !$0.clipboard.isEmpty } }
         #expect(transport.latest.recorded.withLock { $0.keys }.isEmpty, "input reached a Mac that would have dropped it")

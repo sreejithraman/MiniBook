@@ -233,6 +233,7 @@ final class VNCSessionCore: Sendable, InputSink {
         var keyStyle: X11Keysym.ModifierStyle = .standard
         /// Input is held until then, and sent in order when the time comes (see `setServer`).
         var inputHeldUntil: ContinuousClock.Instant?
+        var flushingInput = false
         var heldInput: [@Sendable (VNCClient) -> Void] = []
         var keysDown: [KeyCode: UInt32] = [:]
         var symbolsDown: Set<UInt32> = []
@@ -302,9 +303,11 @@ final class VNCSessionCore: Sendable, InputSink {
     private func sendHeldInput() {
         let (held, client): ([@Sendable (VNCClient) -> Void], VNCClient?) = shared.withLock { shared in
             shared.inputHeldUntil = nil
+            shared.flushingInput = !shared.heldInput.isEmpty
             defer { shared.heldInput.removeAll() }
             return (shared.heldInput, shared.client)
         }
+        defer { shared.withLock { $0.flushingInput = false } }
         guard let client else { return }
         for action in held { action(client) }
     }
@@ -425,6 +428,8 @@ final class VNCSessionCore: Sendable, InputSink {
     }
 
     // MARK: Input
+
+    var hasHeldInput: Bool { shared.withLock { !$0.heldInput.isEmpty || $0.flushingInput } }
 
     func send(_ event: InputEvent) {
         var actions: [@Sendable (VNCClient) -> Void] = []

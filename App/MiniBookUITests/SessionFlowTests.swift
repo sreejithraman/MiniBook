@@ -572,6 +572,28 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "one tap brings it back")
     }
 
+    /// The iOS keyboard repeats a held Delete, and leaves what is typed as it is.
+    @MainActor
+    func testAHeldDeleteRepeatsAndTypingStaysVerbatim() {
+        let app = XCUIApplication.minibook(autoConnect: true)
+        app.remoteDisplay.waitToExist()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        app.showInputPanel("System Keyboard")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+        let verbatim = "Teh  cafe's -- \"é\" 😀日本"
+        app.typeText(verbatim)
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “\(verbatim)”, 0 key presses"), "\(app.remoteDisplay.value ?? "")")
+        let delete = app.keyboards.keys["delete"].firstMatch.waitToExist()
+        delete.tap()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 key presses"))
+        delete.press(forDuration: 2.5)
+        let tally = (app.remoteDisplay.value as? String ?? "").firstMatch(of: /(\d+) key presses/).flatMap { Int($0.1) } ?? 0
+        XCTAssertGreaterThan(tally, 6)
+        // Let go of, it stops, and typing goes on.
+        app.typeText("ok")
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "日本ok”, \(tally) key presses"), "\(app.remoteDisplay.value ?? "")")
+    }
+
     @MainActor
     func testKeyboardAccessory() {
         let app = XCUIApplication.minibook(autoConnect: true)

@@ -98,6 +98,8 @@ public struct SimulationScenario: Sendable {
     public var disconnect: (after: Duration, reason: DisconnectReason)?
     /// Frames per second of the animated frame counter.
     public var frameRate = 30
+    /// Fills ``SimulatedSession/receivedInput``, which tests and the scripted desktops read.
+    public var recordsInput = true
     /// Whether any picture arrives at all.
     public var sendsFrames = true
     /// How long a virtual display change takes to apply.

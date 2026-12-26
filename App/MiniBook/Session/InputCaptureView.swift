@@ -75,7 +75,16 @@ struct InputCapture: UIViewRepresentable {
 final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
     weak var session: SessionModel? {
         didSet {
-            if session !== oldValue { (accessory, trackpadInput) = (nil, nil) }
+            guard session !== oldValue else { return }
+            (accessory, trackpadInput) = (nil, nil)
+            placeholder = PlaceholderText()
+            lastHardwareText = nil
+            if surface == .stage {
+                session?.takeMarkedText = { [weak self, weak session] in
+                    guard let self, self.session === session else { return nil }
+                    return takeMarkedText()
+                }
+            }
         }
     }
 
@@ -108,9 +117,20 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
     /// What the trackpad's height lacks for its row to be where the keyboard's was, as measured.
     private var trackpadCorrection: CGFloat = 0
     private var lastSwap: TimeInterval = -.infinity
-    /// The characters of the last hardware key that went down, and when, to recognise the same text
+    /// A fingerprint of the last hardware key and when it went down, to recognise the same text
     /// arriving a second time through the text-input path.
-    private var lastHardwareText: (text: String, time: TimeInterval)?
+    private var lastHardwareText: (hash: Int, time: TimeInterval)?
+    /// What the software keyboard is told is before the cursor; see `PlaceholderTextInput.swift`.
+    private var document = PlaceholderText()
+    var placeholder: PlaceholderText {
+        get {
+            document.synchronize(at: session?.inputRevision)
+            return document
+        }
+        set { document = newValue }
+    }
+    weak var inputDelegate: (any UITextInputDelegate)?
+    private(set) lazy var tokenizer: any UITextInputTokenizer = UITextInputStringTokenizer(textInput: self)
     /// Files dragged in from other apps, on the remote display.
     private var fileDrops: FileDropHandler?
 
@@ -119,6 +139,7 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
         super.init(frame: .zero)
         isMultipleTouchEnabled = true
         backgroundColor = .clear
+        addInteraction(UIScribbleInteraction(delegate: self))
         // VoiceOver users operate the remote machine by touching through, as with any canvas.
         accessibilityTraits = .allowsDirectInteraction
         // The whole screen is the picture: feeling for the controls must not click on the Mac. The
@@ -131,6 +152,9 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
             center.addObserver(self, selector: #selector(keyboardFrameChanged(_:)), name: UIResponder.keyboardWillHideNotification, object: nil)
             center.addObserver(self, selector: #selector(keyboardFrameChanged(_:)), name: UIResponder.keyboardDidChangeFrameNotification, object: nil)
             installPointerSupport()
+            // The row of keys has its own paste, and undo is the computer's.
+            inputAssistantItem.leadingBarButtonGroups = []
+            inputAssistantItem.trailingBarButtonGroups = []
             let fileDrops = FileDropHandler(view: self)
             addInteraction(UIDropInteraction(delegate: fileDrops))
             self.fileDrops = fileDrops
@@ -370,7 +394,11 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
         if isDown {
             let characters = Self.printable(key.characters)
             session.keyDown(code, characters: characters, charactersIgnoringModifiers: Self.printable(key.charactersIgnoringModifiers), source: .hardware)
-            if let characters { lastHardwareText = (characters, press.timestamp) }
+            if let characters {
+                let time = press.timestamp
+                lastHardwareText = (characters.hashValue, time)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in if self?.lastHardwareText?.time == time { self?.lastHardwareText = nil } }
+            }
         } else {
             session.keyUp(code, source: .hardware)
         }
@@ -441,6 +469,7 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
         }
         if showsSoftwareKeyboard != visible || showsTrackpad != trackpad {
             (showsSoftwareKeyboard, showsTrackpad) = (visible, trackpad)
+            if !visible || trackpad { leaveKeyboard() }
             if isSwap {
                 lastSwap = ProcessInfo.processInfo.systemUptime
                 if trackpad, isFirstResponder { placeTrackpad() }
@@ -471,8 +500,24 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
 
     override func resignFirstResponder() -> Bool {
         let done = super.resignFirstResponder()
+        if done { leaveKeyboard() }
         if done, wantsKeyboardFocus, showsSoftwareKeyboard { keyboardWasTaken() }
         return done
+    }
+
+    private func leaveKeyboard() {
+        if let text = takeMarkedText() { session?.insertText(text) }
+        placeholder = PlaceholderText()
+    }
+
+    /// As in a text field, what is being composed stays when the keyboard goes or something else is done.
+    private func takeMarkedText() -> String? {
+        guard document.markedRange != nil else { return nil }
+        // The input method starts afresh.
+        inputDelegate?.textWillChange(self)
+        let edit = document.unmark()
+        inputDelegate?.textDidChange(self)
+        return edit.text
     }
 
     /// iOS took the keyboard away: the person tapped the iPad keyboard's own Hide key, or iOS did it by
@@ -538,15 +583,21 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
     func insertText(_ text: String) {
         // A hardware key already went out as a key event; if the system delivers its text as well,
         // typing it again would double every character.
-        if let last = lastHardwareText, last.text == text, ProcessInfo.processInfo.systemUptime - last.time < 0.05 {
+        if let last = lastHardwareText, last.hash == text.hashValue, ProcessInfo.processInfo.systemUptime - last.time < 0.05 {
             lastHardwareText = nil
             return
         }
-        session?.insertText(text)
+        send(placeholder.insert(text))
     }
 
     func deleteBackward() {
-        session?.deleteBackward()
+        send(placeholder.delete())
+    }
+
+    func send(_ edit: PlaceholderText.Edit) {
+        for _ in 0..<edit.deletions { session?.deleteBackward() }
+        if !edit.text.isEmpty { session?.insertText(edit.text) }
+        document.revision = session?.inputRevision
     }
 
     // What is typed goes to another computer verbatim: nothing may be corrected, capitalised,

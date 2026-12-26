@@ -415,6 +415,8 @@ public final class MacDesk: Desk {
     /// The Mac is being put to sleep. It is asked nothing else meanwhile, which could wake it.
     public private(set) var isGoingToSleep = false
 
+    /// Called only once the request has a target, before changing even the local selection.
+    @ObservationIgnored var beforeWindowChange: (() -> Bool)?
     @ObservationIgnored var onConnectionLost: ((DeskLoss, Bool) -> Void)?
     @ObservationIgnored var onAccent: ((DesktopColor?) -> Void)?
 
@@ -542,20 +544,23 @@ public final class MacDesk: Desk {
     /// Brings an app to the front. Shown at once: over a slow connection the answer is too late to
     /// feel like a button.
     func activate(_ app: MacState.App.ID) {
-        endTrip()
-        bringForward(app)
+        bringForward(app, endsTrip: true)
     }
 
-    private func bringForward(_ app: MacState.App.ID) {
-        guard MacCommand.isBundleID(app), state != nil else { return }
+    @discardableResult
+    private func bringForward(_ app: MacState.App.ID, endsTrip: Bool = false) -> Bool {
+        guard MacCommand.isBundleID(app), state != nil, beforeWindowChange?() != false else { return false }
+        if endsTrip { endTrip() }
         state?.frontApp = app
         if let index = state?.apps.firstIndex(where: { $0.id == app }) { state?.apps[index].isHidden = false }
         request(.activate(app))
         changeSent()
+        return true
     }
 
     func hide(_ app: MacState.App.ID) {
         guard MacCommand.isBundleID(app), let index = state?.apps.firstIndex(where: { $0.id == app }) else { return }
+        guard beforeWindowChange?() != false else { return }
         state?.apps[index].isHidden = true
         // Another comes forward, and only the Mac knows which.
         if state?.frontApp == app { state?.frontApp = nil }
@@ -566,6 +571,7 @@ public final class MacDesk: Desk {
     /// Asks an app to quit. It goes from the list once it has: one with unsaved work asks on the Mac first.
     func quit(_ app: MacState.App.ID) {
         guard MacCommand.isBundleID(app), state?.apps.first(where: { $0.id == app })?.canQuit == true else { return }
+        guard beforeWindowChange?() != false else { return }
         request(.quit(app))
         changeSent()
     }
@@ -855,7 +861,12 @@ public final class MacDesk: Desk {
             return
         }
         // No need to know where the Mac is now: this leads there from anywhere.
-        if trip == nil, let app, map.isCurrent(space), map.leads(app, to: space) { return bringForward(app) }
+        if trip == nil, let app, map.isCurrent(space), map.leads(app, to: space) {
+            bringForward(app)
+            return
+        }
+        // Control-arrows travel in order with the other keys. Bringing an app forward uses SSH.
+        if app != nil || !map.canStep, beforeWindowChange?() == false { return }
         destination = space
         passenger = app
         isFindingWay = true
@@ -924,7 +935,7 @@ public final class MacDesk: Desk {
             switch route {
             case .here: break
             case .app(let app):
-                bringForward(app)
+                guard bringForward(app) else { return endTrip() }
                 brought = app
                 tried = space
             case .steps(let count, let display):

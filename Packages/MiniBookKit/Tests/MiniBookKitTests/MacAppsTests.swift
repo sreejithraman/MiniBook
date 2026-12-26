@@ -1139,6 +1139,42 @@ import Testing
         #expect(!scripted.current.asked.contains { $0.contains("terminate") })
     }
 
+    @Test(arguments: [MacShortcut.hide, .quit], [true, false])
+    func anAppStaysInFrontWhileAPasteHoldsTyping(_ shortcut: MacShortcut, succeeds: Bool) async throws {
+        let scripted = ScriptedMac()
+        let fixture = try Self.fixture(ssh: scripted)
+        let model = try await showingApps(fixture)
+        defer { model.disconnect() }
+        model.macDesk.beginWatching()
+        defer { model.macDesk.endWatching() }
+        try await waitUntil { model.frontApp != nil }
+        let front = try #require(model.frontApp?.id)
+        let sync = HeldClipboard(succeeds: succeeds)
+        model.clipboard.connected(sync, isEncrypted: true)
+        model.paste("first", changeCount: nil)
+        try await waitUntil { sync.isHoldingASend }
+        model.insertText("rest")
+        let before = model.inputRevision
+        let command = (shortcut == .hide ? MacCommand.hide(front) : MacCommand.quit(front)).commandLine
+        model.perform(shortcut)
+        if shortcut == .hide { model.hideApp(front) } else { model.quitApp(front) }
+        _ = await model.macDesk.look()
+        #expect(model.inputRevision == before && scripted.current.front == front)
+        #expect(model.banner?.kind == .information && !scripted.current.asked.contains(command))
+        #expect(scripted.current.apps.contains { $0.id == front && !$0.isHidden })
+        #expect(model.banner?.message == "Wait for typing or pasting to finish, then try again.")
+        sync.finishSend()
+        let session = fixture.backend.sessions[0]
+        try await waitUntil { session.receivedInput.last == .text("rest") }
+        #expect(keys(session).contains(.v) == succeeds)
+        if !succeeds { #expect(model.banner?.title == "Couldn’t Paste") }
+        #expect(!scripted.current.asked.contains(command))
+        model.perform(shortcut)
+        _ = await model.macDesk.look()
+        #expect(!scripted.current.apps.contains { $0.id == front && !$0.isHidden })
+        #expect(scripted.current.asked.filter { $0 == command }.count == 1)
+    }
+
     /// Hide and Quit go to the app shown in front, and never as keys to one the Mac brought forward meanwhile.
     @Test func hideAndQuitNeverFallBackToKeysWhileTheAppsAreShown() async throws {
         let scripted = ScriptedMac()

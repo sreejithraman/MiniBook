@@ -98,6 +98,23 @@ import Testing
         observer.disconnect()
     }
 
+    @Test func reconnectionCancelsCompositionBeforeAnyMoreInput() async throws {
+        let fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        var marked = "かな"
+        model.takeMarkedText = {
+            defer { marked = "" }
+            return marked
+        }
+        let revision = model.inputRevision
+        fixture.backend.sessions[0].simulateDisconnect(.connectionLost(detail: ""))
+        try await waitUntil { fixture.backend.attempts == 2 && model.phase == .connected }
+        #expect(marked.isEmpty && model.inputRevision > revision)
+        model.insertText("new")
+        #expect(model.inputTally.typed == "new")
+    }
+
     @Test func trackpadZoomFollowsThePointerWithoutSendingInput() async throws {
         let fixture = try Fixture()
         let model = try await fixture.connectedModel()

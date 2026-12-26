@@ -288,7 +288,7 @@ final class SimulatedSessionCore: Sendable, InputSink {
     func send(_ event: InputEvent) {
         let (cursorUpdate, dragChange): (CursorState?, RemoteFileDrag??) = shared.withLock { shared in
             guard !shared.state.isDisconnected, !shared.isSuspended, shared.controlMode != .observe else { return (nil, nil) }
-            shared.receivedInput.append(event)
+            if scenario.recordsInput { shared.receivedInput.append(event) }
             shared.pendingInput.append(event)
             if case .releaseAll = event {
                 return (nil, primaryButtonChanged(isDown: false, at: nil, &shared))

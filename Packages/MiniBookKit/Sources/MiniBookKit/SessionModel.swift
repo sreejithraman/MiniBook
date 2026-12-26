@@ -65,6 +65,8 @@ public final class SessionModel: Identifiable {
         public var dictation: (any DictationEngine)?
         /// Shared by the sessions, so that only one listens at a time.
         public var dictationMicrophone = DictationMicrophone()
+        /// Whether ``SessionModel/inputTally`` has the text too, as tests want it.
+        public var talliesText = false
         /// How long the last words may take to settle after dictation is stopped.
         public var dictationFinishTimeout: Duration = .seconds(3)
         /// How long a secure text field must keep focus on the remote machine before the session
@@ -267,7 +269,12 @@ public final class SessionModel: Identifiable {
     /// What the connection's options asked of displays the back end makes by itself.
     @ObservationIgnored private var wantsHDRAtConnect = false
     /// Bumped for every connection attempt so late callbacks from an old one are ignored.
-    @ObservationIgnored private var attempt = 0
+    @ObservationIgnored private var attempt = 0 {
+        didSet {
+            _ = takeMarkedText?()
+            inputRevision += 1
+        }
+    }
     @ObservationIgnored private var touchInterpreter = TouchInterpreter()
     /// Touch mode, when the remote machine takes fingers as they are: it stands in for
     /// `touchInterpreter`.
@@ -347,6 +354,10 @@ public final class SessionModel: Identifiable {
     @ObservationIgnored private var bannerAfterReconnect: SessionBanner?
     /// A running tally of what has been sent, for accessibility and tests.
     @ObservationIgnored public private(set) var inputTally = InputTally()
+    /// Goes up with everything the person does on the remote machine, also what still waits for a paste.
+    @ObservationIgnored public private(set) var inputRevision = 0
+    /// Before each of those, for text that still waits on this device and has to go first.
+    @ObservationIgnored public var takeMarkedText: (() -> String?)?
     /// The panel shown before folding like a laptop; it comes back on unfolding, whatever the lower
     /// pane held meanwhile.
     @ObservationIgnored private var inputPanelBeforeDocking: InputPanel?
@@ -456,6 +467,8 @@ public final class SessionModel: Identifiable {
         desktopAccent = savedDefaults?.string(forKey: Self.desktopAccentKey(of: computer.id)).flatMap { DesktopColor(hex: $0) }
         macDesk.savedIcons = { [weak self] in self?.savedIcons }
         macDesk.pressArrow = { [weak self] in _ = self?.perform($0.shortcut) }
+        desk.beforeWindowChange = { [weak self] in self?.canChangeWindows() == true }
+        macDesk.beforeWindowChange = desk.beforeWindowChange
         macDesk.areKeysHeldUp = { [weak self] in self?.isPasteOnItsWay ?? false }
         macDesk.onNoWay = { [weak self] in self?.explainSteps() }
         macDesk.onNotReached = { [weak self] in
@@ -3361,10 +3374,17 @@ public final class SessionModel: Identifiable {
     /// a finger there goes with it, and nothing done before it is left waiting.
     @discardableResult
     private func settleTouches() -> Bool {
-        sendWaitingClick()
+        sendWhatWaits()
         let effects = deckTouches.makeWayForOtherInput(at: dependencies.clock.uptime)
         if !effects.isEmpty { apply(effects) }
         return !effects.isEmpty
+    }
+
+    /// Before a key or modifier changes what goes out next: text still being composed and a waiting click were
+    /// first, and go without it.
+    private func sendWhatWaits() {
+        commitMarkedText()
+        sendWaitingClick()
     }
 
     /// The click of a two-finger tap waits for a possible second tap. A modifier that goes down or up
@@ -3837,6 +3857,18 @@ public final class SessionModel: Identifiable {
     public func insertText(_ text: String) {
         guard acceptsInput, !text.isEmpty else { return }
         settleTouches()
+        type(text)
+    }
+
+    /// A modifier still under a finger belongs to the next key, after this text.
+    @discardableResult
+    private func commitMarkedText() -> Bool {
+        guard acceptsInput, let text = takeMarkedText?(), !text.isEmpty else { return false }
+        type(text)
+        return true
+    }
+
+    private func type(_ text: String) {
         send(translator.events(forInsertedText: text, modifiers: keyboard.onScreenModifiers))
         consumeOneShotModifiers()
     }
@@ -3863,16 +3895,16 @@ public final class SessionModel: Identifiable {
     @discardableResult
     public func perform(_ shortcut: Shortcut) -> Bool {
         guard acceptsInput else { return false }
+        if macDesk.isChangingApps, [MacShortcut.hide, .quit].map(\.shortcut).contains(where: { $0.key == shortcut.key && $0.modifiers == shortcut.modifiers }) {
+            return false
+        }
         settleTouches()
         return press(shortcut)
     }
 
     @discardableResult
     private func press(_ shortcut: Shortcut) -> Bool {
-        sendWaitingClick()
-        if macDesk.isChangingApps, [MacShortcut.hide, .quit].map(\.shortcut).contains(where: { $0.key == shortcut.key && $0.modifiers == shortcut.modifiers }) {
-            return false
-        }
+        sendWhatWaits()
         let chord: (press: [InputEvent], release: [InputEvent]), modifiersUp: [InputEvent]
         if let active = activeShortcut, active.keepsControl, shortcut.modifiers == .leftControl {
             active.timer?.cancel()
@@ -4072,7 +4104,7 @@ public final class SessionModel: Identifiable {
     private func beginKeyPress(_ key: KeyCode, characters: String? = nil,
                                charactersIgnoringModifiers: String? = nil, source: KeyboardState.Source) -> Bool {
         guard acceptsInput else { return false }
-        sendWaitingClick()
+        sendWhatWaits()
         let events = keyboard.keyDown(key, characters: characters, charactersIgnoringModifiers: charactersIgnoringModifiers, source: source)
         guard !events.isEmpty else { return false }
         sendKeyPresses(events)
@@ -4098,7 +4130,7 @@ public final class SessionModel: Identifiable {
 
     /// The matching key-up. Releasing a non-modifier key uses up the one-shot modifiers it went down with.
     public func keyUp(_ key: KeyCode, source: KeyboardState.Source = .onScreen) {
-        if key.modifier != nil { sendWaitingClick() }
+        if key.modifier != nil { sendWhatWaits() }
         endKeyPress(key, source: source)
     }
 
@@ -4603,6 +4635,7 @@ public final class SessionModel: Identifiable {
     /// (typing straight after ⌘V, letting go of ⌘) is held and follows the paste's keys, so the remote
     /// machine sees everything in the order it was done.
     private func bringClipboardOver(_ text: String, changeCount: Int?) {
+        noteAction()
         cancelLoginPassword()
         // The keys are settled now, while ⌘ is (or is not) held, not when the clipboard has arrived.
         let keys = pasteKeys()
@@ -4621,7 +4654,15 @@ public final class SessionModel: Identifiable {
             }
             let paste = pastesOnTheirWay.removeFirst()
             guard paste.attempt == attempt, acceptsInput else { continue }
-            for event in hasArrived ? paste.keys : [] { transmit(event, isSecret: false) }
+            if hasArrived {
+                for event in paste.keys { transmit(event, isSecret: false) }
+            } else {
+                show(SessionBanner(
+                    kind: .information,
+                    title: String(localized: "Couldn’t Paste", bundle: #bundle),
+                    message: String(localized: "MiniBook couldn’t send the clipboard to the computer.", bundle: #bundle)
+                ))
+            }
             for input in paste.inputAfter {
                 switch input {
                 case .event(let event, let isSecret): transmit(event, isSecret: isSecret)
@@ -4650,7 +4691,7 @@ public final class SessionModel: Identifiable {
     /// keys pass `.right`, so the remote machine sees the right-hand key.
     public func tapModifier(_ modifier: ModifierLatch.Modifier, side: ModifierLatch.Side = .left) {
         guard acceptsInput else { return }
-        sendWaitingClick()
+        sendWhatWaits()
         send(updateLatch { $0.tap(modifier, side: side) })
     }
 
@@ -4689,6 +4730,7 @@ public final class SessionModel: Identifiable {
     }
 
     private func deliver(_ event: InputEvent, isSecret: Bool = false, isByPerson: Bool = true) {
+        if isByPerson, event.actsOnRemote { noteAction() }
         finishShortcut()
         if isByPerson, event.actsOnRemote { cancelLoginPassword() }
         switch event {
@@ -4711,6 +4753,26 @@ public final class SessionModel: Identifiable {
         transmit(event, isSecret: isSecret)
     }
 
+    /// SSH and keystrokes travel separately. Never replay a command after waiting for text:
+    /// it could act on a different window.
+    private func canChangeWindows() -> Bool {
+        if !isPasteOnItsWay, session?.input.hasHeldInput == false, !commitMarkedText() {
+            inputRevision += 1
+            return true
+        }
+        show(SessionBanner(
+            kind: .information,
+            title: String(localized: "Waiting for Text", bundle: #bundle),
+            message: String(localized: "Wait for typing or pasting to finish, then try again.", bundle: #bundle)
+        ))
+        return false
+    }
+
+    private func noteAction() {
+        commitMarkedText()
+        inputRevision += 1
+    }
+
     private struct PasteOnItsWay {
         let text: String
         let changeCount: Int?
@@ -4728,10 +4790,10 @@ public final class SessionModel: Identifiable {
         case passwordEnd
     }
 
-    /// `isSecret` keeps a password's characters out of ``inputTally``.
+    /// `isSecret` keeps a password out of ``inputTally``.
     private func transmit(_ event: InputEvent, isSecret: Bool) {
         guard let input = session?.input else { return }
-        if !isSecret { inputTally.note(event) }
+        if !isSecret { inputTally.note(event, withText: dependencies.talliesText) }
         input.send(event)
         noteAppSwitch(event)
         // Whichever keyboard, button or gesture it came from.

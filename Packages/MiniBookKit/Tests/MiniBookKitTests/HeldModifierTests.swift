@@ -484,6 +484,75 @@ import Testing
         #expect(deck.down.isEmpty)
     }
 
+    @Test func scrollingFromAModifierLeavesTheCompositionAlone() async throws {
+        let deck = try await Deck(docked: false)
+        let model = deck.model
+        defer { model.disconnect() }
+        var marked = "かんじ"
+        model.takeMarkedText = { defer { marked = "" }; return marked }
+        let revision = model.inputRevision
+        model.touchAccessoryKey(.leftCommand, .began)
+        model.touchAccessoryKey(.leftCommand, .cancelled)
+        #expect(marked == "かんじ" && model.inputRevision == revision)
+        #expect(deck.session.receivedInput.isEmpty && deck.down.isEmpty)
+    }
+
+    @Test func aChordWithAPendingModifierFollowsTheComposition() async throws {
+        let deck = try await Deck(docked: false)
+        let model = deck.model
+        defer { model.disconnect() }
+        var marked = "a"
+        model.takeMarkedText = {
+            defer { marked = "" }
+            return marked
+        }
+        model.touchAccessoryKey(.leftShift, .began)
+        model.insertText("b")
+        model.touchAccessoryKey(.leftShift, .ended)
+        #expect(deck.session.receivedInput.first == .text("a"))
+        #expect(deck.session.receivedInput.contains(.text("B")) && deck.down.isEmpty)
+    }
+
+    @Test func whatAnInputMethodStillComposesGoesBeforeTheBarsKeys() async throws {
+        let deck = try await Deck(docked: false)
+        let model = deck.model
+        defer { model.disconnect() }
+        var composed = "か"
+        model.takeMarkedText = {
+            defer { composed = "" }
+            return composed
+        }
+        deck.tapBar(.tab)
+        #expect(deck.session.receivedInput.prefix(2).map(\.key?.key) == [nil, .tab] && deck.session.receivedInput.first == .text("か"))
+    }
+
+    @Test func whatAnInputMethodStillComposesGoesWithoutAModifierPressedAfterIt() async throws {
+        let deck = try await Deck(docked: false)
+        let model = deck.model
+        defer { model.disconnect() }
+        var composed = ""
+        model.takeMarkedText = {
+            defer { composed = "" }
+            return composed
+        }
+        composed = "か"
+        deck.tapBar(.leftCommand)
+        #expect(deck.session.receivedInput.first == .text("か") && deck.down == [.leftCommand] && model.uiState.modifiers.hasOneShots)
+        deck.tapBar(.leftArrow)
+        #expect(deck.log == ["down \(KeyCode.leftCommand.rawValue)", "down \(KeyCode.leftArrow.rawValue)", "up \(KeyCode.leftArrow.rawValue)", "up \(KeyCode.leftCommand.rawValue)"])
+        #expect(deck.down.isEmpty && model.uiState.modifiers.isEmpty)
+
+        composed = "a"
+        try await deck.holdBar(.leftShift)
+        model.insertText("b")
+        model.touchAccessoryKey(.leftShift, .ended)
+        composed = "c"
+        model.keyDown(.leftShift, source: .hardware)
+        model.keyUp(.leftShift, source: .hardware)
+        #expect(deck.session.receivedInput.compactMap { if case .text(let text) = $0 { text } else { nil } } == ["か", "a", "B", "c"])
+        #expect(deck.down.isEmpty)
+    }
+
     @Test func shiftHeldOnTheBarGoesWithTheLettersOfTheSystemKeyboard() async throws {
         let deck = try await Deck(docked: false)
         let model = deck.model

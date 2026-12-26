@@ -392,7 +392,9 @@ private extension RemoteSession {
         core.shared.withLock { shared in
             shared.heldInput.append(core.keyMessage(.keysym(0x61), isDown: true, &shared))
         }
+        #expect(session.input.hasHeldInput)
         await until("the nudge") { mac.inputTraffic.count >= 4 }
+        #expect(!session.input.hasHeldInput)
         #expect(mac.inputTraffic == [
             .pointer(mask: 0, x: 10, y: 20), .key(keysym: 0x61, isDown: true),
             .pointer(mask: 0, x: 12, y: 20), .pointer(mask: 0, x: 10, y: 20),
