@@ -18,7 +18,7 @@ import Testing
     }
 
     /// Ends now: the pointer goes on from here by the session's own timer.
-    private func flick(_ model: SessionModel, on surface: TouchSurface = .stage, towards direction: Double = 1) {
+    private func flick(_ model: SessionModel, on surface: SessionModel.TouchSurface = .stage, towards direction: Double = 1) {
         let now = ProcessInfo.processInfo.systemUptime
         func finger(_ phase: TouchSample.Phase, _ step: Int) {
             model.handleTouches([TouchSample(id: 1, phase: phase, location: ViewPoint(x: 150 + direction * 8 * Double(step), y: 100),
@@ -35,8 +35,8 @@ import Testing
         return model.uiState.pointer == pointer && model.stageTrackpad.isIdle && model.deckTrackpad.isIdle
     }
 
-    @Test(arguments: [TouchSurface.stage, .deck])
-    func aFlickGoesOnByItselfAndTheComputerHearsOfEveryStep(surface: TouchSurface) async throws {
+    @Test(arguments: [SessionModel.TouchSurface.stage, .deck])
+    func aFlickGoesOnByItselfAndTheComputerHearsOfEveryStep(surface: SessionModel.TouchSurface) async throws {
         let fixture = try Fixture()
         let model = try await trackpadModel(fixture)
         defer { model.disconnect() }
@@ -71,7 +71,7 @@ import Testing
     @Test func aFingerOnTheOtherTrackpadEndsIt() async throws {
         let model = try await trackpadModel(try Fixture())
         defer { model.disconnect() }
-        for (surface, other) in [(TouchSurface.stage, TouchSurface.deck), (.deck, .stage)] {
+        for (surface, other) in [(SessionModel.TouchSurface.stage, SessionModel.TouchSurface.deck), (.deck, .stage)] {
             flick(model, on: surface, towards: surface == .stage ? 1 : -1)
             #expect(!model.stageTrackpad.isIdle || !model.deckTrackpad.isIdle)
             let time = ProcessInfo.processInfo.systemUptime
