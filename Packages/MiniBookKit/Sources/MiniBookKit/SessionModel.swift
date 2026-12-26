@@ -3117,19 +3117,15 @@ public final class SessionModel: Identifiable {
             return
         }
         let wasExternalOnly = externalDisplayMode == .externalOnly
+        // Before anything changes: what the fingers down were doing is for the picture that was here, or was not.
+        if wasExternalOnly != (mode == .externalOnly) { cancelGestures() }
         externalDisplayMode = mode
         if mode == .externalOnly, inputModeBeforeExternal == nil {
             inputModeBeforeExternal = uiState.inputMode
-            if uiState.inputMode != .trackpad {
-                cancelGestures()
-                uiState.inputMode = .trackpad
-            }
+            if uiState.inputMode != .trackpad { uiState.inputMode = .trackpad }
         } else if mode != .externalOnly, let previous = inputModeBeforeExternal {
             inputModeBeforeExternal = nil
-            if previous != uiState.inputMode {
-                cancelGestures()
-                uiState.inputMode = previous
-            }
+            if previous != uiState.inputMode { uiState.inputMode = previous }
         }
         updateExternalRenderer(restart: false)
         if wasExternalOnly != (mode == .externalOnly) { paneChanged() }

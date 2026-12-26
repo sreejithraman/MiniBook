@@ -422,7 +422,8 @@ private func twoUp<I: GestureInterpreter>(
     }
 
     /// The finger in front is reported first, so for a moment only it seems to move.
-    @Test(arguments: [false, true]) func aScrollWhoseFingersSetOffOneAfterTheOtherScrolls(isVertical: Bool) {
+    @Test(arguments: [false, true], [[(3.0, 14.0), (17, 28), (31, 42)], [(3, 14), (5, 30), (19, 44), (33, 58)]])
+    func aScrollWhoseFingersSetOffOneAfterTheOtherScrolls(isVertical: Bool, moves: [(Double, Double)]) {
         func check(_ rig: inout Rig<some GestureInterpreter>) {
             let viewport = rig.context.viewport
             func send(_ phase: TouchSample.Phase, _ first: Double, _ second: Double, _ time: Double) {
@@ -432,12 +433,10 @@ private func twoUp<I: GestureInterpreter>(
                 ])
             }
             send(.began, 0, 0, 0)
-            send(.moved, 3, 14, 0.016)
-            send(.moved, 17, 28, 0.032)
-            send(.moved, 31, 42, 0.048)
+            for (index, move) in moves.enumerated() { send(.moved, move.0, move.1, Double(index + 1) * 0.016) }
             #expect(rig.log.scrolls.first?.phase == .began)
             #expect(rig.context.viewport == viewport, "it zoomed")
-            send(.ended, 31, 42, 0.4)
+            send(.ended, moves.last!.0, moves.last!.1, 0.4)
             #expect(rig.interpreter.isIdle)
         }
         var configuration = GestureConfiguration()

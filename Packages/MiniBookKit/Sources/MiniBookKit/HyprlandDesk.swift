@@ -59,8 +59,8 @@ public struct HyprlandState: Sendable, Hashable {
         windows.first { $0.value.contains { $0.id == window } }?.key
     }
 
-    /// Every workspace a window can go to: all ten where the monitor has that many of its own.
-    public var allWorkspaces: [Int] { block == nil ? shownWorkspaces : Array(1...10) }
+    /// Every workspace a window can go to: ten, and any after them in use where the monitors share the numbers.
+    public var allWorkspaces: [Int] { Set(1...10).union(shownWorkspaces).sorted() }
 
     mutating func move(_ id: Window.ID, to workspace: Int) {
         guard let source = self.workspace(of: id), source != workspace,

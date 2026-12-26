@@ -349,10 +349,13 @@ private struct WorkspaceCard: View {
 
     var body: some View {
         let all = state.windows[workspace] ?? []
-        // On a narrow card the windows put away are at the bottom: beside the number they would cover it.
-        let isAwayBelow = showsAway && size.width < WorkspaceMapLayout.numberWidth + 44
-        let reserve = showsAway && !isAwayBelow ? 44.0 : 0
-        let tileArea = ViewSize(width: size.width, height: size.height - (isAwayBelow ? WorkspaceMapLayout.headerHeight : 0))
+        let awayPlace = showsAway ? WorkspaceMapLayout.awayPlace(in: size, windows: all.count) : nil
+        let reserve = switch awayPlace {
+        case nil, .bottom: 0.0
+        case .header: WorkspaceMapLayout.awayWidth
+        case .tightHeader: size.width
+        }
+        let tileArea = ViewSize(width: size.width, height: size.height - (awayPlace == .bottom ? WorkspaceMapLayout.headerHeight : 0))
         let layout = WorkspaceMapLayout.hasRoomForLayout(in: size.width, windows: all.count, headerReserve: reserve) ? state.layouts[workspace] : nil
         let startWidth = WorkspaceMapLayout.numberWidth + (layout == nil ? 0 : WorkspaceMapLayout.layoutWidth)
         let tiles = WorkspaceMapLayout.tiles(for: all.count, in: tileArea, isCurrent: isCurrent, headerReserve: reserve, numberWidth: startWidth)
@@ -367,7 +370,7 @@ private struct WorkspaceCard: View {
                 }
                 .foregroundStyle(isCurrent ? accent.glyph : .primary)
                 .fixedSize()
-                .padding(.horizontal, size.width < 44 ? 6 : 10)
+                .padding(.horizontal, size.width < 44 || awayPlace == .tightHeader ? 6 : 10)
                 .frame(height: WorkspaceMapLayout.headerHeight)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .contentShape(.rect)
@@ -378,14 +381,18 @@ private struct WorkspaceCard: View {
                 .reduce(Text(verbatim: "")) { $0 == Text(verbatim: "") ? $1 : Text("\($0), \($1)") })
             .accessibilityAddTraits(isCurrent ? .isSelected : [])
             .accessibilityIdentifier("workspace-\(workspace)")
-            if isAwayBelow {
+            switch awayPlace {
+            case .bottom:
                 away
                     .frame(width: size.width, height: WorkspaceMapLayout.headerHeight)
                     .offset(y: tileArea.height)
-            } else if showsAway {
+            case .header, .tightHeader:
+                let start = awayPlace == .header ? numberWidth : WorkspaceMapLayout.tightNumberWidth
                 away
-                    .frame(width: max(0, size.width - numberWidth), height: WorkspaceMapLayout.headerHeight, alignment: .trailing)
-                    .offset(x: numberWidth)
+                    .frame(width: max(0, size.width - start), height: WorkspaceMapLayout.headerHeight, alignment: .trailing)
+                    .offset(x: start)
+            case nil:
+                EmptyView()
             }
             ForEach(Array(zip(windows, tiles.frames)), id: \.0.id) { window, frame in
                 tile(window)
@@ -469,6 +476,7 @@ private struct WorkspaceCard: View {
         let hidden = state.hidden.values.map(\.count).reduce(0, +)
         let count = hidden + state.offScreen.count
         let name: LocalizedStringKey = hidden > 0 ? "\(count) hidden" : "\(count) off screen"
+        let symbol = Image(systemName: hidden > 0 ? "eye.slash" : "questionmark.square.dashed")
         return Menu {
             ForEach(HyprlandState.HiddenPlace.allCases, id: \.self) { place in
                 if let windows = state.hidden[place] {
@@ -488,13 +496,14 @@ private struct WorkspaceCard: View {
         } label: {
             ViewThatFits(in: .horizontal) {
                 Text(name)
-                Label { Text(verbatim: "\(count)") } icon: { Image(systemName: hidden > 0 ? "eye.slash" : "questionmark.square.dashed") }
+                Label { Text(verbatim: "\(count)") } icon: { symbol }
+                symbol
             }
             .font(.footnote.weight(.medium).monospacedDigit())
             .lineLimit(1)
             .labelIconToTitleSpacing(2)
             .padding(.leading, 2)
-            .padding(.trailing, 7)
+            .padding(.trailing, size.width < WorkspaceMapLayout.numberWidth + WorkspaceMapLayout.awayWidth ? 4 : 7)
             .frame(maxHeight: .infinity)
             .contentShape(.rect)
         }

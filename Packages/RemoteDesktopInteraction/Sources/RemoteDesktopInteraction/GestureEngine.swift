@@ -702,7 +702,7 @@ struct GestureEngine: Sendable, Hashable {
             // One finger often sets off before the other in a scroll too, which looks like a pinch at first.
             let first = a - gesture.startA, second = b - gesture.startB
             let goSameWay = first.dx * second.dx + first.dy * second.dy > 0 && min(first.length, second.length) >= 2
-            let isUnclear = zoomsView && apart > together * 1.2 && pinch < (goSameWay ? 1.5 : 1)
+            let isUnclear = zoomsView && apart > together * 1.2 && pinch < (goSameWay ? 2 : 1)
             if max(scroll, pinch, rotate) >= 1, !isUnclear {
                 // Not a tap after all: an earlier tap's click is due now.
                 if configuration.forwardsGestures { firePendingSecondaryClick(&context, &out) }

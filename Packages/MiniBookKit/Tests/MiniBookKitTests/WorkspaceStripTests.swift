@@ -66,6 +66,7 @@ import Testing
         let plain = try #require(HyprlandCommand.state(from: Data(json.replacing("2:HEADLESS-1", with: "").utf8)))
         #expect(plain.block == nil && plain.hyprlandNumber(of: 21) == 21 && plain.currentWorkspace == 21)
         #expect(plain.windows.keys.sorted() == [2, 21, 30])
+        #expect(plain.shownWorkspaces == [1, 2, 3, 4, 5, 21, 30] && plain.allWorkspaces == Array(1...10) + [21, 30])
     }
 
     /// Scratchpads have negative numbers, and an address goes back into a command line.
@@ -1770,6 +1771,22 @@ private final class HeldFiles: FileTransfer {
         #expect(abs(widths[2] - 64) < 0.01)
         #expect(abs(widths[0] - 118) < 0.01)
         #expect(abs((layout.cards[4].frame.x + widths[4]) - 366) < 0.01)
+    }
+
+    /// Ten in use leave the current card as narrow as the others: a closed iPhone Duo, a panel beside the
+    /// desktop, and the same on a taller screen.
+    @Test(arguments: [ViewSize(width: 366, height: 150), ViewSize(width: 294, height: 150), ViewSize(width: 294, height: 214)], [0, 1, 3])
+    func theButtonForWindowsPutAwayLeavesRoomForTheNumberAndAWindow(size: ViewSize, windows: Int) {
+        let layout = WorkspaceMapLayout(workspaces: Array(1...10), current: 10, in: size)
+        var card = ViewSize(width: layout.cards[9].frame.width, height: layout.cards[9].frame.height)
+        let place = WorkspaceMapLayout.awayPlace(in: card, windows: windows)
+        #expect(place == (windows == 0 || size.height > 150 ? .bottom : .tightHeader))
+        if place == .bottom { card.height -= WorkspaceMapLayout.headerHeight }
+        let tiles = WorkspaceMapLayout.tiles(for: windows, in: card, isCurrent: true, headerReserve: place == .bottom ? 0 : card.width)
+        #expect(tiles.frames.count + (tiles.more == nil ? 0 : 1) == min(windows, tiles.frames.isEmpty ? 1 : 2))
+        #expect((tiles.frames + [tiles.more].compactMap(\.self)).allSatisfy { $0.height >= 30 })
+        #expect(card.width - WorkspaceMapLayout.tightNumberWidth >= 25)
+        #expect(WorkspaceMapLayout.awayPlace(in: ViewSize(width: 80, height: 71), windows: 1) == .header)
     }
 
     @Test func aCardWithRoomForOneWindowShowsItAndCountsTheRestInItsHeader() {
