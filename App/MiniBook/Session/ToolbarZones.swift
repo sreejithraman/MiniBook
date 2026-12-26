@@ -498,10 +498,11 @@ struct PinnedKeysButton: View {
 
     var body: some View {
         let keys = SessionCommand.pinnedKeys
-        PinnedZoneButton(session: session, isEnabled: isEnabled) { isOpen = true } label: { ControlStripGlyph(systemImage: keys.systemImage ?? "") }
+        let symbol = keys.systemImage(on: session.commandContext.desktop) ?? ""
+        PinnedZoneButton(session: session, isEnabled: isEnabled) { isOpen = true } label: { ControlStripGlyph(systemImage: symbol) }
             .accessibilityLabel(keys.title)
             .accessibilityHint("Shows the keys there is no room for")
-            .accessibilityShowsLargeContentViewer { Label(keys.title, systemImage: keys.systemImage ?? "") }
+            .accessibilityShowsLargeContentViewer { Label(keys.title, systemImage: symbol) }
             .accessibilityIdentifier(keys.identifier() ?? "")
             .popover(isPresented: $isOpen) {
                 panel.onDisappear {
