@@ -191,6 +191,13 @@ import Testing
     }
 
     /// The script is one single-quoted argument, so nothing in it may end the quotes.
+    @Test func iconsAreAskedForInOneArgumentAndOnlyByHarmlessNames() {
+        let web = "chrome-mail.example.com__me@example.com-Default"
+        let line = HyprlandIcons.commandLine(["foot", web, "a$(reboot)", "it's", "-n", "two words"])
+        #expect(line.hasPrefix("exec sh -c '") && line.hasSuffix("'") && line.count { $0 == "'" } == 2)
+        #expect(line.contains("for class in foot \(web); do"))
+    }
+
     @Test func commandsAreOneArgumentForAnyShell() {
         let actions = HyprlandCommand.WindowAction.allCases.map { HyprlandCommand.act($0, shown: "0xa1") }
         for command in actions + [HyprlandCommand.look, .bringWindow("0xa1", toWorkspace: 21), .unhideWindow("0xa1", toWorkspace: 21), .closeWindows([window("0xa1", isMessage: true), window("0xa2")]), .focusWorkspace(21, perMonitor: false), .focusWorkspace(2, perMonitor: true), .focusWindow("0xa1"), .moveWindow("0xa1", toWorkspace: 22)] {
@@ -307,7 +314,8 @@ import Testing
         var answer: @Sendable (String) async throws -> Data
         func makeTunnel(to peer: Endpoint, hostFromServer: String) -> any TransportProvider { SimulatedTransport(peer: peer, isTunnelled: true) }
         func makeFileTransfer() -> any FileTransfer { fatalError("not used") }
-        func run(_ command: String) async throws -> Data { try await answer(command) }
+        /// The icons are asked for now and then, which is not what these tests count.
+        func run(_ command: String) async throws -> Data { command.contains("StartupWMClass") ? Data() : try await answer(command) }
         func close() async {}
     }
 

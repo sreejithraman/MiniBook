@@ -16,6 +16,7 @@ struct WorkspaceMap: View {
     @State private var presses = 0
     @State private var drag: WindowDrag?
     @Namespace private var places
+    @State private var images = AppIconImages()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let spacing = CGFloat(WorkspaceMapLayout.rowSpacing)
@@ -57,7 +58,7 @@ struct WorkspaceMap: View {
                 ForEach(layout.cards) { card in
                     WorkspaceCard(
                         workspace: card.workspace, state: state, size: card.frame.size, isTarget: drag?.target == card.workspace,
-                        draggedWindow: drag?.window.id, places: places,
+                        haptics: settings.haptics, draggedWindow: drag?.window.id, places: places, icon: icon(of:),
                         goToWorkspace: { act { session.goToWorkspace(card.workspace) } },
                         focus: { window in act { session.focusWindow(window) } },
                         move: { window, workspace in act { session.moveWindow(window.id, toWorkspace: workspace, on: state) } },
@@ -72,7 +73,7 @@ struct WorkspaceMap: View {
                     .zIndex(card.workspace == state.currentWorkspace ? 1 : 0)
                 }
                 if let drag {
-                    WindowTile(window: drag.window, isFocused: drag.window.id == state.focusedWindow)
+                    WindowTile(window: drag.window, image: icon(of: drag.window), isFocused: drag.window.id == state.focusedWindow)
                         .frame(width: 112, height: 40)
                         .background(Color(uiColor: .systemGray4), in: .rect(cornerRadius: KeyTone.cornerRadius))
                         .shadow(color: .black.opacity(0.5), radius: 10, y: 4)
@@ -87,6 +88,10 @@ struct WorkspaceMap: View {
         }
         // In the order of the desktop's own bar.
         .environment(\.layoutDirection, .leftToRight)
+    }
+
+    private func icon(of window: HyprlandState.Window) -> UIImage? {
+        window.appID.flatMap { images.image(for: $0, data: session.desk.icons[$0]) }
     }
 
     private func dragging(_ window: HyprlandState.Window, from source: Int, on state: HyprlandState, in layout: WorkspaceMapLayout) -> WindowDragging {
@@ -283,8 +288,7 @@ private struct WindowDrag {
     var target: Int?
 }
 
-/// A window's way to another workspace. Unlike a `DragGesture` it can still begin when its card's menu
-/// has started to lift the card, which takes the finger from every other gesture well before it opens.
+/// A window's way to another workspace. No other gesture can take the finger from it.
 private struct WindowDragging: UIGestureRecognizerRepresentable {
     let space: NamedCoordinateSpace
     /// Where the finger is, and `nil` once it is gone.
@@ -328,9 +332,11 @@ private struct WorkspaceCard: View {
     let state: HyprlandState
     let size: ViewSize
     let isTarget: Bool
+    let haptics: Bool
     let draggedWindow: HyprlandState.Window.ID?
     /// Where the tile of the workspace on screen comes from.
     let places: Namespace.ID
+    let icon: (HyprlandState.Window) -> UIImage?
     let goToWorkspace: () -> Void
     let focus: (HyprlandState.Window) -> Void
     let move: (HyprlandState.Window, Int) -> Void
@@ -342,6 +348,8 @@ private struct WorkspaceCard: View {
     private var isCurrent: Bool { workspace == state.currentWorkspace }
 
     @Environment(\.sessionAccent) private var accent
+    @State private var isListOpen = false
+    @State private var slide = WindowListSlide()
 
     /// The windows that are on no card can be brought to the current one.
     private var showsAway: Bool { isCurrent && !(state.offScreen.isEmpty && state.hidden.isEmpty) }
@@ -356,7 +364,7 @@ private struct WorkspaceCard: View {
         let windows = all.keeping(state.focusedWindow, inFirst: tiles.frames.count)
         ZStack(alignment: .topLeading) {
             // The whole card goes to its workspace, wherever there is no window.
-            Button(action: goToWorkspace) {
+            Button { if !isListOpen, !slide.isHolding { goToWorkspace() } } label: {
                 HStack(spacing: 5) {
                     Text(verbatim: "\(workspace)").font(.system(.callout, design: .rounded).weight(.semibold))
                     if let layout { Image(systemName: layout.symbolName).font(.system(size: 9, weight: .semibold)).opacity(0.7) }
@@ -372,6 +380,7 @@ private struct WorkspaceCard: View {
             .accessibilityValue([Text("^[\(windows.count) window](inflect: true)"), state.layouts[workspace].map { Text($0.name) }].compactMap(\.self)
                 .reduce(Text(verbatim: "")) { $0 == Text(verbatim: "") ? $1 : Text("\($0), \($1)") })
             .accessibilityAddTraits(isCurrent ? .isSelected : [])
+            .accessibilityAction(named: "Show Windows") { if !all.isEmpty { isListOpen = true } }
             .accessibilityIdentifier("workspace-\(workspace)")
             if showsAway {
                 away
@@ -398,25 +407,34 @@ private struct WorkspaceCard: View {
                 if isTarget { RoundedRectangle(cornerRadius: KeyTone.surfaceRadius).fill(accent.solid.opacity(0.25)) }
             }
         }
-        // Opaque: held for its menu, the card is lifted over the others.
         .deckPanel(Color(uiColor: .tertiarySystemBackground))
         .overlay { if isTarget { MapCardMark() } }
-        .contentShape(.contextMenuPreview, .rect(cornerRadius: KeyTone.surfaceRadius))
         // Held anywhere, also on a tile, which hides all but the start of a title.
-        .contextMenu {
-            ForEach(all) { window in
-                listed(window) { Button { focus(window) } label: { title(of: window) } }
-            }
-        }
+        .gesture(Holding(slide: slide) {
+            guard !all.isEmpty, draggedWindow == nil else { return false }
+            isListOpen = true
+            return true
+        } onChoose: { id in
+            isListOpen = false
+            if let window = all.first(where: { $0.id == id }) { focus(window) }
+        })
+        .sensoryFeedback(.selection, trigger: slide.highlighted) { _, row in haptics && row != nil }
+        .sensoryFeedback(.impact(weight: .medium), trigger: isListOpen) { _, isOpen in haptics && isOpen }
+        .windowList(isPresented: $isListOpen) { rows(for: all, slide: slide) }
         .accessibilityElement(children: .contain)
     }
 
     private func tile(_ window: HyprlandState.Window) -> some View {
         let isFocused = window.id == state.focusedWindow
-        return Button { focus(window) } label: { WindowTile(window: window, isFocused: isFocused, isOnTile: isCurrent) }
+        let dragging = dragging(window)
+        // The finger that opened the list lifts on the tile too.
+        return Button { if !isListOpen, !slide.isHolding { focus(window) } } label: { WindowTile(window: window, image: icon(window), isFocused: isFocused, isOnTile: isCurrent) }
             .buttonStyle(StripButtonStyle())
             .opacity(window.id == draggedWindow ? 0.35 : 1)
-            .gesture(dragging(window))
+            .gesture(WindowDragging(space: dragging.space) { location in
+                // Held first, the finger is on its way to a row of the list.
+                if location == nil || !slide.isHolding { dragging.onChange(location) }
+            } onDrop: { if !slide.isHolding { dragging.onDrop($0) } })
             // The tile has room for only one of them.
             .accessibilityValue(Text(verbatim: window.label == window.title ? window.app ?? "" : window.title))
             .accessibilityHint("Drag to move it to another workspace")
@@ -440,17 +458,13 @@ private struct WorkspaceCard: View {
         let hidden = state.hidden.values.map(\.count).reduce(0, +)
         let count = hidden + state.offScreen.count
         let name: LocalizedStringKey = hidden > 0 ? "\(count) hidden" : "\(count) off screen"
-        return Menu {
+        return WindowListButton(isHeld: { slide.isHolding || isListOpen }) {
             ForEach(HyprlandState.HiddenPlace.allCases, id: \.self) { place in
-                if let windows = state.hidden[place] {
-                    Section {
-                        ForEach(windows) { window in
-                            listed(window) { Button { unhide(window) } label: { title(of: window) } }
-                        }
-                    } header: {
-                        switch place {
-                        case .minimized: Text("Minimized")
-                        case .scratchpad: Text("Scratchpad")
+                if let windows = state.hidden[place], !windows.isEmpty {
+                    WindowListTitle(title: place == .minimized ? "Minimized" : "Scratchpad")
+                    ForEach(windows) { window in
+                        WindowListRow(window: window, image: icon(window)) { unhide(window) } more: {
+                            Button("Bring Here", systemImage: "arrow.down.right.and.arrow.up.left") { unhide(window) }
                         }
                     }
                 }
@@ -469,9 +483,6 @@ private struct WorkspaceCard: View {
             .frame(maxHeight: .infinity)
             .contentShape(.rect)
         }
-        .menuOrder(.fixed)
-        .tint(.primary)
-        .buttonStyle(StripButtonStyle())
         .accessibilityLabel(name)
         .accessibilityHint(hidden > 0 ? "Choose a window to bring it to this workspace" : "")
         .accessibilityIdentifier(hidden > 0 ? "hidden-windows" : "off-screen-windows")
@@ -479,50 +490,35 @@ private struct WorkspaceCard: View {
 
     @ViewBuilder private var offScreen: some View {
         let messages = state.offScreen.filter(\.isMessage)
-        Section("No screen shows these windows") {
-            ForEach(state.offScreen) { window in
-                Menu {
-                    Button("Bring Here", systemImage: "arrow.down.right.and.arrow.up.left") { bring(window) }
-                    Button("Close", systemImage: "xmark", role: .destructive) { closeOffScreen([window]) }
-                } label: {
-                    Text(verbatim: window.title)
-                }
+        WindowListTitle(title: "No screen shows these windows")
+        ForEach(state.offScreen) { window in
+            WindowListRow(window: window, image: icon(window)) { bring(window) } more: {
+                Button("Bring Here", systemImage: "arrow.down.right.and.arrow.up.left") { bring(window) }
+                Button("Close", systemImage: "xmark", role: .destructive) { closeOffScreen([window]) }
             }
         }
         // Only Hyprland's own: any other window may have work in it that was not saved.
         if messages.count > 1 {
             Button("Close All Messages", systemImage: "xmark", role: .destructive) { closeOffScreen(messages) }
+                .font(.callout)
+                .padding(10)
                 .accessibilityIdentifier("close-all-messages")
         }
     }
 
-    /// A window in a menu, by its whole title and its app.
-    private func listed(_ window: HyprlandState.Window, @ViewBuilder item: () -> some View) -> some View {
-        item()
-            .accessibilityAddTraits(window.id == state.focusedWindow ? .isSelected : [])
-            .accessibilityIdentifier("listed-window-\(window.id)")
-    }
-
-    @ViewBuilder private func title(of window: HyprlandState.Window) -> some View {
-        Text(verbatim: window.title)
-        if let app = window.app { Text(verbatim: app) }
-        if window.id == state.focusedWindow { Image(systemName: "checkmark") }
+    /// The windows of this workspace, in a list.
+    private func rows(for windows: [HyprlandState.Window], slide: WindowListSlide? = nil) -> some View {
+        ForEach(windows) { window in
+            WindowListRow(window: window, image: icon(window), isFocused: window.id == state.focusedWindow, slide: slide) { focus(window) } more: {
+                moves(of: window)
+            }
+        }
     }
 
     private func overflow(_ windows: [HyprlandState.Window]) -> some View {
         let hasFocus = windows.contains { $0.id == state.focusedWindow }
-        return Menu {
-            ForEach(windows) { window in
-                // There is no tile to drag.
-                listed(window) {
-                    Menu {
-                        Button("Go to Window") { focus(window) }
-                        Section { moves(of: window) }
-                    } label: {
-                        title(of: window)
-                    }
-                }
-            }
+        return WindowListButton(isHeld: { slide.isHolding || isListOpen }) {
+            rows(for: windows)
         } label: {
             Text(verbatim: "+\(windows.count)")
                 .font(.footnote.weight(.medium).monospacedDigit())
@@ -532,10 +528,6 @@ private struct WorkspaceCard: View {
                 .background(hasFocus ? accent.highlight : .clear, in: .rect(cornerRadius: KeyTone.cornerRadius))
                 .contentShape(.rect)
         }
-        // Going to the window stays first when the menu opens upwards.
-        .menuOrder(.fixed)
-        .tint(.primary)
-        .buttonStyle(StripButtonStyle())
         .accessibilityLabel(Text("^[\(windows.count) more window](inflect: true) on Workspace \(workspace)"))
         .accessibilityIdentifier("more-windows-\(workspace)")
     }
@@ -553,17 +545,32 @@ private extension [HyprlandState.Window] {
 
 private struct WindowTile: View {
     let window: HyprlandState.Window
+    let image: UIImage?
     let isFocused: Bool
     /// On the lit tile of the workspace on screen, where the others step back from the one with the focus.
     var isOnTile = false
     @Environment(\.sessionAccent) private var accent
 
     var body: some View {
-        Text(verbatim: window.label)
+        ViewThatFits(in: .horizontal) {
+            if image != nil {
+                HStack(spacing: 5) {
+                    WindowIcon(window: window, image: image, side: 18)
+                    Text(verbatim: window.label).truncationMode(.tail)
+                }
+                .frame(minWidth: 62, idealWidth: 62, maxWidth: .infinity)
+                .padding(.horizontal, 6)
+                WindowIcon(window: window, image: image, side: 22)
+            }
+            Text(verbatim: window.label)
+                .truncationMode(.tail)
+                .frame(minWidth: 32, idealWidth: 32, maxWidth: .infinity)
+                .padding(.horizontal, 6)
+            // Nothing of a name is left on a tile this narrow but its dots.
+            Text(verbatim: String((window.app ?? window.label).prefix(1)).uppercased())
+        }
             .font(.footnote.weight(.medium))
             .lineLimit(1)
-            .truncationMode(.tail)
-            .padding(.horizontal, 6)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .foregroundStyle(isFocused ? accent.glyph : .primary)
             .background(isFocused ? accent.highlight : .primary.opacity(isOnTile ? 0.05 : 0.1), in: .rect(cornerRadius: KeyTone.cornerRadius))
