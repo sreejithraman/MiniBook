@@ -366,6 +366,18 @@ import Testing
         #expect(next.uiState.areControlsCollapsed)
     }
 
+    @Test func theTrackpadsWidthIsRemembered() throws {
+        let fixture = try Fixture()
+        let model = fixture.makeModel()
+        #expect(model.uiState.sidePanelWidth == nil)
+        model.setSidePanelWidth(400, isFinal: false)
+        #expect(model.uiState.sidePanelWidth == 400 && fixture.makeModel().uiState.sidePanelWidth == nil)
+        model.setSidePanelWidth(420)
+        #expect(fixture.makeModel().uiState.sidePanelWidth == 420)
+        model.setSidePanelWidth(nil)
+        #expect(fixture.makeModel().uiState.sidePanelWidth == nil)
+    }
+
     @Test func muteIsRemembered() throws {
         let fixture = try Fixture()
         fixture.makeModel().setAudioMuted(true)

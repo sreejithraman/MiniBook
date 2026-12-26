@@ -60,15 +60,31 @@ public struct DeckLayout: Sendable, Hashable {
 
     /// Keep 310 points for each pane so that the toolbar and the pad's six most common keys fit.
     /// Held like a book, use the entire pane beyond the fold, even in a nearly square window.
-    public static func sidePanelWidth(in size: ViewSize, bookFold: Range<Double>? = nil) -> Double? {
-        let minimum = 310.0
+    /// `preferred` is the width the person dragged it to, held to ``sidePanelRange(in:showsMap:)``.
+    public static func sidePanelWidth(in size: ViewSize, bookFold: Range<Double>? = nil, preferred: Double? = nil,
+                                      showsMap: Bool = false) -> Double? {
+        let minimum = Self.minimumDesktopWidth
         guard size.height >= 220, size.width >= minimum * 2 else { return nil }
         if let bookFold {
             let width = size.width - bookFold.upperBound
             return bookFold.lowerBound >= minimum && width >= minimum ? width : nil
         }
         guard size.width >= size.height * 1.3 else { return nil }
+        if let preferred, preferred.isFinite {
+            let range = sidePanelRange(in: size, showsMap: showsMap)
+            return min(max(preferred, range.lowerBound), range.upperBound)
+        }
         return min(420, max(minimum, (size.width * 0.36).rounded()))
+    }
+
+    /// What the desktop keeps beside the trackpad.
+    public static let minimumDesktopWidth = 310.0
+
+    /// How narrow and how wide the trackpad beside the desktop can be dragged. The narrowest is a strip for a
+    /// thumb. The workspaces and a Mac's apps need more, and the trackpad is narrow again without them.
+    public static func sidePanelRange(in size: ViewSize, showsMap: Bool = false) -> ClosedRange<Double> {
+        let least = showsMap ? 240.0 : 68.0
+        return least...max(least, size.width - minimumDesktopWidth)
     }
 
     /// `functionRow`: whether the keys may include esc and F1 to F12. Not where something above the

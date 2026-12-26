@@ -94,6 +94,19 @@ private func cell(of layout: DeckLayout) -> (width: Double, height: Double) {
         #expect(size.width - width >= 310)
     }
 
+    @Test func theTrackpadsEdgeCanBeDraggedWithinLimits() {
+        let size = ViewSize(width: 859, height: 629)
+        #expect(DeckLayout.sidePanelWidth(in: size, preferred: 400) == 400)
+        #expect(DeckLayout.sidePanelWidth(in: size, preferred: 50) == 68)
+        #expect(DeckLayout.sidePanelWidth(in: size, preferred: 50, showsMap: true) == 240)
+        #expect(DeckLayout.sidePanelWidth(in: size, preferred: 400, showsMap: true) == 400)
+        #expect(DeckLayout.sidePanelWidth(in: size, preferred: 5000) == 549)
+        #expect(DeckLayout.sidePanelWidth(in: size, preferred: .nan) == 310)
+        // Past a fold it always has the whole pane, and upright it is below the desktop.
+        #expect(DeckLayout.sidePanelWidth(in: ViewSize(width: 870, height: 800), bookFold: 428..<440, preferred: 320) == 430)
+        #expect(DeckLayout.sidePanelWidth(in: ViewSize(width: 663, height: 942), preferred: 320) == nil)
+    }
+
     @Test func bookPlacesTheTrackpadBeyondTheHingeWhenBothPanesFit() {
         let size = ViewSize(width: 870, height: 800)
         #expect(DeckLayout.sidePanelWidth(in: size, bookFold: 428..<440) == 430)

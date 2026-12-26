@@ -191,6 +191,9 @@ public struct SessionPreferences: Sendable, Hashable {
     /// Display 3); it comes back across the opposite side.
     public var secondaryDisplayEdge: DisplayEdge = .right
 
+    /// The width the person gave the trackpad beside the desktop. `nil` until they drag its edge.
+    public var sidePanelWidth: Double?
+
     public static let pointerSpeedRange: ClosedRange<Double> = 0.5...2.0
 
     public init() {}
@@ -216,6 +219,7 @@ public struct SessionPreferences: Sendable, Hashable {
     private static let controlsCollapsedKey = "session.controlsCollapsed"
     private static let naturalScrollingKey = "input.naturalScrolling"
     private static let pointerSpeedKey = "input.pointerSpeed"
+    private static let sidePanelWidthKey = "session.sidePanelWidth"
     private static let clipboardModeKey = "clipboard.mode"
     private static let accessoryPageKey = "session.accessoryPage"
     private static let zoomModeKey = "session.zoomMode"
@@ -244,6 +248,8 @@ public struct SessionPreferences: Sendable, Hashable {
             let stored = defaults.double(forKey: Self.pointerSpeedKey)
             if stored.isFinite { pointerSpeed = min(max(stored, Self.pointerSpeedRange.lowerBound), Self.pointerSpeedRange.upperBound) }
         }
+        let storedWidth = defaults.double(forKey: Self.sidePanelWidthKey)
+        if storedWidth.isFinite, storedWidth > 0 { sidePanelWidth = storedWidth }
         if let raw = defaults.string(forKey: Self.clipboardModeKey), let mode = ClipboardMode(rawValue: raw) { clipboardMode = mode }
         if let raw = defaults.string(forKey: Self.accessoryPageKey), let page = AccessoryPage(rawValue: raw) { accessoryPage = page }
         switch defaults.string(forKey: Self.zoomModeKey) {
@@ -267,6 +273,7 @@ public struct SessionPreferences: Sendable, Hashable {
         defaults.set(areControlsCollapsed, forKey: Self.controlsCollapsedKey)
         defaults.set(naturalScrolling, forKey: Self.naturalScrollingKey)
         defaults.set(pointerSpeed, forKey: Self.pointerSpeedKey)
+        defaults.set(sidePanelWidth, forKey: Self.sidePanelWidthKey)
         defaults.set(clipboardMode.rawValue, forKey: Self.clipboardModeKey)
         defaults.set(accessoryPage.rawValue, forKey: Self.accessoryPageKey)
         let zoom: String = switch zoomMode {
@@ -340,6 +347,8 @@ public final class SessionUIState {
     public internal(set) var areControlsCollapsed: Bool
     /// Until the first drag, the toolbar follows the system's bar placement.
     public internal(set) var controlStripPosition: ControlStripPosition?
+    /// See ``SessionPreferences/sidePanelWidth``.
+    public internal(set) var sidePanelWidth: Double?
     /// What the person pinned to each kind of desktop's toolbar, for those they have chosen it for.
     var pinned: [DesktopKind: PinnedCommands] = [:]
     /// Insets left for the keyboard and deck. Separate so toolbar layout need not observe every pan.
@@ -360,6 +369,7 @@ public final class SessionUIState {
         isFullScreen = preferences.isFullScreen
         areControlsCollapsed = preferences.areControlsCollapsed
         controlStripPosition = preferences.controlStripPosition
+        sidePanelWidth = preferences.sidePanelWidth
         accessoryPage = preferences.accessoryPage
         viewport.setMode(preferences.zoomMode)
         zoomMode = viewport.mode

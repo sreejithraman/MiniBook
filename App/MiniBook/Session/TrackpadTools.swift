@@ -18,6 +18,8 @@ struct TrackpadTools: View {
     /// Mac's (⌘T floats a window), and the strip has the ones worth a button.
     static func commands(for session: SessionModel, width: CGFloat, hasStrip: Bool) -> [SessionCommand] {
         let slots = Int((width + gap) / (44 + gap))
+        // A narrow trackpad is better off with the height.
+        guard slots >= 2 else { return [] }
         var ids = ["editing.copy", "editing.paste"]
         if !session.showsWorkspaceStrip {
             if slots >= 6 { ids.insert("editing.undo", at: 0) }
@@ -25,7 +27,7 @@ struct TrackpadTools: View {
             ids += more.filter { slots >= $0.0 }.map(\.1)
         }
         return (slots >= 7 && !hasStrip ? [.key(.escape)] : [])
-            + ids.compactMap(ShortcutCatalog.shortcut(withID:)).map(SessionCommand.shortcut) + [.composeText]
+            + ids.compactMap(ShortcutCatalog.shortcut(withID:)).map(SessionCommand.shortcut) + (slots >= 3 ? [.composeText] : [])
     }
 
     var body: some View {
