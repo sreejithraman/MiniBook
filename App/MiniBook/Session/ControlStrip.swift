@@ -75,7 +75,6 @@ struct ControlStrip: View {
         return Group {
             if collapsed {
                 stack(vertical: vertical) {
-                    if session.offersInput { keyboardButton.disabled(!session.acceptsInput) }
                     if session.transfers.hasActivity { StripTransferIndicator(session: session) }
                     end(placement)
                 }
@@ -356,28 +355,6 @@ struct ControlStrip: View {
         case .top: .bottom
         case .bottom: .top
         }
-    }
-
-    /// Collapsed, the keyboard stays in reach. It is where a tap on the handle leaves the finger.
-    private var keyboardButton: some View {
-        let isShown = session.deckPage == .keyboard
-        return Tracked { frame in
-            Button {
-                previousTarget = PreviousTarget(frame: frame.wrappedValue)
-                session.setInputPanel(isShown ? .hidden : .systemKeyboard)
-            } label: {
-                DeckPage.keyboard.glyph
-                    .foregroundStyle(isShown ? accent.glyph : .primary)
-                    .background {
-                        if isShown { ToolbarTile(fill: accent.tile) }
-                    }
-            }
-        }
-        .buttonStyle(StripButtonStyle())
-        .accessibilityLabel(DeckPage.keyboard.title)
-        .accessibilityAddTraits(isShown ? .isSelected : [])
-        .accessibilityHint(isShown ? "Hides this panel" : "Shows this panel")
-        .accessibilityIdentifier(DeckPage.keyboard.controlIdentifier)
     }
 
     /// In the handle's place while a panel is up, as at the end of the row above the keyboard. The

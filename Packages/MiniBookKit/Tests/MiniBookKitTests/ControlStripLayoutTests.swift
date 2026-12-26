@@ -39,7 +39,7 @@ import Testing
         #expect((strip.vertical ? strip.frame.height : strip.frame.width) == 900)
         let handle = layout(edge, in: area, collapsed: true)
         #expect(!handle.isSplit)
-        #expect((handle.vertical ? handle.frame.height : handle.frame.width) == 88)
+        #expect((handle.vertical ? handle.frame.height : handle.frame.width) == 44)
         #expect(handle.frame.midX == area.midX || handle.frame.midY == area.midY)
     }
 
@@ -125,7 +125,7 @@ import Testing
     @Test func aTransferTakesAButtonInTheHandle() {
         var contents = mac
         contents.isTransferring = true
-        #expect(layout(.bottom, in: bounds, collapsed: true, contents: contents).frame.width == 132)
+        #expect(layout(.bottom, in: bounds, collapsed: true, contents: contents).frame.width == 88)
         let open = layout(.bottom, in: phone, contents: contents)
         #expect(open.edge == .bottom && !open.plan.isJoined)
     }
@@ -163,13 +163,13 @@ import Testing
         #expect(gap.contains(strip.frame))
         let handle = layout(.right, in: gap, collapsed: true)
         #expect(handle.edge == .right)
-        #expect(handle.frame.size == CGSize(width: 44, height: 88))
+        #expect(handle.frame.size == CGSize(width: 44, height: 44))
     }
 
     @Test(arguments: [true, false])
-    func collapseLeavesAKeyboardOnlyWhenInputIsAllowed(_ acceptsInput: Bool) {
+    func collapseLeavesOnlyTheWayBack(_ acceptsInput: Bool) {
         let contents = ToolbarContents(computerLength: 150, pageCount: acceptsInput ? 2 : 0)
-        #expect(layout(.bottom, in: bounds, collapsed: true, contents: contents).frame.width == (acceptsInput ? 88 : 44))
+        #expect(layout(.bottom, in: bounds, collapsed: true, contents: contents).frame.width == 44)
     }
 
     @Test func aPanelOpensOnThePicturesSideAndStaysOnScreen() {

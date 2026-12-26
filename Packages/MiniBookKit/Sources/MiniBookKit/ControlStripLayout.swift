@@ -66,8 +66,8 @@ public struct ControlStripLayout: Sendable {
         isCollapsed = collapsed
         let start = min(max(rowStart ?? bounds.minX + rowMargin, bounds.minX), bounds.maxX - ToolbarPlan.button)
         row = CGRect(x: start, y: bounds.minY, width: max(ToolbarPlan.button, bounds.maxX - rowMargin - start), height: bounds.height)
-        // The keyboard and the way back, beside a transfer's progress.
-        let handle = CGFloat((contents.pageCount > 0 ? 2 : 1) + (contents.isTransferring ? 1 : 0)) * ToolbarPlan.button
+        // The way back, beside a transfer's progress.
+        let handle = CGFloat(contents.isTransferring ? 2 : 1) * ToolbarPlan.button
         let least = collapsed ? handle : ToolbarPlan.leastLength(for: contents)
         let side = position.edge.isVertical
         if side && bounds.height < least && row.width > bounds.height {
