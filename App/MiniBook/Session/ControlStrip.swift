@@ -92,7 +92,8 @@ struct ControlStrip: View {
         .frame(width: placement.frame.width, height: placement.frame.height)
         .overlay {
             if let zoomSlider {
-                ZoomTrack(session: session, slider: zoomSlider, vertical: vertical, valueEdge: inward(from: placement.edge))
+                ZoomTrack(session: session, slider: zoomSlider, vertical: vertical, valueEdge: inward(from: placement.edge),
+                          distance: placement.distanceFromDesktop)
             }
         }
         .coordinateSpace(Self.space)
@@ -110,9 +111,12 @@ struct ControlStrip: View {
         .accessibilityIdentifier("control-strip")
         .sensoryFeedback(.impact(weight: .light), trigger: collapseFeedback)
         .position(placement.centre(translation: translation))
+        .onChange(of: translation != .zero && placement.columnEdge != nil) { _, new in session.setToolbarDraggedPastTrackpad(new) }
+        .onDisappear { session.setToolbarDraggedPastTrackpad(false) }
         .animation(reduceMotion ? nil : .snappy(duration: 0.28), value: collapsed)
         .animation(reduceMotion ? nil : .snappy, value: ui.controlStripPosition)
         .animation(reduceMotion ? nil : .snappy, value: placement.isInColumn)
+        .animation(reduceMotion ? nil : .snappy, value: ui.toolbarColumnFraction)
         .animation(reduceMotion ? nil : .snappy, value: ui.inputInsets)
     }
 
@@ -326,8 +330,8 @@ struct ControlStrip: View {
     private func zoomTip(_ placement: ControlStripLayout) -> some View {
         if let zoomFrame, placement.plan.showsZoom, !placement.isCollapsed {
             // Across the screen the control is near the edge, too near for a tip with its arrow in the
-            // middle.
-            TipView(ZoomTip(), arrowEdge: placement.vertical ? tipEdge(placement.edge) : nil)
+            // middle. With the trackpad between them there is nothing beside the tip to point at.
+            TipView(ZoomTip(), arrowEdge: placement.vertical && placement.distanceFromDesktop < 60 ? tipEdge(placement.edge) : nil)
                 .frame(width: 230)
                 .fixedSize(horizontal: false, vertical: true)
                 .environment(\.layoutDirection, layoutDirection)

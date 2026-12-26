@@ -23,7 +23,7 @@ struct GestureGuide: View {
                             instruction("plus.magnifyingglass", "Zoom", "Pinch to zoom the desktop at the pointer.")
                         }
                         instruction("hand.point.up.left", "Drag", "Touch and hold until you feel a tap, then slide your finger. Lift to drop.")
-                        if session.uiState.inputInsets.left > 0 || session.uiState.inputInsets.right > 0 {
+                        if session.uiState.isSidePanelResizable {
                             instruction("arrow.left.and.right", "Change Its Width", "Drag the handle at the edge beside the desktop. Double-tap it for the usual width.")
                         }
                     }

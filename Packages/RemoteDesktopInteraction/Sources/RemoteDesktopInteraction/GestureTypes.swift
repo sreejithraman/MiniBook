@@ -272,8 +272,13 @@ public struct TrackpadInterpreter: GestureInterpreter, Hashable {
         return effects
     }
 
-    /// Stops a pointer that glides on after a flick: something else is about to use it.
-    public mutating func stopGlide() { engine.stopGlide() }
+    /// Stops a pointer that glides on after a flick: something else is about to use it. Returns whether there
+    /// was one.
+    @discardableResult
+    public mutating func stopGlide() -> Bool { engine.stopGlide() }
+
+    /// The next finger has stopped the pointer that another trackpad sent gliding, and does not click.
+    public mutating func catchNextTouch() { engine.catchesNextTouch = true }
 
     public var zoomAnchor: ZoomAnchor {
         get { engine.zoomAnchor }

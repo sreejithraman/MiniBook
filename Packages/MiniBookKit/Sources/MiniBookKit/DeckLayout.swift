@@ -93,7 +93,8 @@ public struct DeckLayout: Sendable, Hashable {
     }
 
     /// The part of a column at the screen's edge, `height` tall, that the camera and the clock leave free
-    /// for a toolbar: the longest one between `occluded`. `nil` if not even a short toolbar fits.
+    /// for a toolbar: the longest one between `occluded`. `nil` if not even the shortest toolbar that has
+    /// every zone fits (``ToolbarPlan/leastLength(for:)``).
     public static func freeSpan(height: Double, occluded: [Range<Double>]) -> Range<Double>? {
         let margin = 12.0, least = 320.0
         var spans: [Range<Double>] = [], y = margin

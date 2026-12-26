@@ -76,6 +76,46 @@ extension Rig {
         #expect(rig.up(50, 50, at: 0.35).pointers.contains { $0.buttons == .primary && $0.position == caught })
     }
 
+    @Test func aTouchCatchesEvenASlowPointer() {
+        var rig = rig()
+        rig.flick(step: 6)
+        var time = 0.1
+        while case _ = rig.runTimers(until: time), !rig.interpreter.isIdle {
+            var tapped = rig
+            tapped.down(50, 50, at: time)
+            #expect(tapped.up(50, 50, at: time + 0.05).pointers.isEmpty && tapped.context.pointer == rig.context.pointer)
+            time += 0.02
+        }
+        #expect(time > 0.4)
+    }
+
+    /// Long enough for a long press, which would right-click, or drag what is under the pointer.
+    @Test func aFingerThatRestsOnceItHasCaughtThePointerPressesNothing() {
+        var rig = rig()
+        rig.flick(step: 6)
+        rig.runTimers(until: 0.1)
+        let caught = rig.context.pointer
+        rig.down(50, 50, at: 0.1)
+        #expect(rig.runTimers(until: 2).isEmpty && rig.interpreter.nextDeadline == nil)
+        var lifted = rig
+        #expect(lifted.up(50, 50, at: 2).isEmpty && lifted.interpreter.isIdle)
+        for n in 1...5 { rig.move(50 + 4 * Double(n), 50, at: 2 + 0.1 * Double(n)) }
+        rig.up(70, 50, at: 2.6)
+        #expect(rig.context.pointer.x > caught.x && rig.log.pointers.allSatisfy { $0.buttons.isEmpty })
+        // The next one can.
+        rig.down(50, 50, at: 3)
+        #expect(rig.runTimers(until: 4).contains(.feedback(.longPress)))
+    }
+
+    @Test func aNudgeAfterAPauseLeavesThePointerWhereItIs() {
+        var rig = rig()
+        rig.down(100, 100, at: 0)
+        for n in 1...5 { rig.move(100 + 10 * Double(n), 100, at: 0.01 * Double(n)) }
+        rig.move(151, 100, at: 0.25)
+        rig.up(151, 100, at: 0.255)
+        #expect(rig.interpreter.isIdle)
+    }
+
     @Test func twoFingersCatchThePointerWithoutARightClick() {
         var rig = rig()
         rig.flick(step: 6)
@@ -112,6 +152,7 @@ extension Rig {
         let lifted = rig.context.pointer
         rig.runTimers(until: 5)
         #expect(rig.context.pointer == lifted && rig.interpreter.isIdle)
+        #expect(rig.log.pointers.allSatisfy { $0.buttons.isEmpty }, "nor is it a right-click")
     }
 
     @Test func aTapOnceThePointerHasStoppedClicks() {

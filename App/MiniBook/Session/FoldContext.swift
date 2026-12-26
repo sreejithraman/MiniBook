@@ -61,10 +61,9 @@ struct FoldContext: Hashable {
     /// The part of that column, `inset` wide, where a toolbar fits, in the coordinates of the whole screen,
     /// `size`. It is as wide as the column. `bottom` is what a panel or a keyboard covers of it.
     func freeColumn(in size: CGSize, inset: CGFloat, isTrailing: Bool, bottom: CGFloat = 0) -> CGRect? {
-        guard let occlusions else { return nil }
         let column = CGRect(x: isTrailing ? size.width - inset : 0, y: 0, width: inset, height: size.height)
         let toolbar = column.insetBy(dx: (inset - ToolbarPlan.button) / 2 - 2, dy: 0)
-        let covered = occlusions.filter { $0.intersects(toolbar) }.map { Double($0.minY)..<Double($0.maxY) }
+        let covered = (occlusions ?? []).filter { $0.intersects(toolbar) }.map { Double($0.minY)..<Double($0.maxY) }
         return DeckLayout.freeSpan(height: size.height - bottom, occluded: covered).map {
             CGRect(x: column.minX, y: $0.lowerBound, width: inset, height: $0.upperBound - $0.lowerBound)
         }
@@ -72,14 +71,12 @@ struct FoldContext: Hashable {
 
     /// The room at each side of a toolbar in a column this wide. The trackpad has the inner one, so that the
     /// margins at its two sides are the same.
-    static func toolbarMargin(inset: CGFloat) -> CGFloat { max(0, (inset - ToolbarPlan.button) / 2) }
+    static func toolbarMargin(inset: CGFloat) -> CGFloat { (inset - ToolbarPlan.button) / 2 }
 
-    /// How far the camera and the clock reach in from the screen's edge between two heights. Where the
-    /// system does not say, all of the column is theirs.
+    /// How far the camera and the clock reach in from the screen's edge between two heights.
     func coveredWidth(in size: CGSize, inset: CGFloat, isTrailing: Bool, from top: CGFloat, to bottom: CGFloat) -> CGFloat {
-        guard let occlusions else { return inset }
         let band = CGRect(x: isTrailing ? size.width - inset : 0, y: top, width: inset, height: max(0, bottom - top))
-        return occlusions.filter { $0.intersects(band) }.map { isTrailing ? size.width - $0.minX : $0.maxX }.max().map { min($0, inset) } ?? 0
+        return (occlusions ?? []).filter { $0.intersects(band) }.map { isTrailing ? size.width - $0.minX : $0.maxX }.max().map { min($0, inset) } ?? 0
     }
 
     /// The context a `-MiniBookFoldOverride` argument stands for, in a container of the given size.

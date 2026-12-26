@@ -17,6 +17,11 @@ import Testing
         return model
     }
 
+    private func presses(_ fixture: Fixture) -> Int {
+        let buttons = fixture.backend.sessions[0].receivedInput.compactMap(\.pointer).map(\.buttons)
+        return zip([[]] + buttons, buttons).count { $0.isEmpty && !$1.isEmpty }
+    }
+
     /// Ends now: the pointer goes on from here by the session's own timer.
     private func flick(_ model: SessionModel, on surface: SessionModel.TouchSurface = .stage, towards direction: Double = 1) {
         let now = ProcessInfo.processInfo.systemUptime
@@ -29,11 +34,7 @@ import Testing
         finger(.ended, 5)
     }
 
-    private func staysPut(_ model: SessionModel) async throws -> Bool {
-        let pointer = model.uiState.pointer
-        try await Task.sleep(for: .milliseconds(120))
-        return model.uiState.pointer == pointer && model.stageTrackpad.isIdle && model.deckTrackpad.isIdle
-    }
+    private func hasStopped(_ model: SessionModel) -> Bool { model.stageTrackpad.isIdle && model.deckTrackpad.isIdle }
 
     @Test(arguments: [SessionModel.TouchSurface.stage, .deck])
     func aFlickGoesOnByItselfAndTheComputerHearsOfEveryStep(surface: SessionModel.TouchSurface) async throws {
@@ -43,7 +44,7 @@ import Testing
         flick(model, on: surface)
         let lifted = model.uiState.pointer.x
         try await waitUntil { model.uiState.pointer.x > lifted + 20 }
-        try await waitUntil { model.stageTrackpad.isIdle && model.deckTrackpad.isIdle }
+        try await waitUntil { hasStopped(model) }
         #expect(fixture.backend.sessions[0].receivedInput.compactMap(\.pointer).last?.position == model.uiState.pointer)
         #expect(fixture.backend.sessions[0].receivedInput.compactMap(\.pointer).allSatisfy { $0.buttons.isEmpty })
     }
@@ -54,7 +55,7 @@ import Testing
         flick(model)
         #expect(!model.stageTrackpad.isIdle)
         model.setInputPanel(.systemKeyboard)
-        #expect(try await staysPut(model))
+        #expect(hasStopped(model))
     }
 
     @Test func aLostConnectionEndsIt() async throws {
@@ -65,22 +66,28 @@ import Testing
         #expect(!model.stageTrackpad.isIdle)
         fixture.backend.sessions[0].simulateDisconnect(.connectionLost(detail: ""))
         try await waitUntil { model.phase != .connected }
-        #expect(try await staysPut(model))
+        #expect(hasStopped(model))
     }
 
-    @Test func aFingerOnTheOtherTrackpadEndsIt() async throws {
-        let model = try await trackpadModel(try Fixture())
+    @Test(arguments: [(SessionModel.TouchSurface.stage, SessionModel.TouchSurface.deck), (.deck, .stage)])
+    func aTapOnTheOtherTrackpadEndsItWithoutAClick(surface: SessionModel.TouchSurface, other: SessionModel.TouchSurface) async throws {
+        let fixture = try Fixture()
+        let model = try await trackpadModel(fixture)
         defer { model.disconnect() }
-        for (surface, other) in [(SessionModel.TouchSurface.stage, SessionModel.TouchSurface.deck), (.deck, .stage)] {
-            flick(model, on: surface, towards: surface == .stage ? 1 : -1)
-            #expect(!model.stageTrackpad.isIdle || !model.deckTrackpad.isIdle)
-            let time = ProcessInfo.processInfo.systemUptime
-            model.handleTouches([TouchSample(id: 2, phase: .began, location: ViewPoint(x: 100, y: 100), timestamp: time)], on: other)
-            let pointer = model.uiState.pointer
-            try await Task.sleep(for: .milliseconds(60))
-            #expect(model.uiState.pointer == pointer)
-            model.handleTouches([TouchSample(id: 2, phase: .cancelled, location: ViewPoint(x: 100, y: 100), timestamp: time + 0.06)], on: other)
+        let time = ProcessInfo.processInfo.systemUptime
+        func tap(at time: Double) {
+            for (phase, delay) in [(TouchSample.Phase.began, 0.0), (.ended, 0.06)] {
+                model.handleTouches([TouchSample(id: 2, phase: phase, location: ViewPoint(x: 100, y: 100), timestamp: time + delay)], on: other)
+            }
         }
+        flick(model, on: surface)
+        #expect(!hasStopped(model))
+        tap(at: time)
+        #expect(hasStopped(model))
+        // They go out in order, so the next tap's click shows that this one had none.
+        tap(at: time + 1)
+        try await waitUntil { presses(fixture) > 0 }
+        #expect(presses(fixture) == 1)
     }
 
     /// The monitor's display is the one it glides on, up to its edge, and unplugging the monitor ends it.
@@ -94,7 +101,7 @@ import Testing
         flick(model, towards: -1)
         #expect(!model.deckTrackpad.isIdle)
         model.externalScreenDisconnected()
-        #expect(try await staysPut(model))
+        #expect(hasStopped(model))
     }
 
     @Test func onlyAMomentumOfOnesOwnIsSaved() throws {

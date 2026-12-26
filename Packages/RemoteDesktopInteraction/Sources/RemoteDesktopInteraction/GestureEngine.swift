@@ -37,8 +37,7 @@ struct GestureEngine: Sendable, Hashable {
     /// with, below which it ends, and above which a touch only catches the pointer and does not click.
     static let glideStartSpeed = 350.0
     static let glideMaximumSpeed = 3000.0
-    static let glideStopSpeed = 15.0
-    static let glideCatchSpeed = 60.0
+    static let glideStopSpeed = 30.0
     /// Shorter than for a scroll, since a pointer that was being placed must stay where it is.
     static let glideMaximumPause = 0.05
     /// The pointer is drawn on this device, where 60 steps a second would show.
@@ -201,6 +200,8 @@ struct GestureEngine: Sendable, Hashable {
     private var lastTap: Tap?
     private var momentum: Momentum?
     private var glide: Glide?
+    /// See ``TrackpadInterpreter/catchNextTouch()``.
+    var catchesNextTouch = false
     private var pendingSecondaryClick: PendingSecondaryClick?
     /// The target the held buttons were pressed on, so they can be released even if it goes away.
     private var pressTarget: PointerTarget?
@@ -257,7 +258,7 @@ struct GestureEngine: Sendable, Hashable {
 
     var nextDeadline: Double? {
         var deadline: Double?
-        if case .pending(let finger) = state {
+        if case .pending(let finger) = state, !finger.catchesGlide {
             deadline = finger.startTime + configuration.longPressDuration
         }
         if case .dragging(let drag) = state, drag.autoPans {
@@ -280,6 +281,7 @@ struct GestureEngine: Sendable, Hashable {
         abandon(&context, &out)
         stopMomentum(&context, &out)
         glide = nil
+        catchesNextTouch = false
         pendingSecondaryClick = nil
         touches.removeAll()
         remainingFinger = nil
@@ -300,8 +302,8 @@ struct GestureEngine: Sendable, Hashable {
             return
         }
         stopMomentum(&context, &out)
-        let catchesGlide = glide.map { $0.velocity.length >= Self.glideCatchSpeed } ?? false
-        glide = nil
+        let catchesGlide = stopGlide() || catchesNextTouch
+        catchesNextTouch = false
         touches[sample.id] = sample.location
         defer { remainingFinger = nil }
 
@@ -325,8 +327,9 @@ struct GestureEngine: Sendable, Hashable {
             }
             state = .pending(finger)
         case .pending(let finger), .moving(let finger):
-            // Two fingers that catch the pointer do not click either.
-            beginTwoFinger(first: finger.id, second: sample.id, time: sample.timestamp, continues: finger.catchesGlide)
+            // Two fingers that catch the pointer do not click either, nor does one that joins a stroke.
+            beginTwoFinger(first: finger.id, second: sample.id, time: sample.timestamp,
+                           continues: finger.catchesGlide || finger.maxTravel > configuration.tapSlop)
         case .longPressed(let finger):
             // It has not pressed anything yet either.
             beginTwoFinger(first: finger.id, second: sample.id, time: sample.timestamp, rested: finger)
@@ -618,7 +621,7 @@ struct GestureEngine: Sendable, Hashable {
 
     private mutating func recogniseLongPress(at time: Double, _ context: inout InteractionContext, _ out: inout [InteractionEffect]) {
         // Written exactly as `nextDeadline` computes it, so advancing to the deadline always fires.
-        guard case .pending(let finger) = state,
+        guard case .pending(let finger) = state, !finger.catchesGlide,
               time >= finger.startTime + configuration.longPressDuration
         else { return }
         lastTap = nil
@@ -672,18 +675,24 @@ struct GestureEngine: Sendable, Hashable {
 
     // MARK: Pointer momentum
 
-    mutating func stopGlide() { glide = nil }
+    /// Whether there was one to stop.
+    @discardableResult
+    mutating func stopGlide() -> Bool {
+        defer { glide = nil }
+        return glide != nil
+    }
 
     private func notePointerVelocity(of finger: inout Finger, delta: ViewVector, elapsed: Double) {
         guard elapsed > 0, delta.length.isFinite else { return }
         let instant = delta * (pointerGain(distance: delta.length, elapsed: elapsed) / elapsed)
-        finger.pointerVelocity = finger.pointerVelocity == .zero ? instant : finger.pointerVelocity * 0.4 + instant * 0.6
+        // A finger that paused starts afresh: a nudge onto a button is no part of the stroke before it.
+        finger.pointerVelocity = finger.pointerVelocity == .zero || elapsed > Self.glideMaximumPause ? instant : finger.pointerVelocity * 0.4 + instant * 0.6
     }
 
     /// The finger that moved the pointer has lifted: after a flick the pointer goes on by itself.
     private mutating func beginGlide(after finger: Finger, time: Double, _ context: InteractionContext) {
         let speed = finger.pointerVelocity.length
-        guard style == .trackpad, configuration.pointerMomentum > 0, touches.isEmpty, context.buttons.isEmpty,
+        guard style == .trackpad, configuration.pointerMomentum > 0, context.buttons.isEmpty,
               let target = context.target,
               time - finger.lastTime <= Self.glideMaximumPause,
               speed.isFinite, speed >= Self.glideStartSpeed
@@ -710,10 +719,8 @@ struct GestureEngine: Sendable, Hashable {
         }
         let elapsed = min(max(time - gliding.lastTick, 0), Self.maximumTick)
         guard elapsed > 0 else { return }
-        // As in `coast`.
-        let x = Self.glideDecayRate / configuration.pointerMomentum * elapsed
-        let decay = 1 / (1 + x + x * x / 2)
-        let perPoint = elapsed * (1 + decay) / 2 / context.viewport.scale
+        let (decay, travel) = Self.decay(at: Self.glideDecayRate / configuration.pointerMomentum, over: elapsed)
+        let perPoint = travel / context.viewport.scale
         let moved = target.clamp(PixelPoint(
             x: context.pointer.x + gliding.velocity.dx * perPoint, y: context.pointer.y + gliding.velocity.dy * perPoint
         ))
@@ -1069,14 +1076,19 @@ struct GestureEngine: Sendable, Hashable {
 
     // MARK: Momentum
 
+    /// What is left of a speed after one tick, and how long it would have taken at full speed to go as far.
+    private static func decay(at rate: Double, over elapsed: Double) -> (left: Double, travel: Double) {
+        // e^(-x) for the small x of one tick, without needing libm.
+        let x = rate * elapsed
+        let left = 1 / (1 + x + x * x / 2)
+        return (left, elapsed * (1 + left) / 2)
+    }
+
     private mutating func coast(at time: Double, _ context: inout InteractionContext, _ out: inout [InteractionEffect]) {
         guard var coasting = momentum else { return }
         let elapsed = min(max(time - coasting.lastTick, 0), Self.maximumTick)
         guard elapsed > 0 else { return }
-        // e^(-x) for the small x of one tick, without needing libm.
-        let x = Self.momentumDecayRate * elapsed
-        let decay = 1 / (1 + x + x * x / 2)
-        let travel = elapsed * (1 + decay) / 2
+        let (decay, travel) = Self.decay(at: Self.momentumDecayRate, over: elapsed)
         let target = context.target ?? coasting.target
         let deltaX = coasting.velocity.dx * travel * coasting.factor
         let deltaY = coasting.velocity.dy * travel * coasting.factor

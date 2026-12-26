@@ -192,12 +192,13 @@ extension XCUIApplication {
         buttons[item.rawValue].firstMatch
     }
 
+    static var isOnDuo: Bool { ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] == "iPhone19,4" }
+
     /// Skips the rest of a test, from its first hardware key on, where no app ever gets one. Later
     /// simulators have to show for themselves whether they still lose them.
     func requireHardwareKeys() throws {
         if #available(iOS 27.2, *) { return }
-        let isDuo = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] == "iPhone19,4"
-        try XCTSkipIf(isDuo, "The iPhone Duo simulator (iOS 27.1) gives apps no hardware keys from a test. What came before them passed.")
+        try XCTSkipIf(Self.isOnDuo, "The iPhone Duo simulator (iOS 27.1) gives apps no hardware keys from a test. What came before them passed.")
     }
 
     /// Types a plain "b" at the remote computer and makes sure it arrived. The simulators lose the

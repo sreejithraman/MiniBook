@@ -9,7 +9,8 @@
   press and slide along these buttons, and lift on the one you want.
   In landscape the trackpad can sit beside the desktop. Drag the handle at its inner edge to make it wider
   or narrower, and double-tap the handle for the usual width.
-  Hold iPhone Duo like a book to put the desktop on one side and the trackpad on the other.
+  Hold iPhone Duo like a book to put the desktop on one side and the trackpad on the other. The fold is
+  then the edge between them.
 - **Use the trackpad.** Tap to click, tap with two fingers to right-click, or slide two fingers
   to scroll. Flick the pointer and it glides on. Touch the trackpad to stop it, and set how far it goes
   with **Pointer Momentum** in Settings. Press the magnifier on the toolbar and slide to zoom around the

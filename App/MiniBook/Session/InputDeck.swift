@@ -50,10 +50,11 @@ struct InputDeck: View {
             let isTrailing = layoutDirection == .leftToRight
             let column = width != nil && session.hasFreeColumn ? fold.columnWidth(of: screen, insets: insets) : nil
             let hasToolbar = session.uiState.isToolbarInColumn
-                && column.flatMap { fold.freeColumn(in: screen, inset: $0, isTrailing: isTrailing) } != nil
+                && column.flatMap { fold.freeColumn(in: screen, inset: $0, isTrailing: isTrailing, bottom: session.uiState.bottomObstruction) } != nil
             let reach = hasToolbar ? 0 : column ?? 0
             // Up to the toolbar, and as near to the bottom of the screen as to its top.
             let extra = hasToolbar ? CGSize(width: FoldContext.toolbarMargin(inset: insets.trailing), height: insets.bottom) : CGSize(width: reach, height: 0)
+            let isResizable = width != nil && division == nil
             let covered = { (top: CGFloat, bottom: CGFloat) in
                 reach == 0 ? 0 : fold.coveredWidth(in: screen, inset: reach, isTrailing: isTrailing, from: top + insets.top, to: bottom + insets.top)
             }
@@ -68,9 +69,11 @@ struct InputDeck: View {
                 } else if let surface {
                     DeckPanel(session: session, surface: surface, reachesEdge: reach > 0, leavesColumn: hasToolbar, covered: covered)
                         .allowsHitTesting(isSettled)
+                        .opacity(session.uiState.isToolbarDraggedPastTrackpad ? 0.3 : 1)
+                        .animation(.easeOut(duration: 0.15), value: session.uiState.isToolbarDraggedPastTrackpad)
                         .frame(width: width.map { $0 + extra.width }, height: height)
                         .overlay(alignment: .leading) {
-                            if let width, division == nil { sideHandle(width: width, range: DeckLayout.sidePanelRange(in: size, showsMap: session.deckPage?.isAboveTrackpad == true)) }
+                            if let width, isResizable { sideHandle(width: width, range: DeckLayout.sidePanelRange(in: size, showsMap: session.deckPage?.isAboveTrackpad == true)) }
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment)
                         .padding(.trailing, -extra.width)
@@ -89,6 +92,7 @@ struct InputDeck: View {
             }
             // The outgoing panel can still change size while sliding away.
             .onChange(of: reserved, initial: true) { _, insets in session.setDeckOverlap(insets) }
+            .onChange(of: isResizable && reserved != .zero, initial: true) { _, new in session.setSidePanelResizable(new) }
         }
         .environment(\.hasFlatKeys, true)
         // Keep the touch guard where the trackpad was while the keyboard slides in.
@@ -139,6 +143,7 @@ private extension InputDeck {
             .accessibilityAdjustableAction { direction in
                 resize(to: Double(width) + (direction == .increment ? 40 : -40))
             }
+            .accessibilityAction(named: "Usual Width") { session.setSidePanelWidth(nil) }
             .accessibilityIdentifier("side-panel-handle")
     }
 }

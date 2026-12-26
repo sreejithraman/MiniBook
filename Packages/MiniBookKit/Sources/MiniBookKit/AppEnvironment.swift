@@ -24,7 +24,7 @@ public struct LaunchOptions: Sendable, Hashable {
     public var scenarioName: String?
     /// `-MiniBookUITestMode`: no animations, fixed clock, seeded in-memory store, silent audio.
     public var isUITestMode = false
-    /// `-MiniBookFoldOverride docked|book`.
+    /// `-MiniBookFoldOverride docked|book|open`.
     public var foldOverride: FoldOverride?
     /// `-MiniBookAutoConnect`: open a session with the first computer at launch (screenshots).
     public var autoConnect = false
