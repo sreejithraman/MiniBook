@@ -270,8 +270,8 @@ public final class SessionModel: Identifiable {
     /// Touch mode, when the remote machine takes fingers as they are: it stands in for
     /// `touchInterpreter`.
     @ObservationIgnored private var directTouch: DirectTouchInterpreter?
-    @ObservationIgnored private var stageTrackpad = TrackpadInterpreter(zoomAnchor: .touchCentroid)
-    @ObservationIgnored private var deckTrackpad = TrackpadInterpreter(zoomAnchor: .pointer)
+    @ObservationIgnored var stageTrackpad = TrackpadInterpreter(zoomAnchor: .touchCentroid)
+    @ObservationIgnored var deckTrackpad = TrackpadInterpreter(zoomAnchor: .pointer)
     /// Which of the deck's touches type and which are the trackpad's while the Mac keyboard is up.
     @ObservationIgnored private var deckTouches = DeckTouchRecognizer()
     @ObservationIgnored private var heldButtons: PointerButtons = []
@@ -2707,6 +2707,18 @@ public final class SessionModel: Identifiable {
         var preferences = SessionPreferences(defaults: savedDefaults)
         preferences.controlStripPosition = position
         preferences.save(to: savedDefaults)
+    }
+
+    /// Settings can change while a session is open behind the library.
+    public func reloadPointerSettings() {
+        guard let savedDefaults else { return }
+        let stored = SessionPreferences(defaults: savedDefaults)
+        inputPreferences.pointerSpeed = stored.pointerSpeed
+        inputPreferences.pointerMomentum = stored.pointerMomentum
+        for trackpad in [\SessionModel.stageTrackpad, \.deckTrackpad] {
+            self[keyPath: trackpad].configuration.pointerSpeed = stored.pointerSpeed
+            self[keyPath: trackpad].configuration.pointerMomentum = stored.pointerMomentum
+        }
     }
 
     public func setFilesPresented(_ presented: Bool) {

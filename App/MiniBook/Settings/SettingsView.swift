@@ -51,6 +51,21 @@ struct SettingsView: View {
                         }
                         .accessibilityValue(preferences.pointerSpeed.formatted(.percent))
                     }
+                    VStack(alignment: .leading) {
+                        HStack {
+                            Text("Pointer Momentum")
+                            Spacer()
+                            Text(preferences.pointerMomentum, format: .percent.precision(.fractionLength(0)))
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                        }
+                        .accessibilityHidden(true)
+                        Slider(value: $preferences.pointerMomentum, in: SessionPreferences.pointerMomentumRange, step: 0.1) {
+                            Text("Pointer Momentum")
+                        }
+                        .accessibilityValue(preferences.pointerMomentum.formatted(.percent.precision(.fractionLength(0))))
+                        .accessibilityIdentifier("pointer-momentum")
+                    }
                     Picker("Secondary Display Position", selection: $preferences.secondaryDisplayEdge) {
                         ForEach(DisplayEdge.allCases, id: \.self) { edge in
                             Text(edge.title).tag(edge)
@@ -140,6 +155,7 @@ struct SettingsView: View {
                 stored.defaultInputPanel = new.defaultInputPanel
                 stored.naturalScrolling = new.naturalScrolling
                 stored.pointerSpeed = new.pointerSpeed
+                stored.pointerMomentum = new.pointerMomentum
                 stored.secondaryDisplayEdge = new.secondaryDisplayEdge
                 stored.clipboardMode = new.clipboardMode
                 stored.startsPictureInPicture = new.startsPictureInPicture

@@ -95,6 +95,7 @@ struct SessionScreen: View {
             UIApplication.shared.isIdleTimerDisabled = connected
         }
         .onAppear {
+            session.reloadPointerSettings()
             session.onFeedback = { [haptics] in haptics.play($0) }
             ExternalDisplayController.shared.sessionAppeared(session)
         }

@@ -366,6 +366,18 @@ import Testing
         #expect(next.uiState.areControlsCollapsed)
     }
 
+    @Test func pointerMomentumIsHeldInRangeAndReachesAnOpenSession() throws {
+        let fixture = try Fixture()
+        fixture.defaults.set(9.0, forKey: "input.pointerMomentum")
+        #expect(SessionPreferences(defaults: fixture.defaults).pointerMomentum == 2)
+        let model = fixture.makeModel()
+        #expect(model.stageTrackpad.configuration.pointerMomentum == 2)
+        fixture.defaults.set(0.5, forKey: "input.pointerMomentum")
+        model.reloadPointerSettings()
+        #expect(model.stageTrackpad.configuration.pointerMomentum == 0.5)
+        #expect(model.deckTrackpad.configuration.pointerMomentum == 0.5 && model.deckTrackpad.configuration.forwardsGestures)
+    }
+
     @Test func muteIsRemembered() throws {
         let fixture = try Fixture()
         fixture.makeModel().setAudioMuted(true)

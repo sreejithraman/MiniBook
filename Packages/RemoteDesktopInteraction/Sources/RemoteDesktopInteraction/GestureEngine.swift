@@ -30,6 +30,19 @@ struct GestureEngine: Sendable, Hashable {
     static let momentumStopSpeed = 12.0
     /// A finger that rested this long before lifting was stopping, not flicking.
     static let momentumMaximumPause = 0.1
+    /// A gliding pointer slows down sooner than a scroll: it is aimed at something. It travels its speed
+    /// at lift divided by this, times ``GestureConfiguration/pointerMomentum``.
+    static let glideDecayRate = 5.5
+    /// Pointer speeds, in view points per second: needed at lift for a glide to start, the most it starts
+    /// with, below which it ends, and above which a touch only catches the pointer and does not click.
+    static let glideStartSpeed = 350.0
+    static let glideMaximumSpeed = 3000.0
+    static let glideStopSpeed = 15.0
+    static let glideCatchSpeed = 60.0
+    /// Shorter than for a scroll, since a pointer that was being placed must stay where it is.
+    static let glideMaximumPause = 0.05
+    /// The pointer is drawn on this device, where 60 steps a second would show.
+    static let glideTickInterval = 1.0 / 120.0
 
     // MARK: State
 
@@ -42,6 +55,10 @@ struct GestureEngine: Sendable, Hashable {
         var maxTravel = 0.0
         /// Landed soon enough after a tap to be the second half of a double tap.
         var followsTap = false
+        /// Landed on a gliding pointer: a tap then only stops it.
+        var catchesGlide = false
+        /// How fast it moves the pointer on screen, view points per second, smoothed. Trackpad only.
+        var pointerVelocity = ViewVector.zero
     }
 
     private struct Drag: Sendable, Hashable {
@@ -137,6 +154,16 @@ struct GestureEngine: Sendable, Hashable {
         var lastTick: Double
     }
 
+    /// The pointer moving on by itself after a flick.
+    private struct Glide: Sendable, Hashable {
+        /// View points per second.
+        var velocity: ViewVector
+        var display: DisplayID
+        /// Where it left the pointer. Anywhere else, and something else has moved it.
+        var pointer: PixelPoint
+        var lastTick: Double
+    }
+
     private enum State: Sendable, Hashable {
         case idle
         /// One finger down, nothing decided yet. The long-press timer is running.
@@ -165,6 +192,7 @@ struct GestureEngine: Sendable, Hashable {
     private var state = State.idle
     private var lastTap: Tap?
     private var momentum: Momentum?
+    private var glide: Glide?
     private var pendingSecondaryClick: PendingSecondaryClick?
     /// The target the held buttons were pressed on, so they can be released even if it goes away.
     private var pressTarget: PointerTarget?
@@ -212,6 +240,7 @@ struct GestureEngine: Sendable, Hashable {
         recogniseLongPress(at: time, &context, &out)
         autoPan(at: time, &context, &out)
         coast(at: time, &context, &out)
+        glide(at: time, &context, &out)
         if let pending = pendingSecondaryClick, time >= pending.tapTime + configuration.doubleTapInterval {
             firePendingSecondaryClick(&context, &out)
         }
@@ -229,6 +258,9 @@ struct GestureEngine: Sendable, Hashable {
         if let momentum {
             deadline = min(deadline ?? .infinity, momentum.lastTick + Self.tickInterval)
         }
+        if let glide {
+            deadline = min(deadline ?? .infinity, glide.lastTick + Self.glideTickInterval)
+        }
         if let pending = pendingSecondaryClick {
             deadline = min(deadline ?? .infinity, pending.tapTime + configuration.doubleTapInterval)
         }
@@ -239,6 +271,7 @@ struct GestureEngine: Sendable, Hashable {
         var out: [InteractionEffect] = []
         abandon(&context, &out)
         stopMomentum(&context, &out)
+        glide = nil
         pendingSecondaryClick = nil
         touches.removeAll()
         state = .idle
@@ -246,7 +279,7 @@ struct GestureEngine: Sendable, Hashable {
     }
 
     var isIdle: Bool {
-        state == .idle && momentum == nil && touches.isEmpty && pendingSecondaryClick == nil
+        state == .idle && momentum == nil && glide == nil && touches.isEmpty && pendingSecondaryClick == nil
     }
 
     // MARK: Touch phases
@@ -258,6 +291,8 @@ struct GestureEngine: Sendable, Hashable {
             return
         }
         stopMomentum(&context, &out)
+        let catchesGlide = glide.map { $0.velocity.length >= Self.glideCatchSpeed } ?? false
+        glide = nil
         touches[sample.id] = sample.location
 
         switch state {
@@ -271,7 +306,8 @@ struct GestureEngine: Sendable, Hashable {
                 start: sample.location,
                 startTime: sample.timestamp,
                 last: sample.location,
-                lastTime: sample.timestamp
+                lastTime: sample.timestamp,
+                catchesGlide: catchesGlide
             )
             if let tap = lastTap, sample.timestamp - tap.time <= configuration.doubleTapInterval {
                 finger.followsTap = style == .trackpad
@@ -342,6 +378,7 @@ struct GestureEngine: Sendable, Hashable {
                 if finger.followsTap {
                     beginDrag(finger: finger, time: sample.timestamp, &context, &out)
                 } else {
+                    notePointerVelocity(of: &finger, delta: delta, elapsed: elapsed)
                     state = .moving(finger)
                 }
                 movePointer(by: delta, elapsed: elapsed, &context, &out)
@@ -356,6 +393,7 @@ struct GestureEngine: Sendable, Hashable {
             finger.maxTravel = max(finger.maxTravel, sample.location.distance(to: finger.start))
             finger.last = sample.location
             finger.lastTime = sample.timestamp
+            if style == .trackpad { notePointerVelocity(of: &finger, delta: delta, elapsed: elapsed) }
             state = .moving(finger)
             switch style {
             case .touch:
@@ -410,13 +448,18 @@ struct GestureEngine: Sendable, Hashable {
         switch state {
         case .pending(let finger) where finger.id == sample.id:
             state = .idle
-            tap(finger, time: sample.timestamp, &context, &out)
+            if finger.catchesGlide {
+                lastTap = nil
+            } else {
+                tap(finger, time: sample.timestamp, &context, &out)
+            }
 
         case .moving(let finger) where finger.id == sample.id:
             // A finger that moved the pointer was pointing, however short and quick its stroke: only
             // a touch that stayed put is a tap. Otherwise every nudge of the pointer would click, and
             // the next stroke would drag.
             state = .idle
+            beginGlide(after: finger, time: sample.timestamp, context)
 
         case .panning(let id, _) where id == sample.id:
             state = .idle
@@ -578,10 +621,7 @@ struct GestureEngine: Sendable, Hashable {
         }
         let distance = delta.length
         guard distance > 0, distance.isFinite else { return }
-        var gain = configuration.pointerSpeed
-        if configuration.pointerAcceleration, elapsed > 0 {
-            gain *= Self.acceleration(forSpeed: distance / elapsed)
-        }
+        let gain = pointerGain(distance: distance, elapsed: elapsed)
         // Finger points become on-screen points, so the cursor tracks the finger at any zoom.
         let perPoint = gain / context.viewport.scale
         let wanted = PixelPoint(x: context.pointer.x + delta.dx * perPoint, y: context.pointer.y + delta.dy * perPoint)
@@ -597,10 +637,75 @@ struct GestureEngine: Sendable, Hashable {
         }
     }
 
+    /// How much further than the finger the pointer goes on screen.
+    private func pointerGain(distance: Double, elapsed: Double) -> Double {
+        guard configuration.pointerAcceleration, elapsed > 0 else { return configuration.pointerSpeed }
+        return configuration.pointerSpeed * Self.acceleration(forSpeed: distance / elapsed)
+    }
+
     /// 1 up to 150 pt/s, rising linearly to 3 at 1500 pt/s.
     static func acceleration(forSpeed speed: Double) -> Double {
         guard speed.isFinite else { return 1 }
         return 1 + 2 * min(max((speed - 150) / 1350, 0), 1)
+    }
+
+    // MARK: Pointer momentum
+
+    private func notePointerVelocity(of finger: inout Finger, delta: ViewVector, elapsed: Double) {
+        guard elapsed > 0, delta.length.isFinite else { return }
+        let instant = delta * (pointerGain(distance: delta.length, elapsed: elapsed) / elapsed)
+        finger.pointerVelocity = finger.pointerVelocity == .zero ? instant : finger.pointerVelocity * 0.4 + instant * 0.6
+    }
+
+    /// The finger that moved the pointer has lifted: after a flick the pointer goes on by itself.
+    private mutating func beginGlide(after finger: Finger, time: Double, _ context: InteractionContext) {
+        let speed = finger.pointerVelocity.length
+        guard style == .trackpad, configuration.pointerMomentum > 0, touches.isEmpty, context.buttons.isEmpty,
+              let target = context.target,
+              time - finger.lastTime <= Self.glideMaximumPause,
+              speed.isFinite, speed >= Self.glideStartSpeed
+        else { return }
+        glide = Glide(
+            velocity: finger.pointerVelocity * min(Self.glideMaximumSpeed / speed, 1),
+            display: target.display, pointer: context.pointer, lastTick: time
+        )
+    }
+
+    /// Unlike a finger, a glide stops at the edge of the display: only a push goes on to the next one.
+    private mutating func glide(at time: Double, _ context: inout InteractionContext, _ out: inout [InteractionEffect]) {
+        guard var gliding = glide else { return }
+        guard configuration.pointerMomentum > 0 else {
+            glide = nil
+            return
+        }
+        // A mouse or another trackpad has taken over, or the display has gone.
+        guard let target = context.target, target.display == gliding.display,
+              context.pointer == gliding.pointer, context.buttons.isEmpty
+        else {
+            glide = nil
+            return
+        }
+        let elapsed = min(max(time - gliding.lastTick, 0), Self.maximumTick)
+        guard elapsed > 0 else { return }
+        // As in `coast`.
+        let x = Self.glideDecayRate / configuration.pointerMomentum * elapsed
+        let decay = 1 / (1 + x + x * x / 2)
+        let perPoint = elapsed * (1 + decay) / 2 / context.viewport.scale
+        let moved = target.clamp(PixelPoint(
+            x: context.pointer.x + gliding.velocity.dx * perPoint, y: context.pointer.y + gliding.velocity.dy * perPoint
+        ))
+        guard moved != context.pointer else {
+            glide = nil
+            return
+        }
+        point(moved, buttons: [], &context, &out)
+        if context.viewport.reveal(context.pointer) != .zero {
+            out.append(.viewportChanged)
+        }
+        gliding.velocity = gliding.velocity * decay
+        gliding.pointer = context.pointer
+        gliding.lastTick = time
+        glide = gliding.velocity.length < Self.glideStopSpeed ? nil : gliding
     }
 
     // MARK: Two fingers

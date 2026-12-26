@@ -151,6 +151,9 @@ public struct GestureConfiguration: Sendable, Hashable {
     public var pointerAcceleration = true
     /// Keep scrolling after a flick.
     public var momentum = true
+    /// Trackpad mode: how far the pointer glides on after a finger that lifts while still moving. 1 is the
+    /// usual distance, 2 twice that, and 0 stops it with the finger.
+    public var pointerMomentum = 0.0
     /// Trackpad mode: how far a finger travels before the pointer starts to follow it. Smaller than
     /// ``tapSlop`` so small, slow corrections are possible.
     public var pointerMoveSlop = 4.0
@@ -172,7 +175,7 @@ public struct GestureConfiguration: Sendable, Hashable {
 /// ``advance(to:context:)`` at (or after) that time. Apply the returned effects in order.
 public protocol GestureInterpreter: Sendable {
     mutating func handle(_ samples: [TouchSample], context: inout InteractionContext) -> [InteractionEffect]
-    /// Runs timers: long-press recognition, edge auto-pan while dragging, scroll momentum.
+    /// Runs timers: long-press recognition, edge auto-pan while dragging, scroll and pointer momentum.
     mutating func advance(to time: Double, context: inout InteractionContext) -> [InteractionEffect]
     /// When ``advance(to:context:)`` must next be called; `nil` when nothing is pending.
     var nextDeadline: Double? { get }
