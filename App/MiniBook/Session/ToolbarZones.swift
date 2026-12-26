@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import MiniBookKit
+import RemoteDesktopCore
 import RemoteDesktopInteraction
 import SwiftUI
 import UIKit
@@ -498,10 +499,11 @@ struct PinnedKeysButton: View {
 
     var body: some View {
         let keys = SessionCommand.pinnedKeys
-        PinnedZoneButton(session: session, isEnabled: isEnabled) { isOpen = true } label: { ControlStripGlyph(systemImage: keys.systemImage ?? "") }
+        let symbol = keys.systemImage(on: session.commandContext.desktop) ?? ""
+        PinnedZoneButton(session: session, isEnabled: isEnabled) { isOpen = true } label: { ControlStripGlyph(systemImage: symbol) }
             .accessibilityLabel(keys.title)
             .accessibilityHint("Shows the keys there is no room for")
-            .accessibilityShowsLargeContentViewer { Label(keys.title, systemImage: keys.systemImage ?? "") }
+            .accessibilityShowsLargeContentViewer { Label(keys.title, systemImage: symbol) }
             .accessibilityIdentifier(keys.identifier() ?? "")
             .popover(isPresented: $isOpen) {
                 panel.onDisappear {
@@ -533,11 +535,16 @@ struct PinnedKeysButton: View {
         let isOn = session.isOn(command)
         let title = session.title(of: command)
         let layout = isLarge ? AnyLayout(HStackLayout(spacing: 12)) : AnyLayout(VStackLayout(spacing: 4))
+        let isEnabled = SessionCommandCatalog.isEnabled(command, in: session.commandContext)
+        // A key may be wanted again, or held to repeat, so it is read from when the finger lands.
+        var held: KeyCode?
+        if case .key(let key) = command, key.modifier == nil, key != .capsLock { held = key }
         return Button {
-            // A key may be wanted again. Anything else has changed what is on screen.
+            guard held == nil else { return }
             if case .key = command {
                 session.press(command, shownOn: isOn)
             } else {
+                // Anything else has changed what is on screen.
                 chosen = (command, isOn)
                 isOpen = false
             }
@@ -556,9 +563,33 @@ struct PinnedKeysButton: View {
             .contentShape(.rect)
         }
         .buttonStyle(StripButtonStyle())
-        .disabled(!SessionCommandCatalog.isEnabled(command, in: session.commandContext))
+        .modifier(HeldKey(session: session, key: held, isEnabled: isEnabled) { session.press(command, shownOn: isOn) })
+        .disabled(!isEnabled)
         .accessibilityLabel(title)
         .accessibilityAddTraits(isOn ? .isSelected : [])
         .accessibilityIdentifier(command.pinnedIdentifier)
+    }
+}
+
+/// Has a button press a key for as long as a finger is on it, as the keys above the keyboard do.
+/// Without a key the button is left as it is.
+private struct HeldKey: ViewModifier {
+    let session: SessionModel
+    let key: KeyCode?
+    let isEnabled: Bool
+    /// Presses the key without a finger on it, as VoiceOver does.
+    let press: () -> Void
+
+    func body(content: Content) -> some View {
+        if let key {
+            content
+                .gesture(KeyTouch { phase in
+                    if isEnabled || phase != .began { session.touchAccessoryKey(key, phase) }
+                })
+                .accessibilityAction { press() }
+                .onDisappear { session.touchAccessoryKey(key, .cancelled) }
+        } else {
+            content
+        }
     }
 }

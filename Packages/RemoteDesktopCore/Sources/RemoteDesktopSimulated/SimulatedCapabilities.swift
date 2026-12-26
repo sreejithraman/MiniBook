@@ -10,6 +10,7 @@ public enum SimulationError: Error, Sendable, Hashable {
     case tooManyDisplays(maximum: Int)
     case displayTooSmall(minimum: PixelSize)
     case unknownDisplay
+    case displayChangeRefused
     case noSuchFile(String)
     case sessionEnded
 }
@@ -93,6 +94,8 @@ struct SimulatedClipboard: ClipboardSync {
 struct SimulatedDisplayConfiguration: DisplayConfiguration {
     let core: SimulatedSessionCore
 
+    var openedAsAsked: Bool { !core.scenario.ignoresOpeningDisplays }
+
     var limits: DisplayConfigurationLimits {
         DisplayConfigurationLimits(
             maximumVirtualDisplays: core.info.mode == .highPerformance ? core.scenario.maximumVirtualDisplays : 0,
@@ -103,7 +106,12 @@ struct SimulatedDisplayConfiguration: DisplayConfiguration {
     }
 
     func setVirtualDisplays(_ requests: [VirtualDisplayRequest]) async throws {
-        core.shared.withLock { $0.requestedDisplays.append(requests) }
+        let isRefused = core.shared.withLock { shared in
+            shared.requestedDisplays.append(requests)
+            defer { shared.refusesNextDisplayChange = false }
+            return shared.refusesNextDisplayChange
+        }
+        if isRefused { throw SimulationError.displayChangeRefused }
         let limits = limits
         guard requests.count <= limits.maximumVirtualDisplays, !requests.isEmpty else {
             throw SimulationError.tooManyDisplays(maximum: limits.maximumVirtualDisplays)
@@ -116,7 +124,7 @@ struct SimulatedDisplayConfiguration: DisplayConfiguration {
         let displays = requests.enumerated().map { index, request in
             SimulationScenario.Display(
                 name: index == 0 ? String(localized: "Virtual Display", bundle: #bundle) : String(localized: "Virtual Display #\(index + 1)", bundle: #bundle),
-                pixelSize: PixelSize(
+                pixelSize: core.scenario.fixedVirtualPixelSize ?? PixelSize(
                     width: min(request.pointSize.width * request.scale, limits.maximumPixelSize.width),
                     height: min(request.pointSize.height * request.scale, limits.maximumPixelSize.height)
                 ),

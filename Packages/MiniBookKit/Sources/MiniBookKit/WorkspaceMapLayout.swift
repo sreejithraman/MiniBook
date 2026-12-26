@@ -114,6 +114,26 @@ public struct WorkspaceMapLayout: Sendable, Hashable {
         width - numberWidth - headerReserve - layoutWidth >= (windows > 1 ? moreWidth : 0)
     }
 
+    /// Where a card has the button for the windows put away.
+    public enum AwayPlace: Sendable {
+        /// Beside the number, as long as both have room.
+        case header
+        /// Under the windows.
+        case bottom
+        /// Beside the number, as small as it can be: a window would have no room above it.
+        case tightHeader
+    }
+
+    public static func awayPlace(in card: ViewSize, windows: Int) -> AwayPlace {
+        if card.width >= numberWidth + awayWidth { return .header }
+        return windows == 0 || card.height - 2 * headerHeight - padding >= minimumTile.height ? .bottom : .tightHeader
+    }
+
+    /// The room in the header for the button for the windows put away.
+    public static let awayWidth = 44.0
+    /// The room for a number of two digits beside the smallest such button.
+    public static let tightNumberWidth = 26.0
+
     /// - Parameters:
     ///   - headerReserve: What the card's header has at its end.
     ///   - numberWidth: What it has at its start.

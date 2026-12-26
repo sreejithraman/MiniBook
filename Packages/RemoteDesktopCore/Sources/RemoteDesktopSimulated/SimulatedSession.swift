@@ -158,6 +158,11 @@ public final class SimulatedSession: RemoteSession {
     public func answerDisplayChange() async {
         await core.engine.answerReconfiguration()
     }
+
+    /// The next request for displays fails and leaves the ones there are.
+    public func refuseNextDisplayChange() {
+        core.shared.withLock { $0.refusesNextDisplayChange = true }
+    }
 }
 
 /// Shared state and plumbing of a simulated session. Capability objects and the render engine hold
@@ -173,6 +178,7 @@ final class SimulatedSessionCore: Sendable, InputSink {
         var isTakingInput = true
         var performedActions: [RemoteAction] = []
         var requestedDisplays: [[VirtualDisplayRequest]] = []
+        var refusesNextDisplayChange = false
         var remoteClipboard: [ClipboardItem] = []
         var clipboardChangeCount: UInt64 = 0
         var controlMode: ControlMode = .control
@@ -240,7 +246,8 @@ final class SimulatedSessionCore: Sendable, InputSink {
             displays = requests.prefix(scenario.maximumVirtualDisplays).enumerated().map { index, request in
                 SimulationScenario.Display(
                     name: index == 0 ? String(localized: "Virtual Display", bundle: #bundle) : String(localized: "Virtual Display #\(index + 1)", bundle: #bundle),
-                    pixelSize: PixelSize(width: request.pointSize.width * request.scale, height: request.pointSize.height * request.scale),
+                    pixelSize: scenario.fixedVirtualPixelSize ?? (scenario.ignoresOpeningDisplays ? PixelSize(width: 3840, height: 2160)
+                        : PixelSize(width: request.pointSize.width * request.scale, height: request.pointSize.height * request.scale)),
                     scale: Double(request.scale),
                     isHDR: request.wantsHDR && scenario.makesHDRDisplays
                 )

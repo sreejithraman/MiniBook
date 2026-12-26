@@ -255,6 +255,25 @@ private func plain() -> GestureConfiguration {
         #expect(rig.context.buttons.isEmpty)
     }
 
+    /// The button is down from the double tap's second touch on, and other fingers change nothing.
+    @Test func aSecondFingerDuringATapAndDragChangesNothing() {
+        var rig = Rig(TrackpadInterpreter())
+        rig.down(0, 100, 100, at: 0)
+        rig.up(0, 100, 100, at: 0.08)
+        rig.down(0, 100, 100, at: 0.2)
+        rig.move(0, 120, 100, at: 0.25)
+        #expect(rig.context.buttons == .primary)
+        rig.down(1, 200, 100, at: 0.3)
+        rig.move(1, 260, 100, at: 0.35)
+        rig.up(1, 260, 100, at: 0.4)
+        rig.move(0, 140, 100, at: 0.45)
+        #expect(rig.context.buttons == .primary)
+        #expect(rig.log.scrolls.isEmpty && !rig.log.changesViewport)
+        rig.up(0, 140, 100, at: 0.5)
+        #expect(rig.context.buttons.isEmpty)
+        #expect(rig.interpreter.isIdle)
+    }
+
     @Test func slowSmallMovementDoesNotBecomeALongPress() {
         var rig = Rig(TrackpadInterpreter(configuration: plain()))
         rig.down(100, 100, at: 0)

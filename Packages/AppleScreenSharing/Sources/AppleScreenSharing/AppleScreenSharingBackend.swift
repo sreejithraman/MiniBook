@@ -819,6 +819,8 @@ final class ARDDisplayConfiguration: DisplayConfiguration {
         )
     }
 
+    var openedAsAsked: Bool { core?.shared.withLock { !$0.fellBackToOpeningDisplays } ?? true }
+
     func setVirtualDisplays(_ requests: [VirtualDisplayRequest]) async throws {
         try await engine.setVirtualDisplays(requests)
     }

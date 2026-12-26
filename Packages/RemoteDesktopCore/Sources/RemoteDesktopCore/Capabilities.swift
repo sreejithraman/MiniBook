@@ -286,10 +286,17 @@ public struct DisplayConfigurationLimits: Sendable, Hashable {
 
 public protocol DisplayConfiguration: Sendable {
     var limits: DisplayConfigurationLimits { get }
+    /// Whether the session's first virtual displays are the computer's answer to what was asked for as it
+    /// connected, rather than ones asked for in their place when no answer came.
+    var openedAsAsked: Bool { get }
     /// Replaces the session's virtual displays. Returns once the new layout is live. Rapid calls are
     /// coalesced: only the most recent request is guaranteed to be applied.
     func setVirtualDisplays(_ requests: [VirtualDisplayRequest]) async throws
     func selectPhysicalDisplays(_ selection: PhysicalDisplaySelection) async throws
+}
+
+extension DisplayConfiguration {
+    public var openedAsAsked: Bool { true }
 }
 
 // MARK: - Quality

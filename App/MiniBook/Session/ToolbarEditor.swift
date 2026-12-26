@@ -40,7 +40,11 @@ struct ToolbarEditor: View {
                 } header: {
                     Text("On the Toolbar")
                 } footer: {
-                    Text("Where there’s less room, the last ones move behind the ⌘ button first.")
+                    if context.desktop == .omarchy {
+                        Text("Where there’s less room, the last ones move behind the Keys button first.")
+                    } else {
+                        Text("Where there’s less room, the last ones move behind the ⌘ button first.")
+                    }
                 }
                 Section {
                     Button("Record Shortcut…", systemImage: "record.circle") { isRecording = true }
