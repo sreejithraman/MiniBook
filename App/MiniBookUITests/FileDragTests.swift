@@ -15,9 +15,9 @@ final class FileDragTests: XCTestCase {
     }
 
     @MainActor
-    func testFilesDraggedOnTheComputerAreCopiedByLettingGoOverTheWell() {
+    private func copyFiles(extra: [String] = []) -> XCUIApplication {
         // In this scenario the simulated Mac picks two files up by itself a moment after connecting.
-        let app = XCUIApplication.minibook(scenario: "remote-drag", autoConnect: true)
+        let app = XCUIApplication.minibook(scenario: "remote-drag", autoConnect: true, extra: extra)
         app.remoteDisplay.waitToExist()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
         let device = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
@@ -32,7 +32,29 @@ final class FileDragTests: XCTestCase {
         let target = well.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         start.press(forDuration: 0.8, thenDragTo: target, withVelocity: .slow, thenHoldForDuration: 1.5)
         XCTAssertTrue(well.waitForNonExistence(timeout: 5))
+        return app
+    }
 
+    @MainActor
+    func testNothingLeavesRoomOnlyForProgressAndExpandDuringACopy() {
+        let app = copyFiles(extra: ["-session.controlsCollapsed", "YES", "-toolbar.kept.mac", "nothing"])
+        let progress = app.buttons["transfer-indicator"].waitToExist()
+        let expand = app.buttons["expand-controls"].waitToExist()
+        let strip = app.element("control-strip")
+        strip.waitForFrame("progress and expand") { $0.width == 88 && $0.height == 44 }
+        let centre = CGVector(dx: 0.5, dy: 0.5)
+        progress.coordinate(withNormalizedOffset: centre).withOffset(CGVector(dx: -40, dy: 0)).tap()
+        XCTAssertTrue(progress.exists)
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 clicks"))
+        XCTAssertTrue(progress.waitForNonExistence(timeout: 20))
+        strip.waitForFrame("only expand") { $0.width == 44 && $0.height == 44 }
+        expand.coordinate(withNormalizedOffset: centre).withOffset(CGVector(dx: -40, dy: 0)).tap()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "2 clicks"))
+    }
+
+    @MainActor
+    func testFilesDraggedOnTheComputerAreCopiedByLettingGoOverTheWell() {
+        let app = copyFiles()
         // The narrowest phone's toolbar has no room for the progress. Files is in More there.
         if app.frame.width > 320 { app.buttons["transfer-indicator"].waitToExist() }
         app.tapSessionControl("open-files")

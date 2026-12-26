@@ -30,17 +30,23 @@ public enum ToolbarButton: Hashable, Sendable, Identifiable {
 }
 
 extension SessionModel {
+    public var hasDesktopZone: Bool { offersInput && desktopKind != .other }
+
     /// All the buttons, including the ones that only fit on a longer edge.
     public var toolbarButtons: [ToolbarButton] {
         guard offersInput else { return [.nothing] }
         var buttons: [ToolbarButton] = [.nothing]
         buttons += deckPages.map(ToolbarButton.page)
-        if desktopKind != .other { buttons.append(.desktop) }
+        if hasDesktopZone { buttons.append(.desktop) }
         if hasPasteMenu { buttons.append(.pasteMenu) }
         buttons += [.touchMode, .connection]
         if layout.displays.count > 1 { buttons.append(.view) }
         buttons += [.zoom, .more]
-        let pins = SessionCommandCatalog.pinnedCommands(in: commandContext)
+        // Even on the laptop row, the picker configures the floating toolbar.
+        var context = commandContext
+        context.commandsBelow = []
+        context.isDeckDocked = false
+        let pins = SessionCommandCatalog.pinnedCommands(in: context)
         if !pins.isEmpty { buttons.append(.keys) }
         buttons += pins.map(ToolbarButton.pinned)
         return buttons
@@ -140,11 +146,11 @@ public struct ToolbarPlan: Sendable, Hashable {
     static let fewestPinned = 3
 
     /// The visible button to move from or back to, including a menu holding an overflowed action.
-    public func origin(of button: ToolbarButton, pins: [SessionCommand]) -> ToolbarButton {
+    public func origin(of button: ToolbarButton, in contents: ToolbarContents, pins: [SessionCommand]) -> ToolbarButton {
         switch button {
         case .pinned(let command) where !pins.prefix(pinnedCount).contains(command): showsKeys ? .keys : .more
         case .keys where !showsKeys: pinnedCount > 0 ? pins.first.map(ToolbarButton.pinned) ?? .more : .more
-        case .page(let page) where page.isAboveTrackpad && !showsDesktopPage: .desktop
+        case .page(let page) where page.isAboveTrackpad && !showsDesktopPage: contents.desktopLength == nil ? .more : .desktop
         case .connection where !showsComputer, .view where !showsDisplays, .zoom where !showsZoom, .touchMode where !showsTouchMode: .more
         default: button
         }

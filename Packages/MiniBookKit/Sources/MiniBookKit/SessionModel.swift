@@ -2833,8 +2833,8 @@ public final class SessionModel: Identifiable {
     }
 
     public func resetToolbar() {
-        resetPinnedCommands()
         setKeptButton(.page(.keyboard))
+        resetPinnedCommands()
     }
 
     private func choosePins(_ pinned: PinnedCommands?) {

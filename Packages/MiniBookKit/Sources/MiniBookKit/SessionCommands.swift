@@ -835,7 +835,7 @@ extension SessionModel {
         return SessionCommandContext(
             desktop: desktopKind, capabilities: capabilities, whenConnected: whenConnected, remoteActions: features.remoteActions,
             isWindowed: uiState.isWindowed, isDeckDocked: uiState.isDeckDocked,
-            canCollapseControls: uiState.canCollapseControls && deckPage != nil,
+            canCollapseControls: uiState.canCollapseControls && !uiState.areControlsCollapsed && deckPage != nil,
             accessoryPage: uiState.accessoryPage, isTransferring: transfers.hasActivity, desktopPage: desktopPage,
             pinned: uiState.pinned[desktopKind]?.commands,
             commandsBelow: uiState.isDeckDocked ? uiState.dockedCommands : []

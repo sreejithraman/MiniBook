@@ -43,12 +43,12 @@ import Testing
     @Test func aKeptButtonMovesFromWhereItCanBeReached() {
         let pins = SessionCommandCatalog.defaultPins(for: .mac)
         let last = ToolbarButton.pinned(pins[pins.count - 1])
-        #expect(plan(1000).origin(of: last, pins: pins) == last)
-        #expect(plan(550).origin(of: last, pins: pins) == .keys)
-        #expect(plan(320).origin(of: last, pins: pins) == .more)
-        #expect(plan(320).origin(of: .zoom, pins: pins) == .more)
-        #expect(plan(320).origin(of: .page(.apps), pins: pins) == .desktop)
-        #expect(plan(320).origin(of: .page(.trackpad), pins: pins) == .page(.trackpad))
+        #expect(plan(1000).origin(of: last, in: mac, pins: pins) == last)
+        #expect(plan(550).origin(of: last, in: mac, pins: pins) == .keys)
+        #expect(plan(320).origin(of: last, in: mac, pins: pins) == .more)
+        #expect(plan(320).origin(of: .zoom, in: mac, pins: pins) == .more)
+        #expect(plan(320).origin(of: .page(.apps), in: mac, pins: pins) == .desktop)
+        #expect(plan(320).origin(of: .page(.trackpad), in: mac, pins: pins) == .page(.trackpad))
     }
 
     @Test func eachRungHoldsDownToItsOwnLength() {
@@ -115,6 +115,12 @@ import Testing
         // The narrowest of today's phones.
         #expect(plan(346, vnc).showsDesktopPage && plan(346, vnc).showsKeys && !plan(346, vnc).isKeysFolded)
         #expect(!plan(345, vnc).showsDesktopPage)
+        let page = ToolbarButton.page(.apps)
+        #expect(plan(346, vnc).origin(of: page, in: vnc, pins: []) == page)
+        #expect(plan(345, vnc).origin(of: page, in: vnc, pins: []) == .more)
+        var transferring = vnc
+        transferring.isTransferring = true
+        #expect(plan(378, transferring).origin(of: page, in: transferring, pins: []) == .more)
     }
 
     @Test func fewKeysGoStraightToTheKeysButton() {

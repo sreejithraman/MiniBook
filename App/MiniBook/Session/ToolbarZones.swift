@@ -10,6 +10,8 @@ import UIKit
 // MARK: Measurement
 
 extension SessionModel {
+    fileprivate var isDesktopPageShown: Bool { desktopPage != nil && desktopPage == deckPage }
+
     /// What the toolbar has to show of this session, with its names measured at this text size.
     func toolbarContents(textSize: DynamicTypeSize, isLaptopRow: Bool = false, hasKeyPreviewToggle: Bool = false) -> ToolbarContents {
         let computer = ComputerMenu.length(of: ComputerMenu.name(of: self, isLaptopRow: isLaptopRow), textSize: textSize)
@@ -17,7 +19,7 @@ extension SessionModel {
         return ToolbarContents(
             computerLength: computer,
             // A Mac's apps, or an Omarchy desktop's workspaces. Other desktops have neither.
-            desktopLength: offersInput && context.desktop != .other ? DesktopZone.length(of: self, textSize: textSize) : nil,
+            desktopLength: hasDesktopZone ? DesktopZone.length(of: self, textSize: textSize) : nil,
             hasDisplays: layout.displays.count > 1,
             pinnedCount: SessionCommandCatalog.pinnedCommands(in: context).count,
             pageCount: offersInput ? deckPages.count : 0,
@@ -149,7 +151,7 @@ struct DesktopZone: View {
         let length = plan.desktopLength(of: contents)
         let isOpen = session.appSwitchOffset != nil || workspaces != nil
         // Without a button in the switch, its page is this one's to mark.
-        let isMarked = !plan.showsDesktopPage && session.desktopPage == session.deckPage && !isOpen
+        let isMarked = !plan.showsDesktopPage && session.isDesktopPageShown && !isOpen
         HStack(spacing: 7) {
             symbol.frame(minWidth: Self.symbol)
             if plan.showsNames {
@@ -261,7 +263,7 @@ private struct DesktopZoneAccessibility: ViewModifier {
     let tap: () -> Void
 
     func body(content: Content) -> some View {
-        let isShown = session.desktopPage != nil && session.desktopPage == session.deckPage
+        let isShown = session.isDesktopPageShown
         let element = content
             .accessibilityElement(children: .ignore)
             .accessibilityAddTraits(isShown ? [.isButton, .isSelected] : .isButton)

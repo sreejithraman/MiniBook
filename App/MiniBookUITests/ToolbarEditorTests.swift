@@ -184,9 +184,11 @@ final class ToolbarEditorTests: XCTestCase {
 
     @MainActor
     func testAnOverflowedRecordingCanBePressedAndHeldBesideExpand() {
-        let keys = (4..<24).map { "\"recorded.option+command.\($0)\"" }.joined(separator: ", ")
+        let keys = ((4..<30).filter { $0 != 14 }.map { "recorded.option+command.\($0)" } + [recorded])
+            .map { "\"\($0)\"" }.joined(separator: ", ")
         let app = connect(extra: ["-toolbar.pinned.mac", "(\(keys))", "-toolbar.kept.mac", "pinned.\(recorded)"])
         app.buttons["pinned-keys"].waitToExist()
+        XCTAssertFalse(app.buttons["pinned-\(recorded)"].exists)
         app.buttons["collapse-controls"].tap()
         app.buttons["expand-controls"].waitToExist()
         let button = app.buttons["pinned-\(recorded)"].waitToExist()

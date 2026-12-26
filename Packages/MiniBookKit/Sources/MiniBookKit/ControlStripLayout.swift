@@ -44,6 +44,8 @@ public struct ControlStripLayout: Sendable {
     /// The whole edge for islands, which spread along it. The bar and the handle are only as long as
     /// their buttons.
     public let frame: CGRect
+    /// A finger sliding on Zoom still has the length of the edge when the handle is short.
+    public let zoomTrack: CGRect
     public var isSplit: Bool { !isCollapsed && !plan.isJoined }
 
     /// How far a finger takes islands off their edge before they go to another. They reach into the
@@ -105,9 +107,11 @@ public struct ControlStripLayout: Sendable {
         let offset = (available - extent) * (isInColumn ? 0.5 : position.fraction)
         if vertical {
             frame = CGRect(x: rail.minX, y: rail.minY + offset, width: ToolbarPlan.button, height: extent)
+            zoomTrack = collapsed ? rail : frame
         } else {
             frame = CGRect(x: row.minX + offset, y: edge == .top ? bounds.minY : bounds.maxY - ToolbarPlan.button,
                            width: extent, height: ToolbarPlan.button)
+            zoomTrack = collapsed ? CGRect(x: row.minX, y: frame.minY, width: row.width, height: frame.height) : frame
         }
     }
 
@@ -117,16 +121,6 @@ public struct ControlStripLayout: Sendable {
         let x = min(max(frame.minX + translation.width, area.minX), area.maxX - frame.width)
         let y = min(max(frame.minY + translation.height, area.minY), area.maxY - frame.height)
         return CGPoint(x: x + frame.width / 2, y: y + frame.height / 2)
-    }
-
-    /// A finger sliding on Zoom still has the length of the edge when the handle is short.
-    public var zoomTrack: CGRect {
-        guard isCollapsed else { return frame }
-        if vertical {
-            let rail = isInColumn ? column ?? bounds : bounds
-            return CGRect(x: frame.minX, y: rail.minY, width: frame.width, height: rail.height)
-        }
-        return CGRect(x: row.minX, y: frame.minY, width: row.width, height: frame.height)
     }
 
     /// How far a toolbar in the column is from the desktop: the trackpad can be between them.

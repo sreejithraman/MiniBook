@@ -397,8 +397,8 @@ struct ControlStrip: View {
             .accessibilityIdentifier(view.identifier() ?? "")
     }
 
-    private func zoomControl(vertical: Bool, length: CGFloat, offset: CGFloat = 0) -> some View {
-        ZoomControl(session: session, space: Self.space, length: length, offset: offset, vertical: vertical,
+    private func zoomControl(vertical: Bool, length: CGFloat, offset: CGFloat? = nil) -> some View {
+        ZoomControl(session: session, space: Self.space, length: length, handleOffset: offset, vertical: vertical,
                     slider: $zoomSlider, isPressed: $isZoomPressed, isLaptopRow: placement == nil)
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("session-stage")) } action: { zoomFrame = $0 }
     }
@@ -453,8 +453,10 @@ struct ControlStrip: View {
     private func motion(for placement: ControlStripLayout) -> ToolbarMotion? {
         let button = placement.contents.keptButton
         guard !reduceMotion, button != .nothing else { return nil }
-        let origin = placement.plan.origin(of: button, pins: SessionCommandCatalog.pinnedCommands(in: session.commandContext))
-        return ToolbarMotion(button: placement.isCollapsed ? button : origin, namespace: collapseMotion)
+        let target = placement.isCollapsed ? button : placement.plan.origin(
+            of: button, in: placement.contents, pins: SessionCommandCatalog.pinnedCommands(in: session.commandContext)
+        )
+        return ToolbarMotion(button: target, namespace: collapseMotion)
     }
 
     /// In the handle's place while a panel is up, as at the end of the row above the keyboard. The

@@ -26,6 +26,16 @@ import Testing
         #expect(slider.fraction(at: limitEnd) == 1)
     }
 
+    @Test(arguments: [22.0, 230.0, 274.0])
+    func keptZoomCanReachBothEndsWithoutLeavingTheScreen(_ position: Double) {
+        for (fit, limit) in [(24.0, 272.0), (272.0, 24.0)] {
+            let slider = ZoomSlider(pressedAt: position, fraction: 0.5, fitEnd: fit, limitEnd: limit, fingerRange: 0...296)
+            #expect(slider.fraction(at: position) == 0.5)
+            #expect(slider.fraction(at: fit < limit ? 0 : 296) == 0)
+            #expect(slider.fraction(at: fit < limit ? 296 : 0) == 1)
+        }
+    }
+
     @Test func withNothingFurtherOutTheTrackStartsAtTheFinger() {
         let fitted = ZoomSlider(pressedAt: 110, fraction: 0, fitEnd: 24, limitEnd: 362)
         #expect(fitted.position(of: 0) == 110 && fitted.fraction(at: 30) == 0)

@@ -115,7 +115,9 @@ struct ToolbarEditor: View {
         case .keys: SessionCommand.pinnedKeys.title
         case .pasteMenu: String(localized: "Paste Menu")
         case .touchMode: SessionCommand.toggleInputMode.title
-        case .pinned(let command): session.title(of: command)
+        case .pinned(let command):
+            if case .shortcut = command { command.shortcutTitle(on: session.commandContext.desktop) }
+            else { session.title(of: command) }
         }
     }
 

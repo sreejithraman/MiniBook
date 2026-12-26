@@ -304,6 +304,39 @@ import Testing
         #expect(model.keptButton == .page(.keyboard))
     }
 
+    @Test func theLaptopRowStillEditsTheFloatingToolbar() async throws {
+        let model = try await Fixture().connectedModel()
+        defer { model.disconnect() }
+        let spotlight = try recorded(.space, .leftCommand)
+        model.setPinnedCommands([.key(.tab), spotlight, .desktopOnly])
+        model.setKeptButton(.pinned(.key(.tab)))
+        let floating = model.toolbarButtons
+        model.setDeckDocked(true)
+        model.setDockedCommands([.key(.tab), .shortcut(MacShortcut.spotlight.shortcut)])
+        #expect(toolbar(model).isEmpty)
+        #expect(model.toolbarButtons == floating)
+        #expect(model.keptButton == .pinned(.key(.tab)))
+        model.setKeptButton(.pinned(spotlight))
+        #expect(model.keptButton == .pinned(spotlight))
+        model.setDockedCommands([])
+        model.setDeckDocked(false)
+        #expect(model.keptButton == .pinned(spotlight))
+    }
+
+    @Test func moreCanHideOnlyTheExpandedToolbar() async throws {
+        let model = try await Fixture().connectedModel()
+        defer { model.disconnect() }
+        model.setKeptButton(.more)
+        model.setDeckPage(.trackpad)
+        func more() -> [SessionCommand] { Catalog.moreMenu(.collapsed, in: model.commandContext).flatMap(\.commands) }
+        #expect(more().contains(.collapseControls))
+        model.setControlsCollapsed(true)
+        #expect(!more().contains(.collapseControls))
+        #expect(more().contains(.editToolbar))
+        model.setControlsCollapsed(false)
+        #expect(more().contains(.collapseControls))
+    }
+
     @Test func onlyAnExactMatchCanRestoreARecordedShortcut() async throws {
         let fixture = try Fixture()
         let id = "pinned.recorded.command.4"
