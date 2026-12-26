@@ -1418,7 +1418,10 @@ final class SessionFlowTests: XCTestCase {
     /// Half of a closed iPhone Duo's screen is too short for the Workspaces page. The strip has its place there.
     @MainActor
     private func showWindowsOnTheMap(in app: XCUIApplication) throws {
-        app.element("desktop-zone").waitToExist().tap()
+        // The toolbar slides to its place as the session starts, and a tap meanwhile misses.
+        let zone = app.element("desktop-zone").waitToExist()
+        zone.waitForFrame("at rest") { !$0.isEmpty }
+        zone.tap()
         let show = app.buttons["map-show-windows"]
         if app.frame.height < 700, !show.waitForExistence(timeout: 5), app.element("workspace-strip").exists {
             throw XCTSkip("this screen has no room for the Workspaces page")
