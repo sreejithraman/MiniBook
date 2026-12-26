@@ -49,9 +49,10 @@ struct WorkspaceMap: View {
 
     private func map(_ state: HyprlandState) -> some View {
         GeometryReader { proxy in
+            // As on the desktop's own bar. A window's menu can still send it to one that is not in use.
             let layout = WorkspaceMapLayout(
-                workspaces: state.allWorkspaces, current: state.currentWorkspace,
-                empty: Set(state.allWorkspaces.filter { state.windows[$0]?.isEmpty != false }), in: ViewSize(width: proxy.size.width, height: proxy.size.height)
+                workspaces: state.shownWorkspaces, current: state.currentWorkspace,
+                empty: Set(state.shownWorkspaces.filter { state.windows[$0]?.isEmpty != false }), in: ViewSize(width: proxy.size.width, height: proxy.size.height)
             )
             ZStack(alignment: .topLeading) {
                 ForEach(layout.cards) { card in
@@ -348,10 +349,13 @@ private struct WorkspaceCard: View {
 
     var body: some View {
         let all = state.windows[workspace] ?? []
-        let reserve = showsAway ? 44.0 : 0
+        // On a narrow card the windows put away are at the bottom: beside the number they would cover it.
+        let isAwayBelow = showsAway && size.width < WorkspaceMapLayout.numberWidth + 44
+        let reserve = showsAway && !isAwayBelow ? 44.0 : 0
+        let tileArea = ViewSize(width: size.width, height: size.height - (isAwayBelow ? WorkspaceMapLayout.headerHeight : 0))
         let layout = WorkspaceMapLayout.hasRoomForLayout(in: size.width, windows: all.count, headerReserve: reserve) ? state.layouts[workspace] : nil
         let startWidth = WorkspaceMapLayout.numberWidth + (layout == nil ? 0 : WorkspaceMapLayout.layoutWidth)
-        let tiles = WorkspaceMapLayout.tiles(for: all.count, in: size, isCurrent: isCurrent, headerReserve: reserve, numberWidth: startWidth)
+        let tiles = WorkspaceMapLayout.tiles(for: all.count, in: tileArea, isCurrent: isCurrent, headerReserve: reserve, numberWidth: startWidth)
         let numberWidth = startWidth + (tiles.more.map { $0.y == 0 ? $0.width : 0 } ?? 0)
         let windows = all.keeping(state.focusedWindow, inFirst: tiles.frames.count)
         ZStack(alignment: .topLeading) {
@@ -362,7 +366,8 @@ private struct WorkspaceCard: View {
                     if let layout { Image(systemName: layout.symbolName).font(.system(size: 9, weight: .semibold)).opacity(0.7) }
                 }
                 .foregroundStyle(isCurrent ? accent.glyph : .primary)
-                .padding(.horizontal, 10)
+                .fixedSize()
+                .padding(.horizontal, size.width < 44 ? 6 : 10)
                 .frame(height: WorkspaceMapLayout.headerHeight)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .contentShape(.rect)
@@ -373,7 +378,11 @@ private struct WorkspaceCard: View {
                 .reduce(Text(verbatim: "")) { $0 == Text(verbatim: "") ? $1 : Text("\($0), \($1)") })
             .accessibilityAddTraits(isCurrent ? .isSelected : [])
             .accessibilityIdentifier("workspace-\(workspace)")
-            if showsAway {
+            if isAwayBelow {
+                away
+                    .frame(width: size.width, height: WorkspaceMapLayout.headerHeight)
+                    .offset(y: tileArea.height)
+            } else if showsAway {
                 away
                     .frame(width: max(0, size.width - numberWidth), height: WorkspaceMapLayout.headerHeight, alignment: .trailing)
                     .offset(x: numberWidth)
