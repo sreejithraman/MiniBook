@@ -112,18 +112,22 @@ extension XCUIApplication {
         _ = item.waitForExistence(timeout: 3)
         // The open menu stays where it is, so every drag starts from the middle row it opened with. One
         // from a row at its edge, which counts as hittable while it is clipped, can miss and close it.
-        var drag: (from: CGPoint, by: CGFloat)?
+        var drag: (from: XCUICoordinate, by: CGFloat)?
         // At the largest text the menu is several screens long.
         for _ in 0..<20 where !(item.exists && item.isHittable) {
             if drag == nil {
                 let rows = landmarks.map(row).filter { $0.exists && $0.isHittable }.map(\.frame)
                 guard rows.count > 1 else { break }
                 let middle = rows.sorted { $0.midY < $1.midY }[rows.count / 2]
+                // On the open Duo the app frame can be upright while the menu and desktop are landscape.
+                let origin = remoteDisplay.frame.origin
+                let start = remoteDisplay.coordinate(withNormalizedOffset: .zero)
+                    .withOffset(CGVector(dx: middle.midX - origin.x, dy: middle.midY - origin.y))
                 // Above a toolbar at the bottom, the menu runs upwards from its first item.
-                drag = (CGPoint(x: middle.midX, y: middle.midY), rows[0].midY > rows[1].midY ? 220 : -220)
+                drag = (start, rows[0].midY > rows[1].midY ? 220 : -220)
             }
             guard let drag else { break }
-            let start = coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: drag.from.x, dy: drag.from.y))
+            let start = drag.from
             start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: drag.by)))
         }
         XCTAssertTrue(item.exists && item.isHittable, "“\(title)” is not in the menu", file: file, line: line)
