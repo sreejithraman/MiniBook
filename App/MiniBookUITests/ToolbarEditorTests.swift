@@ -198,6 +198,28 @@ final class ToolbarEditorTests: XCTestCase {
         XCTAssertFalse(app.element("text-draft").exists, "once is enough")
     }
 
+    /// Behind the Keys button a held key repeats, as above the keyboard, and a tapped one is pressed once.
+    @MainActor
+    func testAKeyBehindTheKeysButtonRepeatsWhileHeld() throws {
+        let keys = (["key.42"] + (0..<12).map { "recorded.option+command.\(4 + $0)" }).map { "\"\($0)\"" }.joined(separator: ", ")
+        let app = connect(extra: ["-toolbar.pinned.mac", "(\(keys))"])
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses"))
+        app.buttons["pinned-keys"].waitToExist().tap()
+        let delete = app.buttons["pinned-key.42"].waitToExist()
+        delete.tap()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 1 key presses"), "\(app.remoteDisplay.value ?? "")")
+        delete.press(forDuration: 2)
+        func presses() -> Int {
+            (app.remoteDisplay.value as? String)?.firstMatch(of: /(\d+) key presses/).flatMap { Int($0.1) } ?? 0
+        }
+        let held = presses()
+        XCTAssertGreaterThan(held, 5, "it doesn't repeat")
+        // It stops with the finger, and the keys stay open for the next one.
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertEqual(presses(), held)
+        XCTAssertTrue(delete.isHittable)
+    }
+
     /// In High Performance the computer's screen cannot be hidden, and that is all there is to hold.
     @MainActor
     func testAKeyThatCannotBeUsedCanStillBeHeld() {
