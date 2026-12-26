@@ -56,13 +56,13 @@ document="Monday planning.rtf"
 
 usage() { sed '1,/^#$/d; /^set -/,$d; s/^# \{0,1\}//' "$0" >&2; exit 2; }
 
-picture() {
+picture_tool() {
     if [[ ! -x "$tool" || "$kit/picture.swift" -nt "$tool" ]]; then
         mkdir -p "$(dirname "$tool")"
         swiftc -O "$kit/picture.swift" -o "$tool"
     fi
-    "$tool" "$@"
 }
+picture() { picture_tool; "$tool" "$@"; }
 
 # MARK: capture
 
@@ -174,7 +174,8 @@ shot_by_hand() {
 
 studio() {
     [[ -d "$kit/studio/node_modules" ]] || npm ci --prefix "$kit/studio" --legacy-peer-deps --no-fund --no-audit
-    node "$kit/studio/make.mjs" "$out/captures/studio" "$out/studio" "$@"
+    picture_tool
+    PICTURE="$tool" node "$kit/studio/make.mjs" "$out/captures/studio" "$out/studio" "$@"
 }
 
 # MARK: the Mac in the pictures

@@ -8,6 +8,7 @@
 // is how long the tracer works on a pixel.
 // Scripts/store-assets.sh studio runs this.
 
+import { execFileSync } from 'node:child_process';
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
@@ -85,6 +86,9 @@ for (const [name, picture] of wanted) {
   for (const [part, png] of Object.entries(made)) {
     await mkdir(path.dirname(file + part), { recursive: true });
     await writeFile(`${file}${part}.png`, png);
+    // Chrome can add an alpha channel, which the App Store refuses, even to an opaque page.
+    const [width, height] = part ? picture.frame.map((side) => Math.round(side * scale)) : size;
+    execFileSync(process.env.PICTURE, ['flatten', `${file}${part}.png`, `${file}${part}.png`, '--expect', `${width}x${height}`]);
   }
   console.log(`    ${file}.png  ${size.join('×')}  ${Math.round((Date.now() - started) / 1000)} s`);
 }

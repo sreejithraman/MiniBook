@@ -253,8 +253,8 @@ function setWords(context, { rows, px, line, x, top, ink: chosen, bold }, omarch
   });
 }
 
-/** A canvas to draw on. It is opaque, because the App Store refuses an alpha channel. */
-const pageContext = (canvas) => canvas.getContext('2d', { alpha: false, willReadFrequently: true });
+/** A canvas to draw on. */
+const pageContext = (canvas) => canvas.getContext('2d', { alpha: false });
 
 /** Draws on a new canvas. The system can take that away too, and then it is black, so draw it again. */
 async function drawn(width, height, draw) {
