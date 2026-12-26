@@ -366,6 +366,46 @@ import Testing
         #expect(next.uiState.areControlsCollapsed)
     }
 
+    @Test func theTrackpadsWidthIsRemembered() throws {
+        let fixture = try Fixture()
+        let model = fixture.makeModel()
+        #expect(model.uiState.sidePanelWidth == nil)
+        model.setSidePanelWidth(400, isFinal: false)
+        #expect(model.uiState.sidePanelWidth == 400 && fixture.makeModel().uiState.sidePanelWidth == nil)
+        model.setSidePanelWidth(420)
+        #expect(fixture.makeModel().uiState.sidePanelWidth == 420)
+        model.setSidePanelWidth(nil)
+        #expect(fixture.makeModel().uiState.sidePanelWidth == nil)
+    }
+
+    @Test func pointerMomentumIsHeldInRangeAndReachesAnOpenSession() throws {
+        let fixture = try Fixture()
+        fixture.defaults.set(9.0, forKey: "input.pointerMomentum")
+        #expect(SessionPreferences(defaults: fixture.defaults).pointerMomentum == 2)
+        let model = fixture.makeModel()
+        #expect(model.stageTrackpad.configuration.pointerMomentum == 2)
+        fixture.defaults.set(0.5, forKey: "input.pointerMomentum")
+        model.reloadPointerSettings()
+        #expect(model.stageTrackpad.configuration.pointerMomentum == 0.5)
+        #expect(model.deckTrackpad.configuration.pointerMomentum == 0.5 && model.deckTrackpad.configuration.forwardsGestures)
+    }
+
+    @Test func theToolbarsColumnIsRemembered() throws {
+        let fixture = try Fixture()
+        let model = fixture.makeModel()
+        #expect(model.uiState.isToolbarInColumn)
+
+        // Out of the column, back in, and moved while there is none.
+        let left = ControlStripPosition(edge: .left)
+        model.moveControls(to: left, columnEdge: .right)
+        #expect(!fixture.makeModel().uiState.isToolbarInColumn)
+        model.moveControls(to: ControlStripPosition(edge: .right), columnEdge: .right)
+        #expect(fixture.makeModel().uiState.isToolbarInColumn)
+        #expect(fixture.makeModel().uiState.controlStripPosition == left, "its place without the column is kept")
+        model.moveControls(to: ControlStripPosition(edge: .top))
+        #expect(fixture.makeModel().uiState.isToolbarInColumn)
+    }
+
     @Test func muteIsRemembered() throws {
         let fixture = try Fixture()
         fixture.makeModel().setAudioMuted(true)

@@ -28,6 +28,8 @@ made from the section for its version, so write entries as plain text for tester
   first time, it asks for the password you unlock that computer with, which isn't the one you connect
   with. MiniBook types it, you press Return, and it's saved once it has worked. To try it: turn on Show
   Windows, lock the desktop and tap Unlock.
+- If you need to try again when signing in or unlocking a computer, the next question no longer
+  disappears as the previous one closes.
 - If you connect to a Mac that's already locked, MiniBook now offers Unlock in more cases. Before, you
   often had to press a key first. It works if Remote Management is turned on in the Mac's Sharing
   settings, except in High Performance, and for most Macs whose apps you see on the Apps page while your
@@ -62,6 +64,18 @@ made from the section for its version, so write entries as plain text for tester
 - On an Omarchy desktop, swiping with three fingers on the trackpad now does what it does on Omarchy
   4.6's own: right for the next workspace, left for the previous one, up for the console and down for the
   Omarchy menu. Before, it sent a Mac's shortcuts. The console needs Omarchy 4.5 or later.
+- On an open iPhone Duo in full screen, the toolbar is now in the empty column beside the camera, and the
+  desktop or the trackpad has the room it took. To have it elsewhere, drag it out of the column; the
+  desktop or the trackpad then reaches the edge of the screen. Drag it back to return it. With the iOS
+  keyboard up, the desktop and the row of keys above it reach the edge too.
+- The pointer now glides on when you flick it on the trackpad, and slows to a stop, so crossing a large
+  desktop takes fewer strokes. Touch the trackpad to stop it; that doesn't click. Pointer Momentum in
+  Settings sets how far it goes, and 0% turns it off. To try it: flick across the trackpad, then move
+  slowly onto a small button and check that the pointer stays where you leave it.
+- When the trackpad is beside the desktop, you can now drag the handle at its inner edge to make it wider,
+  or narrower down to a strip for your thumb. Double-tap the handle for the usual width. MiniBook remembers
+  the width. A narrow trackpad has no keys below it, and the Workspaces and Apps pages never get narrower
+  than usual.
 - On an Omarchy desktop, and on any other computer that isn't a Mac, pinching on the trackpad now zooms
   the desktop at the pointer. Before, it did nothing. On a Mac, a pinch still goes to the app you're in.
 - Zooming with a pinch on the desktop now works the first time more often: when one finger stays still,

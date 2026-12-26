@@ -83,7 +83,7 @@ struct ControlStrip: View {
                     if session.transfers.hasActivity { StripTransferIndicator(session: session) }
                     end(placement)
                 }
-                .toolbarGlass()
+                .modifier(IslandSurface(placement: placement))
             } else {
                 islands(placement.plan, contents: placement.contents, vertical: vertical,
                         length: vertical ? placement.frame.height : placement.frame.width)
@@ -92,7 +92,8 @@ struct ControlStrip: View {
         .frame(width: placement.frame.width, height: placement.frame.height)
         .overlay {
             if let zoomSlider {
-                ZoomTrack(session: session, slider: zoomSlider, vertical: vertical, valueEdge: inward(from: placement.edge))
+                ZoomTrack(session: session, slider: zoomSlider, vertical: vertical, valueEdge: inward(from: placement.edge),
+                          distance: placement.distanceFromDesktop)
             }
         }
         .coordinateSpace(Self.space)
@@ -101,7 +102,7 @@ struct ControlStrip: View {
             DragGesture(minimumDistance: 8, coordinateSpace: .named("session-stage"))
                 .updating($translation) { drag, translation, _ in translation = drag.translation }
                 .onEnded { drag in
-                    session.moveControls(to: placement.drop(at: drag.location, translation: drag.translation))
+                    session.moveControls(to: placement.drop(at: drag.location, translation: drag.translation), columnEdge: placement.columnEdge)
                 },
             // A slide must not move the control under the finger.
             including: !isZoomPressed && !isPanelSwitchPressed && !isDesktopPressed ? .all : .subviews
@@ -110,8 +111,11 @@ struct ControlStrip: View {
         .accessibilityIdentifier("control-strip")
         .sensoryFeedback(.impact(weight: .light), trigger: collapseFeedback)
         .position(placement.centre(translation: translation))
+        .onChange(of: translation != .zero && placement.columnEdge != nil) { _, new in session.setToolbarDraggedPastTrackpad(new) }
+        .onDisappear { session.setToolbarDraggedPastTrackpad(false) }
         .animation(reduceMotion ? nil : .snappy(duration: 0.28), value: collapsed)
         .animation(reduceMotion ? nil : .snappy, value: ui.controlStripPosition)
+        .animation(reduceMotion ? nil : .snappy, value: placement.isInColumn)
         .animation(reduceMotion ? nil : .snappy, value: ui.inputInsets)
     }
 
@@ -151,7 +155,7 @@ struct ControlStrip: View {
             .fixedSize()
             // On its own, or the glass gives the Keys button an accessibility frame as big as the island.
             .accessibilityElement(children: .contain)
-            .modifier(IslandSurface(isFloating: placement != nil))
+            .modifier(IslandSurface(placement: placement))
     }
 
     private func stack(vertical: Bool, @ViewBuilder _ content: () -> some View) -> some View {
@@ -224,7 +228,7 @@ struct ControlStrip: View {
         if contents.desktopLength != nil {
             ZoneDivider(vertical: vertical)
             Tracked { frame in
-                DesktopZone(session: session, contents: contents, plan: plan, vertical: vertical, isPressed: $isDesktopPressed,
+                DesktopZone(session: session, contents: contents, plan: plan, vertical: vertical, isInColumn: placement?.isInColumn ?? false, isPressed: $isDesktopPressed,
                             workspaces: $workspaces, willSlide: { desktopFrame = frame.wrappedValue }) {
                     leavePage(from: frame.wrappedValue, for: $0, isTap: true)
                 }
@@ -296,10 +300,10 @@ struct ControlStrip: View {
             }
         }
         .accessibilityHint("Drag to move the controls to another edge.")
-        .accessibilityAction(named: "Move Left") { session.moveControls(to: ControlStripPosition(edge: .left)) }
-        .accessibilityAction(named: "Move Right") { session.moveControls(to: ControlStripPosition(edge: .right)) }
-        .accessibilityAction(named: "Move Up") { session.moveControls(to: ControlStripPosition(edge: .top)) }
-        .accessibilityAction(named: "Move Down") { session.moveControls(to: ControlStripPosition(edge: .bottom)) }
+        .accessibilityAction(named: "Move Left") { session.moveControls(to: ControlStripPosition(edge: .left), columnEdge: placement.columnEdge) }
+        .accessibilityAction(named: "Move Right") { session.moveControls(to: ControlStripPosition(edge: .right), columnEdge: placement.columnEdge) }
+        .accessibilityAction(named: "Move Up") { session.moveControls(to: ControlStripPosition(edge: .top), columnEdge: placement.columnEdge) }
+        .accessibilityAction(named: "Move Down") { session.moveControls(to: ControlStripPosition(edge: .bottom), columnEdge: placement.columnEdge) }
     }
 
     // MARK: Pieces
@@ -325,8 +329,8 @@ struct ControlStrip: View {
     private func zoomTip(_ placement: ControlStripLayout) -> some View {
         if let zoomFrame, placement.plan.showsZoom, !placement.isCollapsed {
             // Across the screen the control is near the edge, too near for a tip with its arrow in the
-            // middle.
-            TipView(ZoomTip(), arrowEdge: placement.vertical ? tipEdge(placement.edge) : nil)
+            // middle. With the trackpad between them there is nothing beside the tip to point at.
+            TipView(ZoomTip(), arrowEdge: placement.vertical && placement.distanceFromDesktop < 60 ? tipEdge(placement.edge) : nil)
                 .frame(width: 230)
                 .fixedSize(horizontal: false, vertical: true)
                 .environment(\.layoutDirection, layoutDirection)
@@ -349,7 +353,7 @@ struct ControlStrip: View {
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(collapsed ? Color.black : Color.white)
                 .frame(minWidth: 30, maxWidth: 38, minHeight: 30, maxHeight: 38)
-                .background(.white.opacity(collapsed ? 0.94 : 0.18), in: .capsule)
+                .background(.white.opacity(collapsed ? 0.94 : placement.isInColumn ? 0 : 0.18), in: .capsule)
                 .padding(3)
                 .controlStripTarget()
         }
@@ -477,18 +481,24 @@ private struct PreviousTarget: Equatable {
     var page: DeckPage?
 }
 
-/// Glass over the picture, and on the deck a flat tile as its keys are. Its corners are around those of a
-/// ``ToolbarTile`` in it.
+/// Glass over the picture, and on the deck or in an iPhone Duo's column a flat tile as the deck's keys are.
+/// Its corners are around those of a ``ToolbarTile`` in it.
 private struct IslandSurface: ViewModifier {
-    let isFloating: Bool
+    /// `nil` for a toolbar that is never over the picture.
+    let placement: ControlStripLayout?
 
     func body(content: Content) -> some View {
-        if isFloating {
-            content.toolbarGlass()
+        if let placement {
+            // One view on its way in and out of the column: the toolbar's accessibility frame would go on
+            // to cover the place of a first one.
+            content.background { if placement.isInColumn { tile } }.toolbarGlass(isOn: !placement.isInColumn)
         } else {
-            content.background(KeyTone.flatFill, in: .rect(cornerRadius: KeyTone.cornerRadius + 4))
-                .flatOutline(cornerRadius: KeyTone.cornerRadius + 4)
+            content.background { tile }
         }
+    }
+
+    private var tile: some View {
+        RoundedRectangle(cornerRadius: KeyTone.cornerRadius + 4).fill(KeyTone.flatFill).flatOutline(cornerRadius: KeyTone.cornerRadius + 4)
     }
 }
 
@@ -838,9 +848,9 @@ struct ControlStripGlyph: View {
 
 extension View {
     /// Dark enough for white glyphs, even over a white window on the remote desktop.
-    fileprivate func toolbarGlass() -> some View {
-        glassEffect(.regular.tint(.black.opacity(0.4)), in: .capsule)
-            .contentShape(.capsule)
+    fileprivate func toolbarGlass(isOn: Bool) -> some View {
+        glassEffect(isOn ? .regular.tint(.black.opacity(0.4)) : .identity, in: .capsule)
+            .contentShape(isOn ? AnyShape(.capsule) : AnyShape(.rect(cornerRadius: KeyTone.cornerRadius + 4)))
     }
 
     /// Preserve the hit area of controls that move the strip when tapped.

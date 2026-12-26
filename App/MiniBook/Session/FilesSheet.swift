@@ -29,7 +29,7 @@ struct FilesSheet: View {
                 }
         }
         // Sign-in questions (host key, password) have to appear over this sheet, not under it.
-        .sheet(item: Binding(get: { session.prompts.pending }, set: { if $0 == nil { session.prompts.cancelPending() } })) { pending in
+        .sheet(item: session.promptForSheet(inFiles: true)) { pending in
             PromptSheet(pending: pending, broker: session.prompts, computerName: session.title)
         }
         .sheet(isPresented: $showsDragHelp) {

@@ -143,6 +143,53 @@ import Testing
         }
     }
 
+    @Test func theColumnBesideTheTrackpadHoldsTheToolbarUntilItIsDraggedOut() {
+        // An open iPhone Duo: the desktop, the trackpad from 549, and the column from 859.
+        let desktop = CGRect(x: 8, y: 8, width: 533, height: 613), column = CGRect(x: 859, y: 86, width: 83, height: 565)
+        func strip(_ usesColumn: Bool, edge: DisplayEdge = .left) -> ControlStripLayout {
+            ControlStripLayout(bounds: desktop, position: .init(edge: edge), collapsed: false, contents: mac, column: column, usesColumn: usesColumn)
+        }
+        let inside = strip(true)
+        #expect(inside.isInColumn && inside.edge == .right && inside.columnEdge == .right)
+        #expect(column.contains(inside.frame) && inside.frame.midX == column.midX && inside.frame.height == column.height)
+        #expect(inside.plan.length(of: mac) <= column.height)
+        #expect(inside.drop(at: CGPoint(x: 700, y: 300), translation: CGSize(width: -200, height: 0)).edge == .right)
+        #expect(inside.drop(at: CGPoint(x: 30, y: 300), translation: CGSize(width: -870, height: 0)).edge == .left)
+        let outside = strip(false)
+        #expect(!outside.isInColumn && outside.edge == .left && desktop.contains(outside.frame))
+        #expect(outside.drop(at: CGPoint(x: 900, y: 300), translation: CGSize(width: 870, height: 0)).edge == outside.columnEdge)
+
+        // Straight from the bottom, by the end of the row, which hardly leaves its edge.
+        #expect(strip(false, edge: .bottom).drop(at: CGPoint(x: 900, y: 599), translation: CGSize(width: 385, height: 0)).edge == .right)
+
+        // What opens beside it is on the desktop: the trackpad would cover it.
+        let button = CGRect(x: inside.frame.minX, y: 180, width: 44, height: 44), tip = CGSize(width: 230, height: 90)
+        let place = inside.panelCentre(beside: button, size: tip)
+        #expect(desktop.contains(CGRect(x: place.x - 115, y: place.y - 45, width: 230, height: 90)) && place.y == button.midY)
+        #expect(inside.distanceFromDesktop == inside.frame.minX - desktop.maxX && outside.distanceFromDesktop == 0)
+    }
+
+    @Test func theHandleIsInTheMiddleOfTheColumnAndLeavesItLevelWithTheFinger() {
+        let desktop = CGRect(x: 8, y: 8, width: 533, height: 613), column = CGRect(x: 859, y: 86, width: 83, height: 565)
+        func handle(at position: ControlStripPosition, usesColumn: Bool) -> ControlStripLayout {
+            ControlStripLayout(bounds: desktop, position: position, collapsed: true, contents: mac, column: column, usesColumn: usesColumn)
+        }
+        let inside = handle(at: .init(edge: .bottom, fraction: 0), usesColumn: true)
+        #expect(inside.frame.midX == column.midX && inside.frame.midY == column.midY)
+        let across = inside.drop(at: CGPoint(x: 20, y: column.midY), translation: CGSize(width: 20 - column.midX, height: 0))
+        #expect(across.edge == .left && abs(handle(at: across, usesColumn: false).frame.midY - column.midY) < 0.001)
+    }
+
+    /// ``DeckLayout/freeSpan(height:occluded:)`` gives a column at least 320 points.
+    @Test func everyToolbarFitsInTheShortestColumn() {
+        #expect(DeckLayout.freeSpan(height: 344, occluded: []) != nil && DeckLayout.freeSpan(height: 343, occluded: []) == nil)
+        // With the lower camera and a keyboard, the part above both.
+        #expect(DeckLayout.freeSpan(height: 300, occluded: [581..<663]) == nil && DeckLayout.freeSpan(height: 400, occluded: [581..<663]) == 12..<388)
+        let full = ToolbarContents(computerLength: 400, desktopLength: 400, hasDisplays: true, pinnedCount: 12, pageCount: 3, hasDesktopPage: true,
+                                   hasPaste: true, isTransferring: true)
+        #expect(ToolbarPlan.leastLength(for: full) <= 320)
+    }
+
     @Test func invalidFractionsCentreTheStrip() {
         #expect(ControlStripPosition(edge: .top, fraction: .nan) == ControlStripPosition(edge: .top))
     }

@@ -186,12 +186,23 @@ public struct SessionPreferences: Sendable, Hashable {
     public var naturalScrolling = true
     /// Multiplier for relative pointer movement in trackpad mode, 0.5 (slow) to 2 (fast).
     public var pointerSpeed = 1.0
+    /// How far the pointer glides on after a flick in trackpad mode, from 0 (not at all) to 2 (twice as far).
+    public var pointerMomentum = Self.defaultPointerMomentum
     public var clipboardMode: ClipboardMode = .explicit
     /// The side of Display 1 where a trackpad's pointer goes on to Display 2 (and of Display 2 to
     /// Display 3); it comes back across the opposite side.
     public var secondaryDisplayEdge: DisplayEdge = .right
 
+    /// The width the person gave the trackpad beside the desktop. `nil` until they drag its edge.
+    public var sidePanelWidth: Double?
+
+    /// The toolbar is in the free column at the screen's edge, where the screen has one.
+    public var isToolbarInColumn = true
+
     public static let pointerSpeedRange: ClosedRange<Double> = 0.5...2.0
+    public static let pointerMomentumRange: ClosedRange<Double> = 0...2
+    /// What everyone has who never moved the slider: it is only saved once it differs. 0 ships it off.
+    public static let defaultPointerMomentum = 1.0
 
     public init() {}
 
@@ -200,6 +211,7 @@ public struct SessionPreferences: Sendable, Hashable {
         var settings = Self()
         settings.naturalScrolling = naturalScrolling
         settings.pointerSpeed = pointerSpeed
+        settings.pointerMomentum = pointerMomentum
         settings.inputPanel = .trackpad
         settings.dockedInputPanel = .deckKeyboard
         settings.clipboardMode = .off
@@ -216,6 +228,9 @@ public struct SessionPreferences: Sendable, Hashable {
     private static let controlsCollapsedKey = "session.controlsCollapsed"
     private static let naturalScrollingKey = "input.naturalScrolling"
     private static let pointerSpeedKey = "input.pointerSpeed"
+    private static let sidePanelWidthKey = "session.sidePanelWidth"
+    private static let pointerMomentumKey = "input.pointerMomentum"
+    private static let toolbarInColumnKey = "session.toolbarInColumn"
     private static let clipboardModeKey = "clipboard.mode"
     private static let accessoryPageKey = "session.accessoryPage"
     private static let zoomModeKey = "session.zoomMode"
@@ -244,6 +259,13 @@ public struct SessionPreferences: Sendable, Hashable {
             let stored = defaults.double(forKey: Self.pointerSpeedKey)
             if stored.isFinite { pointerSpeed = min(max(stored, Self.pointerSpeedRange.lowerBound), Self.pointerSpeedRange.upperBound) }
         }
+        let storedWidth = defaults.double(forKey: Self.sidePanelWidthKey)
+        if storedWidth.isFinite, storedWidth > 0 { sidePanelWidth = storedWidth }
+        if defaults.object(forKey: Self.pointerMomentumKey) != nil {
+            let stored = defaults.double(forKey: Self.pointerMomentumKey)
+            if stored.isFinite { pointerMomentum = min(max(stored, Self.pointerMomentumRange.lowerBound), Self.pointerMomentumRange.upperBound) }
+        }
+        if defaults.object(forKey: Self.toolbarInColumnKey) != nil { isToolbarInColumn = defaults.bool(forKey: Self.toolbarInColumnKey) }
         if let raw = defaults.string(forKey: Self.clipboardModeKey), let mode = ClipboardMode(rawValue: raw) { clipboardMode = mode }
         if let raw = defaults.string(forKey: Self.accessoryPageKey), let page = AccessoryPage(rawValue: raw) { accessoryPage = page }
         switch defaults.string(forKey: Self.zoomModeKey) {
@@ -267,6 +289,9 @@ public struct SessionPreferences: Sendable, Hashable {
         defaults.set(areControlsCollapsed, forKey: Self.controlsCollapsedKey)
         defaults.set(naturalScrolling, forKey: Self.naturalScrollingKey)
         defaults.set(pointerSpeed, forKey: Self.pointerSpeedKey)
+        defaults.set(sidePanelWidth, forKey: Self.sidePanelWidthKey)
+        defaults.set(pointerMomentum == Self.defaultPointerMomentum ? nil : pointerMomentum, forKey: Self.pointerMomentumKey)
+        defaults.set(isToolbarInColumn, forKey: Self.toolbarInColumnKey)
         defaults.set(clipboardMode.rawValue, forKey: Self.clipboardModeKey)
         defaults.set(accessoryPage.rawValue, forKey: Self.accessoryPageKey)
         let zoom: String = switch zoomMode {
@@ -284,6 +309,7 @@ public struct SessionPreferences: Sendable, Hashable {
         var configuration = GestureConfiguration()
         configuration.naturalScrolling = naturalScrolling
         configuration.pointerSpeed = pointerSpeed
+        configuration.pointerMomentum = pointerMomentum
         return configuration
     }
 }
@@ -340,6 +366,12 @@ public final class SessionUIState {
     public internal(set) var areControlsCollapsed: Bool
     /// Until the first drag, the toolbar follows the system's bar placement.
     public internal(set) var controlStripPosition: ControlStripPosition?
+    /// See ``SessionPreferences/sidePanelWidth``.
+    public internal(set) var sidePanelWidth: Double?
+    /// See ``SessionPreferences/isToolbarInColumn``.
+    public internal(set) var isToolbarInColumn: Bool
+    /// The trackpad is beside the desktop with an edge to drag: not where a fold sets its width.
+    public internal(set) var isSidePanelResizable = false
     /// What the person pinned to each kind of desktop's toolbar, for those they have chosen it for.
     var pinned: [DesktopKind: PinnedCommands] = [:]
     /// Insets left for the keyboard and deck. Separate so toolbar layout need not observe every pan.
@@ -360,6 +392,8 @@ public final class SessionUIState {
         isFullScreen = preferences.isFullScreen
         areControlsCollapsed = preferences.areControlsCollapsed
         controlStripPosition = preferences.controlStripPosition
+        sidePanelWidth = preferences.sidePanelWidth
+        isToolbarInColumn = preferences.isToolbarInColumn
         accessoryPage = preferences.accessoryPage
         viewport.setMode(preferences.zoomMode)
         zoomMode = viewport.mode
@@ -380,6 +414,13 @@ public final class SessionUIState {
 
     /// Only the overlay needs space in the viewport. A docked deck has a separate pane.
     public var hasOverlayDeck: Bool { !isDeckDocked && deckSurface != nil }
+
+    /// How much of the free column at the screen's edge the desktop has, while neither the toolbar nor the
+    /// trackpad is there. The row above the system keyboard is as wide.
+    public internal(set) var openColumn = 0.0
+
+    /// The toolbar follows a finger where there is a free column, and can pass under the trackpad before it.
+    public internal(set) var isToolbarDraggedPastTrackpad = false
 
     var keyboardAccessoryVisible = false
 

@@ -192,12 +192,13 @@ extension XCUIApplication {
         buttons[item.rawValue].firstMatch
     }
 
+    static var isOnDuo: Bool { ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] == "iPhone19,4" }
+
     /// Skips the rest of a test, from its first hardware key on, where no app ever gets one. Later
     /// simulators have to show for themselves whether they still lose them.
     func requireHardwareKeys() throws {
         if #available(iOS 27.2, *) { return }
-        let isDuo = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] == "iPhone19,4"
-        try XCTSkipIf(isDuo, "The iPhone Duo simulator (iOS 27.1) gives apps no hardware keys from a test. What came before them passed.")
+        try XCTSkipIf(Self.isOnDuo, "The iPhone Duo simulator (iOS 27.1) gives apps no hardware keys from a test. What came before them passed.")
     }
 
     /// Types a plain "b" at the remote computer and makes sure it arrived. The simulators lose the
@@ -269,9 +270,11 @@ extension XCUIApplication {
 
     /// A tap on the picture beside More's menu or Paste's closes it, and does nothing else. iOS gives
     /// one on a button to the button too. The app's own frame is upright on an open iPhone Duo held
-    /// sideways, so the tap is placed on the picture.
+    /// sideways, so the tap is placed on the picture. There a toolbar down the right side has its menu
+    /// open where the tap would be, so it goes to the left.
     func closeMore() {
-        remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.2)).tap()
+        let more = buttons["more-menu"], isAtRight = more.exists && more.frame.midX > remoteDisplay.frame.midX
+        remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: isAtRight ? 0.03 : 0.97, dy: isAtRight ? 0.5 : 0.2)).tap()
         XCTAssertTrue(buttons["Compose Text…"].firstMatch.waitForNonExistence(timeout: 5))
         XCTAssertTrue(pasteItem(.other).waitForNonExistence(timeout: 5))
     }

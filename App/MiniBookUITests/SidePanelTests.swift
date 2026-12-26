@@ -1,0 +1,117 @@
+// Copyright © 2026 MiniBook contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import XCTest
+
+/// The trackpad beside the desktop, whose edge can be dragged, and the column of an open iPhone Duo between it
+/// and the edge of the screen.
+final class SidePanelTests: XCTestCase {
+    override func setUp() {
+        continueAfterFailure = false
+    }
+
+    override func tearDown() {
+        XCUIDevice.shared.orientation = .portrait
+    }
+
+    @MainActor
+    private func launch(_ extra: [String] = []) throws -> XCUIApplication {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = XCUIApplication.minibook(autoConnect: true, extra: extra)
+        app.remoteDisplay.waitToExist()
+        try XCTSkipUnless(app.turnToLandscape(), "the interface did not rotate to landscape on this device")
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        app.enterFullScreen()
+        app.showInputPanel("Trackpad")
+        app.element("deck-trackpad").waitToExist()
+        return app
+    }
+
+    @MainActor
+    func testTheTrackpadsEdgeCanBeDraggedAndReset() throws {
+        let app = try launch()
+        let pad = app.element("deck-trackpad"), handle = app.element("side-panel-handle").waitToExist()
+        let usual = pad.frame
+        func drag(_ dx: CGFloat) {
+            let start = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: dx, dy: 0)))
+        }
+        drag(-80)
+        pad.waitForFrame("wider") { $0.width > usual.width + 50 && abs($0.maxX - usual.maxX) < 1 }
+        handle.doubleTap()
+        pad.waitForFrame("as before") { abs($0.width - usual.width) < 1 }
+        drag(400)
+        // A panel of 68 points, less its margins, and up to the toolbar where that has the column of an open iPhone
+        // Duo. The keys below, which would not fit, are gone.
+        pad.waitForFrame("held to the narrowest") { $0.width > 51 && $0.width < 80 && abs($0.maxX - usual.maxX) < 1 }
+        XCTAssertFalse(app.buttons["quick-editing.copy"].exists)
+    }
+
+    /// Held like a book, the fold sets the trackpad's width.
+    @MainActor
+    func testTheGuideHasTheHandleOnlyWhereThereIsOne() throws {
+        for (pose, hasHandle) in [([], true), (["-MiniBookFoldOverride", "book"], false)] {
+            XCUIDevice.shared.orientation = .landscapeLeft
+            let app = XCUIApplication.minibook(scenario: "empty", extra: pose)
+            app.buttons["try-demo"].waitToExist().tap()
+            app.remoteDisplay.waitToExist()
+            try XCTSkipUnless(app.turnToLandscape(), "the interface did not rotate to landscape on this device")
+            app.element("deck-trackpad").waitToExist()
+            XCTAssertEqual(app.element("side-panel-handle").waitForExistence(timeout: 5), hasHandle)
+            // An iPhone on its side is in full screen, without the title bar that has the demo's button.
+            if app.buttons["gesture-guide"].exists {
+                app.buttons["gesture-guide"].tap()
+            } else {
+                app.buttons["more-menu"].tap()
+                app.menuItem("Controls and Gestures").tap()
+            }
+            app.staticTexts["Move and Click"].waitToExist()
+            let row = app.staticTexts["Change Its Width"]
+            // A swipe carries past the row on an iPhone on its side.
+            for _ in 0..<3 where !row.exists {
+                let start = app.collectionViews.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+                start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -120)), withVelocity: .slow, thenHoldForDuration: 0.2)
+            }
+            XCTAssertEqual(row.exists, hasHandle)
+            app.terminate()
+        }
+    }
+
+    /// On an open iPhone Duo, or an iPad that stands for one.
+    @MainActor
+    func testTheToolbarHasTheColumnOfAnOpenDuoUntilItIsDraggedOut() throws {
+        let isDuo = XCUIApplication.isOnDuo
+        let app = try launch(isDuo ? [] : ["-MiniBookFoldOverride", "open"])
+        let screen = app.windowFrame
+        try XCTSkipUnless(min(screen.width, screen.height) >= 600, "needs a screen as large as an open iPhone Duo's")
+        let strip = app.element("control-strip"), pad = app.element("deck-trackpad")
+        strip.waitForFrame("in the column") { $0.minX >= screen.maxX - 84 }
+        pad.waitForFrame("up to the column") { $0.maxX <= strip.frame.minX }
+        // An iPad less the column is not wide enough for that, and has the trackpad below the desktop.
+        let isBeside = pad.frame.minX > screen.midX
+        if isDuo { XCTAssertTrue(isBeside) }
+
+        // Out: the trackpad beside the desktop goes on to the edge, and the buttons stay clear of the camera.
+        func drag(to x: CGFloat, _ y: CGFloat = 0.5) {
+            app.buttons["hide-panel"].waitToExist().coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                .press(forDuration: 0.15, thenDragTo: app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)))
+        }
+        drag(to: 0.02)
+        strip.waitForFrame("on the left") { $0.maxX < screen.midX && $0.width < $0.height }
+        if isBeside { pad.waitForFrame("up to the edge") { $0.maxX > screen.maxX - 20 } }
+
+        drag(to: 0.98)
+        strip.waitForFrame("back in the column") { $0.minX >= screen.maxX - 84 }
+        if isBeside {
+            // From the end of the row at the bottom, straight across the trackpad.
+            drag(to: 0.3, 0.97)
+            strip.waitForFrame("at the bottom") { $0.width > $0.height }
+            let row = strip.frame.midY
+            drag(to: 0.98, (row - app.remoteDisplay.frame.minY) / app.remoteDisplay.frame.height)
+            strip.waitForFrame("in the column from the bottom") { $0.minX >= screen.maxX - 84 }
+        }
+        pad.waitForFrame("up to the column again") { $0.maxX <= strip.frame.minX }
+        app.showInputPanel("System Keyboard")
+        app.element("keyboard-accessory").waitForFrame("up to the edge") { $0.maxX > screen.maxX - 20 }
+    }
+}
