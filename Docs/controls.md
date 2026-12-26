@@ -6,13 +6,16 @@
 - **Switch between typing and pointing.** Tap the keyboard or trackpad on the toolbar. With the
   iOS keyboard open, swipe along the row above it for more keys. Tap **More** for session controls,
   or the keyboard with a down arrow to hide the panel. Tap the trackpad to put one in the keyboard's
-  place, and tap again for the keyboard. Or hold it, slide to a panel and let go. On
-  the toolbar, you can also press and slide along the buttons.
-  In landscape the trackpad can sit beside the desktop.
-  Hold iPhone Duo like a book to put the desktop on one side and the trackpad on the other.
+  place, and tap again for the keyboard. Or hold it, slide to a panel and let go. On the toolbar, you can
+  also press and slide along the buttons, and lift on the one you want.
+  In landscape the trackpad can sit beside the desktop. Drag the handle at its inner edge to make it wider
+  or narrower, and double-tap the handle for the usual width.
+  Hold iPhone Duo like a book to put the desktop on one side and the trackpad on the other. The fold is
+  then the edge between them.
 - **Use the trackpad.** Tap to click, tap with two fingers to right-click, or slide two fingers
-  to scroll. Press the magnifier on the toolbar and slide to zoom around the pointer. Tap it to
-  switch between the whole desktop and your last zoom. Where the toolbar has no room for the
+  to scroll. Flick the pointer and it glides on. Touch the trackpad to stop it, and set how far it goes
+  with **Pointer Momentum** in Settings. Press the magnifier on the toolbar and slide to zoom around the
+  pointer. Tap it to switch between the whole desktop and your last zoom. Where the toolbar has no room for the
   magnifier, pinch the desktop or choose **More → View**. Tap ⌘C and ⌘V below the pad to copy and
   paste on the remote computer. To paste from your iPhone or iPad, tap
   the clipboard on the toolbar, then **Paste**. The same menu types the computer's **Login Password**
@@ -38,10 +41,11 @@
   Omarchy desktops and other computers each keep their own set, on this device. At the largest text
   sizes holding a key shows its name large, so use More there.
 - **Move the toolbar.** Drag the double chevron to another edge of the display. The toolbar turns to
-  follow the edge and remembers its position. Tap the double chevron to collapse or reopen it. The
-  keyboard stays one tap away when the toolbar is collapsed. Files, Mute Sound and Full Screen are
-  in More. During a transfer, tap the progress ring to open Files. Disconnect is in More and in
-  the computer's menu.
+  follow the edge and remembers its position. On an open iPhone Duo in full screen it starts in the
+  empty column beside the camera; drag it out to use another edge, and back to return it. Tap the double
+  chevron to collapse or reopen it. The keyboard stays one tap away when the toolbar is collapsed.
+  Files, Mute Sound and Full Screen are in More. During a transfer, tap the progress ring to open
+  Files. Disconnect is in More and in the computer's menu.
 - **Fold like a laptop.** Type on the Mac keyboard and use the trackpad below the space bar.
   The switch at the end of the toolbar expands the trackpad or brings back the keys. Tap the computer
   at the start to check the connection or disconnect. In **Settings → Mac Keyboard**, choose

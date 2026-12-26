@@ -20,6 +20,9 @@ struct InputDeck: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// A repeat tap can land on the newly shown trackpad or reach the desktop as it disappears.
     @State private var isSettled = true
+    /// The trackpad's width as a finger began to drag its edge. Gone with the finger, also when the system takes
+    /// the drag away.
+    @GestureState private var widthBeforeDrag: Double?
 
     private var isDocked: Bool { fold.pose == .docked }
 
@@ -29,7 +32,8 @@ struct InputDeck: View {
             let size = ViewSize(width: proxy.size.width, height: proxy.size.height)
             let division = fold.pose == .book ? fold.division : nil
             let bookFold = division.map { Double($0.minX)..<Double($0.maxX) }
-            let width = DeckLayout.sidePanelWidth(in: size, bookFold: bookFold).map { CGFloat($0) }
+            let width = DeckLayout.sidePanelWidth(in: size, bookFold: bookFold, preferred: session.uiState.sidePanelWidth,
+                                                   showsMap: session.deckPage?.isAboveTrackpad == true).map { CGFloat($0) }
             let height = width == nil ? CGFloat(DeckLayout.panelHeight(
                 availableHeight: size.height, showsMap: session.deckPage?.isAboveTrackpad == true
             )) : nil
@@ -40,6 +44,20 @@ struct InputDeck: View {
             // The new arrangement can mount before the session has finished undocking.
             let reserved = !isDocked && session.uiState.hasOverlayDeck
                 ? ViewInsets(overlap, layoutDirection: layoutDirection) : .zero
+            // The toolbar has the column at the screen's edge, or the trackpad goes on to the edge.
+            let insets = proxy.safeAreaInsets
+            let screen = CGSize(width: size.width + insets.leading + insets.trailing, height: size.height + insets.top + insets.bottom)
+            let isTrailing = layoutDirection == .leftToRight
+            let column = width != nil && session.hasFreeColumn ? fold.columnWidth(of: screen, insets: insets) : nil
+            let hasToolbar = session.uiState.isToolbarInColumn
+                && column.flatMap { fold.freeColumn(in: screen, inset: $0, isTrailing: isTrailing, bottom: session.uiState.bottomObstruction) } != nil
+            let reach = hasToolbar ? 0 : column ?? 0
+            // Up to the toolbar, and as near to the bottom of the screen as to its top.
+            let extra = hasToolbar ? CGSize(width: FoldContext.toolbarMargin(inset: insets.trailing), height: insets.bottom) : CGSize(width: reach, height: 0)
+            let isResizable = width != nil && division == nil
+            let covered = { (top: CGFloat, bottom: CGFloat) in
+                reach == 0 ? 0 : fold.coveredWidth(in: screen, inset: reach, isTrailing: isTrailing, from: top + insets.top, to: bottom + insets.top)
+            }
             ZStack {
                 if isDocked {
                     VStack(spacing: 0) {
@@ -49,10 +67,17 @@ struct InputDeck: View {
                     }
                     .background(Color(uiColor: .secondarySystemBackground))
                 } else if let surface {
-                    DeckPanel(session: session, surface: surface)
+                    DeckPanel(session: session, surface: surface, reachesEdge: reach > 0, leavesColumn: hasToolbar, covered: covered)
                         .allowsHitTesting(isSettled)
-                        .frame(width: width, height: height)
+                        .opacity(session.uiState.isToolbarDraggedPastTrackpad ? 0.3 : 1)
+                        .animation(.easeOut(duration: 0.15), value: session.uiState.isToolbarDraggedPastTrackpad)
+                        .frame(width: width.map { $0 + extra.width }, height: height)
+                        .overlay(alignment: .leading) {
+                            if let width, isResizable { sideHandle(width: width, range: DeckLayout.sidePanelRange(in: size, showsMap: session.deckPage?.isAboveTrackpad == true)) }
+                        }
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment)
+                        .padding(.trailing, -extra.width)
+                        .padding(.bottom, -extra.height)
                         .transition(.move(edge: width == nil ? .bottom : .trailing))
                 }
             }
@@ -61,11 +86,13 @@ struct InputDeck: View {
             .allowsHitTesting(isDocked || surface != nil)
             .overlay(alignment: alignment) {
                 if !isDocked, !isSettled {
-                    Color.clear.contentShape(.rect).onTapGesture {}.frame(width: width, height: height)
+                    Color.clear.contentShape(.rect).onTapGesture {}.frame(width: width.map { $0 + extra.width }, height: height)
+                        .padding(.trailing, -extra.width)
                 }
             }
             // The outgoing panel can still change size while sliding away.
             .onChange(of: reserved, initial: true) { _, insets in session.setDeckOverlap(insets) }
+            .onChange(of: isResizable && reserved != .zero, initial: true) { _, new in session.setSidePanelResizable(new) }
         }
         .environment(\.hasFlatKeys, true)
         // Keep the touch guard where the trackpad was while the keyboard slides in.
@@ -83,6 +110,44 @@ struct InputDeck: View {
     }
 }
 
+private extension InputDeck {
+    /// The edge between the desktop and the trackpad beside it, to drag. A double tap brings back the usual
+    /// width.
+    func sideHandle(width: CGFloat, range: ClosedRange<Double>) -> some View {
+        func resize(to width: Double, isFinal: Bool = true) {
+            session.setSidePanelWidth(min(max(width, range.lowerBound), range.upperBound), isFinal: isFinal)
+        }
+        return Capsule()
+            .fill(.primary.opacity(widthBeforeDrag == nil ? 0.3 : 0.7))
+            .frame(width: 5, height: 44)
+            .frame(width: 32, height: 120)
+            .contentShape(.rect)
+            .gesture(
+                // The handle moves with the edge, so measure against the screen.
+                DragGesture(minimumDistance: 2, coordinateSpace: .global)
+                    .updating($widthBeforeDrag) { _, start, _ in start = start ?? Double(width) }
+                    .onChanged { drag in
+                        let start = widthBeforeDrag ?? Double(width)
+                        resize(to: start - drag.translation.width * (layoutDirection == .leftToRight ? 1 : -1), isFinal: false)
+                    }
+            )
+            .onChange(of: widthBeforeDrag == nil) { _, isOver in
+                if isOver { session.setSidePanelWidth(session.uiState.sidePanelWidth) }
+            }
+            .simultaneousGesture(TapGesture(count: 2).onEnded { session.setSidePanelWidth(nil) })
+            // Centred in the margin before the trackpad.
+            .padding(.leading, -12)
+            .accessibilityElement()
+            .accessibilityLabel("Trackpad Width")
+            .accessibilityValue(Text(Double(width) / (range.upperBound + DeckLayout.minimumDesktopWidth), format: .percent.precision(.fractionLength(0))))
+            .accessibilityAdjustableAction { direction in
+                resize(to: Double(width) + (direction == .increment ? 40 : -40))
+            }
+            .accessibilityAction(named: "Usual Width") { session.setSidePanelWidth(nil) }
+            .accessibilityIdentifier("side-panel-handle")
+    }
+}
+
 /// What the deck draws: the trackpad alone, or the Mac keyboard or the map of workspaces with a
 /// trackpad in whatever room they leave. A finger that goes from there into the keys or the map has
 /// the whole deck as a trackpad until it lifts: they give way to it as the finger nears them, as the
@@ -91,6 +156,12 @@ private struct DeckPanel: View {
     let session: SessionModel
     let surface: DeckSurface
     var docked = false
+    /// Beside the desktop, the trackpad goes on under the camera to the edge of the screen.
+    var reachesEdge = false
+    /// Or the toolbar is there, and draws its own background.
+    var leavesColumn = false
+    /// How far in the camera and the clock cover the panel between two heights. Nothing to press goes there.
+    var covered: (_ top: CGFloat, _ bottom: CGFloat) -> CGFloat = { _, _ in 0 }
     @AppStorage(TrackpadHint.usedKey) private var hasUsedTrackpad = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -103,26 +174,31 @@ private struct DeckPanel: View {
                 : WorkspaceMapLayout.cardsHeight(inDeckOf: area.size.height)
             // Where the map does not fit, the strip has its place.
             let hasStrip = session.showsWorkspaceStrip && (docked || wantsMap) && cardsHeight == nil
-            let hasTools = trackpadOnly && cardsHeight == nil && area.size.height >= 120
-            let tools = hasTools ? TrackpadTools.commands(for: session, width: area.size.width, hasStrip: hasStrip) : []
+            let coveredBelow = covered(area.size.height - 40, area.size.height + 14)
+            let tools = trackpadOnly && cardsHeight == nil && area.size.height >= 120
+                ? TrackpadTools.commands(for: session, width: area.size.width - coveredBelow, hasStrip: hasStrip) : []
+            let hasTools = !tools.isEmpty
             VStack(spacing: hasStrip ? DeckLayout.keySpacing : 8) {
                 if hasStrip {
                     WorkspaceStrip(session: session)
+                        .padding(.trailing, covered(0, 60))
                 }
                 touchSurface(cardsHeight: cardsHeight, hasStrip: hasStrip, tools: tools)
+                    .padding(.trailing, cardsHeight == nil ? 0 : covered(0, area.size.height))
                 if hasTools {
                     TrackpadTools(session: session, commands: tools)
+                        .padding(.trailing, coveredBelow)
                 }
             }
         }
         .padding(.horizontal, 8)
         .padding(.top, 8)
-        .padding(.bottom, 6)
+        .padding(.bottom, leavesColumn ? 8 : 6)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // Only the background extends under the camera. The keys and their hit regions stay clear.
         .background {
             Color(uiColor: .secondarySystemBackground)
-                .ignoresSafeArea()
+                .ignoresSafeArea(edges: leavesColumn ? [.vertical, .leading] : .all)
                 .accessibilityElement()
                 .accessibilityIdentifier("input-deck")
                 .accessibilityHidden(false)
@@ -193,7 +269,7 @@ private struct DeckPanel: View {
                         TrackpadSurface().opacity(growth)
                     }
                 } else {
-                    TrackpadSurface(hasHint: proxy.size.width >= 240).transition(.opacity)
+                    TrackpadSurface(hasHint: proxy.size.width >= 240, isInCorner: reachesEdge && !hasStrip).transition(.opacity)
                 }
                 InputCapture(
                     session: session,
@@ -232,13 +308,15 @@ struct TrackpadSurface: View {
     var hasHint = false
     /// Its lower corners are near the screen's.
     var bottomRadius: CGFloat?
+    /// It reaches the screen's own rounded corner, and follows it.
+    var isInCorner = false
     @AppStorage(TrackpadHint.usedKey) private var isUsed = false
     @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         let radius = KeyTone.surfaceRadius
         let shape = UnevenRoundedRectangle(topLeadingRadius: radius, bottomLeadingRadius: bottomRadius ?? radius, bottomTrailingRadius: bottomRadius ?? radius,
-                                           topTrailingRadius: radius)
+                                           topTrailingRadius: isInCorner ? 46 : radius)
         shape
             .fill(.primary.opacity(0.035))
             .overlay { if contrast == .increased { shape.strokeBorder(.primary.opacity(0.6)) } }

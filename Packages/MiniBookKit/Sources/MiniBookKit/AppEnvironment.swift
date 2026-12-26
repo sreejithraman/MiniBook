@@ -14,6 +14,8 @@ public enum FoldOverride: String, Sendable, Hashable {
     case docked
     /// Book pose, partly open: the fold runs vertically and the deck stays overlaid.
     case book
+    /// Open and flat on its side, with the column for the camera and the clock at the trailing edge.
+    case open
 }
 
 /// What the launch arguments ask for.
@@ -22,7 +24,7 @@ public struct LaunchOptions: Sendable, Hashable {
     public var scenarioName: String?
     /// `-MiniBookUITestMode`: no animations, fixed clock, seeded in-memory store, silent audio.
     public var isUITestMode = false
-    /// `-MiniBookFoldOverride docked|book`.
+    /// `-MiniBookFoldOverride docked|book|open`.
     public var foldOverride: FoldOverride?
     /// `-MiniBookAutoConnect`: open a session with the first computer at launch (screenshots).
     public var autoConnect = false

@@ -272,8 +272,8 @@ public final class SessionModel: Identifiable {
     /// Touch mode, when the remote machine takes fingers as they are: it stands in for
     /// `touchInterpreter`.
     @ObservationIgnored private var directTouch: DirectTouchInterpreter?
-    @ObservationIgnored private var stageTrackpad = TrackpadInterpreter(zoomAnchor: .touchCentroid)
-    @ObservationIgnored private var deckTrackpad = TrackpadInterpreter(zoomAnchor: .pointer)
+    @ObservationIgnored var stageTrackpad = TrackpadInterpreter(zoomAnchor: .touchCentroid)
+    @ObservationIgnored var deckTrackpad = TrackpadInterpreter(zoomAnchor: .pointer)
     /// Which of the deck's touches type and which are the trackpad's while the Mac keyboard is up.
     @ObservationIgnored private var deckTouches = DeckTouchRecognizer()
     @ObservationIgnored private var heldButtons: PointerButtons = []
@@ -2717,13 +2717,41 @@ public final class SessionModel: Identifiable {
     }
 
     /// Only a deliberate move changes the saved position, including when other sessions are open.
-    public func moveControls(to position: ControlStripPosition) {
+    /// `columnEdge`: the edge with a free column, if there is one now. A move there is
+    /// into the column and leaves the place the toolbar has without it; any other is out of it.
+    public func moveControls(to position: ControlStripPosition, columnEdge: DisplayEdge? = nil) {
         guard !uiState.isDeckDocked else { return }
-        uiState.controlStripPosition = position
+        let isIntoColumn = position.edge == columnEdge
+        if columnEdge != nil { uiState.isToolbarInColumn = isIntoColumn }
+        if !isIntoColumn { uiState.controlStripPosition = position }
         guard let savedDefaults else { return }
         var preferences = SessionPreferences(defaults: savedDefaults)
-        preferences.controlStripPosition = position
+        if columnEdge != nil { preferences.isToolbarInColumn = isIntoColumn }
+        if !isIntoColumn { preferences.controlStripPosition = position }
         preferences.save(to: savedDefaults)
+    }
+
+    /// The edge of the trackpad beside the desktop was dragged. `nil` is the usual width again. Saved once
+    /// the finger lifts.
+    public func setSidePanelWidth(_ width: Double?, isFinal: Bool = true) {
+        if uiState.sidePanelWidth != width { uiState.sidePanelWidth = width }
+        guard isFinal, let savedDefaults else { return }
+        var preferences = SessionPreferences(defaults: savedDefaults)
+        preferences.sidePanelWidth = width
+        preferences.save(to: savedDefaults)
+    }
+
+    /// The pointer goes on by itself after a flick on a trackpad.
+    public var glidesPointer: Bool { deckTrackpad.configuration.pointerMomentum > 0 }
+
+    /// Settings can change while a session is open behind the library.
+    public func reloadPointerSettings() {
+        guard let savedDefaults else { return }
+        let stored = SessionPreferences(defaults: savedDefaults)
+        stageTrackpad.configuration.pointerSpeed = stored.pointerSpeed
+        stageTrackpad.configuration.pointerMomentum = stored.pointerMomentum
+        deckTrackpad.configuration.pointerSpeed = stored.pointerSpeed
+        deckTrackpad.configuration.pointerMomentum = stored.pointerMomentum
     }
 
     public func setFilesPresented(_ presented: Bool) {
@@ -2811,6 +2839,21 @@ public final class SessionModel: Identifiable {
             pushGeometry()
             paneChanged()
         }
+    }
+
+    /// See ``SessionUIState/isSidePanelResizable``.
+    public func setSidePanelResizable(_ resizable: Bool) {
+        if uiState.isSidePanelResizable != resizable { uiState.isSidePanelResizable = resizable }
+    }
+
+    /// See ``SessionUIState/isToolbarDraggedPastTrackpad``.
+    public func setToolbarDraggedPastTrackpad(_ dragged: Bool) {
+        if uiState.isToolbarDraggedPastTrackpad != dragged { uiState.isToolbarDraggedPastTrackpad = dragged }
+    }
+
+    /// See ``SessionUIState/openColumn``.
+    public func setOpenColumn(_ width: Double) {
+        if uiState.openColumn != width { uiState.openColumn = width }
     }
 
     /// How far the software keyboard reaches up into the stage view.
@@ -3339,6 +3382,17 @@ public final class SessionModel: Identifiable {
     private func runTouches(_ samples: [TouchSample], on surface: TouchSurface) {
         // Touches the system took away let go of a held button, but not by the person's choice.
         if samples.contains(where: { $0.phase == .cancelled }) { fileDrags.inputWillBeReleased(everything: false) }
+        // A finger on one trackpad stops the pointer that a flick on the other has sent gliding. The two
+        // surfaces share one trackpad when the monitor has the picture.
+        if samples.contains(where: { $0.phase == .began }) {
+            if surface == .deck {
+                if stageTrackpad.stopGlide() { deckTrackpad.catchNextTouch() }
+            } else if uiState.inputMode == .touch {
+                deckTrackpad.stopGlide()
+            } else if externalDisplayMode != .externalOnly, deckTrackpad.stopGlide() {
+                stageTrackpad.catchNextTouch()
+            }
+        }
         run(on: surface) { interpreter, context in interpreter.handle(samples, context: &context) }
     }
 

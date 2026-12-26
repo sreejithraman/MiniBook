@@ -45,7 +45,7 @@ final class KeyboardTrackpadView: UIInputView {
     override func layoutSubviews() {
         super.layoutSubviews()
         // As wide as the row above it.
-        let insets = KeyboardAccessoryView.insets(of: self)
+        let insets = KeyboardAccessoryView.insets(of: self, session: host.rootView.session)
         host.view.frame = CGRect(x: insets.left, y: 0, width: max(0, bounds.width - insets.left - insets.right), height: bounds.height)
     }
 }

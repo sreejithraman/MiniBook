@@ -15,10 +15,18 @@ struct SessionArrangement<Stage: View, Deck: View>: View {
     var onPoseChange: (FoldContext.Pose) -> Void = { _ in }
     @ViewBuilder var stage: Stage
     @ViewBuilder var deck: Deck
+    @State private var occlusions: [CGRect]?
+
+    private func context(_ proxy: GeometryProxy) -> FoldContext {
+        if let foldOverride { return FoldContext.simulated(foldOverride, in: proxy.size) }
+        var context = FoldContext.resolve(proxy)
+        context.occlusions = occlusions
+        return context
+    }
 
     var body: some View {
         GeometryReader { proxy in
-            let context = foldOverride.map { FoldContext.simulated($0, in: proxy.size) } ?? FoldContext.resolve(proxy)
+            let context = context(proxy)
             // A crossfade would keep two stages alive during rotation. The outgoing one can
             // reclaim keyboard focus and overwrite the new pane's last size.
             Group {
@@ -38,6 +46,14 @@ struct SessionArrangement<Stage: View, Deck: View>: View {
             }
             .onChange(of: context.pose, initial: true) { _, pose in onPoseChange(pose) }
         }
+        .background {
+            GeometryReader { screen in
+                let covered = FoldContext.occlusions(in: screen)
+                Color.clear.onChange(of: covered, initial: true) { _, new in occlusions = new }
+            }
+            .ignoresSafeArea()
+        }
+        .safeAreaPadding(.trailing, foldOverride == .open ? FoldContext.simulatedColumn : 0)
         // The stand-in's fold is half the height offered here; a real fold does not move when a
         // keyboard comes up.
         .ignoresSafeArea(foldOverride == nil ? [] : .keyboard)
@@ -78,9 +94,11 @@ private struct SimulatedFoldArrangement<Stage: View, Deck: View>: View {
                 ZStack {
                     stage
                     deck
-                    foldLine
-                        .frame(width: context.division?.width ?? 12)
-                        .allowsHitTesting(false)
+                    if let division = context.division {
+                        foldLine
+                            .frame(width: division.width)
+                            .allowsHitTesting(false)
+                    }
                 }
             }
         }

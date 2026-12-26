@@ -105,6 +105,8 @@ struct ZoomTrack: View {
     /// The side of the toolbar the value is on, clear of the finger. `nil`: on the toolbar's own
     /// leading end, where nothing may be drawn beyond it.
     var valueEdge: Edge?
+    /// From the toolbar to the desktop, where the value is to be.
+    var distance: CGFloat = 0
     @Environment(\.sessionAccent) private var accent
 
     var body: some View {
@@ -159,13 +161,13 @@ struct ZoomTrack: View {
     }
 
     private func value(in size: CGSize, edge: Edge, at thumb: Double) -> some View {
-        let distance: CGFloat = 30
+        let (above, beside): (CGFloat, CGFloat) = (30, max(80, distance + 76))
         let along = min(max(thumb, 44), (vertical ? size.height : size.width) - 44)
         let position = switch edge {
-        case .top: CGPoint(x: along, y: -distance)
-        case .bottom: CGPoint(x: along, y: size.height + distance)
-        case .leading: CGPoint(x: -80, y: along)
-        case .trailing: CGPoint(x: size.width + 80, y: along)
+        case .top: CGPoint(x: along, y: -above)
+        case .bottom: CGPoint(x: along, y: size.height + above)
+        case .leading: CGPoint(x: -beside, y: along)
+        case .trailing: CGPoint(x: size.width + beside, y: along)
         }
         return Text(session.zoomTitle)
             .font(.subheadline.weight(.bold).monospacedDigit())
