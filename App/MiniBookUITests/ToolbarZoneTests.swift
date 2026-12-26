@@ -228,6 +228,23 @@ final class ToolbarZoneTests: XCTestCase {
     }
 
     @MainActor
+    func testFoldingAFloatOnTheShortAxisGivesThePictureItsSpaceBack() {
+        let app = connect(extra: ["-session.controlsEdge", "left", "-session.toolbarInColumn", "NO"])
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        let picture = app.element("remote-picture").waitToExist()
+        let before = picture.frame
+        app.buttons["collapse-controls"].waitToExist().tap()
+        let expand = app.buttons["expand-controls"].waitToExist()
+        picture.waitForFrame("the left strip returned to the picture") { $0.minX < before.minX - 10 }
+        XCTAssertGreaterThanOrEqual(picture.frame.width, before.width)
+        if app.frame.height > app.frame.width { XCTAssertGreaterThan(picture.frame.width, before.width + 30) }
+        expand.tap()
+        picture.waitForFrame("the picture back inside the toolbar") {
+            abs($0.minX - before.minX) < 1 && abs($0.width - before.width) < 1
+        }
+    }
+
+    @MainActor
     func testEveryIslandFoldsIntoOneHandleAndMovesWithTheOthers() {
         let app = connect()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))

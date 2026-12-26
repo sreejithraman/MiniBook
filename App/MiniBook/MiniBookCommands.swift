@@ -173,15 +173,17 @@ struct MiniBookCommands: Commands {
                 .keyboardShortcut(KeyEquivalent(AppShortcut.fullScreen), modifiers: AppShortcut.modifiers)
                 .disabled(session == nil || session?.uiState.isWindowed == true || session?.uiState.isDeckDocked == true)
         case .collapseControls:
-            Toggle("Show Controls", isOn: Binding(
-                get: {
-                    guard let ui = session?.uiState, !ui.isPasswordEntryPresented else { return false }
-                    return !ui.canCollapseControls || !ui.areControlsCollapsed
-                },
-                set: { session?.setControlsCollapsed(!$0) }
-            ))
-                .keyboardShortcut(KeyEquivalent(AppShortcut.controls), modifiers: AppShortcut.modifiers)
-                .disabled(session?.uiState.canCollapseControls != true)
+            if session?.uiState.toolbarOccupiesColumn != true {
+                Toggle("Show Controls", isOn: Binding(
+                    get: {
+                        guard let ui = session?.uiState, !ui.isPasswordEntryPresented else { return false }
+                        return !ui.canCollapseControls || !ui.areControlsCollapsed
+                    },
+                    set: { session?.setControlsCollapsed(!$0) }
+                ))
+                    .keyboardShortcut(KeyEquivalent(AppShortcut.controls), modifiers: AppShortcut.modifiers)
+                    .disabled(session?.uiState.canCollapseControls != true)
+            }
         case .toggleInputMode:
             // A checkmark on the current choice; the switching shortcut sits beside the choice it
             // would make.

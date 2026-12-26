@@ -41,9 +41,11 @@
   Omarchy desktops and other computers each keep their own set, on this device. At the largest text
   sizes holding a key shows its name large, so use More there.
 - **Move the toolbar.** Drag the double chevron to another edge of the display. The toolbar turns to
-  follow the edge and remembers its position. On an open iPhone Duo in full screen it starts in the
-  empty column beside the camera; drag it out to use another edge, and back to return it. Tap the double
-  chevron to collapse or reopen it.
+  follow the edge and remembers its position. Tap the double chevron to collapse or reopen it.
+  With **Scale to Fit**, the desktop can use the space behind the collapsed toolbar.
+- **On an open iPhone Duo**, the toolbar stays open in the column beside the camera in full screen.
+  Drag it to another edge, or tap the four arrows to pick one. With a panel up, drag by **Hide Panel**.
+  Drag it back into the column to return it. The toolbar remembers whether it was collapsed outside the column.
 - **Choose what stays when you collapse the toolbar.** In **More → Edit Toolbar**, tap **When
   collapsed, keep**. The default is **Keyboard**. Pick a different button, including a shortcut
   you've added, or choose **Nothing** to leave just the double chevron. Transfer progress still

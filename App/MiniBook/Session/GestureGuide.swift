@@ -38,13 +38,15 @@ struct GestureGuide: View {
                         instruction("plus.magnifyingglass", "Zoom", "Pinch the desktop to zoom. Choose Scale to Fit to see the whole desktop.")
                     }
                     if !session.uiState.isDeckDocked {
-                        instruction("arrow.up.and.down.and.arrow.left.and.right", "Move the Toolbar", "Drag the double chevron to another edge and the toolbar follows. Tap it to collapse or reopen the toolbar.")
+                        instruction("arrow.up.and.down.and.arrow.left.and.right", "Move the Toolbar", session.uiState.toolbarOccupiesColumn
+                            ? "The toolbar stays open in this column. Drag it to another edge to collapse it there. With the panel hidden, you can also tap the four arrows to choose an edge."
+                            : "Drag the double chevron to another edge. Tap it to collapse or reopen the toolbar. With Scale to Fit, the desktop can use the space behind the collapsed toolbar.")
                     }
                     if session.acceptsInput {
                         // Held at the largest text sizes, a key shows its name.
                         instruction("slider.horizontal.3", "Edit the Toolbar", textSize.isAccessibilitySize
-                            ? "Choose Edit Toolbar in More to choose your own keys and record shortcuts."
-                            : "Touch and hold a key in the toolbar, or choose Edit Toolbar in More, to choose your own keys and record shortcuts.")
+                            ? "In More, choose Edit Toolbar to add keys, record shortcuts and choose what stays when the toolbar collapses."
+                            : "Touch and hold a toolbar key or choose Edit Toolbar in More. Add keys, record shortcuts and choose what stays when the toolbar collapses.")
                     }
                     if session.acceptsInput, session.showsWorkspaceStrip {
                         instruction("number.square", "Change Workspace", "Press the workspace in the toolbar, slide along to another and lift. Tap it to see them all.")

@@ -80,9 +80,19 @@ extension XCUIApplication {
     func showControls() {
         // With a panel up its Hide button is where the handle is otherwise.
         if element("laptop-controls").exists || buttons["accessory-dismiss"].exists || buttons["hide-panel"].exists { return }
-        if buttons["collapse-controls"].waitForExistence(timeout: 2) { return }
+        if buttons["move-toolbar"].exists || buttons["collapse-controls"].waitForExistence(timeout: 2) { return }
         buttons["expand-controls"].waitToExist().tap()
         buttons["collapse-controls"].waitToExist()
+    }
+
+    /// A toolbar in the Duo column can fold into a handle only after it leaves the column.
+    func floatToolbarIfInColumn() {
+        let move = buttons["move-toolbar"]
+        if move.exists {
+            move.tap()
+            buttons["Move Down"].firstMatch.waitToExist().tap()
+            buttons["collapse-controls"].waitToExist()
+        }
     }
 
     func disconnectSession() {

@@ -162,6 +162,59 @@ import Testing
         model.disconnect()
     }
 
+    @Test(arguments: DisplayEdge.allCases)
+    func collapseGivesBackOnlyTheToolbarsSpace(_ edge: DisplayEdge) async throws {
+        let model = try await Fixture().connectedModel()
+        defer { model.disconnect() }
+        // Limit Fit by the axis the toolbar uses. Include a camera, a side panel and a lower obstruction.
+        let size = edge == .left || edge == .right ? CGSize(width: 520, height: 870) : CGSize(width: 1120, height: 500)
+        let safe = ViewInsets(top: 24, left: 50, bottom: 110, right: 140)
+        func stage(collapsed: Bool) -> ViewportModel {
+            model.setControlsCollapsed(collapsed)
+            let strip = ControlStripLayout(bounds: ControlStripLayout.bounds(in: size, safe: safe), position: .init(edge: edge),
+                                           collapsed: model.uiState.areControlsCollapsed, contents: ToolbarContents())
+            model.stageLayoutChanged(size: size, safeArea: strip.fittedInsets(in: size, preserving: safe), deviceScale: 3)
+            return model.uiState.viewport
+        }
+        let before = stage(collapsed: false)
+        let larger = stage(collapsed: true)
+        #expect(larger.safeAreaInsets == safe)
+        #expect(larger.mode == .fit && larger.scale > before.scale)
+        #expect(larger.contentSize == before.contentSize && larger.bounds == before.bounds)
+        let point = PixelPoint(x: 30, y: 50)
+        let mapped = larger.remotePoint(for: larger.viewPoint(for: point))
+        #expect(abs(mapped.x - point.x) < 0.001 && abs(mapped.y - point.y) < 0.001)
+        let restored = stage(collapsed: false)
+        #expect(restored.safeAreaInsets == before.safeAreaInsets && restored.contentFrame == before.contentFrame)
+        model.setZoomMode(.actualSize)
+        let actual = stage(collapsed: true)
+        #expect(actual.mode == .actualSize && actual.scale == actual.actualSizeScale)
+        #expect(stage(collapsed: false).scale == actual.scale)
+    }
+
+    @Test(arguments: [true, false])
+    func theDuoColumnLeavesTheFloatingPreferenceAlone(_ collapsed: Bool) throws {
+        let fixture = try Fixture()
+        let model = fixture.makeModel()
+        model.setControlsCollapsed(collapsed)
+        model.setFullScreen(true)
+        model.setToolbarColumnOccupied(true)
+        model.setInputPanel(.trackpad)
+        #expect(!model.uiState.canCollapseControls)
+        #expect(!SessionCommandCatalog.isAvailable(.collapseControls, in: model.commandContext))
+        model.setControlsCollapsed(!collapsed)
+        model.showDesktopOnly()
+        #expect(model.uiState.inputPanel == .hidden)
+        #expect(model.uiState.areControlsCollapsed == collapsed)
+        model.setDeckDocked(true)
+        model.setToolbarColumnOccupied(false)
+        #expect(!model.uiState.canCollapseControls)
+        model.setDeckDocked(false)
+        #expect(model.uiState.canCollapseControls)
+        #expect(model.uiState.areControlsCollapsed == collapsed)
+        #expect(SessionPreferences(defaults: fixture.defaults).areControlsCollapsed == collapsed)
+    }
+
     @Test func inAWindowTheSessionIsAlwaysFullScreenAndTheSavedChoiceIsLeftAlone() async throws {
         let fixture = try Fixture()
         let model = try await fixture.connectedModel()

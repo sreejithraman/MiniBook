@@ -424,6 +424,9 @@ public final class SessionUIState {
     /// trackpad is there. The row above the system keyboard is as wide.
     public internal(set) var openColumn = 0.0
 
+    /// The stage actually has the toolbar in the column, independent of its saved placement.
+    public internal(set) var toolbarOccupiesColumn = false
+
     /// The toolbar follows a finger where there is a free column, and can pass under the trackpad before it.
     public internal(set) var isToolbarDraggedPastTrackpad = false
 
@@ -436,7 +439,7 @@ public final class SessionUIState {
     public var canShowDesktopOnly: Bool { !isDeckDocked && !isPasswordEntryPresented }
 
     /// Changing the saved collapse state requires the floating strip or its handle.
-    public var canCollapseControls: Bool { canShowDesktopOnly && !usesKeyboardToolbar }
+    public var canCollapseControls: Bool { canShowDesktopOnly && !usesKeyboardToolbar && !toolbarOccupiesColumn }
 
     /// Whether the system keyboard should be up. Never while the deck has a pane of its own.
     public var isKeyboardRequested: Bool { !isDeckDocked && inputPanel == .systemKeyboard }

@@ -2870,6 +2870,10 @@ public final class SessionModel: Identifiable {
         if uiState.isToolbarDraggedPastTrackpad != dragged { uiState.isToolbarDraggedPastTrackpad = dragged }
     }
 
+    public func setToolbarColumnOccupied(_ occupied: Bool) {
+        uiState.toolbarOccupiesColumn = occupied
+    }
+
     /// See ``SessionUIState/openColumn``.
     public func setOpenColumn(_ width: Double) {
         if uiState.openColumn != width { uiState.openColumn = width }

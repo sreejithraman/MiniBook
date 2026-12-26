@@ -63,7 +63,8 @@ made from the section for its version, so write entries as plain text for tester
   mouse, right-click a workspace instead. An app whose icon can't be found shows its first letter.
 - In More → Edit Toolbar, choose what stays beside the double chevron when you collapse the toolbar.
   Keep Keyboard, pick another button such as Trackpad or a shortcut you recorded, or choose Nothing.
-  The button slides into place and back unless Reduce Motion is on.
+  The button slides into place and back unless Reduce Motion is on. With Scale to Fit, the desktop
+  can now use the space behind the collapsed toolbar.
 - On an Omarchy desktop, you can add more buttons to the toolbar: Minimize Window, Change Layout,
   Scratchpad, Clipboard Manager, Screenshot and Lock Screen. Choose Edit Toolbar in More. Minimize Window
   needs Omarchy 4.6 or later with its dock turned on. On 4.5 it works only on floating workspaces.
@@ -76,10 +77,9 @@ made from the section for its version, so write entries as plain text for tester
 - On an Omarchy desktop, swiping with three fingers on the trackpad now does what it does on Omarchy
   4.6's own: right for the next workspace, left for the previous one, up for the console and down for the
   Omarchy menu. Before, it sent a Mac's shortcuts. The console needs Omarchy 4.5 or later.
-- On an open iPhone Duo in full screen, the toolbar is now in the empty column beside the camera, and the
-  desktop or the trackpad has the room it took. To have it elsewhere, drag it out of the column; the
-  desktop or the trackpad then reaches the edge of the screen. Drag it back to return it. With the iOS
-  keyboard up, the desktop and the row of keys above it reach the edge too.
+- On an open iPhone Duo in full screen, the toolbar stays open in the column beside the camera.
+  Drag it out or tap the four arrows to choose another edge, where you can collapse it. Drag it back
+  to return it. With the iOS keyboard up, the desktop and the row of keys above it reach the edge too.
 - The pointer now glides on when you flick it on the trackpad, and slows to a stop, so crossing a large
   desktop takes fewer strokes. Touch the trackpad to stop it; that doesn't click. Pointer Momentum in
   Settings sets how far it goes, and 0% turns it off. To try it: flick across the trackpad, then move

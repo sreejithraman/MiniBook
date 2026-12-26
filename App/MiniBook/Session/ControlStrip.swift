@@ -303,15 +303,33 @@ struct ControlStrip: View {
         Tracked { frame in
             if !placement.isCollapsed, session.offersInput, session.deckPage != nil {
                 hideButton(frame)
+            } else if placement.isInColumn {
+                Menu {
+                    moveActions(placement)
+                } label: {
+                    ControlStripGlyph(systemImage: "arrow.up.and.down.and.arrow.left.and.right")
+                }
+                .tint(.primary)
+                .accessibilityLabel("Move Toolbar")
+                .accessibilityIdentifier("move-toolbar")
             } else {
                 grip(placement, frame: frame)
             }
         }
         .accessibilityHint("Drag to move the controls to another edge.")
-        .accessibilityAction(named: "Move Left") { session.moveControls(to: ControlStripPosition(edge: .left), columnEdge: placement.columnEdge) }
-        .accessibilityAction(named: "Move Right") { session.moveControls(to: ControlStripPosition(edge: .right), columnEdge: placement.columnEdge) }
-        .accessibilityAction(named: "Move Up") { session.moveControls(to: ControlStripPosition(edge: .top), columnEdge: placement.columnEdge) }
-        .accessibilityAction(named: "Move Down") { session.moveControls(to: ControlStripPosition(edge: .bottom), columnEdge: placement.columnEdge) }
+        .accessibilityActions { moveActions(placement) }
+    }
+
+    @ViewBuilder
+    private func moveActions(_ placement: ControlStripLayout) -> some View {
+        if !placement.isInColumn || placement.edge != .left {
+            Button("Move Left") { session.moveControls(to: .init(edge: .left), columnEdge: placement.columnEdge) }
+        }
+        if !placement.isInColumn || placement.edge != .right {
+            Button("Move Right") { session.moveControls(to: .init(edge: .right), columnEdge: placement.columnEdge) }
+        }
+        Button("Move Up") { session.moveControls(to: .init(edge: .top), columnEdge: placement.columnEdge) }
+        Button("Move Down") { session.moveControls(to: .init(edge: .bottom), columnEdge: placement.columnEdge) }
     }
 
     // MARK: Pieces
@@ -361,7 +379,7 @@ struct ControlStrip: View {
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(collapsed ? Color.black : Color.white)
                 .frame(minWidth: 30, maxWidth: 38, minHeight: 30, maxHeight: 38)
-                .background(.white.opacity(collapsed ? 0.94 : placement.isInColumn ? 0 : 0.18), in: .capsule)
+                .background(.white.opacity(collapsed ? 0.94 : 0.18), in: .capsule)
                 .padding(3)
                 .controlStripTarget()
         }

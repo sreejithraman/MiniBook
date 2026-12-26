@@ -268,6 +268,7 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 10))
 
         app.enterFullScreen()
+        app.floatToolbarIfInColumn()
         app.buttons["collapse-controls"].tap()
         let handle = app.buttons["expand-controls"].waitToExist()
         XCTAssertTrue(control.isHittable)

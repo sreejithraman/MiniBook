@@ -92,14 +92,8 @@ struct RemoteDisplayStage: View {
         }
         guard !isDocked else { return fit }
         fit.bottom = max(fit.bottom, bottomObstruction(safe: safe))
-        if ui.usesKeyboardToolbar || strip.isInColumn { return fit }
-        switch strip.edge {
-        case .left: fit.left = max(fit.left, strip.frame.maxX + 6)
-        case .right: fit.right = max(fit.right, size.width - strip.frame.minX + 6)
-        case .top: fit.top = strip.frame.maxY + 6
-        case .bottom: fit.bottom = size.height - strip.frame.minY + 6
-        }
-        return fit
+        if ui.usesKeyboardToolbar { return fit }
+        return strip.fittedInsets(in: size, preserving: fit)
     }
 
     var body: some View {
@@ -259,6 +253,7 @@ struct RemoteDisplayStage: View {
                     }
                 }
             }
+            .onChange(of: strip.isInColumn, initial: true) { _, new in session.setToolbarColumnOccupied(new) }
             .onChange(of: openColumn, initial: true) { _, new in session.setOpenColumn(new) }
             .onChange(of: metrics, initial: true) { _, new in
                 session.stageLayoutChanged(size: new.size, safeArea: new.insets, deviceScale: new.scale)

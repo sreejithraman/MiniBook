@@ -198,15 +198,20 @@ import Testing
         #expect(inside.distanceFromDesktop == inside.frame.minX - desktop.maxX && outside.distanceFromDesktop == 0)
     }
 
-    @Test func theHandleIsInTheMiddleOfTheColumnAndLeavesItLevelWithTheFinger() {
+    @Test func onlyTheFloatingToolbarCanCollapse() {
         let desktop = CGRect(x: 8, y: 8, width: 533, height: 613), column = CGRect(x: 859, y: 86, width: 83, height: 565)
         func handle(at position: ControlStripPosition, usesColumn: Bool) -> ControlStripLayout {
             ControlStripLayout(bounds: desktop, position: position, collapsed: true, contents: mac, column: column, usesColumn: usesColumn)
         }
         let inside = handle(at: .init(edge: .bottom, fraction: 0), usesColumn: true)
-        #expect(inside.frame.midX == column.midX && inside.frame.midY == column.midY)
+        #expect(!inside.isCollapsed)
+        #expect(inside.frame.height == column.height && inside.frame.midX == column.midX && inside.frame.midY == column.midY)
+        #expect(inside.fittedInsets(in: CGSize(width: 950, height: 670), preserving: .zero) == .zero)
+        let floating = handle(at: .init(edge: .bottom, fraction: 0), usesColumn: false)
+        #expect(floating.isCollapsed && floating.frame.width == 88)
         let across = inside.drop(at: CGPoint(x: 20, y: column.midY), translation: CGSize(width: 20 - column.midX, height: 0))
-        #expect(across.edge == .left && abs(handle(at: across, usesColumn: false).frame.midY - column.midY) < 0.001)
+        let moved = handle(at: across, usesColumn: false)
+        #expect(across.edge == .left && moved.isCollapsed && abs(moved.frame.midY - column.midY) < 0.001)
     }
 
     /// ``DeckLayout/freeSpan(height:occluded:)`` gives a column at least 320 points.
