@@ -41,18 +41,20 @@ device can cross from one screenshot to the next. Strips are in
 
 | Strip | Frames | Size of a frame |
 |---|---|---|
-| `strip/day` | 8 for iPhone, from the Mac's white to Omarchy's night | 1320 × 2868 |
-| `strip/bands` | 8 for iPhone, the Mac's band over Omarchy's | 1320 × 2868 |
-| `strip/duo` | 8 for iPhone Duo | 2007 × 2853 |
-| `strip/ipad` | 4 for iPad | 2752 × 2064 |
+| `strip/iphone` | 8 | 1320 × 2868 |
+| `strip/duo` | 10 | 2007 × 2853 |
+| `strip/ipad` | 4 | 2752 × 2064 |
 
+- Frames come in pairs: a Mac on a day card, then Omarchy on a night card, with the two devices
+  meeting at the edge between them. A device shows one computer, never half of each.
 - The Store shows a gap between screenshots. Each strip leaves its `gap` out between frames, so a
   crossing device runs on in a straight line. Upload a strip's frames in order and all together.
 - A device and its one screen can cross a gap. Words, labels and logos can't. Each frame also has to
   make sense alone, and the first three have to work at the size of a search result.
 - `SAMPLES` sets how long the tracer works on each pixel, 240 at full size and 60 in a draft.
   `SCALE` sets a draft's size, 0.4 at first. `SCALE=0.2 SAMPLES=6` is enough to judge a layout. At
-  full size, an iPhone or iPhone Duo strip takes more than an hour.
+  full size, an iPhone strip takes about an hour, an iPad strip a few minutes, and an iPhone Duo
+  strip the longest.
 
 ### Captures for the studio
 

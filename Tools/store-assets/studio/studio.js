@@ -43,9 +43,10 @@ function environment({ wall, boxes }) {
 }
 
 /** Puts a device where a scene wants it, seen from the front, with the room fixed to the camera. */
-async function place({ kind, screen, turn = [0, 0, 0], focus = [0, 0, 0], at = [0, 0, 0], tip = 0, floor, ...options }) {
+async function place({ kind, screen, turn = [0, 0, 0], lean = 0, focus = [0, 0, 0], at = [0, 0, 0], tip = 0, floor, ...options }) {
   const root = new THREE.Group(), stand = new THREE.Group(), picture = screen && (await texture(screen));
   root.rotation.set(...turn.map(degToRad));
+  root.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), degToRad(lean)));
   const middle = new THREE.Vector3(...focus);
   if (kind === 'duo') {
     stand.rotation.x = degToRad(tip - 90);
@@ -293,28 +294,22 @@ window.shoot = async ({ size: [width, height], halves, samples, scale }) => {
 
 // MARK: A strip
 
-const NIGHT = '#1a1b26';
-/** A strip's page: two bands, or one day that turns to night. */
-function drawPage(context, page, W, H, scale) {
-  if (page.bands) {
-    context.fillStyle = '#ffffff';
-    context.fillRect(0, 0, W, H / 2);
-    context.fillStyle = NIGHT;
-    context.fillRect(0, H / 2, W, H / 2);
-    return;
-  }
-  const lean = (page.lean ?? 0) * H, sky = context.createLinearGradient(0, H / 2 - lean / 2, W, H / 2 + lean / 2);
-  for (const [at, colour] of page.sky) sky.addColorStop(at, colour);
+/** A strip's sky, from its first card to its last. */
+function drawSky(context, colours, W, H) {
+  const sky = context.createLinearGradient(0, 0, W, 0);
+  for (const [at, colour] of colours) sky.addColorStop(at, colour);
   context.fillStyle = sky;
   context.fillRect(0, 0, W, H);
 }
 
-/** Omarchy's cells over a strip's night, thick and thin along it, and never on a word. */
-function drawStripCells(context, [x0, y0, w, h], scale, laid, density) {
+/** Omarchy's cells over a strip's nights, thick and thin along them, and never on a word. */
+function drawStripCells(context, nights, [w, h], scale, laid) {
   const size = Math.round(20 * scale), step = Math.round(36 * scale);
+  const wave = (x) => 0.5 + 0.5 * Math.sin(x * 23) * Math.sin(x * 7 + 1);
+  const density = (x, y) => Math.max(...nights.map(([from, to]) => smoothstep(x, from, from + 0.05) * (1 - smoothstep(x, to - 0.03, to)))) * 0.07 * (0.35 + 0.65 * wave(x + y * 0.4));
   for (let j = 0; j * step < h; j++) for (let i = 0; i * step < w; i++) {
-    if (noise(i, j) >= density((i * step) / w, (j * step) / h)) continue;
-    const x = x0 + i * step, y = y0 + j * step, clear = 2 * step;
+    const x = i * step, y = j * step, clear = 2 * step;
+    if (noise(i, j) >= density(x / w, y / h)) continue;
     if (laid.some((word) => x + clear > word.left && x - clear < word.right && y + clear > word.top && y - clear < word.bottom)) continue;
     context.globalAlpha = 0.25 + 0.75 * noise(i * 3.1, j * 5.3);
     context.fillStyle = LIME[Math.floor(noise(i * 1.3, j * 2.9) * LIME.length)];
@@ -325,23 +320,21 @@ function drawStripCells(context, [x0, y0, w, h], scale, laid, density) {
 
 const plainRenderer = () => { const renderer = new THREE.WebGLRenderer({ antialias: false }); renderer.setPixelRatio(1); return renderer; };
 /** Makes a whole strip, from which the frames are cut. Everything is in full-size pixels. */
-window.strip = async ({ full: [W, H], page, shots, words, samples, scale }) => {
+window.strip = async ({ full: [W, H], sky, nights, shots, words, samples, scale }) => {
   let renderer;
   const width = Math.round(W * scale), height = Math.round(H * scale), laid = [];
   // Between drawings the strip is plain numbers, which outlive the graphics.
   const whole = await drawn(width, height, async (context) => {
-    drawPage(context, page, width, height, scale);
+    drawSky(context, sky, width, height);
     laid.length = 0;
     for (const word of words) laid.push(await layWords(context, { ...word, x: word.x / W, y: word.y / H, size: word.size / W }, word.pixel));
-    const wave = (x) => 0.5 + 0.5 * Math.sin(x * 23) * Math.sin(x * 7 + 1);
-    if (page.bands) drawStripCells(context, [0, height / 2, width, height / 2], scale, laid, (x) => 0.012 + 0.075 * wave(x) ** 2);
-    else drawStripCells(context, [0, 0, width, height], scale, laid, (x, y) => Math.max(0, x - page.stars) * 0.16 * (0.35 + 0.65 * wave(x + y * 0.4)));
+    drawStripCells(context, nights, [width, height], scale, laid);
     return context.getImageData(0, 0, width, height);
   });
   const rows = (left, top, part, copy) => { for (let j = 0; j < part.height; j++) copy(((top + j) * width + left) * 4, j * part.width * 4, part.width * 4); };
   const take = (left, top, w, h) => { const part = new ImageData(w, h); rows(left, top, part, (from, to, long) => part.data.set(whole.data.subarray(from, from + long), to)); return part; };
   const put = (part, left, top) => rows(left, top, part, (to, from, long) => whole.data.set(part.data.subarray(from, from + long), to));
-  for (const [index, { area, clip = [0, 0, W, H], fade, ...scene }] of shots.entries()) {
+  for (const [index, { area, clip = [0, 0, W, H], ...scene }] of shots.entries()) {
     // What is off the strip isn't made, but the lens still sees the whole area.
     const [x, y, w, h] = area.map((side) => Math.round(side * scale)), [cx, cy, cw, ch] = clip.map((side) => Math.round(side * scale)), left = Math.max(x, cx, 0), top = Math.max(y, cy, 0), right = Math.min(x + w, cx + cw, width), bottom = Math.min(y + h, cy + ch, height), size = [right - left, bottom - top];
     // A strip takes hours at full size, so a lost graphics context costs one shot, not all of them.
@@ -356,16 +349,6 @@ window.strip = async ({ full: [W, H], page, shots, words, samples, scale }) => {
         renderer?.dispose();
         renderer = undefined;
         await new Promise((done) => setTimeout(done, 10_000));
-      }
-    }
-    // A floor ends where its area does: fade it into the page at the sides and the top.
-    if (fade) {
-      const page = take(left, top, ...size), reach = fade * scale;
-      for (let j = 0; j < size[1]; j++) for (let i = 0; i < size[0]; i++) {
-        const near = Math.min(left + i - x, x + w - left - i, scene.fadeTop === false ? Infinity : top + j - y) / reach;
-        if (near >= 1) continue;
-        const keep = Math.max(near, 0) ** 2 * (3 - 2 * Math.max(near, 0)), at = (j * size[0] + i) * 4;
-        for (let c = 0; c < 3; c++) over.data[at + c] = page.data[at + c] + (over.data[at + c] - page.data[at + c]) * keep;
       }
     }
     put(over, left, top);
