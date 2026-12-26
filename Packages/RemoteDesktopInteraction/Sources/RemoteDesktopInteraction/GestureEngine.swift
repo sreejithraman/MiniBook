@@ -163,6 +163,9 @@ struct GestureEngine: Sendable, Hashable {
     /// Every finger currently down, including ones the active gesture ignores.
     private var touches: [Int: ViewPoint] = [:]
     private var state = State.idle
+    /// The finger of a two-finger gesture that stayed down when the other lifted. Another beside it begins the
+    /// next gesture, so pinching again and again needs only one finger to lift.
+    private var remainingFinger: Int?
     private var lastTap: Tap?
     private var momentum: Momentum?
     private var pendingSecondaryClick: PendingSecondaryClick?
@@ -241,6 +244,7 @@ struct GestureEngine: Sendable, Hashable {
         stopMomentum(&context, &out)
         pendingSecondaryClick = nil
         touches.removeAll()
+        remainingFinger = nil
         state = .idle
         return out
     }
@@ -259,6 +263,7 @@ struct GestureEngine: Sendable, Hashable {
         }
         stopMomentum(&context, &out)
         touches[sample.id] = sample.location
+        defer { remainingFinger = nil }
 
         switch state {
         case .idle:
@@ -278,7 +283,8 @@ struct GestureEngine: Sendable, Hashable {
                     || sample.location.distance(to: tap.location) <= configuration.doubleTapSlop
             }
             state = .pending(finger)
-        case .pending(let finger), .moving(let finger):
+        // A finger that rested first has not pressed anything yet either.
+        case .pending(let finger), .moving(let finger), .longPressed(let finger):
             beginTwoFinger(first: finger.id, second: sample.id, time: sample.timestamp)
         case .panning(let id, _):
             beginTwoFinger(first: id, second: sample.id, time: sample.timestamp)
@@ -287,7 +293,9 @@ struct GestureEngine: Sendable, Hashable {
             state = .threeFinger(ThreeFinger(ids: Array(touches.keys), startCentroid: centroid(of: Array(touches.keys)), startTime: sample.timestamp))
         case .twoFingerTap:
             state = .ignoring
-        case .longPressed, .dragging, .twoFinger, .threeFinger, .ignoring:
+        case .ignoring where touches.count == 2 && remainingFinger != nil:
+            if let remainingFinger { beginTwoFinger(first: remainingFinger, second: sample.id, time: sample.timestamp) }
+        case .dragging, .twoFinger, .threeFinger, .ignoring:
             // Extra fingers never disturb a drag or a latched two-finger gesture.
             break
         }
@@ -406,6 +414,7 @@ struct GestureEngine: Sendable, Hashable {
 
     private mutating func ended(_ sample: TouchSample, _ context: inout InteractionContext, _ out: inout [InteractionEffect]) {
         guard touches.removeValue(forKey: sample.id) != nil else { return }
+        remainingFinger = nil
 
         switch state {
         case .pending(let finger) where finger.id == sample.id:
@@ -434,6 +443,7 @@ struct GestureEngine: Sendable, Hashable {
 
         case .twoFinger(let gesture) where gesture.contains(sample.id):
             finishTwoFinger(gesture, lifted: sample.id, time: sample.timestamp, &context, &out)
+            if state == .idle, touches.count == 1 { remainingFinger = touches.keys.first }
 
         case .twoFingerTap(let tap) where tap.id == sample.id:
             state = .idle
@@ -474,6 +484,7 @@ struct GestureEngine: Sendable, Hashable {
 
     private mutating func cancelled(_ sample: TouchSample, _ context: inout InteractionContext, _ out: inout [InteractionEffect]) {
         guard touches.removeValue(forKey: sample.id) != nil else { return }
+        remainingFinger = nil
         abandon(&context, &out)
         state = touches.isEmpty ? .idle : .ignoring
     }
@@ -675,21 +686,23 @@ struct GestureEngine: Sendable, Hashable {
             let turned = abs(gesture.rotation) * gesture.startSpacing
             let rotate = configuration.forwardsGestures ? Self.progress(turned, towards: configuration.twoFingerPinchThreshold) : 0
             if max(scroll, pinch, rotate) >= 1 {
+                let together = centroid.distance(to: gesture.startCentroid)
+                let apart = abs(spacing - gesture.startSpacing)
                 if configuration.forwardsGestures {
                     // Not a tap after all: an earlier tap's click is due now.
                     firePendingSecondaryClick(&context, &out)
                     // Both fingers moving together scroll; fingers moving relative to each other
                     // pinch or rotate, whichever they do more.
-                    let together = centroid.distance(to: gesture.startCentroid)
-                    let apart = abs(spacing - gesture.startSpacing)
                     if together > max(apart, turned) {
                         gesture.latch = .scroll
                     } else {
                         gesture.latch = turned > apart ? .rotate : .magnify
                     }
                 } else {
-                    // Whichever is further past its threshold wins, and stays until the fingers lift.
-                    gesture.latch = pinch > scroll ? .zoom : .scroll
+                    // Decided once, until the fingers lift. In a pinch with one finger still, the other takes
+                    // their midpoint half as far as it takes them apart; scrolling, they stay about as far
+                    // apart as they were.
+                    gesture.latch = apart > together * 1.2 ? .zoom : .scroll
                 }
                 if gesture.latch == .scroll {
                     gesture.scrollPosition = style == .touch

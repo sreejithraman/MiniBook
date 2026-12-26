@@ -330,6 +330,39 @@ private func twoUp<I: GestureInterpreter>(
         #expect(rig.context.viewport.mode == .fit)
     }
 
+    @Test(arguments: [8.0, 4, -4]) func aPinchWithOneFingerStillZooms(step: Double) {
+        var rig = Rig(TouchInterpreter())
+        rig.send([sample(0, .began, 100, 150, 0), sample(1, .began, 200, 150, 0)])
+        for i in 1...8 { rig.move(1, 200 + Double(i) * step, 150, at: Double(i) * 0.016) }
+        #expect(rig.log.scrolls.isEmpty)
+        #expect(step < 0 || rig.log.changesViewport)
+    }
+
+    @Test func theNextPinchNeedsOnlyOneFingerToLift() {
+        var rig = Rig(TouchInterpreter())
+        rig.send([sample(0, .began, 100, 150, 0), sample(1, .began, 200, 150, 0)])
+        rig.send([sample(0, .moved, 90, 150, 0.02), sample(1, .moved, 230, 150, 0.02)])
+        rig.up(1, 230, 150, at: 0.1)
+        let scale = rig.context.viewport.scale
+        rig.down(1, 190, 150, at: 0.3)
+        rig.send([sample(0, .moved, 80, 150, 0.32), sample(1, .moved, 230, 150, 0.32)])
+        #expect(rig.context.viewport.scale > scale * 1.3)
+        rig.send([sample(0, .ended, 80, 150, 0.5), sample(1, .ended, 230, 150, 0.5)])
+        #expect(rig.log.inputs.isEmpty)
+        #expect(rig.interpreter.isIdle)
+    }
+
+    @Test func aFingerThatRestedFirstCanPinch() {
+        var rig = Rig(TouchInterpreter())
+        rig.down(0, 100, 150, at: 0)
+        rig.advance(to: 0.5)
+        rig.down(1, 200, 150, at: 0.6)
+        rig.send([sample(0, .moved, 80, 150, 0.62), sample(1, .moved, 230, 150, 0.62)])
+        #expect(rig.log.changesViewport)
+        rig.send([sample(0, .ended, 80, 150, 0.8), sample(1, .ended, 230, 150, 0.8)])
+        #expect(rig.log.inputs.isEmpty)
+    }
+
     @Test func aPanStartedWithOneFingerBecomesAPinchWhenASecondLands() {
         var rig = Rig(TouchInterpreter(), zoomedContext())
         rig.down(0, 100, 150, at: 0)

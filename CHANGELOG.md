@@ -6,6 +6,8 @@ made from the section for its version, so write entries as plain text for tester
 
 ## 1.3.0
 
+- A pinch on the desktop zooms at the first try with one finger still, after a finger rested, and again with
+  only one finger lifted in between.
 - What is on in the toolbar and on the keyboard is now marked in the app icon's colors: blue for a Mac,
   green for an Omarchy desktop. Once MiniBook can see the computer's windows or apps over SSH, it uses
   the computer's own color instead: the accent of the Omarchy theme, or the Mac's accent color. The mark
