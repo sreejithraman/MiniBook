@@ -1,0 +1,78 @@
+// Copyright © 2026 MiniBook contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import MiniBookKit
+import RemoteDesktopInteraction
+import SwiftUI
+import UIKit
+
+/// A trackpad in the place of the system keyboard, under the row of Mac keys and as tall as the keyboard was.
+/// UIKit swaps one for the other without closing either, so neither the row nor the desktop moves.
+final class KeyboardTrackpadView: UIInputView {
+    private let host: UIHostingController<KeyboardTrackpad>
+    private var heightConstraint: NSLayoutConstraint?
+
+    var height: CGFloat {
+        didSet { if height != oldValue { heightConstraint?.constant = height } }
+    }
+
+    init(session: SessionModel, height: CGFloat) {
+        self.height = height
+        host = UIHostingController(rootView: KeyboardTrackpad(session: session))
+        super.init(frame: CGRect(x: 0, y: 0, width: 320, height: height), inputViewStyle: .keyboard)
+        allowsSelfSizing = true
+        translatesAutoresizingMaskIntoConstraints = false
+        let constraint = heightAnchor.constraint(equalToConstant: height)
+        constraint.priority = UILayoutPriority(999)
+        constraint.isActive = true
+        heightConstraint = constraint
+        host.view.backgroundColor = .clear
+        host.safeAreaRegions = []
+        addSubview(host.view)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not used")
+    }
+
+    override func safeAreaInsetsDidChange() {
+        super.safeAreaInsetsDidChange()
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        // As wide as the row above it.
+        let insets = KeyboardAccessoryView.insets(of: self)
+        host.view.frame = CGRect(x: insets.left, y: 0, width: max(0, bounds.width - insets.left - insets.right), height: bounds.height)
+    }
+}
+
+struct KeyboardTrackpad: View {
+    let session: SessionModel
+
+    var body: some View {
+        GeometryReader { proxy in
+            let size = ViewSize(width: proxy.size.width, height: proxy.size.height)
+            ZStack {
+                // The corners below follow the screen's own.
+                TrackpadSurface(hasHint: true, bottomRadius: UIDevice.current.userInterfaceIdiom == .phone ? 36 : nil)
+                InputCapture(
+                    session: session,
+                    surface: .deck,
+                    accessibilityLabel: String(localized: "Trackpad"),
+                    accessibilityHint: String(localized: "Tap to click. Tap with two fingers to right-click. Slide two fingers to scroll."),
+                    deckLayout: DeckLayout(in: size),
+                    trackpadFrames: [CGRect(origin: .zero, size: proxy.size)],
+                    isInKeyboard: true
+                )
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.top, 6)
+        .padding(.bottom, 12)
+        .environment(\.colorScheme, .dark)
+        .environment(\.sessionAccent, session.accent)
+    }
+}

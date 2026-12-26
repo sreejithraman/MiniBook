@@ -162,7 +162,7 @@ private struct KeyTouch: UIGestureRecognizerRepresentable {
         }
 
         override func canPrevent(_ other: UIGestureRecognizer) -> Bool { false }
-        override func canBePrevented(by other: UIGestureRecognizer) -> Bool { other.view is UIScrollView }
+        override func canBePrevented(by other: UIGestureRecognizer) -> Bool { other.view is UIScrollView || other.view is KeyboardAccessoryView }
 
         private func finish(_ phase: TouchSample.Phase) {
             guard touch != nil else { return }

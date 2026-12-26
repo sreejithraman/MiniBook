@@ -6,6 +6,9 @@ made from the section for its version, so write entries as plain text for tester
 
 ## 1.3.0
 
+- With the iOS keyboard up, the trackpad button swaps it for a trackpad in the same place, and back. So
+  does a swipe along the row of keys, and a touch on the desktop brings the keyboard back. Hold the button
+  for the other panels.
 - What is on in the toolbar and on the keyboard is now marked in the app icon's colors: blue for a Mac,
   green for an Omarchy desktop. Once MiniBook can see the computer's windows or apps over SSH, it uses
   the computer's own color instead: the accent of the Omarchy theme, or the Mac's accent color. The mark
