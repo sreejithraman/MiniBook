@@ -3873,6 +3873,9 @@ public final class SessionModel: Identifiable {
         if macDesk.isChangingApps, [MacShortcut.hide, .quit].map(\.shortcut).contains(where: { $0.key == shortcut.key && $0.modifiers == shortcut.modifiers }) {
             return false
         }
+        // The next pointer event would release the chord before the app could read its modifiers.
+        let stageWasGliding = stageTrackpad.stopGlide()
+        if deckTrackpad.stopGlide() || stageWasGliding { scheduleTimer() }
         let chord: (press: [InputEvent], release: [InputEvent]), modifiersUp: [InputEvent]
         if let active = activeShortcut, active.keepsControl, shortcut.modifiers == .leftControl {
             active.timer?.cancel()

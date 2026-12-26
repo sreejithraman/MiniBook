@@ -5,6 +5,18 @@ import RemoteDesktopCore
 import SwiftUI
 import MiniBookKit
 
+extension SessionModel {
+    /// Files presents its own questions. A dismissal belongs to the question this sheet showed.
+    func promptForSheet(inFiles: Bool) -> Binding<PromptBroker.Pending?> {
+        let shown = uiState.isFilesPresented == inFiles ? prompts.pending : nil
+        return Binding(get: { shown }, set: { value in
+            if value == nil, let shown, self.uiState.isFilesPresented == inFiles {
+                self.prompts.cancelPending(id: shown.id)
+            }
+        })
+    }
+}
+
 /// The sheet for whatever question the back end is asking.
 struct PromptSheet: View {
     let pending: PromptBroker.Pending
@@ -38,7 +50,7 @@ struct PromptSheet: View {
             .toolbar {
                 if !isChangedHostKey {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("Cancel", role: .cancel) { broker.cancelPending() }
+                        Button("Cancel", role: .cancel) { broker.cancelPending(id: pending.id) }
                     }
                 }
             }
