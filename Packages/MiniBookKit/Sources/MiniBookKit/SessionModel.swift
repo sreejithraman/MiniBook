@@ -984,7 +984,7 @@ public final class SessionModel: Identifiable {
             // Only what was really asked for counts as applied; if the pane was not known in time,
             // or has changed since, this asks now.
             sizer?.markApplied(requestedDisplay)
-            answeredDisplay = requestedDisplay?.request
+            answeredDisplay = capabilities.displayConfiguration.value?.openedAsAsked == true ? requestedDisplay?.request : nil
             paneChanged()
         } else {
             sizer = nil
@@ -3375,8 +3375,8 @@ public final class SessionModel: Identifiable {
     }
 
     /// A pinch on a trackpad of its own zooms the desktop here. Only a Mac's Screen Sharing takes it for the
-    /// app, and until the computer has answered it may be one.
-    public var zoomsWithTrackpad: Bool { info != nil && desktopKind != .mac }
+    /// app, and until the computer has answered it may be one. A monitor always shows the whole desktop.
+    public var zoomsWithTrackpad: Bool { info != nil && desktopKind != .mac && externalDisplayMode != .externalOnly }
 
     private func run(
         on surface: TouchSurface,

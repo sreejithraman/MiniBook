@@ -94,6 +94,8 @@ struct SimulatedClipboard: ClipboardSync {
 struct SimulatedDisplayConfiguration: DisplayConfiguration {
     let core: SimulatedSessionCore
 
+    var openedAsAsked: Bool { !core.scenario.ignoresOpeningDisplays }
+
     var limits: DisplayConfigurationLimits {
         DisplayConfigurationLimits(
             maximumVirtualDisplays: core.info.mode == .highPerformance ? core.scenario.maximumVirtualDisplays : 0,

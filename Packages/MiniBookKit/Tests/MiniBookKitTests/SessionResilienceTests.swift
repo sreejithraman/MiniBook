@@ -536,6 +536,28 @@ import Testing
         #expect(model.phase == .connected)
     }
 
+    /// Without an answer to the first request the session opens with a display of another size, which says
+    /// nothing about the monitor.
+    @Test func aComputerThatMissedTheFirstRequestIsAskedWhenTheDeviceTurns() async throws {
+        var scenario = fastScenario()
+        scenario.desktopEnvironment = .hyprland
+        scenario.ignoresOpeningDisplays = true
+        var fixture = try Fixture([scenario])
+        fixture.computer.display = .fitToDevice
+        let model = fixture.makeModel()
+        defer { model.disconnect() }
+        model.stageLayoutChanged(size: CGSize(width: 900, height: 900), safeArea: .zero, deviceScale: 2)
+        model.start()
+        try await waitUntil { model.phase == .connected && model.selectedDisplay?.kind == .virtual && !model.isDisplayReconfiguring }
+        let server = try #require(fixture.backend.sessions.last)
+        let asked = server.requestedDisplays.count
+        for (count, size) in [Self.upright, Self.onItsSide].enumerated() {
+            model.stageLayoutChanged(size: size, safeArea: .zero, deviceScale: 2)
+            await model.waitUntilPaneIsSizedFor(answered: true)
+            #expect(server.requestedDisplays.count == asked + count + 1)
+        }
+    }
+
     /// A request that failed doesn't say that the monitor keeps its size.
     @Test func aComputerThatOnceFailedToResizeIsAskedAgain() async throws {
         var scenario = fastScenario()

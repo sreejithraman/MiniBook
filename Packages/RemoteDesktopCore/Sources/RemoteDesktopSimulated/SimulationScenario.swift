@@ -110,6 +110,9 @@ public struct SimulationScenario: Sendable {
     /// Takes requests for virtual displays, and answers each with this size: a server that shares a
     /// monitor which has no other.
     public var fixedVirtualPixelSize: PixelSize?
+    /// Doesn't answer the first request for virtual displays, so the session opens with a display of the
+    /// size every server makes. Later requests are answered.
+    public var ignoresOpeningDisplays = false
     /// Virtual displays asked for in HDR (``VirtualDisplayRequest/wantsHDR``) get HDR pictures, as
     /// from a Mac and a device that both take them.
     public var makesHDRDisplays = true
