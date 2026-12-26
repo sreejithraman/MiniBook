@@ -20,6 +20,8 @@ struct InputDeck: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// A repeat tap can land on the newly shown trackpad or reach the desktop as it disappears.
     @State private var isSettled = true
+    /// The trackpad's width as a finger began to drag its edge.
+    @State private var widthBeforeDrag: Double?
 
     private var isDocked: Bool { fold.pose == .docked }
 
@@ -29,7 +31,8 @@ struct InputDeck: View {
             let size = ViewSize(width: proxy.size.width, height: proxy.size.height)
             let division = fold.pose == .book ? fold.division : nil
             let bookFold = division.map { Double($0.minX)..<Double($0.maxX) }
-            let width = DeckLayout.sidePanelWidth(in: size, bookFold: bookFold).map { CGFloat($0) }
+            let width = DeckLayout.sidePanelWidth(in: size, bookFold: bookFold, preferred: session.uiState.sidePanelWidth,
+                                                   showsMap: session.deckPage?.isAboveTrackpad == true).map { CGFloat($0) }
             let height = width == nil ? CGFloat(DeckLayout.panelHeight(
                 availableHeight: size.height, showsMap: session.deckPage?.isAboveTrackpad == true
             )) : nil
@@ -52,6 +55,9 @@ struct InputDeck: View {
                     DeckPanel(session: session, surface: surface)
                         .allowsHitTesting(isSettled)
                         .frame(width: width, height: height)
+                        .overlay(alignment: .leading) {
+                            if let width, division == nil { sideHandle(width: width, range: DeckLayout.sidePanelRange(in: size, showsMap: session.deckPage?.isAboveTrackpad == true)) }
+                        }
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment)
                         .transition(.move(edge: width == nil ? .bottom : .trailing))
                 }
@@ -83,6 +89,44 @@ struct InputDeck: View {
     }
 }
 
+private extension InputDeck {
+    /// The edge between the desktop and the trackpad beside it, to drag. A double tap brings back the usual
+    /// width.
+    func sideHandle(width: CGFloat, range: ClosedRange<Double>) -> some View {
+        func resize(to width: Double, isFinal: Bool = true) {
+            session.setSidePanelWidth(min(max(width, range.lowerBound), range.upperBound), isFinal: isFinal)
+        }
+        return Capsule()
+            .fill(.primary.opacity(widthBeforeDrag == nil ? 0.3 : 0.7))
+            .frame(width: 5, height: 44)
+            .frame(width: 32, height: 120)
+            .contentShape(.rect)
+            .gesture(
+                // The handle moves with the edge, so measure against the screen.
+                DragGesture(minimumDistance: 2, coordinateSpace: .global)
+                    .onChanged { drag in
+                        let start = widthBeforeDrag ?? Double(width)
+                        widthBeforeDrag = start
+                        resize(to: start - drag.translation.width * (layoutDirection == .leftToRight ? 1 : -1), isFinal: false)
+                    }
+                    .onEnded { _ in
+                        widthBeforeDrag = nil
+                        session.setSidePanelWidth(session.uiState.sidePanelWidth)
+                    }
+            )
+            .simultaneousGesture(TapGesture(count: 2).onEnded { session.setSidePanelWidth(nil) })
+            // Centred in the margin before the trackpad.
+            .offset(x: -12)
+            .accessibilityElement()
+            .accessibilityLabel("Trackpad Width")
+            .accessibilityValue(Text(Double(width) / (range.upperBound + DeckLayout.minimumDesktopWidth), format: .percent.precision(.fractionLength(0))))
+            .accessibilityAdjustableAction { direction in
+                resize(to: Double(width) + (direction == .increment ? 40 : -40))
+            }
+            .accessibilityIdentifier("side-panel-handle")
+    }
+}
+
 /// What the deck draws: the trackpad alone, or the Mac keyboard or the map of workspaces with a
 /// trackpad in whatever room they leave. A finger that goes from there into the keys or the map has
 /// the whole deck as a trackpad until it lifts: they give way to it as the finger nears them, as the
@@ -103,8 +147,9 @@ private struct DeckPanel: View {
                 : WorkspaceMapLayout.cardsHeight(inDeckOf: area.size.height)
             // Where the map does not fit, the strip has its place.
             let hasStrip = session.showsWorkspaceStrip && (docked || wantsMap) && cardsHeight == nil
-            let hasTools = trackpadOnly && cardsHeight == nil && area.size.height >= 120
-            let tools = hasTools ? TrackpadTools.commands(for: session, width: area.size.width, hasStrip: hasStrip) : []
+            let tools = trackpadOnly && cardsHeight == nil && area.size.height >= 120
+                ? TrackpadTools.commands(for: session, width: area.size.width, hasStrip: hasStrip) : []
+            let hasTools = !tools.isEmpty
             VStack(spacing: hasStrip ? DeckLayout.keySpacing : 8) {
                 if hasStrip {
                     WorkspaceStrip(session: session)
