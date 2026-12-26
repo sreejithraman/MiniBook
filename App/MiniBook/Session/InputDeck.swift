@@ -20,8 +20,9 @@ struct InputDeck: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// A repeat tap can land on the newly shown trackpad or reach the desktop as it disappears.
     @State private var isSettled = true
-    /// The trackpad's width as a finger began to drag its edge.
-    @State private var widthBeforeDrag: Double?
+    /// The trackpad's width as a finger began to drag its edge. Gone with the finger, also when the system takes
+    /// the drag away.
+    @GestureState private var widthBeforeDrag: Double?
 
     private var isDocked: Bool { fold.pose == .docked }
 
@@ -104,19 +105,18 @@ private extension InputDeck {
             .gesture(
                 // The handle moves with the edge, so measure against the screen.
                 DragGesture(minimumDistance: 2, coordinateSpace: .global)
+                    .updating($widthBeforeDrag) { _, start, _ in start = start ?? Double(width) }
                     .onChanged { drag in
                         let start = widthBeforeDrag ?? Double(width)
-                        widthBeforeDrag = start
                         resize(to: start - drag.translation.width * (layoutDirection == .leftToRight ? 1 : -1), isFinal: false)
                     }
-                    .onEnded { _ in
-                        widthBeforeDrag = nil
-                        session.setSidePanelWidth(session.uiState.sidePanelWidth)
-                    }
             )
+            .onChange(of: widthBeforeDrag == nil) { _, isOver in
+                if isOver { session.setSidePanelWidth(session.uiState.sidePanelWidth) }
+            }
             .simultaneousGesture(TapGesture(count: 2).onEnded { session.setSidePanelWidth(nil) })
             // Centred in the margin before the trackpad.
-            .offset(x: -12)
+            .padding(.leading, -12)
             .accessibilityElement()
             .accessibilityLabel("Trackpad Width")
             .accessibilityValue(Text(Double(width) / (range.upperBound + DeckLayout.minimumDesktopWidth), format: .percent.precision(.fractionLength(0))))

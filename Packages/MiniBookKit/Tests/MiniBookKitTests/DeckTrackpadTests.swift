@@ -98,7 +98,7 @@ private func cell(of layout: DeckLayout) -> (width: Double, height: Double) {
         let size = ViewSize(width: 859, height: 629)
         #expect(DeckLayout.sidePanelWidth(in: size, preferred: 400) == 400)
         #expect(DeckLayout.sidePanelWidth(in: size, preferred: 50) == 68)
-        #expect(DeckLayout.sidePanelWidth(in: size, preferred: 50, showsMap: true) == 240)
+        #expect(DeckLayout.sidePanelWidth(in: size, preferred: 50, showsMap: true) == 310)
         #expect(DeckLayout.sidePanelWidth(in: size, preferred: 400, showsMap: true) == 400)
         #expect(DeckLayout.sidePanelWidth(in: size, preferred: 5000) == 549)
         #expect(DeckLayout.sidePanelWidth(in: size, preferred: .nan) == 310)

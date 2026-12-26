@@ -7,7 +7,8 @@
   iOS keyboard open, swipe along the row above it for more keys. Tap **More** for session controls,
   the trackpad to go back to it, or the keyboard with a down arrow to hide the panel. You can also
   press and slide along these buttons, and lift on the one you want.
-  In landscape the trackpad can sit beside the desktop.
+  In landscape the trackpad can sit beside the desktop. Drag the handle at its inner edge to make it wider
+  or narrower, and double-tap the handle for the usual width.
   Hold iPhone Duo like a book to put the desktop on one side and the trackpad on the other.
 - **Use the trackpad.** Tap to click, tap with two fingers to right-click, or slide two fingers
   to scroll. Press the magnifier on the toolbar and slide to zoom around the pointer. Tap it to

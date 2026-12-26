@@ -74,16 +74,21 @@ public struct DeckLayout: Sendable, Hashable {
             let range = sidePanelRange(in: size, showsMap: showsMap)
             return min(max(preferred, range.lowerBound), range.upperBound)
         }
-        return min(420, max(minimum, (size.width * 0.36).rounded()))
+        return min(420, max(Self.fullSidePanelWidth, (size.width * 0.36).rounded()))
     }
 
     /// What the desktop keeps beside the trackpad.
     public static let minimumDesktopWidth = 310.0
 
+    /// The width at which everything above and below the trackpad has room: the keys of the workspaces and of a
+    /// Mac's apps, and the pad's most common ones.
+    static let fullSidePanelWidth = 310.0
+
     /// How narrow and how wide the trackpad beside the desktop can be dragged. The narrowest is a strip for a
-    /// thumb. The workspaces and a Mac's apps need more, and the trackpad is narrow again without them.
+    /// thumb, without the keys below it. The workspaces and a Mac's apps never get less than their usual width,
+    /// where a key is already no wider than a finger; the trackpad is narrow again without them.
     public static func sidePanelRange(in size: ViewSize, showsMap: Bool = false) -> ClosedRange<Double> {
-        let least = showsMap ? 240.0 : 68.0
+        let least = showsMap ? fullSidePanelWidth : 68.0
         return least...max(least, size.width - minimumDesktopWidth)
     }
 

@@ -35,7 +35,6 @@ final class SidePanelTests: XCTestCase {
         add(attachment)
     }
 
-
     @MainActor
     func testTheTrackpadsEdgeCanBeDraggedAndReset() throws {
         let app = try launch()
@@ -52,7 +51,9 @@ final class SidePanelTests: XCTestCase {
         handle.doubleTap()
         pad.waitForFrame("as before") { abs($0.width - usual.width) < 1 }
         drag(400)
-        pad.waitForFrame("held to the narrowest") { $0.width < 100 && $0.width > 60 }
+        // A panel of 68 points, less its margins. The keys below, which would not fit, are gone.
+        pad.waitForFrame("held to the narrowest") { abs($0.width - 52) < 1 && abs($0.maxX - usual.maxX) < 1 }
+        XCTAssertFalse(app.buttons["quick-editing.copy"].exists)
         save("narrowest")
     }
 }

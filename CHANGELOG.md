@@ -6,8 +6,6 @@ made from the section for its version, so write entries as plain text for tester
 
 ## 1.3.0
 
-- Drag the inner edge of the trackpad beside the desktop to make it wider or narrower. Double-tap the
-  handle for the usual width.
 - What is on in the toolbar and on the keyboard is now marked in the app icon's colors: blue for a Mac,
   green for an Omarchy desktop. Once MiniBook can see the computer's windows or apps over SSH, it uses
   the computer's own color instead: the accent of the Omarchy theme, or the Mac's accent color. The mark
@@ -64,6 +62,10 @@ made from the section for its version, so write entries as plain text for tester
 - On an Omarchy desktop, swiping with three fingers on the trackpad now does what it does on Omarchy
   4.6's own: right for the next workspace, left for the previous one, up for the console and down for the
   Omarchy menu. Before, it sent a Mac's shortcuts. The console needs Omarchy 4.5 or later.
+- When the trackpad is beside the desktop, you can now drag the handle at its inner edge to make it wider,
+  or narrower down to a strip for your thumb. Double-tap the handle for the usual width. MiniBook remembers
+  the width. A narrow trackpad has no keys below it, and the Workspaces and Apps pages never get narrower
+  than usual.
 - On an Omarchy desktop, and on any other computer that isn't a Mac, pinching on the trackpad now zooms
   the desktop at the pointer. Before, it did nothing. On a Mac, a pinch still goes to the app you're in.
 - Zooming with a pinch on the desktop now works the first time more often: when one finger stays still,
