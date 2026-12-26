@@ -16,9 +16,7 @@ struct ZoomControl: View {
     var vertical = false
     @Binding var slider: ZoomSlider?
     @Binding var isPressed: Bool
-    /// The side of the tip its arrow is on: the toolbar's side, seen from the tip. `nil` in the laptop
-    /// row, which has no tip.
-    var tipArrowEdge: Edge?
+    var isLaptopRow = false
 
     @State private var detents = 0
 
@@ -32,19 +30,6 @@ struct ZoomControl: View {
             .disabled(!isEnabled)
             .allowsHitTesting(isEnabled)
             .sensoryFeedback(.selection, trigger: detents)
-            .overlay(alignment: tipAlignment) {
-                if let tipArrowEdge {
-                    // Across the screen the control is near the edge, too near for a tip with its
-                    // arrow in the middle.
-                    TipView(ZoomTip(), arrowEdge: isAcross ? nil : tipArrowEdge)
-                        .frame(width: 230)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .alignmentGuide(.top) { $0.height + 4 }
-                        .alignmentGuide(.bottom) { _ in -4 }
-                        .alignmentGuide(HorizontalAlignment.leading) { [isAcross] in isAcross ? 0 : $0.width + 4 }
-                        .alignmentGuide(HorizontalAlignment.trailing) { _ in -4 }
-                }
-            }
             .onDisappear {
                 isPressed = false
                 slider = nil
@@ -52,17 +37,6 @@ struct ZoomControl: View {
     }
 
     private var isEnabled: Bool { session.externalDisplayMode != .externalOnly }
-
-    private var isAcross: Bool { tipArrowEdge == .top || tipArrowEdge == .bottom }
-
-    private var tipAlignment: Alignment {
-        switch tipArrowEdge {
-        case .leading: .trailing
-        case .trailing: .leading
-        case .top: .bottomLeading
-        case .bottom, nil: .topLeading
-        }
-    }
 
     private func follow(_ phase: PressAndSlide.Phase, _ location: CGPoint) {
         let position = vertical ? location.y : location.x
@@ -73,7 +47,7 @@ struct ZoomControl: View {
         case .opened:
             let (near, far) = (Self.margin, length - Self.margin)
             // In the laptop row, leave room for the value before the track.
-            let leading = tipArrowEdge == nil ? max(near, min(128, position - 32)) : near
+            let leading = isLaptopRow ? max(near, min(128, position - 32)) : near
             slider = ZoomSlider(pressedAt: position, fraction: session.zoomFraction,
                                 fitEnd: vertical ? far : leading, limitEnd: vertical ? near : far)
             ZoomTip().invalidate(reason: .actionPerformed)

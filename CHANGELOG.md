@@ -98,6 +98,8 @@ made from the section for its version, so write entries as plain text for tester
 - Fixed: with clipboard sharing off, pasting while a key such as ⌘ or ⇧ was on in MiniBook could press
   shortcuts on the Mac instead of typing the text. With ⌘ on, pasting a word with a q in it could quit
   the app. Now you get the text as you copied it, and the key turns off.
+- Fixed: the tip about pressing and sliding on Zoom covered the button and was partly off the screen, and
+  tapping its Close button could click on the computer instead. Now it's beside the toolbar and closes.
 - Fixed: on an iPad, the iOS keyboard's own key for hiding it left System Keyboard on in MiniBook, and a
   hardware keyboard stopped typing until you tapped the button twice. Now System Keyboard goes off, you
   can go on typing, and one tap brings the keyboard back.

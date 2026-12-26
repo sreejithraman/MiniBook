@@ -327,4 +327,42 @@ final class ToolbarZoneTests: XCTestCase {
         let mode = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "High Performance"))
         XCTAssertTrue(mode.firstMatch.waitForExistence(timeout: 5))
     }
+
+    /// The tip comes with the first tap on Zoom and follows the toolbar.
+    @MainActor
+    func testTheZoomTipIsBesideTheToolbarAtEveryEdgeAndCloses() throws {
+        // Sideways, a phone has no room for the toolbar down a side.
+        XCUIDevice.shared.orientation = .portrait
+        let app = connect()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        let strip = app.element("control-strip"), zoom = app.element("zoom"), tip = app.element("TipView")
+        func move(to edge: String, _ x: Double, _ y: Double) {
+            let before = strip.frame
+            app.buttons["collapse-controls"].waitToExist().coordinate(withNormalizedOffset: centre)
+                .press(forDuration: 0.15, thenDragTo: app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)))
+            strip.waitForFrame("at the \(edge)") { $0 != before }
+            settle()
+        }
+        func check(_ place: String) {
+            // The top and bottom of a phone held upright have no room for Zoom, nor for its tip.
+            guard zoom.exists else { return XCTAssertFalse(tip.exists, place) }
+            XCTAssertTrue(app.windowFrame.contains(tip.frame), "\(place): \(tip.frame) in \(app.windowFrame)")
+            XCTAssertFalse(tip.frame.intersects(strip.frame), "\(place): \(tip.frame) over \(strip.frame)")
+        }
+        move(to: "left", 0.03, 0.5)
+        try XCTSkipUnless(zoom.exists, "This toolbar has no room for Zoom")
+        zoom.tap()
+        tip.waitToExist()
+        check("left")
+        app.enterFullScreen()
+        settle()
+        check("left, full screen")
+        for (edge, x, y) in [("top", 0.5, 0.03), ("bottom", 0.5, 0.95), ("right", 0.97, 0.5)] {
+            move(to: edge, x, y)
+            check("\(edge), full screen")
+        }
+        tip.buttons["Close"].tap()
+        XCTAssertTrue(tip.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 clicks"), "\(app.remoteDisplay.value ?? "")")
+    }
 }
