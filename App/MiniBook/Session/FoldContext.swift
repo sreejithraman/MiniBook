@@ -1,6 +1,7 @@
 // Copyright © 2026 Turing Software, LLC
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import RemoteDesktopInteraction
 import SwiftUI
 import MiniBookKit
 
@@ -22,6 +23,9 @@ struct FoldContext: Hashable {
     var pose: Pose = .flat
     /// The fold's frame in the arrangement's coordinate space, when there is one.
     var division: CGRect?
+    /// What the camera and the clock cover, in the coordinates of the whole screen. `nil` where the system
+    /// does not say.
+    var occlusions: [CGRect]?
     /// True when a test argument, not the system, produced this context.
     var isSimulated = false
 
@@ -35,6 +39,41 @@ struct FoldContext: Hashable {
         return FoldContext()
     }
 
+    /// The column an iPhone Duo keeps for its camera and clock, for the stand-in that is open on its side.
+    static let simulatedColumn: CGFloat = 84
+
+    /// Reads what is covered. The view has to reach under it: the system only tells about its own frame.
+    @MainActor
+    static func occlusions(in proxy: GeometryProxy) -> [CGRect]? {
+        guard #available(iOS 27.1, *) else { return nil }
+        return proxy.reservedRegions(kind: .occlusion).filter(\.isActive).map(\.frame)
+    }
+
+    /// The part of the column at the screen's edge where a toolbar fits, in the coordinates of the whole
+    /// screen, `size`. It is as wide as the column. `inset` is the column's width, and `bottom` what a panel
+    /// or a keyboard covers of it.
+    func freeColumn(in size: CGSize, inset: CGFloat, isTrailing: Bool, bottom: CGFloat = 0) -> CGRect? {
+        guard let occlusions, inset >= ToolbarPlan.button + 12 else { return nil }
+        let column = CGRect(x: isTrailing ? size.width - inset : 0, y: 0, width: inset, height: size.height)
+        let toolbar = column.insetBy(dx: (inset - ToolbarPlan.button) / 2 - 2, dy: 0)
+        let covered = occlusions.filter { $0.intersects(toolbar) }.map { Double($0.minY)..<Double($0.maxY) }
+        return DeckLayout.freeSpan(height: size.height - bottom, occluded: covered).map {
+            CGRect(x: column.minX, y: $0.lowerBound, width: inset, height: $0.upperBound - $0.lowerBound)
+        }
+    }
+
+    /// The room at each side of a toolbar in a column this wide. The trackpad has the inner one, so that the
+    /// margins at its two sides are the same.
+    static func toolbarMargin(inset: CGFloat) -> CGFloat { max(0, (inset - ToolbarPlan.button) / 2) }
+
+    /// How far the camera and the clock reach in from the screen's edge between two heights. Where the
+    /// system does not say, all of the column is theirs.
+    func coveredWidth(in size: CGSize, inset: CGFloat, isTrailing: Bool, from top: CGFloat, to bottom: CGFloat) -> CGFloat {
+        guard let occlusions else { return inset }
+        let band = CGRect(x: isTrailing ? size.width - inset : 0, y: top, width: inset, height: max(0, bottom - top))
+        return occlusions.filter { $0.intersects(band) }.map { isTrailing ? size.width - $0.minX : $0.maxX }.max().map { min($0, inset) } ?? 0
+    }
+
     /// The context a `-MiniBookFoldOverride` argument stands for, in a container of the given size.
     static func simulated(_ override: FoldOverride, in size: CGSize) -> FoldContext {
         let thickness = 12.0
@@ -43,8 +82,16 @@ struct FoldContext: Hashable {
             return FoldContext(pose: .docked, division: CGRect(x: 0, y: (size.height - thickness) / 2, width: size.width, height: thickness), isSimulated: true)
         case .book:
             return FoldContext(pose: .book, division: CGRect(x: (size.width - thickness) / 2, y: 0, width: thickness, height: size.height), isSimulated: true)
+        case .open:
+            // In full screen nothing covers the column of a real one.
+            return FoldContext(occlusions: [], isSimulated: true)
         }
     }
+}
+
+extension SessionModel {
+    /// The column at the screen's edge is free: only in full screen has the system put its clock away.
+    var hasFreeColumn: Bool { uiState.showsFullScreen && !uiState.isWindowed }
 }
 
 extension EnvironmentValues {

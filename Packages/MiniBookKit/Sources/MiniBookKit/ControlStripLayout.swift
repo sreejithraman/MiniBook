@@ -30,6 +30,13 @@ public struct ControlStripPosition: Sendable, Hashable {
 public struct ControlStripLayout: Sendable {
     private let bounds: CGRect
     private let row: CGRect
+    /// Where a toolbar that runs down is: a side of `bounds`, or the column.
+    private let rail: CGRect
+    /// All it can be dragged over.
+    private let area: CGRect
+    /// The edge with a free column beyond `bounds`, and whether the toolbar is in it.
+    public let columnEdge: DisplayEdge?
+    public let isInColumn: Bool
     public let edge: DisplayEdge
     public let vertical: Bool
     public let contents: ToolbarContents
@@ -57,11 +64,15 @@ public struct ControlStripLayout: Sendable {
                       height: max(ToolbarPlan.button, size.height - top - max(safe.bottom, bottom) - margin))
     }
 
-    /// `rowMargin` is kept clear at each end of a toolbar that runs across, beyond `bounds`.
+    /// `rowMargin` is kept clear at each end of a toolbar that runs across, beyond `bounds`. `column` is a
+    /// free strip of the screen beyond `bounds`, on the far side of the trackpad, and `usesColumn` whether
+    /// the toolbar goes there instead of to `position`.
     public init(bounds: CGRect, position: ControlStripPosition, collapsed: Bool, contents: ToolbarContents,
-                rowStart: CGFloat? = nil, rowMargin: CGFloat = 0) {
+                rowStart: CGFloat? = nil, rowMargin: CGFloat = 0, column: CGRect? = nil, usesColumn: Bool = true) {
         // The hinge limits where the strip rests, never which edge is nearest.
         self.bounds = bounds
+        area = column.map(bounds.union) ?? bounds
+        columnEdge = column.map { $0.midX < bounds.midX ? .left : .right }
         self.contents = contents
         isCollapsed = collapsed
         let start = min(max(rowStart ?? bounds.minX + rowMargin, bounds.minX), bounds.maxX - ToolbarPlan.button)
@@ -70,7 +81,10 @@ public struct ControlStripLayout: Sendable {
         let handle = CGFloat((contents.pageCount > 0 ? 2 : 1) + (contents.isTransferring ? 1 : 0)) * ToolbarPlan.button
         let least = collapsed ? handle : ToolbarPlan.leastLength(for: contents)
         let side = position.edge.isVertical
-        if side && bounds.height < least && row.width > bounds.height {
+        isInColumn = usesColumn && (column?.height ?? 0) >= least
+        if isInColumn, let columnEdge {
+            edge = columnEdge
+        } else if side && bounds.height < least && row.width > bounds.height {
             edge = .bottom
         } else if !side && row.width < least && bounds.height > row.width {
             edge = .right
@@ -78,13 +92,18 @@ public struct ControlStripLayout: Sendable {
             edge = position.edge
         }
         vertical = edge.isVertical
-        let available = vertical ? bounds.height : row.width
+        if isInColumn, let column {
+            rail = CGRect(x: column.midX - ToolbarPlan.button / 2, y: column.minY, width: ToolbarPlan.button, height: column.height)
+        } else {
+            rail = CGRect(x: edge == .left ? bounds.minX : bounds.maxX - ToolbarPlan.button, y: bounds.minY,
+                          width: ToolbarPlan.button, height: bounds.height)
+        }
+        let available = vertical ? rail.height : row.width
         plan = ToolbarPlan.fitting(available, contents: contents, vertical: vertical)
         let extent = collapsed ? handle : plan.isJoined ? min(available, plan.length(of: contents)) : available
         let offset = (available - extent) * position.fraction
         if vertical {
-            frame = CGRect(x: edge == .left ? bounds.minX : bounds.maxX - ToolbarPlan.button,
-                           y: bounds.minY + offset, width: ToolbarPlan.button, height: extent)
+            frame = CGRect(x: rail.minX, y: rail.minY + offset, width: ToolbarPlan.button, height: extent)
         } else {
             frame = CGRect(x: row.minX + offset, y: edge == .top ? bounds.minY : bounds.maxY - ToolbarPlan.button,
                            width: extent, height: ToolbarPlan.button)
@@ -94,8 +113,8 @@ public struct ControlStripLayout: Sendable {
     /// While dragging the toolbar follows the finger without rotating under it, and stays within the
     /// bounds. Islands fill their edge, so they only leave it across.
     public func centre(translation: CGSize) -> CGPoint {
-        let x = min(max(frame.minX + translation.width, bounds.minX), bounds.maxX - frame.width)
-        let y = min(max(frame.minY + translation.height, bounds.minY), bounds.maxY - frame.height)
+        let x = min(max(frame.minX + translation.width, area.minX), area.maxX - frame.width)
+        let y = min(max(frame.minY + translation.height, area.minY), area.maxY - frame.height)
         return CGPoint(x: x + frame.width / 2, y: y + frame.height / 2)
     }
 
@@ -113,8 +132,8 @@ public struct ControlStripLayout: Sendable {
         case .top: CGPoint(x: anchor.midX, y: anchor.maxY + gap + height)
         case .bottom: CGPoint(x: anchor.midX, y: anchor.minY - gap - height)
         }
-        return CGPoint(x: max(min(point.x, bounds.maxX - width), bounds.minX + width),
-                       y: max(min(point.y, bounds.maxY - height), bounds.minY + height))
+        return CGPoint(x: max(min(point.x, area.maxX - width), area.minX + width),
+                       y: max(min(point.y, area.maxY - height), area.minY + height))
     }
 
     /// Snap to the edge nearest the drop. Along the same axis keep the grab point under the finger.
@@ -142,8 +161,8 @@ public struct ControlStripLayout: Sendable {
             fraction = side ? (point.y - bounds.minY) / bounds.height : (point.x - row.minX) / row.width
         } else {
             let centre = centre(translation: translation)
-            let travel = side ? bounds.height - frame.height : row.width - frame.width
-            let offset = side ? centre.y - bounds.minY - frame.height / 2 : centre.x - row.minX - frame.width / 2
+            let travel = side ? rail.height - frame.height : row.width - frame.width
+            let offset = side ? centre.y - rail.minY - frame.height / 2 : centre.x - row.minX - frame.width / 2
             fraction = travel > 0 ? offset / travel : 0.5
         }
         return ControlStripPosition(edge: nearest, fraction: fraction)

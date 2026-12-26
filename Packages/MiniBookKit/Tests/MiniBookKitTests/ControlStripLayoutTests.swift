@@ -143,6 +143,23 @@ import Testing
         }
     }
 
+    @Test func theColumnBesideTheTrackpadHoldsTheToolbarUntilItIsDraggedOut() {
+        // An open iPhone Duo: the desktop, the trackpad from 549, and the column from 859.
+        let desktop = CGRect(x: 8, y: 8, width: 533, height: 613), column = CGRect(x: 859, y: 86, width: 83, height: 565)
+        func strip(_ usesColumn: Bool, edge: DisplayEdge = .left) -> ControlStripLayout {
+            ControlStripLayout(bounds: desktop, position: .init(edge: edge), collapsed: false, contents: mac, column: column, usesColumn: usesColumn)
+        }
+        let inside = strip(true)
+        #expect(inside.isInColumn && inside.edge == .right && inside.columnEdge == .right)
+        #expect(column.contains(inside.frame) && inside.frame.midX == column.midX && inside.frame.height == column.height)
+        #expect(inside.plan.length(of: mac) <= column.height)
+        #expect(inside.drop(at: CGPoint(x: 700, y: 300), translation: CGSize(width: -200, height: 0)).edge == .right)
+        #expect(inside.drop(at: CGPoint(x: 30, y: 300), translation: CGSize(width: -870, height: 0)).edge == .left)
+        let outside = strip(false)
+        #expect(!outside.isInColumn && outside.edge == .left && desktop.contains(outside.frame))
+        #expect(outside.drop(at: CGPoint(x: 900, y: 300), translation: CGSize(width: 870, height: 0)).edge == outside.columnEdge)
+    }
+
     @Test func invalidFractionsCentreTheStrip() {
         #expect(ControlStripPosition(edge: .top, fraction: .nan) == ControlStripPosition(edge: .top))
     }

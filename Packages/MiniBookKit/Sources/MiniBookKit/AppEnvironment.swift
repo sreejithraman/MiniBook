@@ -14,6 +14,8 @@ public enum FoldOverride: String, Sendable, Hashable {
     case docked
     /// Book pose, partly open: the fold runs vertically and the deck stays overlaid.
     case book
+    /// Open and flat on its side, with the column for the camera and the clock at the trailing edge.
+    case open
 }
 
 /// What the launch arguments ask for.

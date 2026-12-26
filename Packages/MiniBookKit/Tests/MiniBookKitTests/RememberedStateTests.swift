@@ -390,6 +390,22 @@ import Testing
         #expect(model.deckTrackpad.configuration.pointerMomentum == 0.5 && model.deckTrackpad.configuration.forwardsGestures)
     }
 
+    @Test func theToolbarsColumnIsRemembered() throws {
+        let fixture = try Fixture()
+        let model = fixture.makeModel()
+        #expect(model.uiState.isToolbarBesideTrackpad)
+
+        // Out of the column, back in, and moved while there is none.
+        let left = ControlStripPosition(edge: .left)
+        model.moveControls(to: left, columnEdge: .right)
+        #expect(!fixture.makeModel().uiState.isToolbarBesideTrackpad)
+        model.moveControls(to: ControlStripPosition(edge: .right), columnEdge: .right)
+        #expect(fixture.makeModel().uiState.isToolbarBesideTrackpad)
+        #expect(fixture.makeModel().uiState.controlStripPosition == left, "its place without the column is kept")
+        model.moveControls(to: ControlStripPosition(edge: .top))
+        #expect(fixture.makeModel().uiState.isToolbarBesideTrackpad)
+    }
+
     @Test func muteIsRemembered() throws {
         let fixture = try Fixture()
         fixture.makeModel().setAudioMuted(true)
