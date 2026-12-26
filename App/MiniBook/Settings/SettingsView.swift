@@ -52,12 +52,9 @@ struct SettingsView: View {
                         .accessibilityValue(preferences.pointerSpeed.formatted(.percent))
                     }
                     VStack(alignment: .leading) {
-                        HStack {
-                            Text("Pointer Momentum")
-                            Spacer()
-                            Text(preferences.pointerMomentum, format: .percent.precision(.fractionLength(0)))
-                                .foregroundStyle(.secondary)
-                                .monospacedDigit()
+                        // One above the other at the largest text sizes.
+                        LabeledContent("Pointer Momentum") {
+                            Text(preferences.pointerMomentum, format: .percent.precision(.fractionLength(0))).monospacedDigit()
                         }
                         .accessibilityHidden(true)
                         Slider(value: $preferences.pointerMomentum, in: SessionPreferences.pointerMomentumRange, step: 0.1) {

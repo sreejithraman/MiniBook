@@ -259,6 +259,16 @@ struct MacAppsPage: View {
 
     /// The battery and Sleep are here unless they are above the apps.
     private var actions: some View {
+        // Beside the picture there is only room for the icons. A name on only some of the keys looks broken.
+        ViewThatFits(in: .horizontal) {
+            actions(named: true)
+            actions(named: false)
+        }
+        .buttonStyle(KeyCapButtonStyle())
+        .frame(height: WorkspaceMapLayout.actionsHeight)
+    }
+
+    private func actions(named: Bool) -> some View {
         let state = session.macDesk.state
         let hasStatus = state != nil && (showsMap || cardsHeight == 0)
         return HStack(spacing: Self.spacing) {
@@ -267,11 +277,9 @@ struct MacAppsPage: View {
                 let isStacked = !showsMap
                 MacBattery(battery: battery, showsState: false, isStacked: isStacked).padding(.horizontal, isStacked ? 0 : 4).fixedSize()
             }
-            ForEach(Self.shortcuts(for: session, cardsHeight: cardsHeight), id: \.self) { action($0) }
-            if hasStatus { MacSleepButton(session: session) { keyLabel("Sleep", icon: "moon.zzz") } }
+            ForEach(Self.shortcuts(for: session, cardsHeight: cardsHeight), id: \.self) { action($0, isNamed: named) }
+            if hasStatus { MacSleepButton(session: session) { keyLabel("Sleep", icon: "moon.zzz", isNamed: named) } }
         }
-        .buttonStyle(KeyCapButtonStyle())
-        .frame(height: WorkspaceMapLayout.actionsHeight)
     }
 
     private func face(of shortcut: MacShortcut) -> (title: LocalizedStringKey, icon: String) {
@@ -284,11 +292,11 @@ struct MacAppsPage: View {
         }
     }
 
-    private func action(_ shortcut: MacShortcut) -> some View {
+    private func action(_ shortcut: MacShortcut, isNamed: Bool) -> some View {
         let (title, icon) = face(of: shortcut)
         return Button { act { session.perform(shortcut) } } label: {
             // Not while the app in front is only being found out, as after every switch.
-            keyLabel(title, icon: icon).opacity(session.frontApp != nil && !session.canPerform(shortcut) ? 0.35 : 1)
+            keyLabel(title, icon: icon, isNamed: isNamed).opacity(session.frontApp != nil && !session.canPerform(shortcut) ? 0.35 : 1)
         }
         .disabled(!session.canPerform(shortcut))
         .accessibilityLabel(shortcut.shortcut.title)
@@ -296,14 +304,10 @@ struct MacAppsPage: View {
         .accessibilityIdentifier("mac-apps-\(shortcut)")
     }
 
-    private func keyLabel(_ title: LocalizedStringKey, icon: String) -> some View {
-        // Beside the picture there is only room for the icon.
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 6) {
-                Image(systemName: icon)
-                Text(title).font(.footnote.weight(.medium)).lineLimit(1).fixedSize()
-            }
+    private func keyLabel(_ title: LocalizedStringKey, icon: String, isNamed: Bool) -> some View {
+        HStack(spacing: 6) {
             Image(systemName: icon)
+            if isNamed { Text(title).font(.footnote.weight(.medium)).lineLimit(1).fixedSize() }
         }
         .font(.system(size: 15, weight: .medium))
         .padding(.horizontal, 4)
