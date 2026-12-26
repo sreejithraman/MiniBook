@@ -20,12 +20,17 @@ import Testing
         /// What becomes of a question about the lock, instead of its answer.
         let onQuestion = Mutex<(@Sendable () async throws -> Void)?>(nil)
 
+        let holdsCheck = Mutex(false)
+
         var asked: [String] { commands.withLock { $0 } }
         var questions: Int { asked.count { $0.contains("hyprctl locked") } }
 
         func run(_ command: String, input: Data?) async throws -> Data {
             commands.withLock { $0.append(command) }
-            if let input { return desktop.run(command, input: input) }
+            if let input {
+                while holdsCheck.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(10)) }
+                return desktop.run(command, input: input)
+            }
             let answer = desktop.run(command)
             if command.contains("hyprctl locked"), let onQuestion = onQuestion.withLock({ $0 }) { try await onQuestion() }
             return answer
@@ -286,6 +291,36 @@ import Testing
         try await waitUntil { isOffered(rig) }
         try await letItBeAsked(rig)
         #expect(!rig.typed().contains("tux"))
+    }
+
+    @Test(arguments: [false, true]) func aCancelledUnlockCannotAskAgain(overAnotherQuestion: Bool) async throws {
+        let rig = try await rig(saved: "old")
+        let model = rig.model
+        defer { rig.computer.holdsCheck.withLock { $0 = false }; model.disconnect() }
+        try await waitUntil { isOffered(rig) }
+        rig.computer.holdsCheck.withLock { $0 = true }
+        model.answerUnlockOffer()
+        try await waitUntil { rig.computer.asked.contains(LinuxPassword.commandLine) }
+        model.goToWorkspace(2)
+        #expect(!model.isAnsweringUnlockOffer)
+        if overAnotherQuestion {
+            Task { await model.prompts.resolve(.credentials(CredentialRequest(context: .fileAccess(host: "example")))) }
+            try await waitUntil { model.prompts.pending != nil }
+        }
+        let questionID = model.prompts.pending?.id
+        rig.computer.holdsCheck.withLock { $0 = false }
+        try await letItBeAsked(rig)
+        #expect(model.prompts.pending?.id == questionID)
+        #expect(rig.saved == "old" && rig.typed().isEmpty)
+        let command = HyprlandCommand.focusWorkspace(2, perMonitor: model.desk.state?.block != nil)
+        #expect(rig.computer.asked.count { $0 == command.commandLine } == 1)
+        model.prompts.cancelPending()
+        model.answerUnlockOffer()
+        #expect(try await question(rig).attempt == 2)
+        #expect(rig.saved == nil)
+        reply("tux", to: rig)
+        try await waitUntil { !model.isAnsweringUnlockOffer }
+        #expect(model.loginPasswordsTyped == 1)
     }
 
     @Test(arguments: [true, false]) func changingWorkspaceDuringTheLockCheck(fromMenu: Bool) async throws {

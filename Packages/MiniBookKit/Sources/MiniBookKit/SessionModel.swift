@@ -4588,7 +4588,8 @@ public final class SessionModel: Identifiable {
             self.isWaitingToTypePassword = true
             let verdict = await self.desk.check(password: password)
             // The person is asked again.
-            if verdict == .wrong, self.loginPasswordTurn == turn { self.isWaitingToTypePassword = false }
+            guard self.loginPasswordTurn == turn else { return nil }
+            if verdict == .wrong { self.isWaitingToTypePassword = false }
             return verdict
         }
     }
