@@ -66,6 +66,18 @@ private extension [InteractionEffect] {
         #expect(!rig.log.scrolls.isEmpty && rig.log.gestures.isEmpty)
     }
 
+    /// Where a pinch zooms the view, it is told from a scroll as on the picture, with one finger still too.
+    @Test func aPinchWithOneFingerStillZoomsTheViewToo() {
+        var trackpad = macTrackpad()
+        trackpad.configuration.pinchZoomsView = true
+        var rig = Rig(trackpad)
+        let before = rig.context.viewport.scale
+        rig.send([sample(0, .began, 100, 150, 0), sample(1, .began, 200, 150, 0)])
+        for i in 1...8 { rig.move(1, 200 + Double(i) * 6, 150, at: Double(i) * 0.016) }
+        #expect(rig.context.viewport.scale > before * 1.2)
+        #expect(rig.log.inputs.isEmpty)
+    }
+
     @Test func turningTwoFingersIsARotateGesture() {
         var rig = Rig(macTrackpad())
         rig.down(0, 100, 150, at: 0)

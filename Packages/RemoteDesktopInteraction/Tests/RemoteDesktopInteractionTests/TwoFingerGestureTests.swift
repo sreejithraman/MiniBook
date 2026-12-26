@@ -363,6 +363,85 @@ private func twoUp<I: GestureInterpreter>(
         #expect(rig.log.inputs.isEmpty)
     }
 
+    /// A long press waits for a drag. A palm or a second finger that only brushes the surface must not end it.
+    @Test(arguments: [true, false]) func aFingerBrushingBesideALongPressLeavesTheDragToIt(drags: Bool) {
+        var rig = Rig(TouchInterpreter())
+        rig.down(0, 100, 150, at: 0)
+        rig.advance(to: 0.5)
+        rig.down(1, 200, 150, at: 0.6)
+        #expect(rig.up(1, 201, 150, at: 0.7).isEmpty)
+        if drags {
+            rig.move(0, 130, 150, at: 0.8)
+            #expect(rig.context.buttons == .primary)
+            rig.up(0, 130, 150, at: 0.9)
+            #expect(rig.log.feedback == [.longPress, .dragBegan])
+        } else {
+            rig.up(0, 100, 150, at: 0.9)
+            #expect(rig.log.feedback == [.longPress, .secondaryClick])
+        }
+        #expect(rig.context.buttons.isEmpty)
+        #expect(rig.interpreter.isIdle)
+    }
+
+    /// As the hand leaves after a pinch or a scroll, a finger can touch down again for a moment.
+    @Test(arguments: [0.0, 30]) func aFingerThatBouncesAfterAGestureClicksNothing(scroll: Double) {
+        for style in [true, false] {
+            func check(_ rig: inout Rig<some GestureInterpreter>) {
+                rig.send([sample(0, .began, 100, 150, 0), sample(1, .began, 200, 150, 0)])
+                rig.send([sample(0, .moved, scroll > 0 ? 100 : 80, 150 + scroll, 0.02), sample(1, .moved, scroll > 0 ? 200 : 230, 150 + scroll, 0.02)])
+                rig.up(1, 230, 150 + scroll, at: 0.3)
+                rig.down(1, 230, 150 + scroll, at: 0.34)
+                rig.up(1, 230, 150 + scroll, at: 0.38)
+                rig.up(0, 80, 150 + scroll, at: 0.4)
+                rig.advance(to: 3)
+                #expect(rig.log.feedback.isEmpty)
+                #expect(rig.log.pointers.allSatisfy { $0.buttons.isEmpty })
+                #expect(rig.interpreter.isIdle)
+            }
+            if style { var rig = Rig(TouchInterpreter()); check(&rig) } else { var rig = Rig(TrackpadInterpreter()); check(&rig) }
+        }
+    }
+
+    /// Fingers never keep their distance exactly, and one often sets off before the other.
+    @Test(arguments: [
+        (first: ViewVector(dx: 0, dy: 2.4), second: ViewVector(dx: 1.2, dy: 2)),
+        (first: ViewVector(dx: -0.8, dy: -2.4), second: ViewVector(dx: 1, dy: -2.2)),
+        (first: ViewVector(dx: 2.6, dy: 0.2), second: ViewVector(dx: 1.4, dy: 0)),
+        (first: ViewVector(dx: 0.4, dy: 3), second: ViewVector(dx: 0, dy: 1)),
+    ])
+    func aScrollWithFingersThatDriftApartScrolls(first: ViewVector, second: ViewVector) {
+        // Side by side, and one above the other as with a thumb.
+        for other in [ViewPoint(x: 190, y: 170), ViewPoint(x: 120, y: 250)] {
+            var rig = Rig(TouchInterpreter())
+            let start = ViewPoint(x: 120, y: 160)
+            rig.send([sample(0, .began, start.x, start.y, 0), sample(1, .began, other.x, other.y, 0)])
+            for step in 1...20 {
+                let n = Double(step), time = n * 0.008
+                rig.send([
+                    sample(0, .moved, start.x + first.dx * n, start.y + first.dy * n, time),
+                    sample(1, .moved, other.x + second.dx * n, other.y + second.dy * n, time),
+                ])
+            }
+            #expect(rig.log.scrolls.first?.phase == .began)
+            #expect(!rig.log.changesViewport, "it zoomed")
+        }
+    }
+
+    /// A finger left on the glass is no part of what the others do once it has let go of its gesture.
+    @Test func aFingerRestingAfterAScrollCanScrollAgainWithAnother() {
+        var rig = Rig(TouchInterpreter())
+        rig.send([sample(0, .began, 100, 150, 0), sample(1, .began, 160, 150, 0)])
+        rig.send([sample(0, .moved, 100, 180, 0.02), sample(1, .moved, 160, 180, 0.02)])
+        rig.up(1, 160, 180, at: 0.4)
+        #expect(rig.move(0, 100, 200, at: 0.5).isEmpty)
+        rig.down(1, 160, 200, at: 0.6)
+        rig.send([sample(0, .moved, 100, 230, 0.62), sample(1, .moved, 160, 230, 0.62)])
+        rig.send([sample(0, .ended, 100, 230, 1), sample(1, .ended, 160, 230, 1)])
+        #expect(rig.log.scrolls.map(\.phase) == [.began, .ended, .began, .ended])
+        #expect(!rig.log.changesViewport)
+        #expect(rig.interpreter.isIdle)
+    }
+
     @Test func aPanStartedWithOneFingerBecomesAPinchWhenASecondLands() {
         var rig = Rig(TouchInterpreter(), zoomedContext())
         rig.down(0, 100, 150, at: 0)

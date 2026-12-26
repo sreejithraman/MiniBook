@@ -93,6 +93,11 @@ struct GestureEngine: Sendable, Hashable {
         var gestureTarget: PointerTarget?
         /// Started soon after a two-finger tap: if this is a tap too, the pair is a double tap.
         var followsTwoFingerTap = false
+        /// The first finger as it was if it had rested long enough for a long press.
+        var rested: Finger?
+        /// Began beside a finger left over from the gesture before, so it is never a tap: a finger can
+        /// bounce as the hand leaves.
+        var continues = false
 
         func contains(_ id: Int) -> Bool { id == first || id == second }
     }
@@ -283,9 +288,11 @@ struct GestureEngine: Sendable, Hashable {
                     || sample.location.distance(to: tap.location) <= configuration.doubleTapSlop
             }
             state = .pending(finger)
-        // A finger that rested first has not pressed anything yet either.
-        case .pending(let finger), .moving(let finger), .longPressed(let finger):
+        case .pending(let finger), .moving(let finger):
             beginTwoFinger(first: finger.id, second: sample.id, time: sample.timestamp)
+        case .longPressed(let finger):
+            // It has not pressed anything yet either.
+            beginTwoFinger(first: finger.id, second: sample.id, time: sample.timestamp, rested: finger)
         case .panning(let id, _):
             beginTwoFinger(first: id, second: sample.id, time: sample.timestamp)
         case .twoFinger(let gesture) where configuration.forwardsGestures && gesture.latch == .undecided && touches.count == 3:
@@ -294,7 +301,7 @@ struct GestureEngine: Sendable, Hashable {
         case .twoFingerTap:
             state = .ignoring
         case .ignoring where touches.count == 2 && remainingFinger != nil:
-            if let remainingFinger { beginTwoFinger(first: remainingFinger, second: sample.id, time: sample.timestamp) }
+            if let remainingFinger { beginTwoFinger(first: remainingFinger, second: sample.id, time: sample.timestamp, continues: true) }
         case .dragging, .twoFinger, .threeFinger, .ignoring:
             // Extra fingers never disturb a drag or a latched two-finger gesture.
             break
@@ -620,7 +627,7 @@ struct GestureEngine: Sendable, Hashable {
         if case .twoFinger(let gesture) = state { gesture.contains(id) } else { false }
     }
 
-    private mutating func beginTwoFinger(first: Int, second: Int, time: Double) {
+    private mutating func beginTwoFinger(first: Int, second: Int, time: Double, rested: Finger? = nil, continues: Bool = false) {
         lastTap = nil
         guard let a = touches[first], let b = touches[second] else {
             state = .ignoring
@@ -643,7 +650,9 @@ struct GestureEngine: Sendable, Hashable {
                 velocityCentroid: centroid,
                 lastMoveTime: time,
                 lastVector: b - a,
-                followsTwoFingerTap: pendingSecondaryClick.map { time - $0.tapTime <= configuration.doubleTapInterval } ?? false
+                followsTwoFingerTap: pendingSecondaryClick.map { time - $0.tapTime <= configuration.doubleTapInterval } ?? false,
+                rested: rested,
+                continues: continues
             )
         )
     }
@@ -815,7 +824,10 @@ struct GestureEngine: Sendable, Hashable {
         switch gesture.latch {
         case .undecided:
             let remaining = lifted == gesture.first ? gesture.second : gesture.first
-            if gesture.maxTravel <= configuration.tapSlop,
+            if lifted == gesture.second, let finger = gesture.rested {
+                // The second finger only brushed the surface: the first can still drag, or click by lifting.
+                state = .longPressed(finger)
+            } else if !gesture.continues, gesture.maxTravel <= configuration.tapSlop,
                time - gesture.startTime <= configuration.maximumTapDuration,
                let location = touches[remaining] {
                 state = .twoFingerTap(
