@@ -211,9 +211,22 @@ final class KeyboardAccessoryView: UIView {
         super.layoutSubviews()
         // The keyboard runs edge to edge in landscape, including behind the camera. The first
         // modifier and the dismiss button have to stay reachable on either side of the cutout.
-        let insets = window?.safeAreaInsets ?? safeAreaInsets
+        let insets = Self.insets(of: self, session: host.rootView.session)
         let width = max(0, bounds.width - insets.left - insets.right)
         host.view.frame = CGRect(x: insets.left, y: 0, width: width, height: bounds.height)
+    }
+
+    static func insets(of view: UIView, session: SessionModel) -> UIEdgeInsets {
+        var insets = view.window?.safeAreaInsets ?? view.safeAreaInsets
+        // Where the desktop above has the column of an open iPhone Duo, so does the row. Read while laying out,
+        // it does that again when it changes.
+        let column = session.uiState.openColumn
+        if view.effectiveUserInterfaceLayoutDirection == .leftToRight {
+            insets.right = max(0, insets.right - column)
+        } else {
+            insets.left = max(0, insets.left - column)
+        }
+        return insets
     }
 
     @available(*, unavailable)

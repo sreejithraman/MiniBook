@@ -49,7 +49,25 @@ struct RemoteDisplayStage: View {
         return max(ui.bottomObstruction, safe.bottom + KeyboardAccessoryView.height)
     }
 
-    private func controlStrip(in size: CGSize, safe: ViewInsets) -> ControlStripLayout {
+    /// The column beyond the desktop, or the trackpad beside it, where the toolbar can be. `nil` if there is
+    /// none now.
+    private func column(in size: CGSize, insets: EdgeInsets) -> CGRect? {
+        guard !isDocked, session.hasFreeColumn else { return nil }
+        return fold.freeColumn(in: size, inset: insets.trailing, isTrailing: layoutDirection == .leftToRight, bottom: session.uiState.bottomObstruction)
+    }
+
+    /// How much of that column the desktop has: all but what the camera covers, while nothing else is there,
+    /// such as when the system keyboard's row has taken the toolbar's place. Only a screen with a column at one
+    /// side has it. A phone's margins are the same at both, and keep the picture in the middle.
+    private func openColumn(in size: CGSize, insets: EdgeInsets, strip: ControlStripLayout) -> CGFloat {
+        let ui = session.uiState
+        guard !isDocked, session.hasFreeColumn, insets.trailing > insets.leading, ui.inputInsets.left == 0, ui.inputInsets.right == 0,
+              !strip.isInColumn || ui.usesKeyboardToolbar || ui.isPasswordEntryPresented else { return 0 }
+        return insets.trailing - fold.coveredWidth(in: size, inset: insets.trailing, isTrailing: layoutDirection == .leftToRight,
+                                                   from: 0, to: size.height - ui.bottomObstruction)
+    }
+
+    private func controlStrip(in size: CGSize, safe: ViewInsets, column: CGRect?) -> ControlStripLayout {
         let ui = session.uiState
         // When the pad occupies one pane, the bounds already keep the strip on the other.
         let spansBook = fold.pose == .book && ui.inputInsets.left == 0 && ui.inputInsets.right == 0
@@ -57,24 +75,26 @@ struct RemoteDisplayStage: View {
             bounds: ControlStripLayout.bounds(in: size, safe: safe, bottom: bottomObstruction(safe: safe), isWindowed: ui.isWindowed),
             position: ui.controlStripPosition ?? ControlStripPosition(edge: .bottom), collapsed: ui.areControlsCollapsed,
             contents: session.toolbarContents(textSize: dynamicTypeSize),
-            rowStart: spansBook ? fold.division.map { $0.maxX + 8 } : nil, rowMargin: 4
+            rowStart: spansBook ? fold.division.map { $0.maxX + 8 } : nil, rowMargin: 4,
+            column: column, usesColumn: ui.isToolbarBesideTrackpad
         )
     }
 
     /// Only the fitted picture makes room for controls. Moving the strip must never resize the
     /// remote computer's display or change the stage coordinates during a drag.
-    private func fittedInsets(size: CGSize, safe: ViewInsets, strip: ControlStripLayout) -> ViewInsets {
+    private func fittedInsets(size: CGSize, safe: ViewInsets, strip: ControlStripLayout, openColumn: CGFloat) -> ViewInsets {
         let ui = session.uiState
         var fit = safe
         // The side safe areas still protect the camera when the system bars disappear.
         if ui.showsFullScreen, !ui.isWindowed { fit.bottom = 0 }
+        if layoutDirection == .leftToRight { fit.right -= openColumn } else { fit.left -= openColumn }
         if ui.isPasswordEntryPresented {
             fit.bottom = PasswordEntryBar.bottomPadding(ui, inset: safe.bottom) + 50
             return fit
         }
         guard !isDocked else { return fit }
         fit.bottom = max(fit.bottom, bottomObstruction(safe: safe))
-        if ui.usesKeyboardToolbar { return fit }
+        if ui.usesKeyboardToolbar || strip.isInColumn { return fit }
         switch strip.edge {
         case .left: fit.left = max(fit.left, strip.frame.maxX + 6)
         case .right: fit.right = max(fit.right, size.width - strip.frame.minX + 6)
@@ -101,9 +121,11 @@ struct RemoteDisplayStage: View {
             let sideDeck = session.shownDeckSurface == nil ? 0 : max(0, max(input.left, input.right) - insets.trailing)
             let safe = ViewInsets(insets, layoutDirection: layoutDirection)
                 .union(ViewInsets(left: input.left, right: input.right))
-            let strip = controlStrip(in: size, safe: safe)
+            let column = column(in: size, insets: insets)
+            let strip = controlStrip(in: size, safe: safe, column: column)
+            let openColumn = openColumn(in: size, insets: insets, strip: strip)
             let metrics = Metrics(
-                size: size, insets: fittedInsets(size: size, safe: safe, strip: strip), scale: displayScale
+                size: size, insets: fittedInsets(size: size, safe: safe, strip: strip, openColumn: openColumn), scale: displayScale
             )
             ZStack {
                 ScreenHDRReader { session.windowScreenChanged(showsHDR: $0 || launchOptions.isHDRScreenOverride, screen: $1) }
@@ -167,6 +189,17 @@ struct RemoteDisplayStage: View {
                         // When the session opens with a trackpad, wait for its first measurement.
                         // Otherwise the toolbar starts behind it and slides through its hit area.
                         ControlStrip(session: session, placement: strip)
+                            .background(alignment: .trailing) {
+                                if strip.isInColumn, !session.uiState.usesKeyboardToolbar {
+                                    // One panel with the trackpad, or like the letterbox. Touches between the
+                                    // buttons are not the desktop's.
+                                    (sideDeck > 0 ? Color(uiColor: .secondarySystemBackground) : .black)
+                                        .frame(width: insets.trailing - (sideDeck > 0 ? FoldContext.toolbarMargin(inset: insets.trailing) : 0))
+                                        .contentShape(.rect)
+                                        .onTapGesture {}
+                                        .accessibilityHidden(true)
+                                }
+                            }
                             .onAppear { hasPlacedControls = true }
                     }
                 }
@@ -198,7 +231,7 @@ struct RemoteDisplayStage: View {
                 // The drop well has the top of the picture while files are dragged there.
                 if session.fileDrags.remoteDrag == nil {
                     let ui = session.uiState
-                    let edge = isDocked || ui.isPasswordEntryPresented || ui.usesKeyboardToolbar ? nil : strip.edge
+                    let edge = isDocked || ui.isPasswordEntryPresented || ui.usesKeyboardToolbar || strip.isInColumn ? nil : strip.edge
                     let top = edge == .top ? strip.frame.maxY - safe.top + 8 : 8
                     let unlockOffer = session.unlockOffer
                     VStack(spacing: 8) {
@@ -227,6 +260,7 @@ struct RemoteDisplayStage: View {
                     }
                 }
             }
+            .onChange(of: openColumn, initial: true) { _, new in session.setOpenColumn(new) }
             .onChange(of: metrics, initial: true) { _, new in
                 session.stageLayoutChanged(size: new.size, safeArea: new.insets, deviceScale: new.scale)
             }

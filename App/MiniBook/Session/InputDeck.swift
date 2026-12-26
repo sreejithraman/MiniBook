@@ -40,6 +40,19 @@ struct InputDeck: View {
             // The new arrangement can mount before the session has finished undocking.
             let reserved = !isDocked && session.uiState.hasOverlayDeck
                 ? ViewInsets(overlap, layoutDirection: layoutDirection) : .zero
+            // The toolbar has the column at the screen's edge, or the trackpad goes on to the edge.
+            let insets = proxy.safeAreaInsets
+            let screen = CGSize(width: size.width + insets.leading + insets.trailing, height: size.height + insets.top + insets.bottom)
+            let isTrailing = layoutDirection == .leftToRight
+            let isColumnFree = width != nil && session.hasFreeColumn && insets.trailing > 0
+            let hasToolbar = isColumnFree && session.uiState.isToolbarBesideTrackpad
+                && fold.freeColumn(in: screen, inset: insets.trailing, isTrailing: isTrailing) != nil
+            let reach = isColumnFree && !hasToolbar ? insets.trailing : 0
+            // Up to the toolbar, and as near to the bottom of the screen as to its top.
+            let extra = hasToolbar ? CGSize(width: FoldContext.toolbarMargin(inset: insets.trailing), height: insets.bottom) : CGSize(width: reach, height: 0)
+            let covered = { (top: CGFloat, bottom: CGFloat) in
+                reach == 0 ? 0 : fold.coveredWidth(in: screen, inset: reach, isTrailing: isTrailing, from: top + insets.top, to: bottom + insets.top)
+            }
             ZStack {
                 if isDocked {
                     VStack(spacing: 0) {
@@ -49,10 +62,12 @@ struct InputDeck: View {
                     }
                     .background(Color(uiColor: .secondarySystemBackground))
                 } else if let surface {
-                    DeckPanel(session: session, surface: surface)
+                    DeckPanel(session: session, surface: surface, reachesEdge: reach > 0, leavesColumn: hasToolbar, covered: covered)
                         .allowsHitTesting(isSettled)
-                        .frame(width: width, height: height)
+                        .frame(width: width.map { $0 + extra.width }, height: height)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment)
+                        .padding(.trailing, -extra.width)
+                        .padding(.bottom, -extra.height)
                         .transition(.move(edge: width == nil ? .bottom : .trailing))
                 }
             }
@@ -91,6 +106,12 @@ private struct DeckPanel: View {
     let session: SessionModel
     let surface: DeckSurface
     var docked = false
+    /// Beside the desktop, the trackpad goes on under the camera to the edge of the screen.
+    var reachesEdge = false
+    /// Or the toolbar is there, and draws its own background.
+    var leavesColumn = false
+    /// How far in the camera and the clock cover the panel between two heights. Nothing to press goes there.
+    var covered: (_ top: CGFloat, _ bottom: CGFloat) -> CGFloat = { _, _ in 0 }
     @AppStorage(TrackpadHint.usedKey) private var hasUsedTrackpad = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -108,21 +129,24 @@ private struct DeckPanel: View {
             VStack(spacing: hasStrip ? DeckLayout.keySpacing : 8) {
                 if hasStrip {
                     WorkspaceStrip(session: session)
+                        .padding(.trailing, covered(0, 60))
                 }
                 touchSurface(cardsHeight: cardsHeight, hasStrip: hasStrip, tools: tools)
+                    .padding(.trailing, cardsHeight == nil ? 0 : covered(0, area.size.height))
                 if hasTools {
                     TrackpadTools(session: session, commands: tools)
+                        .padding(.trailing, covered(area.size.height - 40, area.size.height + 14))
                 }
             }
         }
         .padding(.horizontal, 8)
         .padding(.top, 8)
-        .padding(.bottom, 6)
+        .padding(.bottom, leavesColumn ? 8 : 6)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // Only the background extends under the camera. The keys and their hit regions stay clear.
         .background {
             Color(uiColor: .secondarySystemBackground)
-                .ignoresSafeArea()
+                .ignoresSafeArea(edges: leavesColumn ? [.vertical, .leading] : .all)
                 .accessibilityElement()
                 .accessibilityIdentifier("input-deck")
                 .accessibilityHidden(false)
@@ -193,7 +217,7 @@ private struct DeckPanel: View {
                         TrackpadSurface().opacity(growth)
                     }
                 } else {
-                    TrackpadSurface(hasHint: proxy.size.width >= 240).transition(.opacity)
+                    TrackpadSurface(hasHint: proxy.size.width >= 240, isInCorner: reachesEdge && !hasStrip).transition(.opacity)
                 }
                 InputCapture(
                     session: session,
@@ -230,12 +254,18 @@ private extension View {
 private struct TrackpadSurface: View {
     /// It has room for the hint, which goes for good once a finger has used a trackpad.
     var hasHint = false
+    /// It reaches the screen's own rounded corner, and follows it.
+    var isInCorner = false
     @AppStorage(TrackpadHint.usedKey) private var isUsed = false
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
-        RoundedRectangle(cornerRadius: KeyTone.surfaceRadius)
+        let radius = KeyTone.surfaceRadius
+        let shape = UnevenRoundedRectangle(topLeadingRadius: radius, bottomLeadingRadius: radius, bottomTrailingRadius: radius,
+                                           topTrailingRadius: isInCorner ? 46 : radius)
+        shape
             .fill(.primary.opacity(0.035))
-            .flatOutline(cornerRadius: KeyTone.surfaceRadius)
+            .overlay { if contrast == .increased { shape.strokeBorder(.primary.opacity(0.6)) } }
             .overlay { if hasHint, !isUsed { TrackpadHint().transition(.opacity) } }
             .animation(.easeOut(duration: 0.3), value: isUsed)
             .allowsHitTesting(false)

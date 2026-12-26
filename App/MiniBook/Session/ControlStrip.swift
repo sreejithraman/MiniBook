@@ -79,7 +79,7 @@ struct ControlStrip: View {
                     if session.transfers.hasActivity { StripTransferIndicator(session: session) }
                     end(placement)
                 }
-                .toolbarGlass()
+                .modifier(IslandSurface(isFloating: !placement.isInColumn))
             } else {
                 islands(placement.plan, contents: placement.contents, vertical: vertical,
                         length: vertical ? placement.frame.height : placement.frame.width)
@@ -97,7 +97,7 @@ struct ControlStrip: View {
             DragGesture(minimumDistance: 8, coordinateSpace: .named("session-stage"))
                 .updating($translation) { drag, translation, _ in translation = drag.translation }
                 .onEnded { drag in
-                    session.moveControls(to: placement.drop(at: drag.location, translation: drag.translation))
+                    session.moveControls(to: placement.drop(at: drag.location, translation: drag.translation), columnEdge: placement.columnEdge)
                 },
             // A slide must not move the control under the finger.
             including: !isZoomPressed && !isPanelSwitchPressed && !isDesktopPressed ? .all : .subviews
@@ -108,6 +108,7 @@ struct ControlStrip: View {
         .position(placement.centre(translation: translation))
         .animation(reduceMotion ? nil : .snappy(duration: 0.28), value: collapsed)
         .animation(reduceMotion ? nil : .snappy, value: ui.controlStripPosition)
+        .animation(reduceMotion ? nil : .snappy, value: placement.isInColumn)
         .animation(reduceMotion ? nil : .snappy, value: ui.inputInsets)
     }
 
@@ -147,7 +148,7 @@ struct ControlStrip: View {
             .fixedSize()
             // On its own, or the glass gives the Keys button an accessibility frame as big as the island.
             .accessibilityElement(children: .contain)
-            .modifier(IslandSurface(isFloating: placement != nil))
+            .modifier(IslandSurface(isFloating: placement.map { !$0.isInColumn } ?? false))
     }
 
     private func stack(vertical: Bool, @ViewBuilder _ content: () -> some View) -> some View {
@@ -291,10 +292,10 @@ struct ControlStrip: View {
             }
         }
         .accessibilityHint("Drag to move the controls to another edge.")
-        .accessibilityAction(named: "Move Left") { session.moveControls(to: ControlStripPosition(edge: .left)) }
-        .accessibilityAction(named: "Move Right") { session.moveControls(to: ControlStripPosition(edge: .right)) }
-        .accessibilityAction(named: "Move Up") { session.moveControls(to: ControlStripPosition(edge: .top)) }
-        .accessibilityAction(named: "Move Down") { session.moveControls(to: ControlStripPosition(edge: .bottom)) }
+        .accessibilityAction(named: "Move Left") { session.moveControls(to: ControlStripPosition(edge: .left), columnEdge: placement.columnEdge) }
+        .accessibilityAction(named: "Move Right") { session.moveControls(to: ControlStripPosition(edge: .right), columnEdge: placement.columnEdge) }
+        .accessibilityAction(named: "Move Up") { session.moveControls(to: ControlStripPosition(edge: .top), columnEdge: placement.columnEdge) }
+        .accessibilityAction(named: "Move Down") { session.moveControls(to: ControlStripPosition(edge: .bottom), columnEdge: placement.columnEdge) }
     }
 
     // MARK: Pieces
@@ -329,7 +330,7 @@ struct ControlStrip: View {
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(collapsed ? Color.black : Color.white)
                 .frame(minWidth: 30, maxWidth: 38, minHeight: 30, maxHeight: 38)
-                .background(.white.opacity(collapsed ? 0.94 : 0.18), in: .capsule)
+                .background(.white.opacity(collapsed ? 0.94 : placement.vertical ? 0 : 0.18), in: .capsule)
                 .padding(3)
                 .controlStripTarget()
         }

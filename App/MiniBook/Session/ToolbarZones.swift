@@ -160,7 +160,7 @@ struct DesktopZone: View {
         .frame(width: vertical ? ToolbarPlan.button : length, height: vertical ? length : ToolbarPlan.button)
         .background {
             RoundedRectangle(cornerRadius: KeyTone.cornerRadius)
-                .fill(isMarked ? accent.tile : .white.opacity(isOpen ? 0.3 : isPressed ? 0.2 : 0.12))
+                .fill(isMarked ? accent.tile : .white.opacity(isOpen ? 0.3 : isPressed ? 0.2 : vertical ? 0 : 0.12))
                 .padding(vertical ? .horizontal : .vertical, 4)
         }
         .contentShape(.rect)
@@ -182,9 +182,10 @@ struct DesktopZone: View {
     @ViewBuilder private var symbol: some View {
         if let current = session.showsWorkspaceStrip ? session.desk.state?.currentWorkspace : nil {
             Text(verbatim: "\(current)")
-                .font(.system(size: 15, weight: .bold, design: .rounded))
+                .font(.system(size: vertical ? 20 : 15, weight: .bold, design: .rounded))
                 .frame(minWidth: 24, minHeight: 24)
-                .background(.white.opacity(0.22), in: .rect(cornerRadius: 6))
+                // Down a side it is a button like the others.
+                .background(.white.opacity(vertical ? 0 : 0.22), in: .rect(cornerRadius: 6))
         } else if let app = session.frontApp, let icon = icons.image(for: app.id, data: session.macDesk.icons[app.id]) {
             Image(uiImage: icon).resizable().interpolation(.high).scaledToFit().frame(width: Self.symbol, height: Self.symbol)
         } else {
