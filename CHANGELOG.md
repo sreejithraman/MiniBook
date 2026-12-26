@@ -61,7 +61,8 @@ made from the section for its version, so write entries as plain text for tester
   windows in a wider list, with room for their titles. Tap one, or slide to it and let go, to go to it.
   The arrow beside a window moves it to any of the ten workspaces, also an empty one from 6 to 10. With a
   mouse, right-click a workspace instead. An app whose icon can't be found shows its first letter.
-- In More → Edit Toolbar, choose what stays beside the double chevron when you collapse the toolbar.
+- Tap the inward arrows to collapse the floating toolbar or the outward arrows to reopen it.
+  In More → Edit Toolbar, choose what stays beside the arrows when you collapse the toolbar.
   Keep Keyboard, pick another button such as Trackpad or a shortcut you recorded, or choose Nothing.
   The button slides into place and back unless Reduce Motion is on. With Scale to Fit, the desktop
   can now use the space behind the collapsed toolbar.

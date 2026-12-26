@@ -250,7 +250,7 @@ public enum SessionCommand: Sendable, Hashable {
         case .dictate: isOn ? "mic.slash" : "mic"
         case .showWindows: "macwindow.on.rectangle"
         case .showApps: "square.grid.2x2"
-        case .collapseControls: "chevron.right.2"
+        case .collapseControls: "arrow.right.and.line.vertical.and.arrow.left"
         case .desktopOnly: "display"
         case .pictureInPicture: isOn ? "pip.exit" : "pip.enter"
         case .highDynamicRange: "square.stack.3d.up"

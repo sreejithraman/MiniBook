@@ -38,9 +38,11 @@ struct GestureGuide: View {
                         instruction("plus.magnifyingglass", "Zoom", "Pinch the desktop to zoom. Choose Scale to Fit to see the whole desktop.")
                     }
                     if !session.uiState.isDeckDocked {
-                        instruction("arrow.up.and.down.and.arrow.left.and.right", "Move the Toolbar", session.uiState.toolbarOccupiesColumn
+                        let inColumn = session.uiState.toolbarOccupiesColumn
+                        let arrows = inColumn ? "arrow.up.and.down.and.arrow.left.and.right" : "arrow.right.and.line.vertical.and.arrow.left"
+                        instruction(arrows, "Move the Toolbar", inColumn
                             ? "The toolbar stays open in this column. Drag it to another edge to collapse it there. With the panel hidden, you can also tap the four arrows to choose an edge."
-                            : "Drag the double chevron to another edge. Tap it to collapse or reopen the toolbar. With Scale to Fit, the desktop can use the space behind the collapsed toolbar.")
+                            : "Drag the arrows to another edge. Tap the inward arrows to collapse the toolbar or the outward arrows to reopen it. With Scale to Fit, the desktop can use the space behind the collapsed toolbar.")
                     }
                     if session.acceptsInput {
                         // Held at the largest text sizes, a key shows its name.

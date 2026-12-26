@@ -40,15 +40,16 @@
   remove and reorder them, or tap **Record Shortcut** to make a button of any key combination. Macs,
   Omarchy desktops and other computers each keep their own set, on this device. At the largest text
   sizes holding a key shows its name large, so use More there.
-- **Move the toolbar.** Drag the double chevron to another edge of the display. The toolbar turns to
-  follow the edge and remembers its position. Tap the double chevron to collapse or reopen it.
+- **Move the toolbar.** Drag the arrows to another edge of the display. The toolbar turns to
+  follow the edge and remembers its position. Tap the inward arrows to collapse it or the outward
+  arrows to reopen it.
   With **Scale to Fit**, the desktop can use the space behind the collapsed toolbar.
 - **On an open iPhone Duo**, the toolbar stays open in the column beside the camera in full screen.
   Drag it to another edge, or tap the four arrows to pick one. With a panel up, drag by **Hide Panel**.
   Drag it back into the column to return it. The toolbar remembers whether it was collapsed outside the column.
 - **Choose what stays when you collapse the toolbar.** In **More → Edit Toolbar**, tap **When
   collapsed, keep**. The default is **Keyboard**. Pick a different button, including a shortcut
-  you've added, or choose **Nothing** to leave just the double chevron. Transfer progress still
+  you've added, or choose **Nothing** to leave just the outward arrows. Transfer progress still
   shows. Each kind of desktop remembers its own choice. If a computer can't use your button,
   Keyboard takes its place on that computer. Removing the chosen key restores Keyboard.
 - **Find other controls.** Files, Mute Sound and Full Screen are in More. During a transfer, tap
@@ -58,7 +59,8 @@
   at the start to check the connection or disconnect. In **Settings → Mac Keyboard**, choose
   whether to preview characters, feel a tap or hear a click as you type.
 - **Unfold for the desktop.** Choose **More → Desktop Only** to fit the whole Mac, hide the keyboard
-  and collapse the controls. Tap the double chevron to reopen the toolbar.
+  and collapse the floating toolbar. Tap the outward arrows to reopen it. In the column beside
+  the camera, the toolbar stays open.
   Folding and unfolding restore the last layout for each position.
 - **Check a gesture.** Choose **More → Controls and Gestures**. In the demo you can also tap **?**
   by the computer name.

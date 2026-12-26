@@ -374,15 +374,18 @@ struct ControlStrip: View {
     private func grip(_ placement: ControlStripLayout, frame: Binding<CGRect>) -> some View {
         let collapsed = placement.isCollapsed
         let title: LocalizedStringKey = collapsed ? "Show Controls" : "Hide Controls"
-        let chevrons = placement.vertical ? "chevron.up.2" : "chevron.backward.2"
+        let arrows = if placement.vertical {
+            collapsed ? "arrow.up.and.line.horizontal.and.arrow.down" : "arrow.down.and.line.horizontal.and.arrow.up"
+        } else {
+            collapsed ? "arrow.left.and.line.vertical.and.arrow.right" : "arrow.right.and.line.vertical.and.arrow.left"
+        }
         return Button {
             previousTarget = PreviousTarget(frame: frame.wrappedValue)
             session.setControlsCollapsed(!collapsed)
             collapseFeedback.toggle()
         } label: {
-            Image(systemName: chevrons)
-                .rotationEffect(.degrees(collapsed ? 180 : 0))
-                .font(.system(size: 14, weight: .semibold))
+            Image(systemName: arrows)
+                .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(collapsed ? Color.black : Color.white)
                 .frame(minWidth: 30, maxWidth: 38, minHeight: 30, maxHeight: 38)
                 .background(.white.opacity(collapsed ? 0.94 : 0.18), in: .capsule)
@@ -391,7 +394,7 @@ struct ControlStrip: View {
         }
         .buttonStyle(StripButtonStyle())
         .accessibilityLabel(title)
-        .accessibilityShowsLargeContentViewer { Label(title, systemImage: chevrons) }
+        .accessibilityShowsLargeContentViewer { Label(title, systemImage: arrows) }
         .accessibilityIdentifier(collapsed ? "expand-controls" : "collapse-controls")
     }
 

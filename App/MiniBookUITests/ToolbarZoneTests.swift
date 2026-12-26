@@ -256,8 +256,13 @@ final class ToolbarZoneTests: XCTestCase {
         let keys = app.element("pinned-key.41").waitForExistence(timeout: 3) ? "pinned-key.41" : "pinned-keys"
         let zones = ["more-menu", "desktop-zone", keys, "paste-menu", "show-trackpad"].map { app.element($0).waitToExist() }
         for (above, below) in zip(zones, zones.dropFirst()) { XCTAssertLessThan(above.frame.maxY, below.frame.minY) }
-        app.buttons["collapse-controls"].tap()
-        app.buttons["expand-controls"].waitToExist()
+        let collapse = app.buttons["collapse-controls"]
+        XCTAssertEqual(collapse.label, "Hide Controls")
+        XCTAssertGreaterThanOrEqual(min(collapse.frame.width, collapse.frame.height), 43.5)
+        collapse.tap()
+        let expand = app.buttons["expand-controls"].waitToExist()
+        XCTAssertEqual(expand.label, "Show Controls")
+        XCTAssertGreaterThanOrEqual(min(expand.frame.width, expand.frame.height), 43.5)
         for zone in zones { XCTAssertTrue(zone.waitForNonExistence(timeout: 5)) }
         app.buttons["expand-controls"].tap()
         for zone in zones { zone.waitToExist() }
