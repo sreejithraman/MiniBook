@@ -798,11 +798,12 @@ final class ScreenshotTests: XCTestCase {
                 if !listed.isEmpty { app.buttons[listed].waitToExist() }
             }
         }
+        // An iPad has room for every window of these.
+        guard UIDevice.current.userInterfaceIdiom == .phone else { return }
         capture("63d-workspace-more-windows", scenario: "omarchy-crowded", autoConnect: true, settle: 1.5) { app in
             app.element("desktop-zone").waitToExist(30).tap()
             app.buttons["map-show-windows"].waitToExist().tap()
             app.buttons["Trust"].firstMatch.waitToExist().tap()
-            // The current one has room for all of them on a big iPad.
             app.buttons["more-windows-2"].waitToExist().tap()
             app.buttons["listed-window-0xb3"].waitToExist()
         }
