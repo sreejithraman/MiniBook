@@ -210,10 +210,11 @@ private struct Fuzzer<Interpreter: GestureInterpreter> {
         #expect(fuzzer.events > 0)
     }
 
-    @Test(arguments: 1...40)
-    func aForwardingTrackpadNeverLeavesAnythingStuck(seed: Int) {
+    @Test(arguments: 1...40, [false, true])
+    func aForwardingTrackpadNeverLeavesAnythingStuck(seed: Int, pinchZoomsView: Bool) {
         var configuration = GestureConfiguration()
         configuration.forwardsGestures = true
+        configuration.pinchZoomsView = pinchZoomsView
         var fuzzer = Fuzzer(
             interpreter: TrackpadInterpreter(configuration: configuration, zoomAnchor: .pointer),
             context: seed.isMultiple(of: 2) ? fittedContext() : zoomedContext(),
