@@ -9,6 +9,7 @@ made from the section for its version, so write entries as plain text for tester
 - Turning the device no longer restarts the picture of a Linux desktop whose monitor keeps its size.
 - On Omarchy, the modifier keys say ctrl, alt and super, and so does the button that goes back to them.
 - On Omarchy, the toolbar's button for the keys it has no room for has a keyboard on it in place of ⌘.
+- The keys behind the toolbar's Keys button repeat while you hold them.
 - What is on in the toolbar and on the keyboard is now marked in the app icon's colors: blue for a Mac,
   green for an Omarchy desktop. Once MiniBook can see the computer's windows or apps over SSH, it uses
   the computer's own color instead: the accent of the Omarchy theme, or the Mac's accent color. The mark

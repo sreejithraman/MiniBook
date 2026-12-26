@@ -124,7 +124,7 @@ private struct FlatOutline: ViewModifier {
 
 /// Reads the finger on a key inside a scroll view, from when it lands. It never recognizes anything, so
 /// it takes the finger from nobody. A scroll that recognizes takes the finger from it.
-private struct KeyTouch: UIGestureRecognizerRepresentable {
+struct KeyTouch: UIGestureRecognizerRepresentable {
     let onTouch: (TouchSample.Phase) -> Void
 
     func makeUIGestureRecognizer(context: Context) -> Recognizer { Recognizer() }
