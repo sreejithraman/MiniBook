@@ -43,7 +43,8 @@ enum HyprlandIcons {
         exec 2>/dev/null
         set -- "${XDG_DATA_HOME:-$HOME/.local/share}" "$HOME/.local/share/flatpak/exports/share" /var/lib/flatpak/exports/share /usr/local/share /usr/share
         types="png svg"; command -v rsvg-convert >/dev/null || types=png
-        find_apps() { printf "%s\n" "$3" | find -L "$1/applications" -maxdepth 1 -type f -name "*.desktop" -size -\#(mostRead + 1) -exec grep "$2" -f - {} + | sort | head -n 1; }
+        find_apps() { { printf "%s\n" "$3"; find -L "$1/applications" -maxdepth 1 -type f -name "*.desktop" -size -\#(mostRead + 1) | sort; } | awk -v whole="$2" "NR == 1 { text = whole ? tolower(\$0) : \$0; next }
+        { file = \$0; while ((getline line < file) > 0) if (whole ? tolower(line) == text : index(line, text)) { print file; exit }; close(file) }"; }
         for class in $(cat); do
         printf "%s\n" "$class"
         lower="$(printf %s "$class" | tr "[:upper:]" "[:lower:]")"; file=""; icon=""; found=""; png=""
@@ -51,8 +52,8 @@ enum HyprlandIcons {
         for dir; do for try in "$class" "$lower"; do
         [ -n "$file" ] || [ ! -f "$dir/applications/$try.desktop" ] || file="$dir/applications/$try.desktop"; done; done
         for dir; do
-        [ -n "$file" ] || file="$(find_apps "$dir" -ilxF "StartupWMClass=$class")"
-        [ -n "$file" ] || [ -z "$site" ] || file="$(find_apps "$dir" -lF "//$site")"
+        [ -n "$file" ] || file="$(find_apps "$dir" 1 "StartupWMClass=$class")"
+        [ -n "$file" ] || [ -z "$site" ] || file="$(find_apps "$dir" 0 "//$site")"
         [ -n "$file" ] || [ -z "$name" ] || file="$(printf "%s\n" "$dir"/applications/*.desktop | grep -iF "/$name.desktop" | head -n 1)"; done
         [ ! -f "$file" ] || icon="$(head -c \#(mostRead * 512) < "$file" | sed -n "s/^Icon=//p" | head -n 1)"
         [ -n "$icon" ] || icon="$lower"

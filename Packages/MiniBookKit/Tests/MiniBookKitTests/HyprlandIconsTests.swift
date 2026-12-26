@@ -98,19 +98,19 @@ import Testing
     /// Anybody on the computer can see what its processes were given.
     @Test func aWebAppsAccountIsGivenToNoProcess() throws {
         let desktop = try Desktop()
-        for tool in ["grep", "find", "sed", "tr", "sort", "head"] {
-            try desktop.install(tool, #"echo "$*" >> "$HOME/given"; PATH="${PATH#*:}" exec \#(tool) "$@""#)
+        for tool in ["grep", "find", "sed", "tr", "sort", "head", "awk"] {
+            try desktop.install(tool, #"echo "$*" >> "$HOME/given"; exec /usr/bin/\#(tool) "$@""#)
         }
         try desktop.app("Mail", "Exec=launch https://mail.example.com/", "Icon=mail")
         try desktop.icon("mail.png")
         let web = "chrome-mail.example.com__me@example.com-Default"
         #expect(try desktop.icons(of: [web]) == [web: "magick"])
-        // Nor where the launcher and its picture have the class as their name.
+        // Nor where the launcher and its picture have the class as their name, also while another app is looked for.
         try desktop.app(web, "Icon=\(web)")
         try desktop.icon("\(web).png")
-        #expect(try desktop.icons(of: [web]) == [web: "magick"])
+        #expect(try desktop.icons(of: [web, "nothing"]) == [web: "magick"])
         let given = try String(contentsOf: desktop.home.appending(path: "given"), encoding: .utf8)
-        #expect(given.contains("-exec grep") && !given.contains("me@"))
+        #expect(given.contains("-maxdepth 1") && !given.contains("me@"))
     }
 
     @Test func withoutTheToolsASmallPictureIsSentAsItIs() throws {

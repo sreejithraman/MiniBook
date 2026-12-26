@@ -2634,6 +2634,8 @@ public final class SessionModel: Identifiable {
     /// they are, and so does a modifier that is on.
     public func setTrackpadInKeyboard(_ shown: Bool) {
         guard uiState.isKeyboardRequested, uiState.wantsTrackpadInKeyboard != shown else { return }
+        // With the keyboard back no finger can stop the pointer there.
+        if !shown, deckTrackpad.stopGlide() { scheduleTimer() }
         uiState.wantsTrackpadInKeyboard = shown
     }
 
