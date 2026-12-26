@@ -29,6 +29,11 @@ struct WindowIcon: View {
     }
 }
 
+extension EnvironmentValues {
+    /// The user's own text size. The map holds its own back, as its cards cannot grow, but a list can.
+    @Entry var windowListTextSize = DynamicTypeSize.large
+}
+
 /// Opens a list of windows. A system menu is too narrow for their titles and has no room for icons.
 struct WindowListButton<Label: View, Rows: View>: View {
     /// The finger on the button opened another list.
@@ -44,20 +49,34 @@ struct WindowListButton<Label: View, Rows: View>: View {
     }
 }
 
+private struct WindowListPopover<Rows: View>: ViewModifier {
+    @Binding var isPresented: Bool
+    @ViewBuilder let rows: () -> Rows
+    @Environment(\.windowListTextSize) private var textSize
+    /// As laid out. A narrow screen wraps titles, which the list's own idea of its height does not count on.
+    @State private var height: CGFloat?
+
+    func body(content: Content) -> some View {
+        content.popover(isPresented: $isPresented) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) { rows() }
+                    .padding(8)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(minWidth: 280, idealWidth: 540, maxWidth: 540, idealHeight: height)
+            .dynamicTypeSize(textSize)
+            .presentationCompactAdaptation(.popover)
+            // Glass lets a bright desktop through, on which the names of the apps are hard to read.
+            .presentationBackground(Color(uiColor: .secondarySystemBackground))
+        }
+    }
+}
+
 extension View {
     /// Shows a list of windows that points at this view.
     func windowList(isPresented: Binding<Bool>, @ViewBuilder rows: @escaping () -> some View) -> some View {
-        popover(isPresented: isPresented) {
-            ScrollIfNeeded {
-                VStack(alignment: .leading, spacing: 2) { rows() }
-                    .padding(8)
-                    .frame(minWidth: 280, idealWidth: 540, maxWidth: 540)
-            }
-            .presentationCompactAdaptation(.popover)
-            // Glass lets a bright desktop through, on which the names of the apps are hard to read.
-            .presentationBackground(Color(white: 0.13).opacity(0.94))
-            .environment(\.colorScheme, .dark)
-        }
+        modifier(WindowListPopover(isPresented: isPresented, rows: rows))
     }
 }
 
@@ -157,6 +176,22 @@ struct Holding: UIGestureRecognizerRepresentable {
     }
 }
 
+/// A click with the other mouse button, which opens a list as holding does.
+struct SecondaryClick: UIGestureRecognizerRepresentable {
+    let action: () -> Void
+
+    func makeUIGestureRecognizer(context: Context) -> UITapGestureRecognizer {
+        let recognizer = UITapGestureRecognizer()
+        recognizer.buttonMaskRequired = .secondary
+        recognizer.allowedTouchTypes = [UITouch.TouchType.indirectPointer.rawValue as NSNumber]
+        return recognizer
+    }
+
+    func handleUIGestureRecognizerAction(_ recognizer: UITapGestureRecognizer, context: Context) {
+        if recognizer.state == .ended { action() }
+    }
+}
+
 /// The name of a group of windows in the list.
 struct WindowListTitle: View {
     let title: LocalizedStringKey
@@ -172,14 +207,59 @@ struct WindowListTitle: View {
     }
 }
 
-/// A window in the list: a tap goes to it, and the button at the end has what else can be done with it.
-struct WindowListRow<More: View>: View {
+/// The button at the end of a row, with what else can be done with its window.
+struct WindowListMenu<Items: View>: View {
+    let title: LocalizedStringKey
+    let systemImage: String
+    /// Given what closes the list, which goes with everything that is done from it.
+    @ViewBuilder let items: (DismissAction) -> Items
+    @Environment(\.dismiss) private var dismiss
+    @ScaledMetric(relativeTo: .callout) private var symbolSize = 17
+
+    var body: some View {
+        Menu { items(dismiss) } label: {
+            Image(systemName: systemImage)
+                .font(.system(size: min(symbolSize, 28), weight: .medium))
+                .foregroundStyle(.secondary)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(.rect)
+        }
+        .menuOrder(.fixed)
+        .tint(.primary)
+        .accessibilityLabel(title)
+    }
+}
+
+/// Something to do with all windows of a list, under them.
+struct WindowListButtonRow: View {
+    let title: LocalizedStringKey
+    let systemImage: String
+    var role: ButtonRole?
+    let action: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        Button(title, systemImage: systemImage, role: role) {
+            dismiss()
+            action()
+        }
+        .font(.callout)
+        .frame(minHeight: 44)
+        .padding(.horizontal, 10)
+    }
+}
+
+/// A window in the list: a tap goes to it.
+struct WindowListRow<Accessory: View>: View {
     let window: HyprlandState.Window
     let image: UIImage?
     var isFocused = false
     var slide: WindowListSlide?
+    /// Said by VoiceOver before the row is chosen, where that does more than go to the window.
+    var hint: LocalizedStringKey = ""
     let choose: () -> Void
-    @ViewBuilder let more: More
+    @ViewBuilder let accessory: Accessory
+    @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.dismiss) private var dismiss
     @Environment(\.sessionAccent) private var accent
 
@@ -195,33 +275,25 @@ struct WindowListRow<More: View>: View {
                         Text(verbatim: Self.title(of: window))
                             .font(.callout.weight(.medium))
                             .foregroundStyle(isFocused ? accent.glyph : .primary)
+                            .lineLimit(textSize.isAccessibilitySize ? 4 : 2)
                         if let app = window.app {
-                            Text(verbatim: app).font(.caption).foregroundStyle(.secondary)
+                            Text(verbatim: app).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                         }
                     }
-                    .lineLimit(1)
                     .truncationMode(.tail)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .padding(.leading, 10)
+                .padding(.horizontal, 10)
                 .padding(.vertical, 6)
                 .frame(minHeight: 48)
                 .contentShape(.rect)
             }
             .buttonStyle(StripButtonStyle())
             .accessibilityLabel(Text(verbatim: [window.title, window.app].compactMap(\.self).joined(separator: ", ")))
+            .accessibilityHint(hint)
             .accessibilityAddTraits(isFocused ? .isSelected : [])
             .accessibilityIdentifier("listed-window-\(window.id)")
-            Menu { more } label: {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 44, height: 44)
-                    .contentShape(.rect)
-            }
-            .menuOrder(.fixed)
-            .tint(.primary)
-            .accessibilityLabel("More for \(window.title)")
+            accessory
         }
         .background(isFocused ? accent.highlight : .clear, in: .rect(cornerRadius: KeyTone.cornerRadius))
         .background(slide?.highlighted == window.id ? Color.primary.opacity(0.18) : .clear, in: .rect(cornerRadius: KeyTone.cornerRadius))

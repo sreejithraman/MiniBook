@@ -405,6 +405,8 @@ public final class HyprlandDesk: Desk {
     static let lockPatience: Duration = .seconds(5)
     /// How long a shortcut takes to reach the desktop and have its effect.
     static let shortcutDelay: Duration = .milliseconds(300)
+    /// After as many requests for icons without an answer, a connection is asked for no more.
+    private static let iconAttempts = 3
 
     /// One connection and what is known of it. Work left over from one that was replaced touches only
     /// its own.
@@ -426,9 +428,11 @@ public final class HyprlandDesk: Desk {
         var hasAnswered = false
         /// The last answer made no sense. One can be bad luck, such as a monitor just coming or going.
         var isDoubtful = false
-        /// Icons asked for on this connection, whether or not there were any, and whether some are on their way.
+        /// The apps this connection has answered about, whether or not they have an icon.
         var iconsAsked: Set<String> = []
         var isFetchingIcons = false
+        /// Requests for icons that got no answer.
+        var iconFailures = 0
 
         init(_ shell: any SSHSessionHandle) { self.shell = shell }
     }
@@ -625,18 +629,22 @@ public final class HyprlandDesk: Desk {
         }
     }
 
-    /// A few at a time. The next look asks for the rest.
+    /// A few at a time, beside everything else. The next look asks for the rest.
     private func fetchIcons(for state: HyprlandState, on line: Line) {
-        guard !line.isFetchingIcons else { return }
+        guard !line.isFetchingIcons, line.iconFailures < Self.iconAttempts else { return }
         let windows = [Array(state.windows.values.joined()), state.offScreen, Array(state.hidden.values.joined())].joined()
-        let wanted = Set(windows.compactMap(\.appID)).subtracting(icons.keys).subtracting(line.iconsAsked).sorted().prefix(HyprlandIcons.perRequest)
+        let wanted = Set(Set(windows.compactMap(\.appID)).subtracting(icons.keys).subtracting(line.iconsAsked).sorted().prefix(HyprlandIcons.perRequest))
         guard !wanted.isEmpty else { return }
         line.isFetchingIcons = true
-        line.iconsAsked.formUnion(wanted)
         Task {
-            let output = await answer(within: Self.patience) { try await $0.run(HyprlandIcons.commandLine(Array(wanted))) }
+            let output = await answer(within: Self.patience) { try await $0.run(HyprlandIcons.commandLine(wanted.sorted())) }
             line.isFetchingIcons = false
-            let found = output.map { MacCommand.icons(from: $0, asked: Set(wanted)) } ?? [:]
+            guard let output else {
+                line.iconFailures += 1
+                return
+            }
+            line.iconsAsked.formUnion(wanted)
+            let found = MacCommand.icons(from: output, asked: wanted)
             if !found.isEmpty { icons.merge(found) { $1 } }
         }
     }
@@ -834,6 +842,7 @@ final class ScriptedHyprland: Sendable {
                 let shell = command.contains("omarchy-shell") ? #"{"authenticating":\#(desk.isChecking),"fingerprint":false}"# : "null"
                 return Data(#"{"user":"\#(desk.user)","viewers":\#(desk.viewers),"shell":\#(shell),"desktop":{"locked":\#(desk.isLocked)}}"#.utf8)
             }
+            if HyprlandIcons.isRequest(command) { return Self.icons(asked: command) }
             for line in command.replacing("\\\"", with: "\"").split(separator: "\n") { Self.follow(line, on: &desk) }
             let answer: [String: Any] = [
                 "clients": desk.clients.enumerated().map { index, client in
@@ -853,6 +862,20 @@ final class ScriptedHyprland: Sendable {
             ]
             return (try? JSONSerialization.data(withJSONObject: answer)) ?? Data()
         }
+    }
+
+    /// Made-up icons, with none for the terminal and the calculator.
+    private static func icons(asked command: String) -> Data {
+        let colors: [String: (Double, Double, Double)] = [
+            "chromium": (0.26, 0.52, 0.96), "dev.zed.Zed": (0.13, 0.35, 0.85), "signal": (0.23, 0.46, 0.94), "spotify": (0.11, 0.73, 0.33),
+            "obsidian": (0.49, 0.23, 0.93), "org.gnome.Nautilus": (0.2, 0.6, 0.86),
+        ]
+        let classes = command.firstMatch(of: /for class in (.*?); do/).map { $0.1.split(separator: " ").map(String.init) } ?? []
+        let lines = classes.compactMap { name in
+            colors[name].flatMap { ScriptedMac.icon(initial: String((name.split(separator: ".").last ?? "").prefix(1)).uppercased(), color: $0) }
+                .map { "\(name)\t\($0.base64EncodedString())" }
+        }
+        return Data(lines.joined(separator: "\n").utf8)
     }
 
     private static func follow(_ plain: Substring, on desk: inout Desk) {

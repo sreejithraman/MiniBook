@@ -18,6 +18,7 @@ struct WorkspaceMap: View {
     @Namespace private var places
     @State private var images = AppIconImages()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var textSize
 
     private static let spacing = CGFloat(WorkspaceMapLayout.rowSpacing)
     private static let space = "workspace-map"
@@ -38,6 +39,7 @@ struct WorkspaceMap: View {
         }
         // The cards cannot grow with the text.
         .dynamicTypeSize(...DynamicTypeSize.xLarge)
+        .environment(\.windowListTextSize, textSize)
         .sensoryFeedback(.impact(weight: .light), trigger: presses) { _, _ in settings.haptics }
         .sensoryFeedback(.selection, trigger: drag?.target) { _, target in settings.haptics && target != nil }
         .accessibilityElement(children: .contain)
@@ -434,9 +436,11 @@ private struct WorkspaceCard: View {
             isListOpen = false
             if let window = all.first(where: { $0.id == id }) { focus(window) }
         })
+        .gesture(SecondaryClick { if !all.isEmpty { isListOpen = true } })
         .sensoryFeedback(.selection, trigger: slide.highlighted) { _, row in haptics && row != nil }
         .sensoryFeedback(.impact(weight: .medium), trigger: isListOpen) { _, isOpen in haptics && isOpen }
         .windowList(isPresented: $isListOpen) { rows(for: all, slide: slide) }
+        .onChange(of: all.isEmpty) { _, isEmpty in if isEmpty { isListOpen = false } }
         .accessibilityElement(children: .contain)
     }
 
@@ -480,9 +484,7 @@ private struct WorkspaceCard: View {
                 if let windows = state.hidden[place], !windows.isEmpty {
                     WindowListTitle(title: place == .minimized ? "Minimized" : "Scratchpad")
                     ForEach(windows) { window in
-                        WindowListRow(window: window, image: icon(window)) { unhide(window) } more: {
-                            Button("Bring Here", systemImage: "arrow.down.right.and.arrow.up.left") { unhide(window) }
-                        }
+                        WindowListRow(window: window, image: icon(window), hint: "Brings it to this workspace") { unhide(window) } accessory: {}
                     }
                 }
             }
@@ -510,16 +512,22 @@ private struct WorkspaceCard: View {
         let messages = state.offScreen.filter(\.isMessage)
         WindowListTitle(title: "No screen shows these windows")
         ForEach(state.offScreen) { window in
-            WindowListRow(window: window, image: icon(window)) { bring(window) } more: {
-                Button("Bring Here", systemImage: "arrow.down.right.and.arrow.up.left") { bring(window) }
-                Button("Close", systemImage: "xmark", role: .destructive) { closeOffScreen([window]) }
+            WindowListRow(window: window, image: icon(window), hint: "Brings it to this workspace") { bring(window) } accessory: {
+                WindowListMenu(title: "More for \(window.title)", systemImage: "ellipsis") { dismiss in
+                    Button("Bring Here", systemImage: "arrow.down.right.and.arrow.up.left") {
+                        dismiss()
+                        bring(window)
+                    }
+                    Button("Close", systemImage: "xmark", role: .destructive) {
+                        dismiss()
+                        closeOffScreen([window])
+                    }
+                }
             }
         }
         // Only Hyprland's own: any other window may have work in it that was not saved.
         if messages.count > 1 {
-            Button("Close All Messages", systemImage: "xmark", role: .destructive) { closeOffScreen(messages) }
-                .font(.callout)
-                .padding(10)
+            WindowListButtonRow(title: "Close All Messages", systemImage: "xmark", role: .destructive) { closeOffScreen(messages) }
                 .accessibilityIdentifier("close-all-messages")
         }
     }
@@ -527,8 +535,19 @@ private struct WorkspaceCard: View {
     /// The windows of this workspace, in a list.
     private func rows(for windows: [HyprlandState.Window], slide: WindowListSlide? = nil) -> some View {
         ForEach(windows) { window in
-            WindowListRow(window: window, image: icon(window), isFocused: window.id == state.focusedWindow, slide: slide) { focus(window) } more: {
-                moves(of: window)
+            WindowListRow(window: window, image: icon(window), isFocused: window.id == state.focusedWindow, slide: slide) { focus(window) } accessory: {
+                // Every workspace it can go to. The map has no card for an empty one after the first five to drag it to.
+                WindowListMenu(title: "Move \(window.title) to Workspace", systemImage: "arrow.right.square") { dismiss in
+                    Section("Move to Workspace") {
+                        ForEach(state.allWorkspaces.filter { $0 != workspace }, id: \.self) { other in
+                            Button("Workspace \(other)") {
+                                dismiss()
+                                move(window, other)
+                            }
+                        }
+                    }
+                }
+                .accessibilityIdentifier("move-window-\(window.id)")
             }
         }
     }
@@ -570,18 +589,30 @@ private struct WindowTile: View {
     @Environment(\.sessionAccent) private var accent
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
+        // By the size of the tile and never by the name, so that the tiles of a card look alike.
+        ViewThatFits {
             if image != nil {
                 HStack(spacing: 5) {
                     WindowIcon(window: window, image: image, side: 18)
-                    Text(verbatim: window.label).truncationMode(.tail)
+                    Text(verbatim: window.label)
+                }
+                .frame(minWidth: 110, idealWidth: 110, maxWidth: .infinity)
+                .padding(.horizontal, 6)
+                VStack(spacing: 2) {
+                    WindowIcon(window: window, image: image, side: 20)
+                    Text(verbatim: window.label)
+                }
+                .frame(minWidth: 48, idealWidth: 48, maxWidth: .infinity)
+                .padding(.horizontal, 4)
+                HStack(spacing: 5) {
+                    WindowIcon(window: window, image: image, side: 18)
+                    Text(verbatim: window.label)
                 }
                 .frame(minWidth: 62, idealWidth: 62, maxWidth: .infinity)
                 .padding(.horizontal, 6)
                 WindowIcon(window: window, image: image, side: 22)
             }
             Text(verbatim: window.label)
-                .truncationMode(.tail)
                 .frame(minWidth: 32, idealWidth: 32, maxWidth: .infinity)
                 .padding(.horizontal, 6)
             // Nothing of a name is left on a tile this narrow but its dots.
@@ -589,6 +620,7 @@ private struct WindowTile: View {
         }
             .font(.footnote.weight(.medium))
             .lineLimit(1)
+            .truncationMode(.tail)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .foregroundStyle(isFocused ? accent.glyph : .primary)
             .background(isFocused ? accent.highlight : .primary.opacity(isOnTile ? 0.05 : 0.1), in: .rect(cornerRadius: KeyTone.cornerRadius))

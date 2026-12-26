@@ -22,8 +22,9 @@ Tap a Space to switch to it or an app icon to bring the app forward.
 On a Hyprland desktop shared by WayShare, the laptop keyboard has a row of workspaces in place
 of the function keys. With SSH, the row also lists each workspace’s windows. Tap one to focus it.
 
-The Workspaces page maps your windows on any iPhone or iPad. Drag a window to another workspace
-or tap **off screen** to find windows that aren’t visible on any display. When windows are minimized or
+The Workspaces page maps your windows, with their apps’ icons, on any iPhone or iPad. Drag a window to
+another workspace. Touch and hold a workspace to list its windows, go to one or move it to any of the ten.
+Tap **off screen** to find windows that aren’t visible on any display. When windows are minimized or
 in the scratchpad, tap **hidden** to list them, and one of them to bring it to the workspace you’re on.
 Each workspace shows whether it tiles, floats or scrolls its windows. **Layout** changes the one you’re on.
 

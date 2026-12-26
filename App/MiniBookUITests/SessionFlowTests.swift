@@ -1390,7 +1390,7 @@ final class SessionFlowTests: XCTestCase {
         wait(for: [moved], timeout: 10)
     }
 
-    /// An empty workspace after the first five has no card to drag to. It is in the menu of a held window, and
+    /// An empty workspace after the first five has no card to drag to. It is in the list of a held window, and
     /// has a card for as long as it is in use or on screen.
     @MainActor
     func testAWindowIsMovedToAnEmptyWorkspaceThatHasNoCard() throws {
@@ -1399,13 +1399,16 @@ final class SessionFlowTests: XCTestCase {
         let window = app.buttons["window-0xc1"].waitToExist(), card = app.buttons["workspace-9"]
         XCTAssertFalse(card.exists)
         window.press(forDuration: 1.2)
-        app.buttons["Move to Workspace"].waitToExist().tap()
+        let move = app.buttons["move-window-0xc1"].waitToExist()
+        XCTAssertEqual(move.label, "Move Night Drive to Workspace")
+        move.tap()
         app.buttons["Workspace 9"].waitToExist()
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = "move-to-workspace"
         shot.lifetime = .keepAlways
         add(shot)
         app.buttons["Workspace 9"].tap()
+        XCTAssertTrue(move.waitForNonExistence(timeout: 5), "the list closes")
         card.waitToExist()
         wait(for: [expectation(for: NSPredicate { _, _ in window.exists && card.frame.contains(window.frame) }, evaluatedWith: nil)], timeout: 10)
         XCTAssertFalse(app.buttons["workspace-8"].exists)
@@ -1458,7 +1461,7 @@ final class SessionFlowTests: XCTestCase {
         let tile = app.buttons["window-0xc1"].waitToExist()
         let listed = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'listed-window-'"))
         func dismiss() {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.3)).tap()
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)).tap()
             XCTAssertTrue(listed.firstMatch.waitForNonExistence(timeout: 5))
         }
         func hold(_ element: XCUIElement, at offset: CGVector = CGVector(dx: 0.5, dy: 0.5)) {
@@ -1504,6 +1507,27 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertTrue(app.buttons["workspace-2"].isSelected)
     }
 
+    /// As in a system menu, the finger that holds the card open slides to a window and is let go of on it.
+    @MainActor
+    func testAFingerHoldsAWorkspaceAndSlidesToAWindow() throws {
+        let app = XCUIApplication.minibook(scenario: "omarchy-crowded", autoConnect: true)
+        app.element("desktop-zone").waitToExist(30).tap()
+        app.buttons["map-show-windows"].waitToExist().tap()
+        app.buttons["Trust"].firstMatch.waitToExist().tap()
+        let card = app.buttons["workspace-1"].waitToExist(), start = card.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.1))
+        // Where the row will be.
+        start.press(forDuration: 1.2)
+        let row = app.buttons["listed-window-0xa6"].waitToExist(), frame = row.frame, origin = app.windowFrame.origin
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)).tap()
+        XCTAssertTrue(row.waitForNonExistence(timeout: 5))
+        let end = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX - origin.x, dy: frame.midY - origin.y))
+        start.press(forDuration: 1.2, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.3)
+        XCTAssertTrue(row.waitForNonExistence(timeout: 5), "letting go chooses the window")
+        start.press(forDuration: 1.2)
+        XCTAssertTrue(row.waitToExist().wait(for: \.isSelected, toEqual: true, timeout: 5))
+        XCTAssertFalse(app.buttons["listed-window-0xa1"].isSelected)
+    }
+
     @MainActor
     func testWindowsOffEveryScreenAreBroughtBackOrClosedFromTheMap() throws {
         let app = XCUIApplication.minibook(scenario: "omarchy", autoConnect: true, extra: ["-MiniBookFoldOverride", "docked"])
@@ -1517,8 +1541,9 @@ final class SessionFlowTests: XCTestCase {
         card.tap()
         wait(for: [expectation(for: NSPredicate { _, _ in offScreen.exists && card.frame.contains(offScreen.frame) }, evaluatedWith: nil)], timeout: 10)
         offScreen.tap()
-        app.buttons["Calculator"].waitToExist().tap()
-        app.buttons["Bring Here"].waitToExist().tap()
+        app.buttons["More for Calculator"].waitToExist().tap()
+        XCTAssertTrue(app.buttons["Close"].waitForExistence(timeout: 5))
+        app.buttons["Bring Here"].tap()
         XCTAssertTrue(offScreen.waitForNonExistence(timeout: 10))
         app.buttons["window-0xd3"].waitToExist()
     }
