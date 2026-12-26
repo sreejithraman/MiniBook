@@ -272,6 +272,9 @@ public struct TrackpadInterpreter: GestureInterpreter, Hashable {
         return effects
     }
 
+    /// Stops a pointer that glides on after a flick: something else is about to use it.
+    public mutating func stopGlide() { engine.stopGlide() }
+
     public var zoomAnchor: ZoomAnchor {
         get { engine.zoomAnchor }
         set { engine.zoomAnchor = newValue }

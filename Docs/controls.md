@@ -11,8 +11,9 @@
   or narrower, and double-tap the handle for the usual width.
   Hold iPhone Duo like a book to put the desktop on one side and the trackpad on the other.
 - **Use the trackpad.** Tap to click, tap with two fingers to right-click, or slide two fingers
-  to scroll. Press the magnifier on the toolbar and slide to zoom around the pointer. Tap it to
-  switch between the whole desktop and your last zoom. Where the toolbar has no room for the
+  to scroll. Flick the pointer and it glides on. Touch the trackpad to stop it, and set how far it goes
+  with **Pointer Momentum** in Settings. Press the magnifier on the toolbar and slide to zoom around the
+  pointer. Tap it to switch between the whole desktop and your last zoom. Where the toolbar has no room for the
   magnifier, pinch the desktop or choose **More → View**. Tap ⌘C and ⌘V below the pad to copy and
   paste on the remote computer. To paste from your iPhone or iPad, tap
   the clipboard on the toolbar, then **Paste**. The same menu types the computer's **Login Password**

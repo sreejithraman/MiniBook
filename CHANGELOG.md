@@ -6,8 +6,6 @@ made from the section for its version, so write entries as plain text for tester
 
 ## 1.3.0
 
-- The pointer glides on when you flick it on the trackpad, and slows to a stop. Touch the trackpad to
-  catch it. Pointer Momentum in Settings sets how far it goes, down to not at all.
 - What is on in the toolbar and on the keyboard is now marked in the app icon's colors: blue for a Mac,
   green for an Omarchy desktop. Once MiniBook can see the computer's windows or apps over SSH, it uses
   the computer's own color instead: the accent of the Omarchy theme, or the Mac's accent color. The mark
@@ -64,6 +62,10 @@ made from the section for its version, so write entries as plain text for tester
 - On an Omarchy desktop, swiping with three fingers on the trackpad now does what it does on Omarchy
   4.6's own: right for the next workspace, left for the previous one, up for the console and down for the
   Omarchy menu. Before, it sent a Mac's shortcuts. The console needs Omarchy 4.5 or later.
+- The pointer now glides on when you flick it on the trackpad, and slows to a stop, so crossing a large
+  desktop takes fewer strokes. Touch the trackpad to stop it; that doesn't click. Pointer Momentum in
+  Settings sets how far it goes, and 0% turns it off. To try it: flick across the trackpad, then move
+  slowly onto a small button and check that the pointer stays where you leave it.
 - When the trackpad is beside the desktop, you can now drag the handle at its inner edge to make it wider,
   or narrower down to a strip for your thumb. Double-tap the handle for the usual width. MiniBook remembers
   the width. A narrow trackpad has no keys below it, and the Workspaces and Apps pages never get narrower

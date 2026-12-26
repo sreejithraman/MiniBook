@@ -2723,6 +2723,9 @@ public final class SessionModel: Identifiable {
         preferences.save(to: savedDefaults)
     }
 
+    /// The pointer goes on by itself after a flick on a trackpad.
+    public var glidesPointer: Bool { inputPreferences.pointerMomentum > 0 }
+
     /// Settings can change while a session is open behind the library.
     public func reloadPointerSettings() {
         guard let savedDefaults else { return }
@@ -3348,6 +3351,10 @@ public final class SessionModel: Identifiable {
     private func runTouches(_ samples: [TouchSample], on surface: TouchSurface) {
         // Touches the system took away let go of a held button, but not by the person's choice.
         if samples.contains(where: { $0.phase == .cancelled }) { fileDrags.inputWillBeReleased(everything: false) }
+        // A finger on one trackpad stops the pointer that a flick on the other has sent gliding.
+        if samples.contains(where: { $0.phase == .began }) {
+            if surface == .deck { stageTrackpad.stopGlide() } else if externalDisplayMode != .externalOnly { deckTrackpad.stopGlide() }
+        }
         run(on: surface) { interpreter, context in interpreter.handle(samples, context: &context) }
     }
 

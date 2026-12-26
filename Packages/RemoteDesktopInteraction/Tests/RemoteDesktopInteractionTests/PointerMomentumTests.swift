@@ -76,6 +76,44 @@ extension Rig {
         #expect(rig.up(50, 50, at: 0.35).pointers.contains { $0.buttons == .primary && $0.position == caught })
     }
 
+    @Test func twoFingersCatchThePointerWithoutARightClick() {
+        var rig = rig()
+        rig.flick(step: 6)
+        rig.runTimers(until: 0.1)
+        let caught = rig.context.pointer
+        rig.down(1, 50, 50, at: 0.1)
+        rig.down(2, 90, 50, at: 0.11)
+        rig.up(1, 50, 50, at: 0.15)
+        #expect(rig.up(2, 90, 50, at: 0.16).pointers.isEmpty)
+        #expect(rig.runTimers(until: 2).pointers.isEmpty && rig.context.pointer == caught)
+    }
+
+    @Test func oneFlickAfterAnotherGoesOn() {
+        var rig = rig(momentum: 2, at: PixelPoint(x: 20, y: 300))
+        rig.flick(step: 4)
+        rig.runTimers(until: 0.1)
+        let caught = rig.context.pointer.x
+        rig.down(100, 100, at: 0.1)
+        for n in 1...5 { rig.move(100 + 4 * Double(n), 100, at: 0.1 + 0.01 * Double(n)) }
+        rig.up(120, 100, at: 0.155)
+        let lifted = rig.context.pointer.x
+        #expect(lifted > caught)
+        rig.runTimers(until: 5)
+        #expect(rig.context.pointer.x > lifted + 100)
+    }
+
+    @Test func aSecondFingerKeepsTheFirstFromGliding() {
+        var rig = rig()
+        rig.down(100, 100, at: 0)
+        for n in 1...5 { rig.move(100 + 6 * Double(n), 100, at: 0.01 * Double(n)) }
+        rig.down(1, 200, 100, at: 0.052)
+        rig.up(130, 100, at: 0.055)
+        rig.up(1, 200, 100, at: 0.06)
+        let lifted = rig.context.pointer
+        rig.runTimers(until: 5)
+        #expect(rig.context.pointer == lifted && rig.interpreter.isIdle)
+    }
+
     @Test func aTapOnceThePointerHasStoppedClicks() {
         var rig = rig()
         rig.flick(step: 6)

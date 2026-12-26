@@ -187,7 +187,7 @@ public struct SessionPreferences: Sendable, Hashable {
     /// Multiplier for relative pointer movement in trackpad mode, 0.5 (slow) to 2 (fast).
     public var pointerSpeed = 1.0
     /// How far the pointer glides on after a flick in trackpad mode, from 0 (not at all) to 2 (twice as far).
-    public var pointerMomentum = 1.0
+    public var pointerMomentum = Self.defaultPointerMomentum
     public var clipboardMode: ClipboardMode = .explicit
     /// The side of Display 1 where a trackpad's pointer goes on to Display 2 (and of Display 2 to
     /// Display 3); it comes back across the opposite side.
@@ -198,6 +198,8 @@ public struct SessionPreferences: Sendable, Hashable {
 
     public static let pointerSpeedRange: ClosedRange<Double> = 0.5...2.0
     public static let pointerMomentumRange: ClosedRange<Double> = 0...2
+    /// What everyone has who never moved the slider: it is only saved once it differs. 0 ships it off.
+    public static let defaultPointerMomentum = 1.0
 
     public init() {}
 
@@ -283,7 +285,7 @@ public struct SessionPreferences: Sendable, Hashable {
         defaults.set(naturalScrolling, forKey: Self.naturalScrollingKey)
         defaults.set(pointerSpeed, forKey: Self.pointerSpeedKey)
         defaults.set(sidePanelWidth, forKey: Self.sidePanelWidthKey)
-        defaults.set(pointerMomentum, forKey: Self.pointerMomentumKey)
+        defaults.set(pointerMomentum == Self.defaultPointerMomentum ? nil : pointerMomentum, forKey: Self.pointerMomentumKey)
         defaults.set(clipboardMode.rawValue, forKey: Self.clipboardModeKey)
         defaults.set(accessoryPage.rawValue, forKey: Self.accessoryPageKey)
         let zoom: String = switch zoomMode {

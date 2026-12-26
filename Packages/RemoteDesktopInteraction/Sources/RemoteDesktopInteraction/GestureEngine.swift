@@ -112,8 +112,8 @@ struct GestureEngine: Sendable, Hashable {
         var followsTwoFingerTap = false
         /// The first finger as it was if it had rested long enough for a long press.
         var rested: Finger?
-        /// Began beside a finger left over from the gesture before, so it is never a tap: a finger can
-        /// bounce as the hand leaves.
+        /// Began beside a finger left over from the gesture before, or one that caught a gliding pointer, so
+        /// it is never a tap: a finger can bounce as the hand leaves.
         var continues = false
 
         func contains(_ id: Int) -> Bool { id == first || id == second }
@@ -325,7 +325,8 @@ struct GestureEngine: Sendable, Hashable {
             }
             state = .pending(finger)
         case .pending(let finger), .moving(let finger):
-            beginTwoFinger(first: finger.id, second: sample.id, time: sample.timestamp)
+            // Two fingers that catch the pointer do not click either.
+            beginTwoFinger(first: finger.id, second: sample.id, time: sample.timestamp, continues: finger.catchesGlide)
         case .longPressed(let finger):
             // It has not pressed anything yet either.
             beginTwoFinger(first: finger.id, second: sample.id, time: sample.timestamp, rested: finger)
@@ -670,6 +671,8 @@ struct GestureEngine: Sendable, Hashable {
     }
 
     // MARK: Pointer momentum
+
+    mutating func stopGlide() { glide = nil }
 
     private func notePointerVelocity(of finger: inout Finger, delta: ViewVector, elapsed: Double) {
         guard elapsed > 0, delta.length.isFinite else { return }

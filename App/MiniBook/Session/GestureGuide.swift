@@ -15,6 +15,9 @@ struct GestureGuide: View {
                 if session.acceptsInput {
                     Section("Trackpad") {
                         instruction("hand.draw", "Move and Click", "Slide one finger to move the pointer. Tap to click, or tap with two fingers to right-click.")
+                        if session.glidesPointer {
+                            instruction("wind", "Glide", "Flick the pointer and it goes on by itself. Touch the trackpad to stop it.")
+                        }
                         instruction("arrow.up.and.down", "Scroll", "Slide two fingers up, down or sideways.")
                         if session.zoomsWithTrackpad {
                             instruction("plus.magnifyingglass", "Zoom", "Pinch to zoom the desktop at the pointer.")
