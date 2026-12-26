@@ -1570,9 +1570,9 @@ final class SessionFlowTests: XCTestCase {
         app.buttons["map-show-windows"].waitToExist().tap()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
         let card = app.buttons["workspace-1"].waitToExist(), start = card.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.1))
-        // Where the row will be.
+        // Aim at a fully visible row. The closed Duo clips the sixth row above its map.
         start.press(forDuration: 1.2)
-        let row = app.buttons["listed-window-0xa6"].waitToExist(), frame = row.frame, origin = app.windowFrame.origin
+        let row = app.buttons["listed-window-0xa3"].waitToExist(), frame = row.frame, origin = app.windowFrame.origin
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)).tap()
         XCTAssertTrue(row.waitForNonExistence(timeout: 5))
         let end = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX - origin.x, dy: frame.midY - origin.y))
@@ -1581,6 +1581,15 @@ final class SessionFlowTests: XCTestCase {
         start.press(forDuration: 1.2)
         XCTAssertTrue(row.waitToExist().wait(for: \.isSelected, toEqual: true, timeout: 5))
         XCTAssertFalse(app.buttons["listed-window-0xa1"].isSelected)
+        // The lower rows can be scrolled into view and chosen by tapping.
+        let downloads = app.buttons["listed-window-0xa6"].waitToExist()
+        end.withOffset(CGVector(dx: 0, dy: 55)).press(
+            forDuration: 0.05, thenDragTo: end.withOffset(CGVector(dx: 0, dy: -50)), withVelocity: .slow, thenHoldForDuration: 0.2
+        )
+        downloads.tap()
+        XCTAssertTrue(downloads.waitForNonExistence(timeout: 5))
+        start.press(forDuration: 1.2)
+        XCTAssertTrue(downloads.waitToExist().wait(for: \.isSelected, toEqual: true, timeout: 5))
     }
 
     @MainActor
