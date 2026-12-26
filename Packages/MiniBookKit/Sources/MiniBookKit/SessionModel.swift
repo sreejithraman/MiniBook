@@ -261,6 +261,8 @@ public final class SessionModel: Identifiable {
     @ObservationIgnored private var displayRequestTask: Task<[VirtualDisplayRequest]?, Never>?
     /// The first display of the newest request, until the back end has answered that request.
     @ObservationIgnored private var displayOnItsWay: VirtualDisplayRequest?
+    /// The first display of the last request the computer answered, whatever size it made of it.
+    @ObservationIgnored private var answeredDisplay: VirtualDisplayRequest?
     @ObservationIgnored private var displayRequestSerial = 0
     /// What the connection's options asked of displays the back end makes by itself.
     @ObservationIgnored private var wantsHDRAtConnect = false
@@ -982,6 +984,7 @@ public final class SessionModel: Identifiable {
             // Only what was really asked for counts as applied; if the pane was not known in time,
             // or has changed since, this asks now.
             sizer?.markApplied(requestedDisplay)
+            answeredDisplay = requestedDisplay?.request
             paneChanged()
         } else {
             sizer = nil
@@ -1119,6 +1122,7 @@ public final class SessionModel: Identifiable {
         displayRequestTask?.cancel()
         displayRequestTask = nil
         displayOnItsWay = nil
+        answeredDisplay = nil
         timerTask?.cancel()
         timerTask = nil
         audio.stop()
@@ -2938,6 +2942,7 @@ public final class SessionModel: Identifiable {
             guard !Task.isCancelled, serial == displayRequestSerial, requests != applied else { return applied }
             do {
                 try await configuration.setVirtualDisplays(requests)
+                if !Task.isCancelled { answeredDisplay = requests.first }
                 return requests
             } catch {
                 return nil
@@ -3187,22 +3192,27 @@ public final class SessionModel: Identifiable {
     /// display it has and letterboxes by those few points instead.
     private func isCloseEnough(_ request: VirtualDisplayRequest) -> Bool {
         guard let display = selectedDisplay, display.kind == .virtual else { return false }
-        let wanted = PixelSize(width: request.pointSize.width * request.scale, height: request.pointSize.height * request.scale)
         // Against the display on its way, when one is: the layout still shows the one it replaces,
         // and a device turned back to that shape would be left with the other.
         let current = displayOnItsWay.map { PixelSize(width: $0.pointSize.width * $0.scale, height: $0.pointSize.height * $0.scale) } ?? display.pixelSize
+        return Self.isClose(request, to: current)
+    }
+
+    private static func isClose(_ request: VirtualDisplayRequest, to current: PixelSize) -> Bool {
+        let wanted = PixelSize(width: request.pointSize.width * request.scale, height: request.pointSize.height * request.scale)
         func close(_ a: Int, _ b: Int) -> Bool { abs(a - b) * 100 <= max(a, b) * 8 }
         return close(wanted.width, current.width) && close(wanted.height, current.height)
     }
 
-    /// Whether the display is another size than the one last asked for, on a computer that is not a Mac:
-    /// it shares a monitor that stays as it is. Asking again, as when the device turns, would only stop
-    /// the picture and start it anew. A Mac makes the display, and may only have bounded its size.
+    /// Whether a computer that is not a Mac answered the last request with another size: it shares a
+    /// monitor that stays as it is. Asking again, as when the device turns, would only stop the picture
+    /// and start it anew. A request that failed says nothing about the monitor. A Mac makes the display,
+    /// and may only have bounded its size.
     private var keepsItsOwnSize: Bool {
         guard desktopKind != .mac, displayOnItsWay == nil, !isDisplayReconfiguring,
-              let asked = sizer?.lastProposal?.request, selectedDisplay != nil
+              let answeredDisplay, let display = layout.displays.first
         else { return false }
-        return !isCloseEnough(asked)
+        return !Self.isClose(answeredDisplay, to: display.pixelSize)
     }
 
     // MARK: Touch input
@@ -3364,8 +3374,9 @@ public final class SessionModel: Identifiable {
         }
     }
 
-    /// A pinch on a trackpad of its own zooms the desktop here. Only a Mac's Screen Sharing takes it for the app.
-    public var zoomsWithTrackpad: Bool { desktopKind != .mac }
+    /// A pinch on a trackpad of its own zooms the desktop here. Only a Mac's Screen Sharing takes it for the
+    /// app, and until the computer has answered it may be one.
+    public var zoomsWithTrackpad: Bool { info != nil && desktopKind != .mac }
 
     private func run(
         on surface: TouchSurface,

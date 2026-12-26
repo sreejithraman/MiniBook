@@ -728,6 +728,7 @@ private final class HeldFiles: FileTransfer {
     /// Its apps have no use for the gesture, which a Mac's Screen Sharing passes on.
     @Test func aPinchOnTheTrackpadZoomsTheDesktopHereUnlessItIsAMac() async throws {
         for (fixture, zooms) in [(try Fixture([Self.omarchy()]), true), (try Fixture(), false)] {
+            #expect(!fixture.makeModel().zoomsWithTrackpad, "it may be a Mac until it has answered")
             let model = try await fixture.connectedModel()
             model.setInputPanel(.trackpad)
             model.setDeckLayout(DeckLayout(in: ViewSize(width: 400, height: 300), mapHeight: 0), showsKeys: false)

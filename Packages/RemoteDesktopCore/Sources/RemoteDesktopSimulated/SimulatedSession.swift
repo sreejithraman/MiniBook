@@ -158,6 +158,11 @@ public final class SimulatedSession: RemoteSession {
     public func answerDisplayChange() async {
         await core.engine.answerReconfiguration()
     }
+
+    /// The next request for displays fails and leaves the ones there are.
+    public func refuseNextDisplayChange() {
+        core.shared.withLock { $0.refusesNextDisplayChange = true }
+    }
 }
 
 /// Shared state and plumbing of a simulated session. Capability objects and the render engine hold
@@ -173,6 +178,7 @@ final class SimulatedSessionCore: Sendable, InputSink {
         var isTakingInput = true
         var performedActions: [RemoteAction] = []
         var requestedDisplays: [[VirtualDisplayRequest]] = []
+        var refusesNextDisplayChange = false
         var remoteClipboard: [ClipboardItem] = []
         var clipboardChangeCount: UInt64 = 0
         var controlMode: ControlMode = .control

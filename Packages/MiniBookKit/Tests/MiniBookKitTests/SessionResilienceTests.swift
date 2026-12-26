@@ -536,6 +536,30 @@ import Testing
         #expect(model.phase == .connected)
     }
 
+    /// A request that failed doesn't say that the monitor keeps its size.
+    @Test func aComputerThatOnceFailedToResizeIsAskedAgain() async throws {
+        var scenario = fastScenario()
+        scenario.desktopEnvironment = .hyprland
+        var fixture = try Fixture([scenario])
+        fixture.computer.display = .fitToDevice
+        let model = fixture.makeModel()
+        defer { model.disconnect() }
+        model.stageLayoutChanged(size: Self.onItsSide, safeArea: .zero, deviceScale: 2)
+        model.start()
+        try await waitUntil { model.phase == .connected && model.selectedDisplay?.kind == .virtual && !model.isDisplayReconfiguring }
+        let server = try #require(fixture.backend.sessions.last)
+        let asked = server.requestedDisplays.count
+        server.refuseNextDisplayChange()
+        model.stageLayoutChanged(size: Self.upright, safeArea: .zero, deviceScale: 2)
+        await model.waitUntilPaneIsSizedFor(answered: true)
+        #expect(server.requestedDisplays.count == asked + 1)
+        // A third shape, as when a foldable phone opens.
+        model.stageLayoutChanged(size: CGSize(width: 900, height: 900), safeArea: .zero, deviceScale: 2)
+        await model.waitUntilPaneIsSizedFor(answered: true)
+        #expect(server.requestedDisplays.count == asked + 2)
+        try await waitUntil { model.selectedDisplay.map { $0.pixelSize.width == $0.pixelSize.height } == true }
+    }
+
     @Test func turnsMadeWhileAResizeIsOnItsWayCostOneMoreResize() async throws {
         let (model, mac) = try await fittedSession()
         defer { model.disconnect() }
