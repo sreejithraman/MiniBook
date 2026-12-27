@@ -581,7 +581,8 @@ private enum StoreBeforeRemoteNames {
         #expect(demo.uiState.inputPanel == .trackpad)
         #expect(!demo.hasLoginPassword)
         demo.insertText("Try the keyboard")
-        #expect(demo.inputTally.typed == "Try the keyboard")
+        // Only a test's launch has the text too.
+        #expect(demo.inputTally.typed.isEmpty)
         try await waitUntil { demo.demoProgress != nil }
         #expect(demo.demoProgress?.contains("Try the keyboard") == false)
         #expect(demo.banner == nil)

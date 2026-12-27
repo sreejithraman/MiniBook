@@ -460,6 +460,8 @@ final class ARDSessionCore: Sendable, InputSink {
 
     // MARK: Input
 
+    var hasHeldInput: Bool { shared.withLock { !$0.heldInput.isEmpty } }
+
     func send(_ event: InputEvent) {
         var messages: [Data] = []
         var move: MoveKind?

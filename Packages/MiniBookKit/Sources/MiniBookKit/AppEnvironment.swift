@@ -162,6 +162,7 @@ public final class AppEnvironment {
             dependencies.nearbyEndpoint = library.nearbyEndpoint(of:)
             dependencies.dictation = dictation
             dependencies.dictationMicrophone = microphone
+            dependencies.talliesText = isUITestMode
             if isUITestMode {
                 dependencies.mutesAudio = true
                 dependencies.bannerDuration = nil
@@ -311,6 +312,7 @@ private extension SimulationScenario {
         scenario.playsTone = false
         scenario.phaseDelay = .milliseconds(40)
         scenario.frameRate = 15
+        scenario.recordsInput = false
         scenario.displays[0].pixelSize = PixelSize(width: 1600, height: 1040)
         return scenario
     }
@@ -318,8 +320,8 @@ private extension SimulationScenario {
 
 extension SessionModel.Dependencies {
     /// A local practice session must never open a connection, request a password, sync a clipboard
-    /// or write to the real library. Only the clock, the source of input settings and dictation carry
-    /// over.
+    /// or write to the real library. Only the clock, the source of input settings, dictation and what tests
+    /// read carry over.
     @MainActor func forPractice() -> Self {
         var registry = BackendRegistry()
         registry.register(SimulatedBackend(scenario: .demo))
@@ -331,6 +333,7 @@ extension SessionModel.Dependencies {
         // Dictating into the demo is a way to try it out; what is heard stays on the device.
         practice.dictation = dictation
         practice.dictationMicrophone = dictationMicrophone
+        practice.talliesText = talliesText
         return practice
     }
 }

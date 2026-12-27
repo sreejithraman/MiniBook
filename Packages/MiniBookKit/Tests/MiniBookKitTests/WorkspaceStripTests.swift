@@ -717,12 +717,12 @@ private final class HeldFiles: FileTransfer {
         last.disconnect()
     }
 
-    private func swipe(_ model: SessionModel, _ dx: Double, _ dy: Double) {
+    private func swipe(_ model: SessionModel, _ dx: Double, _ dy: Double, on surface: SessionModel.TouchSurface = .deck) {
         model.setDeckLayout(DeckLayout(in: ViewSize(width: 657, height: 420)), showsKeys: false)
         for (phase, moved, time) in [(TouchSample.Phase.began, 0.0, 1.0), (.moved, 1, 1.1), (.ended, 1, 1.2)] {
             model.handleTouches((1...3).map {
                 TouchSample(id: $0, phase: phase, location: ViewPoint(x: 200 + Double($0) * 50 + dx * moved, y: 200 + dy * moved), timestamp: time)
-            }, on: .deck)
+            }, on: surface)
         }
     }
 
@@ -787,6 +787,101 @@ private final class HeldFiles: FileTransfer {
         #expect(keys(fixture.backend.sessions[0]).isEmpty)
     }
 
+    @Test func pointingAtAnotherHyprlandWindowCommitsBeforeThePointerMoves() async throws {
+        let (fixture, _) = try Self.withSSH()
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        var marked = "かな"
+        model.takeMarkedText = {
+            defer { marked = "" }
+            return marked
+        }
+        let revision = model.inputRevision
+        let frame = try #require(session.layout.displays.first).frameInDesktop
+        session.simulateRemotePointerMove(to: PixelPoint(x: Double(frame.x + 30), y: Double(frame.y + 20)))
+        try await waitUntil { model.uiState.pointer == PixelPoint(x: 30, y: 20) }
+        #expect(marked == "かな" && model.inputRevision == revision)
+        model.pointerMoved(to: ViewPoint(x: 100, y: 75))
+        #expect(session.receivedInput.first == .text("かな") && session.receivedInput.last?.pointer != nil)
+        #expect(model.inputRevision > revision)
+        let next = model.inputRevision
+        model.pointerMoved(to: ViewPoint(x: 130, y: 75))
+        #expect(model.inputRevision > next)
+        model.pointerButtons(.primary, at: ViewPoint(x: 130, y: 75))
+        model.pointerButtons([], at: ViewPoint(x: 130, y: 75))
+        #expect(session.receivedInput.filter { $0 == .text("かな") }.count == 1)
+    }
+
+    @Test func aStageSwipeWithAnExternalDisplaySettlesTextBeforeChangingWorkspace() async throws {
+        let (fixture, _) = try Self.withSSH()
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        model.externalScreenChanged(ExternalScreen(size: ViewSize(width: 1920, height: 1080), scale: 1), preferredMode: .externalOnly)
+        model.setInputPanel(.systemKeyboard)
+        model.setShowsWindows(true)
+        try await trust(model)
+        let before = model.inputRevision
+        var marked = "か"
+        model.takeMarkedText = {
+            defer { marked = "" }
+            return marked
+        }
+        swipe(model, 60, 0, on: .stage)
+        #expect(await model.desk.look())
+        #expect(fixture.backend.sessions[0].receivedInput.contains(.text("か")))
+        #expect(model.inputRevision > before && model.desk.state?.currentWorkspace == 1)
+        #expect(model.banner?.kind == .information)
+        model.takeMarkedText = nil
+        swipe(model, 60, 0, on: .stage)
+        #expect(await model.desk.look())
+        #expect(model.desk.state?.currentWorkspace == 2)
+    }
+
+    @Test(arguments: [true, false]) func closeCannotOvertakeTypingAfterAPaste(succeeds: Bool) async throws {
+        let closes = Mutex(0), scripted = ScriptedHyprland()
+        let (fixture, _) = try Self.withSSH {
+            $0.shell = { command in
+                if command.contains("dispatch") { closes.withLock { $0 += 1 } }
+                return scripted.run(command)
+            }
+        }
+        let model = try await docked(fixture)
+        defer { model.disconnect() }
+        model.setShowsWindows(true)
+        try await trust(model)
+        let front = try #require(model.desk.state?.focusedWindow)
+        let sync = HeldClipboard(succeeds: succeeds)
+        model.clipboard.connected(sync, isEncrypted: true)
+        model.paste("first", changeCount: nil)
+        try await waitUntil { sync.isHoldingASend }
+        model.insertText("rest")
+        let before = model.inputRevision
+        var marked = "か"
+        model.takeMarkedText = {
+            defer { marked = "" }
+            return marked
+        }
+        #expect(!model.perform(OmarchyShortcut.close))
+        #expect(marked == "か")
+        #expect(await model.desk.look())
+        #expect(model.desk.state?.focusedWindow == front && model.inputRevision == before)
+        #expect(model.banner?.kind == .information && closes.withLock { $0 } == 0)
+        #expect(model.banner?.message == "Wait for typing or pasting to finish, then try again.")
+        sync.finishSend()
+        let session = fixture.backend.sessions[0]
+        try await waitUntil { session.receivedInput.last == .text("rest") }
+        #expect(keys(session).contains(.v) == succeeds)
+        #expect(closes.withLock { $0 } == 0)
+        if !succeeds { #expect(model.banner?.title == "Couldn’t Paste") }
+        #expect(!model.perform(OmarchyShortcut.close))
+        #expect(marked.isEmpty && session.receivedInput.suffix(2) == [.text("rest"), .text("か")])
+        #expect(closes.withLock { $0 } == 0)
+        #expect(model.perform(OmarchyShortcut.close))
+        #expect(await model.desk.look())
+        #expect(model.desk.state?.focusedWindow != front && closes.withLock { $0 } == 1)
+    }
+
     /// The combination was asked for, not what Omarchy does with it.
     @Test func aRecordedCombinationIsPressedEvenWhereAWindowActionHasItsKeys() async throws {
         let (fixture, _) = try Self.withSSH()
@@ -799,7 +894,12 @@ private final class HeldFiles: FileTransfer {
         #expect(model.pinnedCommands == [.recorded(recorded), .omarchy(.float)])
         // No window has the focus until the workspace's answer.
         model.goToWorkspace(3)
+        let before = model.inputRevision
+        var marked = "未"
+        model.takeMarkedText = { defer { marked = "" }; return marked }
         #expect(model.run(.omarchy(.float)) == .disabled)
+        #expect(marked == "未" && model.inputRevision == before)
+        model.takeMarkedText = nil
         #expect(keys(fixture.backend.sessions[0]).isEmpty)
         #expect(model.run(.recorded(recorded)) == .done)
         try await waitUntil { keys(fixture.backend.sessions[0]) == [.leftCommand, .t] }
@@ -824,8 +924,15 @@ private final class HeldFiles: FileTransfer {
         model.setShowsWindows(true)
         try await trust(model)
         let window = try #require(model.desk.state?.windows[2]?.last)
+        // Text still being composed is for the window that had the focus, though no key is pressed.
+        var settled = 0
+        model.takeMarkedText = { settled += 1; return nil }
+        let revision = model.inputRevision
         model.focusWindow(window)
+        #expect(settled == 1 && model.inputRevision == revision + 1)
         model.perform(OmarchyShortcut.close)
+        #expect(settled == 2 && model.inputRevision == revision + 2)
+        model.takeMarkedText = nil
         // Tapped again because nothing happened.
         model.perform(OmarchyShortcut.close)
         model.perform(OmarchyShortcut.menu)

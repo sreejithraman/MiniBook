@@ -388,6 +388,8 @@ public final class HyprlandDesk: Desk {
     /// The workspaces to offer: Omarchy's first five until it is known what there is.
     public var shownWorkspaces: [Int] { state?.shownWorkspaces ?? Array(1...5) }
 
+    /// Called only once the request has a target, before changing even the local selection.
+    @ObservationIgnored var beforeWindowChange: (() -> Bool)?
     @ObservationIgnored var onConnectionLost: ((DeskLoss, Bool) -> Void)?
     @ObservationIgnored var onAccent: ((DesktopColor?) -> Void)?
 
@@ -472,6 +474,7 @@ public final class HyprlandDesk: Desk {
 
     func focus(workspace number: Int) {
         // Shown at once: over a slow connection the answer is too late to feel like a button.
+        guard beforeWindowChange?() != false else { return }
         state?.currentWorkspace = number
         state?.focusedWindow = nil
         request(.focusWorkspace(number, perMonitor: state?.block != nil))
@@ -479,11 +482,13 @@ public final class HyprlandDesk: Desk {
 
     /// Counted by Hyprland: the workspace may have changed since the last look.
     func step(by step: Int) {
+        guard beforeWindowChange?() != false else { return }
         state?.focusedWindow = nil
         request(.stepWorkspace(step))
     }
 
     func focus(_ window: HyprlandState.Window) {
+        guard beforeWindowChange?() != false else { return }
         state?.focusedWindow = window.id
         request(.focusWindow(window.id))
     }
@@ -492,6 +497,7 @@ public final class HyprlandDesk: Desk {
     /// another workspace once another monitor has the focus.
     func move(_ window: HyprlandState.Window.ID, to workspace: Int, on shown: HyprlandState) {
         guard let state, state.block == shown.block, let source = state.workspace(of: window), source != workspace else { return }
+        guard beforeWindowChange?() != false else { return }
         self.state?.move(window, to: workspace)
         request(.moveWindow(window, toWorkspace: state.hyprlandNumber(of: workspace)))
     }
@@ -499,6 +505,7 @@ public final class HyprlandDesk: Desk {
     /// Brings a window that is off screen to the workspace on screen.
     func bring(_ window: HyprlandState.Window.ID) {
         guard let state, let workspace = state.currentWorkspace, state.offScreen.contains(where: { $0.id == window }) else { return }
+        guard beforeWindowChange?() != false else { return }
         self.state?.bring(window)
         request(.bringWindow(window, toWorkspace: state.hyprlandNumber(of: workspace)))
     }
@@ -506,6 +513,7 @@ public final class HyprlandDesk: Desk {
     /// Brings a window that was put away to the workspace on screen.
     func unhide(_ window: HyprlandState.Window.ID) {
         guard let state, let workspace = state.currentWorkspace, state.hidden.values.joined().contains(where: { $0.id == window }) else { return }
+        guard beforeWindowChange?() != false else { return }
         self.state?.unhide(window)
         request(.unhideWindow(window, toWorkspace: state.hyprlandNumber(of: workspace)))
     }
@@ -515,6 +523,7 @@ public final class HyprlandDesk: Desk {
         guard let state else { return }
         let lost = windows.filter { window in state.offScreen.contains { $0.id == window.id && $0.isMessage == window.isMessage } }
         guard !lost.isEmpty else { return }
+        guard beforeWindowChange?() != false else { return }
         request(.closeWindows(lost))
         // The answer comes before they have had the time to close.
         shortcutSent()
@@ -523,7 +532,7 @@ public final class HyprlandDesk: Desk {
     /// Acts on the window with the focus, as a shortcut would. After a tap on a window that is the
     /// one, as changes are made in order. False if none is known to have it.
     func perform(_ action: HyprlandCommand.WindowAction) -> Bool {
-        guard let window = state?.focusedWindow else { return false }
+        guard let window = state?.focusedWindow, beforeWindowChange?() != false else { return false }
         request(.act(action, shown: window))
         // The answer comes before a window has had the time to close.
         shortcutSent()

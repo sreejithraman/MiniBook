@@ -231,8 +231,9 @@ final class VNCSessionCore: Sendable, InputSink {
         var resumes = 0
         /// How Option and Command go out: a Mac's own server reads keysyms its own way.
         var keyStyle: X11Keysym.ModifierStyle = .standard
-        /// Input is held until then, and sent in order when the time comes (see `setServer`).
-        var inputHeldUntil: ContinuousClock.Instant?
+        /// Input waits for a Mac to listen and for earlier keys to finish entering the client queue.
+        enum InputState { case ready, waiting, flushing }
+        var inputState = InputState.ready
         var heldInput: [@Sendable (VNCClient) -> Void] = []
         var keysDown: [KeyCode: UInt32] = [:]
         var symbolsDown: Set<UInt32> = []
@@ -290,7 +291,7 @@ final class VNCSessionCore: Sendable, InputSink {
         let until = ContinuousClock.now + inputSettlingTime
         shared.withLock { shared in
             shared.keyStyle = info.isAppleScreenSharing ? .mac : .standard
-            if info.isAppleScreenSharing { shared.inputHeldUntil = until }
+            if info.isAppleScreenSharing { shared.inputState = .waiting }
         }
         guard info.isAppleScreenSharing else { return }
         Task { [weak self] in
@@ -299,14 +300,18 @@ final class VNCSessionCore: Sendable, InputSink {
         }
     }
 
-    private func sendHeldInput() {
-        let (held, client): ([@Sendable (VNCClient) -> Void], VNCClient?) = shared.withLock { shared in
-            shared.inputHeldUntil = nil
-            defer { shared.heldInput.removeAll() }
-            return (shared.heldInput, shared.client)
+    func sendHeldInput() {
+        // New keys and suspension releases still join the queue until the last batch is sent.
+        while true {
+            let (held, client) = shared.withLock { shared in
+                let batch = shared.heldInput
+                shared.heldInput = []
+                shared.inputState = batch.isEmpty || shared.client == nil ? .ready : .flushing
+                return (batch, shared.client)
+            }
+            guard !held.isEmpty, let client else { return }
+            for action in held { action(client) }
         }
-        guard let client else { return }
-        for action in held { action(client) }
     }
 
     // MARK: Handlers (client thread)
@@ -426,6 +431,8 @@ final class VNCSessionCore: Sendable, InputSink {
 
     // MARK: Input
 
+    var hasHeldInput: Bool { shared.withLock { !$0.heldInput.isEmpty || $0.inputState == .flushing } }
+
     func send(_ event: InputEvent) {
         var actions: [@Sendable (VNCClient) -> Void] = []
         var cursor: CursorState?
@@ -505,7 +512,7 @@ final class VNCSessionCore: Sendable, InputSink {
             case .releaseAll:
                 actions = Self.releaseEverything(&shared)
             }
-            if shared.inputHeldUntil != nil {
+            if shared.inputState != .ready {
                 shared.heldInput += actions
                 actions.removeAll()
             }
@@ -550,7 +557,7 @@ final class VNCSessionCore: Sendable, InputSink {
             if suspended {
                 actions = Self.releaseEverything(&shared)
                 // Releases follow the presses they release, even presses still held back.
-                if shared.inputHeldUntil != nil {
+                if shared.inputState != .ready {
                     shared.heldInput += actions
                     actions.removeAll()
                 }

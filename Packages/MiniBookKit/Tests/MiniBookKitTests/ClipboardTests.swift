@@ -336,7 +336,7 @@ import Testing
     func aSendThatFailsLateRaisesNoDot(disconnecting: Bool) async throws {
         let pasteboard = InMemoryPasteboard()
         let bridge = ClipboardBridge(mode: .automatic, pasteboard: pasteboard, clock: SystemClock(), pollInterval: .milliseconds(10))
-        let sync = FailsTheFirstSend()
+        let sync = HeldClipboard()
         bridge.connected(sync, isEncrypted: true)
         // The count at the start has been read, and is no news.
         try await waitUntil { bridge.finishedPolls >= 2 }
@@ -348,7 +348,7 @@ import Testing
             try await bridge.sendPasted([ClipboardItem(text: "from the phone")], changeCount: await pasteboard.changeCount)
         }
         let polls = bridge.finishedPolls
-        sync.failTheHeldSend()
+        sync.finishSend()
         // The look whose send failed has finished.
         try await waitUntil { bridge.finishedPolls > polls }
         #expect(!bridge.hasUnsentChange)
@@ -703,13 +703,16 @@ import Testing
     /// The first is refused in the end. What was done after it still waits, and the second goes with what was
     /// down when it was made.
     @Test func aPasteWaitsForTheOneBeforeIt() async throws {
-        let fixture = try fixture(mode: .explicit), sync = FailsTheFirstSend()
+        let fixture = try fixture(mode: .explicit), sync = HeldClipboard()
         let model = try await connected(fixture)
         defer { model.disconnect() }
         let session = fixture.backend.sessions[0]
         model.clipboard.connected(sync, isEncrypted: true)
         model.keyDown(.leftShift, source: .hardware)
+        let revision = model.inputRevision
         model.paste("first", changeCount: nil)
+        // At once, though nothing has been sent.
+        #expect(model.inputRevision > revision)
         try await waitUntil { sync.isHoldingASend }
         model.keyUp(.leftShift, source: .hardware)
         model.tapModifier(.option)
@@ -717,7 +720,7 @@ import Testing
         model.insertText("q")
         try await Task.sleep(for: .milliseconds(50))
         #expect(session.receivedInput.compactMap(\.key?.key) == [.leftShift])
-        sync.failTheHeldSend()
+        sync.finishSend()
         try await waitUntil { session.receivedInput.last == .text("q") }
         let keys = session.receivedInput.compactMap(\.key)
         #expect(keys.filter { $0.key == .v }.map(\.modifiers) == [[.leftCommand, .leftOption], [.leftCommand, .leftOption]])
@@ -725,7 +728,7 @@ import Testing
     }
 
     @Test func aPasteCutOffByTheEndOfItsSessionLeavesNothingDown() async throws {
-        let fixture = try fixture(mode: .explicit), sync = FailsTheFirstSend()
+        let fixture = try fixture(mode: .explicit), sync = HeldClipboard()
         let model = try await connected(fixture)
         let session = fixture.backend.sessions[0]
         model.clipboard.connected(sync, isEncrypted: true)
@@ -733,14 +736,14 @@ import Testing
         model.paste("first", changeCount: nil)
         try await waitUntil { sync.isHoldingASend }
         model.disconnect()
-        sync.failTheHeldSend()
+        sync.finishSend()
         try await Task.sleep(for: .milliseconds(50))
         let keys = session.receivedInput.compactMap(\.key)
         #expect(keys.map(\.key) == [.leftShift, .leftShift] && keys.last?.phase == .up)
     }
 
     @Test func aPasteOfALostSessionHoldsUpNothingInTheNext() async throws {
-        let fixture = try fixture(mode: .explicit), sync = FailsTheFirstSend()
+        let fixture = try fixture(mode: .explicit), sync = HeldClipboard()
         let model = try await connected(fixture)
         defer { model.disconnect() }
         model.clipboard.connected(sync, isEncrypted: true)
@@ -752,7 +755,7 @@ import Testing
         let next = fixture.backend.sessions[1]
         model.insertText("new")
         #expect(next.receivedInput == [.text("new")])
-        sync.failTheHeldSend()
+        sync.finishSend()
         try await Task.sleep(for: .milliseconds(50))
         #expect(next.receivedInput == [.text("new")])
     }
@@ -806,8 +809,9 @@ import Testing
         let fixture = try fixture(mode: .off)
         let model = try await connected(fixture)
         let session = fixture.backend.sessions[0]
+        let revision = model.inputRevision
         model.paste("hi", changeCount: nil)
-        #expect(session.receivedInput == [.text("hi")])
+        #expect(session.receivedInput == [.text("hi")] && model.inputRevision > revision)
         model.disconnect()
     }
 
@@ -1125,8 +1129,11 @@ private struct Offers: ClipboardSync {
 
 private struct SendFailed: Error {}
 
-/// A remote clipboard whose first send waits until told to fail; later sends succeed.
-private final class FailsTheFirstSend: ClipboardSync {
+/// A remote clipboard whose first send waits for a reply; later sends succeed.
+final class HeldClipboard: ClipboardSync {
+    private let succeeds: Bool
+    init(succeeds: Bool = false) { self.succeeds = succeeds }
+
     private struct State {
         var sends = 0
         var held: CheckedContinuation<Void, Never>?
@@ -1149,10 +1156,10 @@ private final class FailsTheFirstSend: ClipboardSync {
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             state.withLock { $0.held = continuation }
         }
-        throw SendFailed()
+        if !succeeds { throw SendFailed() }
     }
 
-    func failTheHeldSend() {
+    func finishSend() {
         let held: CheckedContinuation<Void, Never>? = state.withLock { state in
             defer { state.held = nil }
             return state.held

@@ -134,6 +134,7 @@ struct Fixture {
         var dependencies = SessionModel.Dependencies(
             ladder: ladder, secrets: secrets, pasteboard: localPasteboard ?? pasteboard, clock: clock, repository: repository, defaults: defaults
         )
+        dependencies.talliesText = true
         dependencies.mutesAudio = true
         if let audioPlayer { dependencies.makeAudioPlayer = { audioPlayer } }
         dependencies.bannerDuration = nil

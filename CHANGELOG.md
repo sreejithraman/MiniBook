@@ -78,6 +78,8 @@ made from the section for its version, so write entries as plain text for tester
 - On an Omarchy desktop, swiping with three fingers on the trackpad now does what it does on Omarchy
   4.6's own: right for the next workspace, left for the previous one, up for the console and down for the
   Omarchy menu. Before, it sent a Mac's shortcuts. The console needs Omarchy 4.5 or later.
+- Hold Delete on the iOS keyboard to keep deleting until you lift your finger. Try it on a long line.
+- If typing or pasting is still in progress, MiniBook may ask you to tap a window or app action again.
 - On an open iPhone Duo in full screen, the toolbar stays open in the column beside the camera.
   Drag it out or tap the four arrows to choose another edge, where you can collapse it. Drag it back
   to return it. With the iOS keyboard up, the desktop and the row of keys above it reach the edge too.
