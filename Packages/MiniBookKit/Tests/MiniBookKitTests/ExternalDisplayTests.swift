@@ -81,6 +81,12 @@ import Testing
             ], on: .stage)
         }
         #expect(model.uiState.viewport == viewport)
+        model.stepZoom(increasing: true)
+        #expect(model.uiState.viewport == viewport)
+        model.stepZoom(increasing: false)
+        #expect(model.uiState.viewport == viewport)
+        model.toggleZoom()
+        #expect(model.uiState.viewport == viewport)
         model.externalScreenDisconnected()
         #expect(model.zoomsWithTrackpad)
         model.disconnect()

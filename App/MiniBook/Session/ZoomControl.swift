@@ -89,7 +89,7 @@ private struct ZoomGlyph: View {
             .accessibilityValue(session.zoomTitle)
             .accessibilityHint("Press and slide to zoom at the pointer. Double-tap to see the whole desktop or go back to the last zoom.")
             .accessibilityAdjustableAction { direction in
-                session.zoomFromTrackpad(to: session.uiState.viewport.scale * (direction == .increment ? 1.25 : 0.8))
+                session.stepZoom(increasing: direction == .increment)
             }
             .accessibilityAction { session.toggleZoom() }
             .accessibilityAction(named: "Scale to Fit") { session.setScaleToFit(true) }
