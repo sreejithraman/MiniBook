@@ -104,7 +104,7 @@ extension, and give both the App Group `group.world.sree.minibook`. For command-
 - [Controls and gestures](Docs/controls.md) · [Features](Docs/features.md) · [Installing alongside Marionette](Docs/features.md#installing-alongside-marionette)
 - [Architecture](Docs/architecture.md) · [Apple Screen Sharing protocol](Docs/protocol/apple-screen-sharing.md) · [Coding guide](Docs/coding-guide.md)
 - [Contributing](CONTRIBUTING.md) · [Testing](Docs/testing.md) · [Test machines](Docs/test-machines.md)
-- [TestFlight](Docs/testflight.md) · [App Review](Docs/app-review.md) · [App Store assets](Docs/app-store-assets.md)
+- [Releases](Docs/releases.md) · [TestFlight](Docs/testflight.md) · [App Review](Docs/app-review.md) · [App Store assets](Docs/app-store-assets.md)
 
 ## Thanks
 

@@ -74,6 +74,9 @@ jobs:
       - name: Check changelog rules
         run: .github/scripts/test_changelog.py
 
+      - name: Check release preparation without credentials
+        run: .github/scripts/test_prepare_release.py
+
       # Before the archive, and on main too: after the upload is too late to find notes missing.
       - name: Preview What to Test for this version
         run: Scripts/changelog.py notes
