@@ -116,17 +116,17 @@ public struct ControlStripLayout: Sendable {
         zoomTrack = handleLength == nil ? frame : track
     }
 
-    /// Add only the space the floating toolbar needs to the insets already reserved by the stage.
-    public func fittedInsets(in size: CGSize, preserving insets: ViewInsets) -> ViewInsets {
-        if isInColumn || isCollapsed { return insets }
+    /// The picture can run under a collapsed handle. Other controls still need to clear it.
+    public func fittedInsets(in size: CGSize, preserving insets: ViewInsets) -> (picture: ViewInsets, controls: ViewInsets) {
+        if isInColumn { return (insets, insets) }
         var fit = insets
         switch edge {
         case .left: fit.left = max(fit.left, frame.maxX + 6)
         case .right: fit.right = max(fit.right, size.width - frame.minX + 6)
-        case .top: fit.top = frame.maxY + 6
-        case .bottom: fit.bottom = size.height - frame.minY + 6
+        case .top: fit.top = max(fit.top, frame.maxY + 6)
+        case .bottom: fit.bottom = max(fit.bottom, size.height - frame.minY + 6)
         }
-        return fit
+        return (isCollapsed ? insets : fit, fit)
     }
 
     /// While dragging the toolbar follows the finger without rotating under it, and stays within the

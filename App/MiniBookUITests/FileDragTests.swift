@@ -25,6 +25,7 @@ final class FileDragTests: XCTestCase {
         XCTAssertEqual(well.label, "Copy to \(device)")
         XCTAssertEqual(well.value as? String, "2 Items")
         XCTAssertFalse(app.buttons["transfer-indicator"].exists)
+        XCTAssertFalse(well.frame.intersects(app.element("control-strip").frame))
 
         // A long press picks things up in touch mode, and the finger carries the Mac's pointer.
         // Letting go anywhere but on the well leaves the Mac's drag to the Mac.
@@ -33,6 +34,15 @@ final class FileDragTests: XCTestCase {
         start.press(forDuration: 0.8, thenDragTo: target, withVelocity: .slow, thenHoldForDuration: 1.5)
         XCTAssertTrue(well.waitForNonExistence(timeout: 5))
         return app
+    }
+
+    @MainActor
+    func testATopHandleLeavesTheDropWellClear() {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = copyFiles(extra: ["-session.controlsCollapsed", "YES", "-session.controlsEdge", "top"])
+        app.buttons["expand-controls"].waitToExist()
+        app.buttons["transfer-indicator"].waitToExist()
     }
 
     @MainActor

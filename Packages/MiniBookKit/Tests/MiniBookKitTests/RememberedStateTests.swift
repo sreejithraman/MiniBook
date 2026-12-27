@@ -173,7 +173,12 @@ import Testing
             model.setControlsCollapsed(collapsed)
             let strip = ControlStripLayout(bounds: ControlStripLayout.bounds(in: size, safe: safe), position: .init(edge: edge),
                                            collapsed: model.uiState.areControlsCollapsed, contents: ToolbarContents())
-            model.stageLayoutChanged(size: size, safeArea: strip.fittedInsets(in: size, preserving: safe), deviceScale: 3)
+            let insets = strip.fittedInsets(in: size, preserving: safe)
+            let clear = CGRect(x: insets.controls.left, y: insets.controls.top,
+                               width: size.width - insets.controls.left - insets.controls.right,
+                               height: size.height - insets.controls.top - insets.controls.bottom)
+            #expect(!clear.intersects(strip.frame))
+            model.stageLayoutChanged(size: size, safeArea: insets.picture, deviceScale: 3)
             return model.uiState.viewport
         }
         let before = stage(collapsed: false)
@@ -199,7 +204,7 @@ import Testing
         func stage(_ edge: DisplayEdge, collapsed: Bool) -> ViewportModel {
             let strip = ControlStripLayout(bounds: ControlStripLayout.bounds(in: size, safe: .zero), position: .init(edge: edge),
                                            collapsed: collapsed, contents: ToolbarContents())
-            model.stageLayoutChanged(size: size, safeArea: strip.fittedInsets(in: size, preserving: .zero), deviceScale: 3)
+            model.stageLayoutChanged(size: size, safeArea: strip.fittedInsets(in: size, preserving: .zero).picture, deviceScale: 3)
             return model.uiState.viewport
         }
         let before = stage(.left, collapsed: false)

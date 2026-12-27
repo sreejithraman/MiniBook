@@ -636,7 +636,7 @@ import Testing
         for collapsed in [false, true, false] {
             let strip = ControlStripLayout(bounds: ControlStripLayout.bounds(in: pane, safe: .zero), position: .init(edge: .bottom),
                                            collapsed: collapsed, contents: ToolbarContents())
-            model.stageLayoutChanged(size: pane, safeArea: strip.fittedInsets(in: pane, preserving: .zero), deviceScale: 3)
+            model.stageLayoutChanged(size: pane, safeArea: strip.fittedInsets(in: pane, preserving: .zero).picture, deviceScale: 3)
             await model.waitUntilPaneIsSizedFor(answered: true)
             #expect((model.uiState.viewport.contentFrame == before) == collapsed)
             #expect(mac.requestedDisplays.count == asked)

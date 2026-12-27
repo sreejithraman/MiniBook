@@ -1070,10 +1070,10 @@ final class SessionFlowTests: XCTestCase {
         let keys = app.buttons["pinned-key.41"].exists ? app.buttons["pinned-key.41"] : app.buttons["pinned-keys"].waitToExist()
         XCTAssertFalse(keys.frame.intersects(app.buttons["show-trackpad"].frame))
         let value = try XCTUnwrap(app.remoteDisplay.value as? String)
-        let fitted = try XCTUnwrap(value.components(separatedBy: ", ").first { $0.hasPrefix("zoom ") })
+        let display = try XCTUnwrap(value.components(separatedBy: ", ").first { $0.hasPrefix("display ") })
         grip.tap()
         let handle = app.buttons["expand-controls"].waitToExist()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: fitted), "the grip still needs room beside the desktop")
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: display), "Fit must not resize the remote desktop")
         let top = app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.18))
         handle.coordinate(withNormalizedOffset: centre).press(forDuration: 0.15, thenDragTo: top)
         handle.tap()
@@ -1212,6 +1212,7 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
         let centre = CGVector(dx: 0.5, dy: 0.5)
         app.enterFullScreen()
+        app.floatToolbarIfInColumn()
         app.buttons["collapse-controls"].waitToExist().coordinate(withNormalizedOffset: centre)
             .press(forDuration: 0.15, thenDragTo: app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)))
         let middle = app.remoteDisplay.frame.midY
@@ -1648,17 +1649,19 @@ final class SessionFlowTests: XCTestCase {
 
     @MainActor
     func testFilesTurnOnSSHAtAnOmarchyDesktopAndComeBack() {
-        let app = XCUIApplication.minibook(scenario: "omarchy-no-ssh", autoConnect: true)
-        app.tapSessionControl("open-files")
+        let app = XCUIApplication.minibook(scenario: "omarchy-no-ssh", autoConnect: true,
+                                       extra: ["-session.controlsCollapsed", "YES", "-toolbar.kept.omarchy", "more"])
+        app.buttons["more-menu"].waitToExist().tap()
+        app.buttons["open-files"].waitToExist().tap()
         app.buttons["Sign In over SSH"].waitToExist().tap()
         app.buttons["files-turn-on-ssh"].waitToExist().tap()
-        turnOnSSH(in: app)
+        turnOnSSH(in: app, collapsed: true)
         app.navigationBars.buttons["Done"].waitToExist()
         XCTAssertFalse(app.buttons["ssh-startup-connect"].exists)
     }
 
     @MainActor
-    private func turnOnSSH(in app: XCUIApplication) {
+    private func turnOnSSH(in app: XCUIApplication, collapsed: Bool = false) {
         let command = app.staticTexts["window-setup-command"].waitToExist()
         XCTAssertTrue(command.label.hasPrefix("omarchy-setup-security-sshd --key="))
         keepPicture(of: app, "ssh-offer")
@@ -1672,6 +1675,12 @@ final class SessionFlowTests: XCTestCase {
         // The end of the command: the display tells only the last of what was typed.
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "MiniBook"))
         keepPicture(of: app, "ssh-startup")
+        if collapsed {
+            let expand = app.buttons["expand-controls"].waitToExist()
+            let prompt = app.element("ssh-startup").waitToExist()
+            XCTAssertFalse(prompt.frame.intersects(app.element("control-strip").frame))
+            XCTAssertTrue(expand.isHittable)
+        }
         connect.tap()
         wait(for: [expectation(for: NSPredicate(format: "label == 'Try Again'"), evaluatedWith: connect)], timeout: 10)
         keepPicture(of: app, "ssh-still-off")
@@ -1705,7 +1714,13 @@ final class SessionFlowTests: XCTestCase {
         app.buttons["more-menu"].tap()
         app.menuItem("Desktop Only").tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["more-menu"].waitForNonExistence(timeout: 5))
+        if app.buttons["move-toolbar"].exists {
+            XCTAssertTrue(app.buttons["more-menu"].isHittable)
+            XCTAssertFalse(app.buttons["collapse-controls"].exists || app.buttons["expand-controls"].exists)
+        } else {
+            app.buttons["expand-controls"].waitToExist()
+            XCTAssertTrue(app.buttons["more-menu"].waitForNonExistence(timeout: 5))
+        }
         XCTAssertFalse(app.buttons["enter-full-screen"].exists)
         XCTAssertTrue(app.remoteDisplay.exists)
         app.showControls()
