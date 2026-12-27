@@ -1648,7 +1648,9 @@ final class SessionFlowTests: XCTestCase {
         let app = try showWindowsOnTheMap()
         let offScreen = app.buttons["off-screen-windows"].waitToExist()
         offScreen.tap()
-        app.buttons["close-all-messages"].waitToExist().tap()
+        let closeAll = app.buttons["close-all-messages"].waitToExist()
+        XCTAssertEqual(closeAll.label, "Close All Messages")
+        closeAll.tap()
         wait(for: [expectation(for: NSPredicate(format: "label BEGINSWITH '1 '"), evaluatedWith: offScreen)], timeout: 10)
         // To an empty workspace, so that it has a tile on the smallest phone too.
         let card = app.buttons["workspace-4"].waitToExist()

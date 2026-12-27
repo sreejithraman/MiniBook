@@ -238,9 +238,12 @@ struct WindowListButtonRow: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        Button(title, systemImage: systemImage, role: role) {
+        Button(role: role) {
             dismiss()
             action()
+        } label: {
+            Label(title, systemImage: systemImage)
+                .foregroundStyle(role == .destructive ? Color.red.mix(with: .primary, by: 0.5) : .accentColor)
         }
         .font(.callout)
         .frame(minHeight: 44)
