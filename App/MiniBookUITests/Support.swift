@@ -80,9 +80,19 @@ extension XCUIApplication {
     func showControls() {
         // With a panel up its Hide button is where the handle is otherwise.
         if element("laptop-controls").exists || buttons["accessory-dismiss"].exists || buttons["hide-panel"].exists { return }
-        if buttons["collapse-controls"].waitForExistence(timeout: 2) { return }
+        if buttons["move-toolbar"].exists || buttons["collapse-controls"].waitForExistence(timeout: 2) { return }
         buttons["expand-controls"].waitToExist().tap()
         buttons["collapse-controls"].waitToExist()
+    }
+
+    /// A toolbar in the Duo column can fold into a handle only after it leaves the column.
+    func floatToolbarIfInColumn() {
+        let move = buttons["move-toolbar"]
+        if move.exists {
+            move.tap()
+            buttons["Move Down"].firstMatch.waitToExist().tap()
+            buttons["collapse-controls"].waitToExist()
+        }
     }
 
     func disconnectSession() {
@@ -102,18 +112,22 @@ extension XCUIApplication {
         _ = item.waitForExistence(timeout: 3)
         // The open menu stays where it is, so every drag starts from the middle row it opened with. One
         // from a row at its edge, which counts as hittable while it is clipped, can miss and close it.
-        var drag: (from: CGPoint, by: CGFloat)?
+        var drag: (from: XCUICoordinate, by: CGFloat)?
         // At the largest text the menu is several screens long.
         for _ in 0..<20 where !(item.exists && item.isHittable) {
             if drag == nil {
                 let rows = landmarks.map(row).filter { $0.exists && $0.isHittable }.map(\.frame)
                 guard rows.count > 1 else { break }
                 let middle = rows.sorted { $0.midY < $1.midY }[rows.count / 2]
+                // On the open Duo the app frame can be upright while the menu and desktop are landscape.
+                let origin = remoteDisplay.frame.origin
+                let start = remoteDisplay.coordinate(withNormalizedOffset: .zero)
+                    .withOffset(CGVector(dx: middle.midX - origin.x, dy: middle.midY - origin.y))
                 // Above a toolbar at the bottom, the menu runs upwards from its first item.
-                drag = (CGPoint(x: middle.midX, y: middle.midY), rows[0].midY > rows[1].midY ? 220 : -220)
+                drag = (start, rows[0].midY > rows[1].midY ? 220 : -220)
             }
             guard let drag else { break }
-            let start = coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: drag.from.x, dy: drag.from.y))
+            let start = drag.from
             start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: drag.by)))
         }
         XCTAssertTrue(item.exists && item.isHittable, "“\(title)” is not in the menu", file: file, line: line)
@@ -303,11 +317,11 @@ extension XCUIApplication {
         buttons["Edit"].waitToExist().tap()
         element("address").waitToExist()
         let connection = staticTexts["Connection"]
-        for _ in 0..<4 where !connection.isHittable { swipeUp() }
+        for _ in 0..<4 where !connection.exists || !connection.isHittable { slideList(from: 0.7, to: 0.35) }
         connection.waitToExist().tap()
         // On an iPad's short sheet the form has not made it until it is near.
         let viewOnly = switches["View Only"]
-        for _ in 0..<4 where !viewOnly.waitForExistence(timeout: 1) || !viewOnly.isHittable { swipeUp() }
+        for _ in 0..<4 where !viewOnly.waitForExistence(timeout: 1) || !viewOnly.isHittable { slideList(from: 0.7, to: 0.35) }
         viewOnly.switches.firstMatch.tap()
         XCTAssertEqual(viewOnly.value as? String, "1")
         let save = titleBarButton("Save")
@@ -352,7 +366,7 @@ extension XCUIApplication {
         let list = collectionViews.firstMatch.waitToExist()
         let bar = navigationBars["Edit Toolbar"]
         // A row under the title bar, or partly above the screen, can count as hittable too.
-        func isShown() -> Bool { element.exists && element.isHittable && element.frame.minY >= bar.frame.maxY }
+        func isShown() -> Bool { element.exists && element.frame.minY >= bar.frame.maxY && element.isHittable }
         for _ in 0..<40 where !isShown() {
             // Off the rows' handles, which would take the finger.
             let start = list.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: up ? 0.3 : 0.75))

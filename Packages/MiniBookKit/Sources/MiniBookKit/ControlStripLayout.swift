@@ -30,6 +30,7 @@ public struct ControlStripPosition: Sendable, Hashable {
 public struct ControlStripLayout: Sendable {
     private let bounds: CGRect
     private let row: CGRect
+    private let floatingHandleLength: CGFloat?
     private let column: CGRect?
     /// All it can be dragged over.
     private let area: CGRect
@@ -40,10 +41,12 @@ public struct ControlStripLayout: Sendable {
     public let vertical: Bool
     public let contents: ToolbarContents
     public let plan: ToolbarPlan
-    public let isCollapsed: Bool
+    public var isCollapsed: Bool { !isInColumn && floatingHandleLength != nil }
     /// The whole edge for islands, which spread along it. The bar and the handle are only as long as
     /// their buttons.
     public let frame: CGRect
+    /// A finger sliding on Zoom still has the length of the edge when the handle is short.
+    public let zoomTrack: CGRect
     public var isSplit: Bool { !isCollapsed && !plan.isJoined }
 
     /// How far a finger takes islands off their edge before they go to another. They reach into the
@@ -64,9 +67,8 @@ public struct ControlStripLayout: Sendable {
     }
 
     /// `rowMargin` is kept clear at each end of a toolbar that runs across, beyond `bounds`. `column` is a
-    /// free strip of the screen beyond `bounds`, on the far side of the trackpad, long enough for any toolbar.
-    /// `usesColumn` is whether the toolbar goes there instead of to `position`. Folded into its handle it is in
-    /// the middle, where it covers nothing.
+    /// free strip of the screen beyond `bounds`, on the far side of the trackpad. The toolbar stays
+    /// open there. Its floating position and collapse preference apply again when it leaves.
     public init(bounds: CGRect, position: ControlStripPosition, collapsed: Bool, contents: ToolbarContents,
                 rowStart: CGFloat? = nil, rowMargin: CGFloat = 0, column: CGRect? = nil, usesColumn: Bool = true) {
         // The hinge limits where the strip rests, never which edge is nearest.
@@ -75,14 +77,14 @@ public struct ControlStripLayout: Sendable {
         area = column.map(bounds.union) ?? bounds
         columnEdge = column.map { $0.midX < bounds.midX ? .left : .right }
         self.contents = contents
-        isCollapsed = collapsed
+        isInColumn = usesColumn && column != nil
         let start = min(max(rowStart ?? bounds.minX + rowMargin, bounds.minX), bounds.maxX - ToolbarPlan.button)
         row = CGRect(x: start, y: bounds.minY, width: max(ToolbarPlan.button, bounds.maxX - rowMargin - start), height: bounds.height)
-        // The keyboard and the way back, beside a transfer's progress.
-        let handle = CGFloat((contents.pageCount > 0 ? 2 : 1) + (contents.isTransferring ? 1 : 0)) * ToolbarPlan.button
-        let least = collapsed ? handle : ToolbarPlan.leastLength(for: contents)
+        let handle = CGFloat(1 + [contents.keptButton != .nothing, contents.isTransferring].count { $0 }) * ToolbarPlan.button
+        floatingHandleLength = collapsed ? handle : nil
+        let handleLength = isInColumn ? nil : floatingHandleLength
+        let least = handleLength ?? ToolbarPlan.leastLength(for: contents)
         let side = position.edge.isVertical
-        isInColumn = usesColumn && column != nil
         if isInColumn, let columnEdge {
             edge = columnEdge
         } else if side && bounds.height < least && row.width > bounds.height {
@@ -102,7 +104,7 @@ public struct ControlStripLayout: Sendable {
         }
         let available = vertical ? rail.height : row.width
         plan = ToolbarPlan.fitting(available, contents: contents, vertical: vertical)
-        let extent = collapsed ? handle : plan.isJoined ? min(available, plan.length(of: contents)) : available
+        let extent = handleLength ?? (plan.isJoined ? min(available, plan.length(of: contents)) : available)
         let offset = (available - extent) * (isInColumn ? 0.5 : position.fraction)
         if vertical {
             frame = CGRect(x: rail.minX, y: rail.minY + offset, width: ToolbarPlan.button, height: extent)
@@ -110,6 +112,21 @@ public struct ControlStripLayout: Sendable {
             frame = CGRect(x: row.minX + offset, y: edge == .top ? bounds.minY : bounds.maxY - ToolbarPlan.button,
                            width: extent, height: ToolbarPlan.button)
         }
+        let track = vertical ? rail : CGRect(x: row.minX, y: frame.minY, width: row.width, height: frame.height)
+        zoomTrack = handleLength == nil ? frame : track
+    }
+
+    /// The picture can run under a collapsed handle. Other controls still need to clear it.
+    public func fittedInsets(in size: CGSize, preserving insets: ViewInsets) -> (picture: ViewInsets, controls: ViewInsets) {
+        if isInColumn { return (insets, insets) }
+        var fit = insets
+        switch edge {
+        case .left: fit.left = max(fit.left, frame.maxX + 6)
+        case .right: fit.right = max(fit.right, size.width - frame.minX + 6)
+        case .top: fit.top = max(fit.top, frame.maxY + 6)
+        case .bottom: fit.bottom = max(fit.bottom, size.height - frame.minY + 6)
+        }
+        return (isCollapsed ? insets : fit, fit)
     }
 
     /// While dragging the toolbar follows the finger without rotating under it, and stays within the
@@ -153,6 +170,12 @@ public struct ControlStripLayout: Sendable {
             .top: point.y - bounds.minY, .bottom: bounds.maxY - point.y,
         ]
         let nearest = DisplayEdge.allCases.min { distances[$0, default: 0] < distances[$1, default: 0] } ?? edge
+        // Dragging an open column out into a previously collapsed edge restores the handle under the finger.
+        if isInColumn, let length = floatingHandleLength {
+            let travel = (nearest.isVertical ? bounds.height : row.width) - length
+            let offset = (nearest.isVertical ? point.y - bounds.minY : point.x - row.minX) - length / 2
+            return ControlStripPosition(edge: nearest, fraction: travel > 0 ? offset / travel : 0.5)
+        }
         if isSplit {
             let travelled = switch edge {
             case .left: translation.width

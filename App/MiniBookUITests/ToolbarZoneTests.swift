@@ -221,10 +221,27 @@ final class ToolbarZoneTests: XCTestCase {
                 XCTAssertFalse(frame.intersects(strip.frame), "\(key) at the \(edge): \(frame) over \(strip.frame)")
             }
             opened.append(edge)
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap()
+            app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap()
             for key in folded.keys { XCTAssertTrue(app.buttons[key].waitForNonExistence(timeout: 5), key) }
         }
         try XCTSkipIf(opened.isEmpty, "The toolbar has room for every key at every edge")
+    }
+
+    @MainActor
+    func testFoldingAFloatOnTheShortAxisGivesThePictureItsSpaceBack() {
+        let app = connect(extra: ["-session.controlsEdge", "left", "-session.toolbarInColumn", "NO"])
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        let picture = app.element("remote-picture").waitToExist()
+        let before = picture.frame
+        app.buttons["collapse-controls"].waitToExist().tap()
+        let expand = app.buttons["expand-controls"].waitToExist()
+        picture.waitForFrame("the left strip returned to the picture") { $0.minX < before.minX - 10 }
+        XCTAssertGreaterThanOrEqual(picture.frame.width, before.width)
+        if app.frame.height > app.frame.width { XCTAssertGreaterThan(picture.frame.width, before.width + 30) }
+        expand.tap()
+        picture.waitForFrame("the picture back inside the toolbar") {
+            abs($0.minX - before.minX) < 1 && abs($0.width - before.width) < 1
+        }
     }
 
     @MainActor
@@ -239,8 +256,13 @@ final class ToolbarZoneTests: XCTestCase {
         let keys = app.element("pinned-key.41").waitForExistence(timeout: 3) ? "pinned-key.41" : "pinned-keys"
         let zones = ["more-menu", "desktop-zone", keys, "paste-menu", "show-trackpad"].map { app.element($0).waitToExist() }
         for (above, below) in zip(zones, zones.dropFirst()) { XCTAssertLessThan(above.frame.maxY, below.frame.minY) }
-        app.buttons["collapse-controls"].tap()
-        app.buttons["expand-controls"].waitToExist()
+        let collapse = app.buttons["collapse-controls"]
+        XCTAssertEqual(collapse.label, "Hide Controls")
+        XCTAssertGreaterThanOrEqual(min(collapse.frame.width, collapse.frame.height), 43.5)
+        collapse.tap()
+        let expand = app.buttons["expand-controls"].waitToExist()
+        XCTAssertEqual(expand.label, "Show Controls")
+        XCTAssertGreaterThanOrEqual(min(expand.frame.width, expand.frame.height), 43.5)
         for zone in zones { XCTAssertTrue(zone.waitForNonExistence(timeout: 5)) }
         app.buttons["expand-controls"].tap()
         for zone in zones { zone.waitToExist() }
@@ -337,10 +359,17 @@ final class ToolbarZoneTests: XCTestCase {
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
         let strip = app.element("control-strip"), zoom = app.element("zoom"), tip = app.element("TipView")
         func move(to edge: String, _ x: Double, _ y: Double) {
-            let before = strip.frame
-            app.buttons["collapse-controls"].waitToExist().coordinate(withNormalizedOffset: centre)
+            let screen = app.remoteDisplay.frame
+            let columnGrip = app.buttons["move-toolbar"]
+            let grip = columnGrip.exists ? columnGrip : app.buttons["collapse-controls"].waitToExist()
+            grip.coordinate(withNormalizedOffset: centre)
                 .press(forDuration: 0.15, thenDragTo: app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)))
-            strip.waitForFrame("at the \(edge)") { $0 != before }
+            strip.waitForFrame("at the \(edge)") { frame in
+                if x == 0.5 {
+                    return frame.width > frame.height && (y < 0.5 ? frame.maxY < screen.midY : frame.minY > screen.midY)
+                }
+                return frame.height > frame.width && (x < 0.5 ? frame.maxX < screen.midX : frame.minX > screen.midX)
+            }
             settle()
         }
         func check(_ place: String) {
@@ -356,6 +385,10 @@ final class ToolbarZoneTests: XCTestCase {
         check("left")
         app.enterFullScreen()
         settle()
+        if app.buttons["move-toolbar"].exists {
+            check("right column")
+            move(to: "left", 0.03, 0.5)
+        }
         check("left, full screen")
         for (edge, x, y) in [("top", 0.5, 0.03), ("bottom", 0.5, 0.95), ("right", 0.97, 0.5)] {
             move(to: edge, x, y)
