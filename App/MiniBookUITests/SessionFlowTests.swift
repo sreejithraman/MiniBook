@@ -1650,7 +1650,9 @@ final class SessionFlowTests: XCTestCase {
         offScreen.tap()
         let closeAll = app.buttons["close-all-messages"].waitToExist()
         XCTAssertEqual(closeAll.label, "Close All Messages")
-        closeAll.tap()
+        // A tap near the top of this row used to bring Calculator forward instead.
+        closeAll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .withOffset(CGVector(dx: 0, dy: -18)).tap()
         wait(for: [expectation(for: NSPredicate(format: "label BEGINSWITH '1 '"), evaluatedWith: offScreen)], timeout: 10)
         // To an empty workspace, so that it has a tile on the smallest phone too.
         let card = app.buttons["workspace-4"].waitToExist()

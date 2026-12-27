@@ -244,9 +244,10 @@ struct WindowListButtonRow: View {
         } label: {
             Label(title, systemImage: systemImage)
                 .foregroundStyle(role == .destructive ? Color.red.mix(with: .primary, by: 0.5) : .accentColor)
+                .frame(minHeight: 44)
+                .contentShape(.rect)
         }
         .font(.callout)
-        .frame(minHeight: 44)
         .padding(.horizontal, 10)
     }
 }
