@@ -1531,7 +1531,7 @@ final class SessionFlowTests: XCTestCase {
         hidden.tap()
         app.staticTexts["Minimized"].waitToExist()
         XCTAssertTrue(app.staticTexts["Scratchpad"].exists)
-        XCTAssertTrue(app.buttons["btop, Foot"].exists)
+        XCTAssertFalse(app.buttons["btop, Foot"].waitToExist().isSelected)
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = "hidden-windows"
         shot.lifetime = .keepAlways
@@ -1570,10 +1570,15 @@ final class SessionFlowTests: XCTestCase {
         }
         // By its number: all of them, by their titles, with the focused one marked.
         hold(app.buttons["workspace-1"], at: CGVector(dx: 0.1, dy: 0.1))
-        app.buttons["listed-window-0xa1"].waitToExist()
+        let focused = app.buttons["listed-window-0xa1"].waitToExist()
         XCTAssertEqual(listed.count, 7)
         XCTAssertTrue(app.buttons["listed-window-0xa5"].label.hasPrefix("~/notes — nvim Ideas for the spring release.md"))
-        XCTAssertTrue(app.buttons["listed-window-0xa1"].isSelected && !app.buttons["listed-window-0xa2"].isSelected)
+        XCTAssertEqual(focused.label, "~/app, Foot")
+        XCTAssertTrue(focused.isSelected && !app.buttons["listed-window-0xa2"].isSelected)
+        let move = app.element("move-window-0xa1").waitToExist()
+        XCTAssertEqual(move.label, "Move ~/app to Workspace")
+        XCTAssertGreaterThanOrEqual(min(move.frame.width, move.frame.height).rounded(), 44)
+        XCTAssertLessThanOrEqual(focused.frame.maxX, move.frame.minX + 1)
         dismiss()
         // On a tile.
         hold(tile)
@@ -1643,14 +1648,20 @@ final class SessionFlowTests: XCTestCase {
         let app = try showWindowsOnTheMap()
         let offScreen = app.buttons["off-screen-windows"].waitToExist()
         offScreen.tap()
-        app.buttons["close-all-messages"].waitToExist().tap()
+        let closeAll = app.buttons["close-all-messages"].waitToExist()
+        XCTAssertEqual(closeAll.label, "Close All Messages")
+        // A tap near the top of this row used to bring Calculator forward instead.
+        closeAll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .withOffset(CGVector(dx: 0, dy: -18)).tap()
         wait(for: [expectation(for: NSPredicate(format: "label BEGINSWITH '1 '"), evaluatedWith: offScreen)], timeout: 10)
         // To an empty workspace, so that it has a tile on the smallest phone too.
         let card = app.buttons["workspace-4"].waitToExist()
         card.tap()
         wait(for: [expectation(for: NSPredicate { _, _ in offScreen.exists && card.frame.contains(offScreen.frame) }, evaluatedWith: nil)], timeout: 10)
         offScreen.tap()
-        app.buttons["More for Calculator"].waitToExist().tap()
+        let more = app.buttons["More for Calculator"].waitToExist()
+        XCTAssertGreaterThanOrEqual(min(more.frame.width, more.frame.height).rounded(), 44)
+        more.tap()
         XCTAssertTrue(app.buttons["Close"].waitForExistence(timeout: 5))
         app.buttons["Bring Here"].tap()
         XCTAssertTrue(offScreen.waitForNonExistence(timeout: 10))

@@ -48,6 +48,8 @@ private struct WindowListPopover<Rows: View>: ViewModifier {
     @Binding var isPresented: Bool
     @ViewBuilder let rows: () -> Rows
     @Environment(\.windowListTextSize) private var textSize
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     /// As laid out. A narrow screen wraps titles, which the list's own idea of its height does not count on.
     @State private var height: CGFloat?
 
@@ -60,10 +62,9 @@ private struct WindowListPopover<Rows: View>: ViewModifier {
             }
             .scrollBounceBehavior(.basedOnSize)
             .frame(minWidth: 280, idealWidth: 540, maxWidth: 540, idealHeight: height)
+            .background(Color(uiColor: .systemBackground).opacity(reduceTransparency ? 1 : contrast == .increased ? 0.55 : 0.32))
             .dynamicTypeSize(textSize)
             .presentationCompactAdaptation(.popover)
-            // Glass lets a bright desktop through, on which the names of the apps are hard to read.
-            .presentationBackground(Color(uiColor: .secondarySystemBackground))
         }
     }
 }
@@ -197,7 +198,7 @@ struct WindowListTitle: View {
     var body: some View {
         Text(title)
             .font(.footnote.weight(.semibold))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(.primary.opacity(0.86))
             .padding(.horizontal, 10)
             .padding(.top, 8)
             .padding(.bottom, 2)
@@ -212,13 +213,13 @@ struct WindowListMenu<Items: View>: View {
     /// Given what closes the list, which goes with everything that is done from it.
     @ViewBuilder let items: (DismissAction) -> Items
     @Environment(\.dismiss) private var dismiss
-    @ScaledMetric(relativeTo: .callout) private var symbolSize = 17
+    @ScaledMetric(relativeTo: .callout) private var symbolSize = 16
 
     var body: some View {
         Menu { items(dismiss) } label: {
             Image(systemName: systemImage)
-                .font(.system(size: min(symbolSize, 28), weight: .medium))
-                .foregroundStyle(.secondary)
+                .font(.system(size: min(symbolSize, 28)))
+                .foregroundStyle(.primary.opacity(0.7))
                 .frame(minWidth: 44, minHeight: 44)
                 .contentShape(.rect)
         }
@@ -237,12 +238,16 @@ struct WindowListButtonRow: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        Button(title, systemImage: systemImage, role: role) {
+        Button(role: role) {
             dismiss()
             action()
+        } label: {
+            Label(title, systemImage: systemImage)
+                .foregroundStyle(role == .destructive ? Color.red.mix(with: .primary, by: 0.5) : .accentColor)
+                .frame(minHeight: 44)
+                .contentShape(.rect)
         }
         .font(.callout)
-        .frame(minHeight: 44)
         .padding(.horizontal, 10)
     }
 }
@@ -259,7 +264,6 @@ struct WindowListRow<Accessory: View>: View {
     @ViewBuilder let accessory: Accessory
     @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.sessionAccent) private var accent
 
     var body: some View {
         HStack(spacing: 0) {
@@ -272,14 +276,20 @@ struct WindowListRow<Accessory: View>: View {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(verbatim: Self.title(of: window))
                             .font(.callout.weight(.medium))
-                            .foregroundStyle(isFocused ? accent.glyph : .primary)
+                            .foregroundStyle(.primary)
                             .lineLimit(textSize.isAccessibilitySize ? 4 : 2)
                         if let app = window.app {
-                            Text(verbatim: app).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            Text(verbatim: app).font(.caption).foregroundStyle(.primary.opacity(0.86)).lineLimit(1)
                         }
                     }
                     .truncationMode(.tail)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    if isFocused {
+                        Image(systemName: "checkmark")
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(.green)
+                            .accessibilityHidden(true)
+                    }
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
@@ -293,8 +303,7 @@ struct WindowListRow<Accessory: View>: View {
             .accessibilityIdentifier("listed-window-\(window.id)")
             accessory
         }
-        .background(isFocused ? accent.highlight : .clear, in: .rect(cornerRadius: KeyTone.cornerRadius))
-        .background(slide?.highlighted == window.id ? Color.primary.opacity(0.18) : .clear, in: .rect(cornerRadius: KeyTone.cornerRadius))
+        .background(slide?.highlighted == window.id ? Color(uiColor: .secondarySystemFill) : .clear, in: .rect(cornerRadius: KeyTone.cornerRadius))
         .background { if let slide { SlideTarget(id: window.id, slide: slide) } }
     }
 
