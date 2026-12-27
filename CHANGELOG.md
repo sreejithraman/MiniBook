@@ -58,7 +58,8 @@ made from the section for its version, so write entries as plain text for tester
   That leaves more room for your windows and their names. On a narrow page, the button for hidden windows
   no longer covers the workspace's number.
 - On the Workspaces page, windows now have their apps' icons. Touch and hold a workspace to list its
-  windows in a wider list, with room for their titles. Tap one, or slide to it and let go, to go to it.
+  windows in a wider glass popover. A green checkmark shows the current window. Tap a window to go to
+  it, or slide to it and let go. The highlight follows your finger.
   The arrow beside a window moves it to any of the ten workspaces, also an empty one from 6 to 10. With a
   mouse, right-click a workspace instead. An app whose icon can't be found shows its first letter.
 - On an Omarchy desktop, you can add more buttons to the toolbar: Minimize Window, Change Layout,

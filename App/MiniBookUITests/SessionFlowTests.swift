@@ -1529,7 +1529,7 @@ final class SessionFlowTests: XCTestCase {
         hidden.tap()
         app.staticTexts["Minimized"].waitToExist()
         XCTAssertTrue(app.staticTexts["Scratchpad"].exists)
-        XCTAssertTrue(app.buttons["btop, Foot"].exists)
+        XCTAssertFalse(app.buttons["btop, Foot"].waitToExist().isSelected)
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = "hidden-windows"
         shot.lifetime = .keepAlways
@@ -1568,10 +1568,15 @@ final class SessionFlowTests: XCTestCase {
         }
         // By its number: all of them, by their titles, with the focused one marked.
         hold(app.buttons["workspace-1"], at: CGVector(dx: 0.1, dy: 0.1))
-        app.buttons["listed-window-0xa1"].waitToExist()
+        let focused = app.buttons["listed-window-0xa1"].waitToExist()
         XCTAssertEqual(listed.count, 7)
         XCTAssertTrue(app.buttons["listed-window-0xa5"].label.hasPrefix("~/notes — nvim Ideas for the spring release.md"))
-        XCTAssertTrue(app.buttons["listed-window-0xa1"].isSelected && !app.buttons["listed-window-0xa2"].isSelected)
+        XCTAssertEqual(focused.label, "~/app, Foot")
+        XCTAssertTrue(focused.isSelected && !app.buttons["listed-window-0xa2"].isSelected)
+        let move = app.element("move-window-0xa1").waitToExist()
+        XCTAssertEqual(move.label, "Move ~/app to Workspace")
+        XCTAssertGreaterThanOrEqual(min(move.frame.width, move.frame.height).rounded(), 44)
+        XCTAssertLessThanOrEqual(focused.frame.maxX, move.frame.minX + 1)
         dismiss()
         // On a tile.
         hold(tile)
@@ -1648,7 +1653,9 @@ final class SessionFlowTests: XCTestCase {
         card.tap()
         wait(for: [expectation(for: NSPredicate { _, _ in offScreen.exists && card.frame.contains(offScreen.frame) }, evaluatedWith: nil)], timeout: 10)
         offScreen.tap()
-        app.buttons["More for Calculator"].waitToExist().tap()
+        let more = app.buttons["More for Calculator"].waitToExist()
+        XCTAssertGreaterThanOrEqual(min(more.frame.width, more.frame.height).rounded(), 44)
+        more.tap()
         XCTAssertTrue(app.buttons["Close"].waitForExistence(timeout: 5))
         app.buttons["Bring Here"].tap()
         XCTAssertTrue(offScreen.waitForNonExistence(timeout: 10))
