@@ -4,6 +4,8 @@ What people using MiniBook will notice, newest first. Each TestFlight build's Wh
 made from the section for its version, so write entries as plain text for testers.
 [How the notes are made](Docs/testflight.md#what-to-test).
 
+## 1.4.0
+
 ## 1.3.0
 
 - On the Workspaces page, windows now have their apps' icons. Touch and hold a workspace to list its
