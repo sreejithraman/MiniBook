@@ -79,6 +79,38 @@ final class SidePanelTests: XCTestCase {
 
     /// On an open iPhone Duo, or an iPad that stands for one.
     @MainActor
+    func testTheColumnExpandsWithoutChangingTheFloatingHandle() throws {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let fold = XCUIApplication.isOnDuo ? [] : ["-MiniBookFoldOverride", "open"]
+        let app = XCUIApplication.minibook(autoConnect: true, extra: fold + [
+            "-session.fullScreen", "YES", "-session.controlsCollapsed", "YES", "-toolbar.kept.mac", "panel.trackpad",
+        ])
+        app.remoteDisplay.waitToExist(30)
+        let screen = app.windowFrame
+        try XCTSkipUnless(min(screen.width, screen.height) >= 600, "needs a screen as large as an open iPhone Duo's")
+        let strip = app.element("control-strip"), move = app.buttons["move-toolbar"]
+        strip.waitForFrame("expanded in the column") { $0.minX >= screen.maxX - 84 && $0.height >= 320 }
+        XCTAssertEqual(move.waitToExist().label, "Move Toolbar")
+        XCTAssertFalse(app.buttons["collapse-controls"].exists || app.buttons["expand-controls"].exists)
+        let centre = CGVector(dx: 0.5, dy: 0.5)
+        // A slow drag from the grip must not be taken by the menu for a tap.
+        move.coordinate(withNormalizedOffset: centre).press(forDuration: 0.12, thenDragTo:
+            app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.5)),
+            withVelocity: .slow, thenHoldForDuration: 0.15)
+        let expand = app.buttons["expand-controls"].waitToExist()
+        strip.waitForFrame("folded on the left") { $0.maxX < screen.midX && $0.height == 88 }
+        app.buttons["show-trackpad"].waitToExist()
+        XCTAssertFalse(app.buttons["show-system-keyboard"].exists)
+        expand.coordinate(withNormalizedOffset: centre).press(forDuration: 0.1, thenDragTo:
+            app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)))
+        move.waitToExist().tap()
+        app.buttons["Move Down"].firstMatch.waitToExist().tap()
+        strip.waitForFrame("still folded at the bottom") { $0.width == 88 && $0.midY > screen.midY }
+        expand.tap()
+        app.buttons["collapse-controls"].waitToExist()
+    }
+
+    @MainActor
     func testTheToolbarHasTheColumnOfAnOpenDuoUntilItIsDraggedOut() throws {
         let isDuo = XCUIApplication.isOnDuo
         let app = try launch(isDuo ? [] : ["-MiniBookFoldOverride", "open"])

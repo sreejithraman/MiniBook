@@ -200,16 +200,25 @@ public struct ViewportModel: Sendable, Hashable, Codable {
     /// Multiplies the scale, keeping the remote pixel under `anchor` where it is as far as clamping
     /// allows. Switches to ``ZoomMode/free``.
     public mutating func zoom(by factor: Double, around anchor: ViewPoint) {
-        guard factor.isFinite, factor > 0 else { return }
-        setScale(scale * factor, around: anchor)
+        let target = scale * factor
+        guard target.isFinite, target > 0 else { return }
+        // Moving a bar can leave the chosen scale outside the new limits. A pinch can
+        // move back into range, but must never jump or move against the fingers.
+        let lower = min(scale, minimumScale)
+        let upper = max(scale, maximumScale)
+        applyZoom(min(max(target, lower), upper), around: anchor)
     }
 
     /// Sets the scale (limited to ``minimumScale``...``maximumScale``), keeping the remote pixel under
     /// `anchor` where it is as far as clamping allows. Switches to ``ZoomMode/free``.
     public mutating func setScale(_ scale: Double, around anchor: ViewPoint) {
         guard scale.isFinite, scale > 0 else { return }
+        applyZoom(clampedScale(scale), around: anchor)
+    }
+
+    private mutating func applyZoom(_ scale: Double, around anchor: ViewPoint) {
         mode = .free
-        rescale(to: clampedScale(scale), around: anchor)
+        rescale(to: scale, around: anchor)
         origin = clampedOrigin(origin)
     }
 
@@ -271,7 +280,7 @@ public struct ViewportModel: Sendable, Hashable, Codable {
     /// Call when a zoom gesture ends: a free scale within a few percent of fit snaps to
     /// ``ZoomMode/fit``.
     public mutating func settle() {
-        guard mode == .free else { return }
+        guard mode == .free, scale >= minimumScale else { return }
         let fit = fitScale
         if abs(scale - fit) <= fit * 0.03 {
             setMode(.fit)
@@ -337,7 +346,11 @@ public struct ViewportModel: Sendable, Hashable, Codable {
             if old.contentSize != inputs.contentSize, !old.contentSize.isEmpty {
                 scale = scale / old.fitScale * fitScale
             }
-            scale = clampedScale(scale)
+            // A toolbar or panel can change Fit without changing either display. Keep the
+            // chosen zoom even if the new Fit would now be larger.
+            if old.viewSize != inputs.viewSize || old.contentSize != inputs.contentSize || old.deviceScale != inputs.deviceScale {
+                scale = clampedScale(scale)
+            }
         }
 
         if recentres {

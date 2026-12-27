@@ -253,6 +253,130 @@ import Testing
 
     // MARK: Saving
 
+    @Test func theCollapsedChoiceAloneCanBeReset() async throws {
+        let fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        #expect(model.keptButton == .page(.keyboard))
+        #expect(!model.hasCustomizedToolbar)
+        model.setKeptButton(.nothing)
+        #expect(model.keptButton == .nothing)
+        #expect(model.hasCustomizedToolbar && !model.hasChosenPins)
+        model.disconnect()
+
+        var other = try Fixture([omarchyScenario()])
+        other.defaults = fixture.defaults
+        let linux = try await other.connectedModel()
+        #expect(linux.keptButton == .page(.keyboard))
+        linux.setKeptButton(.page(.trackpad))
+        #expect(linux.keptButton == .page(.trackpad))
+        linux.disconnect()
+
+        let again = try await fixture.connectedModel()
+        #expect(again.keptButton == .nothing)
+        again.resetToolbar()
+        #expect(again.keptButton == .page(.keyboard) && !again.hasCustomizedToolbar)
+        again.disconnect()
+        let next = try await other.connectedModel()
+        #expect(next.keptButton == .page(.trackpad))
+        next.disconnect()
+    }
+
+    @Test func theCollapsedButtonFollowsARecordingThroughOverflowAndReordering() async throws {
+        let fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        let session = try #require(fixture.backend.sessions.first)
+        let first = try recorded(.a, .leftCommand)
+        let second = try recorded(.b, .leftOption)
+        let keys = model.pinnedCommands
+        model.setPinnedCommands(keys + [first, second])
+        model.setKeptButton(.pinned(second))
+        model.setPinnedCommands(keys + [second, first])
+        let plan = ToolbarPlan.fitting(350, contents: ToolbarContents(pinnedCount: keys.count + 2))
+        #expect(Catalog.foldedCommands(plan, in: model.commandContext).contains(second))
+        guard case .pinned(let command) = model.keptButton else { Issue.record("Missing shortcut"); return }
+        #expect(model.run(command) == .done)
+        try await waitUntil { strokes(session).count == 4 }
+        #expect(strokes(session).map(\.key) == [.leftOption, .b, .b, .leftOption])
+        model.setPinnedCommands(keys + [first])
+        #expect(model.keptButton == .page(.keyboard))
+        model.setPinnedCommands(keys + [first, second])
+        #expect(model.keptButton == .page(.keyboard))
+    }
+
+    @Test func theLaptopRowStillEditsTheFloatingToolbar() async throws {
+        let model = try await Fixture().connectedModel()
+        defer { model.disconnect() }
+        let spotlight = try recorded(.space, .leftCommand)
+        model.setPinnedCommands([.key(.tab), spotlight, .desktopOnly])
+        model.setKeptButton(.pinned(.key(.tab)))
+        let floating = model.toolbarButtons
+        model.setDeckDocked(true)
+        model.setDockedCommands([.key(.tab), .shortcut(MacShortcut.spotlight.shortcut)])
+        #expect(toolbar(model).isEmpty)
+        #expect(model.toolbarButtons == floating)
+        #expect(model.keptButton == .pinned(.key(.tab)))
+        model.setKeptButton(.pinned(spotlight))
+        #expect(model.keptButton == .pinned(spotlight))
+        model.setDockedCommands([])
+        model.setDeckDocked(false)
+        #expect(model.keptButton == .pinned(spotlight))
+    }
+
+    @Test func moreCanHideOnlyTheExpandedToolbar() async throws {
+        let model = try await Fixture().connectedModel()
+        defer { model.disconnect() }
+        model.setKeptButton(.more)
+        model.setDeckPage(.trackpad)
+        func more() -> [SessionCommand] { Catalog.moreMenu(.collapsed, in: model.commandContext).flatMap(\.commands) }
+        #expect(more().contains(.collapseControls))
+        model.setControlsCollapsed(true)
+        #expect(!more().contains(.collapseControls))
+        #expect(more().contains(.editToolbar))
+        model.setControlsCollapsed(false)
+        #expect(more().contains(.collapseControls))
+    }
+
+    @Test func onlyAnExactMatchCanRestoreARecordedShortcut() async throws {
+        let fixture = try Fixture()
+        let id = "pinned.recorded.command.4"
+        fixture.defaults.set(id, forKey: "toolbar.kept.mac")
+        fixture.defaults.set(["recorded.option.4"], forKey: "toolbar.pinned.mac")
+        let model = try await fixture.connectedModel()
+        #expect(model.keptButton == .page(.keyboard))
+        #expect(fixture.defaults.string(forKey: "toolbar.kept.mac") == id)
+        model.disconnect()
+
+        fixture.defaults.set(["recorded.command.4"], forKey: "toolbar.pinned.mac")
+        let again = try await fixture.connectedModel()
+        let command = try recorded(.a, .leftCommand)
+        #expect(again.keptButton == .pinned(command))
+        again.disconnect()
+
+        var watcher = fixture
+        watcher.computer.observeOnly = true
+        let watching = try await watcher.connectedModel()
+        #expect(watching.keptButton == .nothing)
+        #expect(watching.toolbarButtons == [.nothing])
+        watching.disconnect()
+    }
+
+    @Test func anUnavailableChoiceReturnsWithItsHostCapability() async throws {
+        let fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        model.setPictureInPictureAvailable(true)
+        try await waitUntil { model.canTogglePictureInPicture }
+        model.setPinnedCommands([.pictureInPicture])
+        model.setKeptButton(.pinned(.pictureInPicture))
+        #expect(model.keptButton == .pinned(.pictureInPicture))
+        model.setPictureInPictureAvailable(false)
+        #expect(model.keptButton == .page(.keyboard))
+        model.setPictureInPictureAvailable(true)
+        try await waitUntil { model.canTogglePictureInPicture }
+        #expect(model.keptButton == .pinned(.pictureInPicture))
+    }
+
     @Test func eachKindOfDesktopKeepsItsOwn() async throws {
         let fixture = try Fixture()
         let combination = try recorded(.k, [.leftOption, .leftCommand])

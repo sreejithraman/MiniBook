@@ -487,6 +487,7 @@ public final class SessionModel: Identifiable {
         wantsWindows = savedDefaults?.bool(forKey: wantsWindowsKey) ?? false
         for desktop in DesktopKind.allCases {
             uiState.pinned[desktop] = savedDefaults.flatMap { PinnedCommands(savedFor: desktop, in: $0) }
+            uiState.keptButtonIDs[desktop] = savedDefaults?.string(forKey: ToolbarButton.preferenceKey(desktop))
         }
         transfers.destinationDirectory = dependencies.downloadsDirectory
         prompts.isComputerSaved = computer.isDemo || dependencies.repository?.record(id: computer.id) != nil
@@ -2520,7 +2521,7 @@ public final class SessionModel: Identifiable {
 
     public func setZoomMode(_ mode: ViewportModel.ZoomMode) {
         let viewport = uiState.viewport
-        if mode == .fit, viewport.mode != .fit, isDistinctFromFit(viewport.scale) {
+        if mode == .fit, viewport.mode != .fit, canRestoreZoom(viewport.scale) {
             zoomBeforeFit = (uiState.selectedDisplay, viewport.mode == .actualSize ? nil : viewport.scale / viewport.fitScale)
         }
         uiState.viewport.setMode(mode)
@@ -2544,6 +2545,14 @@ public final class SessionModel: Identifiable {
         } else {
             zoomAroundPointer(to: scale)
         }
+    }
+
+    /// A step on the adjustable Zoom button stops at the ends of the slider, even when
+    /// moving the toolbar left the picture smaller than Fit.
+    public func stepZoom(increasing: Bool) {
+        let viewport = uiState.viewport
+        guard increasing ? viewport.scale < viewport.maximumScale : viewport.scale > viewport.fitScale else { return }
+        zoomFromTrackpad(to: viewport.scale * (increasing ? 1.25 : 0.8))
     }
 
     private func zoomAroundPointer(to scale: Double) {
@@ -2597,10 +2606,10 @@ public final class SessionModel: Identifiable {
         guard externalDisplayMode != .externalOnly else { return }
         let viewport = uiState.viewport
         let previous = zoomBeforeFit.flatMap { $0.display == uiState.selectedDisplay ? $0 : nil }
-        let restoreActualSize = previous != nil && previous?.factor == nil && isDistinctFromFit(viewport.actualSizeScale)
+        let restoreActualSize = previous != nil && previous?.factor == nil && canRestoreZoom(viewport.actualSizeScale)
         if viewport.mode != .fit, isDistinctFromFit(viewport.scale) {
             setScaleToFit(true)
-        } else if let factor = previous?.factor, isDistinctFromFit(viewport.fitScale * factor) {
+        } else if let factor = previous?.factor, canRestoreZoom(viewport.fitScale * factor) {
             zoomAroundPointer(to: viewport.fitScale * factor)
         } else if restoreActualSize || viewport.actualSizeFraction != nil {
             zoomAroundPointer(to: viewport.actualSizeScale)
@@ -2611,11 +2620,15 @@ public final class SessionModel: Identifiable {
         }
     }
 
-    /// A resize can put a saved zoom below the new minimum, leaving it indistinguishable from Fit.
     private func isDistinctFromFit(_ scale: Double) -> Bool {
+        abs(scale / uiState.viewport.fitScale - 1) > 0.02
+    }
+
+    /// A resize can put a saved zoom below the new minimum, leaving it indistinguishable from Fit.
+    private func canRestoreZoom(_ scale: Double) -> Bool {
         let viewport = uiState.viewport
         let reachable = min(max(scale, viewport.minimumScale), viewport.maximumScale)
-        return abs(reachable / viewport.fitScale - 1) > 0.02
+        return isDistinctFromFit(reachable)
     }
 
     /// The last free zoom, as a multiple of the fitted desktop's scale. `nil`: Actual Size.
@@ -2847,13 +2860,30 @@ public final class SessionModel: Identifiable {
         choosePins(nil)
     }
 
+    public func setKeptButton(_ button: ToolbarButton) {
+        let id = button == .page(.keyboard) ? nil : button.id
+        uiState.keptButtonIDs[desktopKind] = id
+        savedDefaults?.set(id, forKey: ToolbarButton.preferenceKey(desktopKind))
+    }
+
+    public func resetToolbar() {
+        setKeptButton(.page(.keyboard))
+        resetPinnedCommands()
+    }
+
     private func choosePins(_ pinned: PinnedCommands?) {
+        if let id = uiState.keptButtonIDs[desktopKind],
+           pinnedCommands.contains(where: { ToolbarButton.pinned($0).id == id }),
+           pinned?.commands.contains(where: { ToolbarButton.pinned($0).id == id }) != true {
+            setKeptButton(.page(.keyboard))
+        }
         uiState.pinned[desktopKind] = pinned
         if let savedDefaults { PinnedCommands.save(pinned, for: desktopKind, in: savedDefaults) }
     }
 
     /// The stage view's geometry, in its own coordinate space.
-    public func stageLayoutChanged(size: CGSize, safeArea: ViewInsets, deviceScale: Double) {
+    public func stageLayoutChanged(size: CGSize, safeArea: ViewInsets, deviceScale: Double, toolbarInColumn: Bool = false) {
+        uiState.toolbarOccupiesColumn = toolbarInColumn
         var viewport = uiState.viewport
         viewport.viewSize = ViewSize(width: size.width, height: size.height)
         viewport.safeAreaInsets = safeArea

@@ -3,6 +3,66 @@
 
 public import Foundation
 
+/// A button on the floating toolbar. A pin and the menu that offers the same action are distinct.
+public enum ToolbarButton: Hashable, Sendable, Identifiable {
+    case nothing
+    case page(DeckPage)
+    case connection, view, zoom, more, desktop, keys, pasteMenu, touchMode
+    case pinned(SessionCommand)
+
+    public var id: String {
+        switch self {
+        case .nothing: "nothing"
+        case .page(let page): SessionCommand.desktopPage(page).id
+        case .connection: "connection"
+        case .view: "view"
+        case .zoom: "zoom"
+        case .more: "more"
+        case .desktop: "desktop"
+        case .keys: "keys"
+        case .pasteMenu: "pasteMenu"
+        case .touchMode: "touchMode"
+        case .pinned(let command): "pinned.\(command.id)"
+        }
+    }
+
+    static func preferenceKey(_ desktop: DesktopKind) -> String { "toolbar.kept.\(desktop.rawValue)" }
+}
+
+extension SessionModel {
+    public var hasDesktopZone: Bool { offersInput && desktopKind != .other }
+
+    /// All the buttons, including the ones that only fit on a longer edge.
+    public var toolbarButtons: [ToolbarButton] {
+        guard offersInput else { return [.nothing] }
+        var buttons: [ToolbarButton] = [.nothing]
+        buttons += deckPages.map(ToolbarButton.page)
+        if hasDesktopZone { buttons.append(.desktop) }
+        if hasPasteMenu { buttons.append(.pasteMenu) }
+        buttons += [.touchMode, .connection]
+        if layout.displays.count > 1 { buttons.append(.view) }
+        buttons += [.zoom, .more]
+        // Even on the laptop row, the picker configures the floating toolbar.
+        var context = commandContext
+        context.commandsBelow = []
+        context.isDeckDocked = false
+        let pins = SessionCommandCatalog.pinnedCommands(in: context)
+        if !pins.isEmpty { buttons.append(.keys) }
+        buttons += pins.map(ToolbarButton.pinned)
+        return buttons
+    }
+
+    /// Resolve the saved identifier against this host's buttons. Never replay a saved combination
+    /// that isn't on the toolbar, or take whatever is now in its place.
+    public var keptButton: ToolbarButton {
+        guard offersInput else { return .nothing }
+        guard let id = uiState.keptButtonIDs[desktopKind] else { return .page(.keyboard) }
+        return toolbarButtons.first { $0.id == id } ?? .page(.keyboard)
+    }
+
+    public var hasCustomizedToolbar: Bool { hasChosenPins || uiState.keptButtonIDs[desktopKind] != nil }
+}
+
 /// What a session's toolbar has to show, and the room its two names take. The names are measured
 /// by the view, since they depend on the text size and language.
 public struct ToolbarContents: Sendable, Hashable {
@@ -15,6 +75,7 @@ public struct ToolbarContents: Sendable, Hashable {
     public var pinnedCount: Int
     /// In the switch between the keyboard, the trackpad and so on. None while only watching.
     public var pageCount: Int
+    public var keptButton: ToolbarButton
     /// One of them is the desktop's own, which a tap on the Desktop zone, where there is one, shows too.
     public var hasDesktopPage: Bool
     /// The Paste menu, which starts the Input zone at every length.
@@ -28,13 +89,15 @@ public struct ToolbarContents: Sendable, Hashable {
     public var hasKeyPreviewToggle: Bool
 
     public init(computerLength: CGFloat = ToolbarPlan.button, desktopLength: CGFloat? = nil, hasDisplays: Bool = false,
-                pinnedCount: Int = 0, pageCount: Int = 2, hasDesktopPage: Bool = false, hasPaste: Bool = false,
+                pinnedCount: Int = 0, pageCount: Int = 2, keptButton: ToolbarButton = .page(.keyboard),
+                hasDesktopPage: Bool = false, hasPaste: Bool = false,
                 isTransferring: Bool = false, isLaptopRow: Bool = false, hasKeyPreviewToggle: Bool = false) {
         self.computerLength = computerLength
         self.desktopLength = desktopLength
         self.hasDisplays = hasDisplays
         self.pinnedCount = pinnedCount
         self.pageCount = pageCount
+        self.keptButton = pageCount == 0 ? .nothing : keptButton
         self.hasDesktopPage = hasDesktopPage
         self.hasPaste = hasPaste
         self.isTransferring = isTransferring
@@ -81,6 +144,21 @@ public struct ToolbarPlan: Sendable, Hashable {
     public var islandGap: CGFloat { isTight ? 7 : 12 }
     /// Fewer pinned keys than this are not worth their room beside a Keys button.
     static let fewestPinned = 3
+
+    /// The visible button to move from or back to, including a menu holding an overflowed action.
+    public func origin(of button: ToolbarButton, in contents: ToolbarContents, pins: [SessionCommand]) -> ToolbarButton {
+        switch button {
+        case .pinned(let command) where !pins.prefix(pinnedCount).contains(command): showsKeys ? .keys : .more
+        case .keys where !showsKeys: pinnedCount > 0 ? pins.first.map(ToolbarButton.pinned) ?? .more : .more
+        case .page(let page) where page.isAboveTrackpad && !showsDesktopPage: contents.desktopLength == nil ? .more : .desktop
+        case .connection where !showsComputer, .view where !showsDisplays, .zoom where !showsZoom, .touchMode where !showsTouchMode: .more
+        default: button
+        }
+    }
+
+    /// The handle shows at most one button alongside Expand. More has the rest.
+    public static let collapsed = ToolbarPlan(showsNames: false, showsComputer: false, showsZoom: false,
+                                              showsTouchMode: false, showsDesktopPage: false, isTight: true)
 
     /// Every way to show `contents`, from the longest to the shortest.
     static func ladder(for contents: ToolbarContents, vertical: Bool) -> [ToolbarPlan] {

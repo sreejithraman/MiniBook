@@ -19,6 +19,7 @@ import MiniBookKit
 struct RemoteDragWell: View {
     let session: SessionModel
     let surface: PictureSurface
+    var controlInsets: ViewInsets = .zero
     /// How much larger than on the device the well is drawn: a monitor is looked at from further away.
     var magnification: CGFloat = 1
 
@@ -64,6 +65,10 @@ struct RemoteDragWell: View {
     /// the fold when the device is held like a book, where the other floating controls are too.
     private var region: CGRect? {
         guard var region = session.visiblePicture(on: surface).map(CGRect.init) else { return nil }
+        if surface == .device {
+            region = region.intersection(CGRect(session.uiState.viewport.bounds.inset(by: controlInsets)))
+            guard !region.isEmpty else { return nil }
+        }
         if surface == .device, fold.pose == .book, let division = fold.division {
             let after = region.intersection(CGRect(x: division.maxX + 8, y: region.minY, width: max(0, region.maxX - division.maxX - 8), height: region.height))
             if !after.isNull, after.width >= 160 { region = after }

@@ -122,6 +122,35 @@ import Testing
         }
     }
 
+    @Test(arguments: DisplayEdge.allCases)
+    func nothingLeavesNoButtonOrTouchTargetBesideExpand(_ edge: DisplayEdge) {
+        var contents = mac
+        contents.keptButton = .nothing
+        for transferring in [false, true, false] {
+            contents.isTransferring = transferring
+            let handle = layout(edge, in: phone, collapsed: true, contents: contents)
+            let length: CGFloat = transferring ? 88 : 44
+            #expect((handle.vertical ? handle.frame.height : handle.frame.width) == length)
+            let before = handle.vertical
+                ? CGPoint(x: handle.frame.midX, y: phone.midY - length / 2 - 10)
+                : CGPoint(x: phone.midX - length / 2 - 10, y: handle.frame.midY)
+            #expect(!handle.frame.contains(before))
+        }
+    }
+
+    @Test(arguments: DisplayEdge.allCases)
+    func theZoomTrackStillSpansTheEdgeWhenOnlyZoomAndExpandAreShowing(_ edge: DisplayEdge) {
+        var contents = mac
+        contents.keptButton = .zoom
+        let narrow = CGRect(x: 8, y: 8, width: 320, height: 320)
+        let handle = layout(edge, in: narrow, fraction: 0.8, collapsed: true, contents: contents)
+        #expect(!handle.plan.showsZoom)
+        #expect(handle.zoomTrack.contains(handle.frame))
+        #expect((handle.vertical ? handle.zoomTrack.height : handle.zoomTrack.width) == 320)
+        let expanded = layout(edge, in: phone, contents: mac)
+        #expect(expanded.zoomTrack == expanded.frame)
+    }
+
     @Test func aTransferTakesAButtonInTheHandle() {
         var contents = mac
         contents.isTransferring = true
@@ -169,15 +198,21 @@ import Testing
         #expect(inside.distanceFromDesktop == inside.frame.minX - desktop.maxX && outside.distanceFromDesktop == 0)
     }
 
-    @Test func theHandleIsInTheMiddleOfTheColumnAndLeavesItLevelWithTheFinger() {
+    @Test func onlyTheFloatingToolbarCanCollapse() {
         let desktop = CGRect(x: 8, y: 8, width: 533, height: 613), column = CGRect(x: 859, y: 86, width: 83, height: 565)
         func handle(at position: ControlStripPosition, usesColumn: Bool) -> ControlStripLayout {
             ControlStripLayout(bounds: desktop, position: position, collapsed: true, contents: mac, column: column, usesColumn: usesColumn)
         }
         let inside = handle(at: .init(edge: .bottom, fraction: 0), usesColumn: true)
-        #expect(inside.frame.midX == column.midX && inside.frame.midY == column.midY)
+        #expect(!inside.isCollapsed)
+        #expect(inside.frame.height == column.height && inside.frame.midX == column.midX && inside.frame.midY == column.midY)
+        let insets = inside.fittedInsets(in: CGSize(width: 950, height: 670), preserving: .zero)
+        #expect(insets.picture == .zero && insets.controls == .zero)
+        let floating = handle(at: .init(edge: .bottom, fraction: 0), usesColumn: false)
+        #expect(floating.isCollapsed && floating.frame.width == 88)
         let across = inside.drop(at: CGPoint(x: 20, y: column.midY), translation: CGSize(width: 20 - column.midX, height: 0))
-        #expect(across.edge == .left && abs(handle(at: across, usesColumn: false).frame.midY - column.midY) < 0.001)
+        let moved = handle(at: across, usesColumn: false)
+        #expect(across.edge == .left && moved.isCollapsed && abs(moved.frame.midY - column.midY) < 0.001)
     }
 
     /// ``DeckLayout/freeSpan(height:occluded:)`` gives a column at least 320 points.

@@ -465,7 +465,7 @@ import Testing
         #expect(SessionCommand.showWindows.title == "Show Windows" && SessionCommand.showWindows.systemImage == "macwindow.on.rectangle")
         #expect(SessionCommand.showApps.title == "Show Apps" && SessionCommand.showApps.systemImage == "square.grid.2x2")
         #expect(SessionCommand.showApps.identifier() == "show-windows")
-        #expect(SessionCommand.collapseControls.title == "Hide Controls" && SessionCommand.collapseControls.systemImage == "chevron.right.2")
+        #expect(SessionCommand.collapseControls.title == "Hide Controls" && SessionCommand.collapseControls.systemImage == "arrow.right.and.line.vertical.and.arrow.left")
     }
 
     // MARK: Workspaces

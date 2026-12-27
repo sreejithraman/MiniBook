@@ -84,6 +84,7 @@ struct PanelSwitchFace: View {
                     .accessibilityAction { choose(page) }
                     .accessibilityShowsLargeContentViewer { Label { Text(page.title(isDocked: isDocked)) } icon: { page.glyph } }
                     .accessibilityIdentifier(isDocked ? page.dockedIdentifier : page.controlIdentifier)
+                    .toolbarPosition(.page(page))
             }
         }
         .overlay {

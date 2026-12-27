@@ -9,9 +9,8 @@ import MiniBookKit
 
 /// The remote display: the Metal surface, the view that captures input over it, and status.
 ///
-/// The display is content, so it runs edge to edge under the bars. The safe area is not used for
-/// layout here; it is handed to the viewport model, which letterboxes a fitted desktop inside it so
-/// that the remote menu bar and Dock never sit under a bar.
+/// The display runs edge to edge. The viewport fits the desktop inside the safe area and
+/// the expanded toolbar. A collapsed handle floats over the desktop.
 struct RemoteDisplayStage: View {
     let session: SessionModel
     @Environment(\.displayScale) private var displayScale
@@ -25,6 +24,7 @@ struct RemoteDisplayStage: View {
         var size: CGSize
         var insets: ViewInsets
         var scale: CGFloat
+        var toolbarInColumn: Bool
     }
 
     /// Folded like a laptop the stage has the pane above the fold and nothing under it: below are
@@ -80,7 +80,7 @@ struct RemoteDisplayStage: View {
 
     /// Only the fitted picture makes room for controls. Moving the strip must never resize the
     /// remote computer's display or change the stage coordinates during a drag.
-    private func fittedInsets(size: CGSize, safe: ViewInsets, strip: ControlStripLayout, openColumn: CGFloat) -> ViewInsets {
+    private func fittedInsets(size: CGSize, safe: ViewInsets, strip: ControlStripLayout, openColumn: CGFloat) -> (picture: ViewInsets, controls: ViewInsets) {
         let ui = session.uiState
         var fit = safe
         // The side safe areas still protect the camera when the system bars disappear.
@@ -88,18 +88,12 @@ struct RemoteDisplayStage: View {
         if layoutDirection == .leftToRight { fit.right -= openColumn } else { fit.left -= openColumn }
         if ui.isPasswordEntryPresented {
             fit.bottom = PasswordEntryBar.bottomPadding(ui, inset: safe.bottom) + 50
-            return fit
+            return (fit, fit)
         }
-        guard !isDocked else { return fit }
+        guard !isDocked else { return (fit, fit) }
         fit.bottom = max(fit.bottom, bottomObstruction(safe: safe))
-        if ui.usesKeyboardToolbar || strip.isInColumn { return fit }
-        switch strip.edge {
-        case .left: fit.left = max(fit.left, strip.frame.maxX + 6)
-        case .right: fit.right = max(fit.right, size.width - strip.frame.minX + 6)
-        case .top: fit.top = strip.frame.maxY + 6
-        case .bottom: fit.bottom = size.height - strip.frame.minY + 6
-        }
-        return fit
+        if ui.usesKeyboardToolbar { return (fit, fit) }
+        return strip.fittedInsets(in: size, preserving: fit)
     }
 
     var body: some View {
@@ -122,8 +116,10 @@ struct RemoteDisplayStage: View {
             let column = column(in: size, insets: insets)
             let strip = controlStrip(in: size, safe: safe, column: column)
             let openColumn = openColumn(in: size, insets: insets, strip: strip)
+            let (pictureInsets, controls) = fittedInsets(size: size, safe: safe, strip: strip, openColumn: openColumn)
             let metrics = Metrics(
-                size: size, insets: fittedInsets(size: size, safe: safe, strip: strip, openColumn: openColumn), scale: displayScale
+                size: size, insets: pictureInsets,
+                scale: displayScale, toolbarInColumn: strip.isInColumn
             )
             ZStack {
                 ScreenHDRReader { session.windowScreenChanged(showsHDR: $0 || launchOptions.isHDRScreenOverride, screen: $1) }
@@ -160,7 +156,7 @@ struct RemoteDisplayStage: View {
                         .environment(\.layoutDirection, .leftToRight)
                 }
                 // In the picture's coordinates, so the remote pointer can reach it.
-                RemoteDragWell(session: session, surface: .device)
+                RemoteDragWell(session: session, surface: .device, controlInsets: controls)
             }
             .ignoresSafeArea(ignoredRegions, edges: ignoredEdges)
             // Out of full screen the picture keeps running under the bars, as in full screen; a
@@ -212,9 +208,9 @@ struct RemoteDisplayStage: View {
                 Group {
                     if let startup = session.sshStartup, !session.uiState.isPasswordEntryPresented {
                         SSHStartupBar(session: session, startup: startup)
-                            .padding(.leading, metrics.insets.left + 16)
-                            .padding(.trailing, max(metrics.insets.right, sideDeck) + 16)
-                            .padding(.bottom, metrics.insets.bottom + 8)
+                            .padding(.leading, (layoutDirection == .leftToRight ? controls.left : controls.right) + 16)
+                            .padding(.trailing, max(layoutDirection == .leftToRight ? controls.right : controls.left, sideDeck) + 16)
+                            .padding(.bottom, controls.bottom + 8)
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
                 }
@@ -261,7 +257,7 @@ struct RemoteDisplayStage: View {
             }
             .onChange(of: openColumn, initial: true) { _, new in session.setOpenColumn(new) }
             .onChange(of: metrics, initial: true) { _, new in
-                session.stageLayoutChanged(size: new.size, safeArea: new.insets, deviceScale: new.scale)
+                session.stageLayoutChanged(size: new.size, safeArea: new.insets, deviceScale: new.scale, toolbarInColumn: new.toolbarInColumn)
             }
         }
         // The keyboard must not resize the stage; the viewport model slides the desktop instead.

@@ -13,6 +13,8 @@ struct ZoomControl: View {
     /// The toolbar's, along which the finger slides.
     let space: NamedCoordinateSpace
     let length: CGFloat
+    /// From the start of the track to the handle, while collapsed.
+    var handleOffset: CGFloat?
     var vertical = false
     @Binding var slider: ZoomSlider?
     @Binding var isPressed: Bool
@@ -39,7 +41,7 @@ struct ZoomControl: View {
     private var isEnabled: Bool { session.externalDisplayMode != .externalOnly }
 
     private func follow(_ phase: PressAndSlide.Phase, _ location: CGPoint) {
-        let position = vertical ? location.y : location.x
+        let position = (vertical ? location.y : location.x) + (handleOffset ?? 0)
         switch phase {
         case .tapped:
             session.toggleZoom()
@@ -49,7 +51,8 @@ struct ZoomControl: View {
             // In the laptop row, leave room for the value before the track.
             let leading = isLaptopRow ? max(near, min(128, position - 32)) : near
             slider = ZoomSlider(pressedAt: position, fraction: session.zoomFraction,
-                                fitEnd: vertical ? far : leading, limitEnd: vertical ? near : far)
+                                fitEnd: vertical ? far : leading, limitEnd: vertical ? near : far,
+                                fingerRange: handleOffset == nil ? nil : 0...length)
             ZoomTip().invalidate(reason: .actionPerformed)
         case .moved:
             guard let slider else { return }
@@ -86,7 +89,7 @@ private struct ZoomGlyph: View {
             .accessibilityValue(session.zoomTitle)
             .accessibilityHint("Press and slide to zoom at the pointer. Double-tap to see the whole desktop or go back to the last zoom.")
             .accessibilityAdjustableAction { direction in
-                session.zoomFromTrackpad(to: session.uiState.viewport.scale * (direction == .increment ? 1.25 : 0.8))
+                session.stepZoom(increasing: direction == .increment)
             }
             .accessibilityAction { session.toggleZoom() }
             .accessibilityAction(named: "Scale to Fit") { session.setScaleToFit(true) }
