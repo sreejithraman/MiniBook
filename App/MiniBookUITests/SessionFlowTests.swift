@@ -572,6 +572,39 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "one tap brings it back")
     }
 
+    /// The iOS keyboard repeats a held Delete, and leaves what is typed as it is.
+    @MainActor
+    func testAHeldDeleteRepeatsAndTypingStaysVerbatim() {
+        let app = XCUIApplication.minibook(autoConnect: true)
+        app.remoteDisplay.waitToExist()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        app.showInputPanel("System Keyboard")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+        let verbatim = "Teh  cafe's -- \"é\" 😀日本"
+        app.typeText(verbatim)
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “\(verbatim)”, 0 key presses"), "\(app.remoteDisplay.value ?? "")")
+        let delete = app.keyboards.keys["delete"].firstMatch.waitToExist()
+        func count() -> Int {
+            (app.remoteDisplay.value as? String ?? "").firstMatch(of: /(\d+) deletes/).flatMap { Int($0.1) } ?? 0
+        }
+        delete.tap()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 deletes,"))
+        delete.press(forDuration: 1.4)
+        let first = count()
+        XCTAssertGreaterThan(first, 2)
+        delete.press(forDuration: 3)
+        let released = count()
+        XCTAssertGreaterThan(released - first, first - 1)
+        XCTAssertGreaterThan(released, 8)
+        // No other key should be needed to stop it.
+        let extra = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in count() > released }, object: nil)
+        extra.isInverted = true
+        wait(for: [extra], timeout: 1)
+        XCTAssertEqual(count(), released)
+        app.typeText("ok")
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "日本ok”, \(released) key presses"), "\(app.remoteDisplay.value ?? "")")
+    }
+
     @MainActor
     func testKeyboardAccessory() {
         let app = XCUIApplication.minibook(autoConnect: true)

@@ -50,6 +50,26 @@ import Testing
     }
 
     @Test(arguments: [SessionModel.TouchSurface.stage, .deck])
+    func aFlickCannotMoveHyprlandsFocusWhileTextIsBeingComposed(surface: SessionModel.TouchSurface) async throws {
+        var scenario = fastScenario()
+        scenario.desktopEnvironment = .hyprland
+        let fixture = try Fixture([scenario])
+        let model = try await trackpadModel(fixture)
+        defer { model.disconnect() }
+        flick(model, on: surface)
+        #expect(!hasStopped(model))
+        let revision = model.inputRevision
+        model.beginComposingText()
+        var marked = "かな"
+        model.takeMarkedText = {
+            defer { marked = "" }
+            return marked
+        }
+        try await waitUntil { hasStopped(model) }
+        #expect(model.inputRevision == revision && marked == "かな")
+    }
+
+    @Test(arguments: [SessionModel.TouchSurface.stage, .deck])
     func aShortcutStopsThePointerAndStaysDownForItsWholePress(surface: SessionModel.TouchSurface) async throws {
         let clock = StillClock(runs: true) { $0 == Shortcut.holdDuration ? .held : .usual }
         var fixture = try Fixture()
@@ -67,6 +87,28 @@ import Testing
         try await clock.runOut(Shortcut.holdDuration)
         try await waitUntil { session.receivedInput.compactMap(\.key).count == 4 }
         #expect(session.receivedInput.compactMap(\.key) == copy.events.compactMap(\.key))
+    }
+
+    @Test(arguments: [false, true]) func theFirstDeleteStopsAnEarlierFlick(onMonitor: Bool) async throws {
+        var scenario = fastScenario()
+        scenario.desktopEnvironment = .hyprland
+        let fixture = try Fixture([scenario])
+        let model = try await trackpadModel(fixture)
+        defer { model.disconnect() }
+        if onMonitor {
+            model.externalScreenChanged(ExternalScreen(size: ViewSize(width: 1920, height: 1080), scale: 1), preferredMode: .externalOnly)
+        }
+        model.setInputPanel(.systemKeyboard)
+        flick(model)
+        #expect(!hasStopped(model))
+        let session = fixture.backend.sessions[0]
+        let before = session.receivedInput.count
+        model.deleteBackward()
+        try await waitUntil { hasStopped(model) }
+        model.deleteBackward()
+        let sent = session.receivedInput.dropFirst(before)
+        #expect(sent.compactMap(\.pointer).isEmpty)
+        #expect(sent.compactMap(\.key).map(\.phase) == [.down, .up, .down, .up])
     }
 
     @Test func openingTheKeyboardEndsIt() async throws {

@@ -156,9 +156,10 @@ public struct SessionWindowID: Sendable, Hashable, Codable {
 
 /// Counts of what a session has sent to the remote machine.
 public struct InputTally: Sendable, Hashable {
-    /// The most recent characters typed, as text or as character keys.
+    /// The most recent characters typed, as text or as character keys. For tests.
     public private(set) var typed = ""
     public private(set) var keyPresses = 0
+    public private(set) var deletes = 0
     public private(set) var clicks = 0
     public private(set) var secondaryClicks = 0
     public private(set) var scrolls = 0
@@ -171,13 +172,15 @@ public struct InputTally: Sendable, Hashable {
 
     public init() {}
 
-    mutating func note(_ event: InputEvent) {
+    mutating func note(_ event: InputEvent, withText: Bool) {
         switch event {
         case .text(let text):
+            guard withText else { break }
             typed = String((typed + text).suffix(64))
         case .key(let key) where key.phase == .down:
             keyPresses += 1
-            if key.key?.modifier == nil, !key.modifiers.hasCommand, !key.modifiers.hasControl, let characters = key.characters {
+            if key.key == .deleteBackward { deletes += 1 }
+            if withText, key.key?.modifier == nil, !key.modifiers.hasCommand, !key.modifiers.hasControl, let characters = key.characters {
                 typed = String((typed + characters).suffix(64))
             }
         case .pointer(let pointer):

@@ -163,14 +163,25 @@ private func centre(_ rect: PixelRect) -> PixelPoint {
     }
 
     @Test func theSessionsOwnPointerWaitsWhileADragHoldsTheRemoteButton() async throws {
-        let fixture = try Fixture()
+        var scenario = fastScenario()
+        scenario.desktopEnvironment = .hyprland
+        let fixture = try Fixture([scenario])
         let model = try await fixture.connectedModel()
         let session = fixture.backend.sessions[0]
         #expect(model.fileDrags.dragMoved(names: ["a.txt"], to: ViewPoint(x: 200, y: 150)) == .copy)
+        let revision = model.inputRevision
+        var marked = "かな"
+        model.takeMarkedText = {
+            defer { marked = "" }
+            return marked
+        }
+        model.pointerMoved(to: ViewPoint(x: 110, y: 100))
+        #expect(marked == "かな" && model.inputRevision == revision)
         // A click from here would let go of the button the remote machine's drag hangs on.
         model.pointerButtons(.primary, at: ViewPoint(x: 100, y: 100))
         model.pointerButtons([], at: ViewPoint(x: 100, y: 100))
         #expect(session.receivedInput.compactMap(\.pointer).isEmpty)
+        #expect(marked == "かな" && model.inputRevision == revision)
         model.fileDrags.dragExited()
         model.pointerButtons(.primary, at: ViewPoint(x: 100, y: 100))
         model.pointerButtons([], at: ViewPoint(x: 100, y: 100))

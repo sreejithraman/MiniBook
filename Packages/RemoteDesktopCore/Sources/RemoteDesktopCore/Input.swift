@@ -390,5 +390,11 @@ public enum InputEvent: Sendable, Hashable {
 /// to the remote machine in the order `send` was called. Implementations may coalesce consecutive
 /// pointer moves that carry the same button state.
 public protocol InputSink: Sendable {
+    /// Input waiting for the desktop to be ready after login or a display change.
+    var hasHeldInput: Bool { get }
     func send(_ event: InputEvent)
+}
+
+extension InputSink {
+    public var hasHeldInput: Bool { false }
 }

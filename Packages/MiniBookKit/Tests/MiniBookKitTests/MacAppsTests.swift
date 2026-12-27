@@ -780,6 +780,35 @@ import Testing
         session.receivedInput.map { if case .text(let text) = $0 { text } else { "" } }.joined()
     }
 
+    @Test func theSameLockReportedTwiceLeavesNewCompositionAlone() async throws {
+        let scripted = ScriptedMac()
+        scripted.change { $0.isLocked = true }
+        let fixture = try Self.fixture(ssh: scripted)
+        let model = try await showingApps(fixture)
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        try await waitUntil { model.isLockedAtItsScreen }
+        var mark: String? = "か"
+        model.takeMarkedText = {
+            defer { mark = nil }
+            return mark
+        }
+        let locked = model.inputRevision
+        session.simulateNotice(.remoteScreenLocked(true))
+        try await waitUntil { model.isRemoteScreenLocked }
+        #expect(model.inputRevision == locked && mark != nil)
+        scripted.change { $0.isLocked = false }
+        try await waitUntil { !model.isLockedAtItsScreen }
+        #expect(model.inputRevision > locked && mark == nil)
+        mark = "な"
+        let unlocked = model.inputRevision
+        session.simulateNotice(.remoteScreenLocked(false))
+        try await waitUntil { !model.isRemoteScreenLocked }
+        #expect(model.inputRevision == unlocked && mark == "な")
+        model.pressKey(.tab)
+        #expect(typed(session) == "な")
+    }
+
     /// Screen Sharing alone doesn't say so.
     @Test func aMacFoundLockedOverTheAppsConnectionIsOfferedThePassword() async throws {
         let scripted = ScriptedMac()
@@ -1139,6 +1168,121 @@ import Testing
         #expect(!scripted.current.asked.contains { $0.contains("terminate") })
     }
 
+    @Test(arguments: [false, true]) func loginPasswordFinishesBeforeAnAppChange(cancelled: Bool) async throws {
+        let scripted = ScriptedMac(), hold = Mutex(false), asking = Mutex(false)
+        let (model, fixture, _) = try await showingApps { command in
+            if command == MacCommand.console.commandLine, hold.withLock({ $0 }) {
+                asking.withLock { $0 = true }
+                while hold.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(10)) }
+            }
+            return scripted.run(command)
+        }
+        defer { hold.withLock { $0 = false }; model.disconnect() }
+        model.macDesk.beginWatching()
+        defer { model.macDesk.endWatching() }
+        try await waitUntil { model.frontApp != nil && model.hasLoginPassword }
+        let front = try #require(model.frontApp?.id)
+        let command = MacCommand.hide(front).commandLine
+        hold.withLock { $0 = true }
+        model.pasteLoginPassword()
+        try await waitUntil { asking.withLock { $0 } && model.isAnsweringUnlockOffer }
+        model.hideApp(front)
+        #expect(model.frontApp?.id == front && model.banner?.title == "Waiting for Text")
+        if cancelled { model.pressKey(.tab) }
+        hold.withLock { $0 = false }
+        try await waitUntil { !model.isAnsweringUnlockOffer }
+        _ = await model.macDesk.look()
+        #expect(!scripted.current.asked.contains(command))
+        #expect(model.inputTally.passwords == (cancelled ? 0 : 1))
+        #expect(model.inputTally.typed.isEmpty)
+        #expect(typed(fixture.backend.sessions[0]).isEmpty == cancelled)
+        model.hideApp(front)
+        _ = await model.macDesk.look()
+        #expect(scripted.current.asked.filter { $0 == command }.count == 1)
+    }
+
+    enum SpeechEnd: CaseIterable { case stopped, cancelled, failed, timeout }
+
+    @Test(arguments: SpeechEnd.allCases) func hideWaitsForDictationToEnd(_ end: SpeechEnd) async throws {
+        let scripted = ScriptedMac(), engine = ManualDictation()
+        var fixture = try Self.fixture(ssh: scripted)
+        fixture.dictation = engine
+        let model = try await showingApps(fixture)
+        defer { model.disconnect() }
+        model.macDesk.beginWatching()
+        defer { model.macDesk.endWatching() }
+        try await waitUntil { model.frontApp != nil }
+        let front = try #require(model.frontApp?.id)
+        let command = MacCommand.hide(front).commandLine
+        model.startDictation()
+        model.hideApp(front)
+        #expect(model.isDictating && model.frontApp?.id == front && model.banner?.title == "Waiting for Text")
+        if end == .cancelled {
+            model.stopDictation()
+        } else {
+            engine.send(.listening)
+            try await waitUntil { model.dictation?.phase == .listening }
+            model.hideApp(front)
+            #expect(model.banner?.message == "Stop dictation, then try again." && engine.finishes == 0)
+            model.stopDictation()
+            model.hideApp(front)
+            #expect(model.banner?.message == "Wait for dictation to finish, then try again.")
+            switch end {
+            case .failed: engine.end(throwing: .interrupted)
+            case .stopped:
+                engine.send(.segment(DictationSegment("last", isFinal: true, start: 0, end: 1)))
+                engine.end()
+            case .timeout, .cancelled: break
+            }
+        }
+        try await waitUntil { !model.isDictating }
+        if end == .failed { #expect(model.dictation?.phase == .failed(.interrupted)) }
+        #expect(model.banner?.title != "Waiting for Text")
+        engine.send(.segment(DictationSegment("late", isFinal: true, start: 1, end: 2)))
+        _ = await model.macDesk.look()
+        #expect(!scripted.current.asked.contains(command))
+        #expect(typed(fixture.backend.sessions[0]) == (end == .stopped ? "last" : ""))
+        model.hideApp(front)
+        _ = await model.macDesk.look()
+        #expect(scripted.current.asked.filter { $0 == command }.count == 1)
+    }
+
+    @Test(arguments: [MacShortcut.hide, .quit], [true, false])
+    func anAppStaysInFrontWhileAPasteHoldsTyping(_ shortcut: MacShortcut, succeeds: Bool) async throws {
+        let scripted = ScriptedMac()
+        let fixture = try Self.fixture(ssh: scripted)
+        let model = try await showingApps(fixture)
+        defer { model.disconnect() }
+        model.macDesk.beginWatching()
+        defer { model.macDesk.endWatching() }
+        try await waitUntil { model.frontApp != nil }
+        let front = try #require(model.frontApp?.id)
+        let sync = HeldClipboard(succeeds: succeeds)
+        model.clipboard.connected(sync, isEncrypted: true)
+        model.paste("first", changeCount: nil)
+        try await waitUntil { sync.isHoldingASend }
+        model.insertText("rest")
+        let before = model.inputRevision
+        let command = (shortcut == .hide ? MacCommand.hide(front) : MacCommand.quit(front)).commandLine
+        model.perform(shortcut)
+        if shortcut == .hide { model.hideApp(front) } else { model.quitApp(front) }
+        _ = await model.macDesk.look()
+        #expect(model.inputRevision == before && scripted.current.front == front)
+        #expect(model.banner?.kind == .information && !scripted.current.asked.contains(command))
+        #expect(scripted.current.apps.contains { $0.id == front && !$0.isHidden })
+        #expect(model.banner?.message == "Wait for typing or pasting to finish, then try again.")
+        sync.finishSend()
+        let session = fixture.backend.sessions[0]
+        try await waitUntil { session.receivedInput.last == .text("rest") }
+        #expect(keys(session).contains(.v) == succeeds)
+        if !succeeds { #expect(model.banner?.title == "Couldn’t Paste") }
+        #expect(!scripted.current.asked.contains(command))
+        model.perform(shortcut)
+        _ = await model.macDesk.look()
+        #expect(!scripted.current.apps.contains { $0.id == front && !$0.isHidden })
+        #expect(scripted.current.asked.filter { $0 == command }.count == 1)
+    }
+
     /// Hide and Quit go to the app shown in front, and never as keys to one the Mac brought forward meanwhile.
     @Test func hideAndQuitNeverFallBackToKeysWhileTheAppsAreShown() async throws {
         let scripted = ScriptedMac()
@@ -1316,8 +1460,19 @@ import Testing
         // The Mac's own settings leave no way there, which only a banner can tell.
         scripted.change { ($0.canStep, $0.followsApps) = (false, false) }
         try await waitUntil { model.macDesk.map != nil }
+        let revision = model.inputRevision
+        var marked = "かな"
+        model.takeMarkedText = {
+            defer { marked = "" }
+            return marked
+        }
+        model.goToSpace(1)
+        try await waitUntil { model.macDesk.destination == nil }
+        #expect(model.inputRevision == revision && marked == "かな")
         model.goToSpace(4)
         try await waitUntil { model.banner?.title == "Space Shortcuts Are Off" }
+        #expect(model.inputRevision == revision && marked == "かな")
+        model.takeMarkedText = nil
         scripted.change { ($0.canStep, $0.followsApps) = (true, true) }
         // Nor do the keys take over where the Mac stops answering on the way.
         try await waitUntil { model.canPerform(.quit) && model.macDesk.map != nil }

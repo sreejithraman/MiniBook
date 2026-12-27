@@ -442,6 +442,28 @@ private func until(_ what: String, timeout: Duration = .seconds(30), _ condition
         await session.disconnect()
     }
 
+    @Test func inputDuringTheFlushFollowsAllHeldKeys() async throws {
+        let transport = ScriptedTransport { end, _ in ScriptedServer(end: end, version: "RFB 003.889\n") }
+        var backend = VNCBackend()
+        backend.inputSettlingTimeForMacs = .seconds(3600)
+        let session = try await backend.connect(ConnectionRequest(transport: transport, prompts: StaticPromptHandler(username: "", password: "")))
+        let core = try #require(session.input as? VNCSessionCore)
+        let server = transport.latest
+        session.input.send(.key(KeyEvent(key: .a, characters: "a", charactersIgnoringModifiers: "a", phase: .down)))
+        core.shared.withLock { state in
+            state.heldInput.insert({ [weak core] _ in
+                #expect(core?.hasHeldInput == true)
+                core?.send(.text("b"))
+                _ = core?.setSuspended(true)
+            }, at: 0)
+        }
+        core.sendHeldInput()
+        await until("the held press, later typing and suspension release") { server.recorded.withLock { $0.keys.count >= 4 } }
+        #expect(server.recorded.withLock { $0.keys }.map(\.keysym) == [0x61, 0x62, 0x62, 0x61])
+        #expect(!session.input.hasHeldInput)
+        await session.disconnect()
+    }
+
     /// A Mac drops input for a while after a login; input from then is held and sent in order.
     @Test func inputToAMacWaitsUntilItListens() async throws {
         let transport = ScriptedTransport { end, _ in ScriptedServer(end: end, version: "RFB 003.889\n") }
@@ -451,7 +473,8 @@ private func until(_ what: String, timeout: Duration = .seconds(30), _ condition
         let session = try await backend.connect(ConnectionRequest(transport: transport, prompts: StaticPromptHandler(username: "", password: "")))
         let server = transport.latest
         session.input.send(.text("ab"))
-        await until("the held keys") { server.recorded.withLock { $0.keys.count >= 4 } }
+        await until("the held keys") { server.recorded.withLock { $0.keys.count >= 4 } && !session.input.hasHeldInput }
+        #expect(!session.input.hasHeldInput)
         #expect(ContinuousClock.now - started >= .milliseconds(400))
         #expect(server.recorded.withLock { $0.keys }.map(\.keysym) == [0x61, 0x61, 0x62, 0x62])
         await session.disconnect()
@@ -460,6 +483,7 @@ private func until(_ what: String, timeout: Duration = .seconds(30), _ condition
         backend.inputSettlingTimeForMacs = .seconds(3600)
         let waiting = try await backend.connect(ConnectionRequest(transport: transport, prompts: StaticPromptHandler(username: "", password: "")))
         waiting.input.send(.text("ab"))
+        #expect(waiting.input.hasHeldInput)
         try await #require(waiting.capabilities.clipboard.value).sendToRemote([ClipboardItem(text: "copied after")])
         await until("the copy") { transport.latest.recorded.withLock { !$0.clipboard.isEmpty } }
         #expect(transport.latest.recorded.withLock { $0.keys }.isEmpty, "input reached a Mac that would have dropped it")

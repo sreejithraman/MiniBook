@@ -98,6 +98,49 @@ import Testing
         observer.disconnect()
     }
 
+    @Test(arguments: [true, false]) func applicationsCannotOvertakeAPaste(succeeds: Bool) async throws {
+        let fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        let sync = HeldClipboard(succeeds: succeeds)
+        model.clipboard.connected(sync, isEncrypted: true)
+        model.paste("first", changeCount: nil)
+        try await waitUntil { sync.isHoldingASend }
+        model.insertText("rest")
+        #expect(model.run(.remoteAction(.launchpad)) == .disabled)
+        sync.finishSend()
+        try await waitUntil { session.receivedInput.last == .text("rest") }
+        #expect(session.performedActions.isEmpty)
+        var marked = "か"
+        model.takeMarkedText = {
+            defer { marked = "" }
+            return marked
+        }
+        #expect(model.run(.remoteAction(.launchpad)) == .disabled)
+        #expect(session.receivedInput.last == .text("か"))
+        #expect(model.run(.remoteAction(.launchpad)) == .done)
+        try await waitUntil { !session.performedActions.isEmpty }
+        #expect(session.performedActions == [.launchpad])
+    }
+
+    @Test func reconnectionCancelsCompositionBeforeAnyMoreInput() async throws {
+        let fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        var marked = "かな"
+        model.takeMarkedText = {
+            defer { marked = "" }
+            return marked
+        }
+        let revision = model.inputRevision
+        fixture.backend.sessions[0].simulateDisconnect(.connectionLost(detail: ""))
+        try await waitUntil { fixture.backend.attempts == 2 && model.phase == .connected }
+        #expect(marked.isEmpty && model.inputRevision > revision)
+        model.insertText("new")
+        #expect(model.inputTally.typed == "new")
+    }
+
     @Test func trackpadZoomFollowsThePointerWithoutSendingInput() async throws {
         let fixture = try Fixture()
         let model = try await fixture.connectedModel()

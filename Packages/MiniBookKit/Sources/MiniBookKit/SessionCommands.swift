@@ -890,7 +890,7 @@ extension SessionModel {
             showDesktopOnly()
         case .pictureInPicture: togglePictureInPicture()
         case .highDynamicRange: setHDREnabled(!isOn(.highDynamicRange))
-        case .remoteAction(let action): perform(action)
+        case .remoteAction(let action): if !perform(action) { return .disabled }
         case .curtain: setCurtained(!features.isCurtained)
         case .gestureGuide: setPresentedTool(.gestureGuide)
         case .editToolbar: setPresentedTool(.toolbarEditor)
