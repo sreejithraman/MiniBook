@@ -192,6 +192,44 @@ import Testing
         #expect(stage(collapsed: false).scale == actual.scale)
     }
 
+    @Test func movingOrCollapsingTheToolbarKeepsAManualZoomBelowTheNewFit() async throws {
+        let model = try await Fixture([.highPerformance]).connectedModel()
+        defer { model.disconnect() }
+        let size = CGSize(width: 390, height: 844)
+        func stage(_ edge: DisplayEdge, collapsed: Bool) -> ViewportModel {
+            let strip = ControlStripLayout(bounds: ControlStripLayout.bounds(in: size, safe: .zero), position: .init(edge: edge),
+                                           collapsed: collapsed, contents: ToolbarContents())
+            model.stageLayoutChanged(size: size, safeArea: strip.fittedInsets(in: size, preserving: .zero), deviceScale: 3)
+            return model.uiState.viewport
+        }
+        let before = stage(.left, collapsed: false)
+        let scale = before.fitScale * 1.1
+        model.zoomFromTrackpad(to: scale)
+        #expect(model.uiState.viewport.scale == scale)
+        let collapsed = stage(.left, collapsed: true)
+        #expect(scale < collapsed.minimumScale)
+        #expect(collapsed.mode == .free && collapsed.scale == scale)
+        for factor in [1, 0.99, 1.01, 1.06] {
+            var pinched = collapsed
+            pinched.zoom(by: factor, around: pinched.availableRect.center)
+            pinched.settle()
+            #expect(pinched.scale == scale * max(1, factor))
+            #expect(pinched.mode == .free)
+        }
+        var resized = collapsed
+        resized.contentSize = .init(width: 1920, height: 1080)
+        #expect(resized.scale == resized.minimumScale)
+        #expect(stage(.left, collapsed: false).scale == scale)
+        #expect(stage(.bottom, collapsed: false).scale == scale)
+        model.setZoomMode(.fit)
+        #expect(model.uiState.viewport.scale == collapsed.fitScale)
+        model.zoomFromTrackpad(to: collapsed.fitScale * 1.2)
+        #expect(model.uiState.viewport.scale == collapsed.fitScale * 1.2)
+        model.zoomFromTrackpad(to: scale)
+        #expect(model.uiState.viewport.mode == .fit)
+        #expect(model.uiState.viewport.scale == collapsed.fitScale)
+    }
+
     @Test(arguments: [true, false])
     func theDuoColumnLeavesTheFloatingPreferenceAlone(_ collapsed: Bool) throws {
         let fixture = try Fixture()
