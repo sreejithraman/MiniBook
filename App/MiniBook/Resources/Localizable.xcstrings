@@ -34,8 +34,6 @@
     "%lld transfers, %@ done" : {},
     "1 transfer failed" : {},
     "1 transfer, %@ done" : {},
-    "22" : {},
-    "5900" : {},
     "^[%lld more window](inflect: true)" : {},
     "^[%lld more window](inflect: true) on Workspace %lld" : {},
     "^[%lld window](inflect: true)" : {},

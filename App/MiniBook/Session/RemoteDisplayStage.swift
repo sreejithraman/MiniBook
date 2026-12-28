@@ -473,7 +473,7 @@ private struct StageStatus: View {
                 .accessibilityLabel("Resuming")
                 .accessibilityIdentifier("session-resuming")
                 .padding(.trailing, trailingClearance)
-        case .reconnecting, .connected where session.isRecovering:
+        case .reconnecting where session.isRecovering, .connected where session.isRecovering:
             dimmed {
                 ProgressView().controlSize(.large)
                 heading(String(localized: "Reconnecting…"))
