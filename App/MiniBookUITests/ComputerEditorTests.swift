@@ -166,6 +166,28 @@ final class ComputerEditorTests: XCTestCase {
         XCTAssertFalse(away.exists, "nothing was saved")
     }
 
+    /// The question Cancel asks gives the draft back as it was, with the caret where it was in the text.
+    @MainActor
+    func testKeepEditingReturnsTheCaret() {
+        let app = XCUIApplication.minibook()
+        edit("Studio Mac", in: app)
+        for (identifier, position) in [("address", 0.8), ("name", 0.88)] {
+            let field = app.textFields[identifier].waitToExist()
+            // Between two words of its text, which is trailing.
+            field.coordinate(withNormalizedOffset: CGVector(dx: position, dy: 0.5)).tap()
+            app.typeText("1")
+            let marked = field.value as? String ?? ""
+            XCTAssertTrue(marked.contains("1") && !marked.hasPrefix("1") && !marked.hasSuffix("1"), marked)
+
+            app.titleBarButton("Cancel").tap()
+            let keepEditing = app.buttons["Keep Editing"].waitToExist()
+            keepEditing.tap()
+            XCTAssertTrue(keepEditing.waitForNonExistence(timeout: 5))
+            app.typeText("2")
+            XCTAssertEqual(field.value as? String, marked.replacingOccurrences(of: "1", with: "12"))
+        }
+    }
+
     /// What is entered before a tunnel is turned on is saved with it, though a tunnel doesn’t use it.
     @MainActor
     func testANewComputersAwayAddressReturnsAfterATunnel() throws {

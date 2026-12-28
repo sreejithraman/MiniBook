@@ -247,6 +247,7 @@ struct SSHKeyFormView: View {
             } message: {
                 Text(isNew ? "The new key won’t be created." : "The key won’t be imported.")
             }
+            .restoresSelection(after: confirmsDiscard)
         }
         .interactiveDismissDisabled(model.isSaving || model.hasDraft)
         .holdsUnsavedWork(model.isSaving || model.hasDraft)

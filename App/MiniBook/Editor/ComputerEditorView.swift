@@ -30,9 +30,6 @@ struct ComputerEditorView: View {
     @FocusState private var focus: Field?
     /// Someone types in the away address, also while an alert has the focus. It stays where it is as long.
     @State private var isTypingAwayAddress = false
-    @State private var awaySelection: TextSelection?
-    /// What to select again in the away address once an alert gives the focus back.
-    @State private var interruptedSelection: TextSelection?
     /// Counts the times the away address was to be scrolled into view.
     @State private var awayAddressReveals = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -102,17 +99,11 @@ struct ComputerEditorView: View {
             .onChange(of: focus) { _, field in
                 // A password only the owner can read is shown once they agree to it.
                 if field == .password, model.isPasswordLocked { Task { await model.unlockPasswords() } }
-                if field == .awayAddress, let selection = interruptedSelection {
-                    awaySelection = selection
-                    interruptedSelection = nil
-                }
                 // Not in the same update: one in which another field takes the focus shows without animation.
                 Task { placeAwayAddress() }
             }
             .onChange(of: showsConnection) { placeAwayAddress() }
-            .onChange(of: showsAlert) { _, isShown in
-                if isShown { interruptedSelection = focus == .awayAddress ? awaySelection : nil }
-            }
+            .restoresSelection(after: showsAlert)
         }
         .interactiveDismissDisabled(model.hasChanges)
         .holdsUnsavedWork(model.hasChanges)
@@ -186,7 +177,7 @@ struct ComputerEditorView: View {
                 explanation: "MiniBook tries this address, such as a Tailscale or VPN name, if the first one doesn’t respond."
             ) {
                 FieldRow("Away Address") {
-                    TextField("Away Address", text: $model.awayAddress, selection: $awaySelection, prompt: Text("Optional"))
+                    TextField("Away Address", text: $model.awayAddress, prompt: Text("Optional"))
                         .textContentType(.URL)
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
@@ -201,7 +192,6 @@ struct ComputerEditorView: View {
             if let name = model.suggestedFullAwayName {
                 tailscaleSuggestion("Use Full Tailscale Name", name: name) {
                     model.awayAddress = name
-                    awaySelection = TextSelection(insertionPoint: name.endIndex)
                     awayAddressReveals += 1
                 }
             }
