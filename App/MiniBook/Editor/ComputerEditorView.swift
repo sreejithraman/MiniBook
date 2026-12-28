@@ -31,6 +31,7 @@ struct ComputerEditorView: View {
 
     private enum Field: Hashable {
         case address
+        case awayAddress
         case password
     }
 
@@ -86,8 +87,8 @@ struct ComputerEditorView: View {
                 // A password only the owner can read is shown once they agree to it.
                 if field == .password, model.isPasswordLocked { Task { await model.unlockPasswords() } }
             }
-            .onChange(of: showsConnection) { _, isOpen in
-                if !isOpen { withAnimation { model.settleAwayAddress() } }
+            .onChange(of: showsConnection || focus == .awayAddress) { _, isNeeded in
+                if !isNeeded { withAnimation { model.settleAwayAddress() } }
             }
         }
         .interactiveDismissDisabled(model.hasChanges)
@@ -152,6 +153,7 @@ struct ComputerEditorView: View {
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                        .focused($focus, equals: .awayAddress)
                         .foregroundStyle(model.isAwayAddressValid ? .primary : Color.errorText)
                         .accessibilityValue(model.isAwayAddressValid ? model.awayAddress : String(localized: "\(model.awayAddress), Invalid"))
                         .accessibilityIdentifier("away-address")
@@ -282,35 +284,44 @@ struct ComputerEditorView: View {
         }
     }
 
-    private var connection: some View {
+    /// The rows follow the group rather than being in it, so that closing it leaves the away address, with
+    /// its focus and caret, for as long as someone types in it.
+    @ViewBuilder private var connection: some View {
         DisclosureGroup(isExpanded: $showsConnection) {
-            if !model.showsAwayAddressBelowAddress { awayAddress }
-            // The protocol is detected on connecting, as Screen Sharing does. Modes are a Mac's:
-            // a computer found to be another VNC server has none.
-            if !model.configuration.isKnownVNCServer {
-                ExplainedRow(explanation: model.isTunnelEnabled ? "An SSH tunnel uses Standard mode. Your choice returns when you turn the tunnel off." : nil) {
-                    Picker("Mode", selection: modeBinding) {
-                        ForEach(ComputerConfiguration.Mode.allCases, id: \.self) { mode in
-                            Text(mode.title).tag(mode)
-                        }
-                    }
-                    .disabled(model.isTunnelEnabled)
-                }
-            }
-            ExplainedRow(problem: model.portProblem) {
-                FieldRow("Port") {
-                    TextField("Port", text: $model.portText, prompt: Text(verbatim: "5900"))
-                        .keyboardType(.numberPad)
-                        .foregroundStyle(model.isPortValid ? .primary : Color.errorText)
-                        // Not by colour alone.
-                        .accessibilityValue(model.isPortValid ? model.portText : String(localized: "\(model.portText), Invalid"))
-                        .accessibilityIdentifier("port")
-                }
-            }
-            Toggle("View Only", isOn: $model.configuration.observeOnly)
         } label: {
             SummaryLabel("Connection", problem: hasConnectionProblem ? String(localized: "Check settings") : nil)
         }
+        Group {
+            if !model.showsAwayAddressBelowAddress, showsConnection || focus == .awayAddress { awayAddress }
+            if showsConnection { connectionSettings }
+        }
+        .padding(.leading, 20)
+    }
+
+    @ViewBuilder private var connectionSettings: some View {
+        // The protocol is detected on connecting, as Screen Sharing does. Modes are a Mac's:
+        // a computer found to be another VNC server has none.
+        if !model.configuration.isKnownVNCServer {
+            ExplainedRow(explanation: model.isTunnelEnabled ? "An SSH tunnel uses Standard mode. Your choice returns when you turn the tunnel off." : nil) {
+                Picker("Mode", selection: modeBinding) {
+                    ForEach(ComputerConfiguration.Mode.allCases, id: \.self) { mode in
+                        Text(mode.title).tag(mode)
+                    }
+                }
+                .disabled(model.isTunnelEnabled)
+            }
+        }
+        ExplainedRow(problem: model.portProblem) {
+            FieldRow("Port") {
+                TextField("Port", text: $model.portText, prompt: Text(verbatim: "5900"))
+                    .keyboardType(.numberPad)
+                    .foregroundStyle(model.isPortValid ? .primary : Color.errorText)
+                    // Not by colour alone.
+                    .accessibilityValue(model.isPortValid ? model.portText : String(localized: "\(model.portText), Invalid"))
+                    .accessibilityIdentifier("port")
+            }
+        }
+        Toggle("View Only", isOn: $model.configuration.observeOnly)
     }
 
     /// Something in the section is wrong, which it says while closed.

@@ -112,6 +112,51 @@ final class ComputerEditorTests: XCTestCase {
         XCTAssertEqual(away.waitToExist().value as? String, "studio.example.net", "saved")
     }
 
+    /// Closing Connection leaves the field where it is, with its caret, for as long as someone types in it.
+    @MainActor
+    func testTheAwayAddressMovesOnlyOnceItIsLeft() {
+        let app = XCUIApplication()
+        // With animations, which UI-test mode turns off.
+        app.launchArguments = ["-MiniBookScenario", "hp"]
+        app.launch()
+        edit("Studio Mac", in: app)
+        let connection = app.buttons["Connection"]
+        for _ in 0..<3 where !connection.exists || !connection.isHittable { app.swipeUp() }
+        connection.waitToExist().tap()
+        let fields = app.textFields.matching(identifier: "away-address")
+        let away = fields.firstMatch.waitToExist()
+        away.tap()
+        away.typeText("studio.example.net")
+        // Somewhere in its text, which is trailing.
+        away.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)).tap()
+        app.typeText("1")
+        let marked = away.value as? String ?? ""
+        XCTAssertTrue(marked.contains("1") && !marked.hasSuffix("1"), marked)
+
+        connection.tap()
+        XCTAssertTrue(app.textFields["port"].waitForNonExistence(timeout: 5), "Connection closed")
+        app.typeText("2")
+        XCTAssertEqual(away.value as? String, marked.replacingOccurrences(of: "1", with: "12"), "the caret stays where it was")
+        XCTAssertEqual(fields.count, 1)
+        app.typeText(" ")
+        XCTAssertTrue(app.staticTexts["Enter a host name or IP address."].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.titleBarButton("Save").isEnabled)
+        app.typeText(XCUIKeyboardKey.delete.rawValue)
+        XCTAssertTrue(app.titleBarButton("Save").isEnabled)
+
+        app.textFields["username"].tap()
+        XCTAssertTrue(app.textFields["name"].waitForExistence(timeout: 5))
+        XCTAssertLessThan(away.waitToExist().frame.minY, app.textFields["name"].frame.minY, "it moves below the address")
+        XCTAssertEqual(fields.count, 1)
+        app.typeText("3")
+        XCTAssertTrue((app.textFields["username"].value as? String)?.contains("3") == true, "typing goes on in the field tapped")
+        app.titleBarButton("Cancel").tap()
+        app.buttons["Discard Changes"].waitToExist().tap()
+        XCTAssertTrue(away.waitForNonExistence(timeout: 5))
+        edit("Studio Mac", in: app)
+        XCTAssertFalse(away.exists, "nothing was saved")
+    }
+
     /// What is entered before a tunnel is turned on is saved with it, though a tunnel doesn’t use it.
     @MainActor
     func testANewComputersAwayAddressReturnsAfterATunnel() throws {
