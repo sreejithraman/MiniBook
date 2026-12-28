@@ -199,15 +199,7 @@ import Testing
         defer { model.disconnect() }
         model.setInputMode(.trackpad)
         model.setInputPanel(.trackpad)
-        let now = ProcessInfo.processInfo.systemUptime
-        func finger(_ phase: TouchSample.Phase, _ step: Int) {
-            model.pointing {
-                model.handleTouches([TouchSample(id: 1, phase: phase, location: ViewPoint(x: 150 + 8 * Double(step), y: 100), timestamp: now + Double(step - 5) * 0.01)], on: .stage)
-            }
-        }
-        finger(.began, 0)
-        for step in 1...5 { finger(.moved, step) }
-        finger(.ended, 5)
+        flick(model)
         model.tapModifier(.command)
         let armed = model.uiState.pointer
         try await waitUntil { model.uiState.pointer.x > armed.x + 5 }
@@ -223,8 +215,8 @@ import Testing
         defer { model.disconnect() }
         model.setInputPanel(.trackpad)
         model.tapModifier(.command)
-        let result = model.pointing { 7 }
-        #expect(result == 7 && !model.modifierSuggestions.isEmpty)
+        model.pointing {}
+        #expect(!model.modifierSuggestions.isEmpty)
         // Someone moves the computer's own mouse.
         fixture.backend.sessions[0].simulateRemotePointerMove(to: PixelPoint(x: 40, y: 40))
         try await waitUntil { model.uiState.pointer == PixelPoint(x: 40, y: 40) }

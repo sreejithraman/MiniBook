@@ -72,15 +72,12 @@ extension SessionModel {
     /// Runs a step of this person's own pointing. If it moves the pointer, that says what the modifiers are for, and
     /// what is attached no longer changes the panel. A pointer that glides on or that someone moves at the computer
     /// says neither.
-    public func pointing<Result>(_ step: () -> Result) -> Result {
+    public func pointing(_ step: () -> Void) {
         let (before, display) = (uiState.pointer, uiState.pointerDisplay)
-        defer {
-            if uiState.pointer != before || uiState.pointerDisplay != display {
-                uiState.isOpeningUndecided = false
-                if !uiState.areSuggestionsDismissed, !uiState.modifiers.isEmpty { uiState.areSuggestionsDismissed = true }
-            }
-        }
-        return step()
+        step()
+        guard uiState.pointer != before || uiState.pointerDisplay != display else { return }
+        uiState.isOpeningUndecided = false
+        if !uiState.areSuggestionsDismissed, !uiState.modifiers.isEmpty { uiState.areSuggestionsDismissed = true }
     }
 }
 
