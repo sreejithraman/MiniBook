@@ -4,7 +4,8 @@
 # Using the session controls
 
 - **Switch between typing and pointing.** Tap the keyboard or trackpad on the toolbar. With the
-  iOS keyboard open, swipe along the row above it for more keys. Tap **More** for session controls,
+  iOS keyboard open on an iPhone, the row above the toolbar has Escape, Tab, arrows, Shift and Paste.
+  Slide on the arrow key to press an arrow, or tap it for all four. Tap **More** for session controls,
   or the keyboard with a down arrow to hide the panel. Tap the trackpad to put one in the keyboard's
   place, and tap again for the keyboard. Or hold it, slide to a panel and let go. On the toolbar, you can
   also press and slide along the buttons, and lift on the one you want.
@@ -16,7 +17,7 @@
   to scroll. Flick the pointer and it glides on. Touch the trackpad to stop it, and set how far it goes
   with **Pointer Momentum** in Settings. Press the magnifier on the toolbar and slide to zoom around the
   pointer. Tap it to switch between the whole desktop and your last zoom. Where the toolbar has no room for the
-  magnifier, pinch the desktop or choose **More → View**. Tap ⌘C and ⌘V below the pad to copy and
+  magnifier, pinch the desktop or choose **More → Zoom Presets**. Tap ⌘C and ⌘V below the pad to copy and
   paste on the remote computer. To paste from your iPhone or iPad, tap
   the clipboard on the toolbar, then **Paste**. The same menu types the computer's **Login Password**
   or, with **Password…**, one from your password manager.
@@ -32,12 +33,13 @@
 - **Switch apps or workspaces.** On a Mac, press the apps button on the toolbar and slide. MiniBook
   holds ⌘Tab, and lifting switches to the app you're on. Tap it for the Mac's Apps page. On an
   Omarchy desktop the button shows the workspace you're on. Slide to another, or tap to see them all.
-- **Reach the keys you use most.** Escape, Tab, Return, Spotlight, Mission Control and Screenshot are
-  on the toolbar where there's room, and behind the ⌘ button where there isn't. An Omarchy desktop
-  has Apps, Terminal, Full Screen and Close Window there.
+- **Reach the keys you use most.** Control, Option and Command, or Ctrl, Alt and Super for Omarchy, are
+  on the toolbar. Tap one and it goes with the next key. Your pinned keys follow where there's room.
+  **Shortcuts** has the pinned keys that don't fit, F1 to F12 and more keys.
   More are in **More → Keyboard Shortcuts**, which lists Omarchy's own on an Omarchy desktop.
-- **Choose your own keys.** Touch and hold one of those keys, or choose **More → Edit Toolbar**. Add,
-  remove and reorder them, or tap **Record Shortcut** to make a button of any key combination. Macs,
+- **Choose your own keys.** Touch and hold a pinned key, or choose **More → Edit Toolbar**. Add, remove
+  and reorder them, or tap **Record Shortcut** to make a button of any key combination. The eye shows a
+  preview. Macs,
   Omarchy desktops and other computers each keep their own set, on this device. At the largest text
   sizes holding a key shows its name large, so use More there.
 - **Move the toolbar.** Drag the arrows to another edge of the display. The toolbar turns to
@@ -48,18 +50,22 @@
   Drag it to another edge, or tap the four arrows to pick one. With a panel up, drag by **Hide Panel**.
   Drag it back into the column to return it. The toolbar remembers whether it was collapsed outside the column.
 - **Choose what stays when you collapse the toolbar.** In **More → Edit Toolbar**, tap **When
-  collapsed, keep**. The default is **Keyboard**. Pick a different button, including a shortcut
+  Collapsed**. The default is **Keyboard**. Pick a different button, including a shortcut
   you've added, or choose **Nothing** to leave just the outward arrows. Transfer progress still
   shows. Each kind of desktop remembers its own choice. If a computer can't use your button,
   Keyboard takes its place on that computer. Removing the chosen key restores Keyboard.
-- **Find other controls.** Files, Mute Sound and Full Screen are in More. During a transfer, tap
-  the progress ring to open Files. Disconnect is in More and in the computer's menu.
+- **Check the connection, displays and files.** Tap the computer's name at the top to see how it's
+  connected. The displays and Files are beside it. During a transfer, a ring around the folder shows the
+  progress. If one fails, a mark stays until you've looked. When the top is hidden, More has all three
+  and shows the ring.
+- **Find other controls.** Mute Sound, Full Screen and Disconnect are in More. What is already on the
+  toolbar or at the top isn't repeated there.
 - **Fold like a laptop.** Type on the Mac keyboard and use the trackpad below the space bar.
   The switch at the end of the toolbar expands the trackpad or brings back the keys. Tap the computer
   at the start to check the connection or disconnect. In **Settings → Mac Keyboard**, choose
   whether to preview characters, feel a tap or hear a click as you type.
-- **Unfold for the desktop.** Choose **More → Desktop Only** to fit the whole Mac, hide the keyboard
-  and collapse the floating toolbar. Tap the outward arrows to reopen it. In the column beside
+- **Unfold for the desktop.** Choose **More → Fit & Hide Controls** to fit the whole Mac, hide the
+  keyboard and collapse the floating toolbar. Tap the outward arrows to reopen it. In the column beside
   the camera, the toolbar stays open.
   Folding and unfolding restore the last layout for each position.
 - **Check a gesture.** Choose **More → Controls and Gestures**. In the demo you can also tap **?**

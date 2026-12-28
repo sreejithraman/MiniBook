@@ -24,9 +24,9 @@ a row of workspaces.
   <a href="Docs/images/readme/lap-omarchy.webp"><img src="Docs/images/readme/lap-omarchy.webp" width="49%" alt="Omarchy on Duo with Nvim and Btop tiled above the workspace keys and trackpad"></a>
 </p>
 
-**Turn your iPhone sideways** or open Duo flat. Choose **More → Desktop Only** to hide the keyboard
-and collapse the floating toolbar. Tap the outward arrows to bring it back. In the column beside
-the camera on an open Duo, the toolbar stays open.
+**Turn your iPhone sideways** or open Duo flat. Choose **More → Fit & Hide Controls** to hide the
+keyboard and collapse the floating toolbar. Tap the outward arrows to bring it back. In the column
+beside the camera on an open Duo, the toolbar stays open.
 
 <p align="center">
   <a href="Docs/images/readme/phone-mac-wide.webp"><img src="Docs/images/readme/phone-mac-wide.webp" width="49%" alt="Safari and Terminal on a Mac seen from an iPhone in landscape"></a>
@@ -180,7 +180,7 @@ Thank you for making it open source.
 
 MiniBook is an independent fork of [Turing Software’s Marionette](https://github.com/TuringSoftware/Marionette).
 It preserves the original history and licences. Changes since 12 December 2026 include the
-laptop controls, Desktop Only mode and the MiniBook name and artwork.
+laptop controls, Fit & Hide Controls and the MiniBook name and artwork.
 
 Marionette copyright © 2026 Turing Software, LLC. MiniBook changes © 2026 MiniBook contributors.
 

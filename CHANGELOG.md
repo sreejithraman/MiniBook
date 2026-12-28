@@ -8,6 +8,30 @@ made from the section for its version, so write entries as plain text for tester
 
 - Computers now show their own color and symbol, and a session opens from its computer's picture. Welcome,
   the setup guides and the main buttons are clearer and stay within reach at large text sizes.
+- Tap the computer's name at the top of a session to see how it's connected. Switch displays and open Files
+  from there too. What you type while one of these is open stays on this device. Every transfer names the
+  folder it goes to, and you can choose another one. If a transfer fails, a mark stays until you've looked.
+- More now opens as a sheet, or beside its button on iPad, with Disconnect always in reach. What you already
+  have on the toolbar or at the top isn't repeated there. The zoom choices are under Zoom Presets. With Show
+  Apps on, Whole Window and Window Width zoom to the window in front on your Mac. Desktop Only is now called
+  Fit & Hide Controls.
+- The toolbar keeps Control, Option and Command, or Ctrl, Alt and Super for Omarchy. Tap one for the next
+  key. Shortcuts holds the pinned keys that don't fit, F1 to F12 and more keys. Tapping the desktop to close
+  it no longer clicks on the computer.
+- Edit Toolbar now has a preview, a searchable list of keys to add, and a page for what stays when the
+  toolbar collapses.
+- With the iOS keyboard up on an iPhone, Escape, Tab, arrows, Shift and Paste have a row of their own. Shift
+  and Paste stay where they are when you switch to the trackpad. Slide on the arrow key to press an arrow,
+  or tap it for all four.
+- On a small iPhone, Full View opens the whole Apps or Workspaces page.
+- Signing in now shows which computer or server is asking, and keeps the user name you typed if the password
+  was wrong. If the SSH tunnel fails, you can agree to connect once without it. After a dropped connection,
+  nothing you type or tap reaches the computer until its new picture is there.
+- Controls and Gestures shows each gesture with a small picture. In the demo you can try each one straight
+  away.
+- A computer's settings are easier to scan, with SSH on its own page and problems explained next to the
+  field. Settings has Reset to Defaults. MiniBook names the computer, key or SSH server before you delete or
+  forget it.
 - On the Workspaces page, windows now have their apps' icons. Touch and hold a workspace to list its
   windows in a wider glass popover. A green checkmark shows the current window. Tap a window to go to
   it, or slide to it and let go. The highlight follows your finger.
@@ -41,8 +65,8 @@ made from the section for its version, so write entries as plain text for tester
 - The Computers widget has a new look: each computer is a block of its own color, with its picture and when
   you last used it. The colors are blue for a Mac, green for an Omarchy desktop and gray for any other
   computer until MiniBook has seen the Mac's accent color or the Omarchy theme's. To choose one yourself,
-  touch and hold the computer in MiniBook, tap Edit, and pick it under Widget Color. Widgets you already
-  have change by themselves.
+  touch and hold the computer in MiniBook, tap Edit, open Appearance and pick it under Widget Color. Widgets
+  you already have change by themselves.
 - The Computers widget and the Connect control now let iOS hide your computers' names while your iPhone
   or iPad is locked. For the widget, this follows what you allow when locked in Settings, under Face ID &
   Passcode or Touch ID & Passcode.
@@ -55,7 +79,7 @@ made from the section for its version, so write entries as plain text for tester
 - If you connect to a Mac that's already locked, MiniBook now offers Unlock in more cases. Before, you
   often had to press a key first. It works if Remote Management is turned on in the Mac's Sharing
   settings, except in High Performance, and for most Macs whose apps you see on the Apps page while your
-  own account is on the screen. Otherwise, choose Login Password in the Paste button's menu.
+  own account is on the screen. Otherwise, choose Paste Password in More, then Login Password.
 - Fixed: the password that Unlock or Login Password types could arrive incomplete if your Mac's display
   was asleep or you had just connected. MiniBook now wakes the Mac first, which can take up to ten
   seconds, and shows Getting Your Mac Ready… meanwhile. Typing, tapping the desktop or switching displays
