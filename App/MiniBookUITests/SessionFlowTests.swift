@@ -370,7 +370,7 @@ final class SessionFlowTests: XCTestCase {
         app.element("deck-trackpad").waitToExist()
         let zoom = app.element("zoom")
         guard zoom.waitForExistence(timeout: 5) else {
-            try checkZoomInViewMenu(app)
+            try checkZoomPresets(app)
             return
         }
         let fitted = try zoomValue(app)
@@ -393,7 +393,7 @@ final class SessionFlowTests: XCTestCase {
         zoom.tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: chosen))
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "0 clicks, 0 secondary clicks"))
-        // With one display and no monitor, the View menu has nothing to hold and is left out.
+        // With one display and no monitor, there are no displays to choose, and More leaves them out.
         app.buttons["more-menu"].tap()
         app.buttons["Disconnect"].waitToExist()
         XCTAssertFalse(app.buttons["view-menu"].exists)
@@ -700,20 +700,22 @@ final class SessionFlowTests: XCTestCase {
     func testZoomCommandsInTheCompactLaptopRow() throws {
         let app = openSessionForControls(docked: true)
         try XCTSkipIf(app.element("zoom").exists, "The laptop row fits the zoom control")
-        try checkZoomInViewMenu(app)
+        try checkZoomPresets(app)
     }
 
     @MainActor
-    private func checkZoomInViewMenu(_ app: XCUIApplication) throws {
-        // iOS can drop the identifiers of submenu items.
+    private func checkZoomPresets(_ app: XCUIApplication) throws {
         let value = try XCTUnwrap(app.remoteDisplay.value as? String)
         let zoom = try XCTUnwrap(value.components(separatedBy: ", ").first { $0.hasPrefix("zoom ") })
-        app.openViewMenu()
-        XCTAssertFalse(app.buttons["Scale to Fit"].waitToExist().isEnabled)
-        app.buttons["Actual Size"].waitToExist().tap()
+        app.tapSessionControl("zoom-presets")
+        XCTAssertTrue(app.buttons["scale-to-fit"].waitToExist().isSelected)
+        app.buttons["actual-size"].waitToExist().tap()
+        XCTAssertTrue(app.buttons["actual-size"].wait(for: \.isSelected, toEqual: true, timeout: 5))
+        app.closeMore()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "zoom 100 %"))
-        app.openViewMenu()
-        app.buttons["Scale to Fit"].waitToExist().tap()
+        app.tapSessionControl("zoom-presets")
+        app.buttons["scale-to-fit"].waitToExist().tap()
+        app.closeMore()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: zoom))
     }
 
@@ -761,7 +763,7 @@ final class SessionFlowTests: XCTestCase {
         app.remoteDisplay.waitToExist()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "zoom"))
         let first = app.remoteDisplay.value as? String ?? ""
-        app.openViewMenu()
+        app.openDisplays()
         app.buttons["External Display"].firstMatch.waitToExist().tap()
         // The other display is a different size, so the report changes once it is showing.
         XCTAssertTrue(waitForRemoteDisplayValue(app) { $0 != first }, "the display did not switch")
@@ -1105,7 +1107,7 @@ final class SessionFlowTests: XCTestCase {
         app.buttons["more-menu"].waitToExist().tap()
         app.buttons["Fit & Hide Controls"].waitToExist()
         XCTAssertFalse(app.buttons["Full Screen"].exists || app.buttons["Exit Full Screen"].exists)
-        app.menuItem("Disconnect").tap()
+        app.buttons["disconnect"].tap()
         app.buttons["computer-Studio Mac"].waitToExist()
     }
 

@@ -58,16 +58,14 @@ final class WakeOnLANTests: XCTestCase {
     }
 
     /// The field is under Wake on LAN, which starts closed.
+    @MainActor
     private func openWakeAddress(in app: XCUIApplication) -> XCUIElement {
         let field = app.textFields["wake-address"]
         if !field.waitForExistence(timeout: 2) {
             // Its label goes on with "Configured" once there is an address.
             let wake = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Wake on LAN")).firstMatch
-            for _ in 0..<4 where !wake.exists || !wake.isHittable { app.swipeUp() }
-            wake.waitToExist().tap()
+            app.scrollComputerEditor(to: wake).tap()
         }
-        // On an iPad's short sheet the form has not made it until it is near.
-        for _ in 0..<4 where !field.waitForExistence(timeout: 1) || !field.isHittable { app.swipeUp() }
-        return field.waitToExist()
+        return app.scrollComputerEditor(to: field)
     }
 }

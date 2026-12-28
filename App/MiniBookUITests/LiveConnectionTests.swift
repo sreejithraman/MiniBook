@@ -77,14 +77,12 @@ final class LiveConnectionTests: XCTestCase {
             Thread.sleep(forTimeInterval: 1)
             zoom.tap()
         } else {
-            app.openViewMenu()
-            // Submenus can lose their identifiers. Exercise fitting even when the session starts fitted.
-            let command = app.buttons["Scale to Fit"].waitToExist()
-            if !command.isEnabled {
-                app.buttons["Actual Size"].waitToExist().tap()
-                app.openViewMenu()
-            }
-            command.waitToExist().tap()
+            app.tapSessionControl("zoom-presets")
+            // It starts fitted, so away and back.
+            app.buttons["actual-size"].waitToExist().tap()
+            Thread.sleep(forTimeInterval: 1)
+            app.buttons["scale-to-fit"].tap()
+            app.closeMore()
         }
         Thread.sleep(forTimeInterval: 2)
         print("LIVE RETINA FITTED: \(app.remoteDisplay.value as? String ?? "")")
@@ -92,7 +90,7 @@ final class LiveConnectionTests: XCTestCase {
         disconnectAndDelete(app, host)
     }
 
-    /// Standard mode, which starts at Adaptive quality; Full can be chosen from the View menu.
+    /// Standard mode, which starts at Adaptive quality; Full can be chosen from More.
     @MainActor
     func testStandardAdaptive() throws {
         let host = try host()

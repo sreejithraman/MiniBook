@@ -105,9 +105,7 @@ final class SettingsTests: XCTestCase {
         app.buttons["apps-show"].waitToExist().tap()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
         app.buttons["app-com.apple.mail"].waitToExist()
-        app.showControls()
-        app.buttons["more-menu"].waitToExist().tap()
-        app.menuItem("Disconnect").tap()
+        app.disconnectSession()
 
         open("SSH Keys", in: app)
         let row = app.buttons["known-hosts"].waitToExist()

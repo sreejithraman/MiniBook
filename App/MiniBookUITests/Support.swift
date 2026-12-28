@@ -60,20 +60,25 @@ extension XCUIApplication {
             buttons["transfer-indicator"].tap()
             return
         }
-        if !buttons[identifier].exists { buttons["more-menu"].waitToExist().tap() }
-        buttons[identifier].waitToExist().tap()
+        if buttons[identifier].exists, !buttons["disconnect"].exists {
+            buttons[identifier].tap()
+        } else {
+            openMoreRows()
+            tapMoreRow(buttons[identifier])
+        }
     }
 
-    func openViewMenu() {
-        tapSessionControl("view-menu")
+    /// The displays are in the title bar, and in More while that is hidden.
+    func openDisplays() {
+        let title = buttons["title-displays"]
+        if title.exists, title.isHittable { title.tap() } else { tapSessionControl("view-menu") }
+        element("session-displays").waitToExist()
     }
 
-    /// Shows the other display in a window of its own, from the View menu (iPad).
+    /// Shows the other display in a window of its own (iPad).
     func openDisplayWindow() {
-        openViewMenu()
-        // Items of a submenu lose their accessibility identifiers (iOS 27.0 simulators, both iPad
-        // Pro sizes), so this one is found by its title, as the options of the menu's pickers are.
-        buttons["Show Other Display in New Window"].waitToExist().tap()
+        openDisplays()
+        buttons["open-display-window"].waitToExist().tap()
     }
 
     /// Opens the control strip if it is folded into its handle.
@@ -97,41 +102,15 @@ extension XCUIApplication {
 
     func disconnectSession() {
         showControls()
-        buttons["more-menu"].waitToExist().tap()
-        menuItem("Disconnect").tap()
+        openMoreRows()
+        buttons["disconnect"].tap()
     }
 
-    /// An item of the open More menu, scrolled into view: a phone is too short for the whole menu.
+    /// A row of the open More, scrolled between its title and its footer.
     func menuItem(_ title: String, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
         // A key pinned to the toolbar can have the same name. What stands under an item is in its label too.
-        func row(_ title: String) -> XCUIElement {
-            buttons.matching(NSPredicate(format: "(label == %@ OR label BEGINSWITH %@) AND NOT identifier BEGINSWITH 'pinned-'", title, title + ", ")).firstMatch
-        }
-        let item = row(title)
-        let landmarks = ["Touch Mode", "Full Screen", "Compose Text…", "Desktop Only", "Mission Control", "Lock Screen", "Keyboard Shortcuts"]
-        _ = item.waitForExistence(timeout: 3)
-        // The open menu stays where it is, so every drag starts from the middle row it opened with. One
-        // from a row at its edge, which counts as hittable while it is clipped, can miss and close it.
-        var drag: (from: XCUICoordinate, by: CGFloat)?
-        // At the largest text the menu is several screens long.
-        for _ in 0..<20 where !(item.exists && item.isHittable) {
-            if drag == nil {
-                let rows = landmarks.map(row).filter { $0.exists && $0.isHittable }.map(\.frame)
-                guard rows.count > 1 else { break }
-                let middle = rows.sorted { $0.midY < $1.midY }[rows.count / 2]
-                // On the open Duo the app frame can be upright while the menu and desktop are landscape.
-                let origin = remoteDisplay.frame.origin
-                let start = remoteDisplay.coordinate(withNormalizedOffset: .zero)
-                    .withOffset(CGVector(dx: middle.midX - origin.x, dy: middle.midY - origin.y))
-                // Above a toolbar at the bottom, the menu runs upwards from its first item.
-                drag = (start, rows[0].midY > rows[1].midY ? 220 : -220)
-            }
-            guard let drag else { break }
-            let start = drag.from
-            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: drag.by)))
-        }
-        XCTAssertTrue(item.exists && item.isHittable, "“\(title)” is not in the menu", file: file, line: line)
-        return item
+        let row = buttons.matching(NSPredicate(format: "(label == %@ OR label BEGINSWITH %@) AND NOT identifier BEGINSWITH 'pinned-'", title, title + ", ")).firstMatch
+        return moreRow(row, file: file, line: line)
     }
 
     /// The selected button switches its panel off. Its neighbour switches directly to the other one.
@@ -267,16 +246,16 @@ extension XCUIApplication {
     @discardableResult
     func enterFullScreen(ifOffered: Bool = false) -> Bool {
         showControls()
-        buttons["more-menu"].waitToExist().tap()
+        openMoreRows()
         let enter = buttons["enter-full-screen"]
         if ifOffered, !enter.waitForExistence(timeout: 5) {
             closeMore()
             return false
         }
-        enter.waitToExist().tap()
+        tapMoreRow(enter)
         XCTAssertTrue(sessionTitle.waitForNonExistence(timeout: 5))
         // A real computer has another title, so More says too.
-        buttons["more-menu"].waitToExist().tap()
+        openMoreRows()
         buttons["exit-full-screen"].waitToExist()
         closeMore()
         return true
@@ -344,6 +323,31 @@ extension XCUIApplication {
             .press(forDuration: 0.02, thenDragTo: list.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: end)))
     }
 
+    /// Scrolls the computer editor until all of a row is between its title bar and the end of its sheet. On an iPad a
+    /// row that is partly below the sheet exists and counts as hittable, and a tap there goes to what is under it.
+    @discardableResult
+    func scrollComputerEditor(to row: XCUIElement, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+        let bar = navigationBars["Edit Computer"].waitToExist(file: file, line: line)
+        // The library behind an iPad's sheet has a list of its own, of another width.
+        func sheet() -> CGRect? {
+            let title = bar.frame
+            guard let list = collectionViews.allElementsBoundByIndex.map(\.frame).last(where: { abs($0.midX - title.midX) < 2 && abs($0.width - title.width) < 2 }) else { return nil }
+            let bottom = keyboards.firstMatch.exists ? min(list.maxY, keyboards.firstMatch.frame.minY) : list.maxY
+            return CGRect(x: list.minX, y: title.maxY, width: list.width, height: bottom - title.maxY)
+        }
+        for _ in 0..<12 {
+            guard let area = sheet(), area.height > 0 else { break }
+            if row.exists, area.insetBy(dx: -1, dy: -1).contains(row.frame), row.isHittable { return row }
+            let isAbove = row.exists && row.frame.minY < area.minY
+            // From the title bar, as the app's own frame can be upright on an iPhone Duo held sideways.
+            let start = bar.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: area.width * 0.4, dy: area.midY - bar.frame.minY + area.height * (isAbove ? -0.15 : 0.15)))
+            start.press(forDuration: 0.02, thenDragTo: start.withOffset(CGVector(dx: 0, dy: area.height * (isAbove ? 0.3 : -0.3))), withVelocity: .slow, thenHoldForDuration: 0.1)
+        }
+        XCTFail("\(row) is not all in the editor: \(row.exists ? "\(row.frame)" : "it does not exist") in \(sheet().map { "\($0)" } ?? "no sheet")", file: file, line: line)
+        return row
+    }
+
     /// Opens a computer's Password Security, whose switches a closed iPhone Duo has below the screen's end.
     func openPasswordSecurity() {
         staticTexts["Password Security"].waitToExist().tap()
@@ -355,8 +359,8 @@ extension XCUIApplication {
     /// Opens the toolbar's editor from More.
     func openToolbarEditor() {
         showControls()
-        buttons["more-menu"].waitToExist().tap()
-        menuItem("Edit Toolbar…").tap()
+        openMoreRows()
+        tapMoreRow(buttons["edit-toolbar"])
         buttons["close-toolbar-editor"].waitToExist()
     }
 
@@ -367,7 +371,8 @@ extension XCUIApplication {
         let bar = navigationBars["Edit Toolbar"]
         // A row under the title bar, or partly above the screen, can count as hittable too.
         func isShown() -> Bool { element.exists && element.frame.minY >= bar.frame.maxY && element.isHittable }
-        for _ in 0..<40 where !isShown() {
+        for _ in 0..<40 {
+            if isShown() { return element }
             // Off the rows' handles, which would take the finger.
             let start = list.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: up ? 0.3 : 0.75))
             start.press(forDuration: 0.02, thenDragTo: list.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: up ? 0.75 : 0.3)))
