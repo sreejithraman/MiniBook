@@ -425,11 +425,14 @@ final class SessionFlowTests: XCTestCase {
         app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.42)).tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "2 clicks"))
         XCTAssertTrue(trackpad.exists)
-        // The row's keys still type, and the keyboard comes back to type on.
-        app.element("key-Escape").tap()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 key presses"))
+        // The keyboard comes back to type on, with the row's keys. A phone's own row of keys goes with the keyboard, but
+        // for Shift and Paste.
+        let escape = app.element("key-Escape")
+        if escape.exists { escape.tap() }
         row.buttons["show-system-keyboard"].tap()
         XCTAssertTrue(app.keyboards.keys["q"].waitForExistence(timeout: 5))
+        if app.waitForRemoteDisplay(containing: " 0 key presses", timeout: 1) { escape.waitToExist().tap() }
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 key presses"))
         XCTAssertEqual(row.frame.minY, place.minY, accuracy: 1)
         app.typeText("ok")
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “ok”"))

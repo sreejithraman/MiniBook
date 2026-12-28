@@ -13,6 +13,7 @@ struct ConnectionDetailsView: View {
     /// Where the stream's readings come from, if there are any.
     var statistics: (any SessionStatisticsSource)?
     @ScaledMetric(relativeTo: .subheadline) private var iconWidth = DetailRow.iconWidth
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -60,7 +61,7 @@ struct ConnectionDetailsView: View {
     }
 
     private func lead(_ symbol: String, _ title: Text, _ detail: Text?, warns: Bool = false) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: DetailRow.spacing) {
+        HStack(alignment: .firstTextBaseline, spacing: DetailRow.spacing(textSize)) {
             Image(systemName: symbol)
                 .font(.title3.weight(.medium))
                 .frame(width: iconWidth)
@@ -118,10 +119,13 @@ private struct DetailRow: View {
     var systemImage: String?
     var explanation: String?
     /// The column of symbols that every line of the details keeps clear, and what is between it and the words.
-    static let iconWidth: CGFloat = 24, spacing: CGFloat = 8
+    static let iconWidth: CGFloat = 22
+    /// Less for the largest text, where a word has hardly the width it needs.
+    static func spacing(_ textSize: DynamicTypeSize) -> CGFloat { textSize.isAccessibilitySize ? 4 : 10 }
+    @Environment(\.dynamicTypeSize) private var textSize
     @ScaledMetric(relativeTo: .subheadline) private var iconWidth = DetailRow.iconWidth
 
-    private var inset: CGFloat { systemImage == nil ? 0 : iconWidth + Self.spacing }
+    private var inset: CGFloat { systemImage == nil ? 0 : iconWidth + Self.spacing(textSize) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -151,7 +155,7 @@ private struct DetailRow: View {
     @ViewBuilder
     private var label: some View {
         if let systemImage {
-            HStack(alignment: .firstTextBaseline, spacing: Self.spacing) {
+            HStack(alignment: .firstTextBaseline, spacing: Self.spacing(textSize)) {
                 Image(systemName: systemImage).frame(width: iconWidth).accessibilityHidden(true)
                 Text(title)
             }
@@ -169,6 +173,7 @@ private struct DetailRow: View {
 private struct StreamStatistics: View {
     let source: any SessionStatisticsSource
     @ScaledMetric(relativeTo: .subheadline) private var iconWidth = DetailRow.iconWidth
+    @Environment(\.dynamicTypeSize) private var textSize
     @State private var isOpen = false
     @State private var readings: [StreamReading] = []
 
@@ -183,7 +188,7 @@ private struct StreamStatistics: View {
                 for await statistics in source.statistics() { readings = StreamReading.readings(of: statistics) }
             }
         } label: {
-            HStack(alignment: .firstTextBaseline, spacing: DetailRow.spacing) {
+            HStack(alignment: .firstTextBaseline, spacing: DetailRow.spacing(textSize)) {
                 Image(systemName: "waveform.path.ecg").frame(width: iconWidth).accessibilityHidden(true)
                 Text("Stream Statistics")
             }
