@@ -2,7 +2,7 @@
 
 What people using MiniBook will notice, newest first. Each TestFlight build's What to Test notes are
 made from the section for its version, so write entries as plain text for testers.
-[How the notes are made](Docs/testflight.md#what-to-test).
+[How the notes are made](Docs/releases.md#what-to-test).
 
 ## 1.3.0
 
