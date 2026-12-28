@@ -228,9 +228,14 @@ final class SessionFlowTests: XCTestCase {
         mac.waitToExist().tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
         app.disconnectSession()
-        mac.waitToExist().tap()
-        let progress = app.progressIndicators["Connection Progress"].waitToExist()
-        XCTAssertTrue(progress.waitForValue(containing: "Closing the last session…"))
+        // The Mac can finish closing during XCTest's first polling interval. Look immediately,
+        // and check the indicator and its value together in the same accessibility snapshot.
+        XCTAssertTrue(mac.exists || mac.waitForExistence(timeout: 15))
+        mac.tap()
+        let closing = app.progressIndicators.matching(NSPredicate(
+            format: "label == %@ AND value CONTAINS %@", "Connection Progress", "Closing the last session…"
+        )).firstMatch
+        XCTAssertTrue(closing.exists || closing.waitForExistence(timeout: 15))
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = "closing-last-session"
         attachment.lifetime = .keepAlways
