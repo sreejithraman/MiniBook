@@ -110,6 +110,7 @@
     "File transfer is not available." : {},
     "File transfer isn’t available with this computer." : {},
     "Files & Transfers" : {},
+    "Files now go to “%@” instead of “%@”. Open Files to send this again." : {},
     "Files…" : {},
     "Fill Password" : {},
     "Fill Password with %@" : {},

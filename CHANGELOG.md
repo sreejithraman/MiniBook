@@ -10,7 +10,8 @@ made from the section for its version, so write entries as plain text for tester
   the setup guides and the main buttons are clearer and stay within reach at large text sizes.
 - Tap the computer's name at the top of a session to see how it's connected. Switch displays and open Files
   from there too. What you type while one of these is open stays on this device. Every transfer names the
-  folder it goes to, and you can choose another one. If a transfer fails, a mark stays until you've looked.
+  folder it goes to, and you can choose another one. If that folder has changed since, nothing is sent and
+  MiniBook says so. If a transfer fails, a mark stays until you've looked.
 - More now opens as a sheet, or beside its button on iPad, with Disconnect always in reach. What you already
   have on the toolbar or at the top isn't repeated there. The zoom choices are under Zoom Presets. With Show
   Apps on, Whole Window and Window Width zoom to the window in front on your Mac. Desktop Only is now called

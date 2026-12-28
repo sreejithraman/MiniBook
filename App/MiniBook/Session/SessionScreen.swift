@@ -48,10 +48,9 @@ struct SessionScreen: View {
             content
                 .overlay {
                     if titlePanels.isPresented, showsRemoteDisplay {
-                        TitlePanelShield(holdsKeyboard: false) { titlePanels.dismiss() }.ignoresSafeArea()
+                        TitlePanelShield { titlePanels.dismiss() }.ignoresSafeArea()
                     }
                 }
-                .environment(\.isLocalPanelPresented, titlePanels.isPresented || sender.isPresenting)
                 .navigationTitle(session.title)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { toolbar }
