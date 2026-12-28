@@ -73,6 +73,8 @@ public struct KeyboardReaches: Sendable, Hashable {
 extension SharedKeyLayout {
     /// From the top of the keyboard's bar to where a panel starts whose toolbar floats at the same height.
     static let toolbarRise = 56.0
+    /// The toolbar keeps the desktop this much further away than the top of the keyboard's bar would.
+    public static let toolbarClearance = 2.0
 
     /// A phone held upright, which has the row of keys. In a wider window every key fits on the bar.
     public static func isCompact(width: Double) -> Bool { width > 0 && width < 492 }
@@ -80,12 +82,19 @@ extension SharedKeyLayout {
 
 extension DeckLayout {
     /// The trackpad's height on a phone held upright, above the home indicator: up to where the keyboard would go. With
-    /// a map above it, that needs room for both, or it has its usual height.
-    public static func panelHeight(asKeyboardUpTo reach: Double, bottomInset: Double, availableHeight: Double, showsMap: Bool) -> Double {
-        let usual = panelHeight(availableHeight: availableHeight, showsMap: showsMap)
+    /// a Mac's apps above it, that needs room for both, or it has its usual height. Workspaces need none: where their
+    /// map does not fit, their strip does.
+    public static func panelHeight(asKeyboardUpTo reach: Double, bottomInset: Double, availableHeight: Double, showsApps: Bool) -> Double {
         let height = min(reach - SharedKeyLayout.toolbarRise - bottomInset, max(0, availableHeight) * 0.62)
-        let least = showsMap ? WorkspaceMapLayout.minimumDeckHeight + verticalMargin : 200
-        return height >= least ? height : showsMap ? usual : min(least, usual)
+        if showsApps { return compactAppsHeight(inDeckOf: height - verticalMargin) == nil ? panelHeight(availableHeight: availableHeight, showsMap: true) : height }
+        return height >= 200 ? height : min(200, panelHeight(availableHeight: availableHeight))
+    }
+
+    /// What is left for a Mac's Spaces and apps above the page's keys and the least trackpad: for a row of each, big
+    /// enough to tap. `nil` where it is not.
+    public static func compactAppsHeight(inDeckOf height: Double) -> Double? {
+        let cards = height - WorkspaceMapLayout.actionsHeight - WorkspaceMapLayout.minimumTrackpad - 2 * WorkspaceMapLayout.rowSpacing
+        return cards >= MacMapLayout.target + WorkspaceMapLayout.rowSpacing + MacMapLayout.appsHeight(of: 0) ? cards : nil
     }
 }
 

@@ -581,7 +581,12 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
             if abs(missing) > 1, abs(trackpadCorrection + missing) <= 80 { trackpadCorrection += missing }
         }
         trackpadInput?.height = reach - KeyboardAccessoryView.height + trackpadCorrection
-        session?.setKeyboardOverlap(reach)
+        session?.setKeyboardOverlap(overlap(reaching: reach))
+    }
+
+    /// Where the row of keys is, the desktop stays where the toolbar over the trackpad has it.
+    private func overlap(reaching reach: CGFloat) -> CGFloat {
+        reach + (reach > accessoryHeight && isCompact && surface == .stage && accessory?.window != nil ? SharedKeyLayout.toolbarClearance : 0)
     }
 
     /// A phone upright: too narrow for every key on one bar.
@@ -713,7 +718,7 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
                 session?.noteKeyboardReach(reach, in: size, bottomInset: bottomInset)
             }
         }
-        session?.setKeyboardOverlap(reach)
+        session?.setKeyboardOverlap(overlap(reaching: reach))
     }
 }
 

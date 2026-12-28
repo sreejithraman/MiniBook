@@ -43,21 +43,51 @@ import Testing
 
     /// Every iPhone held upright keeps a trackpad worth having, on an estimate too.
     @Test(arguments: [(320.0, 568.0, 0.0, 20.0), (375, 667, 0, 20), (375, 812, 34, 50), (393, 852, 34, 59), (402, 874, 34, 62), (430, 932, 34, 59), (440, 956, 34, 62)])
-    func thePanelIsAsTallAsTheKeyboardAndStillATrackpad(width: Double, height: Double, bottom: Double, top: Double) {
+    func thePanelIsAsTallAsTheKeyboardAndStillATrackpad(width: Double, height: Double, bottom: Double, top: Double) throws {
         let window = ViewSize(width: width, height: height), room = height - top - bottom
         let reach = KeyboardReaches.estimate(in: window, bottomInset: bottom)
-        let panel = DeckLayout.panelHeight(asKeyboardUpTo: reach, bottomInset: bottom, availableHeight: room, showsMap: false)
+        let panel = DeckLayout.panelHeight(asKeyboardUpTo: reach, bottomInset: bottom, availableHeight: room, showsApps: false)
         #expect(panel == reach - SharedKeyLayout.toolbarRise - bottom)
         #expect(panel >= 200 && panel <= room * 0.62)
-        let map = DeckLayout.panelHeight(asKeyboardUpTo: reach, bottomInset: bottom, availableHeight: room, showsMap: true)
-        // Never without room for both, where the usual panel has it.
-        #expect(map == panel || map == DeckLayout.panelHeight(availableHeight: room, showsMap: true))
-        if map == panel { #expect(WorkspaceMapLayout.cardsHeight(inDeckOf: map - DeckLayout.verticalMargin) != nil) }
+        // With a Mac's apps above the trackpad it is as tall, and there is a row of Spaces, a row of apps and the page's
+        // keys, each big enough to tap, and the least trackpad.
+        #expect(DeckLayout.panelHeight(asKeyboardUpTo: reach, bottomInset: bottom, availableHeight: room, showsApps: true) == panel)
+        let deck = panel - DeckLayout.verticalMargin
+        let cards = try #require(WorkspaceMapLayout.cardsHeight(inDeckOf: deck) ?? DeckLayout.compactAppsHeight(inDeckOf: deck))
+        let layout = DeckLayout(in: ViewSize(width: width - 16, height: deck), mapHeight: cards + WorkspaceMapLayout.rowSpacing + WorkspaceMapLayout.actionsHeight)
+        #expect(layout.trackpadRegions[0].height >= 96 - 0.01 && layout.trackpadRegions[0].maxY <= deck + 0.01)
+        let map = ViewSize(width: width - 16, height: cards - WorkspaceMapLayout.rowSpacing - MacMapLayout.appsHeight(of: cards))
+        for spaces in [1, 4, 8, 16] {
+            let grid = MacMapLayout(spaces: spaces, aspect: 1512 / 982, in: map)
+            #expect(grid.card.height >= 44 && grid.card.width >= 44 && grid.card.height * Double(grid.rows) <= map.height + 0.01)
+            // None is left out: the rest are on pages to turn to.
+            #expect(grid.pages * grid.columns * grid.rows >= spaces)
+        }
     }
 
     @Test func aKeyboardTooTallOrTooLowLeavesTheDesktopAndTheTrackpadTheirRoom() {
-        #expect(DeckLayout.panelHeight(asKeyboardUpTo: 700, bottomInset: 34, availableHeight: 778, showsMap: false) == 778 * 0.62)
-        #expect(DeckLayout.panelHeight(asKeyboardUpTo: 260, bottomInset: 34, availableHeight: 778, showsMap: false) == 200)
+        #expect(DeckLayout.panelHeight(asKeyboardUpTo: 700, bottomInset: 34, availableHeight: 778, showsApps: false) == 778 * 0.62)
+        #expect(DeckLayout.panelHeight(asKeyboardUpTo: 260, bottomInset: 34, availableHeight: 778, showsApps: false) == 200)
+        // Apps that would have no room to be tapped keep the usual panel.
+        #expect(DeckLayout.panelHeight(asKeyboardUpTo: 310, bottomInset: 0, availableHeight: 647, showsApps: true) == DeckLayout.panelHeight(availableHeight: 647, showsMap: true))
+        #expect(DeckLayout.compactAppsHeight(inDeckOf: 251) == nil && DeckLayout.compactAppsHeight(inDeckOf: 252) == 100)
+    }
+
+    /// The desktop has as much room, and so its place and its scale, over the keyboard and over the trackpad's toolbar.
+    @Test(arguments: [(375.0, 667.0, 0.0, 20.0), (402, 874, 34, 62), (440, 956, 34, 62)])
+    func theDesktopHasTheSameRoomOverEither(width: Double, height: Double, bottom: Double, top: Double) {
+        let window = ViewSize(width: width, height: height), safe = ViewInsets(top: top, left: 0, bottom: bottom, right: 0)
+        let reach = KeyboardReaches.estimate(in: window, bottomInset: bottom)
+        for showsApps in [false, true] {
+            let panel = DeckLayout.panelHeight(asKeyboardUpTo: reach, bottomInset: bottom, availableHeight: height - top - bottom, showsApps: showsApps) + bottom
+            let size = CGSize(width: width, height: height)
+            let bar = ControlStripLayout(bounds: ControlStripLayout.bounds(in: size, safe: safe, bottom: panel), position: ControlStripPosition(edge: .bottom),
+                                         collapsed: false, contents: ToolbarContents(), rowMargin: 4)
+            let picture = bar.fittedInsets(in: size, preserving: ViewInsets(top: top, left: 0, bottom: panel, right: 0)).picture
+            #expect(picture.bottom == reach + SharedKeyLayout.toolbarClearance)
+            // Seven points into the keyboard's bar, less the one it is raised by, are its own buttons.
+            #expect(Double(bar.frame.minY) == height - reach + 4)
+        }
     }
 
     @MainActor @Test func theNextSessionStartsWithTheMeasuredHeight() throws {

@@ -93,6 +93,38 @@ import Testing
         #expect(it.server.count == asked && it.model.frontApp == nil)
     }
 
+    /// The scripted Mac's own tall window, in front: all of it for one, and only its width for the other.
+    @Test func aTallWindowIsWholeOrAsWideAsItGoes() async throws {
+        let it = try await session()
+        defer { it.model.disconnect() }
+        let place = try #require(ScriptedMac.Mac.twoDisplays.displays[0].spaces.first { $0.id == 3 })
+        let window = try #require(place.windows.first { $0.frame.3 > $0.frame.2 })
+        let tall = ViewRect(x: window.frame.0, y: window.frame.1, width: window.frame.2, height: window.frame.3)
+        it.server.mac.change { mac in
+            mac.displays[0].current = place.id
+            mac.displays[0].spaces[2].windows.removeAll { $0.id == window.id }
+            mac.displays[0].spaces[2].windows.insert(window, at: 0)
+            mac.front = window.app
+        }
+        #expect(it.model.deckPage == .trackpad && it.model.frontApp == nil, "the apps are closed")
+        func corners() -> (left: Double, top: Double, right: Double, bottom: Double) {
+            let from = it.viewport.viewPoint(for: PixelPoint(x: tall.minX, y: tall.minY)), to = it.viewport.viewPoint(for: PixelPoint(x: tall.maxX, y: tall.maxY))
+            return (from.x, from.y, to.x, to.y)
+        }
+        let room = it.viewport.availableRect
+        #expect(await it.model.zoom(to: .whole) == .zoomed)
+        let whole = it.viewport.scale, inside = corners()
+        #expect(abs(whole - (room.height - 16) / tall.height) < 0.0001)
+        #expect(inside.left >= room.minX && inside.right <= room.maxX && inside.top >= room.minY && inside.bottom <= room.maxY)
+        #expect(await it.model.zoom(to: .width) == .zoomed)
+        let width = it.viewport.scale, wide = corners()
+        #expect(abs(width - (room.width - 16) / tall.width) < 0.0001 && width > whole * 1.5)
+        #expect(wide.left >= room.minX && wide.right <= room.maxX)
+        // Taller than the view by design, and no gap above or below it.
+        #expect(wide.top <= room.minY + 8.01 && wide.bottom >= room.maxY - 8.01)
+        print("WINDOW-ZOOM window \(tall) room \(room) whole \(whole) \(inside) width \(width) \(wide)")
+    }
+
     /// The map that the page left behind is not what is gone by.
     @Test func theWindowsPlaceIsTheOneItHasWhenChosen() async throws {
         let it = try await session()

@@ -66,7 +66,7 @@ struct InputDeck: View {
                     }
                     .background(Color(uiColor: .secondarySystemBackground))
                 } else if let surface {
-                    DeckPanel(session: session, surface: surface, reachesEdge: reach > 0, leavesColumn: hasToolbar, covered: covered)
+                    DeckPanel(session: session, surface: surface, isCompact: isCompact(proxy), reachesEdge: reach > 0, leavesColumn: hasToolbar, covered: covered)
                         .allowsHitTesting(isSettled)
                         .opacity(session.uiState.isToolbarDraggedPastTrackpad ? 0.3 : 1)
                         .animation(.easeOut(duration: 0.15), value: session.uiState.isToolbarDraggedPastTrackpad)
@@ -118,15 +118,21 @@ private struct InputContext: Equatable {
 }
 
 private extension InputDeck {
+    func isCompact(_ proxy: GeometryProxy) -> Bool {
+        UIDevice.current.userInterfaceIdiom == .phone
+            && SharedKeyLayout.isCompact(width: proxy.size.width + proxy.safeAreaInsets.leading + proxy.safeAreaInsets.trailing)
+    }
+
     /// On a phone held upright, as tall as makes the toolbar stay where the keyboard has it.
     func panelHeight(in proxy: GeometryProxy, showsMap: Bool) -> Double {
         let insets = proxy.safeAreaInsets, size = proxy.size
         let window = ViewSize(width: size.width + insets.leading + insets.trailing, height: size.height + insets.top + insets.bottom)
-        guard UIDevice.current.userInterfaceIdiom == .phone, SharedKeyLayout.isCompact(width: window.width) else {
+        guard isCompact(proxy) else {
             return DeckLayout.panelHeight(availableHeight: size.height, showsMap: showsMap)
         }
         let reach = session.uiState.keyboardReaches.reach(in: window, bottomInset: insets.bottom)
-        return DeckLayout.panelHeight(asKeyboardUpTo: reach, bottomInset: insets.bottom, availableHeight: size.height, showsMap: showsMap)
+        return DeckLayout.panelHeight(asKeyboardUpTo: reach, bottomInset: insets.bottom, availableHeight: size.height,
+                                      showsApps: showsMap && session.trackpadPage == .apps)
     }
 
     /// The edge between the desktop and the trackpad beside it, to drag. A double tap brings back the usual
@@ -174,6 +180,8 @@ private struct DeckPanel: View {
     let session: SessionModel
     let surface: DeckSurface
     var docked = false
+    /// On a phone held upright, no taller than its keyboard.
+    var isCompact = false
     /// Beside the desktop, the trackpad goes on under the camera to the edge of the screen.
     var reachesEdge = false
     /// Or the toolbar is there, and draws its own background.
@@ -187,7 +195,9 @@ private struct DeckPanel: View {
         GeometryReader { area in
             let trackpadOnly = surface == .trackpad
             let wantsMap = trackpadOnly && session.trackpadPage.isAboveTrackpad
-            let cardsHeight = !wantsMap ? nil
+            let compactApps = isCompact && wantsMap && session.trackpadPage == .apps && WorkspaceMapLayout.cardsHeight(inDeckOf: area.size.height) == nil
+                ? DeckLayout.compactAppsHeight(inDeckOf: area.size.height) : nil
+            let cardsHeight = !wantsMap ? nil : compactApps != nil ? compactApps
                 : session.trackpadPage == .apps ? spacesHeight(inDeckOf: area.size.height) ?? WorkspaceMapLayout.appsHeight(inDeckOf: area.size.height)
                 : WorkspaceMapLayout.cardsHeight(inDeckOf: area.size.height)
             // Where the map does not fit, the strip has its place.
@@ -201,7 +211,7 @@ private struct DeckPanel: View {
                     WorkspaceStrip(session: session)
                         .padding(.trailing, covered(0, 60))
                 }
-                touchSurface(cardsHeight: cardsHeight, hasStrip: hasStrip, tools: tools)
+                touchSurface(cardsHeight: cardsHeight, isCompactApps: compactApps != nil, hasStrip: hasStrip, tools: tools)
                     .padding(.trailing, cardsHeight == nil ? 0 : covered(0, area.size.height))
                 if hasTools {
                     TrackpadTools(session: session, commands: tools)
@@ -250,7 +260,7 @@ private struct DeckPanel: View {
         return Set(commands)
     }
 
-    private func touchSurface(cardsHeight: Double?, hasStrip: Bool, tools: [SessionCommand]) -> some View {
+    private func touchSurface(cardsHeight: Double?, isCompactApps: Bool, hasStrip: Bool, tools: [SessionCommand]) -> some View {
         GeometryReader { proxy in
             let whole = ViewRect(x: 0, y: 0, width: proxy.size.width, height: proxy.size.height)
             let hasSharedKeys = surface == .trackpad && cardsHeight == nil && whole.width >= SharedKeyLayout.minimumPadWidth && whole.height >= 120
@@ -272,7 +282,9 @@ private struct DeckPanel: View {
                         TrackpadSurface(hasHint: region.width >= 240).placed(at: region)
                     }
                     Group {
-                        if let cardsHeight, session.trackpadPage == .apps {
+                        if let cardsHeight, isCompactApps {
+                            CompactAppsPage(session: session, cardsHeight: cardsHeight)
+                        } else if let cardsHeight, session.trackpadPage == .apps {
                             MacAppsPage(session: session, cardsHeight: cardsHeight)
                         } else if let cardsHeight {
                             WorkspaceMap(session: session, cardsHeight: cardsHeight)
