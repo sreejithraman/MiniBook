@@ -34,16 +34,20 @@ Report reachable failures in order of impact, with the location, trigger, conseq
 any gaps in verification. If no findings remain, say so. Recheck requested fixes against the
 affected paths and preserve unrelated edits and commit history.
 
-## Pull requests and GitHub's Macs
+## When GitHub has no Mac
 
-GitHub often has no Mac to give, so ask for as few as you can.
+GitHub sometimes gives a Mac job no machine. Ask for as few as you can: keep a pull request in draft
+while you iterate, mark at most two ready at a time, and run benchmarks locally. A draft starts no Mac
+job and can't merge until it is ready and they have run.
 
-- Keep a pull request in draft while you iterate, and test on your own Mac. A draft starts no Mac job, and
-  its `test` check fails until you mark it ready, unless it only changes documentation.
-- Keep at most two pull requests ready for review at a time.
-- Run benchmarks on a local Mac, not in Build.
-- If a ready pull request gets no Mac, the repository's owner can
-  [record a local pass](Docs/testing.md#when-github-has-no-mac-for-a-pull-request).
+If a ready pull request still gets no Mac, the repository's owner can run its checks locally:
+
+```sh
+Scripts/record-local-pass.sh --pull-request <number>
+```
+
+Review the pull request first, because its code runs on your computer. A failure on GitHub's Macs still
+needs a fix and a new commit.
 
 ## Sharing changes
 
