@@ -213,6 +213,48 @@ final class ToolbarZoneTests: XCTestCase {
         XCTAssertTrue(edit.waitForNonExistence(timeout: 5), file: file, line: line)
     }
 
+    /// The tip for the way from the keyboard's row to the map goes once a finger has taken it, and not before. Upright
+    /// a phone can have one button for the panels, and on its side it has both.
+    @MainActor
+    func testTheTipForTheMapStaysUntilTheRowIsSlidToIt() {
+        defer { XCUIDevice.shared.orientation = .portrait }
+        for isSideways in UIDevice.current.userInterfaceIdiom == .pad ? [false] : [false, true] {
+            let app = connect(scenario: "omarchy")
+            if isSideways {
+                XCUIDevice.shared.orientation = .landscapeLeft
+                app.remoteDisplay.waitForFrame("on its side") { $0.width > $0.height }
+            }
+            // Whoever used the map last is told.
+            app.element("desktop-zone").waitToExist().tap()
+            let map = app.buttons["workspace-2"].waitToExist()
+            app.buttons["show-system-keyboard"].waitToExist().tap()
+            let row = app.element("keyboard-accessory").waitToExist()
+            let trackpad = row.buttons["show-trackpad"], keyboard = row.buttons["show-system-keyboard"]
+            let tip = app.staticTexts.matching(NSPredicate(format: "label ENDSWITH %@", "Workspaces")).firstMatch
+            func hold(movingBy offset: CGVector) {
+                let start = keyboard.waitToExist().coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                start.press(forDuration: 0.6, thenDragTo: start.withOffset(offset), withVelocity: .slow, thenHoldForDuration: 0.3)
+            }
+            trackpad.waitToExist().tap()
+            tip.waitToExist()
+            hold(movingBy: CGVector(dx: 0, dy: -200))
+            XCTAssertTrue(tip.waitForExistence(timeout: 3), "a hold that took none, sideways \(isSideways)")
+            keyboard.tap()
+            XCTAssertTrue(tip.waitForNonExistence(timeout: 5))
+            trackpad.waitToExist().tap()
+            XCTAssertTrue(tip.waitForExistence(timeout: 5), "the keyboard and back, sideways \(isSideways)")
+            // The open switch ends where the button, or both of them, do.
+            hold(movingBy: CGVector(dx: trackpad.exists ? -keyboard.frame.width : -88, dy: 0))
+            map.waitToExist()
+            app.buttons["show-system-keyboard"].waitToExist().tap()
+            trackpad.waitToExist().tap()
+            XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+            XCTAssertFalse(tip.waitForExistence(timeout: 3), "slid to the map, sideways \(isSideways)")
+            app.terminate()
+            XCUIDevice.shared.orientation = .portrait
+        }
+    }
+
     /// A hardware keyboard is Shortcuts' while it is open, and the next key after it is the computer's again.
     /// Escape closes it too, but not when XCTest types it on every simulator.
     @MainActor

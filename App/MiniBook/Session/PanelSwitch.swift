@@ -72,7 +72,10 @@ struct PanelSwitch: View {
             let page = page(of: session.slidePages)
             isOpen = false
             target = nil
-            if let page, page != session.visiblePage, willChange(page, false) { choose(page) }
+            if let page, page != session.visiblePage, willChange(page, false) {
+                if isAboveKeyboard { PanelHoldTip.slid(to: page, in: session) }
+                choose(page)
+            }
         case .cancelled:
             isOpen = false
             target = nil
@@ -255,7 +258,6 @@ struct PanelButton: View {
         case .tapped:
             swap()
         case .opened:
-            PanelHoldTip(page: session.trackpadPage).invalidate(reason: .actionPerformed)
             isOpen = true
             target = page
         case .moved:
@@ -263,8 +265,18 @@ struct PanelButton: View {
         case .lifted, .cancelled:
             isOpen = false
             target = nil
-            if phase == .lifted, let page { choose(page) }
+            if phase == .lifted, let page {
+                PanelHoldTip.slid(to: page, in: session)
+                choose(page)
+            }
         }
+    }
+}
+
+private extension PanelHoldTip {
+    /// The way to the desktop's own page from the keyboard's row is known once a finger has taken it.
+    @MainActor static func slid(to page: DeckPage, in session: SessionModel) {
+        if page == session.desktopPage { PanelHoldTip(page: page).invalidate(reason: .actionPerformed) }
     }
 }
 
