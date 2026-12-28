@@ -392,11 +392,7 @@ public final class TransferQueue {
                     case .transferDefault:
                         target = try await transfer.defaultUploadDirectory()
                     case .usual(let shown):
-                        if let files = transfer as? any SendFolderResolving {
-                            target = try await files.sendFolder(shown: shown)
-                        } else {
-                            target = try await transfer.defaultUploadDirectory()
-                        }
+                        target = try await transfer.usualFolder(shown: shown)
                         if let shown, !RemoteFolder.isSame(shown, target) { throw SendFolderChanged(shown: shown, actual: target) }
                     }
                     self?.update(id) { $0.remoteDirectory = target }

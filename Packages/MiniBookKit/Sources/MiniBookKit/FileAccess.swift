@@ -90,12 +90,13 @@ struct SendFolderUnavailable: LocalizedError, Equatable {
     }
 }
 
-/// Knows the folder for sent files better than ``FileTransfer/defaultUploadDirectory()``, which falls back
-/// to another one without saying so.
-protocol SendFolderResolving: FileTransfer {
-    /// Throws ``SendFolderUnavailable`` when the usual folder cannot be used. `shown` is the folder last known:
-    /// it is kept when the computer does not say in time, and sending to it then tells whether it is still there.
-    func sendFolder(shown: String?) async throws -> String
+extension FileTransfer {
+    /// The usual folder for sent files, for showing it and for sending there. SFTP's own answer can be another
+    /// folder without saying so.
+    func usualFolder(shown: String?) async throws -> String {
+        if let files = self as? SSHFileTransfer { return try await files.sendFolder(shown: shown) }
+        return try await defaultUploadDirectory()
+    }
 }
 
 public enum RemoteFolder {
@@ -117,7 +118,7 @@ public enum RemoteFolder {
 
 /// SFTP over a connection, with the folder that the desktop there keeps its downloads in. A Linux desktop
 /// can have another one than "Downloads", named in its own language or chosen by its user.
-struct SSHFileTransfer: SendFolderResolving {
+struct SSHFileTransfer: FileTransfer {
     let base: any FileTransfer
     /// `nil` when the connection's server is not the computer itself.
     let shell: (any SSHSessionHandle)?
@@ -131,29 +132,10 @@ struct SSHFileTransfer: SendFolderResolving {
         self.patience = patience
     }
 
-    /// The commands under way, and which of them were given up.
+    /// The commands under way, and whether each was given up. While one that was has not ended, another would
+    /// only wait behind it. One lock for both: a command can end just as it is given up.
     private final class Questions: Sendable {
-        private let state = Mutex((running: Set<UUID>(), givenUp: Set<UUID>()))
-
-        /// One that was given up has still not ended. Another would only wait behind it.
-        var isStuck: Bool { state.withLock { !$0.givenUp.isEmpty } }
-
-        func begin() -> UUID {
-            let id = UUID()
-            state.withLock { _ = $0.running.insert(id) }
-            return id
-        }
-
-        func giveUp(_ id: UUID) {
-            state.withLock { if $0.running.contains(id) { $0.givenUp.insert(id) } }
-        }
-
-        func end(_ id: UUID) {
-            state.withLock {
-                $0.running.remove(id)
-                $0.givenUp.remove(id)
-            }
-        }
+        let givenUp = Mutex<[UUID: Bool]>([:])
     }
 
     private enum Answer {
@@ -180,12 +162,13 @@ struct SSHFileTransfer: SendFolderResolving {
 
     private func ask() async throws -> Answer {
         guard let shell else { return .none }
-        guard !questions.isStuck else { return .late }
+        guard !questions.givenUp.withLock({ $0.values.contains(true) }) else { return .late }
         let (answers, answer) = AsyncStream<Answer>.makeStream()
-        let question = questions.begin()
+        let question = UUID()
+        questions.givenUp.withLock { $0[question] = false }
         let asking = Task { [questions] in
             let output = try? await shell.run(Self.command)
-            questions.end(question)
+            questions.givenUp.withLock { $0[question] = nil }
             answer.yield(output.map { .text(String(decoding: $0, as: UTF8.self)) } ?? .none)
         }
         let waiting = Task { [patience] in
@@ -193,7 +176,7 @@ struct SSHFileTransfer: SendFolderResolving {
             answer.yield(.late)
         }
         defer {
-            questions.giveUp(question)
+            questions.givenUp.withLock { $0[question]? = true }
             asking.cancel()
             waiting.cancel()
         }
@@ -202,6 +185,8 @@ struct SSHFileTransfer: SendFolderResolving {
         throw CancellationError()
     }
 
+    /// Throws ``SendFolderUnavailable`` when the usual folder cannot be used. `shown` is the folder last known:
+    /// it is kept when the computer does not say in time, and sending to it then tells whether it is still there.
     func sendFolder(shown: String?) async throws -> String {
         switch try await ask() {
         case .text(let text):
@@ -439,12 +424,7 @@ public final class FileAccessModel {
         let lookup = lookups
         let found: SendDestination
         do {
-            let folder = if let files = transfer as? any SendFolderResolving {
-                try await files.sendFolder(shown: usualDestination.path)
-            } else {
-                try await transfer.defaultUploadDirectory()
-            }
-            found = .folder(folder)
+            found = .folder(try await transfer.usualFolder(shown: usualDestination.path))
         } catch let error as SendFolderUnavailable {
             found = .unavailable(wanted: error.wanted, alternative: error.alternative)
         } catch {

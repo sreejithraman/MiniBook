@@ -3,6 +3,7 @@
 
 import Foundation
 import RemoteDesktopCore
+import RemoteDesktopInteraction
 import RemoteDesktopTransport
 import SwiftSSH2
 import Synchronization
@@ -63,63 +64,23 @@ private actor Gate {
     }
 }
 
-private final class Counter: Sendable {
-    private let value = Mutex(0)
-    var count: Int { value.withLock { $0 } }
-    func add() { value.withLock { $0 += 1 } }
-}
-
-/// What the shell says, for now.
-private final class Answer: Sendable {
-    private let value: Mutex<String>
-    init(_ text: String) { value = Mutex(text) }
-    var text: String {
-        get { value.withLock { $0 } }
-        set { value.withLock { $0 = newValue } }
-    }
-}
-
-/// Its folder is another one at every question, and the first answer comes last.
-private final class SlowFirstAnswer: FileTransfer {
-    let gate = Gate()
-    private let asked = Mutex(0)
-    var questions: Int { asked.withLock { $0 } }
-    var canBrowse: Bool { true }
-
-    func defaultUploadDirectory() async throws -> String {
-        let number = asked.withLock { $0 += 1; return $0 }
-        if number == 1 { await gate.wait() }
-        return "/answer-\(number)"
-    }
-    func list(directory: String) async throws -> [RemoteFileEntry] { [] }
-    func upload(from localFile: URL, toDirectory remoteDirectory: String) -> AsyncThrowingStream<TransferProgress, any Error> {
-        AsyncThrowingStream { $0.finish() }
-    }
-    func download(_ remotePath: String, to localFile: URL) -> AsyncThrowingStream<TransferProgress, any Error> {
-        AsyncThrowingStream { $0.finish() }
-    }
-}
-
 @MainActor
 @Suite struct SendDestinationTests {
-    private func model(_ files: Folders, answering answer: String? = nil) async throws -> FileAccessModel {
-        guard let answer else { return try await model(files, shell: nil) }
-        return try await model(files, shell: { answer })
+    /// Files move over a channel of their own, which goes on working when the shell does not.
+    private func connection(_ files: Folders, shell: (@Sendable () async throws -> Data)? = nil) async throws -> any SSHSessionHandle {
+        var server = ScriptedSSHConnector.Server()
+        server.files = files
+        if let shell { server.shell = { _ in try await shell() } }
+        return try await ScriptedSSHConnector(server).connect(
+            SSHLogin(server: Endpoint(host: "studio.local", port: 22), username: "sam"),
+            prompts: ScriptedPrompts([.trustHostKey(remember: false)]), hostKeys: InMemoryKnownHostsStore()
+        )
     }
 
-    private func model(_ files: Folders, shell: (@Sendable () -> String)?) async throws -> FileAccessModel {
-        var server = ScriptedSSHConnector.Server()
-        server.password = "right"
-        server.files = files
-        if let shell { server.shell = { _ in Data(shell().utf8) } }
-        let connector = ScriptedSSHConnector(server)
-        let tunnel = try await connector.connect(
-            SSHLogin(server: Endpoint(host: "studio.local", port: 22), username: "sam"),
-            prompts: ScriptedPrompts([.trustHostKey(remember: false), .credentials(username: "", password: "right")]), hostKeys: InMemoryKnownHostsStore()
-        )
-        let computer = ComputerConfiguration(name: "Studio", host: "studio.local", username: "sam")
+    private func model(_ files: Folders, shell: (@Sendable () async throws -> Data)? = nil) async throws -> FileAccessModel {
         let model = FileAccessModel(ssh: nil, prompts: ScriptedPrompts())
-        model.sessionConnected(computer: computer, tunnel: tunnel, builtIn: nil)
+        let computer = ComputerConfiguration(name: "Studio", host: "studio.local", username: "sam")
+        model.sessionConnected(computer: computer, tunnel: try await connection(files, shell: shell), builtIn: nil)
         return model
     }
 
@@ -131,7 +92,7 @@ private final class SlowFirstAnswer: FileTransfer {
     }
 
     @Test func aLinuxDesktopsConfiguredFolderIsUsed() async throws {
-        let model = try await model(Folders(usual: "/home/sam/Downloads"), answering: "Welcome!\nfound:/home/sam/Téléchargements")
+        let model = try await model(Folders(usual: "/home/sam/Downloads"), shell: { Data("Welcome!\nfound:/home/sam/Téléchargements".utf8) })
         #expect(model.sendDestination == .resolving)
         await model.resolveSendDestination()
         #expect(model.sendDestination == .folder("/home/sam/Téléchargements"))
@@ -144,7 +105,7 @@ private final class SlowFirstAnswer: FileTransfer {
     }
 
     @Test func aMissingFolderIsSaidAndAnotherIsOnlyOffered() async throws {
-        let configured = try await model(Folders(usual: "/home/sam"), answering: "missing:/data/incoming\ninstead:/home/sam")
+        let configured = try await model(Folders(usual: "/home/sam"), shell: { Data("missing:/data/incoming\ninstead:/home/sam".utf8) })
         await configured.resolveSendDestination()
         #expect(configured.sendDestination == .unavailable(wanted: "/data/incoming", alternative: "/home/sam"))
 
@@ -277,81 +238,72 @@ private final class SlowFirstAnswer: FileTransfer {
 
     // MARK: The shell hangs
 
-    /// Files move over a channel of their own, which goes on working. `asked` counts the commands.
-    private func hanging(_ files: Folders, patience: Duration, asked: Counter = Counter()) async throws -> SSHFileTransfer {
-        var server = ScriptedSSHConnector.Server()
-        server.password = "right"
-        server.shell = { _ in
-            asked.add()
-            try await Task.sleep(for: .seconds(600))
-            return Data()
-        }
-        let shell = try await ScriptedSSHConnector(server).connect(
-            SSHLogin(server: Endpoint(host: "studio.local", port: 22), username: "sam"),
-            prompts: ScriptedPrompts([.trustHostKey(remember: false), .credentials(username: "", password: "right")]), hostKeys: InMemoryKnownHostsStore()
-        )
-        return SSHFileTransfer(base: files, shell: shell, patience: patience)
-    }
-
     @Test func onlyAFolderTheUserWasToldNeedsTheShell() async throws {
-        let files = Folders(usual: "/home/sam"), asked = Counter()
+        let files = Folders(usual: "/home/sam"), asked = Mutex(0)
+        let shell = try await connection(files) {
+            asked.withLock { $0 += 1 }
+            return try await neverAnswer()
+        }
         let queue = TransferQueue()
-        queue.setTransfer(try await hanging(files, patience: .seconds(600), asked: asked))
+        queue.setTransfer(SSHFileTransfer(base: files, shell: shell, patience: .seconds(600)))
         queue.upload(try staged())
         queue.upload(try staged(), to: .folder("/data/chosen"))
         await queue.waitUntilIdle()
-        #expect(files.directories == ["/home/sam", "/data/chosen"] && asked.count == 0)
+        #expect(files.directories == ["/home/sam", "/data/chosen"] && asked.withLock { $0 } == 0)
     }
 
     @Test func aSendGoesToTheFolderShownWhenTheShellHangs() async throws {
         let files = Folders(usual: "/home/sam/Downloads")
         let queue = TransferQueue()
-        queue.setTransfer(try await hanging(files, patience: .milliseconds(50)))
+        queue.setTransfer(SSHFileTransfer(base: files, shell: try await connection(files) { try await neverAnswer() }, patience: .milliseconds(50)))
         queue.upload(try staged(), to: .usual(shown: "/home/sam/Téléchargements"))
-        queue.upload(try staged(), to: .usual(shown: nil))
         await queue.waitUntilIdle()
-        #expect(files.directories == ["/home/sam/Téléchargements", "/home/sam/Downloads"])
-
-        // Without a folder that anybody was told, and without the usual one, it still stops.
-        files.usual = "/home/sam"
-        queue.upload(try staged(), to: .usual(shown: nil))
-        await queue.waitUntilIdle()
-        #expect(files.directories.count == 2)
-        #expect(queue.items.last?.state == .failed(message: "“Downloads” isn’t available. Open Files to choose another folder."))
+        #expect(files.directories == ["/home/sam/Téléchargements"])
     }
 
-    @Test func cancellingDoesNotWaitForAShellThatHangs() async throws {
-        let files = Folders(usual: "/home/sam/Downloads"), asked = Counter()
-        let queue = TransferQueue()
-        queue.setTransfer(try await hanging(files, patience: .seconds(600), asked: asked))
-        let id = queue.upload(try staged(), to: .usual(shown: "/home/sam/Downloads"))
-        try await waitUntil { asked.count == 1 }
-        queue.cancel(id)
-        await queue.waitUntilIdle()
-        #expect(queue.items.map(\.state) == [.cancelled] && files.directories.isEmpty)
+    /// Dropped on a desktop that has no drags of its own: nobody was told a folder.
+    @Test func aDropGoesToTheUsualFolderOrStopsWhenTheShellHangs() async throws {
+        var scenario = fastScenario()
+        scenario.fileDrags = nil
+        let session = try await Fixture([scenario]).connectedModel()
+        let files = Folders(usual: "/home/sam/Downloads")
+        session.transfers.setTransfer(SSHFileTransfer(base: files, shell: try await connection(files) { try await neverAnswer() }, patience: .milliseconds(50)))
+        for usual in ["/home/sam/Downloads", "/home/sam"] {
+            files.usual = usual
+            let (copy, count) = (try staged(), session.transfers.items.count)
+            #expect(session.fileDrags.drop(names: ["a.txt"], at: ViewPoint(x: 200, y: 150)) { [copy] })
+            try await waitUntil { session.transfers.items.count > count }
+            await session.transfers.waitUntilIdle()
+        }
+        #expect(files.directories == ["/home/sam/Downloads"])
+        #expect(session.transfers.items.map(\.state) == [.finished, .failed(message: "“Downloads” isn’t available. Open Files to choose another folder.")])
+        session.disconnect()
     }
 
-    /// A command that does not even end when cancelled holds up only itself.
-    @Test func nothingIsAskedWhileAnEarlierQuestionIsStuck() async throws {
-        let gate = Gate(), asked = Counter()
-        var server = ScriptedSSHConnector.Server()
-        server.password = "right"
-        server.shell = { _ in
-            asked.add()
+    /// A command that does not even end when cancelled holds up only itself, whether it took too long or its
+    /// send was cancelled.
+    @Test(arguments: [false, true]) func nothingIsAskedWhileAnEarlierQuestionIsStuck(cancelled: Bool) async throws {
+        let files = Folders(usual: "/home/sam/Downloads"), gate = Gate(), asked = Mutex(0)
+        let shell = try await connection(files) {
+            asked.withLock { $0 += 1 }
             await gate.wait()
             return Data("found:/data/incoming".utf8)
         }
-        let shell = try await ScriptedSSHConnector(server).connect(
-            SSHLogin(server: Endpoint(host: "studio.local", port: 22), username: "sam"),
-            prompts: ScriptedPrompts([.trustHostKey(remember: false), .credentials(username: "", password: "right")]), hostKeys: InMemoryKnownHostsStore()
-        )
-        let transfer = SSHFileTransfer(base: Folders(usual: "/home/sam/Downloads"), shell: shell, patience: .milliseconds(50))
-        for _ in 0..<3 { #expect(try await transfer.sendFolder(shown: "/data/incoming") == "/data/incoming") }
-        #expect(asked.count == 1)
+        let transfer = SSHFileTransfer(base: files, shell: shell, patience: cancelled ? .seconds(600) : .milliseconds(50))
+        let queue = TransferQueue()
+        queue.setTransfer(transfer)
+        let first = queue.upload(try staged(), to: .usual(shown: "/data/incoming"))
+        try await waitUntil { asked.withLock { $0 } == 1 }
+        if cancelled { queue.cancel(first) }
+        for _ in 0..<2 { queue.upload(try staged(), to: .usual(shown: "/data/incoming")) }
+        await queue.waitUntilIdle()
+        #expect(queue.items.map(\.state) == [cancelled ? .cancelled : .finished, .finished, .finished])
+        #expect(files.directories == Array(repeating: "/data/incoming", count: cancelled ? 2 : 3))
+        #expect(asked.withLock { $0 } == 1)
         await gate.open()
         try await settle()
         #expect(try await transfer.sendFolder(shown: nil) == "/data/incoming")
-        #expect(asked.count == 2)
+        #expect(asked.withLock { $0 } == 2)
     }
 
     @Test func cancellingATransferUnderWayLeavesTheNextOnesAlone() async throws {
@@ -372,21 +324,21 @@ private final class SlowFirstAnswer: FileTransfer {
 
     @Test func aFolderThatWentAwayOrWasLockedIsNoticedTheNextTime() async throws {
         let files = Folders(usual: "/home/sam/Downloads")
-        let shell = Answer("found:/home/sam/Downloads")
-        let model = try await model(files, shell: { shell.text })
+        let answer = Mutex("found:/home/sam/Downloads")
+        let model = try await model(files) { Data(answer.withLock { $0 }.utf8) }
         await model.resolveSendDestination()
         #expect(model.sendDestination == .folder("/home/sam/Downloads"))
 
         // Locked: it is not offered in place of itself, though it is there.
-        shell.text = "missing:/home/sam/Downloads\ninstead:/home/sam"
+        answer.withLock { $0 = "missing:/home/sam/Downloads\ninstead:/home/sam" }
         await model.resolveSendDestination()
         #expect(model.sendDestination == .unavailable(wanted: "/home/sam/Downloads", alternative: "/home/sam"))
-        shell.text = "missing:/home/sam/Downloads\ninstead:"
+        answer.withLock { $0 = "missing:/home/sam/Downloads\ninstead:" }
         await model.resolveSendDestination()
         #expect(model.sendDestination == .unavailable(wanted: "/home/sam/Downloads", alternative: nil))
 
         // Another was configured.
-        shell.text = "found:/data/incoming"
+        answer.withLock { $0 = "found:/data/incoming" }
         await model.resolveSendDestination()
         #expect(model.sendDestination == .folder("/data/incoming"))
     }
@@ -402,14 +354,17 @@ private final class SlowFirstAnswer: FileTransfer {
     }
 
     @Test func aLateAnswerDoesNotReplaceANewerOne() async throws {
-        let files = SlowFirstAnswer()
-        let model = FileAccessModel(ssh: nil, prompts: ScriptedPrompts())
-        model.sessionConnected(computer: ComputerConfiguration(name: "Studio", host: "studio.local"), tunnel: nil, builtIn: files)
+        let gate = Gate(), asked = Mutex(0)
+        let model = try await model(Folders(usual: "/home/sam/Downloads")) {
+            let number = asked.withLock { $0 += 1; return $0 }
+            if number == 1 { await gate.wait() }
+            return Data("found:/answer-\(number)".utf8)
+        }
         let first = Task { await model.resolveSendDestination() }
-        try await waitUntil { files.questions == 1 }
+        try await waitUntil { asked.withLock { $0 } == 1 }
         await model.resolveSendDestination()
         #expect(model.sendDestination == .folder("/answer-2"))
-        await files.gate.open()
+        await gate.open()
         await first.value
         #expect(model.sendDestination == .folder("/answer-2"))
     }
