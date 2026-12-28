@@ -24,6 +24,8 @@ made from the section for its version, so write entries as plain text for tester
 - With the iOS keyboard up on an iPhone, Escape, Tab, arrows, Shift and Paste have a row of their own. Shift
   and Paste stay where they are when you switch to the trackpad. Slide on the arrow key to press an arrow,
   or tap it for all four.
+- MiniBook is better at remembering whether you had the keyboard or the trackpad open. If a mouse is
+  connected when a session opens, the trackpad starts hidden.
 - On a small iPhone, Full View opens the whole Apps or Workspaces page.
 - Signing in now shows which computer or server is asking, and keeps the user name you typed if the password
   was wrong. If the SSH tunnel fails, you can agree to connect once without it. After a dropped connection,
