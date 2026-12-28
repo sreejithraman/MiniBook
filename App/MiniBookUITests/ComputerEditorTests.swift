@@ -144,6 +144,15 @@ final class ComputerEditorTests: XCTestCase {
         app.typeText(XCUIKeyboardKey.delete.rawValue)
         XCTAssertTrue(app.titleBarButton("Save").isEnabled)
 
+        app.titleBarButton("Cancel").tap()
+        let keepEditing = app.buttons["Keep Editing"].waitToExist()
+        keepEditing.tap()
+        XCTAssertTrue(keepEditing.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "the field has the focus again")
+        app.typeText("4")
+        XCTAssertEqual(away.value as? String, marked.replacingOccurrences(of: "1", with: "124"), "and its caret")
+        XCTAssertGreaterThan(away.frame.minY, connection.frame.minY, "it hasn’t moved")
+
         app.textFields["username"].tap()
         XCTAssertTrue(app.textFields["name"].waitForExistence(timeout: 5))
         XCTAssertLessThan(away.waitToExist().frame.minY, app.textFields["name"].frame.minY, "it moves below the address")

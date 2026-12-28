@@ -28,6 +28,14 @@ struct ComputerEditorView: View {
     @State private var confirmsDiscard = false
     @State private var confirmsDelete = false
     @FocusState private var focus: Field?
+    /// Someone types in the away address, also while an alert has the focus. It stays where it is as long.
+    @State private var isTypingAwayAddress = false
+    @State private var awaySelection: TextSelection?
+    /// What to select again in the away address once an alert gives the focus back.
+    @State private var interruptedSelection: TextSelection?
+    /// Counts the times the away address was to be scrolled into view.
+    @State private var awayAddressReveals = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private enum Field: Hashable {
         case address
@@ -36,6 +44,14 @@ struct ComputerEditorView: View {
     }
 
     var body: some View {
+        ScrollViewReader { form in
+            editor.onChange(of: awayAddressReveals) {
+                withAnimation(reduceMotion ? nil : .default) { form.scrollTo(Field.awayAddress) }
+            }
+        }
+    }
+
+    private var editor: some View {
         NavigationStack {
             Form {
                 basics
@@ -86,9 +102,16 @@ struct ComputerEditorView: View {
             .onChange(of: focus) { _, field in
                 // A password only the owner can read is shown once they agree to it.
                 if field == .password, model.isPasswordLocked { Task { await model.unlockPasswords() } }
+                if field == .awayAddress, let selection = interruptedSelection {
+                    awaySelection = selection
+                    interruptedSelection = nil
+                }
+                // Not in the same update: one in which another field takes the focus shows without animation.
+                Task { placeAwayAddress() }
             }
-            .onChange(of: showsConnection || focus == .awayAddress) { _, isNeeded in
-                if !isNeeded { withAnimation { model.settleAwayAddress() } }
+            .onChange(of: showsConnection) { placeAwayAddress() }
+            .onChange(of: showsAlert) { _, isShown in
+                if isShown { interruptedSelection = focus == .awayAddress ? awaySelection : nil }
             }
         }
         .interactiveDismissDisabled(model.hasChanges)
@@ -96,6 +119,21 @@ struct ComputerEditorView: View {
         .onAppear {
             ownerCheck = model.owner.check()
             if model.isNew && model.address.isEmpty { focus = .address }
+        }
+    }
+
+    private var showsAlert: Bool { confirmsDiscard || confirmsDelete || model.problem != nil }
+
+    /// Moves the away address below the address once it is left and Connection is closed, in one movement.
+    private func placeAwayAddress() {
+        // An alert only borrows the focus.
+        guard focus != nil || !showsAlert else { return }
+        withAnimation {
+            isTypingAwayAddress = focus == .awayAddress
+            guard !showsConnection, !isTypingAwayAddress, !model.showsAwayAddressBelowAddress else { return }
+            model.settleAwayAddress()
+            // A field someone went on to stays in view instead.
+            if model.showsAwayAddressBelowAddress, focus == nil { awayAddressReveals += 1 }
         }
     }
 
@@ -148,7 +186,7 @@ struct ComputerEditorView: View {
                 explanation: "MiniBook tries this address, such as a Tailscale or VPN name, if the first one doesn’t respond."
             ) {
                 FieldRow("Away Address") {
-                    TextField("Away Address", text: $model.awayAddress, prompt: Text("Optional"))
+                    TextField("Away Address", text: $model.awayAddress, selection: $awaySelection, prompt: Text("Optional"))
                         .textContentType(.URL)
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
@@ -159,8 +197,13 @@ struct ComputerEditorView: View {
                         .accessibilityIdentifier("away-address")
                 }
             }
+            .id(Field.awayAddress)
             if let name = model.suggestedFullAwayName {
-                tailscaleSuggestion("Use Full Tailscale Name", name: name) { model.useAwayName() }
+                tailscaleSuggestion("Use Full Tailscale Name", name: name) {
+                    model.awayAddress = name
+                    awaySelection = TextSelection(insertionPoint: name.endIndex)
+                    awayAddressReveals += 1
+                }
             }
         }
     }
@@ -292,7 +335,7 @@ struct ComputerEditorView: View {
             SummaryLabel("Connection", problem: hasConnectionProblem ? String(localized: "Check settings") : nil)
         }
         Group {
-            if !model.showsAwayAddressBelowAddress, showsConnection || focus == .awayAddress { awayAddress }
+            if !model.showsAwayAddressBelowAddress, showsConnection || isTypingAwayAddress { awayAddress }
             if showsConnection { connectionSettings }
         }
         .padding(.leading, 20)
