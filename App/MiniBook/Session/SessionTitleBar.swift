@@ -112,6 +112,7 @@ extension View {
             ScrollIfNeeded { content() }
                 .frame(width: 320)
                 .presentationCompactAdaptation(.popover)
+                .sessionPanelBackground()
                 .modifier(PanelPresence(action: action, panels: panels, onClose: onClose))
         }
     }
@@ -124,7 +125,7 @@ extension View {
     ) -> some View {
         sheet(item: Binding(get: { isSheet ? panels.wrappedValue.shown : nil }, set: { if $0 == nil { panels.wrappedValue.close() } })) { action in
             ScrollView { content(action).padding(.top, 16) }
-                .presentationBackground(.thickMaterial)
+                .sessionPanelBackground()
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
                 .modifier(PanelPresence(action: action, panels: panels, onClose: onClose))

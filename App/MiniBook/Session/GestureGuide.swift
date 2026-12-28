@@ -38,7 +38,8 @@ struct GestureGuide: View {
 
     private var practice: some View {
         Section("Practice") {
-            Label {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Image(systemName: "checklist").font(.headline).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(session.demoProgress ?? String(localized: "Four things to try, in any order."))
                         .font(.headline)
@@ -46,10 +47,9 @@ struct GestureGuide: View {
                         .font(.subheadline)
                         .foregroundStyle(Color.supportingText)
                 }
-                .padding(.vertical, 4)
-            } icon: {
-                Image(systemName: "checklist").foregroundStyle(Color.primary)
+                .fixedSize(horizontal: false, vertical: true)
             }
+            .padding(.vertical, 4)
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("practice-progress")
         }

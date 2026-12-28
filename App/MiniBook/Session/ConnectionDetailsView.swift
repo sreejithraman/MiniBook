@@ -12,6 +12,7 @@ struct ConnectionDetailsView: View {
     var showsName = false
     /// Where the stream's readings come from, if there are any.
     var statistics: (any SessionStatisticsSource)?
+    @ScaledMetric(relativeTo: .subheadline) private var iconWidth = DetailRow.iconWidth
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -59,9 +60,10 @@ struct ConnectionDetailsView: View {
     }
 
     private func lead(_ symbol: String, _ title: Text, _ detail: Text?, warns: Bool = false) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
+        HStack(alignment: .firstTextBaseline, spacing: DetailRow.spacing) {
             Image(systemName: symbol)
                 .font(.title3.weight(.medium))
+                .frame(width: iconWidth)
                 .foregroundStyle(warns ? AnyShapeStyle(.orange) : AnyShapeStyle(.primary))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
@@ -115,7 +117,11 @@ private struct DetailRow: View {
     let value: String
     var systemImage: String?
     var explanation: String?
-    @ScaledMetric(relativeTo: .subheadline) private var iconWidth = 24
+    /// The column of symbols that every line of the details keeps clear, and what is between it and the words.
+    static let iconWidth: CGFloat = 24, spacing: CGFloat = 8
+    @ScaledMetric(relativeTo: .subheadline) private var iconWidth = DetailRow.iconWidth
+
+    private var inset: CGFloat { systemImage == nil ? 0 : iconWidth + Self.spacing }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -127,7 +133,7 @@ private struct DetailRow: View {
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     label
-                    text
+                    text.padding(.leading, inset)
                 }
             }
             if let explanation {
@@ -135,6 +141,7 @@ private struct DetailRow: View {
                     .font(.footnote)
                     .foregroundStyle(Color.supportingText)
                     .fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, inset)
             }
         }
         .font(.subheadline)
@@ -144,7 +151,10 @@ private struct DetailRow: View {
     @ViewBuilder
     private var label: some View {
         if let systemImage {
-            Label { Text(title) } icon: { Image(systemName: systemImage).frame(width: iconWidth) }
+            HStack(alignment: .firstTextBaseline, spacing: Self.spacing) {
+                Image(systemName: systemImage).frame(width: iconWidth).accessibilityHidden(true)
+                Text(title)
+            }
         } else {
             Text(title)
         }
@@ -158,7 +168,7 @@ private struct DetailRow: View {
 /// The stream's readings, taken only while they are open.
 private struct StreamStatistics: View {
     let source: any SessionStatisticsSource
-    @ScaledMetric(relativeTo: .subheadline) private var iconWidth = 24
+    @ScaledMetric(relativeTo: .subheadline) private var iconWidth = DetailRow.iconWidth
     @State private var isOpen = false
     @State private var readings: [StreamReading] = []
 
@@ -173,7 +183,10 @@ private struct StreamStatistics: View {
                 for await statistics in source.statistics() { readings = StreamReading.readings(of: statistics) }
             }
         } label: {
-            Label { Text("Stream Statistics") } icon: { Image(systemName: "waveform.path.ecg").frame(width: iconWidth) }
+            HStack(alignment: .firstTextBaseline, spacing: DetailRow.spacing) {
+                Image(systemName: "waveform.path.ecg").frame(width: iconWidth).accessibilityHidden(true)
+                Text("Stream Statistics")
+            }
                 .font(.subheadline)
                 .frame(minHeight: 44)
         }

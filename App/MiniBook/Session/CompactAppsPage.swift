@@ -74,11 +74,7 @@ struct CompactAppsPage: View {
     @ViewBuilder private var showApps: some View {
         if !session.showsWindows, session.offersWindows {
             Button("Show Apps") { session.setShowsWindows(true) }
-                .font(.footnote.weight(.semibold))
-                .buttonStyle(.borderedProminent)
-                .foregroundStyle(session.accent.glyph)
-                .tint(session.accent.tile)
-                .frame(minHeight: MacMapLayout.target)
+                .buttonStyle(.compactAction)
                 .fixedSize()
                 .accessibilityIdentifier("apps-show")
         }

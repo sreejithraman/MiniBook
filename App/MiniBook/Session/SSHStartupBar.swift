@@ -32,11 +32,11 @@ struct SSHStartupBar: View {
                 Spacer(minLength: 0)
                 ActionButtons(spacing: 10) {
                     Button(startup.problem == nil ? "Connect" : "Try Again") { session.connectAfterSSHStartup() }
-                        .buttonStyle(.borderedProminent).tint(.prominentFill)
+                        .buttonStyle(.action(.primary))
                         .disabled(session.isOpeningWindows)
                         .accessibilityIdentifier("ssh-startup-connect")
                     Button("Cancel", role: .cancel) { session.cancelSSHStartup() }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.action(.secondary))
                         .accessibilityIdentifier("ssh-startup-cancel")
                 }
             }

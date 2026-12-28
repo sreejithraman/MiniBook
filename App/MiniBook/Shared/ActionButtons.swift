@@ -30,6 +30,31 @@ enum ActionEmphasis {
     case tertiary
 }
 
+/// The primary action beside or under a line of small text, inside a panel of the session. It is neutral, as the
+/// computer's own color there says what is on. The touch area is 44 points high.
+struct CompactActionStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.footnote.weight(.semibold))
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 7)
+            .frame(minHeight: 32)
+            .foregroundStyle(isEnabled ? Color.actionLabel : .supportingText)
+            .background(isEnabled ? Color.actionFill : Color(uiColor: .tertiarySystemFill), in: .rect(cornerRadius: 17))
+            .hoverEffect()
+            .frame(minHeight: 44)
+            .contentShape(.rect)
+            .opacity(configuration.isPressed ? 0.65 : 1)
+    }
+}
+
+extension ButtonStyle where Self == CompactActionStyle {
+    static var compactAction: CompactActionStyle { CompactActionStyle() }
+}
+
 struct ActionStyle: ButtonStyle {
     let emphasis: ActionEmphasis
     @Environment(\.isEnabled) private var isEnabled
