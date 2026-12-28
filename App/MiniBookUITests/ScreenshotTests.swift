@@ -328,7 +328,8 @@ final class ScreenshotTests: XCTestCase {
     func testFiles() {
         capture("23-files", autoConnect: true) { app in
             waitForSession(app)
-            app.tapSessionControl("open-files")
+            app.buttons["title-files"].waitToExist().tap()
+            app.buttons["files-browse"].waitToExist().tap()
             app.element("file-Documents").waitToExist().tap()
             app.element("file-Readme.txt").waitToExist().tap()
             app.element("transfer-Readme.txt").waitToExist()
@@ -337,10 +338,21 @@ final class ScreenshotTests: XCTestCase {
 
     @MainActor
     func testFilesSendOnly() {
-        capture("29-files-send-only", scenario: "files-send-only", autoConnect: true) { app in
+        let downloads = NSPredicate(format: "label CONTAINS %@", "To Downloads")
+        capture("29a-files-send-menu", scenario: "files-send-only", autoConnect: true) { app in
             waitForSession(app)
-            app.tapSessionControl("open-files")
-            app.element("files-send").waitToExist()
+            app.buttons["title-files"].waitToExist().tap()
+            let send = app.buttons.matching(identifier: "files-quick-send").matching(downloads).firstMatch
+            XCTAssertTrue(send.waitToExist().isEnabled)
+            XCTAssertFalse(app.buttons["files-browse"].exists)
+        }
+        capture("29-files-send-only", scenario: "files-send-only", autoConnect: true, extra: ["-session.fullScreen", "YES"]) { app in
+            waitForSession(app)
+            XCTAssertFalse(app.buttons["title-files"].exists)
+            app.openMoreRows()
+            app.tapMoreRow(app.buttons["open-files"])
+            let send = app.buttons.matching(identifier: "files-send").matching(downloads).firstMatch
+            XCTAssertTrue(send.waitToExist().isEnabled)
         }
     }
 

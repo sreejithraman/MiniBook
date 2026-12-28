@@ -1149,7 +1149,8 @@ final class SessionFlowTests: XCTestCase {
         let app = XCUIApplication.minibook(autoConnect: true)
         app.remoteDisplay.waitToExist()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
-        app.tapSessionControl("open-files")
+        app.buttons["title-files"].waitToExist().tap()
+        app.buttons["files-browse"].waitToExist().tap()
         // The simulated Mac's home folder.
         app.element("file-Documents").waitToExist().tap()
         app.element("file-Readme.txt").waitToExist().tap()
