@@ -39,52 +39,117 @@ import Testing
         #expect(!editor.hasChanges, "where the field is shown is no change to the computer")
     }
 
-    /// What the hidden field has is neither saved nor lost. It counts again once the tunnel is off.
+    /// `saved` is what is stored with the tunnel on: what was entered, or what was there if that can't be used.
     @Test(arguments: [
-        ("studio.tail1234.ts.net", true), ("other.example.com", true), ("other.example.com:5900", true), ("", true), (" ", true),
-        ("not an address", false), ("other.example.com:5999", false),
+        ("studio.tail1234.ts.net", "studio.tail1234.ts.net", true), ("other.example.com", "other.example.com", true),
+        ("other.example.com:5900", "other.example.com", true), ("", "", true), (" ", "", true),
+        ("not an address", "studio.tail1234.ts.net", false), ("other.example.com:5999", "studio.tail1234.ts.net", false),
     ])
-    func aTunnelLeavesTheAwayAddressAsItIs(typed: String, isValid: Bool) async throws {
+    func anAwayAddressIsSavedBehindATunnelIfItIsValid(typed: String, saved: String, isValid: Bool) async throws {
         let editor = try editor { $0.awayHost = "studio.tail1234.ts.net" }
         editor.awayAddress = typed
         #expect(editor.canSave == isValid)
         editor.configuration.tunnel.isEnabled = true
         #expect(editor.canSave && editor.awayAddressProblem == nil)
-        let saved = try #require(await editor.save())
-        #expect(saved.awayHost == "studio.tail1234.ts.net")
-        #expect(repository.record(id: saved.id)?.configuration.awayHost == "studio.tail1234.ts.net")
+        #expect(try #require(await editor.save()).awayHost == saved)
+        #expect(repository.record(id: editor.configuration.id)?.configuration.awayHost == saved)
         #expect(editor.awayAddress == typed)
         editor.configuration.tunnel.isEnabled = false
         #expect(editor.canSave == isValid && (editor.awayAddressProblem == nil) == isValid)
     }
 
-    @Test func aHiddenAwayAddressIsSavedOnceTheTunnelIsOff() async throws {
-        let editor = try editor { $0.awayHost = "studio.tail1234.ts.net" }
-        editor.awayAddress = "other.example.com"
+    @Test(arguments: [false, true]) func aNewComputersAwayAddressReturnsAfterATunnel(isSuggested: Bool) async throws {
+        let name = "studio-mac.tail1234.ts.net"
+        let editor = ComputerEditorModel(
+            configuration: ComputerConfiguration(), isNew: true, repository: repository, secrets: InMemorySecretStore(), clock: InstantClock(),
+            network: NetworkSurroundings(hasTailscaleAddress: { true }, fullTailscaleName: { _ in name }), onSave: {}
+        )
+        editor.address = "studio-mac.local"
+        if isSuggested {
+            await editor.lookUpTailscaleName(of: editor.address)
+            editor.useAwayName()
+        } else {
+            editor.awayAddress = name
+        }
         editor.configuration.tunnel.isEnabled = true
-        editor.configuration.tunnel.isEnabled = false
-        #expect(try #require(await editor.save()).awayHost == "other.example.com")
+        let saved = try #require(await editor.save())
+        #expect(saved.tunnel.isEnabled && saved.awayHost == name)
+
+        let again = try #require(library.editor(for: saved.id))
+        #expect(!again.hasChanges)
+        again.configuration.tunnel.isEnabled = false
+        #expect(again.awayAddress == name && again.showsAwayAddressBelowAddress && again.canSave)
+        #expect(try #require(await again.save()).awayHost == name)
     }
 
-    @Test func anotherWindowsAwayAddressStaysBehindATunnel() async throws {
+    @Test func aNewComputerWithAnUnusableAwayAddressHasNoneBehindATunnel() async throws {
+        let editor = library.editorForNewComputer()
+        editor.address = "studio-mac.local"
+        editor.awayAddress = "not an address"
+        #expect(!editor.canSave)
+        editor.configuration.tunnel.isEnabled = true
+        #expect(try #require(await editor.save()).awayHost.isEmpty)
+    }
+
+    /// Also an address this version can't read.
+    @Test(arguments: ["", "studio.tail1234.ts.net", "fd7a:115c:a1e0::1", "not an address"])
+    func turningATunnelOnAndOffLeavesTheAwayAddressAlone(stored: String) async throws {
+        let first = try editor { $0.awayHost = stored }
+        first.configuration.tunnel.isEnabled = true
+        #expect(try #require(await first.save()).awayHost == stored)
+        let second = try #require(library.editor(for: first.configuration.id))
+        #expect(!second.hasChanges)
+        second.configuration.tunnel.isEnabled = false
+        #expect(second.awayAddress == stored)
+        second.configuration.tunnel.isEnabled = true
+        #expect(!second.hasChanges)
+        #expect(try #require(await second.save()).awayHost == stored)
+    }
+
+    /// The away address takes the port of the first one, which can change while it is hidden.
+    @Test(arguments: [("5999", "5900"), ("", "5999")])
+    func aHiddenAwayAddressIsCheckedAgainstTheCurrentPort(before: String, after: String) async throws {
+        for inAddress in [false, true] {
+            let editor = try editor { $0.awayHost = "studio.tail1234.ts.net" }
+            editor.portText = before
+            editor.awayAddress = "other.example.com:5999"
+            let wasValid = before == "5999"
+            #expect(editor.canSave == wasValid)
+            editor.configuration.tunnel.isEnabled = true
+            if inAddress { editor.address = "studio-mac.local:\(after)" } else { editor.portText = after }
+            #expect(try #require(await editor.save()).awayHost == (wasValid ? "studio.tail1234.ts.net" : "other.example.com"))
+            editor.configuration.tunnel.isEnabled = false
+            #expect(editor.canSave != wasValid)
+        }
+    }
+
+    /// Only a valid edit replaces what another window saved meanwhile, as for every other setting.
+    @Test(arguments: [
+        ("studio.tail1234.ts.net", "elsewhere.example.com"), ("not an address", "elsewhere.example.com"),
+        ("other.example.com:5999", "elsewhere.example.com"), ("other.example.com", "other.example.com"), ("", ""),
+    ])
+    func anotherWindowsChangesStayBehindATunnel(typed: String, saved: String) async throws {
         let editor = try editor { $0.awayHost = "studio.tail1234.ts.net" }
-        editor.awayAddress = "other.example.com"
+        editor.awayAddress = typed
         editor.configuration.tunnel.isEnabled = true
         var elsewhere = try #require(repository.record(id: editor.configuration.id)).configuration
         elsewhere.awayHost = "elsewhere.example.com"
+        elsewhere.name = "Renamed"
         repository.save(elsewhere, now: Date(timeIntervalSince1970: 1))
-        let saved = try #require(await editor.save())
-        #expect(saved.tunnel.isEnabled && saved.awayHost == "elsewhere.example.com")
+        let result = try #require(await editor.save())
+        #expect(result.tunnel.isEnabled && result.awayHost == saved && result.name == "Renamed")
     }
 
-    /// Closing the form would lose it, though saving leaves it out.
-    @Test func aHiddenAwayAddressIsStillADraft() throws {
+    /// Closing the form would lose it, whether or not saving would keep it.
+    @Test(arguments: ["other.example.com", "", "not an address", "other.example.com:5999"])
+    func aHiddenAwayAddressIsStillADraft(typed: String) throws {
         let editor = try editor { $0.awayHost = "studio.tail1234.ts.net"; $0.tunnel.isEnabled = true }
         #expect(!editor.hasChanges)
         editor.configuration.tunnel.isEnabled = false
-        editor.awayAddress = "other.example.com"
+        editor.awayAddress = typed
         editor.configuration.tunnel.isEnabled = true
         #expect(editor.hasChanges)
+        #expect(repository.record(id: editor.configuration.id)?.configuration.awayHost == "studio.tail1234.ts.net")
         editor.awayAddress = "studio.tail1234.ts.net"
         #expect(!editor.hasChanges)
     }

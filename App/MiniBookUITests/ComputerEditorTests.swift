@@ -112,6 +112,33 @@ final class ComputerEditorTests: XCTestCase {
         XCTAssertEqual(away.waitToExist().value as? String, "studio.example.net", "saved")
     }
 
+    /// What is entered before a tunnel is turned on is saved with it, though a tunnel doesn’t use it.
+    @MainActor
+    func testANewComputersAwayAddressReturnsAfterATunnel() throws {
+        let app = XCUIApplication.minibook()
+        app.buttons["add-computer"].firstMatch.waitToExist().tap()
+        let address = app.textFields["address"].waitToExist()
+        address.tap()
+        address.typeText("attic.local")
+        app.buttons["Connection"].tap()
+        let away = app.textFields["away-address"].waitToExist()
+        away.tap()
+        away.typeText("attic.example.ts.net")
+        app.buttons["Connection"].tap()
+        openSSH(in: app)
+        flip(app.switches["use-ssh-tunnel"].waitToExist())
+        app.navigationBars["SSH"].buttons.firstMatch.tap()
+        XCTAssertTrue(away.waitForNonExistence(timeout: 5))
+        app.titleBarButton("Add").tap()
+
+        edit("attic.local", in: app)
+        XCTAssertFalse(away.exists)
+        openSSH(in: app)
+        flip(app.switches["use-ssh-tunnel"].waitToExist())
+        app.navigationBars["SSH"].buttons.firstMatch.tap()
+        XCTAssertEqual(away.waitToExist().value as? String, "attic.example.ts.net")
+    }
+
     @MainActor
     func testDeletingNamesTheComputerAndCanBeCancelled() {
         let app = XCUIApplication.minibook()

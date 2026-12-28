@@ -185,7 +185,7 @@ public final class ComputerEditorModel: Identifiable {
 
     /// Text ``resolved()`` leaves out, which was never saved like that.
     private var hasUnusableText: Bool {
-        !isPortValid || !isTunnelPortValid || !isAwayAddressValid || isTunnelEnabled && awayAddress != configuration.awayHost
+        !isPortValid || !isTunnelPortValid || awayAddressError != nil && awayAddress != configuration.awayHost
     }
 
     /// Shown under the address field once something invalid has been typed.
@@ -195,12 +195,14 @@ public final class ComputerEditorModel: Identifiable {
             : String(localized: "Enter a host name or IP address.", bundle: #bundle)
     }
 
-    /// The same for the away address.
-    public var awayAddressProblem: String? {
-        // Not shown, nor used, with a tunnel.
-        guard !isTunnelEnabled, !awayAddress.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+    /// The same for the away address, which is neither shown nor used with a tunnel.
+    public var awayAddressProblem: String? { isTunnelEnabled ? nil : awayAddressError }
+
+    /// What is wrong with the away address, shown or not.
+    private var awayAddressError: String? {
+        guard !awayAddress.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
         guard let parsed = ParsedAddress(awayAddress) else { return String(localized: "Enter a host name or IP address.", bundle: #bundle) }
-        guard let port = parsed.port, port != resolved().endpoint.port else { return nil }
+        guard let port = parsed.port, port != (enteredPort ?? 5900) else { return nil }
         return String(localized: "The away address uses the same port as the first one. Enter it without a port.", bundle: #bundle)
     }
 
@@ -325,19 +327,21 @@ public final class ComputerEditorModel: Identifiable {
         if !awayAddress.trimmingCharacters(in: .whitespaces).isEmpty { showsAwayAddressBelowAddress = true }
     }
 
+    /// The port typed with the address, or else in its own field.
+    private var enteredPort: UInt16? { ParsedAddress(address)?.port ?? UInt16(portText) }
+
     /// The configuration as it would be saved.
     public func resolved() -> ComputerConfiguration {
         var result = configuration
         if let parsed = ParsedAddress(address) {
             result.host = parsed.host
-            result.port = parsed.port ?? UInt16(portText)
             if let username = parsed.username, result.username.isEmpty { result.username = username }
         } else {
             result.host = address.trimmingCharacters(in: .whitespaces)
-            result.port = UInt16(portText)
         }
-        // With a tunnel the field is hidden, and with it what is wrong with its text: what was saved stays.
-        if !isTunnelEnabled { result.awayHost = ParsedAddress(awayAddress)?.host ?? "" }
+        result.port = enteredPort
+        // One that can't be used is only ever saved behind a tunnel, where it is hidden: what was stored stays.
+        if awayAddressError == nil { result.awayHost = ParsedAddress(awayAddress)?.host ?? "" }
         // Left as it was, it stays as stored: one this version can't read is not lost.
         if wakeAddressText != originalWakeAddressText {
             if let address = HardwareAddress(wakeAddressText) { result.wakeAddress = address } else { result.removeWakeAddress() }
