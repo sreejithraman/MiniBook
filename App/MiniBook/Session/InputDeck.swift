@@ -91,6 +91,15 @@ struct InputDeck: View {
             }
             // The outgoing panel can still change size while sliding away.
             .onChange(of: reserved, initial: true) { _, insets in session.setDeckOverlap(insets) }
+            .onChange(of: PanelReserve(height: !isDocked && isCompact(proxy) && session.uiState.hasOverlayDeck ? overlap.bottom : 0,
+                                       isForKeyboard: session.uiState.isKeyboardRequested, isUpright: !isDocked && isCompact(proxy)), initial: true) { old, new in
+                if old.height > 0 || new.height > 0 {
+                    session.reservePanel(new.height, isForKeyboard: new.isForKeyboard)
+                } else if old.isUpright, new.isUpright, old.isForKeyboard, !new.isForKeyboard {
+                    // Dismissed, a keyboard has its toolbar taken at once, and its room has to go with it.
+                    session.reservePanel(0, isForKeyboard: false)
+                }
+            }
             .onChange(of: InputContext(isBook: fold.pose == .book, isDocked: isDocked || session.uiState.isDeckDocked), initial: true) { _, new in
                 if !new.isDocked { session.setInputContext(isBook: new.isBook, accessories: .current) }
             }
@@ -108,8 +117,18 @@ struct InputDeck: View {
             isSettled = false
             try? await Task.sleep(for: .milliseconds(600))
             if !Task.isCancelled { isSettled = true }
+            guard surface == nil else { return }
+            // No keyboard came, such as while a question is on the screen.
+            try? await Task.sleep(for: .seconds(2))
+            if !Task.isCancelled, UIDevice.current.userInterfaceIdiom == .phone, !session.uiState.usesKeyboardToolbar, !session.uiState.hasOverlayDeck { session.setKeyboardOverlap(0) }
         }
     }
+}
+
+private struct PanelReserve: Equatable {
+    var height: Double
+    var isForKeyboard: Bool
+    var isUpright: Bool
 }
 
 private struct InputContext: Equatable {

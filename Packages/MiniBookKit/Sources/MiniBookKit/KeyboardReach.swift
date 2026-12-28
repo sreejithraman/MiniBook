@@ -33,12 +33,11 @@ public struct KeyboardReaches: Sendable, Hashable {
         measured(in: window, bottomInset: bottomInset) ?? Self.estimate(in: window, bottomInset: bottomInset)
     }
 
-    /// A keyboard's own height and the keys above it. iOS tells neither before it has shown one. The first number was
-    /// measured on an iPhone 402 points wide with iOS 27.2. The others are that one with what Apple's keyboards have
-    /// always differed by: 10 points more on a wide phone, and 75 less without a home indicator.
+    /// A keyboard's own height and the keys above it. iOS tells neither before it has shown one. It comes in three
+    /// heights, each measured with iOS 27: without a home indicator at 375 points wide, with one at 393 and 402, and on
+    /// a large phone at 440. Those from 414 have always had the last one's keys.
     public static func estimate(in window: ViewSize, bottomInset: Double) -> Double {
-        let keyboard = 301.0 + (window.width >= 414 ? 10 : 0) - (bottomInset > 0 ? 0 : 75)
-        return keysAbove + keyboard
+        keysAbove + (bottomInset <= 0 ? 233 : window.width >= 414 ? 320 : 301)
     }
 
     /// The bar and the row of keys.
@@ -117,5 +116,13 @@ extension SessionModel {
         guard reaches.note(reach, in: window, bottomInset: bottomInset) else { return }
         uiState.keyboardReaches = reaches
         uiState.panelStore.keep(reaches)
+    }
+
+    /// The panel on a phone held upright stands where its keyboard will. What it keeps free of the desktop stays free
+    /// as it goes to make room for the keyboard, which takes a moment to say how far up it reaches: else the desktop
+    /// would drop and come back up. Zero without such a panel. `isForKeyboard`: it goes for the keyboard.
+    public func reservePanel(_ height: Double, isForKeyboard: Bool) {
+        uiState.panelReserve = max(0, height)
+        if height > 0 || !isForKeyboard { setKeyboardOverlap(height) }
     }
 }

@@ -11,7 +11,7 @@ final class CompactPagesTests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
     }
 
-    /// The page, with a panel 278 points tall.
+    /// The page, with a panel 285 points tall.
     @MainActor
     private func open(_ scenario: String?, extra: [String] = []) throws -> XCUIApplication {
         var app = XCUIApplication.minibook(scenario: scenario, autoConnect: true, extra: extra)
@@ -20,7 +20,7 @@ final class CompactPagesTests: XCTestCase {
         try XCTSkipUnless(size.width < 492 && size.height > size.width, "only on an iPhone held upright")
         if size.height > 700 {
             app.terminate()
-            app = XCUIApplication.minibook(scenario: scenario, autoConnect: true, extra: .keyboardReach(368, in: size, bottom: 34) + extra)
+            app = XCUIApplication.minibook(scenario: scenario, autoConnect: true, extra: .keyboardReach(375, in: size, bottom: 34) + extra)
         }
         let zone = app.element("desktop-zone").waitToExist(30)
         zone.waitForFrame("at rest") { !$0.isEmpty }

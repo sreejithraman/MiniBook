@@ -423,6 +423,8 @@ public final class SessionUIState {
     /// The keyboard has Escape, Tab, the direction key, Shift and Paste in a row of their own below its bar, or the
     /// trackpad in its place has the last two. The bar need not have them too.
     public internal(set) var hasSharedKeys = false
+    /// What the desktop is kept clear of once the keyboard is gone. See ``SessionModel/reservePanel(_:isForKeyboard:)``.
+    @ObservationIgnored public internal(set) var panelReserve = 0.0
     /// How far up a phone's keyboard goes, on this device.
     public internal(set) var keyboardReaches: KeyboardReaches
     /// The last look for the front window to zoom to.

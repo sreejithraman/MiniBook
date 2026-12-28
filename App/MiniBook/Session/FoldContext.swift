@@ -16,7 +16,8 @@ struct FoldContext: Hashable {
         case flat
         /// An active fold running across the screen (laptop pose): the input deck gets the lower pane.
         case docked
-        /// An active fold running down the screen (book pose, partly open): panes stay overlaid.
+        /// An active fold running down the screen (book pose, partly open): the desktop on one side of it and the
+        /// trackpad on the other, until the person hides the trackpad.
         case book
     }
 

@@ -100,7 +100,14 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
     }
 
     fileprivate let surface: SessionModel.TouchSurface
-    var reportsDiagnostics = false
+    var reportsDiagnostics = false {
+        didSet {
+            guard reportsDiagnostics, desktopPath == nil, surface == .stage,
+                  ProcessInfo.processInfo.arguments.contains("-MiniBookDesktopPath") else { return }
+            desktopPath = DesktopPath { [weak self] in self?.session?.uiState.viewport.contentFrame }
+        }
+    }
+    private var desktopPath: DesktopPath?
     var deckLayout: DeckLayout?
     var deckShowsKeys = false
     var isInKeyboard = false
@@ -265,7 +272,7 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
             let zoom = Int((session.uiState.viewport.magnification * 100).rounded())
             let mode = session.uiState.inputMode == .touch ? "touch mode" : "trackpad mode"
             let display = session.selectedDisplay.map { "display \($0.pixelSize.width)×\($0.pixelSize.height)" } ?? "no display"
-            return "\(status), \(mode), zoom \(zoom) %, \(display), \(session.inputTally.summary), \(session.inputTally.deletes) deletes, \(session.clipboard.sendCount) clipboard sends, \(isFirstResponder ? "has keyboard focus" : "no keyboard focus")"
+            return "\(status), \(mode), zoom \(zoom) %, \(display), \(session.inputTally.summary), \(session.inputTally.deletes) deletes, \(session.clipboard.sendCount) clipboard sends, \(isFirstResponder ? "has keyboard focus" : "no keyboard focus")\(desktopPath?.summary ?? "")"
         }
         set {}
     }
@@ -608,6 +615,23 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
         session?.setKeyboardOverlap(overlap(reaching: reach))
     }
 
+    /// The bar is on the screen a moment before iOS says how far up it goes, and the toolbar is gone from then on. An
+    /// upright phone's goes where the last one did.
+    private func expectKeyboard() {
+        guard isCompact, showsSoftwareKeyboard, !showsTrackpad, isFirstResponder, measuredTops.isEmpty else { return }
+        session?.setKeyboardOverlap(overlap(reaching: trackpadReach))
+        // Beside a hardware keyboard there may be the bar alone, of which iOS says nothing. Whether one is attached does
+        // not tell: the software keyboard can be up all the same.
+        let isLikelyAlone = InputAccessories.current.contains(.keyboard)
+        barCheck?.cancel()
+        barCheck = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(isLikelyAlone ? 350 : 1000))
+            guard !Task.isCancelled, let self, showsSoftwareKeyboard, !showsTrackpad, isFirstResponder, let bar = accessoryFrame else { return }
+            let reach = bounds.maxY - bar.minY
+            if reach < accessoryHeight + 160 { session?.setKeyboardOverlap(reach) }
+        }
+    }
+
     /// Where the row of keys is, the desktop stays where the toolbar over the trackpad has it.
     private func overlap(reaching reach: CGFloat) -> CGFloat {
         reach + (reach > accessoryHeight && isCompact && surface == .stage && accessory?.window != nil ? SharedKeyLayout.toolbarClearance : 0)
@@ -643,7 +667,11 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
     /// The bar of Mac keys rides on top of the system keyboard and goes away with it.
     override var inputAccessoryView: UIView? {
         guard showsSoftwareKeyboard, surface == .stage, let session else { return nil }
-        if accessory == nil { accessory = KeyboardAccessoryStack(session: session, hasRow: hasKeyRow, hasSharedKeys: isCompact) }
+        if accessory == nil {
+            let stack = KeyboardAccessoryStack(session: session, hasRow: hasKeyRow, hasSharedKeys: isCompact)
+            stack.onAppear = { [weak self] in self?.expectKeyboard() }
+            accessory = stack
+        }
         accessory?.isUserInteractionEnabled = !keepsKeysHere
         return accessory
     }
@@ -695,6 +723,7 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
     /// Where the bar's top stood for each keyboard frame reported since the keyboard came up, as
     /// measured once the frame had been taken up.
     private var measuredTops: [(keyboard: CGRect, top: CGFloat)] = []
+    private var barCheck: Task<Void, Never>?
 
     @objc private func keyboardFrameChanged(_ notification: Notification) {
         guard let window, let end = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
@@ -710,9 +739,10 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
             measuredTops = []
             // With a hardware keyboard there can be no keyboard to report and still the keys above it.
             let isBarAlone = !hidden && showsSoftwareKeyboard && isFirstResponder && accessory?.window != nil
-            session?.setKeyboardOverlap(isBarAlone ? window.safeAreaInsets.bottom + accessoryHeight : 0)
+            session?.setKeyboardOverlap(isBarAlone ? window.safeAreaInsets.bottom + accessoryHeight : session?.uiState.panelReserve ?? 0)
             return
         }
+        barCheck?.cancel()
         var top = max(keyboard.minY, bounds.minY)
         // The bar comes with this view's keyboard only, not with one another field brought up.
         if accessory != nil, showsSoftwareKeyboard, isFirstResponder {
@@ -733,7 +763,9 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
                 // them would move the control strip at every report, and a strip that moves
                 // rebuilds its menu, which then cannot be scrolled.
                 top = measured.top
-            } else if keyboardFrameOmitsAccessory {
+            } else if keyboardFrameOmitsAccessory, !(isCompact && abs(bounds.maxY - trackpadReach - top) <= 1) {
+                // On its way up, a frame can have the bar in it all the same: it goes as far up as the last keyboard
+                // and its bar did.
                 top -= accessoryHeight
             }
         }
@@ -752,11 +784,44 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
     }
 }
 
+/// For UI tests, which look at the app only once it is at rest: where the desktop was at each refresh of the screen.
+@MainActor private final class DesktopPath: NSObject {
+    private var places: [String] = []
+    private let place: () -> ViewRect?
+    private var link: CADisplayLink?
+
+    init(_ place: @escaping () -> ViewRect?) {
+        self.place = place
+        super.init()
+        let link = CADisplayLink(target: Target(self), selector: #selector(Target.tick))
+        link.add(to: .main, forMode: .common)
+        self.link = link
+    }
+
+    isolated deinit { link?.invalidate() }
+
+    var summary: String { ", desktop path \(places.joined(separator: " "))" }
+
+    private func note() {
+        guard let frame = place(), frame.width > 0 else { return }
+        let text = "\(Int(frame.y.rounded()))x\(Int(frame.width.rounded()))"
+        if places.last != text { places.append(text) }
+    }
+
+    /// The link keeps its target.
+    @MainActor private final class Target: NSObject {
+        weak var path: DesktopPath?
+        init(_ path: DesktopPath) { self.path = path }
+        @objc func tick() { path?.note() }
+    }
+}
+
 /// The bar above the keyboard and, on a phone, the row of keys that both panels share below it.
 final class KeyboardAccessoryStack: UIView {
     private let session: SessionModel
     private let bar: KeyboardAccessoryView
     private let row: UIHostingController<SharedKeyRow>
+    var onAppear: () -> Void = {}
 
     var hasRow: Bool {
         didSet {
@@ -789,6 +854,11 @@ final class KeyboardAccessoryStack: UIView {
         addSubview(bar)
         addSubview(row.view)
         self.hasSharedKeys = hasSharedKeys
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil { onAppear() }
     }
 
     @available(*, unavailable)
