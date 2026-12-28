@@ -507,8 +507,46 @@ final class SessionFlowTests: XCTestCase {
         let button = row.buttons["show-trackpad"].waitToExist()
         button.tap()
         // Whoever used the map last is told of the way back to it.
+        // The slide on the toolbar did not count as having found the row's.
         app.staticTexts["Slide to Workspaces"].waitToExist()
         checkTheRowsSlide(app)
+        checkTheTipIsGone("Slide to Workspaces", app)
+    }
+
+    @MainActor
+    func testSlidingToTheAppsFromTheKeyboardRowIsTaughtOnce() {
+        let app = XCUIApplication.minibook(autoConnect: true)
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        app.element("desktop-zone").waitToExist().tap()
+        let apps = app.element("mac-apps").waitToExist()
+        app.buttons["hide-panel"].waitToExist().tap()
+        XCTAssertTrue(apps.waitForNonExistence(timeout: 5))
+        app.buttons["show-system-keyboard"].tap()
+        app.element("keyboard-accessory").buttons["show-trackpad"].waitToExist().tap()
+        let tip = app.staticTexts["Slide to Apps"].waitToExist()
+        app.slideKeyboardRow(to: .desktop, isCancelled: true)
+        XCTAssertFalse(apps.waitForExistence(timeout: 2), "called off")
+        XCTAssertTrue(tip.exists, "a slide that was called off teaches nothing")
+        app.slideKeyboardRow(to: .desktop)
+        apps.waitToExist()
+        app.buttons["hide-panel"].waitToExist().tap()
+        XCTAssertTrue(apps.waitForNonExistence(timeout: 5))
+        app.buttons["show-system-keyboard"].tap()
+        checkTheTipIsGone("Slide to Apps", app)
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses, 0 clicks"), "\(app.remoteDisplay.value ?? "")")
+    }
+
+    /// Back on the trackpad in the keyboard's place, in the same session.
+    @MainActor
+    private func checkTheTipIsGone(_ title: String, _ app: XCUIApplication) {
+        let row = app.element("keyboard-accessory")
+        if !row.exists {
+            app.buttons["hide-panel"].waitToExist().tap()
+            app.buttons["show-system-keyboard"].waitToExist().tap()
+        }
+        row.waitToExist().buttons["show-trackpad"].waitToExist().tap()
+        app.element("deck-trackpad").waitToExist()
+        XCTAssertFalse(app.staticTexts[title].waitForExistence(timeout: 3), "the slide has been found")
     }
 
     /// Mirrored, the desktop's page is at the other end.
@@ -528,9 +566,11 @@ final class SessionFlowTests: XCTestCase {
     private func checkTheRowsSlide(_ app: XCUIApplication, isRightToLeft: Bool = false) {
         let row = app.element("keyboard-accessory"), map = app.element("workspace-map"), trackpad = app.element("deck-trackpad")
         trackpad.waitToExist()
+        let tip = app.staticTexts["Slide to Workspaces"], hadTip = tip.exists
         app.slideKeyboardRow(to: .desktop, isRightToLeft: isRightToLeft, isCancelled: true)
         XCTAssertFalse(map.waitForExistence(timeout: 2), "called off")
         XCTAssertTrue(trackpad.exists && row.exists)
+        XCTAssertEqual(tip.exists, hadTip, "a slide that was called off teaches nothing")
         app.slideKeyboardRow(to: .trackpad, isRightToLeft: isRightToLeft)
         XCTAssertFalse(map.waitForExistence(timeout: 2))
         XCTAssertTrue(trackpad.exists && row.exists)
