@@ -161,6 +161,7 @@ final class SessionFlowTests: XCTestCase {
         app.buttons["Connect"].tap()
         app.remoteDisplay.waitToExist()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “”, 0 key presses, 0 clicks"))
     }
 
     @MainActor

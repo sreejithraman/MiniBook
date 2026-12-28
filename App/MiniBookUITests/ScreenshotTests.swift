@@ -152,7 +152,14 @@ final class ScreenshotTests: XCTestCase {
     @MainActor
     func testCredentialPrompt() {
         capture("06-credential-prompt-retry", scenario: "bad-password", autoConnect: true) { app in
-            app.element("prompt-error").waitToExist()
+            // The error can be in the tree while the sheet is still growing around the keyboard.
+            let username = app.textFields["prompt-username"].waitToExist()
+            let password = app.secureTextFields["prompt-password"].waitToExist()
+            let error = app.element("prompt-error").waitToExist()
+            error.waitForFrame("below the sign-in fields") { frame in
+                !frame.isEmpty && frame.minY >= password.frame.maxY && error.isHittable
+            }
+            XCTAssertTrue(username.isHittable && password.isHittable)
         }
     }
 
