@@ -1018,9 +1018,17 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "Standard"))
         app.tapSessionControl("quality-menu")
         XCTAssertTrue(app.buttons["Adaptive Quality"].waitToExist().isSelected)
-        app.buttons["Full Quality"].tap()
+        // The page stays open and shows the choice, and so does the way to it.
+        let full = app.buttons["Full Quality"]
+        full.tap()
+        XCTAssertTrue(full.wait(for: \.isSelected, toEqual: true, timeout: 5))
+        XCTAssertFalse(app.buttons["Adaptive Quality"].isSelected)
+        app.openMoreRows()
+        let row = app.moreRow(app.buttons["quality-menu"])
+        XCTAssertTrue(row.label.contains("Full Quality") || (row.value as? String ?? "").contains("Full Quality"), "\(row.label), \(row.value ?? "")")
+        app.closeMore()
         app.tapSessionControl("quality-menu")
-        XCTAssertTrue(app.buttons["Full Quality"].waitToExist().isSelected)
+        XCTAssertTrue(full.waitToExist().isSelected)
     }
 
     @MainActor

@@ -11,9 +11,11 @@ import XCTest
 /// swipe it.
 @MainActor
 extension XCUIApplication {
-    /// Opens More from the toolbar, or leaves it open.
+    /// Opens More from the toolbar, or leaves it open and goes back to its first page.
     func openMoreRows(file: StaticString = #filePath, line: UInt = #line) {
-        if !buttons["disconnect"].exists { buttons["more-menu"].waitToExist(file: file, line: line).tap() }
+        if element("more-sheet").exists, !buttons["disconnect"].exists {
+            buttons["BackButton"].firstMatch.waitToExist(file: file, line: line).tap()
+        } else if !buttons["disconnect"].exists { buttons["more-menu"].waitToExist(file: file, line: line).tap() }
         buttons["disconnect"].waitToExist(file: file, line: line)
         _ = settledMoreArea(file: file, line: line)
     }
