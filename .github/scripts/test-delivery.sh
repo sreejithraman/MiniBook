@@ -113,13 +113,20 @@ case "$*" in
         [[ "${GH_CASE:-}" != outage ]] || { echo "HTTP 502" >&2; exit 1; }
         jq -n '{jobs:[{name:"Verify Apple processing and What to Test", conclusion:"skipped"}]}' ;;
     *runs/[459]/jobs*) jq -n '{jobs:[{name:"Verify Apple processing and What to Test", conclusion:"success"}]}' ;;
+    *commits/superseded/statuses*)
+        jq -n --arg state "${LOCAL:-pending}" '[{id:1, $state, context:"TestFlight upload (local)", description:"Build 9", creator:{id:42, type:"User"}}]' ;;
+    *commits/*/statuses*) echo '[]' ;;
+    "api repos/example/app --jq .owner.id") echo 42 ;;
     *) exit 1 ;;
 esac
 FAKE
 chmod +x "$work/gh"
+unset GITHUB_REPOSITORY_OWNER_ID
 export GITHUB_REPOSITORY=example/app
 [[ "$(.github/scripts/last-beta.sh 8)" == delivered ]]
 [[ -z "$(.github/scripts/last-beta.sh 4)" ]]
+# A build uploaded from elsewhere counts once its notes reached testers.
+[[ "$(LOCAL=success .github/scripts/last-beta.sh 8)" == superseded ]]
 # An outage must not pass for a skipped job and pick an older beta.
 export GH_CASE=outage
 reject .github/scripts/last-beta.sh 8

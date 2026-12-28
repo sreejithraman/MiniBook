@@ -30,8 +30,8 @@ while [[ $# -gt 0 ]]; do
         *) commit="$1"; shift ;;
     esac
 done
-repository="${GITHUB_REPOSITORY:-$(git remote get-url origin | sed -E 's#^.*github\.com[:/]##; s#\.git$##')}"
-api="repos/$repository"
+# shellcheck source=Scripts/clean-checkout.sh
+source Scripts/clean-checkout.sh
 
 # The newest Build of the pull request: its id, attempt and status.
 newest() {
@@ -84,8 +84,7 @@ find_merge() {
 }
 
 # Before the long work, not after.
-owner="$(gh api "$api" --jq .owner.id)" || fail "GitHub does not show $repository"
-[[ "$(gh api user --jq .id)" == "$owner" ]] || fail "only the owner of $repository can record a pass that counts"
+require_owner
 if [[ -n "$number" ]]; then
     [[ -z "$phone$devices$commit" ]] || fail "--pull-request takes no simulator and no commit"
     find_merge
@@ -96,20 +95,7 @@ else
     (( heads > 0 )) || fail "$commit does not head a branch of $repository"
 fi
 
-work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
-git clone --quiet --shared --template= --no-checkout . "$work/source"
-git -C "$work/source" checkout --quiet --detach "$commit"
-# Without this shell's settings: some change what is built, or reach the tests.
-clean() { (cd "$work/source" && env -i HOME="$HOME" USER="$USER" PATH="$PATH" TMPDIR="$work" ${DEVELOPER_DIR:+DEVELOPER_DIR="$DEVELOPER_DIR"} "$@"); }
-
-# As strict as Build about Xcode, which must also stay the same one until the end.
-DEVELOPER_DIR="$(clean xcode-select -p)" || fail "no Xcode is selected"
-export DEVELOPER_DIR
-xcode="$(clean xcodebuild -version | tr '\n' ' ')" || fail "no Xcode is selected"
-[[ "$xcode" =~ ^"Xcode "([0-9.]+)" Build version "([0-9A-Za-z]+)" "$ ]] || fail "this is no Xcode to use: $xcode"
-version="${BASH_REMATCH[1]}"
-why="$(.github/scripts/stable-xcode.sh "${DEVELOPER_DIR%/Contents/Developer}" "$version" "${BASH_REMATCH[2]}")" || fail "Build uses a stable Xcode 27.1 or later. $why"
+check_out "$commit"
 
 test_iphone() {
     local ended counts device kept
@@ -136,29 +122,16 @@ test_iphone() {
 }
 
 test_archive() {
-    local scope count
+    local scope
     scope="$(clean .github/scripts/pr-scope.sh HEAD^1 HEAD)"
     [[ "$scope" == app || "$scope" == full ]] || fail "pull request $number needs no Mac"
-    echo "==> Archiving $commit"
-    clean .github/scripts/archive.sh 1 || fail "the archive failed"
-    clean Scripts/sync-string-catalogs.py --check || fail "the string catalogs don't match the source"
-    passed="Archive and string catalogs passed"
-    if [[ "$scope" == full ]]; then
-        echo "==> Testing the packages"
-        clean Scripts/test.sh 2>&1 | tee "$work/tests.log" || fail "the package tests failed"
-        count="$(sed -nE 's/^.*Test run with ([0-9]+) tests? .*passed after.*$/\1/p' "$work/tests.log" | awk '{ sum += $1 } END { print sum + 0 }')"
-        (( count > 0 )) || fail "the package tests don't say how many passed"
-        passed="Archive, string catalogs and $count package tests passed"
-    fi
+    archive_and_test 1 "$scope"
     context="Archive (local)"
 }
 
 if [[ -n "$number" ]]; then test_archive; else test_iphone; fi
 
-[[ "$(git -C "$work/source" rev-parse HEAD)" == "$commit" ]] || fail "the checkout moved while it was tested"
-# By the repository's own .gitignore alone.
-changes="$(git -C "$work/source" -c core.excludesFile=/dev/null status --porcelain --untracked-files=all)" || fail "the checkout can't be compared with the commit"
-[[ -z "$changes" ]] || fail "the checkout changed while it was tested"
+unchanged "$commit"
 if [[ -n "$number" ]]; then check_needed; fi
 gh api "$api/statuses/$commit" -f state=success -f context="$context" \
     -f description="$passed, with Xcode $version." --silent
