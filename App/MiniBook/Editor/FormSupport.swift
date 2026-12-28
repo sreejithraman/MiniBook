@@ -6,12 +6,14 @@ import SwiftUI
 
 extension View {
     /// The measurements MiniBook's forms and lists of settings share: comfortable rows, evenly spaced
-    /// groups, and a column that stays readable in a wide window.
+    /// groups, and a column that stays readable in a wide window. With Reduce Motion their rows come and go
+    /// at once: a disclosure group slides them in regardless.
     func formLayout() -> some View { modifier(FormLayout()) }
 }
 
 private struct FormLayout: ViewModifier {
     @State private var width: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private static let column: CGFloat = 560
 
     func body(content: Content) -> some View {
@@ -19,6 +21,7 @@ private struct FormLayout: ViewModifier {
             .environment(\.defaultMinListRowHeight, 48)
             .listSectionSpacing(24)
             .contentMargins(.horizontal, width > Self.column + 32 ? (width - Self.column) / 2 : nil, for: .scrollContent)
+            .transaction { if reduceMotion { $0.animation = nil } }
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
     }
 }

@@ -52,6 +52,49 @@ final class SettingsTests: XCTestCase {
         app.staticTexts["No SSH Keys"].waitToExist()
     }
 
+    /// A server trusted in a session is counted beside Known Hosts, and no longer once it is forgotten.
+    @MainActor
+    func testKnownHostsAreCountedAndForgotten() {
+        let app = XCUIApplication.minibook(scenario: "mac-apps", autoConnect: true)
+        app.element("desktop-zone").waitToExist(30).tap()
+        app.buttons["apps-show"].waitToExist().tap()
+        app.buttons["Trust"].firstMatch.waitToExist().tap()
+        app.buttons["app-com.apple.mail"].waitToExist()
+        app.showControls()
+        app.buttons["more-menu"].waitToExist().tap()
+        app.menuItem("Disconnect").tap()
+
+        open("SSH Keys", in: app)
+        let row = app.buttons["known-hosts"].waitToExist()
+        XCTAssertTrue(app.staticTexts["No SSH Keys"].exists, "offered without a key")
+        expectCount("1", in: row)
+        row.tap()
+        app.buttons["edit-list"].waitToExist().tap()
+        let forget = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "remove-")).firstMatch
+        forget.waitToExist().tap()
+        let alert = app.alerts.firstMatch.waitToExist()
+        XCTAssertTrue(alert.label.hasPrefix("Forget “"), alert.label)
+        alert.buttons["Cancel"].tap()
+        XCTAssertTrue(alert.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(forget.exists, "the server is still there")
+        app.buttons["BackButton"].tap()
+        expectCount("1", in: row)
+
+        row.tap()
+        app.buttons["edit-list"].waitToExist().tap()
+        forget.waitToExist().tap()
+        alert.waitToExist().buttons["Forget Host"].tap()
+        app.staticTexts["No Known Hosts"].waitToExist()
+        app.buttons["BackButton"].tap()
+        expectCount("0", in: row)
+    }
+
+    @MainActor
+    private func expectCount(_ count: String, in row: XCUIElement, line: UInt = #line) {
+        let hasCount = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND value == %@", count), object: row)
+        XCTAssertEqual(XCTWaiter.wait(for: [hasCount], timeout: 5), .completed, "\(row.value ?? "nothing")", line: line)
+    }
+
     @MainActor
     private func open(_ title: String, in app: XCUIApplication) {
         app.buttons["computer-Studio Mac"].waitToExist()

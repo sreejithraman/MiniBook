@@ -7,6 +7,8 @@ import MiniBookKit
 /// The SSH servers whose host keys have been accepted and remembered.
 struct KnownHostsView: View {
     let store: any KnownHostsStore
+    /// Called with how many there are, whenever that has been read.
+    var onCount: (Int) -> Void = { _ in }
     @State private var hosts: [KnownHost] = []
     @State private var isLoaded = false
     @State private var isEditing = false
@@ -77,6 +79,7 @@ struct KnownHostsView: View {
     private func reload() async {
         hosts = await store.all()
         isLoaded = true
+        onCount(hosts.count)
         if hosts.isEmpty { isEditing = false }
     }
 }

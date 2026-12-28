@@ -17,7 +17,8 @@ struct SSHKeysView: View {
     @State private var problem: String?
     @State private var copiedKey: String?
     @State private var ownerCheck = OwnerCheck.unavailable
-    @State private var hostCount = 0
+    /// How many servers are remembered, once that has been read.
+    @State private var hostCount: Int?
     @State private var isEditing = false
     /// The key whose deletion is being confirmed.
     @State private var deleting: SSHKeyInfo?
@@ -31,16 +32,17 @@ struct SSHKeysView: View {
                 if keys.isEmpty { noKeys } else { yourKeys }
                 Section {
                     NavigationLink {
-                        KnownHostsView(store: hostKeys)
+                        KnownHostsView(store: hostKeys) { hostCount = $0 }
                     } label: {
                         LabeledContent {
-                            if hostCount > 0 { Text(hostCount, format: .number) }
+                            if let hostCount { Text(hostCount, format: .number) }
                         } label: {
                             Label("Known Hosts", systemImage: "checkmark.shield")
                         }
                     }
                     .accessibilityLabel("Known Hosts")
-                    .accessibilityValue(hostCount > 0 ? hostCount.formatted() : "")
+                    .accessibilityValue(hostCount?.formatted() ?? "")
+                    .accessibilityIdentifier("known-hosts")
                 } footer: {
                     Text("SSH servers you’ve chosen to remember.")
                 }
