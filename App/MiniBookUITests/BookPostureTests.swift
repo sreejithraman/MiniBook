@@ -42,11 +42,13 @@ final class BookPostureTests: XCTestCase {
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
         app.element("deck-trackpad").waitToExist()
         app.buttons["hide-panel"].waitToExist().tap()
+        XCTAssertTrue(app.element("deck-trackpad").waitForNonExistence(timeout: 5))
         let grip = app.buttons["collapse-controls"].waitToExist()
         let left = app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5))
         grip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.15, thenDragTo: left)
         let middle = app.remoteDisplay.frame.midX
         app.element("control-strip").waitForFrame("on the left half") { $0.maxX < middle }
+        XCTAssertFalse(app.element("deck-trackpad").waitForExistence(timeout: 2), "moving the toolbar opened the trackpad")
     }
 
     @MainActor func testTheTrackpadIsThereUntilItIsHidden() throws { try checkBook() }
