@@ -71,6 +71,23 @@ import Testing
         silent.disconnect()
     }
 
+    /// The simulated VNC scenario has the simulated back end's identifier, so this needs the real ones.
+    @Test func theProtocolIsNamedAfterTheBackEnd() async throws {
+        let model = try await Fixture().connectedModel()
+        var info = try #require(model.info)
+        model.disconnect()
+        info.backendID = BackendID.vnc
+        #expect(SessionModel.protocolName(of: info) == "VNC")
+        info.backendID = BackendID.appleScreenSharing
+        #expect(SessionModel.protocolName(of: info) == "Screen Sharing")
+        info.desktopEnvironment = .hyprland
+        info.isTunnelled = false
+        #expect(SessionModel.protocolName(of: info) == "WayShare")
+        info.backendID = BackendID.vnc
+        info.isTunnelled = true
+        #expect(SessionModel.protocolName(of: info) == "VNC")
+    }
+
     @Test func readingsThatAreMissingAreLeftOut() {
         let locale = Locale(identifier: "en_US")
         let all = SessionStatistics(framesPerSecond: 59.4, bitrate: 12_800_000, packetLoss: 0.001, videoCodec: "HEVC")

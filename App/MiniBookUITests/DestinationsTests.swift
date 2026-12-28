@@ -91,4 +91,42 @@ final class DestinationsTests: XCTestCase {
         XCTAssertTrue(app.remoteDisplay.waitForExistence(timeout: 5))
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
     }
+
+    private static let largestText = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+
+    /// On a phone the largest text needs a sheet: a popover shows two or three words.
+    @MainActor
+    func testTheLargestTextGetsASheet() throws {
+        let app = session("two-displays", extra: Self.largestText)
+        try XCTSkipIf(app.frame.width > 500, "a wide screen has room for the popover")
+        app.buttons["title-displays"].waitToExist().tap()
+        XCTAssertGreaterThan(app.buttons["display-1"].waitToExist().frame.width, app.frame.width * 0.9)
+        let other = app.buttons["display-2"]
+        if !other.isHittable { app.swipeUp() }
+        other.tap()
+        XCTAssertTrue(other.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(app.buttons["title-displays"].waitToExist().value as? String, "Display 2 selected")
+
+        app.buttons["title-files"].tap()
+        XCTAssertGreaterThan(app.buttons["files-quick-send"].waitToExist().frame.width, app.frame.width * 0.9)
+        let browse = app.buttons["files-browse"]
+        if !browse.isHittable { app.swipeUp() }
+        browse.tap()
+        app.element("file-Documents").waitToExist()
+    }
+
+    /// The title's round buttons are drawn 44 points wide, more than their labels.
+    @MainActor
+    func testTheTitleButtonsTakeTapsAtTheirEdges() {
+        let app = session("two-displays")
+        for (control, content) in [("title-displays", "display-1"), ("title-files", "files-quick-send")] {
+            for x in [-19.0, 19.0] {
+                let button = app.buttons[control].waitToExist()
+                button.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).withOffset(CGVector(dx: x, dy: 0)).tap()
+                app.element(content).waitToExist()
+                app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8)).tap()
+                XCTAssertTrue(app.element(content).waitForNonExistence(timeout: 5))
+            }
+        }
+    }
 }

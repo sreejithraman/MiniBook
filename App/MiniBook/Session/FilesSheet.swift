@@ -17,7 +17,6 @@ struct FilesSheet: View {
         case command
         /// The title bar's Files, which has Send Files itself.
         case browse
-        case transfers
     }
 
     let session: SessionModel
@@ -53,25 +52,27 @@ struct FilesSheet: View {
         case .ready:
             if let browser = session.fileBrowser {
                 FileBrowser(
-                    session: session, browser: browser, entry: entry, onSend: { sender.pick(to: $0) },
-                    onDrop: { sender.send($0, to: browser.path, with: session.transfers) }, onHelp: { showsDragHelp = true }
+                    session: session, browser: browser, entry: entry, onSend: { sender.pick(to: .folder($0)) }, onQuickSend: { sender.pick(to: $0) },
+                    onDrop: { sender.send($0, to: .folder(browser.path), with: session.transfers) }, onHelp: { showsDragHelp = true }
                 )
             } else if !files.canBrowse {
                 SendOnlyFiles(
                     session: session, onSend: { sender.pick(to: $0) },
-                    onDrop: { sender.send($0, to: nil, with: session.transfers) }, onHelp: { showsDragHelp = true }
+                    onDrop: { sender.send($0, to: files.usualDestination, with: session.transfers) }, onHelp: { showsDragHelp = true }
                 )
             } else {
-                ProgressView()
+                FilesStatusPage(session: session) { ProgressView() }
             }
         case .connecting:
-            VStack(spacing: 12) {
-                ProgressView().controlSize(.large)
-                Text("Signing in over SSH…").foregroundStyle(.secondary)
+            FilesStatusPage(session: session) {
+                VStack(spacing: 12) {
+                    ProgressView().controlSize(.large)
+                    Text("Signing in over SSH…").foregroundStyle(.secondary)
+                }
             }
             .navigationTitle("Files")
         case .signedOut:
-            ScrollIfNeeded {
+            FilesStatusPage(session: session) {
                 ContentUnavailableView {
                     Label("Sign In to Use Files", systemImage: "folder.badge.person.crop")
                 } description: {
@@ -90,7 +91,7 @@ struct FilesSheet: View {
             }
             .navigationTitle("Files")
         case .failed(let message):
-            ScrollIfNeeded {
+            FilesStatusPage(session: session) {
                 ContentUnavailableView {
                     Label("Couldn’t Reach Files", systemImage: "exclamationmark.triangle")
                 } description: {
@@ -106,7 +107,7 @@ struct FilesSheet: View {
             }
             .navigationTitle("Files")
         case .unavailable(let message):
-            ScrollIfNeeded {
+            FilesStatusPage(session: session) {
                 ContentUnavailableView("Files Aren’t Available", systemImage: "folder.badge.questionmark", description: Text(message))
             }
             .navigationTitle("Files")
@@ -119,11 +120,34 @@ struct FilesSheet: View {
     }
 }
 
+/// Says why there are no files to show. The transfers there have been stay within reach above it.
+private struct FilesStatusPage<Content: View>: View {
+    let session: SessionModel
+    @ViewBuilder let content: () -> Content
+
+    private var hasTransfers: Bool { !session.transfers.items.isEmpty }
+
+    var body: some View {
+        if hasTransfers {
+            List {
+                TransferSection(session: session)
+                Section {
+                    content()
+                        .frame(maxWidth: .infinity)
+                        .listRowBackground(Color.clear)
+                }
+            }
+        } else {
+            ScrollIfNeeded { content() }
+        }
+    }
+}
+
 /// Files through Screen Sharing itself: sending works, to the Mac's Downloads folder, but the Mac's
 /// folders cannot be listed. Browsing needs Remote Login, which is offered here.
 private struct SendOnlyFiles: View {
     let session: SessionModel
-    var onSend: (String) -> Void
+    var onSend: (UploadDestination) -> Void
     var onDrop: ([URL]) -> Void
     var onHelp: () -> Void
 
@@ -206,10 +230,6 @@ private struct TransferSection: View {
     var body: some View {
         if !session.transfers.items.isEmpty {
             section
-                // What went wrong is in view, now and as it happens.
-                .onChange(of: session.transfers.hasUnreviewedFailure, initial: true) { _, failed in
-                    if failed { session.transfers.reviewFailures() }
-                }
         }
     }
 
@@ -224,6 +244,10 @@ private struct TransferSection: View {
                     } catch {
                         deleteFailure = error.localizedDescription
                     }
+                }
+                // Only a row on screen has been looked at: not one that is folded away.
+                .onChange(of: item.hasFailed, initial: true) { _, failed in
+                    if failed { session.transfers.reviewFailure(of: item.id) }
                 }
             }
         } header: {
@@ -245,7 +269,7 @@ private struct TransferSection: View {
                 }
                 Spacer()
                 if items.contains(where: { !$0.isActive }) {
-                    Button("Clear Finished") { session.transfers.clearCompleted() }
+                    Button("Clear Finished") { session.transfers.clearCompleted(keepingUnreviewed: true) }
                         .font(.footnote)
                         .accessibilityHint("Keeps the files you received")
                         .accessibilityIdentifier("transfers-clear")
@@ -265,6 +289,7 @@ private struct FileBrowser: View {
     let browser: RemoteFileBrowserModel
     let entry: FilesSheet.Entry
     var onSend: (String) -> Void
+    var onQuickSend: (UploadDestination) -> Void
     var onDrop: ([URL]) -> Void
     var onHelp: () -> Void
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -274,7 +299,7 @@ private struct FileBrowser: View {
             TransferSection(session: session)
             if entry == .command {
                 Section {
-                    QuickSendRows(session: session, onSend: onSend)
+                    QuickSendRows(session: session, onSend: onQuickSend)
                         .listRowInsets(EdgeInsets())
                 }
             }
@@ -329,29 +354,37 @@ private struct FileBrowser: View {
                     .disabled(!browser.canGoUp)
                     .accessibilityIdentifier("files-up")
             }
-            ToolbarItem(placement: .bottomBar) {
-                // To the folder in view, this once.
-                Button { onSend(browser.path) } label: {
-                    // A bar shows only the icon of a Label.
-                    HStack(spacing: 6) {
-                        Image(systemName: "square.and.arrow.up")
-                        Text("Send to “\(RemoteFolder.name(of: browser.path))”…").lineLimit(1).truncationMode(.middle)
-                    }
-                    .frame(maxWidth: 260)
-                    .padding(.horizontal, 4)
+        }
+        // Not the toolbar's own bottom bar, which takes the touches around its buttons from the row above them.
+        .safeAreaBar(edge: .bottom) { bottomBar }
+    }
+
+    private var bottomBar: some View {
+        HStack(spacing: 12) {
+            // To the folder in view, this once.
+            Button { onSend(browser.path) } label: {
+                Label {
+                    Text("Send to “\(RemoteFolder.name(of: browser.path))”…").lineLimit(1).truncationMode(.middle)
+                } icon: {
+                    Image(systemName: "paperplane")
                 }
-                .disabled(browser.path.isEmpty || browser.errorMessage != nil)
-                .accessibilityIdentifier("files-send")
+                .frame(minHeight: 30)
             }
+            .disabled(browser.path.isEmpty || browser.errorMessage != nil)
+            .accessibilityIdentifier("files-send")
             if session.files.isSignedIn {
-                ToolbarSpacer(.flexible, placement: .bottomBar)
-                ToolbarItem(placement: .bottomBar) {
-                    // It would end what is under way.
-                    Button("Sign Out") { session.files.signOut() }
-                        .disabled(session.transfers.hasActiveTransfers)
-                }
+                Spacer(minLength: 0)
+                // It would end what is under way.
+                Button("Sign Out") { session.files.signOut() }
+                    .frame(minHeight: 30)
+                    .disabled(session.transfers.hasActiveTransfers)
             }
         }
+        .buttonStyle(.glass)
+        // A bar cannot grow with the text.
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
     }
 }
 
@@ -439,6 +472,8 @@ private struct TransferRow: View {
             if item.isActive {
                 Button("Cancel Transfer", systemImage: "xmark.circle.fill", action: onCancel)
                     .labelStyle(.iconOnly)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(.rect)
                     .buttonStyle(.borderless)
                     .foregroundStyle(.secondary)
             } else if item.state == .finished, let url = item.localURL {

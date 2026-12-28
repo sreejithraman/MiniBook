@@ -11,25 +11,28 @@ import SwiftUI
 final class FileSender {
     var isPicking = false
     var problem: String?
-    @ObservationIgnored private var directory: String?
+    @ObservationIgnored private var destination = UploadDestination.usual(shown: nil)
 
-    func pick(to directory: String?) {
-        self.directory = directory
+    /// The picker or what it led to is on screen.
+    var isPresenting: Bool { isPicking || problem != nil }
+
+    func pick(to destination: UploadDestination) {
+        self.destination = destination
         isPicking = true
     }
 
     func sendPicked(_ urls: [URL], with transfers: TransferQueue) {
-        send(urls, to: directory, with: transfers)
+        send(urls, to: destination, with: transfers)
     }
 
     /// Picked and dropped files are only readable for a moment, so each is copied aside first; the copy goes
     /// when it has been sent.
-    func send(_ urls: [URL], to directory: String?, with transfers: TransferQueue) {
+    func send(_ urls: [URL], to destination: UploadDestination, with transfers: TransferQueue) {
         for url in urls {
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             do {
-                transfers.upload(try StagedUpload(copying: url), toDirectory: directory)
+                transfers.upload(try StagedUpload(copying: url), to: destination)
             } catch {
                 problem = String(localized: "“\(url.lastPathComponent)” couldn’t be read.")
             }
@@ -65,8 +68,7 @@ private struct FilePicking: ViewModifier {
 struct QuickSendRows: View {
     let session: SessionModel
     var identifier = "files-quick-send"
-    /// Told the folder.
-    let onSend: (String) -> Void
+    let onSend: (UploadDestination) -> Void
     /// To choose a folder, where folders can be browsed.
     var onBrowse: (() -> Void)?
 
@@ -78,7 +80,7 @@ struct QuickSendRows: View {
             case .resolving:
                 row(String(localized: "Send Files…"), String(localized: "Checking the folder…")) {}.disabled(true)
             case .folder(let path):
-                row(String(localized: "Send Files…"), String(localized: "To \(RemoteFolder.name(of: path))")) { onSend(path) }
+                row(String(localized: "Send Files…"), String(localized: "To \(RemoteFolder.name(of: path))")) { onSend(.usual(shown: path)) }
             case .unavailable(let wanted, let alternative):
                 Label {
                     Text("“\(RemoteFolder.name(of: wanted))” isn’t available on “\(session.title)”.")
@@ -92,7 +94,7 @@ struct QuickSendRows: View {
                 .padding(.vertical, 8)
                 .accessibilityIdentifier("send-folder-unavailable")
                 if let alternative {
-                    row(String(localized: "Send to “\(RemoteFolder.name(of: alternative))”…"), nil, identifier: "files-send-elsewhere") { onSend(alternative) }
+                    row(String(localized: "Send to “\(RemoteFolder.name(of: alternative))”…"), nil, identifier: "files-send-elsewhere") { onSend(.folder(alternative)) }
                 }
                 if files.canBrowse, let onBrowse {
                     MenuRow(title: String(localized: "Choose a Folder…")) { Image(systemName: "folder.badge.questionmark") } action: { onBrowse() }
@@ -100,11 +102,12 @@ struct QuickSendRows: View {
                 }
             }
         }
-        .task(id: files.transferRevision) { await files.resolveSendDestination() }
+        // Each time this opens, and after a failure: the folder can have gone.
+        .task(id: [files.transferRevision, session.transfers.tally.failed]) { await files.resolveSendDestination() }
     }
 
     private func row(_ title: String, _ detail: String?, identifier: String? = nil, action: @escaping () -> Void) -> some View {
-        MenuRow(title: title, detail: detail) { Image(systemName: "square.and.arrow.up") } action: { action() }
+        MenuRow(title: title, detail: detail) { Image(systemName: "paperplane") } action: { action() }
             .accessibilityIdentifier(identifier ?? self.identifier)
     }
 }
@@ -112,10 +115,9 @@ struct QuickSendRows: View {
 /// What the folder in the title bar opens: sending, the way to the browser, and how the transfers are doing.
 struct FilesMenu: View {
     enum Choice: Equatable {
-        case send(to: String)
+        case send(to: UploadDestination)
         case browse
         case signIn
-        case transfers
     }
 
     let session: SessionModel
@@ -145,7 +147,7 @@ struct FilesMenu: View {
             case .unavailable(let message):
                 note(message)
             }
-            TransferSummary(session: session) { onChoose(.transfers) }
+            TransferSummary(session: session) { onChoose(.browse) }
         }
         .padding(.vertical, 8)
         .accessibilityElement(children: .contain)

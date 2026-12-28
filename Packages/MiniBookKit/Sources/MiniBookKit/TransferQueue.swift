@@ -89,7 +89,7 @@ public final class TransferQueue {
     /// which ``activity`` does not show.
     public struct Tally: Sendable, Hashable {
         fileprivate(set) var finished = 0
-        fileprivate(set) var failed = 0
+        public fileprivate(set) var failed = 0
 
         /// How the runs that ended since `earlier` did, as one; `nil` when there is nothing to say.
         public func outcome(since earlier: Self) -> Activity.Phase? {
@@ -112,7 +112,7 @@ public final class TransferQueue {
 
     private enum Work {
         /// `staged`: the copy made for this upload, removed when the upload is over.
-        case upload(local: URL, remoteDirectory: String?, staged: StagedUpload?)
+        case upload(local: URL, destination: UploadDestination, staged: StagedUpload?)
         case download(remotePath: String, local: URL)
         /// A download whose place is chosen when it finishes: ``destinationDirectory``, under a name
         /// nothing else there has.
@@ -134,7 +134,8 @@ public final class TransferQueue {
     public private(set) var hasActivity = false
     public private(set) var tally = Tally()
     /// Transfers failed that nobody has looked at yet. Unlike ``activity`` this does not go by itself.
-    public private(set) var hasUnreviewedFailure = false
+    public var hasUnreviewedFailure: Bool { !unreviewedFailures.isEmpty }
+    private var unreviewedFailures: Set<UUID> = []
     /// How long ``activity`` goes on saying how the transfers ended.
     @ObservationIgnored public var activityLinger: Duration = .seconds(4)
     @ObservationIgnored private var run = Run()
@@ -181,13 +182,23 @@ public final class TransferQueue {
     /// Queues a local file for upload. `remoteDirectory` defaults to the back end's upload folder.
     @discardableResult
     public func upload(_ localFile: URL, toDirectory remoteDirectory: String? = nil) -> UUID {
-        enqueue(name: localFile.lastPathComponent, direction: .upload, work: .upload(local: localFile, remoteDirectory: remoteDirectory, staged: nil))
+        upload(localFile, to: remoteDirectory.map { .folder($0) } ?? .transferDefault)
+    }
+
+    @discardableResult
+    public func upload(_ localFile: URL, to destination: UploadDestination) -> UUID {
+        enqueue(name: localFile.lastPathComponent, direction: .upload, work: .upload(local: localFile, destination: destination, staged: nil))
     }
 
     /// Queues a copy made for sending. The copy is removed when its upload is over, however it ends.
     @discardableResult
     public func upload(_ staged: StagedUpload, toDirectory remoteDirectory: String? = nil) -> UUID {
-        enqueue(name: staged.file.lastPathComponent, direction: .upload, work: .upload(local: staged.file, remoteDirectory: remoteDirectory, staged: staged))
+        upload(staged, to: remoteDirectory.map { .folder($0) } ?? .transferDefault)
+    }
+
+    @discardableResult
+    public func upload(_ staged: StagedUpload, to destination: UploadDestination) -> UUID {
+        enqueue(name: staged.file.lastPathComponent, direction: .upload, work: .upload(local: staged.file, destination: destination, staged: staged))
     }
 
     @discardableResult
@@ -247,15 +258,16 @@ public final class TransferQueue {
         items.remove(at: index)
     }
 
-    /// Removes finished, failed and cancelled transfers from the list.
-    public func clearCompleted() {
-        items.removeAll { !$0.isActive }
-        reviewFailures()
+    /// Removes finished, failed and cancelled transfers from the list; with `keepingUnreviewed`, not the
+    /// failures nobody has looked at yet.
+    public func clearCompleted(keepingUnreviewed: Bool = false) {
+        if !keepingUnreviewed { unreviewedFailures = [] }
+        items.removeAll { !$0.isActive && !unreviewedFailures.contains($0.id) }
     }
 
-    /// The list of transfers, with what went wrong, is on screen.
-    public func reviewFailures() {
-        if hasUnreviewedFailure { hasUnreviewedFailure = false }
+    /// What went wrong with this transfer is on screen.
+    public func reviewFailure(of id: UUID) {
+        if unreviewedFailures.contains(id) { unreviewedFailures.remove(id) }
     }
 
     /// Suspends until nothing is waiting or running. For tests.
@@ -269,7 +281,7 @@ public final class TransferQueue {
     private func enqueue(name: String, direction: Item.Direction, work: Work) -> UUID {
         let id = UUID()
         var item = Item(id: id, name: name, direction: direction, state: .waiting)
-        if case .upload(_, let directory, _) = work { item.remoteDirectory = directory }
+        if case .upload(_, let destination, _) = work { item.remoteDirectory = destination.path }
         items.append(item)
         run.total += 1
         run.directions.insert(direction)
@@ -293,7 +305,7 @@ public final class TransferQueue {
         case .finished: run.finished += 1
         case .failed:
             run.failed += 1
-            hasUnreviewedFailure = true
+            unreviewedFailures.insert(id)
         case .cancelled: run.cancelled += 1
         case .waiting, .running: break
         }
@@ -372,14 +384,20 @@ public final class TransferQueue {
                 let stream: AsyncThrowingStream<TransferProgress, any Error>
                 var received: URL?
                 switch work {
-                case .upload(let local, let directory, _):
+                case .upload(let local, let destination, _):
                     let target: String
-                    if let directory {
-                        target = directory
-                    } else if let files = transfer as? any SendFolderResolving {
-                        target = try await files.sendFolder()
-                    } else {
+                    switch destination {
+                    case .folder(let path):
+                        target = path
+                    case .transferDefault:
                         target = try await transfer.defaultUploadDirectory()
+                    case .usual(let shown):
+                        if let files = transfer as? any SendFolderResolving {
+                            target = try await files.sendFolder(shown: shown)
+                        } else {
+                            target = try await transfer.defaultUploadDirectory()
+                        }
+                        if let shown, !RemoteFolder.isSame(shown, target) { throw SendFolderChanged(shown: shown, actual: target) }
                     }
                     self?.update(id) { $0.remoteDirectory = target }
                     stream = transfer.upload(from: local, toDirectory: target)

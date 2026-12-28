@@ -165,7 +165,7 @@ public final class FileDragModel {
                 for copy in staged { copy.discard() }
                 return
             }
-            for copy in staged { self.transfers.upload(copy, toDirectory: directory) }
+            for copy in staged { self.transfers.upload(copy, to: directory.map { .folder($0) } ?? .usual(shown: nil)) }
             if staged.count < names.count { self.noteUnreadable(names.count - staged.count) }
         }
         return true

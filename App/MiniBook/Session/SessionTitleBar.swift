@@ -144,34 +144,52 @@ private extension UIView {
     }
 }
 
-extension View {
-    /// Opens one of the title bar's panels from its control: a popover, or a sheet when the text is too
-    /// large for one.
-    func titlePanel(
-        _ action: SessionTitleAction, shown: Binding<SessionTitleAction?>, onClose: @escaping () -> Void = {}, @ViewBuilder content: @escaping () -> some View
-    ) -> some View {
-        popover(isPresented: Binding(get: { shown.wrappedValue == action }, set: { if !$0, shown.wrappedValue == action { shown.wrappedValue = nil } })) {
-            TitlePanel(content: content).onDisappear(perform: onClose)
-        }
+/// Tells `panels` when this panel is on screen and when it has gone.
+private struct PanelPresence: ViewModifier {
+    let action: SessionTitleAction
+    @Binding var panels: TitlePanelState<FilesMenu.Choice>
+    let onClose: (FilesMenu.Choice?) -> Void
+    @State private var opening: Int?
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear { opening = panels.hasAppeared(action) }
+            .onDisappear { onClose(panels.hasGone(action, opening: opening)) }
     }
 }
 
-private struct TitlePanel<Content: View>: View {
-    @ViewBuilder let content: () -> Content
-    @Environment(\.dynamicTypeSize) private var textSize
+extension EnvironmentValues {
+    /// One of the title bar's panels, or the file picker it led to, is on screen or on its way there or back.
+    /// Until it has gone, new keys, text and clicks are this device's. The software keyboard may stay.
+    @Entry var isLocalPanelPresented = false
+}
 
-    var body: some View {
-        let isLarge = textSize.isAccessibilitySize
-        Group {
-            if isLarge {
-                ScrollView { content().padding(.top, 16) }
-                    .presentationBackground(.thickMaterial)
-            } else {
-                ScrollIfNeeded { content() }.frame(width: 320)
-            }
+extension View {
+    /// Opens one of the title bar's panels from its control, unless ``SwiftUI/View/titlePanelSheet`` does.
+    func titlePanel(
+        _ action: SessionTitleAction, in panels: Binding<TitlePanelState<FilesMenu.Choice>>, isSheet: Bool, onClose: @escaping (FilesMenu.Choice?) -> Void,
+        @ViewBuilder content: @escaping () -> some View
+    ) -> some View {
+        popover(isPresented: Binding(get: { !isSheet && panels.wrappedValue.shown == action }, set: { if !$0, panels.wrappedValue.shown == action { panels.wrappedValue.close() } })) {
+            ScrollIfNeeded { content() }
+                .frame(width: 320)
+                .presentationCompactAdaptation(.popover)
+                .modifier(PanelPresence(action: action, panels: panels, onClose: onClose))
         }
-        .presentationCompactAdaptation(isLarge ? .sheet : .popover)
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
+    }
+
+    /// The panels as sheets, for text too large for a popover on a small screen. Decided for the whole screen: the
+    /// bar limits the text size, so its controls cannot tell.
+    func titlePanelSheet(
+        in panels: Binding<TitlePanelState<FilesMenu.Choice>>, isSheet: Bool, onClose: @escaping (FilesMenu.Choice?) -> Void,
+        @ViewBuilder content: @escaping (SessionTitleAction) -> some View
+    ) -> some View {
+        sheet(item: Binding(get: { isSheet ? panels.wrappedValue.shown : nil }, set: { if $0 == nil { panels.wrappedValue.close() } })) { action in
+            ScrollView { content(action).padding(.top, 16) }
+                .presentationBackground(.thickMaterial)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+                .modifier(PanelPresence(action: action, panels: panels, onClose: onClose))
+        }
     }
 }

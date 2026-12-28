@@ -110,6 +110,7 @@ struct MenuRow<Icon: View>: View {
     var isChosen: Bool?
     @ViewBuilder let icon: Icon
     let action: () -> Void
+    @Environment(\.dynamicTypeSize) private var textSize
 
     init(title: String, detail: String? = nil, isChosen: Bool? = nil, @ViewBuilder icon: () -> Icon, action: @escaping () -> Void) {
         self.title = title
@@ -121,19 +122,24 @@ struct MenuRow<Icon: View>: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 12) {
-                icon.font(.body.weight(.medium)).frame(minWidth: 32)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: title)
-                    if let detail {
-                        Text(verbatim: detail).font(.footnote).foregroundStyle(Color.supportingText)
+            Group {
+                // Large text needs the whole width for its words.
+                if textSize.isAccessibilitySize {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 12) {
+                            symbol
+                            checkmark
+                        }
+                        words
                     }
-                }
-                .multilineTextAlignment(.leading)
-                .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-                if isChosen == true {
-                    Image(systemName: "checkmark").font(.body.weight(.semibold))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    HStack(spacing: 12) {
+                        symbol
+                        words
+                        Spacer(minLength: 0)
+                        checkmark
+                    }
                 }
             }
             .padding(.horizontal, 16)
@@ -144,6 +150,24 @@ struct MenuRow<Icon: View>: View {
         .buttonStyle(MenuRowStyle())
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isChosen == true ? .isSelected : [])
+    }
+
+    private var symbol: some View { icon.font(.body.weight(.medium)).frame(minWidth: 32) }
+
+    private var words: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(verbatim: title)
+            if let detail {
+                Text(verbatim: detail).font(.footnote).foregroundStyle(Color.supportingText)
+            }
+        }
+        .multilineTextAlignment(.leading)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder
+    private var checkmark: some View {
+        if isChosen == true { Image(systemName: "checkmark").font(.body.weight(.semibold)) }
     }
 }
 

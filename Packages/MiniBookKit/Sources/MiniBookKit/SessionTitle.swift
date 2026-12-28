@@ -5,13 +5,15 @@ import Foundation
 public import RemoteDesktopCore
 
 /// What the session's title bar offers. More has these instead while the title bar is hidden.
-public enum SessionTitleAction: String, Sendable, Hashable, CaseIterable {
+public enum SessionTitleAction: String, Sendable, Hashable, CaseIterable, Identifiable {
     /// The remote displays and what an attached monitor shows. Neither zoom nor quality.
     case displays
     /// How the session is connected.
     case connection
     /// Sending, browsing and the transfers.
     case files
+
+    public var id: Self { self }
 
     /// Of its control in the title bar.
     public var identifier: String { "title-\(rawValue)" }
@@ -87,7 +89,10 @@ extension SessionModel {
 
     /// What carries the picture.
     public var protocolName: String? {
-        guard let info else { return nil }
+        info.map(Self.protocolName(of:))
+    }
+
+    static func protocolName(of info: SessionInfo) -> String {
         if info.desktopEnvironment == .hyprland, !info.isTunnelled { return "WayShare" }
         return info.backendID == BackendID.vnc ? "VNC" : String(localized: "Screen Sharing", bundle: #bundle)
     }

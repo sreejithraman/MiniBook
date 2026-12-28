@@ -7,6 +7,7 @@ public import RemoteDesktopCore
 import RemoteDesktopSimulated
 import RemoteDesktopTransport
 import SwiftSSH2
+import Synchronization
 
 /// Puts what went wrong with a remote file into words.
 enum FileTransferFailure {
@@ -46,6 +47,39 @@ public enum SendDestination: Sendable, Hashable {
     case unavailable(wanted: String, alternative: String?)
 }
 
+/// Where files that are queued for sending go.
+public enum UploadDestination: Sendable, Hashable {
+    /// Wherever the transfer that sends them puts files by itself. Nobody was told a folder, and nothing else on
+    /// the computer is asked.
+    case transferDefault
+    /// The usual folder of the transfer that sends them, which can be another one than when they were queued.
+    /// `shown` is the folder the user was told: when it turns out to be another, nothing is sent.
+    case usual(shown: String?)
+    /// The folder at this path, which the user opened or chose.
+    case folder(String)
+
+    /// The folder, as far as it is known.
+    var path: String? {
+        switch self {
+        case .transferDefault: nil
+        case .usual(let shown): shown
+        case .folder(let path): path
+        }
+    }
+}
+
+/// The usual folder is not the one the user was told. Sending stops instead of using it.
+struct SendFolderChanged: LocalizedError, Equatable {
+    var shown: String
+    var actual: String
+
+    var errorDescription: String? {
+        let names = (RemoteFolder.name(of: shown), RemoteFolder.name(of: actual))
+        let (old, new) = names.0 == names.1 ? (shown, actual) : names
+        return String(localized: "Files now go to “\(new)” instead of “\(old)”. Open Files to send this again.", bundle: #bundle)
+    }
+}
+
 /// The usual folder for sent files is not there. Sending stops instead of using another folder.
 struct SendFolderUnavailable: LocalizedError, Equatable {
     var wanted: String
@@ -59,14 +93,25 @@ struct SendFolderUnavailable: LocalizedError, Equatable {
 /// Knows the folder for sent files better than ``FileTransfer/defaultUploadDirectory()``, which falls back
 /// to another one without saying so.
 protocol SendFolderResolving: FileTransfer {
-    /// Throws ``SendFolderUnavailable`` when the usual folder cannot be used.
-    func sendFolder() async throws -> String
+    /// Throws ``SendFolderUnavailable`` when the usual folder cannot be used. `shown` is the folder last known:
+    /// it is kept when the computer does not say in time, and sending to it then tells whether it is still there.
+    func sendFolder(shown: String?) async throws -> String
 }
 
 public enum RemoteFolder {
     /// What a folder is called: the last part of its path, or "/" for the root.
     public static func name(of path: String) -> String {
         path.split(separator: "/").last.map(String.init) ?? "/"
+    }
+
+    /// Whether two paths name one folder. Screen Sharing's own transfer writes the home folder as "~", which
+    /// only the computer knows the path of.
+    static func isSame(_ one: String, _ other: String) -> Bool {
+        let one = one.split(separator: "/"), other = other.split(separator: "/")
+        if one == other { return true }
+        guard (one.first == "~") != (other.first == "~") else { return false }
+        let (short, full) = one.first == "~" ? (one.dropFirst(), other[...]) : (other.dropFirst(), one[...])
+        return !short.isEmpty && full.count > short.count && full.suffix(short.count) == short
     }
 }
 
@@ -76,6 +121,47 @@ struct SSHFileTransfer: SendFolderResolving {
     let base: any FileTransfer
     /// `nil` when the connection's server is not the computer itself.
     let shell: (any SSHSessionHandle)?
+    /// This long without an answer from the shell, it is given up: files can still move while it hangs.
+    private let patience: Duration
+    private let questions = Questions()
+
+    init(base: any FileTransfer, shell: (any SSHSessionHandle)?, patience: Duration = .seconds(5)) {
+        self.base = base
+        self.shell = shell
+        self.patience = patience
+    }
+
+    /// The commands under way, and which of them were given up.
+    private final class Questions: Sendable {
+        private let state = Mutex((running: Set<UUID>(), givenUp: Set<UUID>()))
+
+        /// One that was given up has still not ended. Another would only wait behind it.
+        var isStuck: Bool { state.withLock { !$0.givenUp.isEmpty } }
+
+        func begin() -> UUID {
+            let id = UUID()
+            state.withLock { _ = $0.running.insert(id) }
+            return id
+        }
+
+        func giveUp(_ id: UUID) {
+            state.withLock { if $0.running.contains(id) { $0.givenUp.insert(id) } }
+        }
+
+        func end(_ id: UUID) {
+            state.withLock {
+                $0.running.remove(id)
+                $0.givenUp.remove(id)
+            }
+        }
+    }
+
+    private enum Answer {
+        case text(String)
+        /// There is no shell, or it failed.
+        case none
+        case late
+    }
 
     var canBrowse: Bool { base.canBrowse }
     func defaultUploadDirectory() async throws -> String { try await base.defaultUploadDirectory() }
@@ -87,17 +173,50 @@ struct SSHFileTransfer: SendFolderResolving {
         base.download(remotePath, to: localFile)
     }
 
-    /// Prints "found:" or "missing:" and the folder. `xdg-user-dir` answers with the home folder when none
-    /// is configured, and a Mac has no such command.
-    static let command = #"sh -c 'h=$(cd && pwd); d=$(xdg-user-dir DOWNLOAD 2>/dev/null); if [ -z "$d" ] || [ "${d%/}" = "$h" ]; then d="$h/Downloads"; fi; if [ -d "$d" ] && [ -w "$d" ]; then printf "found:%s" "$d"; else printf "missing:%s" "$d"; fi'"#
+    /// Prints "found:" or "missing:" and the folder, and after a missing one "instead:" and a folder that can
+    /// be written to, if there is one. `xdg-user-dir` answers with the home folder when none is configured, and
+    /// a Mac has no such command.
+    static let command = #"sh -c 'h=$(cd && pwd); d=$(xdg-user-dir DOWNLOAD 2>/dev/null); if [ -z "$d" ] || [ "${d%/}" = "$h" ]; then d="$h/Downloads"; fi; if [ -d "$d" ] && [ -w "$d" ]; then printf "found:%s" "$d"; else a=; for f in "$h/Downloads" "$h"; do if [ "$f" != "${d%/}" ] && [ -d "$f" ] && [ -w "$f" ]; then a=$f; break; fi; done; printf "missing:%s\ninstead:%s" "$d" "$a"; fi'"#
 
-    func sendFolder() async throws -> String {
-        if let answer = try? await shell?.run(Self.command) {
-            let text = String(decoding: answer, as: UTF8.self)
+    private func ask() async throws -> Answer {
+        guard let shell else { return .none }
+        guard !questions.isStuck else { return .late }
+        let (answers, answer) = AsyncStream<Answer>.makeStream()
+        let question = questions.begin()
+        let asking = Task { [questions] in
+            let output = try? await shell.run(Self.command)
+            questions.end(question)
+            answer.yield(output.map { .text(String(decoding: $0, as: UTF8.self)) } ?? .none)
+        }
+        let waiting = Task { [patience] in
+            try await Task.sleep(for: patience)
+            answer.yield(.late)
+        }
+        defer {
+            questions.giveUp(question)
+            asking.cancel()
+            waiting.cancel()
+        }
+        for await answer in answers { return answer }
+        // Cancelled: nobody waits for the folder any more.
+        throw CancellationError()
+    }
+
+    func sendFolder(shown: String?) async throws -> String {
+        switch try await ask() {
+        case .text(let text):
             if let folder = Self.path(in: text, after: "found:") { return folder }
-            if let folder = Self.path(in: text, after: "missing:") {
-                throw SendFolderUnavailable(wanted: folder, alternative: try? await base.defaultUploadDirectory())
+            if let missing = text.range(of: "missing:", options: .backwards) {
+                let answer = String(text[missing.lowerBound...])
+                let parts = answer.range(of: "\ninstead:", options: .backwards)
+                if let folder = Self.path(in: String(answer[..<(parts?.lowerBound ?? answer.endIndex)]), after: "missing:") {
+                    throw SendFolderUnavailable(wanted: folder, alternative: Self.path(in: answer, after: "\ninstead:"))
+                }
             }
+        case .late:
+            if let shown, shown.hasPrefix("/") { return shown }
+        case .none:
+            break
         }
         // No answer from a shell: SFTP itself looks for "Downloads", and gives the home folder without one.
         let folder = try await base.defaultUploadDirectory()
@@ -198,6 +317,9 @@ public final class FileAccessModel {
     @ObservationIgnored private var own: (handle: any SSHSessionHandle, files: any FileTransfer, address: Endpoint)?
     @ObservationIgnored private var signInTask: Task<Void, Never>?
     @ObservationIgnored private var failure: String?
+    @ObservationIgnored private var lookups = 0
+    /// The newest lookup of ``sendDestination`` that was answered.
+    @ObservationIgnored private var answeredLookup = 0
     /// Bumped whenever a sign-in in flight stops mattering.
     @ObservationIgnored private var generation = 0
 
@@ -303,16 +425,22 @@ public final class FileAccessModel {
 
     // MARK: Sending
 
-    /// Finds out where Send Files puts files, unless that is known. A folder that was missing is looked for
-    /// again: it can have been made since.
+    /// How to queue files for the folder that ``sendDestination`` tells the user.
+    public var usualDestination: UploadDestination {
+        if case .folder(let path) = sendDestination { .usual(shown: path) } else { .usual(shown: nil) }
+    }
+
+    /// Finds out where Send Files puts files. The folder can have been made, removed or locked since the last
+    /// time, so it is looked for again; ``sendDestination`` keeps the last answer until then.
     public func resolveSendDestination() async {
-        if case .folder = sendDestination { return }
         guard let transfer else { return }
         let revision = transferRevision
+        lookups += 1
+        let lookup = lookups
         let found: SendDestination
         do {
             let folder = if let files = transfer as? any SendFolderResolving {
-                try await files.sendFolder()
+                try await files.sendFolder(shown: usualDestination.path)
             } else {
                 try await transfer.defaultUploadDirectory()
             }
@@ -322,8 +450,10 @@ public final class FileAccessModel {
         } catch {
             found = .unavailable(wanted: "Downloads", alternative: nil)
         }
-        guard revision == transferRevision, !Task.isCancelled else { return }
-        sendDestination = found
+        // An answer to a later question can have come first.
+        guard revision == transferRevision, lookup > answeredLookup, !Task.isCancelled else { return }
+        answeredLookup = lookup
+        if sendDestination != found { sendDestination = found }
     }
 
     // MARK: Signing in
