@@ -360,17 +360,19 @@ private struct FileBrowser: View {
     }
 
     private var bottomBar: some View {
-        HStack(spacing: 12) {
+        let send = Text("Send to “\(RemoteFolder.name(of: browser.path))”…")
+        return HStack(spacing: 12) {
             // To the folder in view, this once.
             Button { onSend(browser.path) } label: {
                 Label {
-                    Text("Send to “\(RemoteFolder.name(of: browser.path))”…").lineLimit(1).truncationMode(.middle)
+                    send.lineLimit(1).truncationMode(.middle)
                 } icon: {
                     Image(systemName: "paperplane")
                 }
                 .frame(minHeight: 30)
             }
             .disabled(browser.path.isEmpty || browser.errorMessage != nil)
+            .accessibilityShowsLargeContentViewer { Label { send } icon: { Image(systemName: "paperplane") } }
             .accessibilityIdentifier("files-send")
             if session.files.isSignedIn {
                 Spacer(minLength: 0)
@@ -378,6 +380,7 @@ private struct FileBrowser: View {
                 Button("Sign Out") { session.files.signOut() }
                     .frame(minHeight: 30)
                     .disabled(session.transfers.hasActiveTransfers)
+                    .accessibilityShowsLargeContentViewer()
             }
         }
         .buttonStyle(.glass)
