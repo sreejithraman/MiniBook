@@ -52,7 +52,7 @@ final class ComputerEditorTests: XCTestCase {
         away.tap()
         away.typeText("studio.example.ts.net")
         app.buttons["Connection"].tap()
-        XCTAssertTrue(away.waitForExistence(timeout: 5), "it moves below the address")
+        XCTAssertTrue(away.waitForExistence(timeout: 5), "it is still there with Connection closed")
 
         openSSH(in: app)
         flip(app.switches["use-ssh-tunnel"].waitToExist())
@@ -79,7 +79,7 @@ final class ComputerEditorTests: XCTestCase {
         XCTAssertTrue(app.titleBarButton("Save").isEnabled)
     }
 
-    /// Closing Connection moves the away address below the address. With the animations a person sees and the
+    /// Closing Connection leaves the away address in place while someone types in it. With the animations a person sees and the
     /// keyboard up, the one field stays, with the text, and goes on being typed in.
     @MainActor
     func testClosingConnectionWhileTypingKeepsTheAwayAddress() {
