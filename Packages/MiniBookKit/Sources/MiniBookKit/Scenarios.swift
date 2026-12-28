@@ -310,7 +310,7 @@ public enum ScenarioCatalog {
             scenario.transferRate = 1
             scenario.files = scenario.files.map { SimulationScenario.RemoteFile(path: $0.path, contents: Array(repeating: 32, count: 3000)) }
             var first = scenario
-            first.disconnect = (.seconds(name == "drop-files" ? 90 : 40), .connectionLost(detail: ""))
+            first.disconnect = (.seconds(name == "drop-files" ? 120 : 40), .connectionLost(detail: ""))
             var later = scenario
             var setup = ScenarioSetup(first)
             if name == "drop-files" {

@@ -47,7 +47,7 @@ final class TitlePanelRecoveryTests: XCTestCase {
         app.buttons["title-displays"].waitToExist().tap()
         app.element("display-1").waitToExist()
         // Out of reach until the panel has gone.
-        app.buttons["Disconnect"].waitToExist(150)
+        app.buttons["Disconnect"].waitToExist(180)
         XCTAssertFalse(app.element("display-1").exists)
         app.buttons["Disconnect"].tap()
         XCTAssertTrue(app.buttons["title-connection"].waitForNonExistence(timeout: 10), "the first tap has to count")
@@ -67,7 +67,7 @@ final class TitlePanelRecoveryTests: XCTestCase {
         app.buttons["Done"].tap()
         // The session drops, and nobody is looking.
         let marked = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "A transfer failed"), object: files)
-        XCTAssertEqual(XCTWaiter.wait(for: [marked], timeout: 150), .completed, "\(files.value ?? "")")
+        XCTAssertEqual(XCTWaiter.wait(for: [marked], timeout: 180), .completed, "\(files.value ?? "")")
 
         files.tap()
         app.element("files-transfers").waitToExist().tap()
