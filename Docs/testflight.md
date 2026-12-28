@@ -24,8 +24,8 @@ once, so the upload job first reads GitHub's record of the earlier attempts. It 
 one of them ended without starting the upload.
 
 When several changes land together, a push that `main` has already moved past
-[starts no Mac job](testing.md#continuous-integration-and-releases). A run that has started its jobs is
-never cancelled for a newer one.
+[starts no Mac job](testing.md#continuous-integration-and-releases) if the newer commit has a Build of
+its own. A run that has started its jobs is never cancelled for a newer one.
 
 Signing runs one build at a time. After testing, a superseded commit skips signing. The upload job
 selects the Xcode the archive was built with, checks it and the archive's SHA-256, then signs that
@@ -47,7 +47,8 @@ Scripts/record-local-pass.sh [--phone <simulator udid> [--set <device set>]] [<c
 It runs the commit's own code as you, with your sign-ins in reach, so it takes only the head of a branch
 in this repository. Read a contributor's changes before you put them on one.
 
-It tests a clean checkout of that commit on an iPhone 17 simulator, with the same script as Build. Only
+It needs a stable Xcode 27.1 or later, and tests a clean checkout of that commit on an iPhone 17
+simulator, with the same script as Build. Only
 if every test passes does it put a status, `iPhone UI tests (local)`, on the commit. Build's
 **Accept the iPhone UI tests** job reads it when its own iPhone job was lost. The upload then goes
 ahead, and the run's summary says that it relies on a local run. Everything else must still pass on
@@ -57,9 +58,10 @@ after a good upload.
 
 The local pass counts only if:
 
-- **No Mac ever took the job.** GitHub's note on the job must say so for every attempt of the run. If it
-  started and failed, was cancelled by someone, or GitHub can't tell, fix the cause and dispatch a
-  fresh build.
+- **No Mac ever took the job.** GitHub's note on the job must say so for every attempt of the run that
+  started it. If it was cancelled by someone, or GitHub can't tell, dispatch a fresh build. If it took a
+  Mac and failed, in this or any other build of the commit, fix the cause in a new commit, or dispatch a
+  fresh build and let GitHub run the tests.
 - **The source is the same.** The status must be on the commit being built, or on a parent with the
   same Git tree: a pull request that was up to date can be tested before it is merged.
 - **The owner recorded it.** Pushing to this repository is enough to write a status, and a workflow can be

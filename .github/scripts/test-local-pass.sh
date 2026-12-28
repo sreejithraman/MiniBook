@@ -41,6 +41,8 @@ case "$*" in
         cat "$here/runs" ;;
     "api --paginate repos/example/app/actions/runs/7/jobs?filter=all&per_page=100") cat "$here/jobs" ;;
     "api repos/example/app/actions/runs/7/attempts/2/jobs?per_page=100") cat "$here/jobs" ;;
+    "api repos/example/app/actions/workflows/build.yml/runs?event=pull_request&head_sha="*"&per_page=100") cat "$here/builds" ;;
+    "api --paginate repos/example/app/actions/runs/6/jobs?filter=all&per_page=100") cat "$here/earlier" ;;
     "api repos/example/app/check-runs/11/annotations") echo '[]' ;;
     "api repos/example/app/check-runs/10/annotations") cat "$here/notes" ;;
     "api repos/example/app/git/ref/heads/main --jq .object.sha") cat "$here/tip" ;;
@@ -78,8 +80,11 @@ cat > "$work/bin/xcodebuild" <<'FAKE'
 #!/bin/bash
 here="$(dirname "$0")"
 case "$1" in
-    archive) touch "$here/archived"; mkdir -p build/MiniBook.xcarchive; exit "$(cat "$here/archives")" ;;
-    -version) printf 'Xcode 27.3\nBuild version 27C47\n' ;;
+    archive)
+        touch "$here/archived"; mkdir -p build/MiniBook.xcarchive; touch build/MiniBook.xcarchive/App
+        if [[ -f "$here/taken" ]]; then cp "$here/taken" "$here/jobs"; fi
+        if [[ -f "$here/litter" ]]; then mkdir new; touch "new/$(cat "$here/litter")"; fi; exit "$(cat "$here/archives")" ;;
+    -version) cat "$here/version" ;;
     build-for-testing)
         [[ " $* " == *" ARCHS=arm64 "* ]] || { echo "It built the packages for Intel too." >&2; exit 1; }
         mkdir -p DerivedData/Build/Products; touch DerivedData/Build/Products/App.xctestrun ;;
@@ -94,6 +99,10 @@ case "$1" in
         exit "$(cat "$here/ends")" ;;
 esac
 FAKE
+mkdir -p "$work/Xcode.app" "$work/Xcode-beta.app"
+ln -s "$work/Xcode_27.4_Release_Candidate.app" "$work/Xcode_27.4.app"
+mkdir "$work/Xcode_27.4_Release_Candidate.app"
+printf '#!/bin/bash\necho "$(cat "$(dirname "$0")/selected")/Contents/Developer"\n' > "$work/bin/xcode-select"
 cat > "$work/bin/xcrun" <<'FAKE'
 #!/bin/bash
 here="$(dirname "$0")"
@@ -128,7 +137,8 @@ record() {
     [[ "$([[ -f "$work/bin/recorded" ]] && echo yes || echo no)" == "$([[ "$1" == recorded ]] && echo yes || echo no)" ]] \
         || { echo "What was recorded doesn't match." >&2; exit 1; }
 }
-ready() { echo 42 > "$work/bin/user"; echo 1 > "$work/bin/heads"; echo 0 > "$work/bin/ends"; rm -f "$work/bin/"{edit,break,move}; summary 4 0 0; }
+xcode() { echo "$work/$1" > "$work/bin/selected"; printf 'Xcode %s\nBuild version %s\n' "$2" "$3" > "$work/bin/version"; }
+ready() { echo 42 > "$work/bin/user"; echo 1 > "$work/bin/heads"; echo 0 > "$work/bin/ends"; rm -f "$work/bin/"{edit,break,move}; summary 4 0 0; xcode Xcode.app 27.3 27C47; }
 
 ready
 # This checkout's own changes are not what is tested, and its variables reach neither build nor tests.
@@ -145,6 +155,19 @@ grep -qxF "platform=iOS Simulator,id=NEWEST" "$work/bin/tested"
 record recorded --phone LEASED --set /devices "$commit"
 grep -qxF "platform=iOS Simulator,id=LEASED" "$work/bin/tested"
 grep -qxF -- "-DVTSimulatorSetLocation=/devices" "$work/bin/tested"
+
+# The Xcodes Build would not use, refused before the work.
+unusable() {
+    xcode "$1" "$2" "$3"
+    record "$4" "${@:5}"
+    [[ ! -f "$work/bin/tested" && ! -f "$work/bin/archived" ]] || fail "Refused too late."
+}
+unusable Xcode-beta.app 27.4 27D5010a "beta or release candidate"; ready
+unusable Xcode.app 27.4 27D5010a "beta or release candidate"; ready
+unusable Xcode_27.4.app 27.4 27D50 "beta or release candidate"; ready
+unusable Xcode.app 27.0 27A100 "not 27.1 or a later 27"; ready
+unusable Xcode.app 26.4 26E100 "not 27.1 or a later 27"; ready
+xcode Xcode.app 27.10.1 27K1; record recorded; ready
 
 echo 65 > "$work/bin/ends"; record "ended with status 65"; ready
 summary 3 1 0; record "3 passed, 1 failed"; ready
@@ -182,10 +205,15 @@ lost() { { job 10 checks success r; job 11 checks success r; job 12 archive canc
 builds() { jq -nc --argjson id "$1" --arg status "$2" --argjson number "${3:-5}" \
     '{workflow_runs: [{id: 3, run_attempt: 1, status: "completed", pull_requests: [{number: 5}]},
                       {$id, run_attempt: 2, $status, pull_requests: [{$number}]}]}'; }
+# archived <conclusion> <runner>: what the archive job did in an earlier Build of the same head
+archived() { jq -nc --arg conclusion "$1" --arg runner "$2" '{total_count: 1, jobs: [{id: 60, name: "archive", status: "completed",
+    $conclusion, runner_name: $runner, started_at: "1", completed_at: "2", steps: []}]}' > "$work/bin/earlier"; }
 # pull <head> [merge]: what GitHub says of the pull request and its Build
 pull() {
     ready
-    rm -f "$work/bin/"{stale,later}
+    rm -f "$work/bin/"{stale,later,taken,litter}
+    echo '{"total_count": 1, "workflow_runs": [{"id": 6}]}' > "$work/bin/builds"
+    archived cancelled ""
     merged="${2:-$(merge "$main" "$1")}"
     git push -q "$github" "$merged:refs/heads/scratch" "$1:refs/heads/topic" "$base:refs/heads/main" --force
     git -C "$github" update-ref -d refs/heads/scratch
@@ -224,6 +252,15 @@ pull "$topic"; builds 9 queued > "$work/bin/later"; record recorded --pull-reque
 pull "$topic"; builds 9 completed 6 > "$work/bin/runs"; edit runs '.workflow_runs[0].id = 7 | .workflow_runs[0].run_attempt = 2'
 record recorded --pull-request 5; again 13
 
+pull "$topic"; unusable Xcode.app 27.4 27D5010a "beta or release candidate" --pull-request 5
+# A new file counts whatever the owner's own Git settings ignore, or don't show.
+pull "$topic"; echo notes.owner > "$work/bin/litter"; echo '*.owner' > "$work/ignored"
+printf '[core]\n\texcludesFile = %s\n[status]\n\tshowUntrackedFiles = no\n' "$work/ignored" > "$work/gitconfig"
+GIT_CONFIG_GLOBAL="$work/gitconfig" record "the checkout changed" --pull-request 5
+# GitHub's own result came while this Mac worked.
+pull "$topic"; jq -c '(.jobs[] | select(.name == "archive")).runner_name = "r"' "$work/bin/jobs" > "$work/bin/taken"
+record "its own result counts" --pull-request 5
+[[ -f "$work/bin/tested" ]] || fail "It should have looked again after the tests."
 pull "$topic"; echo 65 > "$work/bin/archives"; record "the archive failed" --pull-request 5
 pull "$topic"; echo com.example > "$work/bin/bundle"; record "the archive failed" --pull-request 5
 pull "$topic"; touch "$work/bin/stale"; record "string catalogs don't match" --pull-request 5
@@ -238,6 +275,9 @@ pull "$topic"; edit pull '.draft = true'; early "is a draft"
 pull "$topic"; edit pull '.state = "closed"'; early "is not open"
 pull "$topic"; echo '{"workflow_runs": []}' > "$work/bin/runs"; early "has no Build"
 pull "$topic"; edit jobs '(.jobs[] | select(.name == "archive")) |= (.runner_name = "r" | .conclusion = "failure")'; early "its own result counts"
+pull "$topic"; archived failure r; early "ran and failed in Build 6"
+pull "$topic"; archived success r; record recorded --pull-request 5
+pull "$topic"; echo '{"total_count": 2, "workflow_runs": [{"id": 6}]}' > "$work/bin/builds"; early "could not list the Builds"
 pull "$topic"; echo '[]' > "$work/bin/notes"; early "doesn't say what it tests"
 # Commits that only look like the merge, such as one from a fork.
 pull "$topic" "$topic"; early "does not merge the head"

@@ -455,8 +455,9 @@ from `main`. It is keyed on content and carries over to a fresh checkout. If Git
 iPhone job, [a local pass](testflight.md#when-github-has-no-mac-for-the-iphone-tests) can stand in for it.
 
 Before a push to `main` starts any Mac job, `checks` asks GitHub whether `main` already has a newer
-commit. If it does, the run ends there: that commit could no longer reach TestFlight, and the newer
-one's run covers it. If GitHub can't tell, the run goes on. Manual runs always do.
+commit with a Build of its own. If it does, the run ends there: that commit could no longer reach
+TestFlight, and the newer one's run covers it. If the newer commit has no Build, as with `[skip ci]`, or
+GitHub can't tell, the run goes on. Manual runs always do.
 
 `Scripts/sign-archive.sh` signs such an archive, or the zip of one, with the settings above:
 
@@ -488,11 +489,13 @@ Scripts/record-local-pass.sh --pull-request <number>
 It takes the proposed merge that the pull request's newest Build tests, checks that out afresh and makes
 the unsigned archive, checks the string catalogs and, unless only the app changed, runs
 `Scripts/test.sh`. Only if all of it passes does it put a status, `Archive (local)`, on that merge commit.
-If Build's `test` job has already failed, it then starts that job alone again. It refuses drafts and
-forks, because it runs the code as you.
+If Build's `test` job has already failed, it then starts that job alone again. It refuses forks, because
+it runs the code as you, and drafts. Like Build, it needs a stable Xcode 27.1 or later.
 
-`test` accepts the status only if GitHub's note on every attempt of the archive job says that no Mac took
-it, and the newest such status from the owner's own account is a success on the very commit the run tests. A
-job that ran, or that someone or a newer commit cancelled, can't be replaced. A new commit needs a new pass.
+`test` accepts the status only if GitHub's note on every attempt that started the archive job says that no
+Mac took it, and the newest such status from the owner's own account is a success on the very commit the
+run tests. A job that ran, or that someone or a newer commit cancelled, can't be replaced. Nor can a lost one
+if the archive job took a Mac and failed in another Build of the same head, such as before the pull request
+was reopened: that needs a new commit. A new commit needs a new pass.
 Pushes to `main` never accept one, because TestFlight gets the archive that GitHub made. To withdraw a
 pass, record a newer status with the same context and another state.

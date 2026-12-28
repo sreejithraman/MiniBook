@@ -40,11 +40,23 @@ newest() {
             | max_by(.id) | values | "\(.id) \(.run_attempt) \(.status)"'
 }
 
+# Fails unless the pull request still needs a local pass, and one would count.
+check_needed() {
+    local jobs why
+    jobs="$(gh api --paginate "$api/actions/runs/$run/jobs?filter=all&per_page=100" | jq -s '[.[].jobs[]]')" || fail "Build $run can't be read"
+    jq -e 'any(.name == "archive" and (.runner_name // "") != "") | not' <<<"$jobs" >/dev/null \
+        || fail "GitHub gave the archive job of Build $run a Mac, so its own result counts"
+    why="$(GITHUB_REPOSITORY="$repository" .github/scripts/failed-before.sh archive "$head" pull_request)" \
+        || fail "a local pass would not count: $why"
+    # A job that isn't repeated is listed again without its notes.
+    checks="$(jq -r '.[] | select(.name == "checks" and .conclusion == "success") | .id' <<<"$jobs")"
+}
+
 # Finds the commit that the pull request's newest Build tests, and brings it here. That commit is on no
 # branch, and anyone with a fork can make one that looks like it, so it must be what Git makes of merging
 # the pull request's head into a commit of its base branch.
 find_merge() {
-    local pull base tip jobs checks id notes parents
+    local pull base tip id notes parents
     [[ "$number" =~ ^[1-9][0-9]*$ ]] || fail "--pull-request needs a number"
     pull="$(gh api "$api/pulls/$number")" || fail "GitHub does not show pull request $number"
     jq -e --arg repository "$repository" '.head.repo.full_name == $repository' <<<"$pull" >/dev/null \
@@ -54,11 +66,7 @@ find_merge() {
     head="$(jq -er .head.sha <<<"$pull")" && base="$(jq -er .base.ref <<<"$pull")" || fail "pull request $number can't be read"
 
     read -r run _ <<<"$(newest)" && [[ -n "$run" ]] || fail "pull request $number has no Build of its newest commit"
-    jobs="$(gh api --paginate "$api/actions/runs/$run/jobs?filter=all&per_page=100" | jq -s '[.[].jobs[]]')" || fail "Build $run can't be read"
-    jq -e 'any(.name == "archive" and (.runner_name // "") != "") | not' <<<"$jobs" >/dev/null \
-        || fail "GitHub gave the archive job of Build $run a Mac, so its own result counts"
-    # A job that isn't repeated is listed again without its notes.
-    checks="$(jq -r '.[] | select(.name == "checks" and .conclusion == "success") | .id' <<<"$jobs")"
+    check_needed
     commit=""
     for id in $checks; do
         notes="$(gh api "$api/check-runs/$id/annotations")" || fail "Build $run doesn't say what it tests"
@@ -92,10 +100,18 @@ fi
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-git clone --quiet --shared --no-checkout . "$work/source"
+git clone --quiet --shared --template= --no-checkout . "$work/source"
 git -C "$work/source" checkout --quiet --detach "$commit"
 # Without this shell's settings: some change what is built, or reach the tests.
 clean() { (cd "$work/source" && env -i HOME="$HOME" USER="$USER" PATH="$PATH" TMPDIR="$work" ${DEVELOPER_DIR:+DEVELOPER_DIR="$DEVELOPER_DIR"} "$@"); }
+
+# As strict as Build about Xcode, which must also stay the same one until the end.
+DEVELOPER_DIR="$(clean xcode-select -p)" || fail "no Xcode is selected"
+export DEVELOPER_DIR
+xcode="$(clean xcodebuild -version | tr '\n' ' ')" || fail "no Xcode is selected"
+[[ "$xcode" =~ ^"Xcode "([0-9.]+)" Build version "([0-9A-Za-z]+)" "$ ]] || fail "this is no Xcode to use: $xcode"
+version="${BASH_REMATCH[1]}"
+why="$(.github/scripts/stable-xcode.sh "${DEVELOPER_DIR%/Contents/Developer}" "$version" "${BASH_REMATCH[2]}")" || fail "Build uses a stable Xcode 27.1 or later. $why"
 
 test_iphone() {
     local ended counts device kept
@@ -142,10 +158,12 @@ test_archive() {
 if [[ -n "$number" ]]; then test_archive; else test_iphone; fi
 
 [[ "$(git -C "$work/source" rev-parse HEAD)" == "$commit" ]] || fail "the checkout moved while it was tested"
-changes="$(git -C "$work/source" status --porcelain)" || fail "the checkout can't be compared with the commit"
+# By the repository's own .gitignore alone.
+changes="$(git -C "$work/source" -c core.excludesFile=/dev/null status --porcelain --untracked-files=all)" || fail "the checkout can't be compared with the commit"
 [[ -z "$changes" ]] || fail "the checkout changed while it was tested"
+if [[ -n "$number" ]]; then check_needed; fi
 gh api "$api/statuses/$commit" -f state=success -f context="$context" \
-    -f description="$passed, with $(clean xcodebuild -version | sed -n 1p)." --silent
+    -f description="$passed, with Xcode $version." --silent
 echo "==> Recorded on $commit"
 
 if [[ -z "$number" ]]; then

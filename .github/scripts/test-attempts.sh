@@ -38,7 +38,19 @@ case "$*" in
             "not found") echo '{"message":"Not Found","status":"404"}'; exit 1 ;;
             *) jq -e --arg answer "$answer" "${EDIT:-.} | .[\$answer]" "$FIXTURES" ;;
         esac ;;
-    "api repos/example/app/compare/abc...main?per_page=1 --jq .status")
+    # Every Build of a head and all jobs of each, in BUILDS by run. One job a page.
+    "api repos/example/app/actions/workflows/build.yml/runs?$HISTORY&per_page=100")
+        [[ "$BUILDS" != outage ]] || { echo "HTTP 502" >&2; exit 1; }
+        jq -c '{total_count: (length + (env.UNLISTED // "0" | tonumber)), workflow_runs: [keys[] | {id: tonumber}]}' <<<"$BUILDS" ;;
+    "api --paginate repos/example/app/actions/runs/"*"/jobs?filter=all&per_page=100")
+        run="${3#*runs/}"
+        jq -c --arg run "${run%%/*}" '.[$run] | if . == "outage" then error("HTTP 502") else . end
+            | length as $count | if $count == 0 then {total_count: 0, jobs: []}
+              else .[] | {total_count: ($count + (env.UNLISTED_JOBS // "0" | tonumber)), jobs: [.]} end' <<<"$BUILDS" ;;
+    "api repos/example/app/actions/workflows/build.yml/runs?event=push&branch=main&head_sha=$MAIN&per_page=1 --jq .total_count")
+        [[ "$COVERED" != outage ]] || { echo "HTTP 502" >&2; exit 1; }
+        echo "$COVERED" ;;
+    "api repos/example/app/compare/abc...$MAIN?per_page=1 --jq .status")
         [[ "$COMPARED" != outage ]] || { echo "HTTP 502" >&2; exit 1; }
         echo "$COMPARED" ;;
     "api repos/example/app/git/ref/heads/main --jq .object.sha")
@@ -53,6 +65,11 @@ case "$*" in
         echo "$*" >> "$RERUNS" ;;
     "api repos/example/app/check-runs/"*"/annotations")
         id="${2%/annotations}"
+        # Job 61 is another Build's.
+        if [[ "${id##*/}" == 61 ]]; then
+            [[ "$OTHER" != outage ]] || { echo "HTTP 502" >&2; exit 1; }
+            echo "$OTHER"; exit
+        fi
         [[ "${NOTES:-}" != outage ]] || { echo "HTTP 502" >&2; exit 1; }
         [[ -z "${BEFORE:-}" ]] || echo "$BEFORE"
         jq -e --arg id "${id##*/}" "[.[] | .notes // {} | .[\$id] // empty][0] // [] | ${NOTES:-.}" "$FIXTURES" ;;
@@ -73,6 +90,7 @@ FAKE
 printf '#!/bin/bash\necho "$1" >> "$SLEPT"\n' > "$work/sleep"
 chmod +x "$work/gh" "$work/sleep"
 export GITHUB_REPOSITORY=example/app GITHUB_RUN_ID=7 GITHUB_SHA=abc MAIN=abc
+export HISTORY="head_sha=abc" BUILDS='{"7": []}' COVERED=1
 export GITHUB_OUTPUT="$work/output" GITHUB_STEP_SUMMARY="$work/summary"
 
 # upload <attempt> <expected: allowed, superseded or a reason to refuse>, after the attempts in ATTEMPTS
@@ -187,7 +205,15 @@ EDIT="if env.attempt == \"2\" then ($phone | .id) = 1 else . end" ATTEMPTS=$'iPh
 RESULT=success STATUSES=outage ATTEMPTS=outage accept 1 here
 # It ran, or was skipped.
 EDIT="($phone) |= (.runner_name = \"r\" | .steps = [{}])" accept 1 "say it went without a Mac"
-for ended in failure skipped timed_out abandoned; do EDIT="($phone | .conclusion) = \"$ended\"" accept 1 "ended in $ended"; done
+for ended in failure timed_out abandoned; do EDIT="($phone | .conclusion) = \"$ended\"" accept 1 "ended in $ended"; done
+EDIT="($phone) |= (.conclusion = \"skipped\" | .runner_name = \"r\")" accept 1 "ended in skipped"
+# Skipped, because the checks failed: that attempt says nothing, but one must have lost the job.
+skip() { echo "if env.attempt == \"$1\" then ($2) |= (.conclusion = \"skipped\" | .runner_name = null) else . end"; }
+twice=$'iPhone tests never started\niPhone tests never started again'
+EDIT="$(skip 1 "$phone")" ATTEMPTS="$twice" accept 2 local
+EDIT="$(skip 2 "$phone")" ATTEMPTS="$twice" accept 2 local
+EDIT="$(skip 1 "$phone")" accept 1 "every attempt skipped the job"
+EDIT="$(skip 1 "$phone") | $(skip 2 "$phone")" ATTEMPTS="$twice" accept 2 "every attempt skipped the job"
 # Failed once, then lost: the failure stands.
 EDIT="if env.attempt == \"1\" then ($phone) |= (.runner_name = \"r\" | .conclusion = \"failure\") else . end" \
     ATTEMPTS=$'iPhone tests never started\niPhone tests never started again' accept 2 "ended in failure"
@@ -254,10 +280,42 @@ TREES='{"abc": "tree", "base": "older"}' accept 1 "a parent of this commit could
 TREES='{"abc": "outage"}' accept 1 "could not describe this commit"
 TREES='{"abc": null}' accept 1 "could not be read"
 
+# What the job did in another Build of the same head. other <job> <conclusion> [runner] [edit]: such a Build
+other() { jq -nc --arg name "$1" --arg conclusion "$2" --arg runner "${3-r}" \
+    "{\"7\": [], \"6\": [{id: 157806922028, name: \"checks\", status: \"completed\", conclusion: \"failure\", runner_name: \"r\"},
+      {id: 157806922028, \$name, status: \"completed\", \$conclusion, runner_name: \$runner, started_at: \"1\", completed_at: \"2\", steps: [{conclusion: \"success\"}]}]} | ${4:-.}"; }
+newer='[{"message": "Canceling since a higher priority waiting request for Build-refs/pull/5/merge exists"}, {"message": "The operation was canceled."}]'
+# earlier <job>: the rule, asked with $check
+earlier() {
+    local ended
+    for ended in failure timed_out; do BUILDS="$(other "$1" "$ended")" "$check" 1 "the job ran and failed in Build 6"; done
+    BUILDS="$(other "$1" success)" "$check" 1 local
+    BUILDS="$(other "$1" cancelled "")" "$check" 1 local
+    BUILDS="$(other "$1" skipped "")" "$check" 1 local
+    BUILDS="$(other "$1" cancelled r '.["6"][1].steps[0].conclusion = "failure"')" "$check" 1 "the job ran and failed in Build 6"
+    BUILDS="$(other "$1" cancelled r '.["6"][1].id = 61')" OTHER="$newer" "$check" 1 local
+    # Listed again in a later attempt, without its notes.
+    BUILDS="$(other "$1" cancelled r '.["6"] |= [.[1] + {id: 62}, .[1] + {id: 61}]')" OTHER="$newer" "$check" 1 local
+    BUILDS="$(other "$1" cancelled r '.["6"][1].id = 61')" OTHER='[{"message": "The run was canceled by @owner."}]' "$check" 1 "was stopped"
+    BUILDS="$(other "$1" cancelled r '.["6"][1].id = 61')" OTHER='[{"message": "The job has exceeded the maximum execution time of 1h30m0s"}]' "$check" 1 "was stopped"
+    BUILDS="$(other "$1" cancelled r '.["6"][1].id = 61')" OTHER=outage "$check" 1 "could not say why the job ended in Build 6"
+    BUILDS="$(other "$1" "" r '.["6"][1].status = "in_progress"')" "$check" 1 "still running in Build 6"
+    BUILDS="$(other "$1" failure r 'del(.["6"][1].runner_name)')" "$check" 1 "could not list the jobs of Build 6"
+    BUILDS="$(other "$1" success)" UNLISTED_JOBS=1 "$check" 1 "could not list the jobs of Build"
+    BUILDS='{"7": [], "6": "outage"}' "$check" 1 "could not list the jobs of Build 6"
+    UNLISTED=1 "$check" 1 "could not list the Builds"
+    BUILDS='{}' "$check" 1 "could not list the Builds"
+    BUILDS=outage "$check" 1 "could not list the Builds"
+}
+check=accept STATUSES="$(on abc "$(status success)")"
+earlier "iPhone UI tests"
+# Another job's failure is not this one's.
+BUILDS="$(other archive failure)" accept 1 local
+
 # The archive of a pull request. abc is its proposed merge. The recorded iPhone job, renamed, is the lost one.
 trees="$TREES"
 JOB=archive TREES=outage
-pull_request() { GITHUB_EVENT_NAME="${event-pull_request}" HEAD_REPOSITORY="${from-example/app}" PULL_REQUEST=5 \
+pull_request() { GITHUB_EVENT_NAME="${event-pull_request}" HEAD_REPOSITORY="${from-example/app}" PULL_REQUEST=5 HEAD_SHA="${head-topic}" HISTORY="event=pull_request&head_sha=topic" \
     EDIT="(.[].jobs[] | select(.name == \"archive\")).name = \"other\" | (.[].jobs[] | select(.name == \"iPhone UI tests\")).name = \"archive\" | ${CHANGE:-.}" accept "$@"; }
 archive='.[].jobs[] | select(.name == "archive")'
 pass="$(status success 42 User "Archive (local)")"
@@ -281,6 +339,12 @@ JOB=iphone TREES='{"abc": "tree", "base": "older", "topic": "other"}' accept 1 "
 for other in topic def; do
     STATUSES="$(on "$other" "$pass")" TREES='{"abc": "tree", "base": "older", "topic": "tree"}' pull_request 1 "$none"
 done
+check=pull_request
+earlier archive
+head="" pull_request 1 "Unknown head"
+unset head
+CHANGE="$(skip 1 "$archive")" ATTEMPTS="$twice" pull_request 2 local
+CHANGE="$(skip 1 "$archive")" pull_request 1 "every attempt skipped the job"
 for ended in failure timed_out skipped; do
     CHANGE="($archive) |= (.conclusion = \"$ended\" | .runner_name = \"r\" | .steps = [{}])" pull_request 1 "ended in $ended"
 done
@@ -303,13 +367,18 @@ superseded() {
     echo "Main is $COMPARED for a $2 of $3, expected superseded: $1"
     [[ "$(cat "$GITHUB_OUTPUT")" == "$([[ "$1" == yes ]] && echo superseded=true)" ]] || exit 1
 }
-export COMPARED=ahead
+export COMPARED=ahead MAIN=def
 superseded yes push refs/heads/main
 superseded no workflow_dispatch refs/heads/main
 superseded no pull_request refs/pull/5/merge
 superseded no merge_group refs/heads/gh-readonly-queue/main/pr-5
 # The newest commit, also while GitHub still shows the main before it, and any doubt.
 for COMPARED in identical behind diverged null outage; do superseded no push refs/heads/main; done
+COMPARED=ahead
+# Main's commit has no Build, as with [skip ci], or GitHub doesn't list it yet.
+for COVERED in 0 null outage; do superseded no push refs/heads/main; done
+COVERED=1 MAIN=outage superseded no push refs/heads/main
+MAIN=abc
 export ATTEMPTS="archive never started"
 
 # restart <expected decision>, for the run and attempt in the environment

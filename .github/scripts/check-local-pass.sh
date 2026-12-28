@@ -7,15 +7,18 @@
 #
 # Decides whether a Mac job of this Build counts as passed. It passed here, as RESULT says; or GitHub
 # never gave it a Mac in any attempt, and Scripts/record-local-pass.sh recorded that the same work
-# passed on a Mac of the repository's owner, for this same source. Refuses in any doubt.
+# passed on a Mac of the repository's owner, for this same source. If the job took a Mac and failed in
+# another Build of the same head, that stands until there is a new commit. Refuses in any doubt.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 api="repos/$GITHUB_REPOSITORY"
 refuse() { echo "::error::$*"; exit 1; }
 
 case "${1:-}" in
-    iphone) job="iPhone UI tests" context="iPhone UI tests (local)" record="Scripts/record-local-pass.sh $GITHUB_SHA" ;;
-    archive) job=archive context="Archive (local)" record="Scripts/record-local-pass.sh --pull-request ${PULL_REQUEST:-<number>}" ;;
+    iphone) job="iPhone UI tests" context="iPhone UI tests (local)" record="Scripts/record-local-pass.sh $GITHUB_SHA"
+        head="$GITHUB_SHA" event="" ;;
+    archive) job=archive context="Archive (local)" record="Scripts/record-local-pass.sh --pull-request ${PULL_REQUEST:-<number>}"
+        head="${HEAD_SHA:-}" event=pull_request ;;
     *) refuse "Expected iphone or archive." ;;
 esac
 # Any other word is left to GitHub's record: a lost job is "abandoned" here and "cancelled" there.
@@ -26,6 +29,7 @@ fi
 if [[ "$1" == archive ]]; then
     [[ "${GITHUB_EVENT_NAME:-}" == pull_request ]] || refuse "Only a pull request can go without an archive from GitHub."
     [[ "${HEAD_REPOSITORY:-}" == "$GITHUB_REPOSITORY" ]] || refuse "A pull request from a fork needs an archive from GitHub."
+    [[ -n "$head" ]] || refuse "Unknown head of the pull request."
 fi
 [[ "$GITHUB_RUN_ID" =~ ^[1-9][0-9]*$ && "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]] || refuse "Unknown attempt."
 [[ "$GITHUB_REPOSITORY_OWNER_ID" =~ ^[1-9][0-9]*$ ]] || refuse "Unknown repository owner."
@@ -57,6 +61,7 @@ look() {
         jq -e 'all(.message == "The job was not acquired by Runner of type hosted even after multiple attempts")' <<<"$answer" > /dev/null \
             || no "GitHub does not say that no Mac took the job"
     done <<<"$ids"
+    answer="$("$here/failed-before.sh" "$job" "$head" $event)" || { local status=$?; echo "$answer"; exit "$status"; }
 
     # The same source is this commit. For the iPhone tests it can also be a parent with the same tree: the
     # head of a pull request that was up to date when it was merged.
