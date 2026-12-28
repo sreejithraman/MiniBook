@@ -73,7 +73,8 @@ struct KeyboardAccessoryBar: View {
         let plan = ToolbarPlan.fitting(width, contents: contents)
         return HStack(spacing: 0) {
             desktopZone(contents, plan)
-            SessionMoreMenu(session: session, plan: nil).toolbarSlot(vertical: false)
+            SessionMoreMenu(session: session, onKeysRow: SessionCommandCatalog.commandsOnSharedRow(
+                plan, withTrackpad: session.uiState.isTrackpadInKeyboard, in: session.commandContext)).toolbarSlot(vertical: false)
             Spacer(minLength: 0)
             ForEach(SessionCommandCatalog.pinnedCommands(in: context).prefix(plan.pinnedCount), id: \.self) { command in
                 PinnedKeyButton(session: session, command: command, isEnabled: SessionCommandCatalog.isEnabled(command, in: context))
@@ -124,11 +125,13 @@ struct KeyboardAccessoryBar: View {
             let desktop: CGFloat = isWide && barContents.desktopLength != nil ? 52 : 0
             let fixedButtons = 3 + [isWide, hasPins].count { $0 }
             let scrollingWidth = max(0, proxy.size.width - CGFloat(fixedButtons * 44) - desktop - 12)
+            let more = SessionMoreMenu(session: session, onKeysRow: SessionCommandCatalog.commandsOnKeysRow(
+                session.uiState.accessoryPage, compact: isPaged(scrollingWidth), hasShortcuts: hasPins, in: session.commandContext))
             // More, the trackpad and Hide stay put even while the user scrolls through function or keypad keys.
             HStack(spacing: 0) {
                 if isWide {
                     desktopZone(barContents, .collapsed)
-                    SessionMoreMenu(session: session).frame(width: 44)
+                    more.frame(width: 44)
                 }
                 scrollingKeys(width: scrollingWidth)
                     .frame(width: scrollingWidth, height: 38)
@@ -148,8 +151,7 @@ struct KeyboardAccessoryBar: View {
                 if isWide {
                     panels
                 } else {
-                    SessionMoreMenu(session: session)
-                        .frame(width: 44)
+                    more.frame(width: 44)
                     // Over the keys and More while it is open.
                     PanelButton(session: session)
                         .frame(width: 44)
@@ -160,11 +162,13 @@ struct KeyboardAccessoryBar: View {
         }
     }
 
+    private func isPaged(_ width: CGFloat) -> Bool { width < 492 }
+
     /// On phones, stop at a whole group of keys. A sideways swipe never leaves part of a
     /// button at the rounded edge. Wider keyboards keep their natural key widths.
     @ViewBuilder
     private func scrollingKeys(width: CGFloat) -> some View {
-        if width < 492 {
+        if isPaged(width) {
             // Escape, Tab, Command and the arrows on one page, at about the width of a letter.
             let gap: CGFloat = width < 234 ? 2 : 4
             let count = max(1, min(7, Int((width + gap) / (29 + gap))))

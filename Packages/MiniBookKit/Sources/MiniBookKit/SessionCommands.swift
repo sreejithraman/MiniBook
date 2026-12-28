@@ -648,7 +648,33 @@ public enum SessionCommandCatalog {
         Array(pinnedCommands(in: context).dropFirst(plan.pinnedCount))
     }
 
+    /// The pinned commands with a way to them on the bar itself: a button of their own, or Shortcuts.
+    private static func pinsInReach(_ plan: ToolbarPlan, in context: SessionCommandContext) -> [SessionCommand] {
+        let pinned = pinnedCommands(in: context)
+        return plan.showsKeys ? pinned : Array(pinned.prefix(plan.pinnedCount))
+    }
+
+    /// What a phone has in reach on the row above its keyboard or trackpad, and on the shared keys below that row.
+    public static func commandsOnSharedRow(_ plan: ToolbarPlan, withTrackpad: Bool, in context: SessionCommandContext) -> Set<SessionCommand> {
+        let shared = sharedKeys(withTrackpad: withTrackpad)
+        var context = context
+        context.commandsBelow.formUnion(shared)
+        return shared.union(pinsInReach(plan, in: context))
+    }
+
+    /// What is in reach on the row above the keyboard while it shows `page`. `hasShortcuts`: a wide one has the pins too.
+    public static func commandsOnKeysRow(_ page: AccessoryPage, compact: Bool, hasShortcuts: Bool, in context: SessionCommandContext) -> Set<SessionCommand> {
+        Set(keysRow(page, compact: compact, in: context).flatMap(\.self) + (hasShortcuts ? pinnedCommands(in: context) : []))
+    }
+
     // MARK: More
+
+    /// The pinned commands on More's own page of them: those that the bar it is on has no button for. `onKeysRow`: as
+    /// for ``moreMenu(_:in:hasKeyPages:onKeysRow:)``.
+    public static func pinsInMore(_ plan: ToolbarPlan?, in context: SessionCommandContext, onKeysRow: Set<SessionCommand> = []) -> [SessionCommand] {
+        if let plan { return foldedCommands(plan, in: context) }
+        return pinnedCommands(in: context).filter { pin in !onKeysRow.contains { $0.doesTheSame(as: pin) } }
+    }
 
     /// What More always ends with, apart from its groups: in a footer that does not scroll.
     public static let moreExit = SessionCommand.disconnect
@@ -658,17 +684,17 @@ public enum SessionCommandCatalog {
     ///
     /// A command that is on the toolbar, in the title bar or pinned within reach is left out, and is back as
     /// soon as that way to it goes. A pin behind Shortcuts is within reach. `hasKeyPages`: the keys row has other
-    /// pages of keys to turn to.
-    public static func moreMenu(_ plan: ToolbarPlan?, in context: SessionCommandContext, hasKeyPages: Bool = true) -> [SessionCommandGroup] {
+    /// pages of keys to turn to. `onKeysRow`: what that row has in reach, if More is on it.
+    public static func moreMenu(_ plan: ToolbarPlan?, in context: SessionCommandContext, hasKeyPages: Bool = true,
+                                onKeysRow: Set<SessionCommand> = []) -> [SessionCommandGroup] {
         var reachable = context.titleCommands.union(context.commandsBelow.filter { $0 == .paste })
         if let plan {
-            let pinned = pinnedCommands(in: context)
-            reachable.formUnion(plan.showsKeys ? pinned : Array(pinned.prefix(plan.pinnedCount)))
+            reachable.formUnion(pinsInReach(plan, in: context))
             if plan.showsTouchMode { reachable.insert(.toggleInputMode) }
             if plan.showsPaste { reachable.insert(.paste) }
         } else {
             // The keys row has the system's own Paste control.
-            reachable.insert(.paste)
+            reachable.formUnion(onKeysRow.union([.paste]))
         }
         func offered(_ commands: [SessionCommand]) -> [SessionCommand] {
             commands.filter { command in
@@ -686,7 +712,7 @@ public enum SessionCommandCatalog {
         if plan == nil, hasKeyPages {
             tools += [.keys, .functionKeys, .moreKeys].filter { $0 != context.accessoryPage }.map(SessionCommand.accessoryPage)
         }
-        if plan?.showsKeys != true, !foldedCommands(plan ?? .collapsed, in: context).isEmpty { tools.append(.pinnedKeys) }
+        if plan?.showsKeys != true, !pinsInMore(plan, in: context, onKeysRow: onKeysRow).isEmpty { tools.append(.pinnedKeys) }
         tools += [.editToolbar, .showWindows, .showApps, .keyboardShortcuts, .gestureGuide]
         let computer = switch context.desktop {
         case .mac: String(localized: "On the Mac", bundle: #bundle)

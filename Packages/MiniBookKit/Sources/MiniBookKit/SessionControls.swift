@@ -30,6 +30,8 @@ public final class SessionControls {
     public var isShortcutsOpen = false
     /// The row above the iOS keyboard can turn to other pages of keys.
     public var hasKeyPages = true
+    /// What that row had in reach when More was opened from it.
+    public var keysRowCommands: Set<SessionCommand> = []
     /// Of the button that opened it, on screen.
     public var moreFrame = CGRect.zero
 

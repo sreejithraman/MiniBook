@@ -14,6 +14,8 @@ struct SessionMoreMenu: View {
     let session: SessionModel
     /// What the toolbar it is on shows. The keys row has none.
     var plan: ToolbarPlan?
+    /// What the keys row it is on has in reach.
+    var onKeysRow: Set<SessionCommand> = []
     @AccessibilityFocusState private var isFocused: Bool
 
     var body: some View {
@@ -21,7 +23,10 @@ struct SessionMoreMenu: View {
         let controls = session.controls
         let transfers: String? = !session.marksMoreWithTransfers ? nil
             : controls.hasUnreviewedTransferFailure ? String(localized: "Transfer failed") : String(localized: "File Transfers")
-        Button { session.openMore(fromKeysRow: plan == nil) } label: {
+        Button {
+            controls.keysRowCommands = onKeysRow
+            session.openMore(fromKeysRow: plan == nil)
+        } label: {
             ControlStripGlyph(systemImage: "ellipsis")
                 .overlay(alignment: .topTrailing) {
                     if warns {
@@ -315,7 +320,8 @@ private struct MoreView: View {
 
     private var commands: some View {
         let context = session.commandContext
-        let groups = SessionCommandCatalog.moreMenu(plan, in: context, hasKeyPages: session.controls.hasKeyPages)
+        let groups = SessionCommandCatalog.moreMenu(plan, in: context, hasKeyPages: session.controls.hasKeyPages,
+                                                    onKeysRow: session.controls.keysRowCommands)
         return ScrollView {
             column(groups, in: context).padding(16)
         }
@@ -622,7 +628,8 @@ private struct MorePageView: View {
         case .passwords: passwords
         case .shortcuts: shortcuts
         case .pins:
-            ForEach(SessionCommandCatalog.foldedCommands(plan ?? .collapsed, in: session.commandContext), id: \.self) { command in
+            let pins = SessionCommandCatalog.pinsInMore(plan, in: session.commandContext, onKeysRow: session.controls.keysRowCommands)
+            ForEach(pins, id: \.self) { command in
                 commandRow(command, title: session.title(of: command)).accessibilityIdentifier(command.pinnedIdentifier)
             }
         }

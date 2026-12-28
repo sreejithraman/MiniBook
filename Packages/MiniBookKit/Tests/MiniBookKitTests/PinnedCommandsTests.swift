@@ -267,6 +267,86 @@ import Testing
         }
     }
 
+    /// More opened from a phone's row over its shared keys. Its pins are on that row or behind its Shortcuts.
+    @Test func moreLeavesOutWhatAPhonesSharedRowHas() {
+        for var context in [mac, omarchy] {
+            for pins in [nil, [], [.key(.escape), .key(.tab)], [.key(.escape), .key(.returnOrEnter)]] as [[SessionCommand]?] {
+                context.pinned = pins
+                for withTrackpad in [false, true] {
+                    var row = context
+                    row.commandsBelow = Catalog.sharedKeys(withTrackpad: withTrackpad)
+                    let shown = Catalog.pinnedCommands(in: row)
+                    for length: CGFloat in [308, 363, 390, 600] {
+                        let plan = ToolbarPlan.fitting(length, contents: ToolbarContents(desktopLength: 118, pinnedCount: shown.count))
+                        let onRow = Catalog.commandsOnSharedRow(plan, withTrackpad: withTrackpad, in: context)
+                        #expect(onRow.isSuperset(of: shown) && !onRow.contains(.pinnedKeys))
+                        #expect(Catalog.pinsInMore(nil, in: context, onKeysRow: onRow).isEmpty)
+                        let more = Catalog.moreMenu(nil, in: context, hasKeyPages: false, onKeysRow: onRow).flatMap(\.commands)
+                        #expect(!more.contains(.pinnedKeys), "\(length)")
+                        #expect(!more.contains { command in shown.contains { $0.doesTheSame(as: command) } })
+                        #expect(more.contains(.keyboardShortcuts) && more.contains(.editToolbar) && more.contains(.gestureGuide))
+                    }
+                }
+            }
+        }
+    }
+
+    /// A pin that a row has no room or button for is behind Shortcuts in More, in the order it was saved.
+    @Test func moreKeepsThePinsThatTheRowHasNoWayTo() {
+        var context = mac
+        context.pinned = [.key(.returnOrEnter), .key(.tab), .key(.home)]
+        let plan = ToolbarPlan(pinnedCount: 1)
+        let onRow = Catalog.commandsOnSharedRow(plan, withTrackpad: false, in: context)
+        #expect(Catalog.pinsInMore(nil, in: context, onKeysRow: onRow) == [.key(.home)])
+        #expect(Catalog.moreMenu(nil, in: context, onKeysRow: onRow).flatMap(\.commands).contains(.pinnedKeys))
+    }
+
+    @Test func moreOnThePlainKeysRowHasOnlyThePinsThatRowLacks() throws {
+        for var context in [mac, omarchy] {
+            func onRow(_ page: AccessoryPage = .keys, compact: Bool = true, hasShortcuts: Bool = false) -> Set<SessionCommand> {
+                Catalog.commandsOnKeysRow(page, compact: compact, hasShortcuts: hasShortcuts, in: context)
+            }
+            func more(_ row: Set<SessionCommand>) -> [SessionCommand] { Catalog.moreMenu(nil, in: context, onKeysRow: row).flatMap(\.commands) }
+            func pins(_ row: Set<SessionCommand>) -> [SessionCommand] { Catalog.pinsInMore(nil, in: context, onKeysRow: row) }
+            let own = try recorded(.k, .leftCommand)
+
+            // A phone's has no Shortcuts button.
+            context.pinned = [own, .key(.escape), .key(.f5), .key(.tab)]
+            #expect(pins(onRow()) == [own, .key(.f5)] && more(onRow()).contains(.pinnedKeys))
+            #expect(pins(onRow(.functionKeys)) == [own, .key(.escape), .key(.tab)], "another page has other keys")
+            context.pinned = [.key(.escape), .key(.tab)]
+            #expect(pins(onRow()).isEmpty && !more(onRow()).contains(.pinnedKeys))
+            #expect(more(onRow(.functionKeys)).contains(.pinnedKeys))
+            context.pinned = []
+            #expect(!more(onRow()).contains(.pinnedKeys) && more(onRow()).contains(.keyboardShortcuts))
+
+            // A wide one has, with every pin.
+            context.pinned = nil
+            let wide = onRow(compact: false, hasShortcuts: true)
+            #expect(pins(wide).isEmpty && !more(wide).contains(.pinnedKeys) && more(wide).contains(.keyboardShortcuts))
+            // Without the button the way through More is back, and so is what has a place of its own there.
+            #expect(more(onRow(compact: false)).contains(.pinnedKeys))
+            let own2: SessionCommand = context.desktop == .omarchy ? .omarchy(.terminal) : .remoteAction(.missionControl)
+            #expect(!more(wide).contains(own2) && more(onRow(compact: false)).contains(own2))
+        }
+    }
+
+    /// Only the page that the row itself turns to is left out.
+    @Test func moreKeepsThePagesThatTheKeysRowHasNoKeyFor() {
+        func pages(_ page: AccessoryPage, compact: Bool) -> [SessionCommand] {
+            var context = mac
+            context.accessoryPage = page
+            let row = Catalog.commandsOnKeysRow(page, compact: compact, hasShortcuts: !compact, in: context)
+            return Catalog.moreMenu(nil, in: context, onKeysRow: row).flatMap(\.commands).filter { if case .accessoryPage = $0 { true } else { false } }
+        }
+        #expect(pages(.keys, compact: false) == [.accessoryPage(.moreKeys)])
+        #expect(pages(.keys, compact: true) == [.accessoryPage(.functionKeys), .accessoryPage(.moreKeys)])
+        for compact in [true, false] {
+            #expect(pages(.functionKeys, compact: compact) == [.accessoryPage(.moreKeys)])
+            #expect(pages(.moreKeys, compact: compact) == [.accessoryPage(.functionKeys)])
+        }
+    }
+
     @Test func theSameKeysUnderAnotherNameCountAsPinned() async throws {
         let model = try await Fixture().connectedModel()
         defer { model.disconnect() }
