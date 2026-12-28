@@ -209,6 +209,23 @@ final class MoreMenuTests: XCTestCase {
         }
     }
 
+    /// Without the title, More says how far a copy is, and for a moment how it ended.
+    @MainActor
+    func testMoreSaysHowTheTransfersGo() {
+        // The simulated Mac picks two files up by itself a moment after connecting.
+        let app = connect(scenario: "remote-drag", extra: ["-session.fullScreen", "YES"])
+        let well = app.element("remote-drag-well").waitToExist()
+        app.element("remote-picture").waitToExist().coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.6))
+            .press(forDuration: 0.8, thenDragTo: well.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)), withVelocity: .slow, thenHoldForDuration: 1.5)
+        let more = app.buttons["more-menu"].waitToExist()
+        XCTAssertTrue(more.waitForValue(containing: "% done"), "\(more.value ?? "")")
+        keep("more-transferring")
+        XCTAssertTrue(more.waitForValue(containing: "transfers finished", timeout: 30), "\(more.value ?? "")")
+        keep("more-finished")
+        let gone = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in !(more.value as? String ?? "").contains("transfer") }, object: nil)
+        XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: 15), .completed, "\(more.value ?? "")")
+    }
+
     @MainActor
     func testVoiceOverHasANameForEverythingInMore() throws {
         let app = connect()

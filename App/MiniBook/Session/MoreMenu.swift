@@ -21,8 +21,6 @@ struct SessionMoreMenu: View {
     var body: some View {
         let warns = session.marksMoreAsNotSecure
         let controls = session.controls
-        let transfers: String? = !session.marksMoreWithTransfers ? nil
-            : controls.hasUnreviewedTransferFailure ? String(localized: "Transfer failed") : String(localized: "File Transfers")
         Button {
             controls.keysRowCommands = onKeysRow
             session.openMore(fromKeysRow: plan == nil)
@@ -43,9 +41,27 @@ struct SessionMoreMenu: View {
         .accessibilityFocused($isFocused)
         .onChange(of: controls.isMoreOpen) { _, isOpen in if !isOpen { isFocused = true } }
         .accessibilityLabel("More")
-        .accessibilityValue(Text(verbatim: [warns ? String(localized: "Not Secure") : nil, transfers].compactMap { $0 }.joined(separator: ", ")))
+        .modifier(MoreValue(session: session))
         .accessibilityShowsLargeContentViewer { Label("More", systemImage: warns ? "lock.open.fill" : "ellipsis") }
         .accessibilityIdentifier("more-menu")
+    }
+}
+
+/// What More's marks say: Not Secure, and how the transfers go or ended. On its own, as is the ring.
+private struct MoreValue: ViewModifier {
+    let session: SessionModel
+
+    func body(content: Content) -> some View {
+        let activity = session.marksMoreWithTransfers ? session.transfers.activity : nil
+        let isActive = if case .active = activity?.phase { true } else { false }
+        let saysFailure = if case .failed = activity?.phase { true } else { false }
+        let failed = session.marksMoreWithTransfers && session.controls.hasUnreviewedTransferFailure && !saysFailure
+        content
+            .accessibilityValue(Text(verbatim: [
+                session.marksMoreAsNotSecure ? String(localized: "Not Secure") : nil,
+                failed ? String(localized: "Transfer failed") : nil, activity?.summary,
+            ].compactMap { $0 }.joined(separator: ", ")))
+            .accessibilityAddTraits(isActive ? .updatesFrequently : [])
     }
 }
 

@@ -213,6 +213,29 @@ final class ToolbarZoneTests: XCTestCase {
         XCTAssertTrue(edit.waitForNonExistence(timeout: 5), file: file, line: line)
     }
 
+    /// Beside the handle, Shortcuts has the modifiers too, and stays open to show each state of them.
+    @MainActor
+    func testShortcutsShowsWhetherAModifierIsForTheNextKeyOrLocked() {
+        for (scenario, desktop) in [(nil, "mac"), ("omarchy", "omarchy")] as [(String?, String)] {
+            let app = XCUIApplication.minibook(scenario: scenario, autoConnect: true,
+                                               extra: ["-session.controlsCollapsed", "YES", "-toolbar.kept.\(desktop)", "keys"])
+            app.remoteDisplay.waitToExist(30)
+            app.buttons["pinned-keys"].waitToExist().tap()
+            let command = app.buttons["pinned-modifier.command"].waitToExist()
+            XCTAssertEqual(command.value as? String, "Off")
+            for value in ["On for the next key", "Locked", "Off"] {
+                command.tap()
+                XCTAssertTrue(command.waitForValue(containing: value), "\(desktop) \(command.value ?? "")")
+                XCTAssertEqual(command.isSelected, value != "Off")
+                let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+                attachment.name = "\(desktop)-\(value)"
+                attachment.lifetime = .keepAlways
+                add(attachment)
+            }
+            app.terminate()
+        }
+    }
+
     @MainActor
     func testPinnedKeysAreOnTheToolbarOrBehindKeys() {
         let app = connect()

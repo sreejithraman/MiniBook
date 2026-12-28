@@ -943,6 +943,8 @@ extension SessionModel {
         case .highDynamicRange: isHDREnabled && isHDRAvailable
         case .curtain: features.isCurtained
         case .desktopPage(let page): deckPage == page
+        // For the next key or locked. Which of the two is for the button to show.
+        case .modifier(let modifier): uiState.modifiers.state(of: modifier) != .off
         default: false
         }
     }

@@ -558,6 +558,33 @@ import Testing
         #expect(!session.receivedInput.contains { $0.key.map { $0.key != .escape } ?? false })
     }
 
+    /// Pressed as VoiceOver does it, from what the button showed: next key, locked, off.
+    @Test func aModifiersButtonGoesThroughItsThreeStates() async throws {
+        let fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        let session = try #require(fixture.backend.sessions.first)
+        for modifier in [ModifierLatch.Modifier.control, .option, .command] {
+            let command = SessionCommand.modifier(modifier)
+            for expected in [ModifierLatch.State.oneShot, .locked, .off] {
+                #expect(model.run(command, shownOn: model.isOn(command)) == .done)
+                #expect(model.uiState.modifiers.state(of: modifier) == expected && model.isOn(command) == (expected != .off))
+            }
+        }
+        try await waitUntil { session.receivedInput.compactMap(\.key).count >= 6 }
+        #expect(session.receivedInput.compactMap(\.key).map(\.key)
+            == [.leftControl, .leftControl, .leftOption, .leftOption, .leftCommand, .leftCommand])
+
+        // The next key used it up since the button showed it.
+        model.run(.modifier(.command))
+        model.run(.key(.escape))
+        #expect(!model.isOn(.modifier(.command)))
+        model.run(.modifier(.command), shownOn: true)
+        #expect(!model.isOn(.modifier(.command)))
+
+        model.disconnect()
+        #expect(model.run(.modifier(.command), shownOn: false) != .done && !model.isOn(.modifier(.command)))
+    }
+
     @Test func runningACommandDoesWhatItsControlDid() async throws {
         var scenario = fastScenario()
         scenario.playsTone = true

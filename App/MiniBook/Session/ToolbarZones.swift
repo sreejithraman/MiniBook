@@ -511,21 +511,20 @@ struct PinnedKeysButton: View {
         .environment(\.colorScheme, .dark)
     }
 
-    private func isOn(_ command: SessionCommand) -> Bool {
-        guard case .modifier(let modifier) = command else { return session.isOn(command) }
-        return session.uiState.modifiers.state(of: modifier, side: .left) != .off
-    }
-
     private func key(_ command: SessionCommand) -> some View {
         let isLarge = textSize.isAccessibilitySize
-        let isOn = isOn(command)
+        let isOn = session.isOn(command)
         let title = session.title(of: command)
         let layout = isLarge ? AnyLayout(HStackLayout(spacing: 12)) : AnyLayout(VStackLayout(spacing: 4))
         let isEnabled = SessionCommandCatalog.isEnabled(command, in: session.commandContext)
         // A key may be wanted again, or held to repeat, so it is read from when the finger lands.
         var held: KeyCode?
         if case .key(let key) = command, key.modifier == nil, key != .capsLock { held = key }
-        if case .modifier(let modifier) = command { held = modifier.key }
+        var state: ModifierLatch.State?
+        if case .modifier(let modifier) = command {
+            held = modifier.key
+            state = session.uiState.modifiers.state(of: modifier)
+        }
         return Button {
             guard held == nil else { return }
             if case .key = command {
@@ -537,7 +536,11 @@ struct PinnedKeysButton: View {
             }
         } label: {
             layout {
-                PinnedKeyFace(command: command, isOn: isOn, size: 20).frame(minWidth: isLarge ? 44 : 0)
+                if case .modifier(let modifier) = command, let state {
+                    ToolbarModifierFace(session: session, modifier: modifier, state: state)
+                } else {
+                    PinnedKeyFace(command: command, isOn: isOn, size: 20).frame(minWidth: isLarge ? 44 : 0)
+                }
                 Text(title).font(.caption).lineLimit(2).minimumScaleFactor(0.7)
                     .multilineTextAlignment(isLarge ? .leading : .center)
             }
@@ -546,13 +549,14 @@ struct PinnedKeysButton: View {
             // Room for a name on two lines, so that every key is as tall.
             .frame(minHeight: isLarge ? 44 : cell * 0.9)
             .background(.white.opacity(0.12), in: .rect(cornerRadius: 12))
-            .overlay(alignment: .bottom) { if isOn { ToolbarDot() } }
+            .overlay(alignment: .bottom) { if isOn, state == nil { ToolbarDot() } }
             .contentShape(.rect)
         }
         .buttonStyle(StripButtonStyle())
         .modifier(HeldKey(session: session, key: held, isEnabled: isEnabled) { session.press(command, shownOn: isOn) })
         .disabled(!isEnabled)
         .accessibilityLabel(title)
+        .accessibilityValue(state?.value ?? Text(verbatim: ""))
         .accessibilityAddTraits(isOn ? .isSelected : [])
         .accessibilityIdentifier(command.pinnedIdentifier)
     }
@@ -588,6 +592,16 @@ enum ToolbarModifier {
     static let all: [ModifierLatch.Modifier] = [.control, .option, .command]
 }
 
+private extension ModifierLatch.State {
+    var value: Text {
+        switch self {
+        case .off: Text("Off")
+        case .oneShot: Text("On for the next key")
+        case .locked: Text("Locked")
+        }
+    }
+}
+
 private extension SessionCommand {
     var toolbarCap: String {
         if case .modifier(let modifier) = self { modifier.symbol } else { keyCap ?? title }
@@ -617,7 +631,7 @@ struct ToolbarModifierButton: View {
             .accessibilityElement(children: .ignore)
             .accessibilityAddTraits(state == .off ? .isButton : [.isButton, .isSelected])
             .accessibilityLabel(name)
-            .accessibilityValue(state == .off ? Text("Off") : state == .oneShot ? Text("On for the next key") : Text("Locked"))
+            .accessibilityValue(state.value)
             .accessibilityAction { session.tapModifier(modifier) }
             .accessibilityShowsLargeContentViewer { Text(verbatim: "\(modifier.symbol)  \(name)") }
             .accessibilityIdentifier("toolbar-\(modifier.rawValue)")
