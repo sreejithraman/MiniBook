@@ -10,52 +10,76 @@ import MiniBookKit
 struct ComputerCard: View {
     let item: LibraryModel.Item
     let now: Date
+    /// A session opens out of the preview, which goes by the computer's identifier in here.
+    let previews: Namespace.ID
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
 
     private var configuration: ComputerConfiguration { item.configuration }
+    private var tint: ComputerTint { ComputerTint(color: item.color, kind: item.record.shownKind) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Thumbnail(data: item.record.thumbnail, kind: item.record.shownKind, isTunnelled: configuration.tunnel.isEnabled)
-                .overlay(alignment: .topTrailing) {
-                    if item.isOnline || item.isActive {
-                        Image(systemName: item.isActive ? "play.fill" : "wifi")
-                            .font(.caption2.bold())
-                            .foregroundStyle(.white)
-                            .padding(6)
-                            .frame(minWidth: 26, minHeight: 26)
-                            .background(.black.opacity(0.68), in: .capsule)
-                            .padding(8)
-                            .accessibilityHidden(true)
-                    }
-                }
+            Thumbnail(data: item.record.thumbnail, kind: item.record.shownKind, tint: tint, isTunnelled: configuration.tunnel.isEnabled)
+                .overlay(alignment: .topTrailing) { badge }
+                .matchedTransitionSource(id: item.id, in: previews) { $0.clipShape(.rect(cornerRadius: Thumbnail.cornerRadius)) }
             VStack(alignment: .leading, spacing: 2) {
                 // What the computer is leads its name, set in the text so that it wraps and
                 // scales with it: the picture above is of its screen, not of the machine.
                 Text("\(kindIcon) \(configuration.displayName)", comment: "A saved computer’s name, after a picture of what kind of computer it is.")
                     .font(.headline)
-                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
+                    .lineLimit(lineLimit)
+                // Being near is on the badge alone: a line for it here would move the cards below as
+                // computers come and go.
                 Text(subtitle)
                     .font(.footnote)
                     .foregroundStyle(Color.supportingText)
-                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
+                    .lineLimit(lineLimit)
             }
+            .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(.rect)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel(configuration.displayName)
         .accessibilityValue(
-            [item.record.shownKind?.name, subtitle, item.isOnline ? String(localized: "On this network") : nil].compactMap(\.self).joined(separator: ", ")
+            [item.record.shownKind?.name, subtitle, isOnlyOnline ? String(localized: "On this network") : nil].compactMap(\.self).joined(separator: ", ")
         )
-        .accessibilityHint("Connects to this computer")
+        .accessibilityHint(item.isActive ? "Returns to the session with this computer" : "Connects to this computer")
         .accessibilityAddTraits(.isButton)
+    }
+
+    private var lineLimit: Int? { dynamicTypeSize.isAccessibilitySize ? nil : 2 }
+
+    /// A session says more than being near.
+    private var isOnlyOnline: Bool { item.isOnline && !item.isActive }
+
+    private var badge: some View {
+        ZStack {
+            if item.isOnline || item.isActive {
+                HStack(spacing: 4) {
+                    Image(systemName: item.isActive ? "play.fill" : "wifi")
+                    if differentiateWithoutColor { Text(item.isActive ? "Connected" : "Nearby").lineLimit(1) }
+                }
+                .font(.caption2.bold())
+                .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+                .foregroundStyle(.white)
+                .padding(6)
+                .frame(minWidth: 26, minHeight: 26)
+                .background(.black.opacity(contrast == .increased ? 0.9 : 0.68), in: .capsule)
+                .padding(8)
+                .transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.18), value: item.isOnline || item.isActive)
+        .accessibilityHidden(true)
     }
 
     private var kindIcon: Text {
         Text(Image(kind: item.record.shownKind))
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(.secondary)
+            .font(.headline)
+            .foregroundStyle(tint.symbol)
     }
 
     private var subtitle: String {
@@ -75,16 +99,11 @@ struct DiscoveredRow: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: 12) {
             if !dynamicTypeSize.isAccessibilitySize {
-                Image(kind: computer.kind)
-                    .font(.title2)
-                    .foregroundStyle(.tint)
-                    .frame(width: 46, height: 46)
-                    .background(.tint.opacity(0.10), in: .rect(cornerRadius: 13))
-                    .accessibilityHidden(true)
+                ComputerTile(kind: computer.kind)
             }
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(computer.name)
                     .font(.headline)
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
@@ -98,57 +117,88 @@ struct DiscoveredRow: View {
             Image(systemName: "arrow.up.forward")
                 .font(.callout.weight(.semibold))
                 .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.supportingText)
                 .accessibilityHidden(true)
         }
-        .padding(.vertical, 10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(.rect)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
+        .background(.fill.quaternary, in: .rect(cornerRadius: 16))
+        .contentShape(.rect(cornerRadius: 16))
+        .contentShape(.contextMenuPreview, .rect(cornerRadius: 16))
         .accessibilityElement(children: .combine)
         .accessibilityValue(computer.kind?.name ?? "")
         .accessibilityAddTraits(.isButton)
     }
 }
 
+/// What a computer is, on a tile in its colour.
+struct ComputerTile: View {
+    let kind: ComputerKind?
+
+    var body: some View {
+        let tint = ComputerTint(kind: kind)
+        Image(kind: kind)
+            .font(.system(size: 24, weight: .medium))
+            .foregroundStyle(tint.symbol)
+            .frame(width: 48, height: 48)
+            .background(tint.tile, in: .rect(cornerRadius: 12))
+            .accessibilityHidden(true)
+    }
+}
+
 /// The last frame of a computer's screen, or a placeholder in the same shape.
 private struct Thumbnail: View {
+    static let cornerRadius: CGFloat = 12
     let data: Data?
     let kind: ComputerKind?
+    let tint: ComputerTint
     let isTunnelled: Bool
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         Color.clear
             .aspectRatio(16 / 10, contentMode: .fit)
             .overlay {
-                if let data, let image = UIImage(data: data) {
-                    Image(uiImage: image)
-                        .resizable()
-                        .scaledToFill()
-                } else {
-                    ZStack {
-                        LinearGradient(colors: [.accentColor.opacity(0.18), .accentColor.opacity(0.06)],
-                                       startPoint: .topLeading, endPoint: .bottomTrailing)
-                        Image(kind: kind)
-                            .font(.largeTitle.weight(.medium))
-                            .foregroundStyle(.tint)
-                            // As in Apple's own locked computers, the lock of the SSH tunnel.
-                            .overlay(alignment: .bottomTrailing) {
-                                if isTunnelled {
-                                    Image(systemName: "lock.fill")
-                                        .font(.callout.weight(.semibold))
-                                        .foregroundStyle(.tint)
-                                        .padding(3)
-                                        .background(.background, in: .circle)
-                                        .offset(x: 10, y: 6)
-                                }
-                            }
+                Group {
+                    if let data, let image = UIImage(data: data) {
+                        Image(uiImage: image)
+                            .resizable()
+                            .scaledToFill()
+                            // A newer frame is another picture, which fades in over the last.
+                            .id(data)
+                    } else {
+                        placeholder
                     }
                 }
+                .transition(.opacity)
             }
-            .clipShape(.rect(cornerRadius: 12))
+            .animation(.easeInOut(duration: 0.18), value: data)
+            .clipShape(.rect(cornerRadius: Self.cornerRadius))
             .overlay {
-                RoundedRectangle(cornerRadius: 12).strokeBorder(.separator, lineWidth: 0.5)
+                RoundedRectangle(cornerRadius: Self.cornerRadius)
+                    .strokeBorder(contrast == .increased ? AnyShapeStyle(.primary.opacity(0.6)) : AnyShapeStyle(.separator), lineWidth: contrast == .increased ? 1 : 0.5)
             }
             .accessibilityHidden(true)
+    }
+
+    private var placeholder: some View {
+        ZStack {
+            tint.tile
+            Image(kind: kind)
+                .font(.system(size: 48, weight: .regular))
+                .foregroundStyle(tint.symbol)
+                // As in Apple's own locked computers, the lock of the SSH tunnel.
+                .overlay(alignment: .bottomTrailing) {
+                    if isTunnelled {
+                        Image(systemName: "lock.fill")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(tint.symbol)
+                            .padding(3)
+                            .background(.background, in: .circle)
+                            .offset(x: 10, y: 6)
+                    }
+                }
+        }
     }
 }

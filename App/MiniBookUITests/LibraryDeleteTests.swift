@@ -40,4 +40,40 @@ final class LibraryDeleteTests: XCTestCase {
         XCTAssertTrue(app.buttons["Delete Computer"].waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.buttons[identifier].exists, "closing the question deletes nothing")
     }
+
+    /// Backing out keeps the computer.
+    @MainActor
+    func testCancelingKeepsTheComputer() {
+        let app = XCUIApplication.minibook()
+        let card = app.buttons["computer-Mac mini"].waitToExist()
+        card.press(forDuration: 1.0)
+        app.buttons["Delete"].waitToExist().tap()
+        app.buttons["Delete Computer"].waitToExist()
+        if app.buttons["Cancel"].exists {
+            app.buttons["Cancel"].tap()
+        } else {
+            // A popover has no Cancel: a tap beside it closes it.
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)).tap()
+        }
+        XCTAssertTrue(app.buttons["Delete Computer"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(card.exists)
+    }
+
+    /// With the last one gone there is a way to add another and to practise, but no second welcome.
+    @MainActor
+    func testDeletingTheLastComputerLeavesTheWaysToStart() {
+        let app = XCUIApplication.minibook(scenario: "local-network-denied")
+        let saved = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'computer-'"))
+        saved.firstMatch.waitToExist()
+        for _ in 0..<saved.count {
+            saved.firstMatch.waitToExist().press(forDuration: 1.0)
+            app.buttons["Delete"].waitToExist().tap()
+            app.buttons["Delete Computer"].waitToExist().tap()
+            XCTAssertTrue(app.buttons["Delete Computer"].waitForNonExistence(timeout: 5))
+        }
+        app.buttons["add-by-address"].waitToExist()
+        XCTAssertTrue(app.buttons["try-demo"].exists)
+        XCTAssertTrue(app.buttons["setup-guide-omarchy"].exists)
+        XCTAssertFalse(app.staticTexts["Welcome to MiniBook"].exists)
+    }
 }

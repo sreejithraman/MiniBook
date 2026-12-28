@@ -11,20 +11,47 @@ struct HelpSheet: View {
     let topic: HelpTopic
     /// The computer's, where it is about one.
     var kind: ComputerKind?
+    /// Goes on to adding the computer that is now set up, from where that is possible.
+    var onAdd: (() -> Void)?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
             List {
-                ForEach(Array(topic.steps(on: kind).enumerated()), id: \.offset) { index, step in
-                    Label {
-                        Text(step)
-                    } icon: {
-                        Image(systemName: "\(index + 1).circle.fill")
-                            .foregroundStyle(.tint)
+                Section {
+                    ForEach(Array(topic.steps(on: kind).enumerated()), id: \.offset) { index, step in
+                        Label {
+                            Text(step)
+                        } icon: {
+                            Image(systemName: "\(index + 1).circle.fill")
+                                .foregroundStyle(topic == .enableScreenSharing ? ComputerTint(kind: kind).symbol : .primary)
+                        }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityLabel("Step \(index + 1): \(step)")
                     }
-                    .accessibilityElement(children: .combine)
-                    .accessibilityLabel("Step \(index + 1): \(step)")
+                } header: {
+                    if topic == .enableScreenSharing {
+                        HStack(spacing: 12) {
+                            ComputerTile(kind: kind ?? .mac)
+                            Text(kind == .omarchy ? "Set Up Omarchy" : "Set Up Your Mac")
+                                .font(.title3.bold())
+                                .foregroundStyle(Color.primary)
+                                .accessibilityAddTraits(.isHeader)
+                        }
+                        .textCase(nil)
+                        .padding(.bottom, 8)
+                    }
+                }
+                if let onAdd {
+                    Section {
+                        ActionButtons {
+                            Button("Add a Computer", systemImage: "plus", action: onAdd)
+                                .buttonStyle(.action(.primary))
+                                .accessibilityIdentifier("help-add-computer")
+                        }
+                    }
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets())
                 }
                 if topic == .enableScreenSharing {
                     Section("Away from Home") {
@@ -35,7 +62,7 @@ struct HelpSheet: View {
                     }
                 }
             }
-            .navigationTitle(topic.title(on: kind))
+            .navigationTitle(topic == .enableScreenSharing ? String(localized: "Setup Guide") : topic.title(on: kind))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

@@ -38,6 +38,25 @@ import Testing
         }
     }
 
+    /// With Increase Contrast the tile is bright and the symbol dark, also on a window lit on that tile. In light
+    /// appearance a computer's symbol is on a pale tile or on white.
+    @Test(arguments: [DesktopColor(hex: "#ffd1dc"), DesktopColor(hex: "#fdf6e3"), DesktopColor(hex: "#1a1b26"), .macBlue, .omarchyGreen]
+        + ComputerColor.allCases.map(\.color))
+    func brightTilesAndPaleOnesCanBeRead(color: DesktopColor?) throws {
+        let color = try #require(color)
+        let (tile, glyph) = (color.accentGlyph, color.accentTile)
+        func mixed(_ part: KeyPath<DesktopColor, Double>) -> Double { tile[keyPath: part] * 0.82 + glyph[keyPath: part] * 0.18 }
+        let lit = DesktopColor(red: mixed(\.red), green: mixed(\.green), blue: mixed(\.blue))
+        #expect(glyph.contrast(with: tile) >= 6 && glyph.contrast(with: lit) >= 4.5)
+        #expect(color.ink.contrast(with: color.wash) >= 4.5)
+        #expect(color.ink.contrast(with: DesktopColor(red: 1, green: 1, blue: 1)) >= 4.5)
+    }
+
+    @Test func anUnknownComputerHasNoColorOfItsKind() {
+        #expect(DesktopColor.automatic(for: nil) == nil)
+        #expect(DesktopColor.automatic(for: .omarchy) == .omarchyGreen && DesktopColor.automatic(for: .macMini) == .macBlue)
+    }
+
     @Test func aGrayThemeStaysGray() throws {
         let tile = try #require(DesktopColor(hex: "#8a8a8a")).accentTile
         #expect(abs(tile.red - tile.green) < 0.01 && abs(tile.green - tile.blue) < 0.01)

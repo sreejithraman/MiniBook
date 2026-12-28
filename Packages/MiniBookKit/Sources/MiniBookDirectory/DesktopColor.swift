@@ -40,6 +40,9 @@ public struct DesktopColor: Sendable, Hashable {
     /// A computer's colour until it has told or been given one.
     package static func standard(for kind: ComputerKind?) -> DesktopColor { kind == .omarchy ? .omarchyGreen : .macBlue }
 
+    /// Its kind's colour, for a computer that has told of none. `nil` while its kind is not known either.
+    public static func automatic(for kind: ComputerKind?) -> DesktopColor? { kind.map { standard(for: $0) } }
+
     /// The same hue at another lightness, from 0 to 1 as the eye sees it (Oklab's). `saturation` is what is kept
     /// of its own, which leaves a muted theme muted, up to `limit`. Themes choose their accents for text on their
     /// own background, and this makes a tile and what is on it from any of them with the contrast of our own.
@@ -60,6 +63,11 @@ public struct DesktopColor: Sendable, Hashable {
     public var accentTile: DesktopColor { toned(lightness: 0.38, saturation: 0.6, limit: 0.085) }
     public var accentGlyph: DesktopColor { toned(lightness: 0.89, saturation: 1, limit: 0.12) }
     public var accentSolid: DesktopColor { toned(lightness: 0.7, saturation: 1, limit: 0.2) }
+
+    /// The pale tile behind ``ink``, in light appearance.
+    public var wash: DesktopColor { toned(lightness: 0.94, saturation: 0.3, limit: 0.035) }
+    /// A symbol on ``wash`` or on white.
+    public var ink: DesktopColor { toned(lightness: 0.46, saturation: 1, limit: 0.13) }
 
     /// A computer's block in the Computers widget: a wash from ``top`` to ``bottom``, with its name and picture in
     /// ``text`` and what else it says in ``secondary``. Both can be read anywhere on it.

@@ -53,6 +53,20 @@ import Testing
         #expect(try setup.shown() == "#7daea3")
     }
 
+    /// Its card takes the colour of its theme once the library is back on screen, and keeps one that was chosen.
+    @Test func aCardFollowsItsComputersTheme() async throws {
+        let setup = try Setup()
+        let library = setup.library
+        #expect(library.items.first?.color == nil)
+        setup.tell("#7daea3")
+        library.reload()
+        #expect(library.items.first?.color?.hex == "#7daea3")
+        try await setup.choose(.graphite)
+        #expect(library.items.first?.color == ComputerColor.graphite.color)
+        try await setup.choose(nil)
+        #expect(library.items.first?.color?.hex == "#7daea3")
+    }
+
     @Test func withoutAColorOfItsOwnAComputerHasItsKinds() throws {
         for (kind, color) in [(nil, .macBlue), (.macMini, .macBlue), (.omarchy, .omarchyGreen)] as [(ComputerKind?, DesktopColor)] {
             #expect(ComputerSummary(id: UUID(), name: "", kind: kind).color == color)
