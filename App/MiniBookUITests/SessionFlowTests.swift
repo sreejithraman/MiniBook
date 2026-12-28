@@ -16,6 +16,33 @@ final class SessionFlowTests: XCTestCase {
     override func tearDown() { XCUIDevice.shared.orientation = .portrait }
 
     @MainActor
+    func testSessionHidesTheLibraryFromAccessibilityUntilDisconnect() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-MiniBookScenario", "hp", "-MiniBookDiagnostics"]
+        app.launch()
+        let card = app.buttons["computer-Studio Mac"].waitToExist()
+        let add = app.buttons["add-computer"].waitToExist()
+        let cards = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'computer-' OR identifier BEGINSWITH 'discovered-'"))
+        card.tap()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "has keyboard focus"))
+        XCTAssertTrue(app.remoteDisplay.isHittable)
+        XCTAssertTrue(card.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(cards.count, 0)
+        XCTAssertFalse(add.exists)
+        XCTAssertFalse(app.navigationBars["Computers"].exists)
+
+        app.disconnectSession()
+        XCTAssertTrue(app.remoteDisplay.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(card.waitToExist().isHittable)
+        XCTAssertTrue(add.waitToExist().isHittable)
+        add.tap()
+        app.textFields["address"].waitToExist()
+        app.titleBarButton("Cancel").tap()
+        XCTAssertTrue(card.waitToExist().isHittable)
+    }
+
+    @MainActor
     func testConnectTypeClickZoomAndDisconnect() {
         let app = XCUIApplication.minibook()
         app.buttons["computer-Studio Mac"].waitToExist().tap()

@@ -14,6 +14,8 @@ struct LibraryView: View {
 
     /// This window, for the unsaved work in it.
     @State private var window = UUID()
+    /// Only the window that presented the session should hide its library from assistive navigation.
+    @State private var sessionCoversLibrary = false
     @State private var editor: ComputerEditorModel?
     /// The kind of computer whose setup is explained.
     @State private var setupHelp: ComputerKind?
@@ -47,6 +49,7 @@ struct LibraryView: View {
                 .toolbar { toolbar }
         }
         .tint(.primary)
+        .accessibilityHidden(sessionCoversLibrary)
         .sheet(item: $editor) { model in
             ComputerEditorView(
                 model: model, sshKeys: environment.sshKeys, hostKeys: environment.hostKeys,
@@ -100,8 +103,9 @@ struct LibraryView: View {
         .sheet(isPresented: $showsSSHKeys) {
             SSHKeysView(store: environment.sshKeys, hostKeys: environment.hostKeys, owner: environment.owner)
         }
-        .fullScreenCover(item: $sessions.presented) { session in
+        .fullScreenCover(item: $sessions.presented, onDismiss: { sessionCoversLibrary = false }) { session in
             SessionScreen(session: session)
+                .onAppear { sessionCoversLibrary = true }
                 .environment(\.launchOptions, environment.options)
                 .environment(\.unsavedWorkContext, unsavedWorkContext(in: session.id))
                 .modifier(SessionOpening(
