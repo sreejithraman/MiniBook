@@ -30,27 +30,26 @@ struct SSHStartupBar: View {
                         .accessibilityLabel("Connecting…")
                 }
                 Spacer(minLength: 0)
-                Button("Cancel", role: .cancel) { session.cancelSSHStartup() }
-                    .buttonStyle(.bordered)
-                    .accessibilityIdentifier("ssh-startup-cancel")
-                Button(startup.problem == nil ? "Connect" : "Try Again") { session.connectAfterSSHStartup() }
-                    .buttonStyle(.borderedProminent).tint(.prominentFill)
-                    .disabled(session.isOpeningWindows)
-                    .accessibilityIdentifier("ssh-startup-connect")
+                ActionButtons(spacing: 10) {
+                    Button(startup.problem == nil ? "Connect" : "Try Again") { session.connectAfterSSHStartup() }
+                        .buttonStyle(.borderedProminent).tint(.prominentFill)
+                        .disabled(session.isOpeningWindows)
+                        .accessibilityIdentifier("ssh-startup-connect")
+                    Button("Cancel", role: .cancel) { session.cancelSSHStartup() }
+                        .buttonStyle(.bordered)
+                        .accessibilityIdentifier("ssh-startup-cancel")
+                }
             }
             .font(.subheadline.weight(.semibold))
-            // Beside a notice or the toolbar, a little smaller rather than broken in two.
-            .lineLimit(1)
-            .minimumScaleFactor(0.6)
             .controlSize(.large)
-            .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
         .frame(maxWidth: 520)
         // Larger, it would leave nothing of the terminal to read.
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-        .glassEffect(.regular, in: .rect(cornerRadius: 16))
+        // Dark enough for small white words over a bright desktop.
+        .glassEffect(.regular.tint(.black.opacity(0.4)), in: .rect(cornerRadius: 16))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("ssh-startup")
         .onChange(of: message, initial: true) {

@@ -45,7 +45,6 @@ struct ConnectingView: View {
                 Text(step?.title ?? String(localized: "Connecting…"))
                     .font(.subheadline)
                     .foregroundStyle(Color.supportingText)
-                    .contentTransition(.opacity)
                     .accessibilityHidden(true)
                 if let explanation = step?.explanation {
                     Text(explanation)
@@ -57,6 +56,10 @@ struct ConnectingView: View {
             }
             ProgressView(value: min(max(completedSteps, 0.3), totalSteps), total: totalSteps)
                 .tint(.primary)
+                // Only how full the bar is: a fade between two steps would show the words of both at once,
+                // and a bar still on its way would cross them.
+                .animation(.easeOut(duration: 0.15), value: step)
+                .geometryGroup()
                 .frame(maxWidth: 240)
                 .accessibilityLabel("Connection Progress")
                 .accessibilityValue(step?.title ?? String(localized: "Connecting"))
@@ -67,7 +70,6 @@ struct ConnectingView: View {
             }
         }
         .padding()
-        .animation(.easeOut(duration: 0.15), value: step)
     }
 }
 

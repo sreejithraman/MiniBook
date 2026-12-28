@@ -203,10 +203,10 @@ private struct CredentialForm: View {
             } else {
                 Section {
                     if offersToSaveComputer {
-                        Toggle("Save This Computer", isOn: $remember)
+                        PromptToggle(title: "Save This Computer", isOn: $remember)
                             .accessibilityIdentifier("prompt-save-computer")
                     } else if !isForLockScreen || broker.isComputerSaved {
-                        Toggle("Remember Password", isOn: $remember)
+                        PromptToggle(title: "Remember Password", isOn: $remember)
                     }
                 } footer: {
                     if isForLockScreen {
@@ -240,6 +240,24 @@ private struct CredentialForm: View {
     private func submit() {
         guard canSubmit else { return }
         broker.reply(.credentials(username: username, password: password), remember: remember && !isFromFallbackRung)
+    }
+}
+
+/// At the largest text sizes the switch goes under its words, which need the width to stay whole.
+private struct PromptToggle: View {
+    let title: LocalizedStringKey
+    @Binding var isOn: Bool
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(title).accessibilityHidden(true)
+                Toggle(title, isOn: $isOn).labelsHidden()
+            }
+        } else {
+            Toggle(title, isOn: $isOn)
+        }
     }
 }
 
@@ -303,7 +321,7 @@ private struct HostKeyForm: View {
                 }
             } else {
                 Section {
-                    Toggle("Remember This Server", isOn: $remember)
+                    PromptToggle(title: "Remember This Server", isOn: $remember)
                 } footer: {
                     Text(remember
                         ? "MiniBook warns you if the fingerprint changes."

@@ -59,6 +59,12 @@ struct RemoteDisplayStage: View {
         return max(ui.bottomObstruction, safe.bottom + KeyboardAccessoryView.height)
     }
 
+    /// How much of a view this wide is the fold and the pane after it, where a trackpad would be.
+    private func paneClearance(width: CGFloat) -> CGFloat {
+        guard fold.pose == .book, let division = fold.division else { return 0 }
+        return max(0, layoutDirection == .leftToRight ? width - division.minX : division.maxX)
+    }
+
     /// The column beyond the desktop, or the trackpad beside it, where the toolbar can be. `nil` if there is
     /// none now.
     private func column(in size: CGSize, insets: EdgeInsets) -> CGRect? {
@@ -152,6 +158,8 @@ struct RemoteDisplayStage: View {
             )
             let input = session.uiState.inputInsets
             let sideDeck = session.shownDeckSurface == nil ? 0 : max(0, max(input.left, input.right) - insets.trailing)
+            // Folded like a book, words and buttons keep to the desktop's pane, clear of the fold.
+            let sideClearance = max(sideDeck, paneClearance(width: proxy.size.width))
             let safe = ViewInsets(insets, layoutDirection: layoutDirection)
                 .union(ViewInsets(left: input.left, right: input.right))
             let column = column(in: size, insets: insets)
@@ -246,13 +254,16 @@ struct RemoteDisplayStage: View {
                 .ignoresSafeArea(ignoredRegions, edges: ignoredEdges)
             }
             .overlay {
-                StageStatus(session: session)
+                StageStatus(session: session, trailingClearance: sideClearance - sideDeck)
                     .padding(.trailing, sideDeck)
             }
             .overlay {
                 let ui = session.uiState
                 let edge = isDocked || ui.isPasswordEntryPresented || ui.usesKeyboardToolbar || strip.isInColumn ? nil : strip.edge
-                let margin: CGFloat = edge == .left || edge == .right ? 60 : 16
+                // Room for a toolbar at a side. Past the fold it takes none from the desktop's pane.
+                let isLeftToRight = layoutDirection == .leftToRight
+                let leading: CGFloat = edge == (isLeftToRight ? .left : .right) ? 60 : 16
+                let trailing = sideClearance + (edge == (isLeftToRight ? .right : .left) && sideClearance == sideDeck ? 60 : 16)
                 let top = max(edge == .top ? strip.frame.maxY - safe.top + 8 : 8, ui.isWindowed ? 44 : 8)
                 let bottom = max(0, controls.bottom - insets.bottom) + 8
                 let startup = ui.isPasswordEntryPresented ? nil : session.sshStartup
@@ -261,7 +272,7 @@ struct RemoteDisplayStage: View {
                 // They share the room between the title and the controls, and scroll in what each gets of it.
                 // Where that is low and wide, such as on a phone on its side, they stand side by side.
                 let isBeside = startup != nil && banner != nil
-                    && proxy.size.height - top - bottom < 300 && proxy.size.width - 2 * margin - sideDeck >= 560
+                    && proxy.size.height - top - bottom < 300 && proxy.size.width - leading - trailing >= 560
                 let layout = isBeside
                     ? AnyLayout(HStackLayout(alignment: .bottom, spacing: 8)) : AnyLayout(VStackLayout(spacing: 8))
                 layout {
@@ -273,8 +284,8 @@ struct RemoteDisplayStage: View {
                             .transition(arrival(from: .bottom))
                     }
                 }
-                .padding(.horizontal, margin)
-                .padding(.trailing, sideDeck)
+                .padding(.leading, leading)
+                .padding(.trailing, trailing)
                 .padding(.top, top)
                 .padding(.bottom, bottom)
                 .frame(maxWidth: .infinity)
@@ -434,6 +445,8 @@ struct StagePaneProbe: ViewModifier {
 /// What is said over the remote display when it is not simply live.
 private struct StageStatus: View {
     let session: SessionModel
+    /// What is kept free of words and buttons. The picture is dimmed there all the same.
+    let trailingClearance: CGFloat
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     /// The computer's name, where the title bar that has it is hidden.
@@ -459,10 +472,11 @@ private struct StageStatus: View {
                 .allowsHitTesting(false)
                 .accessibilityLabel("Resuming")
                 .accessibilityIdentifier("session-resuming")
+                .padding(.trailing, trailingClearance)
         case .reconnecting, .connected where session.isRecovering:
             dimmed {
                 ProgressView().controlSize(.large)
-                Text("Reconnecting…").font(.headline).multilineTextAlignment(.center).accessibilityAddTraits(.isHeader)
+                heading(String(localized: "Reconnecting…"))
                 explanation(name.map { String(localized: "The connection to “\($0)” was interrupted.") }
                     ?? String(localized: "The network connection was interrupted."))
                 RecoveryActions {
@@ -479,6 +493,7 @@ private struct StageStatus: View {
                     .controlSize(.large)
                     .tint(.white)
                     .accessibilityLabel("Waiting for the first picture")
+                    .padding(.trailing, trailingClearance)
             }
         case .connected where session.isDisplayReconfiguring:
             // A resize is in flight. The last frame stays up, slightly dimmed, until the new size
@@ -490,6 +505,7 @@ private struct StageStatus: View {
                     .tint(.white)
                     .padding(14)
                     .background(.black.opacity(0.5), in: .circle)
+                    .padding(.trailing, trailingClearance)
             }
             .allowsHitTesting(false)
             .accessibilityElement()
@@ -507,10 +523,11 @@ private struct StageStatus: View {
             .padding()
             // Clear of the keyboard, and of the words in the middle when the picture is elsewhere.
             .padding(.bottom, session.uiState.bottomObstruction)
+            .padding(.trailing, trailingClearance)
             .frame(maxHeight: .infinity, alignment: session.externalDisplayMode == .externalOnly ? .top : .center)
         case .ended(let reason):
             dimmed {
-                Text(reason.title).font(.headline).multilineTextAlignment(.center).accessibilityAddTraits(.isHeader)
+                heading(reason.title)
                 let message = reason.message(naming: name)
                 if !message.isEmpty { explanation(message) }
                 RecoveryActions {
@@ -526,6 +543,13 @@ private struct StageStatus: View {
         }
     }
 
+    private func heading(_ text: String) -> some View {
+        Text(text)
+            .font(.headline)
+            .multilineTextAlignment(.center)
+            .accessibilityAddTraits(.isHeader)
+    }
+
     private func explanation(_ text: String) -> some View {
         Text(text)
             .font(.subheadline)
@@ -534,19 +558,23 @@ private struct StageStatus: View {
     }
 
     /// A card over the last frame, which stays visible but dimmed behind it. At the largest text
-    /// sizes the card is wider, and scrolls if its buttons would not fit on the screen otherwise.
+    /// sizes the card is wider, with narrower margins, and scrolls if its buttons would not fit on the
+    /// screen otherwise.
     private func dimmed(@ViewBuilder content: () -> some View) -> some View {
+        let isLarge = dynamicTypeSize.isAccessibilitySize
         let card = VStack(spacing: 8) {
             content()
         }
-        .padding(24)
-        .frame(maxWidth: dynamicTypeSize.isAccessibilitySize ? 520 : 340)
+        .padding(.vertical, 24)
+        .padding(.horizontal, isLarge ? 8 : 24)
+        .frame(maxWidth: isLarge ? 520 : 340)
         return ZStack {
             Color.black.opacity(0.55).ignoresSafeArea()
             ScrollIfNeeded { card }
                 .background(.regularMaterial, in: .rect(cornerRadius: 24))
                 .clipShape(.rect(cornerRadius: 24))
-                .padding()
+                .padding(isLarge ? 8 : 16)
+                .padding(.trailing, trailingClearance)
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("session-recovery")
         }
@@ -614,7 +642,8 @@ struct SessionBannerView: View {
         .frame(maxWidth: 520)
         // Larger, it would leave nothing of the desktop.
         .dynamicTypeSize(...DynamicTypeSize.accessibility3)
-        .glassEffect(.regular, in: .rect(cornerRadius: 16))
+        // Dark enough for small white words over a bright desktop.
+        .glassEffect(.regular.tint(.black.opacity(0.4)), in: .rect(cornerRadius: 16))
         .contentShape(.rect(cornerRadius: 16))
         .simultaneousGesture(DragGesture(minimumDistance: 0).updating($isTouched) { _, touched, _ in touched = true })
         .onHover { isHovered = $0 }
