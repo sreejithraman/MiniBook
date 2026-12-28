@@ -67,10 +67,9 @@ value. UI test mode enables it automatically.
 
 ## UI tests and screenshots
 
-Follow the host's device rules. Where available, use a leased x86Sim pool device for
-local iOS checks. Use the host's managed simulator route on a Mac. Send only Mac-specific
-steps such as Xcode builds and signing to a linked Mac. Use the same source revision and
-separate build directories. Check that the intended build succeeded before launching it.
+Follow the host's device rules and use an assigned simulator that runs arm64 builds.
+Run Xcode builds and signing on a Mac. When working across machines, use the same source
+revision and separate build directories. Check that the intended build succeeded before launch.
 Never erase a device to clear app state. Release borrowed devices and leave other sessions intact.
 
 On a shared Mac give the suite your booted simulator. Omit `--set` for Xcode's default device set.

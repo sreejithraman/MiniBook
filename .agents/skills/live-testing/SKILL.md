@@ -36,8 +36,9 @@ Bound the run and monitor long tests. Swift Testing may buffer output. Check pro
 and host health before declaring a hang. The proxy needs separate supervision and cleanup.
 
 On macOS 15 run `Scripts/with-test-host.sh .agents/skills/live-testing/scripts/watch-mac.sh <pid>`
-alongside the test, using the same profile and only your test's PID. Check `scripts/mac-health.sh`
-through the wrapper after experiments. If the daemon hangs, stop and report the
+alongside the test, using the same profile and only your test's PID. After experiments run
+`Scripts/with-test-host.sh .agents/skills/live-testing/scripts/mac-health.sh` with that profile.
+If the daemon hangs, stop and report the
 [recovery procedure](../../../Docs/test-machines.md#macos-15).
 
 Confirm the named test ran and passed, the negotiated mode and the result on the host. For
