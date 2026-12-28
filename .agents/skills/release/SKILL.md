@@ -1,39 +1,30 @@
 ---
 name: release
-description: Deliver a tested MiniBook iOS build to internal TestFlight or diagnose a failed delivery. Use for version changes, beta uploads and verifying processing and What to Test notes.
+description: Prepare a MiniBook version, test a release candidate, deliver or diagnose an internal TestFlight beta, or verify a shipped App Store build for release notes and tagging. Excludes local Dev installs and store artwork.
 ---
 
-# Deliver a MiniBook beta
+# MiniBook releases
 
-Read [TestFlight](../../../Docs/testflight.md) and the local settings section in
-[Testing](../../../Docs/testing.md). Keep tester invitations, a public link, store submission and
-release tags separate from a beta upload. Never include credentials in the repository or logs.
+Identify the requested milestone, repository, version and source commit using the
+[release guide](../../../Docs/releases.md). Stop at that milestone. Testing or drafting notes
+doesn't authorise a push, upload, invitation, public link, submission, tag or GitHub release.
+Use the host's approved signing and credential tools. Keep credentials and receipts private.
 
-## Choose the build
+- **Version preparation.** Check the target branch and matching changelog section. Change the
+  marketing version only when requested. Regenerate after project changes, preview What to Test
+  and leave the local build number alone.
+- **Release testing.** Test the intended revision of `main`, separately from next-version work.
+  Look for an existing Build run first. A test-only dispatch leaves delivery unchecked. Recording
+  a local iPhone pass publishes a status that can enable delivery and requires authorisation.
+- **Beta delivery or diagnosis.** Verify the current remote `main` head, release environment
+  restrictions, secret names and delivery switch. Leave delivery disabled unless enabling it
+  was authorised. Check the actual upload and notes jobs even on failed or cancelled runs.
+  Retry missing notes on their own. Follow the recovery guide before requesting another build.
+  Never resubmit an accepted binary. Only sign locally for an authorised manual upload.
+- **Shipped release.** Match the build Apple selected to its source and delivery evidence.
+  Draft from that commit. Stop on incomplete or conflicting evidence. Get explicit approval
+  before tagging or publishing and never move a published tag.
 
-1. Check that the intended commit is on the remote `main` and that GitHub has the right repository.
-   Inspect recent Build runs for this commit. A push with delivery enabled already requests a beta.
-   Follow that run before dispatching another.
-2. Change `MARKETING_VERSION` in `project.yml` only for a requested version change, and start a
-   `## <version>` section in `CHANGELOG.md` with it. Regenerate the Xcode project after a project
-   change. Preview the [What to Test notes](../../../Docs/testflight.md#what-to-test).
-3. CI chooses the build number. The helper `scripts/set-version.sh` changes local defaults only.
-   Do not bump them for each beta or assume the local build number is the uploaded one.
-
-## Deliver and verify
-
-- Verify the branch-only `apple-release` deployment policy, environment secret names and
-  `MINIBOOK_BETA_DELIVERY_ENABLED` repository variable. Leave a disabled workflow disabled
-  unless the maintainer authorized enabling it.
-- For a requested fresh beta, run `gh workflow run build.yml --ref main -f testflight=true`.
-  Follow the run through the unsigned archive, tests, signing, processing and notes. A green run
-  with a skipped upload is an unsigned build.
-- If delivery fails, use the recovery steps in [TestFlight](../../../Docs/testflight.md). Retry
-  notes on their own. Never resubmit a build already accepted by Apple.
-- For a manual upload outside CI, use the `MiniBook.xcarchive` artifact of a tested Build dispatched
-  on `main` without `testflight`, which no restart can upload again. Compare its SHA-256, version and
-  build with the run summary. Use `Scripts/sign-archive.sh check upload` and then
-  `Scripts/sign-archive.sh upload <archive>`. Then
-  [send its notes](../../../Docs/testflight.md#resolve-a-blocked-build) from the matching commit.
-- Verify the exact iOS build in the internal group and check for missing compliance or another
-  distribution hold. Report the commit, version, build, run link and verified availability.
+Report the source, version, checks and gaps. For delivery include the run link, build number,
+processing and compliance state, verified notes and internal group availability. For a shipped
+release identify the verified tag target and distinguish a draft from a published release.

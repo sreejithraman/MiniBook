@@ -16,7 +16,7 @@
 # world.sree.minibook.widgets, their App Group and the device. A locked device refuses the launch; the install has still
 # succeeded.
 set -euo pipefail
-cd "$(dirname "$0")/../../../.."
+cd "$(dirname "$0")/.."
 while IFS= read -r -d '' setting; do export "$setting"; done < <(Scripts/env.sh load)
 
 device="${MINIBOOK_DEVICE:-}"

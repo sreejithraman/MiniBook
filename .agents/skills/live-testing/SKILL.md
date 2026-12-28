@@ -1,47 +1,46 @@
 ---
 name: live-testing
-description: Run or diagnose MiniBook sessions against an authorised real Mac or VNC server. Use for live tests, remote desktop captures and minibookctl connections.
+description: Before connecting MiniBook or minibookctl to a real Mac or VNC server, running live tests, or capturing a real desktop or protocol exchange. Excludes the demo, simulated scenarios and scripted peers.
 ---
 
-# Test a live session
+# Verify a live session
 
-Confirm the intended host and allowed effects. [Live tests](../../../Docs/testing.md#live-tests)
-can replace clipboards and write to the desktop or Downloads. Prefer a scripted peer for
-reproduction when real server behaviour is irrelevant. A connection can wake a sleeping Mac.
+Confirm the authorised host and allowed effects before connecting. A connection can wake a Mac.
+[Live tests](../../../Docs/testing.md#live-tests) can replace both clipboards, write files and
+interrupt a session. Prefer a scripted peer when it can answer the question.
 
-## Protect the host and its data
+## Protect the host
 
-- Use an existing authorised profile through `Scripts/with-test-host.sh [--profile NAME]`. Check
-  local selection with `Scripts/env.sh check MINIBOOK_TEST_HOST_PROFILE`. The default profile is
-  `default`. Use the host's approved secret flow for a missing credential. A person can provision
-  the Mac keychain with `Scripts/set-test-host.sh`.
-- Keep credentials and private addresses, logins and device details out of chat, logs and Git.
-  Never read keychain values directly or search old logs for secrets.
-- The wrapper filters command output for the configured host. It cannot scrub other hosts or files.
-  Inspect logs through the wrapper, keep raw captures private and sanitise derived fixtures,
-  including compressed data, before sharing.
-- Keep privileged changes and access to other machines outside the run unless explicitly authorised.
-  Leave the user's apps and windows alone. Restore settings and remove only files created by your
-  test. Report side effects such as clipboard changes.
+- Use an authorised profile through `Scripts/with-test-host.sh [--profile NAME]`.
+  `Scripts/env.sh check MINIBOOK_TEST_HOST_PROFILE` checks for an override of `default`.
+  Use the host's approved credential flow for missing secrets. Never read keychain values
+  directly or search old logs for secrets.
+- The wrapper filters configured values in output only. Keep addresses, accounts, device details,
+  other credentials and clipboard contents out of logs, Git and replies. Inspect logs privately
+  through the wrapper. Sanitise derived fixtures, including compressed payloads, before sharing.
+- Keep other machines, privileged changes and the user's apps and windows outside the run unless
+  explicitly authorised. Use an assigned disposable simulator for live UI checks. Check the
+  script's effects before running it.
 
-## Run and verify
+## Run one viewer at a time
 
-The High Performance viewer and UDP ports are exclusive. Use the session lock around a real
-viewer, including UI tests and proxy captures. For example, on a Mac with an authorised profile,
+Coordinate exclusive use of the target and the client's High Performance UDP ports. Wrap every
+real viewer, including UI tests and proxy captures, in the session lock on the Mac. It covers
+only processes sharing the lock file in the same temporary directory.
 
-```
+```sh
 .agents/skills/live-testing/scripts/one-session.sh Scripts/with-test-host.sh Scripts/test.sh --live
 ```
 
-Give `minibookctl` a timeout. Monitor long runs. Swift Testing can buffer its output, so check
-process activity and host health before diagnosing a hang. Keep the host available for other users.
+Bound the run and monitor long tests. Swift Testing may buffer output. Check process activity
+and host health before declaring a hang. The proxy needs separate supervision and cleanup.
 
-On macOS 15 the Screen Sharing daemon can hang. Run
-`Scripts/with-test-host.sh .agents/skills/live-testing/scripts/watch-mac.sh <pid>` alongside
-the test. Check `scripts/mac-health.sh` through the wrapper after experimental sessions. If the
-daemon fails, stop the test and report the [recovery procedure](../../../Docs/test-machines.md#macos-15).
+On macOS 15 run `Scripts/with-test-host.sh .agents/skills/live-testing/scripts/watch-mac.sh <pid>`
+alongside the test, using the same profile and only your test's PID. Check `scripts/mac-health.sh`
+through the wrapper after experiments. If the daemon hangs, stop and report the
+[recovery procedure](../../../Docs/test-machines.md#macos-15).
 
-Check the result on the host. For unexpected Standard fallback, check port ownership and load.
-For failed drag, login or session-selection tests, compare the desktop layout, account permissions
-and console state with the [test setup](../../../Docs/test-machines.md). Confirm the actual session
-mode and report any behaviour you could not verify.
+Confirm the named test ran and passed, the negotiated mode and the result on the host. For
+unexpected fallback check port ownership and load. For login, selection or drag failures check
+the [machine setup](../../../Docs/test-machines.md). Close your viewer and proxy, restore settings,
+remove only your test files and report side effects and any unverified result.
