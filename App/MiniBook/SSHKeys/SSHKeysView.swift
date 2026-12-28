@@ -99,12 +99,9 @@ struct SSHKeysView: View {
             } description: {
                 Text("Create a key or import an existing one to sign in with SSH.")
             } actions: {
-                VStack(spacing: 12) {
-                    Button { start(.new) } label: { Text("New Key").frame(maxWidth: 360) }
-                        .buttonStyle(.borderedProminent)
-                        .tint(.prominentFill)
-                    Button { start(.importing) } label: { Text("Import Existing Key").frame(maxWidth: 360) }
-                        .buttonStyle(.bordered)
+                ActionButtons {
+                    Button("New Key") { start(.new) }.buttonStyle(.action(.primary))
+                    Button("Import Existing Key") { start(.importing) }.buttonStyle(.action(.secondary))
                 }
                 .controlSize(.large)
             }
