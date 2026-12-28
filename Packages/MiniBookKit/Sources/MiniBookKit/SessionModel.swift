@@ -172,6 +172,14 @@ public final class SessionModel: Identifiable {
     public private(set) var isWaitingToTypePassword = false
     /// How often it was, for whoever can't see that it is in the field.
     public private(set) var loginPasswordsTyped = 0
+    /// The last of those still waits for Return: nothing was pressed since, and the computer asks for what it
+    /// asked for then.
+    public var isReturnAwaited: Bool {
+        guard let passwordTyped else { return false }
+        return passwordTyped.request == nil || passwordTyped.request == passwordRequest
+    }
+    private var passwordTyped: PasswordRequest?
+    private struct PasswordRequest { let request: UnlockOffer.Reason? }
     /// The check the device owner passes for protected secrets on this device; nil without one.
     private var ownerCheck: OwnerCheck?
     /// The remote screen has been black for a while, most likely asleep. ``wakeRemoteScreen()`` wakes it.
@@ -196,7 +204,12 @@ public final class SessionModel: Identifiable {
     public private(set) var hasFirstFrame = false
     /// The picture on screen is from before the connection was made again. It is not the desktop as it is
     /// now, so nothing done on it goes to the computer.
-    public private(set) var isShowingEarlierPicture = false
+    public var isShowingEarlierPicture: Bool {
+        isDevicePictureEarlier || externalDisplayMode == .externalOnly && isMonitorPictureEarlier
+    }
+    private var isDevicePictureEarlier = false
+    /// The same of an attached monitor, whose picture arrives on its own.
+    private var isMonitorPictureEarlier = false
     /// A dropped connection is coming back, until there is a new picture to use.
     public var isRecovering: Bool {
         guard !isResuming else { return false }
@@ -328,7 +341,8 @@ public final class SessionModel: Identifiable {
     /// The mode the user chose from a failure ("Connect in Standard Mode"), for that attempt and the
     /// session it opens. What is saved stays, and trying again goes back to it.
     @ObservationIgnored private var modeOverride: ComputerConfiguration.Mode?
-    /// The user agreed to one attempt without the SSH tunnel, on the same terms.
+    /// The user agreed to one attempt without the SSH tunnel. It lasts for that attempt and the session it
+    /// opens; the next attempt, whoever begins it, goes through the tunnel.
     @ObservationIgnored private var skipsTunnel = false
     /// The mode the automatic reconnects use after High Performance lost too much data. It lasts
     /// until a connection is up again (or the user retries): the next network may be fine.
@@ -599,9 +613,10 @@ public final class SessionModel: Identifiable {
         return selectedDisplay
     }
 
-    /// Whether the display is on the monitor beside the device's own (Both Displays).
+    /// Whether the display is on the monitor beside the device's own (Both Displays), for the pointer to be
+    /// on: not until the monitor has a picture of this connection.
     private func isOnMonitor(_ id: DisplayID) -> Bool {
-        externalDisplayMode == .dual && externalShownDisplay == id && id != selectedDisplay?.id
+        externalDisplayMode == .dual && externalShownDisplay == id && id != selectedDisplay?.id && !isMonitorPictureEarlier
     }
 
     /// One line for the title menu: "High Performance", "Standard · SSH tunnel".
@@ -631,7 +646,10 @@ public final class SessionModel: Identifiable {
         case .connecting(.waitingForRemoteUser?): ConnectionPhase.waitingForRemoteUser.title
         case .connecting: String(localized: "Connecting…", bundle: #bundle)
         case .reconnecting: statusLine
+        // Not connected as far as anyone can tell until the picture is new.
+        case .connected where isResuming: String(localized: "Resuming…", bundle: #bundle)
         case .connected where isRecovering: String(localized: "Reconnecting…", bundle: #bundle)
+        case .connected where isShowingEarlierPicture: String(localized: "Connecting…", bundle: #bundle)
         case .connected: demoProgress ?? String(localized: "Connected", bundle: #bundle)
         case .failed(let failure): failure.title
         case .ended(let reason): reason.title
@@ -657,11 +675,11 @@ public final class SessionModel: Identifiable {
     public var offersInput: Bool { !computer.observeOnly }
 
     /// What the input deck draws over the stage now: ``SessionUIState/deckSurface`` while the
-    /// session is live. While it reconnects or has ended, the card that says so and its buttons sit
-    /// in the middle of the stage, where the deck would cover them. (Folded like a laptop the deck
-    /// has a pane of its own and draws ``SessionUIState/deckSurface`` throughout.)
+    /// session is live. Once it has ended, or until a dropped one has a new picture, the card that says
+    /// so and its buttons sit in the middle of the stage, where the deck would cover them. (Folded like
+    /// a laptop the deck has a pane of its own and draws ``SessionUIState/deckSurface`` throughout.)
     public var shownDeckSurface: DeckSurface? {
-        phase == .connected || isResuming ? uiState.deckSurface : nil
+        (phase == .connected && !isRecovering) || isResuming ? uiState.deckSurface : nil
     }
 
     // MARK: Connection life cycle
@@ -673,7 +691,9 @@ public final class SessionModel: Identifiable {
         beginConnecting(reconnectAttempt: nil)
     }
 
-    private func beginConnecting(reconnectAttempt: Int?) {
+    /// `withoutTunnel`: the user has just agreed to that, for this attempt alone.
+    private func beginConnecting(reconnectAttempt: Int?, withoutTunnel: Bool = false) {
+        setSkipsTunnel(withoutTunnel)
         attempt += 1
         let token = attempt
         wantsEditor = false
@@ -903,7 +923,6 @@ public final class SessionModel: Identifiable {
                 // In the background the return to the app does it.
                 guard !self.isInBackground else { continue }
                 self.networkRetries += 1
-                self.useTunnelAgain()
                 self.beginConnecting(reconnectAttempt: nil)
                 return
             }
@@ -933,7 +952,8 @@ public final class SessionModel: Identifiable {
         setFeatures(SessionFeatures(session.capabilities))
         owesDisplayTouch = false
         // The renderer goes on showing the last connection's picture until this one brings its own.
-        if hasFirstFrame { isShowingEarlierPicture = true }
+        if hasFirstFrame { isDevicePictureEarlier = true }
+        isMonitorPictureEarlier = externalRenderer.hasFrame
         if case .reconnecting = phase { cameBackByItself = true } else { cameBackByItself = false }
         hasFirstFrame = false
         forgetPasswordRequest()
@@ -978,9 +998,10 @@ public final class SessionModel: Identifiable {
         }
         phase = .connected
         apply(layout: session.layout, restartRenderer: true)
-        if let banner = bannerAfterReconnect {
-            bannerAfterReconnect = nil
-            show(banner)
+        let recoveredBanner = session.info.mode == .standard ? bannerAfterReconnect : nil
+        bannerAfterReconnect = nil
+        if let recoveredBanner {
+            show(recoveredBanner)
         } else {
             showFallbackBanner(for: outcome)
         }
@@ -1149,13 +1170,18 @@ public final class SessionModel: Identifiable {
                 await renderer.frame(after: shown)
                 guard let self, self.attempt == token, !Task.isCancelled else { return }
                 self.hasFirstFrame = true
-                self.isShowingEarlierPicture = false
-                self.settleConnectionFeedback(.ready)
-                self.endResuming()
+                self.isDevicePictureEarlier = false
+                self.pictureArrived()
             })
         }
         pushGeometry()
         updateExternalRenderer(restart: restart)
+    }
+
+    private func pictureArrived() {
+        guard phase == .connected, hasFirstFrame, !isShowingEarlierPicture else { return }
+        settleConnectionFeedback(.ready)
+        endResuming()
     }
 
     private func sessionEnded(_ reason: DisconnectReason) {
@@ -1535,6 +1561,9 @@ public final class SessionModel: Identifiable {
     }
 
     private var windowSignIn: WindowSignIn?
+
+    /// The SSH sign-in under way was begun to show the computer's windows or apps, not for Files.
+    public var isSigningInForWindows: Bool { windowSignIn?.isOwn == true }
 
     /// Windows were asked for and are on their way.
     public var isOpeningWindows: Bool { windowSignIn != nil || files.isSigningIn }
@@ -2168,15 +2197,14 @@ public final class SessionModel: Identifiable {
     /// Starts over. Only when the user asks may a computer that lost its session be woken: a Mac
     /// that stopped answering in a session may have been put to sleep from it.
     ///
-    /// `withSavedSettings`: what the user agreed to for the last attempt is over.
-    private func startOver(asked: Bool, withSavedSettings: Bool = false) {
+    /// `withSavedSettings`: the mode chosen for the last attempt is over.
+    private func startOver(asked: Bool, withSavedSettings: Bool = false, withoutTunnel: Bool = false) {
         guard session == nil, connectTask == nil else { return }
         if withSavedSettings {
             modeOverride = nil
             demotion = nil
+            bannerAfterReconnect = nil
         }
-        // Another network is not the one the user agreed to go without the tunnel on.
-        if withSavedSettings || !asked { useTunnelAgain() }
         if asked {
             owesConnectionFeedback = true
             mayWake = true
@@ -2186,13 +2214,13 @@ public final class SessionModel: Identifiable {
         heldReconnect = nil
         endResuming()
         networkRetries = 0
-        beginConnecting(reconnectAttempt: nil)
+        beginConnecting(reconnectAttempt: nil, withoutTunnel: withoutTunnel)
     }
 
-    private func useTunnelAgain() {
-        guard skipsTunnel else { return }
-        skipsTunnel = false
-        computer.tunnel.isEnabled = true
+    private func setSkipsTunnel(_ skips: Bool) {
+        guard skips != skipsTunnel, skipsTunnel || computer.tunnel.isEnabled else { return }
+        skipsTunnel = skips
+        computer.tunnel.isEnabled = !skips
         prompts.computer = computer
     }
 
@@ -2208,9 +2236,10 @@ public final class SessionModel: Identifiable {
         return connectionFeedback
     }
 
-    /// Carries out a recovery action. Trying again, and another mode, start from the saved settings; the
-    /// other actions carry on with the attempt that failed. Actions that need the interface (help, Settings) are the
-    /// caller's to handle; this returns `false` for those.
+    /// Carries out a recovery action. Trying again starts from the saved settings; the other actions keep the
+    /// mode of the attempt that failed. All go through the saved SSH tunnel but the one that asks not to.
+    /// Actions that need the interface (help, Settings) are the caller's to handle; this returns `false` for
+    /// those.
     @discardableResult
     public func perform(_ action: RecoveryAction) -> Bool {
         switch action {
@@ -2220,16 +2249,10 @@ public final class SessionModel: Identifiable {
             prompts.forgetCredentials()
             startOver(asked: true)
         case .connectWithStandardMode:
-            useTunnelAgain()
             modeOverride = .standard
             startOver(asked: true)
         case .connectWithoutTunnel:
-            if computer.tunnel.isEnabled {
-                skipsTunnel = true
-                computer.tunnel.isEnabled = false
-                prompts.computer = computer
-            }
-            startOver(asked: true)
+            startOver(asked: true, withoutTunnel: true)
         case .connectWithoutVerifying:
             allowsUnverifiedIdentity = true
             startOver(asked: true)
@@ -2393,7 +2416,8 @@ public final class SessionModel: Identifiable {
     private var mustNotDial: Bool { isDormant || mayNeedOwnerInForeground }
 
     private var mayNeedOwnerInForeground: Bool {
-        isInBackground && (prompts.requiresOwner || computer.tunnel.isEnabled)
+        // A session without its tunnel is dialled again through it.
+        isInBackground && (prompts.requiresOwner || computer.tunnel.isEnabled || skipsTunnel)
     }
 
     /// Stops an automatic reconnect under way and leaves it for the return to the app.
@@ -2528,15 +2552,18 @@ public final class SessionModel: Identifiable {
     public func dismissBanner() {
         bannerTask?.cancel()
         banner = nil
-        isBannerHeld = false
-        guard let (waiting, until) = waitingBanner else { return }
-        waitingBanner = nil
-        if dependencies.clock.uptime < until { show(waiting) }
+        if let (waiting, until) = waitingBanner {
+            waitingBanner = nil
+            if dependencies.clock.uptime < until { show(waiting) }
+        }
+        if banner == nil { isBannerHeld = false }
     }
 
-    /// Keeps the notice up while the person reads or touches it. Let go of, it stays as long as a new one.
-    public func setBannerHeld(_ held: Bool) {
-        guard banner != nil, held != isBannerHeld else { return }
+    /// Keeps the notice up while the person reads or touches it, and one that takes its place under their
+    /// finger or focus. Let go of, it stays as long as a new one. `id`: the notice meant, when its view may
+    /// be the last to know that it has gone.
+    public func setBannerHeld(_ held: Bool, for id: SessionBanner.ID? = nil) {
+        guard let banner, id == nil || id == banner.id, held != isBannerHeld else { return }
         isBannerHeld = held
         if held { bannerTask?.cancel() } else { startBannerTimer() }
     }
@@ -3364,8 +3391,18 @@ public final class SessionModel: Identifiable {
         }
         let target = phase == .connected ? externalDisplay : nil
         if let session, let target, restart || target.id != externalShownDisplay {
+            let shown = externalRenderer.frameCount
             externalRenderer.start(frames: session.frames(for: target.id), cursor: session.cursor())
             externalShownDisplay = target.id
+            if isMonitorPictureEarlier {
+                let token = attempt
+                sessionTasks.append(Task { [weak self, externalRenderer] in
+                    await externalRenderer.frame(after: shown)
+                    guard let self, self.attempt == token, !Task.isCancelled else { return }
+                    self.isMonitorPictureEarlier = false
+                    self.pictureArrived()
+                })
+            }
         } else if target == nil, externalShownDisplay != nil {
             externalRenderer.stop()
             externalShownDisplay = nil
@@ -3766,6 +3803,8 @@ public final class SessionModel: Identifiable {
             return
         }
         let destination = layout.displays[next]
+        // Nothing to point at there until the monitor has its new picture.
+        if externalDisplayMode == .dual, destination.id == externalShownDisplay, isMonitorPictureEarlier { return }
         let arrival = exit.opposite.point(at: exit.fraction(of: position, in: from.pixelSize), in: destination.pixelSize)
 
         if isOnMonitor(destination.id) {
@@ -4375,6 +4414,12 @@ public final class SessionModel: Identifiable {
         isRequestInDoubt = false
     }
 
+    private func typeLoginPassword(_ password: String) {
+        typePassword(password)
+        loginPasswordsTyped += 1
+        passwordTyped = PasswordRequest(request: passwordRequest)
+    }
+
     /// The remote machine is asking for a password and the session has the computer's own to type:
     /// ``answerUnlockOffer()`` answers it. Withdrawn once a password has been typed for it, while
     /// the password field is up, and when the remote machine stops asking or the session drops.
@@ -4439,6 +4484,7 @@ public final class SessionModel: Identifiable {
     /// A new connection reports the remote machine's state afresh.
     private func forgetPasswordRequest() {
         cancelLoginPassword()
+        passwordTyped = nil
         secureInputSettling?.cancel()
         secureInputSettling = nil
         secureInputLost = nil
@@ -4461,7 +4507,7 @@ public final class SessionModel: Identifiable {
         // Another port may lead to another machine than SSH reaches at that address, and what a VNC server asks
         // for need not be the Mac's own password.
         phase == .connected && desktopShell != nil && showsAppsPage && computer.endpoint.port == 5900
-            && info?.backendID != BackendID.vnc && hasLoginPassword
+            && info?.backendID != BackendID.vnc && knowsLoginPassword
     }
 
     /// Asks a Mac whether its screen is already locked, which with only Screen Sharing turned on it doesn't tell
@@ -4679,8 +4725,7 @@ public final class SessionModel: Identifiable {
             }
             self.endLoginPassword(turn)
             if desktopUser != nil { self.clearHyprlandsField() }
-            self.typePassword(password)
-            self.loginPasswordsTyped += 1
+            self.typeLoginPassword(password)
             guard desktopUser != nil else { return }
             self.isLockScreenPasswordTyped = true
             // An answer still on its way may be older.
@@ -4761,7 +4806,10 @@ public final class SessionModel: Identifiable {
     /// Whether there is a password for the computer itself to type. See ``pasteLoginPassword()``.
     /// Never on a rung that speaks another protocol than the computer's own: like the sign-in
     /// there, what is typed over it gets nothing from the computer's saved or cached credentials.
-    public var hasLoginPassword: Bool { acceptsInput && !isOnFallbackRung && prompts.hasLoginPassword }
+    public var hasLoginPassword: Bool { acceptsInput && knowsLoginPassword }
+
+    /// The same before there is a picture to type it at.
+    private var knowsLoginPassword: Bool { offersInput && !isOnFallbackRung && prompts.hasLoginPassword }
 
     /// Types the computer's own password at the remote machine: the one sent when signing in, else
     /// the saved one. The device owner is asked first if the password requires them. Return is not
@@ -4800,8 +4848,7 @@ public final class SessionModel: Identifiable {
             // Typed whatever the answer, since the person chose to, unless it was for a lock screen that has gone.
             guard self.loginPasswordTurn == turn, !self.isInBackground, !(wasLocked && isGone) else { return }
             self.endLoginPassword(turn)
-            self.typePassword(password)
-            self.loginPasswordsTyped += 1
+            self.typeLoginPassword(password)
         }
     }
 
@@ -4977,6 +5024,7 @@ public final class SessionModel: Identifiable {
     }
 
     private func noteAction() {
+        if passwordTyped != nil { passwordTyped = nil }
         commitMarkedText()
         inputRevision += 1
     }
@@ -5109,14 +5157,13 @@ public final class SessionModel: Identifiable {
             waitingBanner = (banner, dependencies.clock.uptime + wait / .seconds(1))
             return
         }
-        isBannerHeld = false
         self.banner = banner
         startBannerTimer()
     }
 
     private func startBannerTimer() {
         bannerTask?.cancel()
-        guard let banner, let duration = dependencies.bannerDuration.map(banner.duration(ofShort:)) else { return }
+        guard !isBannerHeld, let banner, let duration = dependencies.bannerDuration.map(banner.duration(ofShort:)) else { return }
         let clock = dependencies.clock
         bannerTask = Task { [weak self] in
             try? await clock.sleep(for: duration)

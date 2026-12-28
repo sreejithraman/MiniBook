@@ -18,9 +18,17 @@ struct RemoteDisplayStage: View {
     @Environment(\.launchOptions) private var launchOptions
     @Environment(\.foldContext) private var fold
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hasPlacedControls = false
     /// A password has just been typed for the person, who has yet to press Return.
     @State private var passwordAwaitingReturn: Int?
+
+    /// A notice or offer slides in from its edge, or with Reduce Motion fades in where it stays.
+    private func arrival(from edge: Edge) -> AnyTransition {
+        reduceMotion ? .opacity.animation(.easeOut(duration: 0.2)) : .move(edge: edge).combined(with: .opacity)
+    }
+    /// What is already there moves over for it at once with Reduce Motion.
+    private var arrivalAnimation: Animation? { reduceMotion ? nil : .snappy }
 
     private struct Metrics: Equatable {
         var size: CGSize
@@ -213,12 +221,12 @@ struct RemoteDisplayStage: View {
                             .padding(.leading, (layoutDirection == .leftToRight ? controls.left : controls.right) + 16)
                             .padding(.trailing, max(layoutDirection == .leftToRight ? controls.right : controls.left, sideDeck) + 16)
                             .padding(.bottom, controls.bottom + 8)
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                            .transition(arrival(from: .bottom))
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                 .ignoresSafeArea(ignoredRegions, edges: ignoredEdges)
-                .animation(.snappy, value: session.sshStartup)
+                .animation(arrivalAnimation, value: session.sshStartup)
             }
             .overlay {
                 StageStatus(session: session)
@@ -231,21 +239,22 @@ struct RemoteDisplayStage: View {
                     let edge = isDocked || ui.isPasswordEntryPresented || ui.usesKeyboardToolbar || strip.isInColumn ? nil : strip.edge
                     let top = edge == .top ? strip.frame.maxY - safe.top + 8 : 8
                     let unlockOffer = session.unlockOffer
+                    let awaitsReturn = passwordAwaitingReturn != nil && session.isReturnAwaited
                     VStack(spacing: 8) {
                         // Above any notice: it is what the person is doing now.
                         if let dictation = session.dictation {
                             DictationBar(session: session, state: dictation)
                         }
                         if let banner = session.banner {
-                            SessionBannerView(banner: banner, onHold: session.setBannerHeld) { session.dismissBanner() }
-                                .transition(.move(edge: .top).combined(with: .opacity))
+                            SessionBannerView(banner: banner, onHold: { session.setBannerHeld($0, for: banner.id) }) { session.dismissBanner() }
+                                .transition(arrival(from: .top))
                         }
                         if let unlockOffer {
                             UnlockControl(session: session, offer: unlockOffer)
-                                .transition(.move(edge: .top).combined(with: .opacity))
+                                .transition(arrival(from: .top))
                         } else if session.isWaitingToTypePassword {
                             PasswordWait(isMac: !session.callsCommandSuper).transition(.opacity)
-                        } else if passwordAwaitingReturn != nil, session.phase == .connected {
+                        } else if awaitsReturn {
                             PasswordTyped().transition(.opacity)
                         }
                     }
@@ -253,10 +262,10 @@ struct RemoteDisplayStage: View {
                     .padding(.trailing, sideDeck)
                     .padding(.top, max(top, ui.isWindowed ? 44 : 8))
                     .environment(\.colorScheme, .dark)
-                    .animation(.snappy, value: unlockOffer)
-                    .animation(.snappy, value: session.isWaitingToTypePassword)
-                    .animation(.snappy, value: passwordAwaitingReturn)
-                    .animation(.snappy, value: session.banner?.id)
+                    .animation(arrivalAnimation, value: unlockOffer)
+                    .animation(arrivalAnimation, value: session.isWaitingToTypePassword)
+                    .animation(arrivalAnimation, value: awaitsReturn)
+                    .animation(arrivalAnimation, value: session.banner?.id)
                 }
             }
             .onChange(of: session.banner?.id, initial: true) {
@@ -269,7 +278,6 @@ struct RemoteDisplayStage: View {
                 AccessibilityNotification.Announcement(String(localized: "Password typed. Press Return to send it.")).post()
                 passwordAwaitingReturn = count
             }
-            .onChange(of: session.phase) { passwordAwaitingReturn = nil }
             .task(id: passwordAwaitingReturn) {
                 guard passwordAwaitingReturn != nil else { return }
                 try? await Task.sleep(for: .seconds(6))
@@ -591,7 +599,7 @@ struct SessionBannerView: View {
         .simultaneousGesture(DragGesture(minimumDistance: 0).updating($isTouched) { _, touched, _ in touched = true })
         .onHover { isHovered = $0 }
         .onChange(of: isHeld) { _, held in onHold(held) }
-        .onDisappear { if isHeld { onHold(false) } }
+        .onDisappear { onHold(false) }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("session-banner")
     }

@@ -128,8 +128,8 @@ extension PromptIdentity {
         case .sshTunnel(let host):
             PromptIdentity(symbol: "lock.fill", title: host, detail: String(localized: "SSH tunnel to “\(computerName)”"))
         case .fileAccess(let host):
-            PromptIdentity(symbol: "lock.fill", title: host, detail: session?.uiState.isFilesPresented == true
-                ? String(localized: "Files over SSH") : String(localized: "Windows and apps over SSH"))
+            PromptIdentity(symbol: "lock.fill", title: host, detail: session?.isSigningInForWindows == true
+                ? String(localized: "Windows and apps over SSH") : String(localized: "Files over SSH"))
         case .lockScreen(let user, _):
             computer(String(localized: "Unlock as “\(user)”"))
         }

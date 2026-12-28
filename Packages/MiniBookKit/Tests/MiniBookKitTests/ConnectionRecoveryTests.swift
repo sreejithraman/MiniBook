@@ -76,7 +76,8 @@ import Testing
         try await waitUntil { fixture.backend.attempts == 2 && isFailed(model) }
         #expect(fixture.repository.record(id: fixture.computer.id)?.configuration.tunnel.isEnabled == true)
         model.perform(.retry)
-        #expect(model.computer.tunnel.isEnabled, "trying again goes through the tunnel")
+        try await waitUntil { model.phase == .connected }
+        #expect(fixture.backend.attempts == 3 && model.info?.isTunnelled == true, "trying again goes through the tunnel")
     }
 
     @Test func anotherModeIsForThatSessionOnly() async throws {
