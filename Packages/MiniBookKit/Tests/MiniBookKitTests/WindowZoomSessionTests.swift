@@ -10,8 +10,9 @@ import Testing
 @testable import MiniBookKit
 
 /// Zooming to a Mac's front window, with a scripted Mac that answers over a scripted SSH connection.
+/// One at a time: each session draws the Mac's displays in full.
 @MainActor
-@Suite(.timeLimit(.minutes(5))) struct WindowZoomSessionTests {
+@Suite(.serialized, .timeLimit(.minutes(5))) struct WindowZoomSessionTests {
     /// What the Mac answers with, and the commands it was asked since the page was closed.
     private final class Server: Sendable {
         let mac: ScriptedMac
@@ -41,6 +42,7 @@ import Testing
     private func session(_ mac: ScriptedMac.Mac = .twoDisplays, matching: Bool = true) async throws -> Session {
         var scenario = fastScenario()
         scenario.fileTransferCanBrowse = false
+        scenario.frameRate = 5
         if matching {
             scenario.displays = mac.displays.map { .init(name: $0.name, pixelSize: PixelSize(width: Int($0.frame.width), height: Int($0.frame.height)), scale: 1) }
         }
