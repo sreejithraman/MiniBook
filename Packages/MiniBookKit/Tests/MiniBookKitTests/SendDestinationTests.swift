@@ -254,12 +254,14 @@ private actor Gate {
         #expect((queue.items.first?.state == .finished) == isSame)
     }
 
-    /// Dropped where nothing on the desktop can be aimed at, before the sign-in finishes: while the file is still
-    /// copied aside, or while it waits for another.
-    @Test(arguments: [("demo", "", true), ("demo", "bob", false), (nil, "", false)] as [(String?, String, Bool)], [false, true])
-    func aDropBeforeTheSignInFinishesOnlyGoesToTheSameFolder(who: (account: String?, sshUser: String, isSame: Bool), waitsForAnother: Bool) async throws {
-        let user = who.sshUser.isEmpty ? "demo" : who.sshUser, copying = Gate(), sending = Gate()
-        let builtIn = Folders(usual: "~/Downloads", canBrowse: false, gate: sending), sftp = Folders(usual: "/Users/\(user)/Downloads")
+    /// Dropped where nothing on the desktop can be aimed at, before signing in or out for files: while the file is
+    /// still copied aside, or while it waits for another. Bob's folder can also be missing.
+    @Test(arguments: [("demo", "demo", true), ("demo", "bob", true), (nil, "demo", true), ("demo", "bob", false)] as [(String?, String, Bool)], [(false, false), (false, true), (true, false), (true, true)])
+    func aDropBeforeTheAccountChangesOnlyGoesToTheSameFolder(who: (account: String?, sshUser: String, hasFolder: Bool), when: (signsOut: Bool, waitsForAnother: Bool)) async throws {
+        let isSame = who.account == who.sshUser, copying = Gate(), sending = Gate()
+        let builtIn = Folders(usual: "~/Downloads", canBrowse: false, gate: sending)
+        let sftp = Folders(usual: "/Users/\(who.sshUser)" + (who.hasFolder ? "/Downloads" : ""), gate: sending)
+        let (first, second) = when.signsOut ? (sftp, builtIn) : (builtIn, sftp)
         var server = ScriptedSSHConnector.Server()
         server.files = sftp
         let connector = ScriptedSSHConnector(server), hostKeys = InMemoryKnownHostsStore()
@@ -272,29 +274,42 @@ private actor Gate {
         fixture.ssh = SSHServices(connector: connector, hostKeys: hostKeys, keys: SSHKeyStore(secrets: fixture.secrets))
         let session = try await fixture.connectedModel(), queue = session.transfers
         session.files.setBuiltIn(builtIn)
+        if when.signsOut {
+            session.files.signIn()
+            await session.files.waitUntilSettled()
+        }
 
-        if waitsForAnother {
+        if when.waitsForAnother {
             await copying.open()
             queue.upload(try staged(), to: .folder("/first"))
-            try await waitUntil { builtIn.directories == ["/first"] }
+            try await waitUntil { first.directories == ["/first"] }
         }
         let count = queue.items.count, copy = try staged()
         #expect(session.fileDrags.drop(names: ["a.txt"], at: ViewPoint(x: 200, y: 150)) {
             await copying.wait()
             return [copy]
         })
-        if waitsForAnother { try await waitUntil { queue.items.count == count + 1 } }
-        session.files.signIn()
-        await session.files.waitUntilSettled()
-        #expect(session.files.isSignedIn && connector.logins.map(\.username) == [user] && queue.items.count == (waitsForAnother ? 2 : 0))
+        // Files offers Sign Out only while nothing is queued, but a new address for the computer closes it as well.
+        if when.waitsForAnother { try await waitUntil { queue.items.count == count + 1 } }
+        #expect(queue.hasActiveTransfers == when.waitsForAnother)
+        if when.signsOut {
+            session.files.signOut()
+        } else {
+            session.files.signIn()
+            await session.files.waitUntilSettled()
+        }
+        #expect(session.files.isSignedIn != when.signsOut && connector.logins.map(\.username) == [who.sshUser])
         await copying.open()
         await sending.open()
         try await waitUntil { queue.items.count == count + 1 }
         await queue.waitUntilIdle()
 
-        let there = "/Users/\(user)/Downloads"
-        #expect(sftp.directories == (who.isSame ? [there] : []) && builtIn.directories == (waitsForAnother ? ["/first"] : []))
-        #expect(queue.items.last?.state == (who.isSame ? .finished : .failed(message: "Files now go to “\(there)” instead of “~/Downloads”. Open Files to send this again.")))
+        #expect(first.directories == (when.waitsForAnother ? ["/first"] : []) && second.directories == (isSame ? [second.usual] : []))
+        let old = who.hasFolder || !when.signsOut ? first.usual : "Downloads"
+        let stopped = who.hasFolder || when.signsOut
+            ? "Files now go to “\(second.usual)” instead of “\(old)”. Open Files to send this again."
+            : "“Downloads” isn’t available. Open Files to choose another folder."
+        #expect(queue.items.last?.state == (isSame ? .finished : .failed(message: stopped)))
         #expect(!FileManager.default.fileExists(atPath: copy.file.path))
         session.disconnect()
     }

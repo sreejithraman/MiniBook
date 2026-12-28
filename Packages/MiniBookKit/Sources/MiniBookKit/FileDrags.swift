@@ -147,8 +147,8 @@ public final class FileDragModel {
         guard dragMoved(names: names, to: point) == .copy else { return false }
         let outgoing = outgoing
         self.outgoing = nil
-        // Without a place to aim at, the files are for the usual folder there is now. Signing in for files can
-        // bring another one, of another account, before they are copied and sent.
+        // Without a place to aim at, the files are for the usual folder there is now. Signing in or out for files
+        // can bring another one, of another account, before they are copied and sent.
         let transfer = transfers.transfer
         Task { [weak self] in
             async let copies = files()
@@ -162,9 +162,9 @@ public final class FileDragModel {
                     for copy in await copies { copy.discard() }
                     return
                 }
-            } else if let transfer, !(transfer is SSHFileTransfer) {
-                // One that cannot say fails by itself, unless it has been replaced.
-                destination = .usual(shown: (try? await transfer.defaultUploadDirectory()) ?? "~/Downloads")
+            } else if let transfer, (transfer as? SSHFileTransfer)?.isSessionAccount != true {
+                // Without an answer it is no folder's path, so that nothing is sent to one that comes later.
+                destination = .usual(shown: (try? await transfer.usualFolder(shown: nil)) ?? "Downloads")
             }
             let staged = await copies
             guard let self else {
