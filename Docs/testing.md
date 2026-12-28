@@ -495,7 +495,8 @@ it runs the code as you, and drafts. Like Build, it needs a stable Xcode 27.1 or
 `test` accepts the status only if GitHub's note on every attempt that started the archive job says that no
 Mac took it, and the newest such status from the owner's own account is a success on the very commit the
 run tests. A job that ran, or that someone or a newer commit cancelled, can't be replaced. Nor can a lost one
-if the archive job took a Mac and failed in another Build of the same head, such as before the pull request
-was reopened: that needs a new commit. A new commit needs a new pass.
+if the archive job took a Mac and didn't pass in another Build of the same head, such as before the pull
+request was reopened. That includes a job someone cancelled partway, but not one stopped by a newer Build of
+the same pull request. It takes a new commit to clear, and a new commit needs a new pass.
 Pushes to `main` never accept one, because TestFlight gets the archive that GitHub made. To withdraw a
 pass, record a newer status with the same context and another state.

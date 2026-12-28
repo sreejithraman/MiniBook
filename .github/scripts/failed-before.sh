@@ -16,13 +16,13 @@ runs="$(gh api "$actions/workflows/build.yml/runs?${event:+event=$event&}head_sh
     | jq -er 'if (.workflow_runs | type) == "array" and .total_count == (.workflow_runs | length) and .total_count > 0
               then .workflow_runs[].id else halt_error end' 2>/dev/null)" || untold "GitHub could not list the Builds of $head"
 for run in $runs; do
-    # A job that isn't repeated is listed again under a new id, without its notes but with the same times.
+    # A job that isn't repeated is listed again under a new id, without its notes but with the same end.
     results="$(gh api --paginate "$actions/runs/$run/jobs?filter=all&per_page=100" 2>/dev/null \
         | jq -rs --arg job "$job" 'if length > 0 and all(.jobs | type == "array") and (map(.jobs[]) | length) == .[0].total_count
             then map(.jobs[]) else halt_error end
             | map(select(.name == $job) | if has("runner_name") then . else halt_error end
                 | select((.runner_name // "") != "" and .conclusion != "success"))
-            | group_by([.started_at, .completed_at])[] | min_by(.id)
+            | group_by(.completed_at)[] | min_by(.id)
             | "\(.id) \(if .status != "completed" then "running"
                 elif .conclusion == "cancelled" and (.steps | type) == "array" and all(.steps[]; .conclusion != "failure") then "stopped"
                 else "failed" end)"' 2>/dev/null)" || untold "GitHub could not list the jobs of Build $run"

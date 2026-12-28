@@ -60,10 +60,12 @@ The local pass counts only if:
 
 - **No Mac ever took the job.** GitHub's note on the job must say so for every attempt of the run that
   started it. If it was cancelled by someone, or GitHub can't tell, dispatch a fresh build. If it took a
-  Mac and failed, in this or any other build of the commit, fix the cause in a new commit, or dispatch a
-  fresh build and let GitHub run the tests.
+  Mac and didn't pass, in this or any other build of the commit, no local pass counts for that commit. That
+  includes a job someone cancelled partway, but not one stopped by a newer build of the same pull request.
+  Fix the cause in a new commit, or dispatch a fresh build and let GitHub run the tests.
 - **The source is the same.** The status must be on the commit being built, or on a parent with the
-  same Git tree: a pull request that was up to date can be tested before it is merged.
+  same Git tree: a pull request that was up to date can be tested before it is merged. The rule above
+  then holds for the builds of both commits.
 - **The owner recorded it.** Pushing to this repository is enough to write a status, and a workflow can be
   given leave to, so only the owner's own account counts, and its newest status.
 

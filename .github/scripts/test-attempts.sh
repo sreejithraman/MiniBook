@@ -38,10 +38,13 @@ case "$*" in
             "not found") echo '{"message":"Not Found","status":"404"}'; exit 1 ;;
             *) jq -e --arg answer "$answer" "${EDIT:-.} | .[\$answer]" "$FIXTURES" ;;
         esac ;;
+    # The Builds of commit topic, the parent with the same tree.
+    "api repos/example/app/actions/workflows/build.yml/runs?head_sha=topic&per_page=100")
+        jq -nc --arg run "$PARENT_RUN" '{total_count: 1, workflow_runs: [{id: ($run | tonumber)}]}' ;;
     # Every Build of a head and all jobs of each, in BUILDS by run. One job a page.
     "api repos/example/app/actions/workflows/build.yml/runs?$HISTORY&per_page=100")
         [[ "$BUILDS" != outage ]] || { echo "HTTP 502" >&2; exit 1; }
-        jq -c '{total_count: (length + (env.UNLISTED // "0" | tonumber)), workflow_runs: [keys[] | {id: tonumber}]}' <<<"$BUILDS" ;;
+        jq -c 'del(.[env.PARENT_RUN | select(. != "7")]) | {total_count: (length + (env.UNLISTED // "0" | tonumber)), workflow_runs: [keys[] | {id: tonumber}]}' <<<"$BUILDS" ;;
     "api --paginate repos/example/app/actions/runs/"*"/jobs?filter=all&per_page=100")
         run="${3#*runs/}"
         jq -c --arg run "${run%%/*}" '.[$run] | if . == "outage" then error("HTTP 502") else . end
@@ -90,7 +93,7 @@ FAKE
 printf '#!/bin/bash\necho "$1" >> "$SLEPT"\n' > "$work/sleep"
 chmod +x "$work/gh" "$work/sleep"
 export GITHUB_REPOSITORY=example/app GITHUB_RUN_ID=7 GITHUB_SHA=abc MAIN=abc
-export HISTORY="head_sha=abc" BUILDS='{"7": []}' COVERED=1
+export HISTORY="head_sha=abc" BUILDS='{"7": []}' COVERED=1 PARENT_RUN=7
 export GITHUB_OUTPUT="$work/output" GITHUB_STEP_SUMMARY="$work/summary"
 
 # upload <attempt> <expected: allowed, superseded or a reason to refuse>, after the attempts in ATTEMPTS
@@ -200,7 +203,9 @@ grep -qF "4 passed on iPhone 17, iOS 27.0, with Xcode 27.3. Recorded 2026-12-22T
 ATTEMPTS=$'iPhone tests never started\niPhone tests never started again' accept 2 local
 # Not repeated in attempt 2, the job is listed there under another id, which has no notes.
 phone='.[].jobs[] | select(.name == "iPhone UI tests")'
-EDIT="if env.attempt == \"2\" then ($phone | .id) = 1 else . end" ATTEMPTS=$'iPhone tests never started\niPhone tests never started' accept 2 local
+# As GitHub lists it: with no runner at all, a start in the new attempt, and an end before that.
+relisted() { echo "if env.attempt == \"$1\" then ($2) |= (.id = $1 | .runner_name = null | .started_at = \"2099-01-01T00:0$1:00Z\") else . end"; }
+EDIT="$(relisted 2 "$phone")" ATTEMPTS=$'iPhone tests never started\niPhone tests never started' accept 2 local
 # Passed here, nothing else is asked.
 RESULT=success STATUSES=outage ATTEMPTS=outage accept 1 here
 # It ran, or was skipped.
@@ -312,6 +317,12 @@ earlier "iPhone UI tests"
 # Another job's failure is not this one's.
 BUILDS="$(other archive failure)" accept 1 local
 
+# The pass is on the parent with the same tree. Build 6 is that commit's own.
+parent() { PARENT_RUN=6 BUILDS="$(other "iPhone UI tests" "$1")" STATUSES="$(on topic "$(status success)")" \
+    TREES='{"abc": "tree", "base": "older", "topic": "tree"}' accept 1 "$2"; }
+parent failure "the job ran and failed in Build 6"
+parent success local
+
 # The archive of a pull request. abc is its proposed merge. The recorded iPhone job, renamed, is the lost one.
 trees="$TREES"
 JOB=archive TREES=outage
@@ -341,6 +352,16 @@ for other in topic def; do
 done
 check=pull_request
 earlier archive
+# What happens when the pass comes too late: the archive is lost, `test` fails, the pass is recorded, and
+# only `test` runs again. That attempt lists the lost archive once more. So does another after it.
+STATUSES='{}' pull_request 1 "$none"
+again=$'iPhone tests never started\niPhone tests never started'
+CHANGE="$(relisted 2 "$archive")" ATTEMPTS="$again" pull_request 2 local
+grep -qF "GitHub gave this job no Mac in 1 attempt(s)" "$GITHUB_STEP_SUMMARY"
+CHANGE="$(relisted 2 "$archive") | $(relisted 3 "$archive")" ATTEMPTS="$again"$'\niPhone tests never started' pull_request 3 local
+CHANGE="$(relisted 2 "$archive")" ATTEMPTS="$again"$'\niPhone tests never started again' pull_request 3 local
+grep -qF "GitHub gave this job no Mac in 2 attempt(s)" "$GITHUB_STEP_SUMMARY"
+CHANGE="$(relisted 2 "$archive")" ATTEMPTS=$'cancelled by hand\ncancelled by hand' pull_request 2 "does not say that no Mac took the job"
 head="" pull_request 1 "Unknown head"
 unset head
 CHANGE="$(skip 1 "$archive")" ATTEMPTS="$twice" pull_request 2 local

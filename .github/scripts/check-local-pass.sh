@@ -47,7 +47,7 @@ one() {
 
 # Prints the number of jobs GitHub lost and the local pass that stands in for them, or why none does.
 look() {
-    local attempt answer attempts="" ids id commit tree parents parent same sha records="" pass
+    local attempt answer attempts="" ids id commit tree parents parent same sha records="" pass holder
     for (( attempt = 1; attempt <= GITHUB_RUN_ATTEMPT; attempt++ )); do
         answer="$(one object "GitHub could not say what attempt $attempt did" \
             "$api/actions/runs/$GITHUB_RUN_ID/attempts/$attempt/jobs?per_page=100")" || { echo "$answer"; exit 2; }
@@ -89,13 +89,18 @@ look() {
                 | select((.context | ascii_downcase) == ($context | ascii_downcase))
                 | if (.id | type) != "number" or (.creator.id | type) != "number" then halt_error else . end
                 | select(.creator.type == "User" and .creator.id == $owner)
-                | {id, state, text: "\(.description) Recorded \(.created_at) by @\(.creator.login) on \($sha)."}' 2>/dev/null)" \
+                | {id, state, sha: $sha, text: "\(.description) Recorded \(.created_at) by @\(.creator.login) on \($sha)."}' 2>/dev/null)" \
             || untold "GitHub could not say whether the tests passed locally"
         records+="$answer"$'\n'
     done
-    pass="$(jq -rs 'max_by(.id) // {} | select(.state == "success") | .text' <<<"$records")"
+    pass="$(jq -cs 'max_by(.id) // {} | select(.state == "success")' <<<"$records")"
     [[ -n "$pass" ]] || no "there is no local pass for this source. Run $record"
-    echo "$(wc -l <<<"$ids" | tr -d ' ') $pass"
+    # The parent that holds the pass has Builds of its own.
+    holder="$(jq -r .sha <<<"$pass")"
+    if [[ "$holder" != "$GITHUB_SHA" ]]; then
+        answer="$("$here/failed-before.sh" "$job" "$holder" $event)" || { local status=$?; echo "$answer"; exit "$status"; }
+    fi
+    echo "$(wc -l <<<"$ids" | tr -d ' ') $(jq -r .text <<<"$pass")"
 }
 for wait in 5 10 15 30 0; do
     status=0
