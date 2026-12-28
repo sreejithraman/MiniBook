@@ -143,7 +143,7 @@ struct SharedPadPaste: View {
         SharedPasteKey(session: session)
             .gesture(PadStroke { samples in
                 session.setDeckLayout(layout, showsKeys: true)
-                session.handleTouches(samples, on: .deck, hitTested: true)
+                session.pointing { session.handleTouches(samples, on: .deck, hitTested: true) }
             })
     }
 }

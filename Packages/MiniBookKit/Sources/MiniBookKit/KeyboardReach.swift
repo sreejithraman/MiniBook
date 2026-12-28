@@ -110,12 +110,31 @@ extension DeckLayout {
 }
 
 extension SessionModel {
+    /// iOS took the keyboard of a phone away, which has no key for that: nobody chose to. It is gone, and its button is
+    /// off to match, but it stays what the next session opens with until something else is chosen.
+    public func keyboardWentAway() {
+        guard uiState.isKeyboardRequested else { return }
+        if uiState.panelContext == .standard { uiState.panelStore.hold(.systemKeyboard) }
+        uiState.applyPanel { setInputPanel(.hidden) }
+    }
+
     /// The keyboard has come to rest in a window of this size, a phone's held upright.
     public func noteKeyboardReach(_ reach: Double, in window: ViewSize, bottomInset: Double) {
         var reaches = uiState.keyboardReaches
         guard reaches.note(reach, in: window, bottomInset: bottomInset) else { return }
         uiState.keyboardReaches = reaches
         uiState.panelStore.keep(reaches)
+    }
+
+    /// How high the panel of a phone held upright is, shown or not. Zero without such a panel.
+    public func setUprightPanel(height: Double) {
+        guard height > 0 else { return uiState.panelChanged = nil }
+        // With the panel, not once the views have followed: for a frame the desktop would make way for the toolbar and
+        // for the panel's old size, or for the panel and not yet for the toolbar.
+        uiState.panelChanged = { [weak self] panel in
+            guard let self, !uiState.isDeckDocked else { return }
+            if panel != .systemKeyboard || uiState.panelReserve > 0 { reservePanel(panel == .trackpad ? height : 0, isForKeyboard: panel == .systemKeyboard) }
+        }
     }
 
     /// The panel on a phone held upright stands where its keyboard will. What it keeps free of the desktop stays free

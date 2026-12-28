@@ -336,10 +336,19 @@ public final class SessionUIState {
     /// every step of a pan or a pinch.
     public private(set) var zoomMode: ViewportModel.ZoomMode = .fit
     /// The locally tracked pointer, in the shown display's pixels.
-    public internal(set) var pointer: PixelPoint = .zero {
-        // Pointing says what the modifiers are for.
-        didSet { if !areSuggestionsDismissed, !modifiers.isEmpty, pointer != oldValue { areSuggestionsDismissed = true } }
+    public internal(set) var pointer: PixelPoint = .zero
+    /// The pointer carries something in this session. Shown as well as felt, for a device or a person without haptics.
+    public private(set) var isDragging = false
+
+    /// The feedback of a drag can come after its button has already gone up again.
+    func noted(_ feedback: InteractionEffect.Feedback, isHolding: Bool) {
+        if feedback == .dragBegan, isHolding, !isDragging { isDragging = true }
     }
+
+    func pointerDragEnded() {
+        if isDragging { isDragging = false }
+    }
+
     public internal(set) var selectedDisplay: DisplayID?
     /// The display on the monitor, while a trackpad has taken the pointer across to it (Both
     /// Displays); ``pointer`` is then in its pixels. `nil` while the pointer is on the shown display.
@@ -347,7 +356,16 @@ public final class SessionUIState {
     public internal(set) var inputMode: InputMode
     /// What the keyboard control last chose for the bottom of the screen.
     public internal(set) var inputPanel: InputPanel {
-        didSet { if inputPanel != oldValue, !isApplyingPanel, !isDeckDocked { panelStore.remember(inputPanel, in: panelContext) } }
+        didSet {
+            guard inputPanel != oldValue else { return }
+            if !isApplyingPanel {
+                isOpeningUndecided = false
+                if !isDeckDocked { panelStore.remember(inputPanel, in: panelContext) }
+                // The choice that iOS had interrupted is no longer the one to keep.
+                if panelContext == .standard { panelStore.hold(nil) }
+            }
+            panelChanged?(inputPanel)
+        }
     }
     @ObservationIgnored var panelStore: InputPanelStore
     @ObservationIgnored var panelContext = InputPanelContext.standard
@@ -355,6 +373,8 @@ public final class SessionUIState {
     @ObservationIgnored var standardPanel: InputPanel
     /// What was attached when the session first showed.
     @ObservationIgnored var openingAccessories: InputAccessories?
+    /// It is not yet certain what was attached then, and the person has neither pointed nor chosen a panel.
+    @ObservationIgnored var isOpeningUndecided = true
     @ObservationIgnored private var isApplyingPanel = false
 
     /// Shows a panel that the person did not choose just now.
@@ -425,6 +445,8 @@ public final class SessionUIState {
     public internal(set) var hasSharedKeys = false
     /// What the desktop is kept clear of once the keyboard is gone. See ``SessionModel/reservePanel(_:isForKeyboard:)``.
     @ObservationIgnored public internal(set) var panelReserve = 0.0
+    /// Makes that room as the panel changes. See ``SessionModel/setUprightPanel(height:)``.
+    @ObservationIgnored var panelChanged: ((InputPanel) -> Void)?
     /// How far up a phone's keyboard goes, on this device.
     public internal(set) var keyboardReaches: KeyboardReaches
     /// The last look for the front window to zoom to.
@@ -453,6 +475,7 @@ public final class SessionUIState {
         accessoryPage = preferences.accessoryPage
         viewport.setMode(preferences.zoomMode)
         zoomMode = viewport.mode
+        AccessoryDiscovery.shared.start()
     }
 
     /// What the deck draws, if anything. Folded like a laptop the lower pane is always in use, by

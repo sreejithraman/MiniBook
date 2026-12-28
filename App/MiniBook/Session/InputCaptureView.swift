@@ -68,8 +68,18 @@ private struct InputCaptureHost: UIViewRepresentable {
         // iOS 27.1 (iPhone Duo) that re-entry traps the view graph in a cycle and the app freezes
         // when the keyboard is hidden.
         let wanted = capture.takesKeyboard, visible = capture.showsKeyboard, trackpad = capture.showsTrackpad
-        DispatchQueue.main.async { [weak view] in
-            view?.setKeyboard(wanted: wanted, visible: visible, trackpad: trackpad)
+        // For a UI test: before the view has its size, as can happen by itself on a busy device.
+        if capture.reportsDiagnostics, ProcessInfo.processInfo.arguments.contains("-MiniBookEarlyKeyboard") {
+            view.setKeyboard(wanted: wanted, visible: visible, trackpad: trackpad)
+            return
+        }
+        let follow = { [weak view] in view?.setKeyboard(wanted: wanted, visible: visible, trackpad: trackpad) ?? () }
+        if capture.reportsDiagnostics, visible, !view.showsSoftwareKeyboard, ProcessInfo.processInfo.arguments.contains("-MiniBookLateKeyboardReport") {
+            // For a UI test: iOS's word from before, that there is no keyboard, while the view is slow to follow.
+            DispatchQueue.main.async { [weak view] in view?.reportNoKeyboard() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(150), execute: follow)
+        } else {
+            DispatchQueue.main.async(execute: follow)
         }
     }
 
@@ -108,6 +118,11 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
         }
     }
     private var desktopPath: DesktopPath?
+    /// For UI tests.
+    private var keyboardReloads = 0
+    private var hasHadWidth = false
+    /// Stands in for iOS taking the first keyboard of a UI test away by itself.
+    private static var takesKeyboard = ProcessInfo.processInfo.arguments.contains("-MiniBookKeyboardIsTaken")
     var deckLayout: DeckLayout?
     var deckShowsKeys = false
     var isInKeyboard = false
@@ -133,7 +148,7 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
     private var touchIDs: [UITouch: Int] = [:]
     private var nextTouchID = 0
     private var wantsKeyboardFocus = false
-    private var showsSoftwareKeyboard = false
+    fileprivate var showsSoftwareKeyboard = false
     /// Stands in for the keyboard while it should be hidden: the view stays first responder, so a
     /// hardware keyboard keeps working, but nothing appears on screen.
     private let emptyInputView = UIView(frame: .zero)
@@ -272,7 +287,7 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
             let zoom = Int((session.uiState.viewport.magnification * 100).rounded())
             let mode = session.uiState.inputMode == .touch ? "touch mode" : "trackpad mode"
             let display = session.selectedDisplay.map { "display \($0.pixelSize.width)×\($0.pixelSize.height)" } ?? "no display"
-            return "\(status), \(mode), zoom \(zoom) %, \(display), \(session.inputTally.summary), \(session.inputTally.deletes) deletes, \(session.clipboard.sendCount) clipboard sends, \(isFirstResponder ? "has keyboard focus" : "no keyboard focus")\(desktopPath?.summary ?? "")"
+            return "\(status), \(mode), zoom \(zoom) %, \(display), \(session.inputTally.summary), \(session.inputTally.deletes) deletes, \(session.clipboard.sendCount) clipboard sends, \(isFirstResponder ? "has keyboard focus" : "no keyboard focus")\(desktopPath.map { ", \(keyboardReloads) reloads\($0.summary)" } ?? "")"
         }
         set {}
     }
@@ -305,9 +320,9 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
             case .indirectPointer where surface == .stage:
                 // A mouse or trackpad click: the touch lasts as long as a button is held.
                 let ended = phase == .ended || phase == .cancelled
-                session?.pointerButtons(ended ? [] : Self.buttons(event?.buttonMask ?? .primary), at: location)
+                session?.pointing { session?.pointerButtons(ended ? [] : Self.buttons(event?.buttonMask ?? .primary), at: location) }
             case .pencil where surface == .stage:
-                session?.pencil(TouchSample(id: 0, phase: phase, location: location, timestamp: touch.timestamp))
+                session?.pointing { session?.pencil(TouchSample(id: 0, phase: phase, location: location, timestamp: touch.timestamp)) }
             case .direct, .pencil:
                 let id: Int
                 if let known = touchIDs[touch] {
@@ -323,11 +338,10 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
                 break
             }
         }
-        if touchIDs.isEmpty, PointerHold.shared.isHolding { PointerHold.shared.isHolding = false }
         guard !samples.isEmpty else { return }
         if surface == .stage, phase == .began { session?.setArrowPadShown(false) }
         if surface == .deck, let deckLayout { session?.setDeckLayout(deckLayout, showsKeys: deckShowsKeys) }
-        session?.handleTouches(samples.sorted { $0.id < $1.id }, on: surface, hitTested: surface == .deck)
+        session?.pointing { session?.handleTouches(samples.sorted { $0.id < $1.id }, on: surface, hitTested: surface == .deck) }
     }
 
     private static func buttons(_ mask: UIEvent.ButtonMask) -> PointerButtons {
@@ -360,7 +374,7 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
 
     @objc private func hovered(_ recognizer: UIHoverGestureRecognizer) {
         guard recognizer.state == .began || recognizer.state == .changed else { return }
-        session?.pointerMoved(to: ViewPoint(recognizer.location(in: self)))
+        session?.pointing { session?.pointerMoved(to: ViewPoint(recognizer.location(in: self))) }
     }
 
     @objc private func scrolled(_ recognizer: UIPanGestureRecognizer) {
@@ -511,6 +525,8 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
             trackpadInput = KeyboardTrackpadView(session: session, height: trackpadReach - KeyboardAccessoryView.height + trackpadCorrection)
         }
         defer { updateKeyRow() }
+        // While something else has the focus, such as a question, none comes for the room that the panel left.
+        if visible, !showsSoftwareKeyboard, !wanted, isCompact { session?.setKeyboardOverlap(0) }
         if showsSoftwareKeyboard != visible || showsTrackpad != trackpad {
             (showsSoftwareKeyboard, showsTrackpad) = (visible, trackpad)
             updateKeyRow()
@@ -520,9 +536,9 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
                 lastSwap = ProcessInfo.processInfo.systemUptime
                 if trackpad, isFirstResponder { placeTrackpad() }
                 // In place, not one sliding out and the other in.
-                UIView.performWithoutAnimation { if isFirstResponder { reloadInputViews() } }
+                UIView.performWithoutAnimation { if isFirstResponder { reloadKeyboard() } }
             } else if isFirstResponder {
-                reloadInputViews()
+                reloadKeyboard()
             }
         }
         updateFirstResponder()
@@ -531,6 +547,10 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
     private func updateFirstResponder() {
         guard window != nil else { return }
         if wantsKeyboardFocus, !isFirstResponder {
+            // What rides on the keyboard goes by the width, which a new session's view does not have yet. Put right
+            // afterwards, it would make iOS begin again with a keyboard that is on its way, and that can lose it.
+            guard bounds.width > 0 else { return }
+            updateKeyRow()
             becomeFirstResponder()
         } else if !wantsKeyboardFocus, isFirstResponder {
             _ = resignFirstResponder()
@@ -567,14 +587,15 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
     }
 
     /// iOS took the keyboard away: the person tapped the iPad keyboard's own Hide key, or iOS did it by
-    /// itself. System Keyboard goes off to match, which also gives this view the hardware keyboard back.
+    /// itself, which is not a choice to keep. System Keyboard goes off to match, which also gives this view the hardware keyboard back.
     /// Only once whatever caused it has shown: a sheet over the session borrows the focus and returns it.
     private func keyboardWasTaken() {
         DispatchQueue.main.async { [weak self] in
             guard let self, let session, !isFirstResponder, wantsKeyboardFocus, showsSoftwareKeyboard, !isCovered,
                   window?.windowScene?.activationState == .foregroundActive,
                   session.phase == .connected, session.uiState.isKeyboardRequested else { return }
-            session.setInputPanel(.hidden)
+            // Only an iPad's keyboard has a key to hide it.
+            if traitCollection.userInterfaceIdiom == .pad { session.setInputPanel(.hidden) } else { session.keyboardWentAway() }
         }
     }
 
@@ -603,8 +624,12 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
         return convert(accessory.convert(accessory.bounds, to: accessoryWindow.screen.coordinateSpace), from: window.screen.coordinateSpace)
     }
 
+    /// With the focus here and no keyboard wanted, what iOS still reports is about the one that goes.
+    private var isLeaving: Bool { isCompact && isFirstResponder && session?.uiState.isKeyboardRequested == false }
+
     /// Keeps the desktop above where it was with the keyboard, whatever is reported on the way there.
     private func placeTrackpad(measuring: Bool = false) {
+        guard !isLeaving else { return }
         let reach = trackpadReach
         if measuring, let row = accessoryFrame {
             let missing = row.minY - (bounds.maxY - reach)
@@ -620,14 +645,20 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
     private func expectKeyboard() {
         guard isCompact, showsSoftwareKeyboard, !showsTrackpad, isFirstResponder, measuredTops.isEmpty else { return }
         session?.setKeyboardOverlap(overlap(reaching: trackpadReach))
-        // Beside a hardware keyboard there may be the bar alone, of which iOS says nothing. Whether one is attached does
-        // not tell: the software keyboard can be up all the same.
-        let isLikelyAlone = InputAccessories.current.contains(.keyboard)
-        barCheck?.cancel()
-        barCheck = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(isLikelyAlone ? 350 : 1000))
-            guard !Task.isCancelled, let self, showsSoftwareKeyboard, !showsTrackpad, isFirstResponder, let bar = accessoryFrame else { return }
+        lookWhereTheBarIs()
+    }
+
+    /// Beside a hardware keyboard there may be the bar alone, of which iOS says nothing. Whether one is attached does
+    /// not tell: the software keyboard can be up all the same. The bar comes in below the screen, and iOS has reported
+    /// a keyboard before it is put in its place.
+    private func lookWhereTheBarIs() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, isCompact, showsSoftwareKeyboard, !showsTrackpad, isFirstResponder, !isLeaving, let bar = accessoryFrame else { return }
             let reach = bounds.maxY - bar.minY
+            guard reach > 1 else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(16)) { [weak self] in self?.lookWhereTheBarIs() }
+                return
+            }
             if reach < accessoryHeight + 160 { session?.setKeyboardOverlap(reach) }
         }
     }
@@ -654,14 +685,32 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        guard surface == .stage, showsSoftwareKeyboard, let session, let accessory,
-              session.uiState.hasSharedKeys != isCompact || accessory.hasRow != hasKeyRow else { return }
-        // Turned on its side or back. Not from inside this layout, which it would start again.
+        guard surface == .stage else { return }
+        let isWaiting = wantsKeyboardFocus && !isFirstResponder && !hasHadWidth
+        hasHadWidth = hasHadWidth || bounds.width > 0
+        let isTurned = showsSoftwareKeyboard && (session?.uiState.hasSharedKeys != isCompact || (accessory.map { $0.hasRow != hasKeyRow } ?? false))
+        guard isWaiting || isTurned else { return }
+        // Not from inside this layout, which it would start again.
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
+            // Turned on its side or back.
+            let hadRow = accessory?.hasRow
             updateKeyRow()
-            if isFirstResponder { reloadInputViews() }
+            if isFirstResponder, let hadRow, hadRow != accessory?.hasRow { reloadKeyboard() }
+            if isWaiting { updateFirstResponder() }
         }
+    }
+
+    fileprivate func reportNoKeyboard() {
+        guard let screen = window?.screen else { return }
+        let none = CGRect(x: 0, y: screen.bounds.maxY, width: screen.bounds.width, height: 0)
+        NotificationCenter.default.post(name: UIResponder.keyboardDidChangeFrameNotification, object: screen, userInfo: [UIResponder.keyboardFrameEndUserInfoKey: none])
+    }
+
+    /// Has iOS ask again for what stands in for the keyboard and rides on it.
+    private func reloadKeyboard() {
+        keyboardReloads += 1
+        reloadInputViews()
     }
 
     /// The bar of Mac keys rides on top of the system keyboard and goes away with it.
@@ -723,11 +772,12 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
     /// Where the bar's top stood for each keyboard frame reported since the keyboard came up, as
     /// measured once the frame had been taken up.
     private var measuredTops: [(keyboard: CGRect, top: CGFloat)] = []
-    private var barCheck: Task<Void, Never>?
 
     @objc private func keyboardFrameChanged(_ notification: Notification) {
         guard let window, let end = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
         let hidden = notification.name == UIResponder.keyboardWillHideNotification
+        // What is on its way out needs no room again.
+        if !hidden, isLeaving { return }
         if showsTrackpad, showsSoftwareKeyboard, isFirstResponder {
             if !hidden { placeTrackpad(measuring: notification.name == UIResponder.keyboardDidChangeFrameNotification) }
             return
@@ -737,12 +787,18 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
         let keyboard = convert(end, from: window.screen.coordinateSpace)
         guard !hidden, keyboard.height > 0 else {
             measuredTops = []
+            // That there is none can still be about before the keyboard was asked for, which is told late when the
+            // session opens. Whether one comes shows in where the bar goes.
+            if isCompact, isFirstResponder, session?.uiState.isKeyboardRequested == true { return lookWhereTheBarIs() }
             // With a hardware keyboard there can be no keyboard to report and still the keys above it.
             let isBarAlone = !hidden && showsSoftwareKeyboard && isFirstResponder && accessory?.window != nil
             session?.setKeyboardOverlap(isBarAlone ? window.safeAreaInsets.bottom + accessoryHeight : session?.uiState.panelReserve ?? 0)
             return
         }
-        barCheck?.cancel()
+        if Self.takesKeyboard, reportsDiagnostics, surface == .stage, isFirstResponder, showsSoftwareKeyboard {
+            Self.takesKeyboard = false
+            DispatchQueue.main.async { [weak self] in _ = self?.resignFirstResponder() }
+        }
         var top = max(keyboard.minY, bounds.minY)
         // The bar comes with this view's keyboard only, not with one another field brought up.
         if accessory != nil, showsSoftwareKeyboard, isFirstResponder {

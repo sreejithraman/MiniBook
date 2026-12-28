@@ -25,6 +25,7 @@ struct InputDeck: View {
     @GestureState private var widthBeforeDrag: Double?
 
     private var isDocked: Bool { fold.pose == .docked }
+    private var accessories: AccessoryDiscovery { .shared }
 
     var body: some View {
         let surface = isDocked ? session.uiState.deckSurface : session.shownDeckSurface
@@ -91,17 +92,18 @@ struct InputDeck: View {
             }
             // The outgoing panel can still change size while sliding away.
             .onChange(of: reserved, initial: true) { _, insets in session.setDeckOverlap(insets) }
+            .onChange(of: !isDocked && isCompact(proxy) ? panelHeight(in: proxy, showsMap: showsMap) + proxy.safeAreaInsets.bottom : 0, initial: true) { _, height in
+                session.setUprightPanel(height: height)
+            }
             .onChange(of: PanelReserve(height: !isDocked && isCompact(proxy) && session.uiState.hasOverlayDeck ? overlap.bottom : 0,
-                                       isForKeyboard: session.uiState.isKeyboardRequested, isUpright: !isDocked && isCompact(proxy)), initial: true) { old, new in
+                                       isForKeyboard: session.uiState.isKeyboardRequested), initial: true) { old, new in
                 if old.height > 0 || new.height > 0 {
                     session.reservePanel(new.height, isForKeyboard: new.isForKeyboard)
-                } else if old.isUpright, new.isUpright, old.isForKeyboard, !new.isForKeyboard {
-                    // Dismissed, a keyboard has its toolbar taken at once, and its room has to go with it.
-                    session.reservePanel(0, isForKeyboard: false)
                 }
             }
-            .onChange(of: InputContext(isBook: fold.pose == .book, isDocked: isDocked || session.uiState.isDeckDocked), initial: true) { _, new in
-                if !new.isDocked { session.setInputContext(isBook: new.isBook, accessories: .current) }
+            .onChange(of: InputContext(isBook: fold.pose == .book, isDocked: isDocked || session.uiState.isDeckDocked,
+                                       accessories: accessories.attached, isDiscovering: !accessories.isSettled), initial: true) { _, new in
+                if !new.isDocked { session.setInputContext(isBook: new.isBook, accessories: new.accessories, isDiscovering: new.isDiscovering) }
             }
             .onChange(of: isResizable && reserved != .zero, initial: true) { _, new in session.setSidePanelResizable(new) }
         }
@@ -117,10 +119,6 @@ struct InputDeck: View {
             isSettled = false
             try? await Task.sleep(for: .milliseconds(600))
             if !Task.isCancelled { isSettled = true }
-            guard surface == nil else { return }
-            // No keyboard came, such as while a question is on the screen.
-            try? await Task.sleep(for: .seconds(2))
-            if !Task.isCancelled, UIDevice.current.userInterfaceIdiom == .phone, !session.uiState.usesKeyboardToolbar, !session.uiState.hasOverlayDeck { session.setKeyboardOverlap(0) }
         }
     }
 }
@@ -128,12 +126,13 @@ struct InputDeck: View {
 private struct PanelReserve: Equatable {
     var height: Double
     var isForKeyboard: Bool
-    var isUpright: Bool
 }
 
 private struct InputContext: Equatable {
     var isBook: Bool
     var isDocked: Bool
+    var accessories: InputAccessories
+    var isDiscovering: Bool
 }
 
 private extension InputDeck {
@@ -340,7 +339,7 @@ private struct DeckPanel: View {
                 if isCompactApps, let pad = layout.trackpadRegions.first {
                     FullPageButton(session: session) { samples in
                         session.setDeckLayout(layout, showsKeys: true)
-                        session.handleTouches(samples, on: .deck, hitTested: true)
+                        session.pointing { session.handleTouches(samples, on: .deck, hitTested: true) }
                     }
                         .placed(at: DeckLayout.fullPageButton(in: pad))
                         .opacity(1 - growth)

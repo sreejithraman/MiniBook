@@ -21,7 +21,8 @@ public struct ModifierSuggestion: Sendable, Hashable, Identifiable {
         self.omarchy = omarchy
     }
 
-    /// The most common next keys for these modifiers. None on a computer whose shortcuts are not known.
+    /// The most common next keys for these modifiers. None on a computer whose shortcuts are not known, and on Omarchy
+    /// only the desktop's own: what Ctrl does is up to the app in front, and in a terminal Ctrl-C stops a command.
     public static func suggestions(for modifiers: KeyModifiers, on desktop: DesktopKind) -> [ModifierSuggestion] {
         let (command, control, option, shift) = (modifiers.hasCommand, modifiers.hasControl, modifiers.hasOption, modifiers.hasShift)
         guard !modifiers.contains(.function) else { return [] }
@@ -36,24 +37,15 @@ public struct ModifierSuggestion: Sendable, Hashable, Identifiable {
                 selecting("top", String(localized: "Top", bundle: #bundle), .leftCommand, .upArrow),
                 selecting("bottom", String(localized: "Bottom", bundle: #bundle), .leftCommand, .downArrow),
             ]
-        case (.mac, false, false, true, true): return words(.leftOption)
-        case (.omarchy, false, true, false, true): return words(.leftControl)
-        case (.omarchy, false, true, false, false):
-            let keys: [(String, String, KeyCode)] = [
-                ("copy", String(localized: "Copy", bundle: #bundle), .c), ("paste", String(localized: "Paste", bundle: #bundle), .v),
-                ("undo", String(localized: "Undo", bundle: #bundle), .z), ("selectAll", String(localized: "Select All", bundle: #bundle), .a),
-                ("find", String(localized: "Find", bundle: #bundle), .f),
+        case (.mac, false, false, true, true):
+            return [
+                selecting("previousWord", String(localized: "Previous Word", bundle: #bundle), .leftOption, .leftArrow),
+                selecting("nextWord", String(localized: "Next Word", bundle: #bundle), .leftOption, .rightArrow),
             ]
-            return keys.map { ModifierSuggestion(Shortcut(id: "control.\($0.0)", title: $0.1, category: .editing, modifiers: .leftControl, key: $0.2)) }
         case (.omarchy, true, false, false, false):
             return [OmarchyShortcut.terminal, .menu, .fullScreen, .close].map { ModifierSuggestion($0.shortcut, omarchy: $0) }
         default: return []
         }
-    }
-
-    private static func words(_ modifier: KeyModifiers) -> [ModifierSuggestion] {
-        [selecting("previousWord", String(localized: "Previous Word", bundle: #bundle), modifier, .leftArrow),
-         selecting("nextWord", String(localized: "Next Word", bundle: #bundle), modifier, .rightArrow)]
     }
 
     private static func selecting(_ id: String, _ title: String, _ modifier: KeyModifiers, _ key: KeyCode) -> ModifierSuggestion {
@@ -73,6 +65,22 @@ extension SessionModel {
     public func perform(_ suggestion: ModifierSuggestion) {
         if let omarchy = suggestion.omarchy { perform(omarchy) } else { perform(suggestion.shortcut) }
         // A locked modifier is still on, and so is what it offers.
+    }
+}
+
+extension SessionModel {
+    /// Runs a step of this person's own pointing. If it moves the pointer, that says what the modifiers are for, and
+    /// what is attached no longer changes the panel. A pointer that glides on or that someone moves at the computer
+    /// says neither.
+    public func pointing<Result>(_ step: () -> Result) -> Result {
+        let (before, display) = (uiState.pointer, uiState.pointerDisplay)
+        defer {
+            if uiState.pointer != before || uiState.pointerDisplay != display {
+                uiState.isOpeningUndecided = false
+                if !uiState.areSuggestionsDismissed, !uiState.modifiers.isEmpty { uiState.areSuggestionsDismissed = true }
+            }
+        }
+        return step()
     }
 }
 

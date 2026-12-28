@@ -21,6 +21,9 @@ enum InputPanelContext: String, Sendable, Hashable {
     case book
     /// A mouse or trackpad does what the touch trackpad would.
     case pointer
+    /// Nothing on the screen is needed, so nothing is kept free for a panel: that is all the room there is. The toolbar
+    /// stays as the person left it. Apart from ``pointer``, as someone at a desk may want the trackpad with a mouse
+    /// alone and not with both, or the other way round.
     case keyboardAndPointer
 
     init(isBook: Bool, accessories: InputAccessories) {
@@ -71,6 +74,7 @@ struct InputPanelStore: Sendable, Hashable {
     func keep(_ reaches: KeyboardReaches) { box?.defaults.set(reaches.saved, forKey: Self.reachesKey) }
 
     /// The panel to come back to, which ``SessionPreferences/save(to:)`` keeps saving meanwhile.
+    var heldPanel: InputPanel? { box?.defaults.string(forKey: Self.heldPanelKey).flatMap(InputPanel.init(rawValue:)) }
     func hold(_ panel: InputPanel?) { box?.defaults.set(panel?.rawValue, forKey: Self.heldPanelKey) }
 }
 
@@ -79,15 +83,17 @@ extension SessionModel {
     /// when the session opened: one that connects later moves nothing.
     ///
     /// Folded like a laptop the lower pane has choices of its own (``setDeckDocked(_:)``).
-    public func setInputContext(isBook: Bool, accessories: InputAccessories) {
+    /// - Parameter isDiscovering: iOS may not have reported all that was attached yet.
+    public func setInputContext(isBook: Bool, accessories: InputAccessories, isDiscovering: Bool = false) {
         let ui = uiState
         guard !ui.isDeckDocked, !computer.observeOnly else { return }
         let isFirst = ui.openingAccessories == nil
-        let opening = ui.openingAccessories ?? accessories
+        let opening = isFirst || ui.isOpeningUndecided ? accessories : ui.openingAccessories ?? accessories
         ui.openingAccessories = opening
+        if !isDiscovering { ui.isOpeningUndecided = false }
         let context = InputPanelContext(isBook: isBook, accessories: opening)
         guard isFirst || context != ui.panelContext else { return }
-        if ui.panelContext == .standard { ui.standardPanel = ui.inputPanel }
+        if ui.panelContext == .standard { ui.standardPanel = ui.panelStore.heldPanel ?? ui.inputPanel }
         ui.panelContext = context
         ui.panelStore.hold(context == .standard ? nil : ui.standardPanel)
         ui.applyPanel { setInputPanel(ui.panelStore.panel(in: context) ?? context.defaultPanel ?? ui.standardPanel) }

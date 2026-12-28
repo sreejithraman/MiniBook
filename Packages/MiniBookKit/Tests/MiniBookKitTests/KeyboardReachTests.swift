@@ -133,6 +133,31 @@ import Testing
         #expect(model.uiState.bottomObstruction == 0 && model.uiState.panelReserve == 0)
     }
 
+    /// The room for a panel comes and goes with it, in the same step, so that no frame has one without the other.
+    @MainActor @Test func theRoomChangesInOneStepWithThePanel() async throws {
+        let model = try await Fixture([fastScenario()]).connectedModel()
+        defer { model.disconnect() }
+        model.setUprightPanel(height: 120)
+        model.setInputPanel(.trackpad)
+        #expect(model.uiState.bottomObstruction == 120)
+        model.setInputPanel(.hidden)
+        #expect(model.uiState.bottomObstruction == 0)
+        // Where a keyboard goes, only iOS and the bar can say.
+        model.setInputPanel(.systemKeyboard)
+        #expect(model.uiState.bottomObstruction == 0)
+        model.setKeyboardOverlap(150)
+        model.setInputPanel(.hidden)
+        #expect(model.uiState.bottomObstruction == 0)
+        model.setInputPanel(.trackpad)
+        model.setInputPanel(.systemKeyboard)
+        #expect(model.uiState.bottomObstruction == 120, "from the trackpad it is where the keyboard will be")
+        // Turned on its side there is no such panel.
+        model.setInputPanel(.hidden)
+        model.setUprightPanel(height: 0)
+        model.setInputPanel(.trackpad)
+        #expect(model.uiState.bottomObstruction == 0)
+    }
+
     @MainActor @Test func theNextSessionStartsWithTheMeasuredHeight() throws {
         var fixture = try Fixture()
         let suite = "MiniBookKitTests.reach.\(UUID().uuidString)"

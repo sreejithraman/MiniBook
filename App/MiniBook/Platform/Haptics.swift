@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import AudioToolbox
-import Observation
 import MiniBookKit
 import RemoteDesktopCore
 import RemoteDesktopInteraction
@@ -18,21 +17,12 @@ final class GestureHaptics {
     private let impact = UIImpactFeedbackGenerator(style: .medium)
 
     func play(_ feedback: InteractionEffect.Feedback) {
-        PointerHold.shared.isHolding = feedback == .dragBegan
         switch feedback {
         case .click, .secondaryClick, .dragBegan: press.impactOccurred(intensity: 0.9)
         case .dragEnded: press.impactOccurred(intensity: 0.5)
         case .longPress: impact.impactOccurred()
         }
     }
-}
-
-/// Something is being dragged on the remote desktop. Shown as well as felt, for a device or a person without haptics.
-@MainActor
-@Observable
-final class PointerHold {
-    static let shared = PointerHold()
-    var isHolding = false
 }
 
 /// The four-way direction key: a tick as an arrow goes down, a lighter one back in the middle. Repeats, and the

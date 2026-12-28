@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import MiniBookKit
+import RemoteDesktopCore
 import RemoteDesktopInteraction
 import SwiftUI
 
@@ -16,7 +17,7 @@ struct StageInputOverlay: View {
         let hasPad = session.uiState.isArrowPadShown
         ZStack {
             DragMark(session: session)
-            ViewportOverview(session: session)
+            ViewportOverview(session: session).id(ObjectIdentifier(session))
             if hasPad || !suggestions.isEmpty {
                 AboveControls(session: session) {
                     if hasPad { ArrowPad(session: session) } else { SuggestionBar(session: session, suggestions: suggestions) }
@@ -98,7 +99,7 @@ private struct SuggestionStyle: ButtonStyle {
 private struct ViewportOverview: View {
     let session: SessionModel
     @State private var isShown = false
-    @State private var picture: CGImage?
+    @State private var picture = OverviewPicture()
     @State private var isLeading = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.sessionAccent) private var accent
@@ -106,6 +107,11 @@ private struct ViewportOverview: View {
     private struct Place: Equatable {
         var origin: ViewPoint
         var scale: Double
+    }
+
+    private struct Subject: Equatable {
+        var display: DisplayID?
+        var isShown: Bool
     }
 
     var body: some View {
@@ -121,7 +127,7 @@ private struct ViewportOverview: View {
                     .applying(CGAffineTransform(scaleX: scale / viewport.scale, y: scale / viewport.scale))
                     .intersection(CGRect(origin: .zero, size: map))
                 ZStack(alignment: .topLeading) {
-                    if let picture { Image(decorative: picture, scale: 1).resizable() } else { Color(white: 0.2) }
+                    if let image = picture.image(of: session.selectedDisplay?.id) { Image(decorative: image, scale: 1).resizable() } else { Color(white: 0.2) }
                     Color.black.opacity(0.35)
                     Rectangle().fill(.white.opacity(0.16)).strokeBorder(accent.glyph, lineWidth: 1.5)
                         .frame(width: max(8, seen.width), height: max(8, seen.height))
@@ -144,8 +150,13 @@ private struct ViewportOverview: View {
             guard !isShown else { return }
             // Clear of the pointer, and it stays on that side until it has gone.
             isLeading = viewport.viewPoint(for: session.uiState.pointer).x > viewport.availableRect.midX
-            picture = session.renderer.snapshot(maximumPixelDimension: 400)
             isShown = true
+        }
+        // The outline is there at once, and keeps up with the fingers while the picture is made.
+        .task(id: Subject(display: session.selectedDisplay?.id, isShown: isShown)) {
+            guard isShown else { return picture.clear() }
+            let renderer = session.renderer
+            await picture.load(session.selectedDisplay?.id, shown: { session.selectedDisplay?.id }) { renderer.snapshot(maximumPixelDimension: 400) }
         }
         .task(id: Place(origin: viewport.origin, scale: viewport.scale)) {
             try? await Task.sleep(for: .milliseconds(1100))
@@ -162,7 +173,7 @@ private struct DragMark: View {
 
     var body: some View {
         ZStack {
-            if PointerHold.shared.isHolding, session.uiState.pointerDisplay == nil, session.externalDisplayMode != .externalOnly {
+            if session.uiState.isDragging, session.uiState.pointerDisplay == nil, session.externalDisplayMode != .externalOnly {
                 let at = session.uiState.viewport.viewPoint(for: session.uiState.pointer)
                 Circle().strokeBorder(accent.solid, lineWidth: 2)
                     .background(accent.solid.opacity(0.18), in: .circle)
@@ -173,7 +184,7 @@ private struct DragMark: View {
             }
         }
         .environment(\.layoutDirection, .leftToRight)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: PointerHold.shared.isHolding)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: session.uiState.isDragging)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }

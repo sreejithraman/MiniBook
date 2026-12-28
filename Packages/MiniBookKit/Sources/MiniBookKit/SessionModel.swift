@@ -324,7 +324,9 @@ public final class SessionModel: Identifiable {
     @ObservationIgnored var deckTrackpad = TrackpadInterpreter(zoomAnchor: .pointer)
     /// Which of the deck's touches type and which are the trackpad's while the Mac keyboard is up.
     @ObservationIgnored private var deckTouches = DeckTouchRecognizer()
-    @ObservationIgnored private var heldButtons: PointerButtons = []
+    @ObservationIgnored private var heldButtons: PointerButtons = [] {
+        didSet { if heldButtons.isEmpty { uiState.pointerDragEnded() } }
+    }
     /// The input settings read when the session opened (scroll direction, pointer speed).
     @ObservationIgnored private var inputPreferences: SessionPreferences
     /// Demo controls stay in this session. Only a real session can read or change the remembered layout.
@@ -3749,7 +3751,9 @@ public final class SessionModel: Identifiable {
             case .viewportChanged:
                 if onMonitor == nil { pushGeometry() }
             case .pointerMoved: showLocalPointer()
-            case .feedback(let feedback): onFeedback?(feedback)
+            case .feedback(let feedback):
+                uiState.noted(feedback, isHolding: !heldButtons.isEmpty)
+                onFeedback?(feedback)
             case .pointerPushedPastEdge(let position): pointerPushedPastEdge(to: position)
             case .threeFingerSwipe(let direction): swiped(direction)
             }
