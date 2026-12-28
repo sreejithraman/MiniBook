@@ -598,7 +598,10 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
 
     private func updateKeyRow() {
         accessory?.hasRow = hasKeyRow
-        if surface == .stage { session?.setSharedKeys(showsSoftwareKeyboard && isCompact) }
+        guard surface == .stage, let session else { return }
+        session.setSharedKeys(showsSoftwareKeyboard && isCompact)
+        // On its way out the bar stays as it is.
+        if showsSoftwareKeyboard { accessory?.hasSharedKeys = session.uiState.hasSharedKeys }
     }
 
     override func layoutSubviews() {
@@ -616,7 +619,7 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
     /// The bar of Mac keys rides on top of the system keyboard and goes away with it.
     override var inputAccessoryView: UIView? {
         guard showsSoftwareKeyboard, surface == .stage, let session else { return nil }
-        if accessory == nil { accessory = KeyboardAccessoryStack(session: session, hasRow: hasKeyRow) }
+        if accessory == nil { accessory = KeyboardAccessoryStack(session: session, hasRow: hasKeyRow, hasSharedKeys: isCompact) }
         return accessory
     }
 
@@ -738,7 +741,13 @@ final class KeyboardAccessoryStack: UIView {
         }
     }
 
-    init(session: SessionModel, hasRow: Bool) {
+    /// In that row or, two of them, on the trackpad in the keyboard's place.
+    var hasSharedKeys: Bool {
+        get { bar.hasSharedKeys }
+        set { bar.hasSharedKeys = newValue }
+    }
+
+    init(session: SessionModel, hasRow: Bool, hasSharedKeys: Bool) {
         self.session = session
         self.hasRow = hasRow
         bar = KeyboardAccessoryView(session: session)
@@ -752,6 +761,7 @@ final class KeyboardAccessoryStack: UIView {
         bar.autoresizingMask = []
         addSubview(bar)
         addSubview(row.view)
+        self.hasSharedKeys = hasSharedKeys
     }
 
     @available(*, unavailable)

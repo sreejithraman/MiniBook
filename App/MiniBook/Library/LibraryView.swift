@@ -48,7 +48,10 @@ struct LibraryView: View {
         }
         .tint(.primary)
         .sheet(item: $editor) { model in
-            ComputerEditorView(model: model, sshKeys: environment.sshKeys, hostKeys: environment.hostKeys) { _ in
+            ComputerEditorView(
+                model: model, sshKeys: environment.sshKeys, hostKeys: environment.hostKeys,
+                clipboardMode: SessionPreferences(defaults: environment.defaults).clipboardMode
+            ) { _ in
                 editor = nil
             } onDelete: {
                 editor = nil

@@ -81,7 +81,7 @@ import Testing
         setup.fixture.repository.onChange { published.append(try? setup.shown()) }
         let editor = try #require(setup.library.editor(for: setup.id))
         editor.address = "elsewhere.local"
-        #expect(editor.automaticColor == .macBlue, "Automatic promises only what it will show")
+        #expect(editor.automaticColor == .neutral, "Automatic promises only what it will show")
         _ = try #require(await editor.save())
         #expect(published.last == DesktopColor.neutral.hex)
         try await setup.choose(.pink)

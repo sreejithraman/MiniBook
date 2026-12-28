@@ -91,10 +91,11 @@ private struct MoreHost: ViewModifier {
     @State private var pending: (() -> Void)?
     @Environment(\.verticalSizeClass) private var verticalSizeClass
 
-    /// In landscape on a phone the title bar goes while typing.
-    private var hidesTitle: Bool {
-        session.uiState.showsFullScreen
-            || verticalSizeClass == .compact && session.uiState.inputPanel != .hidden && session.acceptsInput
+    private var hidesTitle: Bool { session.hidesTitleBar(isCompactHeight: verticalSizeClass == .compact) }
+
+    /// Displays is a row of its own in More: `.view`, without zoom and quality.
+    private var titleOffers: Set<SessionCommand> {
+        Set(session.availableTitleActions.map { $0.command ?? .view })
     }
 
     /// A question or another tool needs the screen.
@@ -129,6 +130,8 @@ private struct MoreHost: ViewModifier {
                 .allowsHitTesting(false)
             }
             .onChange(of: hidesTitle, initial: true) { _, new in controls.isTitleHidden = new }
+            .onChange(of: titleOffers, initial: true) { _, new in controls.titleOffers = new }
+            .onChange(of: session.transfers.hasUnreviewedFailure, initial: true) { _, new in controls.hasUnreviewedTransferFailure = new }
             .onChange(of: mustClose) { _, new in if new { controls.closeMore() } }
             .onChange(of: isDocked) { controls.closeMore() }
             .onDisappear { controls.closeMore() }
@@ -599,15 +602,22 @@ private struct MorePageView: View {
     let leave: (@escaping () -> Void) -> Void
 
     var body: some View {
-        List { content }
-            .scrollContentBackground(.hidden)
+        switch page {
+        // These two have a layout of their own, the title bar's.
+        case .connection:
+            ScrollView { ConnectionDetailsView(session: session, showsName: true, statistics: session.statisticsSource) }
+        case .displays:
+            ScrollView { SessionDisplaysView(session: session) { leave {} } }
+        default:
+            List { content }
+                .scrollContentBackground(.hidden)
+        }
     }
 
     @ViewBuilder private var content: some View {
         switch page {
-        case .zoom: ZoomPresets(session: session)
-        case .connection: SessionConnectionDetails(session: session)
-        case .displays: SessionViewMenu(session: session, includesZoom: false).pickerStyle(.inline)
+        case .zoom: ZoomPresets(session: session, leave: leave)
+        case .connection, .displays: EmptyView()
         case .quality: QualityPicker(session: session).pickerStyle(.inline).labelsHidden()
         case .passwords: passwords
         case .shortcuts: shortcuts
@@ -676,12 +686,23 @@ private extension SessionModel {
 /// The two zooms with a name, and steps between them for those who cannot pinch or slide.
 private struct ZoomPresets: View {
     let session: SessionModel
+    let leave: (@escaping () -> Void) -> Void
 
     var body: some View {
         let mode = session.uiState.zoomMode
         Section {
             preset("Scale to Fit", isOn: mode == .fit, identifier: "scale-to-fit") { session.setScaleToFit(true) }
             preset("Actual Size", isOn: mode == .actualSize, identifier: "actual-size") { session.setZoomMode(.actualSize) }
+            WindowZoomItems(session: session) { message in
+                // More would be over what is said about it.
+                if session.controls.isMoreOpen {
+                    leave { session.showWindowZoomNotice(message) }
+                } else {
+                    session.showWindowZoomNotice(message)
+                }
+            }
+            .labelStyle(.titleOnly)
+            .foregroundStyle(.primary)
         }
         Section {
             Stepper {

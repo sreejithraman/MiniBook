@@ -488,7 +488,7 @@ public final class SessionUIState {
     /// The accessory can take over without covering the bottom, including with a floating keyboard.
     public var usesKeyboardToolbar: Bool { isKeyboardRequested && keyboardAccessoryVisible }
 
-    /// Desktop Only can dismiss a keyboard, but leaves a docked pane or a password in progress alone.
+    /// Fit & Hide Controls can dismiss a keyboard, but leaves a docked pane or a password in progress alone.
     public var canShowDesktopOnly: Bool { !isDeckDocked && !isPasswordEntryPresented }
 
     /// Changing the saved collapse state requires the floating strip or its handle.

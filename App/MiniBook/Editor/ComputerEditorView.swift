@@ -12,8 +12,8 @@ struct ComputerEditorView: View {
     /// The SSH keys a tunnel can sign in with, and the servers it trusts.
     let sshKeys: SSHKeyStore
     let hostKeys: any KnownHostsStore
-    /// The app-wide clipboard setting, which limits this computer's. `nil` reads the saved one.
-    var clipboardMode: ClipboardMode?
+    /// The app-wide clipboard setting, which limits this computer's.
+    let clipboardMode: ClipboardMode
     /// Called with the saved configuration, or `nil` when the user cancelled.
     var onFinish: (ComputerConfiguration?) -> Void
     var onDelete: () -> Void
@@ -389,19 +389,17 @@ struct ComputerEditorView: View {
                 Text("Share Clipboard")
                 Text(clipboardExplanation).foregroundStyle(Color.supportingText)
             }
-            .disabled(sharing == .off)
+            .disabled(clipboardMode == .off)
             .accessibilityIdentifier("share-clipboard")
         } label: {
             Text("Audio and Clipboard")
         }
     }
 
-    private var sharing: ClipboardMode { clipboardMode ?? SessionPreferences(defaults: .standard).clipboardMode }
-
     private var clipboardExplanation: LocalizedStringKey {
-        if sharing == .off { return "Clipboard Sharing is off in MiniBook’s Settings." }
+        if clipboardMode == .off { return "Clipboard Sharing is off in MiniBook’s Settings." }
         guard model.configuration.clipboardEnabled else { return "Nothing is shared with this computer in either direction." }
-        return sharing == .automatic
+        return clipboardMode == .automatic
             ? "Copies from the computer arrive automatically. This device sends automatically on encrypted connections. Otherwise, paste to send."
             : "Copies from the computer arrive automatically. This device sends only when you paste."
     }
@@ -420,7 +418,7 @@ struct ComputerEditorView: View {
 
     /// The same while the clipboard is shared with no computer.
     private var clipboardBinding: Binding<Bool> {
-        Binding(get: { model.configuration.clipboardEnabled && sharing != .off }, set: { model.configuration.clipboardEnabled = $0 })
+        Binding(get: { model.configuration.clipboardEnabled && clipboardMode != .off }, set: { model.configuration.clipboardEnabled = $0 })
     }
 }
 

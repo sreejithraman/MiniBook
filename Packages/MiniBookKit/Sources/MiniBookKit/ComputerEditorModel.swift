@@ -252,7 +252,7 @@ public final class ComputerEditorModel: Identifiable {
     /// The colour Automatic gives the computer in the Computers widget, under the same condition.
     public var automaticColor: DesktopColor {
         let isHere = resolved().remoteDesktopRoute == original.remoteDesktopRoute
-        return (isHere ? repository.accent(configuration.id) : nil) ?? .standard(for: configuration.chosenKind ?? automaticKind)
+        return (isHere ? repository.accent(configuration.id) : nil) ?? .automatic(for: configuration.chosenKind ?? automaticKind) ?? .neutral
     }
 
     // MARK: Intents

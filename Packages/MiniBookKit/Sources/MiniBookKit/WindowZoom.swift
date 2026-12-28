@@ -111,6 +111,11 @@ extension SessionModel {
         uiState.windowZoomCheck = check
     }
 
+    /// Whole Window or Window Width came to nothing. The zoom is as it was.
+    public func showWindowZoomNotice(_ message: String) {
+        show(SessionBanner(kind: .information, title: String(localized: "Couldn’t Find the Window", bundle: #bundle), message: message, needsAttention: true))
+    }
+
     /// Zooms to the front window where it is now, which the Mac is asked first. Never takes longer than three seconds.
     @discardableResult
     public func zoom(to zoom: WindowZoom) async -> WindowZoomResult {

@@ -111,7 +111,8 @@ struct SessionScreen: View {
             .sessionSheetAppearance(userColorScheme, hidesStatusBar: ownsTheScreen)
         }
         // Connection status changes on its own, so it is announced.
-        .onChange(of: spokenStatus) { _, status in
+        .onChange(of: session.spokenStatus) { _, status in
+            guard let status else { return }
             AccessibilityNotification.Announcement(status).post()
         }
         .onChange(of: session.phase == .connected, initial: true) { _, connected in
@@ -133,15 +134,6 @@ struct SessionScreen: View {
         }
         // Outside the sheets and the title's panels, which have the computer's colour too.
         .environment(\.sessionAccent, session.accent)
-    }
-
-    private var spokenStatus: String {
-        switch session.phase {
-        case .connected: session.demoProgress ?? String(localized: "Connected")
-        case .ended(let reason): reason.title
-        case .failed(let failure): failure.title
-        default: session.statusLine
-        }
     }
 
     @ViewBuilder
@@ -177,7 +169,9 @@ struct SessionScreen: View {
         }
         ToolbarItem(placement: .principal) {
             SessionTitle(session: session) { openPanel(.connection) }
-                .titlePanel(.connection, shown: $titlePanel, onClose: panelClosed) { ConnectionDetailsView(session: session) }
+                .titlePanel(.connection, shown: $titlePanel, onClose: panelClosed) {
+                    ConnectionDetailsView(session: session, statistics: session.statisticsSource)
+                }
         }
         ToolbarItem(placement: .topBarTrailing) {
             FilesTitleButton(session: session) { openPanel(.files) }

@@ -40,11 +40,8 @@ public struct DesktopColor: Sendable, Hashable {
     /// For a computer that is not known to be either and told of none.
     package static let neutral = DesktopColor(red: 0.56, green: 0.56, blue: 0.56)
 
-    /// A computer's colour until it has told or been given one.
-    package static func standard(for kind: ComputerKind?) -> DesktopColor { kind == .omarchy ? .omarchyGreen : .macBlue }
-
     /// Its kind's colour, for a computer that has told of none. `nil` while its kind is not known either.
-    public static func automatic(for kind: ComputerKind?) -> DesktopColor? { kind.map { standard(for: $0) } }
+    public static func automatic(for kind: ComputerKind?) -> DesktopColor? { kind.map { $0 == .omarchy ? .omarchyGreen : .macBlue } }
 
     /// The same hue at another lightness, from 0 to 1 as the eye sees it (Oklab's). `saturation` is what is kept
     /// of its own, which leaves a muted theme muted, up to `limit`. Themes choose their accents for text on their

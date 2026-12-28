@@ -226,6 +226,10 @@ struct MiniBookCommands: Commands {
                 .disabled(session == nil || session?.uiState.zoomMode == .fit)
             Button("Actual Size") { session?.setZoomMode(.actualSize) }
                 .disabled(session == nil)
+            if let session, session.offersWindowZoom {
+                Button("Whole Window") { session.startZoom(to: .whole) { session.showWindowZoomNotice($0) } }
+                Button("Window Width") { session.startZoom(to: .width) { session.showWindowZoomNotice($0) } }
+            }
         case .view:
             if let session { displayMenus(session) }
         case .quality:
