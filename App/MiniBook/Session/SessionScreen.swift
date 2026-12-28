@@ -73,15 +73,15 @@ struct SessionScreen: View {
 
         .sheet(item: session.promptForSheet(inFiles: false)) { pending in
             PromptSheet(pending: pending, broker: session.prompts, computerName: session.title)
-                .preferredColorScheme(userColorScheme)
+                .sessionSheetAppearance(userColorScheme, hidesStatusBar: ownsTheScreen)
         }
         .sheet(item: Binding(get: { session.windowSetup }, set: { if $0 == nil { session.cancelWindowSetup() } })) { setup in
             WindowSetupSheet(setup: setup, session: session)
-                .preferredColorScheme(userColorScheme)
+                .sessionSheetAppearance(userColorScheme, hidesStatusBar: ownsTheScreen)
         }
         .sheet(isPresented: Binding(get: { session.uiState.isFilesPresented }, set: { session.setFilesPresented($0) })) {
             FilesSheet(session: session, entry: filesEntry)
-                .preferredColorScheme(userColorScheme)
+                .sessionSheetAppearance(userColorScheme, hidesStatusBar: ownsTheScreen)
         }
         // Known by the time Files is opened.
         .task(id: session.files.transferRevision) { await session.files.resolveSendDestination() }
@@ -108,7 +108,7 @@ struct SessionScreen: View {
                 case .toolbarEditor: ToolbarEditor(session: session)
                 }
             }
-            .preferredColorScheme(userColorScheme)
+            .sessionSheetAppearance(userColorScheme, hidesStatusBar: ownsTheScreen)
         }
         // Connection status changes on its own, so it is announced.
         .onChange(of: spokenStatus) { _, status in
