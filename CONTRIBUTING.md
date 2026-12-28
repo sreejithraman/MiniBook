@@ -38,9 +38,10 @@ affected paths and preserve unrelated edits and commit history.
 
 GitHub sometimes gives a Mac job no machine. Ask for as few as you can: keep a pull request in draft
 while you iterate, mark at most two ready at a time, and run benchmarks locally. A draft starts no Mac
-job and can't merge until it is ready and they have run.
+job and, unless it only changes documentation, can't merge until it is ready and they have run.
 
-If a ready pull request still gets no Mac, the repository's owner can run its checks locally:
+If a ready pull request still gets no Mac, the repository's owner can run its checks locally
+and record the pass on GitHub:
 
 ```sh
 Scripts/record-local-pass.sh --pull-request <number>
