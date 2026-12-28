@@ -9,7 +9,7 @@ cd "$(dirname "$0")/../.."
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 bin="$work/bin" repository="$work/repository"
-mkdir -p "$repository/Scripts" "$repository/.github" "$bin" "$work/Xcode.app" "$work/tmp"
+mkdir -p "$repository/Scripts" "$repository/.github" "$bin/later" "$work/Xcode.app" "$work/tmp"
 cp Scripts/local-testflight.sh Scripts/clean-checkout.sh Scripts/test.sh "$repository/Scripts/"
 cp -R .github/scripts "$repository/.github/"
 signer="$PWD/Scripts/sign-archive.sh"
@@ -21,6 +21,8 @@ cat > "$repository/Scripts/sign-archive.sh" <<'FAKE'
 here="$(dirname "$(command -v gh)")"
 [[ -f "$2/Info.plist" && "$3" == --source && -f "$4/source" ]] || exit 1
 echo "$1" >> "$here/signed"
+# What happens on GitHub during the work here.
+if [[ "$1" == cloud ]]; then for file in run jobs moved; do if [[ -s "$here/later/$file" ]]; then cp "$here/later/$file" "$here/$file"; fi; done; fi
 if [[ "$1" == cloud-upload ]]; then
     # The record must be there first.
     jq -e 'any(.[]; .context == "TestFlight upload (local)" and .state == "pending" and .description == "Build 42")' "$here/statuses" >/dev/null || exit 1
@@ -57,6 +59,7 @@ case "$*" in
     "api repos/example/app/actions/artifacts/8/zip") cat "$here/artifact.zip" ;;
     "api repos/example/app/actions/variables/MINIBOOK_BETA_DELIVERY_ENABLED --jq .value") cat "$here/enabled" ;;
     "api repos/example/app/statuses/$sha -f state="*" -f context=TestFlight upload (local) -f description=Build 42 --jq .id")
+        if [[ "$4" == state=success && -s "$here/marksfail" ]]; then echo "HTTP 502" >&2; exit 1; fi
         id="$(jq '([.[].id] | max // 100) + 1' "$here/statuses")"
         # Someone else was first.
         if [[ -s "$here/race" ]]; then rival=$((id - 50)); else rival=null; fi
@@ -127,6 +130,7 @@ cat > "$bin/swift" <<'FAKE'
 #!/bin/bash
 echo tested >> "$(dirname "$0")/built"
 if [[ -s "$(dirname "$0")/testsfail" ]]; then exit 1; fi
+if [[ -s "$(dirname "$0")/testschange" ]]; then echo changed > source; fi
 echo '✔ Test run with 1200 tests in 90 suites passed after 60.1 seconds.'
 FAKE
 printf '#!/bin/bash\necho "%s/Xcode.app/Contents/Developer"\n' "$work" > "$bin/xcode-select"
@@ -179,7 +183,7 @@ artifact() { cp "$1" "$bin/artifact.zip"; jq -nc --arg digest "sha256:$(shasum -
     '{artifacts: [{id: 8, expired: false, $digest, workflow_run: {head_sha: $sha}}]}' > "$bin/artifacts"; }
 # GitHub made and tested everything, and only the upload found no Mac.
 ready() {
-    clear outage moved race restarted uploadfails notesfail archivefails testsfail
+    clear outage moved race restarted uploadfails notesfail marksfail archivefails testsfail testschange later/run later/jobs later/moved
     echo 42 > "$bin/user"; echo "$commit" > "$bin/main"; echo true > "$bin/enabled"; echo '27.3 27C47' > "$bin/xcode"
     echo '[]' > "$bin/statuses"; echo '{"data": []}' > "$bin/apple"
     jq -nc --arg sha "$commit" '{id: 7, path: ".github/workflows/build.yml", event: "push", head_branch: "main", status: "completed",
@@ -242,9 +246,11 @@ ready; echo '27.4 27D50' > "$bin/xcode"; run "$prepared" cloud 7
 ready; cp "$work/other.zip" "$bin/artifact.zip"; refuse "SHA-256 differs"
 ready; artifact "$work/other.zip"; refuse "the archive is not build 42"
 ready; edit artifacts '.artifacts[0].expired = true'; refuse "no longer has it"
+ready; edit artifacts '.artifacts[0].workflow_run.head_sha = "other"'; refuse "no longer has it"
 ready; edit artifacts '.artifacts[0].digest = null'; refuse "no SHA-256"
 lost; turn_on archivefails; refuse "the archive failed"
 lost; turn_on testsfail; refuse "the package tests failed"
+lost; turn_on testschange; refuse "the checkout changed while it was tested"
 ready; for arguments in "" "--upload 7" "--upload" "7 8" "--send 7" "--upload x 7"; do
     # shellcheck disable=SC2086
     if Scripts/local-testflight.sh $arguments > /dev/null 2>&1; then fail "It accepted '$arguments'."; fi
@@ -255,6 +261,7 @@ github() {
     if GITHUB_REPOSITORY=example/app GITHUB_REPOSITORY_OWNER_ID=42 GITHUB_SHA="$commit" GITHUB_RUN_ID=7 GITHUB_RUN_NUMBER=39 GITHUB_RUN_ATTEMPT=3 \
         GITHUB_OUTPUT="$work/output" GITHUB_STEP_SUMMARY=/dev/null .github/scripts/check-upload.sh > "$work/log" 2>&1; then echo allowed; else sed 's/^::error:://' "$work/log"; fi
 }
+delivery() { GITHUB_REPOSITORY=example/app .github/scripts/local-upload.sh "$commit" 39; }
 spent() {
     [[ "$(github)" == *"used by a local upload"* ]] || fail "GitHub would upload the number again."
     CLAIMS="$1" refuse "already used by a local upload" --upload 42
@@ -263,10 +270,31 @@ spent() {
 ready; [[ "$(github)" == allowed ]] || fail "GitHub should be able to upload an unused number."
 run "Delivered build 42" "cloud cloud-upload" --upload 42 7; claims 2
 [[ "$(cat "$bin/noted")" == "1.2 42 lastbeta" ]] || fail "The notes were asked for as '$(cat "$bin/noted")'."
-[[ "$(GITHUB_REPOSITORY=example/app .github/scripts/local-upload.sh "$commit" 39)" == "delivered "* ]] || fail "The delivery was not recorded."
+[[ "$(delivery)" == "delivered "* ]] || fail "The delivery was not recorded."
 spent 2
 ready; turn_on uploadfails; run "Apple may have build 42" "cloud cloud-upload" --upload 42 7; claims 1; spent 1
-ready; turn_on notesfail; run "its notes were not verified" "cloud cloud-upload" --upload 42 7; claims 1; spent 1
+# The command it gives finishes the notes and then records them, without another upload.
+finish() { tail -1 "$work/log" > "$work/finish"; bash -e "$work/finish" > /dev/null; }
+ready; turn_on notesfail; run "Scripts/testflight-notes.sh 1.2 42 lastbeta && gh api " "cloud cloud-upload" --upload 42 7; claims 1
+grep -q "its notes were not verified" "$work/log" || fail "It did not say what went wrong."
+if finish; then fail "It finished without the notes."; fi
+claims 1; clear notesfail; finish; claims 2
+[[ "$(delivery)" == "delivered "* && "$(cat "$bin/noted")" == "1.2 42 lastbeta" ]] || fail "The command did not finish the delivery."
+[[ "$(paste -sd ' ' "$bin/signed")" == "cloud cloud-upload" ]] || fail "The command signed something."
+spent 2
+ready; turn_on marksfail; run "gh api " "cloud cloud-upload" --upload 42 7; claims 1
+clear marksfail; finish; [[ "$(delivery)" == "delivered "* ]] || fail "The command did not record the delivery."
+# GitHub changes during the work here, before anything is recorded.
+ready; turn_on later/moved; run "main has moved past run 7" cloud --upload 42 7; claims 0
+for name in checks "test"; do
+    ready; jq --arg name "$name" 'map(if .name == $name then .conclusion = "failure" else . end)' "$bin/jobs" > "$bin/later/jobs"
+    run "$name did not pass" cloud --upload 42 7; claims 0
+done
+# It makes an archive of its own, or another one.
+for before in lost ready; do
+    "$before"; jq '.run_attempt = 3' "$bin/run" > "$bin/later/run"; { attempt 1 cancelled cancelled; attempt 2 cancelled success "" r; attempt 3 success success r r; } | jq -sc . > "$bin/later/jobs"
+    run "was started again. Nothing was uploaded" cloud --upload 42 7; claims 0
+done
 # Another upload began at the same moment.
 ready; turn_on race; run "Nothing was uploaded" cloud --upload 42 7; spent 2
 ready; echo '.run_attempt = 3 | .status = "queued"' > "$bin/restarted"; run "has not ended" cloud --upload 42 7; claims 1
@@ -348,4 +376,12 @@ signed_in; plist '{}' > "$bin/teams"; sign "Sign in again under Xcode" "" cloud
 signed_in; plist '{"IDEProvisioningTeamByIdentifier": {"someone": [{"teamID": "ONE"}, {"teamID": "TWO"}]}}' > "$bin/teams"; sign "several teams" "" cloud
 MINIBOOK_DEVELOPMENT_TEAM=TEAM sign "Nothing was uploaded." export cloud
 signed_in; echo "Apple Development: Someone" > "$bin/authority"; sign "is not signed for TestFlight" export cloud-upload
+# entitled <entitlement> <value>
+entitled() { python3 -c 'import json, plistlib, sys
+path, key, value = sys.argv[1:]
+with open(path, "rb") as file: entitlements = plistlib.load(file)
+entitlements[key] = json.loads(value)
+with open(path, "wb") as file: plistlib.dump(entitlements, file)' "$bin/entitlements" "$1" "$2"; }
+signed_in; entitled beta-reports-active false; sign "is not signed for TestFlight" export cloud-upload
+signed_in; entitled com.apple.developer.team-identifier '"OTHER"'; sign "is not signed for the profile's team" export cloud-upload
 echo "Local TestFlight checks passed."

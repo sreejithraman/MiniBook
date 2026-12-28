@@ -37,7 +37,8 @@ check_unused() {
     why="$("$scripts/upload-unused.sh" "$run" "$attempt")" || fail "${why:-the attempts of run $run could not be checked}"
 }
 
-# Everything Build's upload job requires. Sets reuse if GitHub made the archive.
+# What Build's upload job requires, except that a dispatched run need not have asked to send its build.
+# Sets reuse if GitHub made the archive.
 check_run() {
     local main jobs all why used uploaded
     check_unused
@@ -92,8 +93,12 @@ fetch_archive() {
 
 sign() { TMPDIR="$work" Scripts/sign-archive.sh "$1" "$archive" --source "$work/source"; }
 
+# The run is still the one that was prepared: only another attempt can add an archive or replace it.
+same_run() { [[ "$attempt $reuse" == "$prepared" ]] || fail "run $run was started again. Nothing was uploaded"; }
+
 # Before the long work, and again before the upload.
 check_run
+prepared="$attempt $reuse"
 git fetch --quiet --no-tags --no-write-fetch-head origin "$commit" || fail "$commit can't be fetched"
 check_out "$commit"
 if [[ "$reuse" == true ]]; then
@@ -114,13 +119,13 @@ fi
 
 [[ "$(gh api "$api/actions/variables/MINIBOOK_BETA_DELIVERY_ENABLED" --jq .value)" == true ]] || fail "delivery is switched off"
 check_run
+same_run
 mark() { gh api "$api/statuses/$commit" -f state="$1" -f context="TestFlight upload (local)" -f description="Build $build" --jq .id; }
 # From here on the number is used. GitHub's upload job looks for this record; an attempt that started before
 # it shows here, and so does another copy of this script.
 claim="$(mark pending)" || fail "build $build could not be recorded as used. Nothing was uploaded"
 [[ "$claim" =~ ^[1-9][0-9]*$ ]] || fail "build $build could not be recorded as used. Nothing was uploaded"
 echo "==> Recorded build $build as used"
-claimed="$attempt"
 for wait in 2 5 10 0; do
     first="$("$scripts/local-upload.sh" "$commit" "$number")" || first=""
     if [[ -n "$first" ]]; then break; fi
@@ -128,12 +133,15 @@ for wait in 2 5 10 0; do
 done
 [[ "$first" == "used $claim" ]] || fail "another upload of build $build was recorded, or this one doesn't show. Nothing was uploaded"
 check_unused
-[[ "$attempt" == "$claimed" ]] || fail "run $run was started again. Nothing was uploaded"
+same_run
 
 sign cloud-upload || fail "the upload did not finish, but Apple may have build $build. Check App Store Connect. Don't upload this number again"
 last="$("$scripts/last-beta.sh" "$number")" || { last=""; echo "warning: could not find the last beta." >&2; }
+delivered="gh api $api/statuses/$commit -f state=success -f context='TestFlight upload (local)' -f description='Build $build' --jq .id"
 if ! (cd "$work/source" && Scripts/testflight-notes.sh "$marketing" "$build" ${last:+"$last"}); then
-    fail "build $build was uploaded, but its notes were not verified. From $commit, run Scripts/testflight-notes.sh $marketing $build${last:+ $last}"
+    fail "build $build was uploaded, but its notes were not verified. To finish, run this in a checkout of $commit:
+Scripts/testflight-notes.sh $marketing $build${last:+ $last} && $delivered"
 fi
-mark success >/dev/null || fail "build $build and its notes were delivered, but GitHub has no record of the notes"
+mark success >/dev/null || fail "build $build and its notes were delivered, but GitHub has no record of the notes. To finish, run:
+$delivered"
 echo "Delivered build $build."
