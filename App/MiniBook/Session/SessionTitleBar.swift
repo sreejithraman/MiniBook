@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import MiniBookKit
+import Observation
 import RemoteDesktopCore
 import SwiftUI
+import UIKit
 
 /// The computer's name and how the connection is. A tap tells the rest.
 struct SessionTitle: View {
@@ -92,43 +94,187 @@ struct TitlePanelShield: View {
 private struct PanelPresence: ViewModifier {
     let action: SessionTitleAction
     @Binding var panels: TitlePanelState<FilesMenu.Choice>
+    let taps: TitlePanelTaps
     let onClose: (FilesMenu.Choice?) -> Void
     @State private var opening: Int?
 
     func body(content: Content) -> some View {
         content
-            .onAppear { opening = panels.hasAppeared(action) }
+            .onAppear {
+                opening = panels.hasAppeared(action)
+                taps.hasComeUp(action, shown: panels.shown)
+            }
             .onDisappear { onClose(panels.hasGone(action, opening: opening)) }
     }
 }
 
+/// What UIKit does with the title bar's panels that ``TitlePanelState`` cannot tell.
+///
+/// One that is closed before it has come up stays presented without being seen, and then neither a key nor another panel
+/// gets through. So it comes up first.
+///
+/// A tap on another title's control closes the panel. UIKit presses that control a moment later, or not at all if a key comes
+/// in between. Until then no panel is on screen, and a key would go to the computer. So the next opens as the last closes.
+@MainActor @Observable
+final class TitlePanelTaps {
+    private struct Control { weak var view: UIView? }
+    @ObservationIgnored private var controls: [SessionTitleAction: Control] = [:]
+    @ObservationIgnored private weak var watcher: TouchWatcher?
+    @ObservationIgnored private var answered: (action: SessionTitleAction, at: TimeInterval)?
+    private(set) var comingUp: SessionTitleAction?
+
+    func open(_ action: SessionTitleAction) {
+        if comingUp == nil { comingUp = action }
+    }
+
+    func hasComeUp(_ action: SessionTitleAction, shown: SessionTitleAction?) {
+        guard comingUp == action else { return }
+        comingUp = shown == action ? nil : shown
+    }
+
+    func giveUp() { comingUp = nil }
+
+    /// A panel whose control has gone does not come up with the control's return.
+    func keepOnly(_ actions: Set<SessionTitleAction>) {
+        if let comingUp, !actions.contains(comingUp) { giveUp() }
+    }
+
+    func presents(_ action: SessionTitleAction, shown: SessionTitleAction?) -> Bool { (comingUp ?? shown) == action }
+
+    /// Asked once for each press. True for UIKit's own press of the control that a tap has already been answered for: the
+    /// panel can have been closed since. That press can also never come, so one after a new touch or three seconds later is another.
+    func isAnswered(_ action: SessionTitleAction) -> Bool {
+        watcher?.end = nil
+        guard let last = answered else { return false }
+        answered = nil
+        return last.action == action && ProcessInfo.processInfo.systemUptime - last.at < 3
+    }
+
+    fileprivate func add(_ view: UIView, for action: SessionTitleAction) {
+        controls[action] = Control(view: view)
+        guard let window = view.window, watcher?.view !== window else { return }
+        watcher.map { $0.view?.removeGestureRecognizer($0) }
+        let watcher = TouchWatcher()
+        watcher.began = { [weak self] in self?.answered = nil }
+        window.addGestureRecognizer(watcher)
+        self.watcher = watcher
+    }
+
+    /// The window outlives the session and its title bar.
+    fileprivate func remove(_ view: UIView, for action: SessionTitleAction) {
+        if controls[action]?.view === view { controls[action] = nil }
+        guard !controls.values.contains(where: { $0.view?.window != nil }) else { return }
+        watcher.map { $0.view?.removeGestureRecognizer($0) }
+        watcher = nil
+    }
+
+    /// Asked once for each tap.
+    fileprivate func takeControl() -> SessionTitleAction? {
+        guard let watcher, let point = watcher.end else { return nil }
+        watcher.end = nil
+        let tapped = controls.first { _, control in
+            guard let view = control.view, view.window === watcher.view else { return false }
+            let frame = view.convert(view.bounds, to: nil)
+            // As far as a finger reaches a small control.
+            return frame.insetBy(dx: min(0, (frame.width - 44) / 2), dy: min(0, (frame.height - 44) / 2)).contains(point)
+        }?.key
+        answered = tapped.map { ($0, ProcessInfo.processInfo.systemUptime) }
+        return tapped
+    }
+
+    /// Sees where a touch beside what is presented ends, and leaves it to whoever else wants it.
+    fileprivate final class TouchWatcher: UIGestureRecognizer {
+        var end: CGPoint?
+        var began: () -> Void = {}
+
+        init() {
+            super.init(target: nil, action: nil)
+            cancelsTouchesInView = false
+            delaysTouchesEnded = false
+        }
+
+        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+            end = nil
+            began()
+        }
+
+        override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+            if let point = touches.first?.location(in: nil), event.allTouches?.count == 1, !isOnPanel(point) { end = point }
+            state = .failed
+        }
+
+        override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { state = .failed }
+        override func canPrevent(_ other: UIGestureRecognizer) -> Bool { false }
+        override func canBePrevented(by other: UIGestureRecognizer) -> Bool { false }
+
+        /// Displays and Files cover the middle title.
+        private func isOnPanel(_ point: CGPoint) -> Bool {
+            guard let first = (view as? UIWindow)?.rootViewController else { return false }
+            let top = sequence(first: first, next: \.presentedViewController).reduce(first) { $1 }
+            return top.view.convert(top.view.bounds, to: nil).contains(point)
+        }
+    }
+}
+
+private struct TitleControlProbe: UIViewRepresentable {
+    let action: SessionTitleAction
+    let taps: TitlePanelTaps
+
+    final class Probe: UIView {
+        var moved: (UIView) -> Void = { _ in }
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            moved(self)
+        }
+    }
+
+    func makeUIView(context: Context) -> Probe {
+        let view = Probe()
+        view.isUserInteractionEnabled = false
+        view.moved = { [taps, action] in
+            if $0.window == nil { taps.remove($0, for: action) } else { taps.add($0, for: action) }
+        }
+        return view
+    }
+
+    func updateUIView(_ view: Probe, context: Context) {}
+}
+
 extension View {
-    /// Opens one of the title bar's panels from its control, unless ``SwiftUI/View/titlePanelSheet`` does.
+    /// Opens one of the title bar's panels from its control, unless ``SwiftUI/View/titlePanelSheet`` does. `onSwitch`: the
+    /// tap that closed it was on another one's control.
     func titlePanel(
-        _ action: SessionTitleAction, in panels: Binding<TitlePanelState<FilesMenu.Choice>>, isSheet: Bool, onClose: @escaping (FilesMenu.Choice?) -> Void,
+        _ action: SessionTitleAction, in panels: Binding<TitlePanelState<FilesMenu.Choice>>, isSheet: Bool, taps: TitlePanelTaps,
+        onSwitch: @escaping (SessionTitleAction) -> Void, onClose: @escaping (FilesMenu.Choice?) -> Void,
         @ViewBuilder content: @escaping () -> some View
     ) -> some View {
-        popover(isPresented: Binding(get: { !isSheet && panels.wrappedValue.shown == action }, set: { if !$0, panels.wrappedValue.shown == action { panels.wrappedValue.close() } })) {
+        background { TitleControlProbe(action: action, taps: taps) }
+        .popover(isPresented: Binding(get: { !isSheet && taps.presents(action, shown: panels.wrappedValue.shown) }, set: { isShown in
+            guard !isShown, panels.wrappedValue.shown == action else { return }
+            panels.wrappedValue.close()
+            // A tap on its own control only closes it.
+            if let tapped = taps.takeControl(), tapped != action { onSwitch(tapped) }
+        })) {
             ScrollIfNeeded { content() }
                 .frame(width: 320)
                 .presentationCompactAdaptation(.popover)
                 .sessionPanelBackground()
-                .modifier(PanelPresence(action: action, panels: panels, onClose: onClose))
+                .modifier(PanelPresence(action: action, panels: panels, taps: taps, onClose: onClose))
         }
     }
 
     /// The panels as sheets, for text too large for a popover on a small screen. Decided for the whole screen: the
     /// bar limits the text size, so its controls cannot tell.
     func titlePanelSheet(
-        in panels: Binding<TitlePanelState<FilesMenu.Choice>>, isSheet: Bool, onClose: @escaping (FilesMenu.Choice?) -> Void,
+        in panels: Binding<TitlePanelState<FilesMenu.Choice>>, isSheet: Bool, taps: TitlePanelTaps, onClose: @escaping (FilesMenu.Choice?) -> Void,
         @ViewBuilder content: @escaping (SessionTitleAction) -> some View
     ) -> some View {
-        sheet(item: Binding(get: { isSheet ? panels.wrappedValue.shown : nil }, set: { if $0 == nil { panels.wrappedValue.close() } })) { action in
+        sheet(item: Binding(get: { isSheet ? taps.comingUp ?? panels.wrappedValue.shown : nil }, set: { if $0 == nil { panels.wrappedValue.close() } })) { action in
             ScrollView { content(action).padding(.top, 16) }
                 .sessionPanelBackground()
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
-                .modifier(PanelPresence(action: action, panels: panels, onClose: onClose))
+                .modifier(PanelPresence(action: action, panels: panels, taps: taps, onClose: onClose))
         }
     }
 }

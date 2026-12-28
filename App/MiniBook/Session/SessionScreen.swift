@@ -20,6 +20,7 @@ struct SessionScreen: View {
     @Environment(\.dynamicTypeSize) private var textSize
     @State private var haptics = GestureHaptics()
     @State private var titlePanels = TitlePanelState<FilesMenu.Choice>()
+    @State private var titlePanelTaps = TitlePanelTaps()
     @State private var filesEntry = FilesSheet.Entry.command
     @State private var sender = FileSender()
 
@@ -72,16 +73,16 @@ struct SessionScreen: View {
         }
         .background { TransferAnnouncer(session: session) }
 
-        .titlePanelSheet(in: $titlePanels, isSheet: showsPanelsAsSheets, onClose: panelClosed) { panel($0) }
-        .sheet(item: session.promptForSheet(inFiles: false)) { pending in
+        .titlePanelSheet(in: $titlePanels, isSheet: showsPanelsAsSheets, taps: titlePanelTaps, onClose: panelClosed) { panel($0) }
+        .sheet(item: afterPanels(session.promptForSheet(inFiles: false))) { pending in
             PromptSheet(pending: pending, broker: session.prompts, computerName: session.title)
                 .sessionSheetAppearance(userColorScheme, hidesStatusBar: ownsTheScreen)
         }
-        .sheet(item: Binding(get: { session.windowSetup }, set: { if $0 == nil { session.cancelWindowSetup() } })) { setup in
+        .sheet(item: afterPanels(Binding(get: { session.windowSetup }, set: { if $0 == nil { session.cancelWindowSetup() } }))) { setup in
             WindowSetupSheet(setup: setup, session: session)
                 .sessionSheetAppearance(userColorScheme, hidesStatusBar: ownsTheScreen)
         }
-        .sheet(isPresented: Binding(get: { session.uiState.isFilesPresented }, set: { session.setFilesPresented($0) })) {
+        .sheet(isPresented: Binding(get: { session.uiState.isFilesPresented && !titlePanels.isPresented }, set: { session.setFilesPresented($0) })) {
             FilesSheet(session: session, entry: filesEntry)
                 .sessionSheetAppearance(userColorScheme, hidesStatusBar: ownsTheScreen)
         }
@@ -91,19 +92,23 @@ struct SessionScreen: View {
         .onChange(of: session.uiState.isFilesPresented) { _, isPresented in
             if !isPresented { filesEntry = .command }
         }
-        // Keys stay here from the panel to the picker it leads to, and what that says of a file it cannot read.
-        .onChange(of: titlePanels.isPresented || sender.isPresenting) { _, isOpen in
-            session.setLocalPanelOpen(isOpen) { titlePanels.dismiss() }
+        // Keys stay here from the panel to the sheet or the picker it leads to, and what that says of a file it cannot read.
+        .onChange(of: keepsKeysHere) { updateKeyGate() }
+        .task(id: titlePanelTaps.comingUp) {
+            guard titlePanelTaps.comingUp != nil, (try? await Task.sleep(for: .seconds(3))) != nil else { return }
+            // It never will. If it was closed meanwhile, nothing says that it has gone.
+            titlePanelTaps.giveUp()
+            if titlePanels.shown == nil { titlePanels.keepOnly([]) }
         }
         // A panel goes with the control it belongs to: the desktop or a display was lost, or the title is hidden.
-        .onChange(of: session.titleActions(isCompactHeight: verticalSizeClass == .compact)) { _, actions in
+        .onChange(of: titleActions) { _, actions in
             titlePanels.keepOnly(actions)
+            titlePanelTaps.keepOnly(actions)
         }
-        // A question has fields of its own to type in.
-        .onChange(of: session.prompts.pending?.id) { _, question in
-            if question != nil { titlePanels.close() }
+        .onChange(of: hasSheet) { _, hasSheet in
+            if hasSheet { titlePanels.close() }
         }
-        .sheet(item: Binding(get: { session.uiState.presentedTool }, set: { session.setPresentedTool($0) })) { tool in
+        .sheet(item: afterPanels(Binding(get: { session.uiState.presentedTool }, set: { session.setPresentedTool($0) }))) { tool in
             Group {
                 switch tool {
                 case .composeText: ComposeTextSheet(session: session)
@@ -165,17 +170,17 @@ struct SessionScreen: View {
     private var titleBar: some ToolbarContent {
         if session.offersDisplays {
             ToolbarItem(placement: .topBarLeading) {
-                DisplaysTitleButton(session: session) { openPanel(.displays) }
-                    .titlePanel(.displays, in: $titlePanels, isSheet: showsPanelsAsSheets, onClose: panelClosed) { panel(.displays) }
+                DisplaysTitleButton(session: session) { press(.displays) }
+                    .titlePanel(.displays, in: $titlePanels, isSheet: showsPanelsAsSheets, taps: titlePanelTaps, onSwitch: openPanel, onClose: panelClosed) { panel(.displays) }
             }
         }
         ToolbarItem(placement: .principal) {
-            SessionTitle(session: session) { openPanel(.connection) }
-                .titlePanel(.connection, in: $titlePanels, isSheet: showsPanelsAsSheets, onClose: panelClosed) { panel(.connection) }
+            SessionTitle(session: session) { press(.connection) }
+                .titlePanel(.connection, in: $titlePanels, isSheet: showsPanelsAsSheets, taps: titlePanelTaps, onSwitch: openPanel, onClose: panelClosed) { panel(.connection) }
         }
         ToolbarItem(placement: .topBarTrailing) {
-            FilesTitleButton(session: session) { openPanel(.files) }
-                .titlePanel(.files, in: $titlePanels, isSheet: showsPanelsAsSheets, onClose: panelClosed) { panel(.files) }
+            FilesTitleButton(session: session) { press(.files) }
+                .titlePanel(.files, in: $titlePanels, isSheet: showsPanelsAsSheets, taps: titlePanelTaps, onSwitch: openPanel, onClose: panelClosed) { panel(.files) }
         }
     }
 
@@ -188,10 +193,38 @@ struct SessionScreen: View {
         }
     }
 
+    private func press(_ action: SessionTitleAction) {
+        if !titlePanelTaps.isAnswered(action) { openPanel(action) }
+    }
+
+    private var titleActions: Set<SessionTitleAction> { session.titleActions(isCompactHeight: verticalSizeClass == .compact) }
+
     private func openPanel(_ action: SessionTitleAction) {
+        // The press can come after its control has gone, or a sheet has been asked for.
+        guard titleActions.contains(action), !hasSheet else { return }
         // A press or drag under way ends. A locked modifier stays as it is.
         session.cancelGestures()
         titlePanels.open(action)
+        titlePanelTaps.open(action)
+        // Before the next key, which can come before the next update. Checked again then: the panel can have gone by that time.
+        updateKeyGate()
+        DispatchQueue.main.async { updateKeyGate() }
+    }
+
+    /// A question, a tool or Files, on screen or waiting for the title's panel to go.
+    private var hasSheet: Bool {
+        session.prompts.pending != nil || session.windowSetup != nil || session.uiState.isFilesPresented || session.uiState.presentedTool != nil
+    }
+
+    /// A sheet that is asked for while a panel is on screen would never come.
+    private func afterPanels<Item>(_ item: Binding<Item?>) -> Binding<Item?> {
+        Binding(get: { titlePanels.isPresented ? nil : item.wrappedValue }, set: { item.wrappedValue = $0 })
+    }
+
+    private var keepsKeysHere: Bool { titlePanels.isPresented || hasSheet || sender.isPresenting }
+
+    private func updateKeyGate() {
+        session.setLocalPanelOpen(keepsKeysHere) { titlePanels.dismiss() }
     }
 
     private func panelClosed(_ choice: FilesMenu.Choice?) {
