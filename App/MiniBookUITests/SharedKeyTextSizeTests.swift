@@ -21,10 +21,12 @@ final class SharedKeyTextSizeTests: XCTestCase {
         add(kept)
         let image = try XCTUnwrap(picture.image.cgImage), (width, height) = (image.width, image.height)
         var pixels = [UInt8](repeating: 0, count: width * height)
-        let context = try XCTUnwrap(CGContext(data: &pixels, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
-                                              space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
-        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-        context.flush()
+        try pixels.withUnsafeMutableBytes { buffer in
+            let context = try XCTUnwrap(CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
+                                                  space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            context.flush()
+        }
         return Look(size: key.frame.size, ink: Double(pixels.count { $0 > 140 }) / Double(pixels.count))
     }
 
