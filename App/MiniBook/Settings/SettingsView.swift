@@ -10,15 +10,21 @@ struct LaptopKeyboardSettings: DynamicProperty {
     @AppStorage("keyboard.characterPreview") var previews = true
     @AppStorage("keyboard.haptics") var haptics = true
     @AppStorage("keyboard.clicks") var clicks = false
+
+    var isDefault: Bool { previews && haptics && !clicks }
+
+    func reset() { (previews, haptics, clicks) = (true, true, false) }
 }
 
 /// App-wide settings: input, the clipboard, the app's icon, and the licences of what it is built from.
+/// They apply as they are changed.
 struct SettingsView: View {
     let environment: AppEnvironment
     @Environment(\.dismiss) private var dismiss
 
     private var keyboard = LaptopKeyboardSettings()
     @State private var preferences = SessionPreferences()
+    @State private var confirmsReset = false
 
     private var version: String {
         let info = Bundle.main.infoDictionary
@@ -40,8 +46,12 @@ struct SettingsView: View {
                     Toggle("Natural Scrolling", isOn: $preferences.naturalScrolling)
                         .accessibilityIdentifier("natural-scrolling")
                     VStack(alignment: .leading) {
-                        // The slider says its own name; this one is for the eye.
-                        Text("Trackpad Speed").accessibilityHidden(true)
+                        // The slider says its own name and value; these are for the eye, and one above
+                        // the other at the largest text sizes.
+                        LabeledContent("Trackpad Speed") {
+                            Text(preferences.pointerSpeed, format: .percent.precision(.fractionLength(0))).monospacedDigit()
+                        }
+                        .accessibilityHidden(true)
                         Slider(value: $preferences.pointerSpeed, in: SessionPreferences.pointerSpeedRange, step: 0.25) {
                             Text("Trackpad Speed")
                         } minimumValueLabel: {
@@ -49,10 +59,10 @@ struct SettingsView: View {
                         } maximumValueLabel: {
                             Image(systemName: "hare").accessibilityLabel("Fast")
                         }
-                        .accessibilityValue(preferences.pointerSpeed.formatted(.percent))
+                        .accessibilityValue(preferences.pointerSpeed.formatted(.percent.precision(.fractionLength(0))))
+                        .accessibilityIdentifier("trackpad-speed")
                     }
                     VStack(alignment: .leading) {
-                        // One above the other at the largest text sizes.
                         LabeledContent("Pointer Momentum") {
                             Text(preferences.pointerMomentum, format: .percent.precision(.fractionLength(0))).monospacedDigit()
                         }
@@ -83,6 +93,8 @@ struct SettingsView: View {
                     .accessibilityIdentifier("clipboard-mode")
                 } header: {
                     Text("Clipboard Sharing")
+                } footer: {
+                    Text(preferences.clipboardMode.explanation)
                 }
                 if PictureInPictureCoordinator.isSupported {
                     Section {
@@ -137,6 +149,24 @@ struct SettingsView: View {
                         Label("Licences", systemImage: "doc.text")
                     }
                 }
+                Section {
+                    Button("Reset to Defaults") { confirmsReset = true }
+                        .disabled(isDefault)
+                        .accessibilityIdentifier("reset-settings")
+                } footer: {
+                    Text(isDefault ? "Settings are at their defaults." : Self.resetScope)
+                }
+            }
+            .formLayout()
+            .alert("Reset MiniBook’s Settings?", isPresented: $confirmsReset) {
+                Button("Cancel", role: .cancel) {}
+                Button("Reset", role: .destructive, action: reset)
+            } message: {
+                if preferences.clipboardMode == .off {
+                    Text("Clipboard sharing will resume, and copies from the computer will arrive automatically. Your saved computers, passwords, SSH keys, app icon and toolbars won’t change.")
+                } else {
+                    Text(Self.resetScope)
+                }
             }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
@@ -149,15 +179,29 @@ struct SettingsView: View {
             .onChange(of: preferences) { _, new in
                 // Only the input settings are this screen's; the rest is written by sessions.
                 var stored = SessionPreferences(defaults: environment.defaults)
-                stored.defaultInputPanel = new.defaultInputPanel
-                stored.naturalScrolling = new.naturalScrolling
-                stored.pointerSpeed = new.pointerSpeed
-                stored.pointerMomentum = new.pointerMomentum
-                stored.secondaryDisplayEdge = new.secondaryDisplayEdge
-                stored.clipboardMode = new.clipboardMode
-                stored.startsPictureInPicture = new.startsPictureInPicture
+                stored.takeSettings(from: new)
                 stored.save(to: environment.defaults)
             }
+        }
+    }
+
+    private static let resetScope: LocalizedStringKey = "Your saved computers, passwords, SSH keys, app icon and toolbars won’t change."
+
+    private var isDefault: Bool { preferences.hasDefaultSettings && keyboard.isDefault }
+
+    private func reset() {
+        preferences.resetSettings()
+        keyboard.reset()
+        AccessibilityNotification.Announcement(String(localized: "Settings are at their defaults.")).post()
+    }
+}
+
+private extension ClipboardMode {
+    var explanation: LocalizedStringKey {
+        switch self {
+        case .explicit: "Copies from the computer arrive automatically. This device sends only when you paste."
+        case .automatic: "Copies from the computer arrive automatically. This device sends automatically on encrypted connections. Otherwise, paste to send."
+        case .off: "Nothing is shared in either direction, even for computers with Share Clipboard turned on."
         }
     }
 }
@@ -175,13 +219,15 @@ struct LicencesView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 Text("MiniBook is free software under the GNU General Public License, version 3 or later. It comes with no warranty.")
-                Text(notice)
-                    .font(.footnote.monospaced())
-                    .textSelection(.enabled)
+                // In lines of its own length: in a proportional font most fit across an iPhone.
+                Text(verbatim: notice)
+                    .font(.footnote)
                     .accessibilityIdentifier("software-notices")
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .textSelection(.enabled)
+            .frame(maxWidth: 560, alignment: .leading)
             .padding()
+            .frame(maxWidth: .infinity)
         }
         .navigationTitle("Licences")
         .navigationBarTitleDisplayMode(.inline)

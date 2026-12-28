@@ -41,6 +41,77 @@ final class ComputerEditorTests: XCTestCase {
         XCTAssertFalse(app.buttons[identifier].exists)
     }
 
+    /// What is typed on the SSH page is part of the editor's draft. A tunnel hides the away address and gives
+    /// it back when it is turned off.
+    @MainActor
+    func testTheSSHPageKeepsTheDraft() throws {
+        let app = XCUIApplication.minibook()
+        edit("Studio Mac", in: app)
+        app.buttons["Connection"].waitToExist().tap()
+        let away = app.textFields["away-address"].waitToExist()
+        away.tap()
+        away.typeText("studio.example.ts.net")
+        app.buttons["Connection"].tap()
+        XCTAssertTrue(away.waitForExistence(timeout: 5), "it moves below the address")
+
+        openSSH(in: app)
+        flip(app.switches["use-ssh-tunnel"].waitToExist())
+        app.textFields["ssh-server"].tap()
+        app.textFields["ssh-server"].typeText("gateway.example.com")
+        let port = app.textFields["ssh-port"]
+        port.tap()
+        port.typeText("70000")
+        XCTAssertEqual(port.value as? String, "70000, Invalid")
+        XCTAssertTrue(app.staticTexts["Enter a port from 1 to 65535."].exists)
+        app.navigationBars["SSH"].buttons.firstMatch.tap()
+
+        XCTAssertFalse(app.titleBarButton("Save").isEnabled)
+        XCTAssertFalse(away.exists, "a tunnel doesn’t use it")
+        openSSH(in: app)
+        XCTAssertEqual(app.textFields["ssh-server"].waitToExist().value as? String, "gateway.example.com")
+        // At its end: a tap in the middle puts the insertion point before the text, which is trailing.
+        port.coordinate(withNormalizedOffset: CGVector(dx: 0.99, dy: 0.5)).tap()
+        port.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 5) + "2222")
+        XCTAssertEqual(port.value as? String, "2222")
+        flip(app.switches["use-ssh-tunnel"])
+        app.navigationBars["SSH"].buttons.firstMatch.tap()
+        XCTAssertEqual(away.waitToExist().value as? String, "studio.example.ts.net")
+        XCTAssertTrue(app.titleBarButton("Save").isEnabled)
+    }
+
+    @MainActor
+    func testDeletingNamesTheComputerAndCanBeCancelled() {
+        let app = XCUIApplication.minibook()
+        edit("Studio Mac", in: app)
+        let delete = app.buttons["Delete Computer"]
+        for _ in 0..<6 where !delete.exists || !delete.isHittable { app.swipeUp() }
+        delete.waitToExist().tap()
+        let alert = app.alerts["Delete “Studio Mac”?"].waitToExist()
+        alert.buttons["Cancel"].tap()
+        XCTAssertTrue(alert.waitForNonExistence(timeout: 5))
+        app.titleBarButton("Cancel").tap()
+        app.buttons["computer-Studio Mac"].waitToExist()
+    }
+
+    @MainActor
+    private func edit(_ name: String, in app: XCUIApplication) {
+        app.buttons["computer-\(name)"].waitToExist().press(until: app.buttons["Edit"]).tap()
+        app.textFields["address"].waitToExist()
+    }
+
+    @MainActor
+    private func openSSH(in app: XCUIApplication) {
+        let ssh = app.buttons["ssh-settings"]
+        for _ in 0..<4 where !ssh.waitForExistence(timeout: 1) || !ssh.isHittable { app.swipeUp() }
+        ssh.waitToExist().tap()
+    }
+
+    /// Taps a switch where its control is: tapping a form row's title does not toggle it.
+    @MainActor
+    private func flip(_ toggle: XCUIElement) {
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+    }
+
     /// A user name and a password saved in one window stay when an editor that was open in another
     /// all along saves a new name.
     @MainActor
