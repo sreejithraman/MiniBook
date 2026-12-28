@@ -503,6 +503,7 @@ public final class MacDesk: Desk {
     func connect(_ shell: (any SSHSessionHandle)?) {
         line?.iconFetch?.cancel()
         line = shell.map { Line($0) }
+        connection = line.map { _ in UUID() }
         state = nil
         hasReplied = false
         hasMapReply = false
@@ -736,6 +737,45 @@ public final class MacDesk: Desk {
         state = nil
         // Nobody misses what is not on screen. Whoever looks next finds out again.
         if isWatched, loss == .closed || line.isSuspect { onConnectionLost?(loss, line.hasAnswered) }
+    }
+
+    // MARK: The front window
+
+    /// The app in front and the windows on screen, as the Mac tells them now.
+    struct Front: Sendable {
+        var app: MacState.App.ID
+        var map: MacMap
+    }
+
+    /// The connection there is to ask over. Another after a reconnect.
+    private(set) var connection: UUID?
+
+    /// Asks over the connection there is, whether or not a view shows the apps, and changes nothing that one would
+    /// show. Waits for what is on its way there and for windows to come to rest, but not longer than `patience` in
+    /// all, and goes on only while it `isWanted`. `nil` without a clear answer: what was known before is no answer.
+    func front(within patience: Duration, while isWanted: () -> Bool) async -> Front? {
+        guard let line else { return nil }
+        let end = clock.uptime + patience / .seconds(1)
+        var left: Duration { .seconds(end - clock.uptime) }
+        func isOn() -> Bool { line === self.line && !isPaused && !isGoingToSleep && !Task.isCancelled && isWanted() && left > .zero }
+        while isOn() {
+            if !isChangingApps {
+                let moves = line.moves
+                guard case .output(let apps) = await reply(to: .look, on: line, within: left, isExtra: true), isOn(),
+                      let app = MacCommand.state(from: apps)?.frontApp,
+                      // Documented calls tell it all, and each display's own.
+                      case .output(let windows) = await reply(to: .map(everySpace: false), on: line, within: left), isOn() else { return nil }
+                if line.moves == moves, !isChangingApps {
+                    switch MacMap.reading(from: windows) {
+                    case .map(let map): return Front(app: app, map: map)
+                    case .unusable: return nil
+                    case .moving: break
+                    }
+                }
+            }
+            try? await clock.sleep(for: min(Self.movingDelay, max(left, .zero)))
+        }
+        return nil
     }
 
     // MARK: Spaces
@@ -1126,14 +1166,14 @@ public final class MacDesk: Desk {
 
     /// Never waits longer than ``patience``, even for a command that ignores being cancelled. Icons,
     /// slow to draw and asked for one batch at a time, have ``iconPatience``. They and the Spaces hold
-    /// up nothing else.
-    private func reply(to command: MacCommand, on line: Line, within patience: Duration = MacDesk.patience) async -> Reply {
+    /// up nothing else, and neither does one that is `isExtra`.
+    private func reply(to command: MacCommand, on line: Line, within patience: Duration = MacDesk.patience, isExtra: Bool = false) async -> Reply {
         // Another would only wait behind it.
         guard line.overdue == 0 else { return .none(.silent) }
         let isIcons = if case .icons = command { true } else { false }
         let holdsUpNothing = switch command {
         case .icons, .map, .point, .steps, .console: true
-        default: false
+        default: isExtra
         }
         let (replies, reply) = AsyncStream<Reply>.makeStream()
         let clock = clock

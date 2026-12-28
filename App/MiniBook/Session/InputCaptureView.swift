@@ -561,7 +561,9 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
 
     /// As far up as the keyboard was. With a hardware keyboard there may have been only its row.
     private var trackpadReach: CGFloat {
-        keyboardReach[ViewSize(width: bounds.width, height: bounds.height)] ?? KeyboardAccessoryView.height + (isCompact ? SharedKeyRow.height : 0) + min(max(bounds.height * 0.42, 180), 380)
+        let window = ViewSize(width: bounds.width, height: bounds.height)
+        if isCompact, let session { return session.uiState.keyboardReaches.reach(in: window, bottomInset: bottomInset) }
+        return keyboardReach[window] ?? KeyboardAccessoryView.height + min(max(bounds.height * 0.42, 180), 380)
     }
 
     /// Where the bar of Mac keys is on screen, in this view.
@@ -583,12 +585,11 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
     }
 
     /// A phone upright: too narrow for every key on one bar.
-    private var isCompact: Bool { traitCollection.userInterfaceIdiom == .phone && bounds.width > 0 && bounds.width < 492 }
+    private var isCompact: Bool { traitCollection.userInterfaceIdiom == .phone && SharedKeyLayout.isCompact(width: bounds.width) }
+    private var bottomInset: CGFloat { window?.safeAreaInsets.bottom ?? 0 }
     /// The keyboard has a row for them. The trackpad has two of them on it, and the rest of the row.
     private var hasKeyRow: Bool { isCompact && !showsTrackpad }
     private var accessoryHeight: CGFloat { KeyboardAccessoryView.height + (hasKeyRow ? SharedKeyRow.height : 0) }
-    /// From the top of the keyboard's bar to where a panel starts whose toolbar floats at the same height.
-    private static let toolbarRise: CGFloat = 56
 
     private func updateKeyRow() {
         accessory?.hasRow = hasKeyRow
@@ -704,8 +705,13 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
         let reach = max(0, bounds.maxY - top)
         if notification.name == UIResponder.keyboardDidChangeFrameNotification, showsSoftwareKeyboard, isFirstResponder,
            keyboard.maxY >= bounds.maxY - 1, reach >= accessoryHeight + 160 {
-            keyboardReach[ViewSize(width: bounds.width, height: bounds.height)] = reach
-            session?.setKeyboardPanelReach(isCompact ? reach - Self.toolbarRise : nil)
+            let size = ViewSize(width: bounds.width, height: bounds.height)
+            if !isCompact {
+                keyboardReach[size] = reach
+            } else if accessory?.hasRow == true, abs(keyboard.width - bounds.width) <= 1 {
+                // Not one still turning with the phone.
+                session?.noteKeyboardReach(reach, in: size, bottomInset: bottomInset)
+            }
         }
         session?.setKeyboardOverlap(reach)
     }
@@ -755,7 +761,8 @@ final class KeyboardAccessoryStack: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        bar.frame = CGRect(x: 0, y: 0, width: bounds.width, height: KeyboardAccessoryView.height)
+        // Over the row, exactly as high as the toolbar over the trackpad.
+        bar.frame = CGRect(x: 0, y: hasRow ? -1 : 0, width: bounds.width, height: KeyboardAccessoryView.height)
         let insets = KeyboardAccessoryView.insets(of: self, session: session)
         row.view.frame = CGRect(x: insets.left, y: KeyboardAccessoryView.height, width: max(0, bounds.width - insets.left - insets.right), height: SharedKeyRow.height)
     }

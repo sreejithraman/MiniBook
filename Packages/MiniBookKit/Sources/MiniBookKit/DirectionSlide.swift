@@ -63,11 +63,6 @@ extension SessionModel {
         if uiState.isArrowPadShown != shown { uiState.isArrowPadShown = shown }
     }
 
-    /// See ``SessionUIState/keyboardPanelReach``.
-    public func setKeyboardPanelReach(_ reach: Double?) {
-        if uiState.keyboardPanelReach != reach { uiState.keyboardPanelReach = reach }
-    }
-
     /// See ``SessionUIState/hasSharedKeys``.
     public func setSharedKeys(_ shown: Bool) {
         if uiState.hasSharedKeys != shown { uiState.hasSharedKeys = shown }

@@ -66,6 +66,10 @@ struct InputPanelStore: Sendable, Hashable {
         box?.defaults.set(panel.rawValue, forKey: key(context))
     }
 
+    private static let reachesKey = "session.keyboardReaches"
+    var reaches: KeyboardReaches { KeyboardReaches(saved: box?.defaults.array(forKey: Self.reachesKey) as? [[Double]] ?? []) }
+    func keep(_ reaches: KeyboardReaches) { box?.defaults.set(reaches.saved, forKey: Self.reachesKey) }
+
     /// The panel to come back to, which ``SessionPreferences/save(to:)`` keeps saving meanwhile.
     func hold(_ panel: InputPanel?) { box?.defaults.set(panel?.rawValue, forKey: Self.heldPanelKey) }
 }

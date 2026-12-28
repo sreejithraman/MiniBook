@@ -423,8 +423,12 @@ public final class SessionUIState {
     /// The keyboard has Escape, Tab, the direction key, Shift and Paste in a row of their own below its bar, or the
     /// trackpad in its place has the last two. The bar need not have them too.
     public internal(set) var hasSharedKeys = false
-    /// How far up a panel goes for its toolbar to float where the keyboard's bar is, once a phone's keyboard has shown.
-    public internal(set) var keyboardPanelReach: Double?
+    /// How far up a phone's keyboard goes, on this device.
+    public internal(set) var keyboardReaches: KeyboardReaches
+    /// The last look for the front window to zoom to.
+    var windowZoomCheck: WindowZoomCheck?
+    /// How often a zoom to it was asked for. A later one takes the place of one still looking.
+    @ObservationIgnored var windowZooms = 0
     public internal(set) var accessoryPage: AccessoryPage = .keys
     public internal(set) var isFilesPresented = false
     public internal(set) var presentedTool: SessionTool?
@@ -438,6 +442,7 @@ public final class SessionUIState {
         inputPanel = preferences.inputPanel
         standardPanel = preferences.inputPanel
         panelStore = preferences.panelStore
+        keyboardReaches = preferences.panelStore.reaches
         isFullScreen = preferences.isFullScreen
         areControlsCollapsed = preferences.areControlsCollapsed
         controlStripPosition = preferences.controlStripPosition

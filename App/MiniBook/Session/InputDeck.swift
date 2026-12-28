@@ -35,10 +35,7 @@ struct InputDeck: View {
             let width = DeckLayout.sidePanelWidth(in: size, bookFold: bookFold, preferred: session.uiState.sidePanelWidth,
                                                    showsMap: session.deckPage?.isAboveTrackpad == true).map { CGFloat($0) }
             let showsMap = session.deckPage?.isAboveTrackpad == true
-            let usual = DeckLayout.panelHeight(availableHeight: size.height, showsMap: showsMap)
-            // As tall as makes the toolbar stay where the keyboard has it.
-            let asKeyboard = session.uiState.keyboardPanelReach.map { $0 - proxy.safeAreaInsets.bottom }
-            let height = width == nil ? CGFloat(asKeyboard.map { min(max($0, showsMap ? usual : 200), size.height * 0.62) } ?? usual) : nil
+            let height = width == nil ? CGFloat(panelHeight(in: proxy, showsMap: showsMap)) : nil
             let alignment: Alignment = width == nil ? .bottom : .trailing
             let overlap = EdgeInsets(top: 0, leading: 0, bottom: height.map { $0 + proxy.safeAreaInsets.bottom } ?? 0,
                                      trailing: width.map { $0 + (division?.width ?? 0) + proxy.safeAreaInsets.trailing } ?? 0)
@@ -121,6 +118,17 @@ private struct InputContext: Equatable {
 }
 
 private extension InputDeck {
+    /// On a phone held upright, as tall as makes the toolbar stay where the keyboard has it.
+    func panelHeight(in proxy: GeometryProxy, showsMap: Bool) -> Double {
+        let insets = proxy.safeAreaInsets, size = proxy.size
+        let window = ViewSize(width: size.width + insets.leading + insets.trailing, height: size.height + insets.top + insets.bottom)
+        guard UIDevice.current.userInterfaceIdiom == .phone, SharedKeyLayout.isCompact(width: window.width) else {
+            return DeckLayout.panelHeight(availableHeight: size.height, showsMap: showsMap)
+        }
+        let reach = session.uiState.keyboardReaches.reach(in: window, bottomInset: insets.bottom)
+        return DeckLayout.panelHeight(asKeyboardUpTo: reach, bottomInset: insets.bottom, availableHeight: size.height, showsMap: showsMap)
+    }
+
     /// The edge between the desktop and the trackpad beside it, to drag. A double tap brings back the usual
     /// width.
     func sideHandle(width: CGFloat, range: ClosedRange<Double>) -> some View {

@@ -1,0 +1,100 @@
+// Copyright © 2026 Sree Raman
+// SPDX-License-Identifier: Apache-2.0
+
+public import RemoteDesktopInteraction
+
+/// How far up from the bottom of a phone's screen its keyboard goes with the bar and the row of keys above it, for
+/// the last few sizes of the window. The trackpad is made as tall, so that the toolbar stays where it is.
+public struct KeyboardReaches: Sendable, Hashable {
+    private struct Entry: Sendable, Hashable {
+        /// The window's width and height, and the home indicator's margin.
+        var place: [Int]
+        var reach: Double
+    }
+
+    /// The last one measured is last.
+    private var entries: [Entry] = []
+    static let most = 8
+
+    public init() {}
+
+    private static func place(_ window: ViewSize, _ bottomInset: Double) -> [Int] {
+        [window.width, window.height, bottomInset].map { $0.isFinite ? Int(min(max($0, 0), 10_000).rounded()) : 0 }
+    }
+
+    /// What was measured in a window like this. `nil`: nothing yet.
+    public func measured(in window: ViewSize, bottomInset: Double) -> Double? {
+        let place = Self.place(window, bottomInset)
+        return entries.first { $0.place == place }?.reach
+    }
+
+    /// What was measured, or else ``estimate(in:bottomInset:)``.
+    public func reach(in window: ViewSize, bottomInset: Double) -> Double {
+        measured(in: window, bottomInset: bottomInset) ?? Self.estimate(in: window, bottomInset: bottomInset)
+    }
+
+    /// A keyboard's own height and the keys above it. iOS tells neither before it has shown one. The first number was
+    /// measured on an iPhone 402 points wide with iOS 27.2. The others are that one with what Apple's keyboards have
+    /// always differed by: 10 points more on a wide phone, and 75 less without a home indicator.
+    public static func estimate(in window: ViewSize, bottomInset: Double) -> Double {
+        let keyboard = 301.0 + (window.width >= 414 ? 10 : 0) - (bottomInset > 0 ? 0 : 75)
+        return keysAbove + keyboard
+    }
+
+    /// The bar and the row of keys.
+    static let keysAbove = 58 + SharedKeyLayout.topMargin + SharedKeyLayout.height
+
+    /// Says whether that is news. A height no keyboard has is not kept.
+    @discardableResult
+    mutating func note(_ reach: Double, in window: ViewSize, bottomInset: Double) -> Bool {
+        guard Self.isKeyboard(reach, in: window.height) else { return false }
+        let place = Self.place(window, bottomInset)
+        if let last = entries.last, last.place == place, abs(last.reach - reach) < 0.5 { return false }
+        entries.removeAll { $0.place == place }
+        entries.append(Entry(place: place, reach: reach))
+        entries.removeFirst(max(0, entries.count - Self.most))
+        return true
+    }
+
+    private static func isKeyboard(_ reach: Double, in height: Double) -> Bool {
+        reach.isFinite && height.isFinite && reach >= keysAbove + 160 && reach <= height * 0.8
+    }
+
+    /// As the preferences keep it: four numbers for each window.
+    var saved: [[Double]] { entries.map { $0.place.map(Double.init) + [$0.reach] } }
+
+    init(saved: [[Double]]) {
+        for entry in saved.suffix(Self.most) where entry.count == 4 {
+            note(entry[3], in: ViewSize(width: entry[0], height: entry[1]), bottomInset: entry[2])
+        }
+    }
+}
+
+extension SharedKeyLayout {
+    /// From the top of the keyboard's bar to where a panel starts whose toolbar floats at the same height.
+    static let toolbarRise = 56.0
+
+    /// A phone held upright, which has the row of keys. In a wider window every key fits on the bar.
+    public static func isCompact(width: Double) -> Bool { width > 0 && width < 492 }
+}
+
+extension DeckLayout {
+    /// The trackpad's height on a phone held upright, above the home indicator: up to where the keyboard would go. With
+    /// a map above it, that needs room for both, or it has its usual height.
+    public static func panelHeight(asKeyboardUpTo reach: Double, bottomInset: Double, availableHeight: Double, showsMap: Bool) -> Double {
+        let usual = panelHeight(availableHeight: availableHeight, showsMap: showsMap)
+        let height = min(reach - SharedKeyLayout.toolbarRise - bottomInset, max(0, availableHeight) * 0.62)
+        let least = showsMap ? WorkspaceMapLayout.minimumDeckHeight + verticalMargin : 200
+        return height >= least ? height : showsMap ? usual : min(least, usual)
+    }
+}
+
+extension SessionModel {
+    /// The keyboard has come to rest in a window of this size, a phone's held upright.
+    public func noteKeyboardReach(_ reach: Double, in window: ViewSize, bottomInset: Double) {
+        var reaches = uiState.keyboardReaches
+        guard reaches.note(reach, in: window, bottomInset: bottomInset) else { return }
+        uiState.keyboardReaches = reaches
+        uiState.panelStore.keep(reaches)
+    }
+}
