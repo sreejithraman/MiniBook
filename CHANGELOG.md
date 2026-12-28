@@ -43,6 +43,8 @@ made from the section for its version, so write entries as plain text for tester
   Keep Keyboard, pick another button such as Trackpad or a shortcut you recorded, or choose Nothing.
   The button slides into place and back unless Reduce Motion is on. With Scale to Fit, the desktop
   can now use the space behind the collapsed toolbar.
+- On a folded iPhone, connection messages stay clear of the fold. At large text sizes, long notices scroll
+  and no longer cover the SSH setup steps.
 - On an open iPhone Duo in full screen, the toolbar stays open in the column beside the camera.
   Drag it out or tap the four arrows to choose another edge, where you can collapse it. Drag it back
   to return it. With the iOS keyboard up, the desktop and the row of keys above it reach the edge too.
