@@ -352,28 +352,23 @@ private extension SSHKeyStorage {
 struct SecretProtectionToggles: View {
     @Binding var protection: SecretProtection
     let ownerCheck: OwnerCheck
-    /// Whether there is anything to protect; without it, every toggle is disabled and off.
-    var applies = true
     /// Passwords stay out of iCloud Keychain: the computers they are for are on this device only.
     var offersICloudKeychain = true
 
     var body: some View {
-        let canRequireOwner = applies && ownerCheck != .unavailable
-        Toggle(ownerCheck.requirementTitle, isOn: option(\.requiresUserPresence, applies: canRequireOwner))
-            .disabled(!canRequireOwner)
-            .accessibilityIdentifier("require-owner")
-        Toggle("Include in Encrypted Backups", isOn: option(\.includedInBackups, applies: applies))
-            .disabled(!applies)
+        let canRequireOwner = ownerCheck != .unavailable
+        // Reads off where the device can't check, keeping the choice for when it can.
+        Toggle(
+            ownerCheck.requirementTitle,
+            isOn: Binding(get: { canRequireOwner && protection.requiresUserPresence }, set: { protection.requiresUserPresence = $0 })
+        )
+        .disabled(!canRequireOwner)
+        .accessibilityIdentifier("require-owner")
+        Toggle("Include in Encrypted Backups", isOn: $protection.includedInBackups)
             .accessibilityIdentifier("include-in-backups")
         if offersICloudKeychain {
-            Toggle("Include in iCloud Keychain", isOn: option(\.synchronizes, applies: applies))
-                .disabled(!applies)
+            Toggle("Include in iCloud Keychain", isOn: $protection.synchronizes)
                 .accessibilityIdentifier("include-in-icloud")
         }
-    }
-
-    /// An option that reads off while it does not apply, keeping the choice for when it does.
-    private func option(_ keyPath: WritableKeyPath<SecretProtection, Bool>, applies: Bool) -> Binding<Bool> {
-        Binding(get: { applies && protection[keyPath: keyPath] }, set: { protection[keyPath: keyPath] = $0 })
     }
 }

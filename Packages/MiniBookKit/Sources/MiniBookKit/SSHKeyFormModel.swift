@@ -40,7 +40,9 @@ public final class SSHKeyFormModel: Identifiable {
         didSet { if type != oldValue { bits = type.defaultSize } }
     }
     public var bits = SSHKeyType.ed25519.defaultSize
-    public var storage = SSHKeyStorage()
+    public var storage = SSHKeyStorage() {
+        didSet { if storage != oldValue, problemPlace == .storage { problem = nil } }
+    }
     /// The private key to import, pasted or read from a file.
     public var text = "" {
         didSet { if text != oldValue, problemPlace == .privateKey { problem = nil } }

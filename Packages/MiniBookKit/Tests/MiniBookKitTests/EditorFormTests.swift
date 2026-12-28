@@ -39,17 +39,54 @@ import Testing
         #expect(!editor.hasChanges, "where the field is shown is no change to the computer")
     }
 
-    @Test(arguments: ["studio.tail1234.ts.net", "not an address"])
-    func aTunnelLeavesTheAwayAddressAsItIs(typed: String) async throws {
+    /// What the hidden field has is neither saved nor lost. It counts again once the tunnel is off.
+    @Test(arguments: [
+        ("studio.tail1234.ts.net", true), ("other.example.com", true), ("other.example.com:5900", true), ("", true), (" ", true),
+        ("not an address", false), ("other.example.com:5999", false),
+    ])
+    func aTunnelLeavesTheAwayAddressAsItIs(typed: String, isValid: Bool) async throws {
         let editor = try editor { $0.awayHost = "studio.tail1234.ts.net" }
         editor.awayAddress = typed
+        #expect(editor.canSave == isValid)
         editor.configuration.tunnel.isEnabled = true
         #expect(editor.canSave && editor.awayAddressProblem == nil)
         let saved = try #require(await editor.save())
         #expect(saved.awayHost == "studio.tail1234.ts.net")
+        #expect(repository.record(id: saved.id)?.configuration.awayHost == "studio.tail1234.ts.net")
         #expect(editor.awayAddress == typed)
         editor.configuration.tunnel.isEnabled = false
-        #expect(editor.canSave == (typed != "not an address"))
+        #expect(editor.canSave == isValid && (editor.awayAddressProblem == nil) == isValid)
+    }
+
+    @Test func aHiddenAwayAddressIsSavedOnceTheTunnelIsOff() async throws {
+        let editor = try editor { $0.awayHost = "studio.tail1234.ts.net" }
+        editor.awayAddress = "other.example.com"
+        editor.configuration.tunnel.isEnabled = true
+        editor.configuration.tunnel.isEnabled = false
+        #expect(try #require(await editor.save()).awayHost == "other.example.com")
+    }
+
+    @Test func anotherWindowsAwayAddressStaysBehindATunnel() async throws {
+        let editor = try editor { $0.awayHost = "studio.tail1234.ts.net" }
+        editor.awayAddress = "other.example.com"
+        editor.configuration.tunnel.isEnabled = true
+        var elsewhere = try #require(repository.record(id: editor.configuration.id)).configuration
+        elsewhere.awayHost = "elsewhere.example.com"
+        repository.save(elsewhere, now: Date(timeIntervalSince1970: 1))
+        let saved = try #require(await editor.save())
+        #expect(saved.tunnel.isEnabled && saved.awayHost == "elsewhere.example.com")
+    }
+
+    /// Closing the form would lose it, though saving leaves it out.
+    @Test func aHiddenAwayAddressIsStillADraft() throws {
+        let editor = try editor { $0.awayHost = "studio.tail1234.ts.net"; $0.tunnel.isEnabled = true }
+        #expect(!editor.hasChanges)
+        editor.configuration.tunnel.isEnabled = false
+        editor.awayAddress = "other.example.com"
+        editor.configuration.tunnel.isEnabled = true
+        #expect(editor.hasChanges)
+        editor.awayAddress = "studio.tail1234.ts.net"
+        #expect(!editor.hasChanges)
     }
 
     @Test func clearingTheAwayAddressRemovesIt() async throws {

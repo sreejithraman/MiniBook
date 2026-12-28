@@ -185,7 +185,7 @@ public final class ComputerEditorModel: Identifiable {
 
     /// Text ``resolved()`` leaves out, which was never saved like that.
     private var hasUnusableText: Bool {
-        !isPortValid || !isTunnelPortValid || !isAwayAddressValid
+        !isPortValid || !isTunnelPortValid || !isAwayAddressValid || isTunnelEnabled && awayAddress != configuration.awayHost
     }
 
     /// Shown under the address field once something invalid has been typed.
@@ -336,12 +336,8 @@ public final class ComputerEditorModel: Identifiable {
             result.host = address.trimmingCharacters(in: .whitespaces)
             result.port = UInt16(portText)
         }
-        // With a tunnel the field is hidden and nothing says that its text is no address: what was saved stays.
-        if let away = ParsedAddress(awayAddress) {
-            result.awayHost = away.host
-        } else if !isTunnelEnabled || awayAddress.trimmingCharacters(in: .whitespaces).isEmpty {
-            result.awayHost = ""
-        }
+        // With a tunnel the field is hidden, and with it what is wrong with its text: what was saved stays.
+        if !isTunnelEnabled { result.awayHost = ParsedAddress(awayAddress)?.host ?? "" }
         // Left as it was, it stays as stored: one this version can't read is not lost.
         if wakeAddressText != originalWakeAddressText {
             if let address = HardwareAddress(wakeAddressText) { result.wakeAddress = address } else { result.removeWakeAddress() }

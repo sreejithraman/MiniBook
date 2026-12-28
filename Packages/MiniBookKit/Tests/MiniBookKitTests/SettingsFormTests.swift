@@ -101,6 +101,14 @@ import Testing
     }
 }
 
+/// A Secure Enclave that makes no keys.
+private struct RefusingHardware: HardwareKeys {
+    let isAvailable = true
+
+    func makeKey(requiresUserPresence: Bool) throws -> (handle: Data, publicKey: Data) { throw CocoaError(.featureUnsupported) }
+    func sign(_ data: Data, handle: Data, access: SecretAccess?) -> Data? { nil }
+}
+
 @MainActor
 @Suite struct SSHKeyFormTests {
     private let store = SSHKeyStore(secrets: InMemorySecretStore(), hardware: SimulatedHardwareKeys())
@@ -129,6 +137,21 @@ import Testing
         #expect(form.problem != nil, "the name has nothing to do with it")
         form.text += "!"
         #expect(form.problem == nil)
+    }
+
+    @Test func aStorageProblemGoesOnceTheKeyIsToBeKeptElsewhere() async throws {
+        let store = SSHKeyStore(secrets: InMemorySecretStore(), hardware: RefusingHardware())
+        let form = SSHKeyFormModel(kind: .new, store: store, ownerCheck: .faceID)
+        form.storage.isInSecureEnclave = true
+        #expect(await form.save() == nil)
+        #expect(form.problemPlace == .storage && form.problem != nil)
+        let unchanged = form.storage
+        form.storage = unchanged
+        form.name = "Work"
+        #expect(form.problem != nil, "the key would still be kept there")
+        form.storage.isInSecureEnclave = false
+        #expect(form.problem == nil)
+        #expect(await form.save() != nil)
     }
 
     @Test func aCheckTheDeviceCantMakeIsNotSaidToBeOn() {
