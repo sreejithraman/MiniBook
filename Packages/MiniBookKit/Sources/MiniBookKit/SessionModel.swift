@@ -214,12 +214,12 @@ public final class SessionModel: Identifiable {
     public var isRecovering: Bool {
         guard !isResuming else { return false }
         if case .reconnecting = phase { return true }
-        return phase == .connected && isAwaitingPicture && isShowingEarlierPicture && cameBackByItself
+        return phase == .connected && pendingPicture == .returning && isShowingEarlierPicture
     }
-    @ObservationIgnored private var cameBackByItself = false
-    /// This connection has yet to show a new picture where the person looks. Once it has, a monitor still
-    /// waiting for its own only holds up input (``isShowingEarlierPicture``): nothing is wrong.
-    private var isAwaitingPicture = false
+    private enum PendingPicture { case fresh, returning }
+    /// How the connection was made, until its first new picture where the person looks. After that, a monitor
+    /// still waiting for its own only holds up input (``isShowingEarlierPicture``).
+    private var pendingPicture: PendingPicture?
     /// How the connection the person last asked for turned out, until it has been played. Reconnecting by
     /// itself sets nothing.
     public private(set) var connectionFeedback: ConnectionFeedback?
@@ -652,7 +652,7 @@ public final class SessionModel: Identifiable {
         // Not connected as far as anyone can tell until the picture is new.
         case .connected where isResuming: String(localized: "Resuming…", bundle: #bundle)
         case .connected where isRecovering: String(localized: "Reconnecting…", bundle: #bundle)
-        case .connected where isAwaitingPicture && isShowingEarlierPicture: String(localized: "Connecting…", bundle: #bundle)
+        case .connected where pendingPicture != nil && isShowingEarlierPicture: String(localized: "Connecting…", bundle: #bundle)
         case .connected: demoProgress ?? String(localized: "Connected", bundle: #bundle)
         case .failed(let failure): failure.title
         case .ended(let reason): reason.title
@@ -959,8 +959,7 @@ public final class SessionModel: Identifiable {
         // The renderer goes on showing the last connection's picture until this one brings its own.
         if hasFirstFrame { isDevicePictureEarlier = true }
         isMonitorPictureEarlier = externalRenderer.hasFrame
-        isAwaitingPicture = true
-        if case .reconnecting = phase { cameBackByItself = true } else { cameBackByItself = false }
+        pendingPicture = if case .reconnecting = phase { .returning } else { .fresh }
         hasFirstFrame = false
         forgetPasswordRequest()
         isRemoteScreenLocked = session.isRemoteScreenLocked
@@ -1186,8 +1185,8 @@ public final class SessionModel: Identifiable {
 
     /// Also when the picture is no longer the monitor's, which was still waiting for its own.
     private func pictureArrived() {
-        guard isAwaitingPicture, phase == .connected, hasFirstFrame, !isShowingEarlierPicture else { return }
-        isAwaitingPicture = false
+        guard pendingPicture != nil, phase == .connected, hasFirstFrame, !isShowingEarlierPicture else { return }
+        pendingPicture = nil
         settleConnectionFeedback(.ready)
         endResuming()
         showKeyNotice()

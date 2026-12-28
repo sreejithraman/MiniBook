@@ -124,6 +124,10 @@ private struct HurriedClock: AppClock {
     }
 }
 
+private extension SimulatedSession {
+    func drop() { simulateDisconnect(.connectionLost(detail: "")) }
+}
+
 /// The way each attempt goes, and what is shown and said until a session is there to use. One at a time: each
 /// draws several sessions, two of them on two screens.
 @MainActor
@@ -166,6 +170,20 @@ private struct HurriedClock: AppClock {
         return model
     }
 
+    /// With its first picture, whose feedback has been played.
+    private func started(_ fixture: Fixture, _ backend: any RemoteDesktopBackend) async throws -> SessionModel {
+        let model = model(fixture, backend: backend)
+        model.start()
+        try await waitUntil { model.hasFirstFrame }
+        #expect(model.takeConnectionFeedback() == .ready)
+        return model
+    }
+
+    private func end(_ session: SimulatedSession, of model: SessionModel) async throws {
+        session.simulateDisconnect(.remoteClosed(detail: nil))
+        try await waitUntil { if case .ended = model.phase { true } else { false } }
+    }
+
     private func tunnelled(_ scenarios: [SimulationScenario]) throws -> Fixture {
         var fixture = try Fixture(scenarios)
         fixture.computer.tunnel.isEnabled = true
@@ -194,19 +212,24 @@ private struct HurriedClock: AppClock {
 
     // MARK: The tunnel
 
+    /// The first attempt fails, and the user agrees to one without the tunnel.
+    private func withoutTunnel(_ fixture: Fixture) async throws -> (SessionModel, DialRecorder) {
+        let dials = DialRecorder()
+        let model = model(fixture, transports: dials)
+        model.start()
+        try await waitUntil { isFailed(model) }
+        model.perform(.connectWithoutTunnel)
+        try await waitUntil { fixture.backend.attempts == 2 && (isFailed(model) || model.acceptsInput) }
+        #expect(dials.tunnelled == [true, false])
+        return (model, dials)
+    }
+
     /// Whatever is chosen after the one attempt the user agreed to, the next goes through the tunnel.
     @Test(arguments: [RecoveryAction.retry, .editCredentials, .connectWithStandardMode, .connectWithoutVerifying])
     func onlyTheAttemptAgreedToGoesWithoutTheTunnel(next action: RecoveryAction) async throws {
         let fixture = try tunnelled([failing(), failing(.authenticationFailed(detail: nil), at: .authenticating), fastScenario()])
-        let dials = DialRecorder()
-        let model = model(fixture, transports: dials)
+        let (model, dials) = try await withoutTunnel(fixture)
         defer { model.disconnect() }
-        model.start()
-        try await waitUntil { isFailed(model) }
-        #expect(dials.tunnelled == [true])
-        model.perform(.connectWithoutTunnel)
-        try await waitUntil { fixture.backend.attempts == 2 && isFailed(model) }
-        #expect(dials.tunnelled == [true, false])
         #expect(model.phase == .failed(.authenticationFailed(detail: nil)))
         model.perform(action)
         try await waitUntil { model.phase == .connected || model.prompts.pending != nil }
@@ -221,15 +244,10 @@ private struct HurriedClock: AppClock {
 
     @Test func aSessionWithoutTheTunnelWorksAndIsDialledAgainThroughIt() async throws {
         let fixture = try tunnelled([failing(), fastScenario(), fastScenario()])
-        let dials = DialRecorder()
-        let model = model(fixture, transports: dials)
+        let (model, dials) = try await withoutTunnel(fixture)
         defer { model.disconnect() }
-        model.start()
-        try await waitUntil { isFailed(model) }
-        model.perform(.connectWithoutTunnel)
-        try await waitUntil { model.acceptsInput }
         #expect(model.info?.isTunnelled == false && isTunnelSaved(fixture))
-        fixture.backend.sessions[0].simulateDisconnect(.connectionLost(detail: ""))
+        fixture.backend.sessions[0].drop()
         try await waitUntil { fixture.backend.attempts == 3 && model.acceptsInput }
         #expect(dials.tunnelled == [true, false, true])
         #expect(model.info?.isTunnelled == true)
@@ -243,13 +261,8 @@ private struct HurriedClock: AppClock {
             // The first attempt's watch hears nothing.
             watches.withLock { $0 += 1; return $0 } == 2 ? changes : AsyncStream { _ in }
         })
-        let dials = DialRecorder()
-        let model = model(fixture, transports: dials)
+        let (model, dials) = try await withoutTunnel(fixture)
         defer { model.disconnect() }
-        model.start()
-        try await waitUntil { isFailed(model) }
-        model.perform(.connectWithoutTunnel)
-        try await waitUntil { fixture.backend.attempts == 2 && isFailed(model) }
         change.yield()
         try await waitUntil { model.phase == .connected }
         #expect(dials.tunnelled == [true, false, true])
@@ -258,16 +271,11 @@ private struct HurriedClock: AppClock {
     /// The tunnel may need its owner, whom iOS asks only in the foreground.
     @Test func aSessionWithoutTheTunnelWaitsForTheForegroundToGoBackThroughIt() async throws {
         let fixture = try tunnelled([failing(), fastScenario(), fastScenario()])
-        let dials = DialRecorder()
-        let model = model(fixture, transports: dials)
+        let (model, dials) = try await withoutTunnel(fixture)
         defer { model.disconnect() }
-        model.start()
-        try await waitUntil { isFailed(model) }
-        model.perform(.connectWithoutTunnel)
-        try await waitUntil { model.acceptsInput }
         model.pictureInPictureChanged(isActive: true)
         toBackground(model)
-        fixture.backend.sessions[0].simulateDisconnect(.connectionLost(detail: ""))
+        fixture.backend.sessions[0].drop()
         try await waitUntil { model.phase == .reconnecting(attempt: 1) }
         try await settle()
         #expect(dials.tunnelled == [true, false])
@@ -279,16 +287,14 @@ private struct HurriedClock: AppClock {
     // MARK: Until the picture is new
 
     @Test(arguments: [false, true]) func thePanelMakesWayUntilThereIsANewPicture(docked: Bool) async throws {
-        let fixture = try Fixture([fastScenario(), fastScenario()])
+        let fixture = try Fixture()
         let backend = LateBackend(fixture.backend)
-        let model = model(fixture, backend: backend)
+        let model = try await started(fixture, backend)
         defer { model.disconnect() }
-        model.start()
-        try await waitUntil { model.hasFirstFrame }
         model.setDeckDocked(docked)
         model.setInputPanel(.trackpad)
         let panel = try #require(model.shownDeckSurface)
-        fixture.backend.sessions[0].simulateDisconnect(.connectionLost(detail: ""))
+        fixture.backend.sessions[0].drop()
         try await waitUntil { backend.late.count == 1 && model.phase == .connected }
         #expect(model.isRecovering && model.shownDeckSurface == nil, "the card's Disconnect is not under it")
         #expect(model.uiState.deckSurface == panel, "folded, the lower pane keeps its panel")
@@ -298,15 +304,13 @@ private struct HurriedClock: AppClock {
     }
 
     @Test func aSlowReturnSaysConnectedOnceThePictureIsNew() async throws {
-        var fixture = try Fixture([fastScenario(), fastScenario()])
+        var fixture = try Fixture()
         let quiet = SessionModel.quietResumeTime
         let clock = StillClock(runs: true) { $0 == quiet ? .held : .usual }
         fixture.clock = clock
         let backend = LateBackend(fixture.backend)
-        let model = model(fixture, backend: backend)
+        let model = try await started(fixture, backend)
         defer { model.disconnect() }
-        model.start()
-        try await waitUntil { model.hasFirstFrame }
         let spoken = SpokenRecorder(model)
         toBackground(model)
         await model.backgroundTimeExpired()
@@ -324,14 +328,12 @@ private struct HurriedClock: AppClock {
     }
 
     @Test(arguments: [false, true]) func connectingAgainSaysConnectedOnceThePictureIsNew(byItself: Bool) async throws {
-        var fixture = try Fixture([fastScenario(), fastScenario()])
+        var fixture = try Fixture()
         if !byItself { fixture.reconnection = ReconnectionPolicy(attempts: 0) }
         let backend = LateBackend(fixture.backend)
-        let model = model(fixture, backend: backend)
+        let model = try await started(fixture, backend)
         defer { model.disconnect() }
-        model.start()
-        try await waitUntil { model.hasFirstFrame }
-        fixture.backend.sessions[0].simulateDisconnect(.connectionLost(detail: ""))
+        fixture.backend.sessions[0].drop()
         if !byItself {
             try await waitUntil { if case .ended = model.phase { true } else { false } }
             model.reconnect()
@@ -346,54 +348,31 @@ private struct HurriedClock: AppClock {
         #expect(spoken.said.count { $0 == "Connected" } == 1 && model.acceptsInput)
     }
 
-    /// It is asked as the connection is back, before there is a picture.
-    @Test func aMacStillLockedOffersItsPasswordOnceThePictureIsNew() async throws {
-        let scripted = ScriptedMac()
-        scripted.change { $0.isLocked = true }
-        var server = ScriptedSSHConnector.Server()
-        server.shell = { scripted.run($0) }
-        var mac = fastScenario()
-        mac.fileTransferCanBrowse = false
-        var fixture = try Fixture([mac, mac])
-        fixture.ssh = SSHServices(connector: ScriptedSSHConnector(server), hostKeys: InMemoryKnownHostsStore(), keys: SSHKeyStore(secrets: fixture.secrets))
-        fixture.repository.setKind(.macStudio, id: fixture.computer.id)
-        let backend = LateBackend(fixture.backend)
-        let model = model(fixture, backend: backend)
-        defer { model.disconnect() }
-        model.start()
-        try await waitUntil { model.hasFirstFrame }
-        model.setDeckPage(.apps)
-        model.setShowsWindows(true)
-        try await waitUntil { model.prompts.pending != nil }
-        model.prompts.reply(.trustHostKey(remember: true))
-        try await waitUntil { model.unlockOffer?.reason == .lockScreen }
-        fixture.backend.sessions[0].simulateDisconnect(.connectionLost(detail: ""))
-        try await waitUntil { backend.late.count == 1 && model.phase == .connected }
-        try await settle()
-        #expect(model.unlockOffer == nil && !model.acceptsInput)
-        backend.late[0].sendPictures()
-        try await waitUntil { model.unlockOffer?.reason == .lockScreen }
-        try await settle()
-        #expect(fixture.backend.sessions[1].receivedInput.isEmpty, "offered, not typed")
-    }
-
     // MARK: A monitor
 
-    private func withMonitor(_ mode: ExternalDisplayMode, lateDisplay: Int) async throws -> (SessionModel, LateBackend, Fixture) {
-        var scenario = fastScenario(.twoDisplays)
-        scenario.playsTone = false
-        let fixture = try Fixture([scenario, scenario])
-        let late = Mutex<DisplayID?>(nil)
-        let backend = LateBackend(fixture.backend) { display in late.withLock { $0 == display } }
-        let model = model(fixture, backend: backend)
-        model.start()
-        try await waitUntil { model.hasFirstFrame }
-        model.externalScreenChanged(ExternalScreen(size: ViewSize(width: 1920, height: 1080), scale: 1))
-        model.setExternalDisplayMode(mode)
+    /// Shows the desktop on a monitor alone.
+    private func startedOnMonitor(_ fixture: Fixture, _ backend: any RemoteDesktopBackend) async throws -> SessionModel {
+        let model = try await started(fixture, backend)
+        model.externalScreenChanged(ExternalScreen(size: ViewSize(width: 1920, height: 1080), scale: 1), preferredMode: .externalOnly)
         try await waitUntil { model.externalRenderer.hasFrame }
-        let id = model.layout.displays[lateDisplay].id
-        late.withLock { $0 = id }
-        return (model, backend, fixture)
+        return model
+    }
+
+    /// The second renderer to ask after the first session is the monitor's: the device's own asks as the
+    /// connection is back.
+    private func lateMonitor(_ fixture: Fixture) -> LateBackend {
+        let asked = Mutex(0)
+        return LateBackend(fixture.backend) { _ in asked.withLock { $0 += 1; return $0 } == 2 }
+    }
+
+    private func typed(in session: SimulatedSession) -> [String] {
+        session.receivedInput.compactMap { event in
+            switch event {
+            case .text(let text): text
+            case .key(let key) where key.phase == .down: key.key.map { "\($0)" } ?? ""
+            default: nil
+            }
+        }
     }
 
     private func push(_ model: SessionModel, right: Double) {
@@ -409,12 +388,17 @@ private struct HurriedClock: AppClock {
     }
 
     @Test func nothingIsPointedAtOnAMonitorThatShowsTheEarlierPicture() async throws {
-        let (model, backend, fixture) = try await withMonitor(.dual, lateDisplay: 1)
+        let fixture = try Fixture([fastScenario(.twoDisplays)])
+        let late = Mutex<DisplayID?>(nil)
+        let backend = LateBackend(fixture.backend) { display in late.withLock { $0 == display } }
+        let model = try await startedOnMonitor(fixture, backend)
         defer { model.disconnect() }
+        model.setExternalDisplayMode(.dual)
         let displays = model.layout.displays
+        late.withLock { $0 = displays[1].id }
         push(model, right: 600)
         #expect(model.pointerDisplay?.id == displays[1].id)
-        fixture.backend.sessions[0].simulateDisconnect(.connectionLost(detail: ""))
+        fixture.backend.sessions[0].drop()
         try await waitUntil { backend.late.count == 1 && model.acceptsInput }
         #expect(model.pointerDisplay?.id == displays[0].id, "back on the display with a new picture")
         push(model, right: 1200)
@@ -429,17 +413,11 @@ private struct HurriedClock: AppClock {
     }
 
     @Test func aMonitorWithTheOnlyPictureHasToHaveANewOne() async throws {
-        let fixture = try Fixture([fastScenario(), fastScenario()])
-        let asked = Mutex(0)
-        // The device's own renderer asks first, the monitor's next.
-        let backend = LateBackend(fixture.backend) { _ in asked.withLock { $0 += 1; return $0 } > 1 }
-        let model = model(fixture, backend: backend)
+        let fixture = try Fixture()
+        let backend = lateMonitor(fixture)
+        let model = try await startedOnMonitor(fixture, backend)
         defer { model.disconnect() }
-        model.start()
-        try await waitUntil { model.hasFirstFrame }
-        model.externalScreenChanged(ExternalScreen(size: ViewSize(width: 1920, height: 1080), scale: 1), preferredMode: .externalOnly)
-        try await waitUntil { model.externalRenderer.hasFrame }
-        fixture.backend.sessions[0].simulateDisconnect(.connectionLost(detail: ""))
+        fixture.backend.sessions[0].drop()
         try await waitUntil { backend.late.count == 1 && model.hasFirstFrame && model.phase == .connected }
         try await settle()
         #expect(!model.acceptsInput && model.isRecovering && model.spokenStatus == "Reconnecting…")
@@ -450,39 +428,14 @@ private struct HurriedClock: AppClock {
         #expect(!model.isRecovering)
     }
 
-    /// The second renderer to ask after the first session is the monitor's: the device's own asks as the
-    /// connection is back.
-    private func lateMonitor(_ fixture: Fixture) -> LateBackend {
-        let asked = Mutex(0)
-        return LateBackend(fixture.backend) { _ in asked.withLock { $0 += 1; return $0 } == 2 }
-    }
-
-    private func attachMonitor(to model: SessionModel) async throws {
-        try await waitUntil { model.hasFirstFrame }
-        model.externalScreenChanged(ExternalScreen(size: ViewSize(width: 1920, height: 1080), scale: 1), preferredMode: .externalOnly)
-        try await waitUntil { model.externalRenderer.hasFrame }
-    }
-
-    private func typed(in session: SimulatedSession) -> [String] {
-        session.receivedInput.compactMap { event in
-            switch event {
-            case .text(let text): text
-            case .key(let key) where key.phase == .down: key.key.map { "\($0)" } ?? ""
-            default: nil
-            }
-        }
-    }
-
     /// The monitor still has its picture from before the connection was lost, and nothing is wrong now.
     @Test func goingBackToTheMonitorLaterIsNoLostConnection() async throws {
-        let fixture = try Fixture([fastScenario(), fastScenario()])
+        let fixture = try Fixture()
         let backend = lateMonitor(fixture)
-        let model = model(fixture, backend: backend)
+        let model = try await startedOnMonitor(fixture, backend)
         defer { model.disconnect() }
-        model.start()
-        try await attachMonitor(to: model)
         model.setExternalDisplayMode(.mirror)
-        fixture.backend.sessions[0].simulateDisconnect(.connectionLost(detail: ""))
+        fixture.backend.sessions[0].drop()
         try await waitUntil { fixture.backend.sessions.count == 2 && model.hasFirstFrame && model.acceptsInput }
         let spoken = SpokenRecorder(model)
         model.setExternalDisplayMode(.externalOnly)
@@ -494,25 +447,21 @@ private struct HurriedClock: AppClock {
         try await waitUntil { model.acceptsInput }
         try await settle()
         #expect(spoken.said == ["Connected"])
-        #expect(model.connectionFeedback == nil || model.takeConnectionFeedback() == .ready)
+        #expect(model.connectionFeedback == nil)
     }
 
     @Test(arguments: ["unplugged", "mirrored"]) func leavingALateMonitorSettlesTheConnectionOnce(_ how: String) async throws {
         let fixture = try Fixture()
         let backend = lateMonitor(fixture)
-        let model = model(fixture, backend: backend)
+        let model = try await startedOnMonitor(fixture, backend)
         defer { model.disconnect() }
-        model.start()
-        try await attachMonitor(to: model)
-        #expect(model.takeConnectionFeedback() == .ready)
-        fixture.backend.sessions[0].simulateDisconnect(.remoteClosed(detail: nil))
-        try await waitUntil { if case .ended = model.phase { true } else { false } }
+        try await end(fixture.backend.sessions[0], of: model)
         model.reconnect()
         try await waitUntil { model.phase == .connected && model.hasFirstFrame }
         #expect(!model.acceptsInput && model.connectionFeedback == nil, "the picture is the monitor's")
         if how == "unplugged" { model.externalScreenDisconnected() } else { model.setExternalDisplayMode(.mirror) }
         #expect(model.acceptsInput && model.takeConnectionFeedback() == .ready)
-        fixture.backend.sessions[1].simulateDisconnect(.connectionLost(detail: ""))
+        fixture.backend.sessions[1].drop()
         try await waitUntil { fixture.backend.sessions.count == 3 && model.hasFirstFrame && model.acceptsInput }
         #expect(model.connectionFeedback == nil)
     }
@@ -521,64 +470,67 @@ private struct HurriedClock: AppClock {
         let isLate = Mutex(true)
         let fixture = try Fixture()
         let backend = LateBackend(fixture.backend) { _ in isLate.withLock { $0 } }
-        let model = model(fixture, backend: backend)
+        let model = try await started(fixture, backend)
         defer { model.disconnect() }
-        model.start()
-        try await waitUntil { model.hasFirstFrame }
-        #expect(model.takeConnectionFeedback() == .ready)
-        fixture.backend.sessions[0].simulateDisconnect(.remoteClosed(detail: nil))
-        try await waitUntil { if case .ended = model.phase { true } else { false } }
+        try await end(fixture.backend.sessions[0], of: model)
         model.reconnect()
         try await waitUntil { backend.late.count == 1 && model.phase == .connected }
         isLate.withLock { $0 = false }
-        fixture.backend.sessions[1].simulateDisconnect(.connectionLost(detail: ""))
+        fixture.backend.sessions[1].drop()
         try await waitUntil { fixture.backend.sessions.count == 3 && model.hasFirstFrame && model.acceptsInput }
         #expect(model.connectionFeedback == nil)
     }
 
-    // MARK: A locked Omarchy desktop
+    // MARK: A locked computer
 
-    private func lockedOmarchy() throws -> Fixture {
-        let desktop = ScriptedHyprland(.init(password: "tux"))
-        desktop.change { $0.isLocked = true }
+    private func lockedComputer(omarchy: Bool) throws -> Fixture {
         var server = ScriptedSSHConnector.Server()
-        server.shell = { command in desktop.run(command) }
-        server.shellWithInput = { desktop.run($0, input: $1) }
         var scenario = fastScenario()
-        scenario.desktopEnvironment = .hyprland
         scenario.fileTransferCanBrowse = false
+        if omarchy {
+            let desktop = ScriptedHyprland(.init(password: "tux"))
+            desktop.change { $0.isLocked = true }
+            server.shell = { desktop.run($0) }
+            server.shellWithInput = { desktop.run($0, input: $1) }
+            scenario.desktopEnvironment = .hyprland
+        } else {
+            let mac = ScriptedMac()
+            mac.change { $0.isLocked = true }
+            server.shell = { mac.run($0) }
+        }
         var fixture = try Fixture([scenario])
         fixture.ssh = SSHServices(connector: ScriptedSSHConnector(server), hostKeys: InMemoryKnownHostsStore(), keys: SSHKeyStore(secrets: fixture.secrets))
-        fixture.clock = HurriedClock()
-        try fixture.secrets.setSecret("tux", for: .lockScreenPassword(for: fixture.computer))
+        if omarchy {
+            fixture.clock = HurriedClock()
+            try fixture.secrets.setSecret("tux", for: .lockScreenPassword(for: fixture.computer))
+        } else {
+            fixture.repository.setKind(.macStudio, id: fixture.computer.id)
+        }
         return fixture
     }
 
-    private func showWindows(in model: SessionModel) async throws {
-        model.setDeckPage(.workspaces)
+    private func showWindows(in model: SessionModel, omarchy: Bool) async throws {
+        model.setDeckPage(omarchy ? .workspaces : .apps)
         model.setShowsWindows(true)
         try await waitUntil { model.prompts.pending != nil }
         model.prompts.reply(.trustHostKey(remember: true))
         try await waitUntil { model.unlockOffer?.reason == .lockScreen }
     }
 
-    @Test func aLockedOmarchyDesktopTakesNothingUntilThePictureIsNew() async throws {
-        let fixture = try lockedOmarchy()
+    /// It is asked as the connection is back, before there is a picture.
+    @Test(arguments: [false, true]) func aLockedComputerTakesNothingUntilThePictureIsNew(omarchy: Bool) async throws {
+        let fixture = try lockedComputer(omarchy: omarchy)
         let backend = LateBackend(fixture.backend)
-        let model = model(fixture, backend: backend)
+        let model = try await started(fixture, backend)
         defer { model.disconnect() }
-        model.start()
-        try await waitUntil { model.hasFirstFrame }
-        try await showWindows(in: model)
-        fixture.backend.sessions[0].simulateDisconnect(.connectionLost(detail: ""))
-        try await waitUntil { backend.late.count == 1 && model.phase == .connected }
-        // Asked every 50 ms here, so it is known to be locked by now.
-        try await Task.sleep(for: .milliseconds(400))
-        #expect(model.isLockedAtItsScreen, "it is still asked")
-        #expect(model.unlockOffer == nil)
+        try await showWindows(in: model, omarchy: omarchy)
+        fixture.backend.sessions[0].drop()
+        try await waitUntil { backend.late.count == 1 && model.phase == .connected && model.isLockedAtItsScreen }
+        #expect(model.unlockOffer == nil && !model.acceptsInput)
         model.answerUnlockOffer()
         model.pasteLoginPassword()
         try await Task.sleep(for: .milliseconds(400))
+        #expect(model.isLockedAtItsScreen, "it is still asked")
         #expect(fixture.backend.sessions[1].receivedInput.isEmpty)
         #expect(model.loginPasswordsTyped == 0 && !model.isReturnAwaited && !model.isWaitingToTypePassword)
 
@@ -588,20 +540,20 @@ private struct HurriedClock: AppClock {
         #expect(fixture.backend.sessions[1].receivedInput.isEmpty, "offered, not typed")
         model.answerUnlockOffer()
         try await waitUntil { model.loginPasswordsTyped == 1 }
-        #expect(typed(in: fixture.backend.sessions[1]) == ["\(KeyCode.escape)", "tux"] && model.isReturnAwaited)
+        let typed = typed(in: fixture.backend.sessions[1])
+        #expect(omarchy ? typed == ["\(KeyCode.escape)", "tux"] : typed.last == "demo")
+        #expect(model.isReturnAwaited)
     }
 
     /// The picture goes to a monitor that has yet to get its new one while the password is on its way.
     @Test(arguments: [false, true]) func aPasswordOnItsWayIsNotTypedOnceThePictureIsAnEarlierOne(omarchy: Bool) async throws {
-        let fixture = omarchy ? try lockedOmarchy() : try Fixture()
+        let fixture = omarchy ? try lockedComputer(omarchy: true) : try Fixture()
         let backend = lateMonitor(fixture)
-        let model = model(fixture, backend: backend)
+        let model = try await startedOnMonitor(fixture, backend)
         defer { model.disconnect() }
-        model.start()
-        try await attachMonitor(to: model)
-        if omarchy { try await showWindows(in: model) }
+        if omarchy { try await showWindows(in: model, omarchy: true) }
         model.setExternalDisplayMode(.mirror)
-        fixture.backend.sessions[0].simulateDisconnect(.connectionLost(detail: ""))
+        fixture.backend.sessions[0].drop()
         try await waitUntil {
             fixture.backend.sessions.count == 2 && model.hasFirstFrame && model.acceptsInput && (!omarchy || model.unlockOffer != nil)
         }
@@ -622,16 +574,23 @@ private struct HurriedClock: AppClock {
 
     // MARK: Notices
 
-    /// The view goes on under the finger or the focus, and doesn't tell again that it is held.
-    @Test(arguments: [false, true]) func aNoticeThatTakesTheHeldOnesPlaceStaysToo(waited: Bool) async throws {
-        let short: Duration = .seconds(77)
+    private let short: Duration = .seconds(77)
+
+    /// Time runs out for a notice only when the test says so.
+    private func withStillNotices() async throws -> (SessionModel, StillClock) {
         var fixture = try Fixture()
-        let clock = StillClock(runs: true) { $0 == short ? .held : .usual }
+        let clock = StillClock(runs: true) { [short] in $0 == short ? .held : .usual }
         fixture.clock = clock
         let model = model(fixture, bannerDuration: short)
-        defer { model.disconnect() }
         model.start()
         try await waitUntil { model.phase == .connected }
+        return (model, clock)
+    }
+
+    /// The view goes on under the finger or the focus, and doesn't tell again that it is held.
+    @Test(arguments: [false, true]) func aNoticeThatTakesTheHeldOnesPlaceStaysToo(waited: Bool) async throws {
+        let (model, clock) = try await withStillNotices()
+        defer { model.disconnect() }
         model.show(notice("First", needsAttention: true))
         #expect(model.takeBannerAnnouncement() == "First")
         try await waitUntil { clock.waits(for: short) == 1 }
@@ -660,14 +619,8 @@ private struct HurriedClock: AppClock {
     }
 
     @Test func aViewOnItsWayOutDoesNotLetGoOfTheNextNotice() async throws {
-        let short: Duration = .seconds(77)
-        var fixture = try Fixture()
-        let clock = StillClock(runs: true) { $0 == short ? .held : .usual }
-        fixture.clock = clock
-        let model = model(fixture, bannerDuration: short)
+        let (model, clock) = try await withStillNotices()
         defer { model.disconnect() }
-        model.start()
-        try await waitUntil { model.phase == .connected }
         let (first, second) = (notice("First"), notice("Second"))
         model.show(first)
         model.dismissBanner()
@@ -723,20 +676,20 @@ private struct HurriedClock: AppClock {
     }
 
     @Test func aDroppedConnectionAsksForNoReturn() async throws {
-        let fixture = try Fixture([fastScenario(), fastScenario()])
+        let fixture = try Fixture()
         let model = try await fixture.connectedModel()
         defer { model.disconnect() }
         model.pasteLoginPassword()
         try await waitUntil { model.isReturnAwaited }
-        fixture.backend.sessions[0].simulateDisconnect(.connectionLost(detail: ""))
+        fixture.backend.sessions[0].drop()
         try await waitUntil { fixture.backend.attempts == 2 && model.acceptsInput }
         #expect(!model.isReturnAwaited)
     }
 
     // MARK: What SSH is for
 
-    /// SSH was just turned on for Files, whose sheet made way, at a desktop that asks for a password.
-    @Test(arguments: [false, true]) func theQuestionSaysWhetherItIsForFilesOrWindows(forFiles: Bool) async throws {
+    /// An Omarchy desktop where SSH is still off.
+    private func omarchyWithoutSSH(holdingAttempt: Int? = nil, _ change: (inout ScriptedSSHConnector.Server) -> Void) throws -> (Fixture, ScriptedSSHConnector) {
         var omarchy = fastScenario()
         omarchy.desktopEnvironment = .hyprland
         omarchy.fileTransferCanBrowse = false
@@ -744,12 +697,14 @@ private struct HurriedClock: AppClock {
         let scripted = ScriptedHyprland()
         server.shell = { scripted.run($0) }
         server.failure = .unreachable(.refused)
-        server.password = "linux"
+        change(&server)
         let connector = ScriptedSSHConnector(server)
-        var fixture = try Fixture([omarchy])
+        var fixture = try Fixture([omarchy], holdingAttempt: holdingAttempt)
         fixture.ssh = SSHServices(connector: connector, hostKeys: InMemoryKnownHostsStore(), keys: SSHKeyStore(secrets: fixture.secrets))
-        let model = try await fixture.connectedModel()
-        defer { model.disconnect() }
+        return (fixture, connector)
+    }
+
+    private func turnOnSSH(in model: SessionModel, _ connector: ScriptedSSHConnector, forFiles: Bool) async throws {
         if forFiles {
             model.setFilesPresented(true)
             model.files.signIn()
@@ -762,6 +717,14 @@ private struct HurriedClock: AppClock {
         model.copyWindowSetupCommand()
         connector.server.failure = nil
         model.connectAfterSSHStartup()
+    }
+
+    /// SSH was just turned on for Files, whose sheet made way, at a desktop that asks for a password.
+    @Test(arguments: [false, true]) func theQuestionSaysWhetherItIsForFilesOrWindows(forFiles: Bool) async throws {
+        let (fixture, connector) = try omarchyWithoutSSH { $0.password = "linux" }
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        try await turnOnSSH(in: model, connector, forFiles: forFiles)
         var purposes: [PromptContext] = []
         for _ in 0..<2 {
             try await waitUntil { model.prompts.pending != nil }
@@ -776,56 +739,65 @@ private struct HurriedClock: AppClock {
         try await waitUntil { forFiles ? model.uiState.isFilesPresented : model.showsWindows && model.files.isSignedIn }
     }
 
-    /// Told of once Files no longer cover it, though the connection is on its way back just then.
-    @Test(arguments: [false, true]) func theNoticeAboutOtherComputersOutlastsADroppedConnection(afterAProblem: Bool) async throws {
-        var omarchy = fastScenario()
-        omarchy.desktopEnvironment = .hyprland
-        omarchy.fileTransferCanBrowse = false
-        var server = ScriptedSSHConnector.Server()
-        let scripted = ScriptedHyprland()
-        server.shell = { $0.contains("PasswordAuthentication") ? Data("\(WindowSetup.onlyKeys)\n".utf8) : scripted.run($0) }
-        server.failure = .unreachable(.refused)
-        server.acceptsOnlyKeys = true
-        let connector = ScriptedSSHConnector(server)
-        var fixture = try Fixture([omarchy], holdingAttempt: 2)
-        fixture.ssh = SSHServices(connector: connector, hostKeys: InMemoryKnownHostsStore(), keys: SSHKeyStore(secrets: fixture.secrets))
+    /// Told of once, when Files no longer cover it and there is a session to tell it over: the connection drops
+    /// while it waits.
+    @Test(arguments: ["back", "back with a problem", "ended, then asked for again", "disconnected"])
+    func theNoticeAboutOtherComputersWaitsForTheConnection(_ outcome: String) async throws {
+        let (fixture, connector) = try omarchyWithoutSSH(holdingAttempt: 2) { server in
+            let run = server.shell
+            server.shell = { $0.contains("PasswordAuthentication") ? Data("\(WindowSetup.onlyKeys)\n".utf8) : try await run?($0) ?? Data() }
+            server.acceptsOnlyKeys = true
+        }
         var guest = ComputerConfiguration(name: "Guest", host: fixture.computer.host, username: "guest")
         guest.tunnel.isEnabled = true
         fixture.repository.save(guest, now: Date())
         let model = try await fixture.connectedModel()
         defer { model.disconnect() }
-        model.setFilesPresented(true)
-        model.files.signIn()
-        try await waitUntil { model.canTurnOnSSH }
-        model.turnOnSSHForFiles()
-        try await waitUntil { model.windowSetup?.command != nil }
-        model.copyWindowSetupCommand()
-        connector.server.failure = nil
-        model.connectAfterSSHStartup()
+        try await turnOnSSH(in: model, connector, forFiles: true)
         try await waitUntil { model.prompts.pending != nil }
         model.prompts.reply(.trustHostKey(remember: true))
         try await waitUntil { model.uiState.isFilesPresented }
         try await waitUntil { fixture.defaults.string(forKey: SessionModel.keyOnItsWayKey(of: fixture.computer.id)) == nil }
-        #expect(model.banner == nil)
-
-        fixture.backend.sessions[0].simulateDisconnect(.connectionLost(detail: ""))
-        try await waitUntil { fixture.backend.attempts == 2 }
-        #expect(model.uiState.isFilesPresented)
-        if !afterAProblem { model.setFilesPresented(false) }
-        #expect(model.banner == nil)
-        fixture.backend.answerHeldAttempt()
-        try await waitUntil { model.phase == .connected && model.hasFirstFrame }
-        if afterAProblem {
+        let (isProblem, isOver) = (outcome.hasSuffix("problem"), outcome.hasPrefix("ended"))
+        func showAProblem() {
             model.show(notice("Problem", needsAttention: true))
             model.setFilesPresented(false)
             #expect(model.banner?.title == "Problem")
+        }
+        if isOver {
+            // The problem goes with the session, which must not let the notice behind it through.
+            showAProblem()
+            try await end(fixture.backend.sessions[0], of: model)
+        } else {
+            fixture.backend.sessions[0].drop()
+            try await waitUntil { fixture.backend.attempts == 2 }
+            if outcome == "disconnected" { model.disconnect() }
+            #expect(model.uiState.isFilesPresented)
+            if !isProblem { model.setFilesPresented(false) }
+        }
+        try await settle()
+        #expect(model.banner == nil && model.takeBannerAnnouncement() == nil)
+        if isOver {
+            model.reconnect()
+            try await waitUntil { fixture.backend.attempts == 2 }
+        }
+        fixture.backend.answerHeldAttempt()
+        if outcome == "disconnected" {
+            try await settle()
+            model.dismissBanner()
+            #expect(model.phase == .closed && model.banner == nil && model.takeBannerAnnouncement() == nil)
+            return
+        }
+        try await waitUntil { model.phase == .connected && model.hasFirstFrame }
+        if isProblem {
+            showAProblem()
             model.dismissBanner()
         }
         try await waitUntil { model.banner != nil }
         #expect(model.banner?.message.contains("Guest") == true)
         #expect(model.takeBannerAnnouncement() != nil && model.takeBannerAnnouncement() == nil)
         model.dismissBanner()
-        fixture.backend.sessions[1].simulateDisconnect(.connectionLost(detail: ""))
+        fixture.backend.sessions[1].drop()
         try await waitUntil { fixture.backend.sessions.count == 3 && model.hasFirstFrame && model.phase == .connected }
         try await settle()
         #expect(model.banner == nil, "told once")
