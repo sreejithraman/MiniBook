@@ -103,10 +103,10 @@ extension XCUIApplication {
         guard area.height > 0 else { return }
         let most = area.height * 0.7
         let length = min(max(abs(travel), min(48, most)), most) * (travel < 0 ? -1 : 1)
-        // Placed from a button of More's own: the app's frame can be upright on an iPhone Duo held sideways. Clear of
-        // the switches at the rows' ends.
+        // Measure from More itself because a sideways Duo can report an upright app frame.
+        // Start in the scroll view's 16-point padding so a missed drag cannot activate a command.
         let origin = buttons["close-more"].frame.origin
-        let from = CGPoint(x: area.minX + area.width * 0.3, y: area.midY - length / 2)
+        let from = CGPoint(x: area.minX + 8, y: area.midY - length / 2)
         let start = buttons["close-more"].coordinate(withNormalizedOffset: .zero)
             .withOffset(CGVector(dx: from.x - origin.x, dy: from.y - origin.y))
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: length)), withVelocity: .slow, thenHoldForDuration: 0.1)
