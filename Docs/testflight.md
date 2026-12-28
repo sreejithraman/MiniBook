@@ -50,7 +50,7 @@ in this repository. Read a contributor's changes before you put them on one.
 It needs a stable Xcode 27.1 or later, and tests a clean checkout of that commit on an iPhone 17
 simulator, with the same script as Build. Only
 if every test passes does it put a status, `iPhone UI tests (local)`, on the commit. Build's
-**Accept the iPhone UI tests** job reads it when its own iPhone job was lost. The upload then goes
+**Accept the iPhone UI tests** job reads it when its own iPhone job did not pass. The upload then goes
 ahead, and the run's summary says that it relies on a local run. Everything else must still pass on
 GitHub. That includes the archive: [a local pass of it](testing.md#when-github-has-no-mac-for-a-pull-request)
 counts only for a pull request. Because of the lost job, the run is marked as failed or cancelled even
@@ -58,11 +58,10 @@ after a good upload.
 
 The local pass counts only if:
 
-- **No Mac ever took the job.** GitHub's note on the job must say so for every attempt of the run that
-  started it. If it was cancelled by someone, or GitHub can't tell, dispatch a fresh build. If it took a
-  Mac and didn't pass, in this or any other build of the commit, no local pass counts for that commit. That
-  includes a job someone cancelled partway, but not one stopped by a newer build of the same pull request.
-  Fix the cause in a new commit, or dispatch a fresh build and let GitHub run the tests.
+- **It hides no other result.** Wherever the iPhone job took a Mac, in this or any other build of the commit,
+  it passed. If it failed there or was stopped partway, by anyone or anything, fix the cause in a new
+  commit, or dispatch a fresh build and let GitHub run the tests. Why a job never got a Mac doesn't matter.
+  If GitHub can't tell, the job refuses.
 - **The source is the same.** The status must be on the commit being built, or on a parent with the
   same Git tree: a pull request that was up to date can be tested before it is merged. The rule above
   then holds for the builds of both commits.

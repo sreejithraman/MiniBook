@@ -200,19 +200,20 @@ merge() { git commit-tree -p "$1" -p "$2" -m merge "${3:-$(git merge-tree --writ
 topic="$(change Packages/a.swift)" app="$(change App/a.swift)" docs="$(change README.md)" base="$(change base.txt)"
 git checkout -q --detach "$main"
 
-job() { jq -nc --argjson id "$1" --arg name "$2" --arg conclusion "$3" --arg runner "${4:-}" '{$id, $name, $conclusion, runner_name: $runner}'; }
-lost() { { job 10 checks success r; job 11 checks success r; job 12 archive cancelled; job 13 "test" "${1:-failure}" r; } | jq -sc '{jobs: .}'; }
+job() { jq -nc --argjson id "$1" --arg name "$2" --arg conclusion "$3" --arg runner "${4:-}" '{$id, $name, $conclusion, runner_name: $runner,
+    run_id: 7, run_attempt: 2, status: "completed", steps: []}'; }
+lost() { { job 10 checks success r; job 11 checks success r; job 12 archive cancelled; job 13 "test" "${1:-failure}" r; } | jq -sc '{total_count: length, jobs: .}'; }
 builds() { jq -nc --argjson id "$1" --arg status "$2" --argjson number "${3:-5}" \
     '{workflow_runs: [{id: 3, run_attempt: 1, status: "completed", pull_requests: [{number: 5}]},
                       {$id, run_attempt: 2, $status, pull_requests: [{$number}]}]}'; }
 # archived <conclusion> <runner>: what the archive job did in an earlier Build of the same head
-archived() { jq -nc --arg conclusion "$1" --arg runner "$2" '{total_count: 1, jobs: [{id: 60, name: "archive", status: "completed",
-    $conclusion, runner_name: $runner, started_at: "1", completed_at: "2", steps: []}]}' > "$work/bin/earlier"; }
+archived() { jq -nc --arg conclusion "$1" --arg runner "$2" '{total_count: 1, jobs: [{run_id: 6, run_attempt: 1, name: "archive", status: "completed",
+    $conclusion, runner_name: $runner, steps: []}]}' > "$work/bin/earlier"; }
 # pull <head> [merge]: what GitHub says of the pull request and its Build
 pull() {
     ready
     rm -f "$work/bin/"{stale,later,taken,litter}
-    echo '{"total_count": 1, "workflow_runs": [{"id": 6}]}' > "$work/bin/builds"
+    echo '{"total_count": 2, "workflow_runs": [{"id": 7}, {"id": 6}]}' > "$work/bin/builds"
     archived cancelled ""
     merged="${2:-$(merge "$main" "$1")}"
     git push -q "$github" "$merged:refs/heads/scratch" "$1:refs/heads/topic" "$base:refs/heads/main" --force
@@ -257,9 +258,9 @@ pull "$topic"; unusable Xcode.app 27.4 27D5010a "beta or release candidate" --pu
 pull "$topic"; echo notes.owner > "$work/bin/litter"; echo '*.owner' > "$work/ignored"
 printf '[core]\n\texcludesFile = %s\n[status]\n\tshowUntrackedFiles = no\n' "$work/ignored" > "$work/gitconfig"
 GIT_CONFIG_GLOBAL="$work/gitconfig" record "the checkout changed" --pull-request 5
-# GitHub's own result came while this Mac worked.
-pull "$topic"; jq -c '(.jobs[] | select(.name == "archive")).runner_name = "r"' "$work/bin/jobs" > "$work/bin/taken"
-record "its own result counts" --pull-request 5
+# GitHub's own failure came while this Mac worked.
+pull "$topic"; jq -c '(.jobs[] | select(.name == "archive")) |= (.runner_name = "r" | .conclusion = "failure")' "$work/bin/jobs" > "$work/bin/taken"
+record "a Mac in Build 7 and did not pass" --pull-request 5
 [[ -f "$work/bin/tested" ]] || fail "It should have looked again after the tests."
 pull "$topic"; echo 65 > "$work/bin/archives"; record "the archive failed" --pull-request 5
 pull "$topic"; echo com.example > "$work/bin/bundle"; record "the archive failed" --pull-request 5
@@ -274,10 +275,11 @@ pull "$topic"; edit pull '.head.repo = null'; early "from a fork"
 pull "$topic"; edit pull '.draft = true'; early "is a draft"
 pull "$topic"; edit pull '.state = "closed"'; early "is not open"
 pull "$topic"; echo '{"workflow_runs": []}' > "$work/bin/runs"; early "has no Build"
-pull "$topic"; edit jobs '(.jobs[] | select(.name == "archive")) |= (.runner_name = "r" | .conclusion = "failure")'; early "its own result counts"
-pull "$topic"; archived failure r; early "ran and failed in Build 6"
+pull "$topic"; edit jobs '(.jobs[] | select(.name == "archive")) |= (.runner_name = "r" | .conclusion = "failure")'; early "a Mac in Build 7 and did not pass"
+pull "$topic"; edit jobs '(.jobs[] | select(.name == "archive")) |= (.runner_name = "r" | .status = "in_progress" | .conclusion = null)'; early "still running in Build 7"
+pull "$topic"; archived failure r; early "a Mac in Build 6 and did not pass"
 pull "$topic"; archived success r; record recorded --pull-request 5
-pull "$topic"; echo '{"total_count": 2, "workflow_runs": [{"id": 6}]}' > "$work/bin/builds"; early "could not list the Builds"
+pull "$topic"; echo '{"total_count": 2, "workflow_runs": [{"id": 7}]}' > "$work/bin/builds"; early "could not list the Builds"
 pull "$topic"; echo '[]' > "$work/bin/notes"; early "doesn't say what it tests"
 # Commits that only look like the merge, such as one from a fork.
 pull "$topic" "$topic"; early "does not merge the head"

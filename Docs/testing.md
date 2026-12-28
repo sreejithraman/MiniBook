@@ -492,11 +492,10 @@ the unsigned archive, checks the string catalogs and, unless only the app change
 If Build's `test` job has already failed, it then starts that job alone again. It refuses forks, because
 it runs the code as you, and drafts. Like Build, it needs a stable Xcode 27.1 or later.
 
-`test` accepts the status only if GitHub's note on every attempt that started the archive job says that no
-Mac took it, and the newest such status from the owner's own account is a success on the very commit the
-run tests. A job that ran, or that someone or a newer commit cancelled, can't be replaced. Nor can a lost one
-if the archive job took a Mac and didn't pass in another Build of the same head, such as before the pull
-request was reopened. That includes a job someone cancelled partway, but not one stopped by a newer Build of
-the same pull request. It takes a new commit to clear, and a new commit needs a new pass.
+`test` accepts the status if it is the newest one from the owner's own account on the very commit the run
+tests, it is a success, and no Build of the pull request's head hides another result: wherever the archive
+job took a Mac, it passed. A job that failed there or was stopped partway, by anyone or anything, blocks a
+local pass until there is a new commit. Why a job never got a Mac doesn't matter. If GitHub can't tell, `test`
+fails. A new commit needs a new pass.
 Pushes to `main` never accept one, because TestFlight gets the archive that GitHub made. To withdraw a
 pass, record a newer status with the same context and another state.

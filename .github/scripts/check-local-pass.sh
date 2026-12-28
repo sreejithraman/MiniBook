@@ -5,10 +5,10 @@
 #   check-local-pass.sh iphone     lets a Build of main upload
 #   check-local-pass.sh archive    lets a pull request pass; never main, which signs what it archived
 #
-# Decides whether a Mac job of this Build counts as passed. It passed here, as RESULT says; or GitHub
-# never gave it a Mac in any attempt, and Scripts/record-local-pass.sh recorded that the same work
-# passed on a Mac of the repository's owner, for this same source. If the job took a Mac and failed in
-# another Build of the same head, that stands until there is a new commit. Refuses in any doubt.
+# Decides whether a Mac job of this Build counts as passed. It passed here, as RESULT says; or
+# Scripts/record-local-pass.sh recorded that the same work passed on a Mac of the repository's owner, for
+# this same source, and no Build of the head hides another result: wherever the job took a Mac, it passed.
+# Refuses in any doubt.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 api="repos/$GITHUB_REPOSITORY"
@@ -21,7 +21,6 @@ case "${1:-}" in
         head="${HEAD_SHA:-}" event=pull_request ;;
     *) refuse "Expected iphone or archive." ;;
 esac
-# Any other word is left to GitHub's record: a lost job is "abandoned" here and "cancelled" there.
 if [[ "${RESULT:-}" == success ]]; then
     echo "Passed on GitHub: $job."
     exit 0
@@ -37,46 +36,27 @@ fi
 # How look, below, ends without a pass: with a clear no, or without an answer, to ask again.
 no() { echo "$*"; exit 1; }
 untold() { echo "$*"; exit 2; }
-# one <type> <doubt> <path>…: GitHub's answer, which must be one value of that type.
-one() {
-    local answer
-    answer="$(gh api "${@:3}" 2>/dev/null \
-        | jq -cs --arg type "$1" 'if length == 1 and (.[0] | type) == $type then .[0] else halt_error end' 2>/dev/null)" || untold "$2"
-    echo "$answer"
+# describe <commit>: its tree and its parents, as one JSON object
+describe() {
+    gh api "$api/git/commits/$1" 2>/dev/null \
+        | jq -ces 'if length == 1 then .[0] | {tree: (.tree.sha | strings), parents: [.parents[].sha]} else halt_error end' 2>/dev/null
 }
 
-# Prints the number of jobs GitHub lost and the local pass that stands in for them, or why none does.
+# Prints the local pass that stands in for the job, or why none does.
 look() {
-    local attempt answer attempts="" ids id commit tree parents parent same sha records="" pass holder
-    for (( attempt = 1; attempt <= GITHUB_RUN_ATTEMPT; attempt++ )); do
-        answer="$(one object "GitHub could not say what attempt $attempt did" \
-            "$api/actions/runs/$GITHUB_RUN_ID/attempts/$attempt/jobs?per_page=100")" || { echo "$answer"; exit 2; }
-        attempts+="$answer"$'\n'
-    done
-    ids="$(jq -rs --arg job "$job" -f "$here/lost.jq" <<<"$attempts" 2>&1)" || { local status=$?; echo "$ids"; exit "$status"; }
-    while read -r id; do
-        # GitHub's own words on a job it gave up on. A job someone cancelled says who, or what, did it.
-        answer="$(one array "GitHub could not say why the job ended" "$api/check-runs/$id/annotations")" || { echo "$answer"; exit 2; }
-        [[ "$answer" != "[]" ]] || untold "GitHub does not say why the job ended"
-        jq -e 'all(.message == "The job was not acquired by Runner of type hosted even after multiple attempts")' <<<"$answer" > /dev/null \
-            || no "GitHub does not say that no Mac took the job"
-    done <<<"$ids"
-    answer="$("$here/failed-before.sh" "$job" "$head" $event)" || { local status=$?; echo "$answer"; exit "$status"; }
+    local answer commit parent same sha records="" pass holder
+    "$here/failed-before.sh" "$job" "$head" "$event" "$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT" || exit
 
     # The same source is this commit. For the iPhone tests it can also be a parent with the same tree: the
     # head of a pull request that was up to date when it was merged.
-    same=("$GITHUB_SHA") parents=""
+    same=("$GITHUB_SHA")
     if [[ "$1" == iphone ]]; then
-        commit="$(one object "GitHub could not describe this commit" "$api/git/commits/$GITHUB_SHA")" || { echo "$commit"; exit 2; }
-        tree="$(jq -er '.tree.sha | strings' <<<"$commit")" && parents="$(jq -r '.parents[].sha' <<<"$commit" 2>/dev/null)" \
-            || untold "GitHub's description of this commit could not be read"
+        commit="$(describe "$GITHUB_SHA")" || untold "GitHub could not describe this commit"
+        for parent in $(jq -r '.parents[]' <<<"$commit"); do
+            answer="$(describe "$parent")" || untold "GitHub could not describe a parent of this commit"
+            if [[ "$(jq .tree <<<"$answer")" == "$(jq .tree <<<"$commit")" ]]; then same+=("$parent"); fi
+        done
     fi
-    while read -r parent; do
-        [[ -n "$parent" ]] || continue
-        answer="$(one object "GitHub could not describe a parent of this commit" "$api/git/commits/$parent")" || { echo "$answer"; exit 2; }
-        answer="$(jq -er '.tree.sha | strings' <<<"$answer")" || untold "GitHub's description of a parent of this commit could not be read"
-        if [[ "$answer" == "$tree" ]]; then same+=("$parent"); fi
-    done <<<"$parents"
 
     # Anyone who may push can write a status, and so can a workflow that is given leave to. Only the
     # owner's own count, and the newest of them on any of these commits. To GitHub, a context in other
@@ -98,9 +78,9 @@ look() {
     # The parent that holds the pass has Builds of its own.
     holder="$(jq -r .sha <<<"$pass")"
     if [[ "$holder" != "$GITHUB_SHA" ]]; then
-        answer="$("$here/failed-before.sh" "$job" "$holder" $event)" || { local status=$?; echo "$answer"; exit "$status"; }
+        "$here/failed-before.sh" "$job" "$holder" "$event" || exit
     fi
-    echo "$(wc -l <<<"$ids" | tr -d ' ') $(jq -r .text <<<"$pass")"
+    jq -r .text <<<"$pass"
 }
 for wait in 5 10 15 30 0; do
     status=0
@@ -115,7 +95,7 @@ echo "::warning title=Not run on GitHub::This build relies on a local run of the
 tee -a "$GITHUB_STEP_SUMMARY" <<EOF
 ### The $job did not run on GitHub
 
-GitHub gave this job no Mac in ${answer%% *} attempt(s). This build relies on the same work passing on the owner's Mac, from a clean checkout of the same source.
+This build relies on the same work passing on the owner's Mac, from a clean checkout of the same source.
 
-${answer#* }
+$answer
 EOF

@@ -40,23 +40,18 @@ newest() {
             | max_by(.id) | values | "\(.id) \(.run_attempt) \(.status)"'
 }
 
-# Fails unless the pull request still needs a local pass, and one would count.
+# Fails if the archive job took a Mac and didn't pass, or is running on one: a local pass would not count.
 check_needed() {
-    local jobs why
-    jobs="$(gh api --paginate "$api/actions/runs/$run/jobs?filter=all&per_page=100" | jq -s '[.[].jobs[]]')" || fail "Build $run can't be read"
-    jq -e 'any(.name == "archive" and (.runner_name // "") != "") | not' <<<"$jobs" >/dev/null \
-        || fail "GitHub gave the archive job of Build $run a Mac, so its own result counts"
-    why="$(GITHUB_REPOSITORY="$repository" .github/scripts/failed-before.sh archive "$head" pull_request)" \
+    local why
+    why="$(GITHUB_REPOSITORY="$repository" .github/scripts/failed-before.sh archive "$head" pull_request "$run/$attempt")" \
         || fail "a local pass would not count: $why"
-    # A job that isn't repeated is listed again without its notes.
-    checks="$(jq -r '.[] | select(.name == "checks" and .conclusion == "success") | .id' <<<"$jobs")"
 }
 
 # Finds the commit that the pull request's newest Build tests, and brings it here. That commit is on no
 # branch, and anyone with a fork can make one that looks like it, so it must be what Git makes of merging
 # the pull request's head into a commit of its base branch.
 find_merge() {
-    local pull base tip id notes parents
+    local pull base tip checks id notes parents
     [[ "$number" =~ ^[1-9][0-9]*$ ]] || fail "--pull-request needs a number"
     pull="$(gh api "$api/pulls/$number")" || fail "GitHub does not show pull request $number"
     jq -e --arg repository "$repository" '.head.repo.full_name == $repository' <<<"$pull" >/dev/null \
@@ -65,8 +60,11 @@ find_merge() {
     jq -e '.draft == false' <<<"$pull" >/dev/null || fail "pull request $number is a draft. Mark it ready first"
     head="$(jq -er .head.sha <<<"$pull")" && base="$(jq -er .base.ref <<<"$pull")" || fail "pull request $number can't be read"
 
-    read -r run _ <<<"$(newest)" && [[ -n "$run" ]] || fail "pull request $number has no Build of its newest commit"
+    read -r run attempt _ <<<"$(newest)" && [[ -n "$run" ]] || fail "pull request $number has no Build of its newest commit"
     check_needed
+    # A job that isn't repeated is listed again without its notes.
+    checks="$(gh api --paginate "$api/actions/runs/$run/jobs?filter=all&per_page=100" \
+        | jq -r '.jobs[] | select(.name == "checks" and .conclusion == "success") | .id')" || fail "Build $run can't be read"
     commit=""
     for id in $checks; do
         notes="$(gh api "$api/check-runs/$id/annotations")" || fail "Build $run doesn't say what it tests"

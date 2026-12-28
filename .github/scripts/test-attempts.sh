@@ -18,12 +18,14 @@ grep -qxF '      - name: Sign and upload the verified archive' .github/workflows
 grep -qxF '    name: iPhone UI tests' .github/workflows/build.yml
 grep -qxF '    name: Accept the iPhone UI tests' .github/workflows/build.yml
 
-# Run 7 of example/app. ATTEMPTS names a recorded answer for each attempt, one a line. EDIT, NOTES
-# and SAID change those answers: until the first wait only, if LATE is set.
+# Run 7 of example/app. ATTEMPTS names a recorded answer for each attempt, one a line. EDIT
+# changes those. JOBS lists every job of every Build, for the local pass, and SAID changes the statuses. If
+# LATE is set, LISTED stands in for JOBS, and SAID counts, until the first wait only.
 cat > "$work/gh" <<'FAKE'
 #!/bin/bash
 set -euo pipefail
-if [[ -n "${LATE:-}" && -s "$SLEPT" ]]; then unset EDIT NOTES SAID; fi
+if [[ -n "${LATE:-}" && -s "$SLEPT" ]]; then unset LISTED SAID; fi
+JOBS="${LISTED:-${JOBS:-}}"
 case "$*" in
     "api repos/example/app/actions/runs/7/attempts/"*"/jobs?per_page=100")
         attempt="${2#*attempts/}"
@@ -38,18 +40,15 @@ case "$*" in
             "not found") echo '{"message":"Not Found","status":"404"}'; exit 1 ;;
             *) jq -e --arg answer "$answer" "${EDIT:-.} | .[\$answer]" "$FIXTURES" ;;
         esac ;;
-    # The Builds of commit topic, the parent with the same tree.
-    "api repos/example/app/actions/workflows/build.yml/runs?head_sha=topic&per_page=100")
-        jq -nc --arg run "$PARENT_RUN" '{total_count: 1, workflow_runs: [{id: ($run | tonumber)}]}' ;;
-    # Every Build of a head and all jobs of each, in BUILDS by run. One job a page.
-    "api repos/example/app/actions/workflows/build.yml/runs?$HISTORY&per_page=100")
-        [[ "$BUILDS" != outage ]] || { echo "HTTP 502" >&2; exit 1; }
-        jq -c 'del(.[env.PARENT_RUN | select(. != "7")]) | {total_count: (length + (env.UNLISTED // "0" | tonumber)), workflow_runs: [keys[] | {id: tonumber}]}' <<<"$BUILDS" ;;
+    "api repos/example/app/actions/workflows/build.yml/runs?${EVENT_IS:-}head_sha="*"&per_page=100")
+        head="${2#*head_sha=}"
+        jq -c --arg head "${head%%&*}" 'map(select(.head == $head) | .run_id) | unique
+            | {total_count: (length + (env.UNLISTED // "0" | tonumber)), workflow_runs: map({id: .})}' <<<"$JOBS" ;;
+    # One job a page.
     "api --paginate repos/example/app/actions/runs/"*"/jobs?filter=all&per_page=100")
         run="${3#*runs/}"
-        jq -c --arg run "${run%%/*}" '.[$run] | if . == "outage" then error("HTTP 502") else . end
-            | length as $count | if $count == 0 then {total_count: 0, jobs: []}
-              else .[] | {total_count: ($count + (env.UNLISTED_JOBS // "0" | tonumber)), jobs: [.]} end' <<<"$BUILDS" ;;
+        jq -c --argjson run "${run%%/*}" 'map(select(.run_id == $run)) | length as $count
+            | .[] | {total_count: ($count + (env.UNLISTED_JOBS // "0" | tonumber)), jobs: [.]}' <<<"$JOBS" ;;
     "api repos/example/app/actions/workflows/build.yml/runs?event=push&branch=main&head_sha=$MAIN&per_page=1 --jq .total_count")
         [[ "$COVERED" != outage ]] || { echo "HTTP 502" >&2; exit 1; }
         echo "$COVERED" ;;
@@ -66,16 +65,6 @@ case "$*" in
     "run rerun 7 --failed -R example/app"|"run rerun --job "*" -R example/app")
         [[ -z "${RERUN:-}" ]] || { echo "It cannot be rerun" >&2; exit 1; }
         echo "$*" >> "$RERUNS" ;;
-    "api repos/example/app/check-runs/"*"/annotations")
-        id="${2%/annotations}"
-        # Job 61 is another Build's.
-        if [[ "${id##*/}" == 61 ]]; then
-            [[ "$OTHER" != outage ]] || { echo "HTTP 502" >&2; exit 1; }
-            echo "$OTHER"; exit
-        fi
-        [[ "${NOTES:-}" != outage ]] || { echo "HTTP 502" >&2; exit 1; }
-        [[ -z "${BEFORE:-}" ]] || echo "$BEFORE"
-        jq -e --arg id "${id##*/}" "[.[] | .notes // {} | .[\$id] // empty][0] // [] | ${NOTES:-.}" "$FIXTURES" ;;
     # Commit abc merges base and topic. The trees and statuses are in TREES and STATUSES, by commit.
     "api repos/example/app/git/commits/"*)
         sha="${2##*/}"
@@ -93,7 +82,7 @@ FAKE
 printf '#!/bin/bash\necho "$1" >> "$SLEPT"\n' > "$work/sleep"
 chmod +x "$work/gh" "$work/sleep"
 export GITHUB_REPOSITORY=example/app GITHUB_RUN_ID=7 GITHUB_SHA=abc MAIN=abc
-export HISTORY="head_sha=abc" BUILDS='{"7": []}' COVERED=1 PARENT_RUN=7
+export COVERED=1
 export GITHUB_OUTPUT="$work/output" GITHUB_STEP_SUMMARY="$work/summary"
 
 # upload <attempt> <expected: allowed, superseded or a reason to refuse>, after the attempts in ATTEMPTS
@@ -165,11 +154,16 @@ doubt "archive never started" "del($sign)" "list of jobs is incomplete"
 doubt "archive never started" "del($sign) | .[].total_count -= 1" "it lists 0 upload jobs"
 doubt "archive never started" ".[].total_count = 101" "list of jobs is incomplete"
 
-# accept <attempt> <expected: here, local or a reason to refuse>, with RESULT, for the job JOB, and ATTEMPTS
+# job <run> <attempt> <conclusion, or running> [runner] [head]: the job JOB, as GitHub lists it
+job() { jq -nc --argjson run "$1" --argjson attempt "$2" --arg conclusion "$3" --arg runner "${4:-}" --arg head "${5:-${HEAD_SHA:-abc}}" \
+    '{name: (if env.JOB == "iphone" then "iPhone UI tests" else env.JOB end), $head, run_id: $run, run_attempt: $attempt, runner_name: $runner,
+      steps: (if $runner == "" then [] else [{}] end)}
+     + if $conclusion == "running" then {status: "in_progress", conclusion: null} else {status: "completed", $conclusion} end'; }
+# accept <attempt> <expected: here, local or a reason to refuse> [job…], with RESULT, for JOB
 accept() {
     local actual
     : > "$GITHUB_STEP_SUMMARY"; : > "$SLEPT"
-    if GITHUB_RUN_ATTEMPT="$1" "$scripts/check-local-pass.sh" "$JOB" > "$work/log" 2>&1; then
+    if JOBS="$(printf '%s\n' "${@:3}" | jq -sc .)" GITHUB_RUN_ATTEMPT="$1" "$scripts/check-local-pass.sh" "$JOB" > "$work/log" 2>&1; then
         actual=here
         if [[ -s "$GITHUB_STEP_SUMMARY" ]]; then
             actual=local
@@ -178,7 +172,7 @@ accept() {
         fi
     else
         [[ ! -s "$GITHUB_STEP_SUMMARY" ]] || { echo "A refusal must not say that a local run counts." >&2; exit 1; }
-        actual="$(cat "$work/log")"
+        actual="$(tail -1 "$work/log")"
     fi
     echo "$JOB $RESULT in attempt $1, expected $2: ${actual//::error::/}"
     case "$2" in
@@ -188,198 +182,110 @@ accept() {
 }
 waited() { [[ "$(paste -sd ' ' "$SLEPT")" == "$1" ]] || { echo "It waited '$(paste -sd ' ' "$SLEPT")', not '$1'." >&2; exit 1; }; }
 # status <state> [creator id] [creator type] [context]
-status() { jq -nc --arg state "$1" --argjson id "${2:-42}" --arg type "${3:-User}" --arg context "${4:-iPhone UI tests (local)}" \
-    '{$context, $state, creator: {$id, $type, login: "someone"}, description: "4 passed on iPhone 17, iOS 27.0, with Xcode 27.3.", created_at: "2026-12-22T17:00:00Z"}'; }
+status() { jq -nc --arg state "$1" --argjson id "${2:-42}" --arg type "${3:-User}" --arg context "${4:-$context}" \
+    '{$context, $state, creator: {$id, $type, login: "someone"}, description: "All passed.", created_at: "2026-12-22T17:00:00Z"}'; }
 # on <commit> <status>…, newest first. NEWEST is the id of the first.
 on() { jq -sc --arg sha "$1" --argjson newest "${NEWEST:-100}" '{($sha): (to_entries | map(.value + {id: ($newest - .key)}))}' <<<"${*:2}"; }
-export GITHUB_REPOSITORY_OWNER_ID=42 JOB=iphone RESULT=abandoned TREES='{"abc": "tree", "base": "older", "topic": "other"}' STATUSES
-STATUSES="$(on abc "$(status success)")"
-export ATTEMPTS="iPhone tests never started"
-accept 1 local
-# GitHub's record decides, not the word the workflow has for it.
-for RESULT in cancelled ""; do accept 1 local; done
-RESULT=abandoned
-grep -qF "4 passed on iPhone 17, iOS 27.0, with Xcode 27.3. Recorded 2026-12-22T17:00:00Z by @someone on abc." "$GITHUB_STEP_SUMMARY"
-ATTEMPTS=$'iPhone tests never started\niPhone tests never started again' accept 2 local
-# Not repeated in attempt 2, the job is listed there under another id, which has no notes.
-phone='.[].jobs[] | select(.name == "iPhone UI tests")'
-# As GitHub lists it: with no runner at all, a start in the new attempt, and an end before that.
-relisted() { echo "if env.attempt == \"$1\" then ($2) |= (.id = $1 | .runner_name = null | .started_at = \"2099-01-01T00:0$1:00Z\") else . end"; }
-EDIT="$(relisted 2 "$phone")" ATTEMPTS=$'iPhone tests never started\niPhone tests never started' accept 2 local
-# Passed here, nothing else is asked.
-RESULT=success STATUSES=outage ATTEMPTS=outage accept 1 here
-# It ran, or was skipped.
-EDIT="($phone) |= (.runner_name = \"r\" | .steps = [{}])" accept 1 "say it went without a Mac"
-for ended in failure timed_out abandoned; do EDIT="($phone | .conclusion) = \"$ended\"" accept 1 "ended in $ended"; done
-EDIT="($phone) |= (.conclusion = \"skipped\" | .runner_name = \"r\")" accept 1 "ended in skipped"
-# Skipped, because the checks failed: that attempt says nothing, but one must have lost the job.
-skip() { echo "if env.attempt == \"$1\" then ($2) |= (.conclusion = \"skipped\" | .runner_name = null) else . end"; }
-twice=$'iPhone tests never started\niPhone tests never started again'
-EDIT="$(skip 1 "$phone")" ATTEMPTS="$twice" accept 2 local
-EDIT="$(skip 2 "$phone")" ATTEMPTS="$twice" accept 2 local
-EDIT="$(skip 1 "$phone")" accept 1 "every attempt skipped the job"
-EDIT="$(skip 1 "$phone") | $(skip 2 "$phone")" ATTEMPTS="$twice" accept 2 "every attempt skipped the job"
-# Failed once, then lost: the failure stands.
-EDIT="if env.attempt == \"1\" then ($phone) |= (.runner_name = \"r\" | .conclusion = \"failure\") else . end" \
-    ATTEMPTS=$'iPhone tests never started\niPhone tests never started again' accept 2 "ended in failure"
-# Cancelled by hand before any Mac took it, now or in an earlier attempt.
-ATTEMPTS="cancelled by hand" accept 1 "does not say that no Mac took the job"
-waited ""
-ATTEMPTS=$'cancelled by hand\niPhone tests never started' accept 2 "does not say that no Mac took the job"
-NOTES='. + [{"message": "The run was canceled by @owner."}]' accept 1 "does not say that no Mac took the job"
-NOTES='[]' accept 1 "does not say why the job ended"
-waited "5 10 15 30"
-NOTES='{"message": "Not Found"}' accept 1 "could not say why the job ended"
-BEFORE='[{"message": "The run was canceled by @owner."}]' accept 1 "could not say why the job ended"
-NOTES=outage accept 1 "could not say why the job ended"
-# GitHub can take a while to list a new attempt's jobs, and to say why one ended.
-LATE=1 NOTES='[]' accept 1 local
-waited 5
-LATE=1 EDIT="if env.attempt == \"2\" then del($phone) | .[].total_count -= 1 else . end" \
-    ATTEMPTS=$'iPhone tests never started\niPhone tests never started again' accept 2 local
-waited 5
-# A record that can't be read, or leaves room for doubt.
-ATTEMPTS=outage accept 1 "could not say what attempt 1 did"
-ATTEMPTS=$'iPhone tests never started\noutage' accept 2 "could not say what attempt 2 did"
-ATTEMPTS=$'blank\niPhone tests never started' accept 2 "could not say what attempt 1 did"
-ATTEMPTS="not JSON" accept 1 "could not say what attempt 1 did"
-ATTEMPTS="an error" accept 1 "a list of jobs is incomplete"
-ATTEMPTS="not found" accept 1 "UI tests: GitHub could not say what attempt 1 did"
-EDIT="del($phone)" accept 1 "a list of jobs is incomplete"
-EDIT="del($phone) | .[].total_count -= 1" accept 1 "lists 0 jobs named iPhone UI tests"
-EDIT="($phone | .status) = \"queued\"" accept 1 "the job has not ended"
-for key in runner_name steps id started_at completed_at; do EDIT="del($phone | .$key)" accept 1 "say it went without a Mac"; done
-accept "" "Unknown attempt"
-accept 0 "Unknown attempt"
-# Only a pass counts, only the newest, and only the owner's own.
-none="no local pass for this source"
-STATUSES='{}' accept 1 "$none"
-STATUSES="$(on abc "$(status failure)" "$(status success)")" accept 1 "$none"
-STATUSES="$(on abc "$(status success)" "$(status failure)")" accept 1 local
-STATUSES="$(on abc "$(status success 42 User "iPhone UI tests")")" accept 1 "$none"
-STATUSES="$(on abc "$(status success 41)")" accept 1 "$none"
-# A workflow in a pull request that was given leave to write statuses.
-STATUSES="$(on abc "$(status success 41898282 Bot)" "$(status success 42 Bot)")" accept 1 "$none"
-STATUSES="$(on abc "$(status failure 41)" "$(status success)")" accept 1 local
-STATUSES='{"abc": "outage"}' accept 1 "could not say whether the tests passed locally"
-STATUSES='{"abc": {"message": "Not Found"}}' accept 1 "could not say whether the tests passed locally"
-STATUSES='{"abc": "blank"}' accept 1 "could not say whether the tests passed locally"
-for part in id creator.id context; do SAID="del(.abc[].$part)" accept 1 "could not say whether the tests passed locally"; done
-LATE=1 SAID='.abc = "outage"' accept 1 local
-waited 5
-GITHUB_REPOSITORY_OWNER_ID="" accept 1 "Unknown repository owner"
+
+# What both jobs need. HEAD_SHA is the commit whose Builds count: a pull request's head, or main's commit.
+none="no local pass for this source" untold="could not say whether the tests passed locally"
+same_rule() {
+    local lost ended
+    export STATUSES
+    STATUSES="$(on abc "$(status success)")"
+    lost="$(job 7 1 cancelled)"
+    accept 1 local "$lost"
+    grep -qF "All passed. Recorded 2026-12-22T17:00:00Z by @someone on abc." "$GITHUB_STEP_SUMMARY"
+    # Passed here, nothing else is asked.
+    RESULT=success STATUSES=outage accept 1 here
+    # The pass comes too late: `test` fails, and only that runs again. GitHub lists the lost job once more.
+    STATUSES='{}' accept 1 "$none" "$lost"
+    accept 2 local "$lost" "$(job 7 2 cancelled)"
+    accept 2 local "$(job 7 1 skipped)" "$(job 7 2 cancelled)"
+    # A real result stands: in this attempt, an earlier one or an earlier Build, and stopped partway too.
+    for ended in failure timed_out cancelled; do
+        accept 1 "a Mac in Build 7 and did not pass" "$(job 7 1 "$ended" r)"
+        accept 2 "a Mac in Build 7 and did not pass" "$(job 7 1 "$ended" r)" "$(job 7 2 cancelled)"
+        accept 1 "a Mac in Build 6 and did not pass" "$lost" "$(job 6 1 "$ended" r)"
+    done
+    accept 1 "a Mac in Build 6 and did not pass" "$lost" "$(job 6 1 running r)" "$(job 6 2 failure r)"
+    accept 1 local "$lost" "$(job 6 1 success r)" "$(job 5 1 cancelled)" "$(job 4 1 failure r elsewhere)"
+    JOB=other accept 1 "Expected iphone or archive" "$lost"
+    accept 1 local "$lost" "$(job 6 1 failure r | jq -c '.name = "checks"')"
+    # Doubt, asked again.
+    accept 1 "still running in Build 6" "$lost" "$(job 6 1 running r)"
+    waited "5 10 15 30"
+    accept 1 "could not list the Builds"
+    UNLISTED=1 accept 1 "could not list the Builds" "$lost"
+    UNLISTED_JOBS=1 accept 1 "could not list the jobs of Build 7" "$lost"
+    accept 2 "does not show all that the job did" "$lost"
+    accept 1 "does not show all that the job did" "$(job 6 1 success r)"
+    for ended in runner_name steps; do accept 1 "does not show all that the job did" "$(jq -c "del(.$ended)" <<<"$lost")"; done
+    LISTED="[$lost]" LATE=1 accept 2 local "$lost" "$(job 7 2 cancelled)"
+    waited 5
+    accept "" "Unknown attempt"
+    accept 0 "Unknown attempt"
+    GITHUB_REPOSITORY_OWNER_ID="" accept 1 "Unknown repository owner" "$lost"
+    # Only a pass counts, only the newest, only the owner's own, and only for this job and commit.
+    STATUSES="$(on abc "$(status failure)" "$(status success)")" accept 1 "$none" "$lost"
+    STATUSES="$(on abc "$(status success)" "$(status failure)")" accept 1 local "$lost"
+    STATUSES="$(on abc "$(status success 42 User other)")" accept 1 "$none" "$lost"
+    STATUSES="$(on abc "$(status success 41)")" accept 1 "$none" "$lost"
+    # A workflow in a pull request that was given leave to write statuses.
+    STATUSES="$(on abc "$(status success 41898282 Bot)" "$(status success 42 Bot)")" accept 1 "$none" "$lost"
+    STATUSES="$(on abc "$(status failure 41)" "$(status success)")" accept 1 local "$lost"
+    STATUSES="$(on topic "$(status success)")" accept 1 "$none" "$lost"
+    for ended in '"outage"' '{"message": "Not Found"}' '"blank"'; do STATUSES="{\"abc\": $ended}" accept 1 "$untold" "$lost"; done
+    for ended in id creator.id context; do SAID="del(.abc[].$ended)" accept 1 "$untold" "$lost"; done
+    LATE=1 SAID='.abc = "outage"' accept 1 local "$lost"
+    waited 5
+}
+export GITHUB_REPOSITORY_OWNER_ID=42 RESULT=abandoned JOB TREES EVENT_IS HEAD_SHA
+
+JOB=iphone context="iPhone UI tests (local)" TREES='{"abc": "tree", "base": "older", "topic": "other"}'
+same_rule
 # Tested before it was merged: the pull request's head counts only if merging changed nothing.
+lost="$(job 7 1 cancelled)" same='{"abc": "tree", "base": "older", "topic": "tree"}'
 STATUSES="$(on topic "$(status success)")"
-accept 1 "$none"
-TREES='{"abc": "tree", "base": "older", "topic": "tree"}' accept 1 local
+TREES="$same" accept 1 local "$lost" "$(job 6 1 skipped "" topic)"
+TREES="$same" accept 1 "a Mac in Build 6 and did not pass" "$lost" "$(job 6 1 failure r topic)"
 # Withdrawn on one of the two commits after it was recorded on the other, and the reverse.
-both() { TREES='{"abc": "tree", "base": "older", "topic": "tree"}' STATUSES="$(jq -sc add <<<"$1$2")" accept 1 "$3"; }
+both() { TREES="$same" STATUSES="$(jq -sc add <<<"$1$2")" accept 1 "$3" "$lost" "$(job 6 1 skipped "" topic)"; }
 both "$(NEWEST=90 on topic "$(status success)")" "$(on abc "$(status failure)")" "$none"
 both "$(NEWEST=90 on topic "$(status success)")" "$(on abc "$(status failure 42 User "iphone ui tests (LOCAL)")")" "$none"
 both "$(on topic "$(status failure)")" "$(NEWEST=90 on abc "$(status success)")" "$none"
 both "$(NEWEST=90 on topic "$(status failure)")" "$(on abc "$(status success)")" local
-both "$(on topic "$(status success)")" '{"abc": "blank"}' "could not say whether the tests passed locally"
-both '{"topic": "blank"}' "$(on abc "$(status success)")" "could not say whether the tests passed locally"
-TREES='{"abc": "tree", "base": "older", "topic": "outage"}' accept 1 "could not describe a parent"
-TREES='{"abc": "tree", "base": "older"}' accept 1 "a parent of this commit could not be read"
-TREES='{"abc": "outage"}' accept 1 "could not describe this commit"
-TREES='{"abc": null}' accept 1 "could not be read"
+both "$(on topic "$(status success)")" '{"abc": "blank"}' "$untold"
+both '{"topic": "blank"}' "$(on abc "$(status success)")" "$untold"
+TREES='{"abc": "tree", "base": "older", "topic": "outage"}' accept 1 "could not describe a parent" "$lost"
+TREES='{"abc": "tree", "base": "older"}' accept 1 "could not describe a parent" "$lost"
+TREES='{"abc": "outage"}' accept 1 "could not describe this commit" "$lost"
 
-# What the job did in another Build of the same head. other <job> <conclusion> [runner] [edit]: such a Build
-other() { jq -nc --arg name "$1" --arg conclusion "$2" --arg runner "${3-r}" \
-    "{\"7\": [], \"6\": [{id: 157806922028, name: \"checks\", status: \"completed\", conclusion: \"failure\", runner_name: \"r\"},
-      {id: 157806922028, \$name, status: \"completed\", \$conclusion, runner_name: \$runner, started_at: \"1\", completed_at: \"2\", steps: [{conclusion: \"success\"}]}]} | ${4:-.}"; }
-newer='[{"message": "Canceling since a higher priority waiting request for Build-refs/pull/5/merge exists"}, {"message": "The operation was canceled."}]'
-# earlier <job>: the rule, asked with $check
-earlier() {
-    local ended
-    for ended in failure timed_out; do BUILDS="$(other "$1" "$ended")" "$check" 1 "the job ran and failed in Build 6"; done
-    BUILDS="$(other "$1" success)" "$check" 1 local
-    BUILDS="$(other "$1" cancelled "")" "$check" 1 local
-    BUILDS="$(other "$1" skipped "")" "$check" 1 local
-    BUILDS="$(other "$1" cancelled r '.["6"][1].steps[0].conclusion = "failure"')" "$check" 1 "the job ran and failed in Build 6"
-    BUILDS="$(other "$1" cancelled r '.["6"][1].id = 61')" OTHER="$newer" "$check" 1 local
-    # Listed again in a later attempt, without its notes.
-    BUILDS="$(other "$1" cancelled r '.["6"] |= [.[1] + {id: 62}, .[1] + {id: 61}]')" OTHER="$newer" "$check" 1 local
-    BUILDS="$(other "$1" cancelled r '.["6"][1].id = 61')" OTHER='[{"message": "The run was canceled by @owner."}]' "$check" 1 "was stopped"
-    BUILDS="$(other "$1" cancelled r '.["6"][1].id = 61')" OTHER='[{"message": "The job has exceeded the maximum execution time of 1h30m0s"}]' "$check" 1 "was stopped"
-    BUILDS="$(other "$1" cancelled r '.["6"][1].id = 61')" OTHER=outage "$check" 1 "could not say why the job ended in Build 6"
-    BUILDS="$(other "$1" "" r '.["6"][1].status = "in_progress"')" "$check" 1 "still running in Build 6"
-    BUILDS="$(other "$1" failure r 'del(.["6"][1].runner_name)')" "$check" 1 "could not list the jobs of Build 6"
-    BUILDS="$(other "$1" success)" UNLISTED_JOBS=1 "$check" 1 "could not list the jobs of Build"
-    BUILDS='{"7": [], "6": "outage"}' "$check" 1 "could not list the jobs of Build 6"
-    UNLISTED=1 "$check" 1 "could not list the Builds"
-    BUILDS='{}' "$check" 1 "could not list the Builds"
-    BUILDS=outage "$check" 1 "could not list the Builds"
-}
-check=accept STATUSES="$(on abc "$(status success)")"
-earlier "iPhone UI tests"
-# Another job's failure is not this one's.
-BUILDS="$(other archive failure)" accept 1 local
-
-# The pass is on the parent with the same tree. Build 6 is that commit's own.
-parent() { PARENT_RUN=6 BUILDS="$(other "iPhone UI tests" "$1")" STATUSES="$(on topic "$(status success)")" \
-    TREES='{"abc": "tree", "base": "older", "topic": "tree"}' accept 1 "$2"; }
-parent failure "the job ran and failed in Build 6"
-parent success local
-
-# The archive of a pull request. abc is its proposed merge. The recorded iPhone job, renamed, is the lost one.
-trees="$TREES"
-JOB=archive TREES=outage
-pull_request() { GITHUB_EVENT_NAME="${event-pull_request}" HEAD_REPOSITORY="${from-example/app}" PULL_REQUEST=5 HEAD_SHA="${head-topic}" HISTORY="event=pull_request&head_sha=topic" \
-    EDIT="(.[].jobs[] | select(.name == \"archive\")).name = \"other\" | (.[].jobs[] | select(.name == \"iPhone UI tests\")).name = \"archive\" | ${CHANGE:-.}" accept "$@"; }
-archive='.[].jobs[] | select(.name == "archive")'
-pass="$(status success 42 User "Archive (local)")"
-STATUSES="$(on abc "$pass")"
-pull_request 1 local
-ATTEMPTS=$'iPhone tests never started\niPhone tests never started again' pull_request 2 local
-RESULT=success STATUSES=outage ATTEMPTS=outage pull_request 1 here
+# For a pull request, abc is the proposed merge. Its parents say nothing: the work depends on the base as well.
+JOB=archive context="Archive (local)" TREES="$same" HEAD_SHA=topic EVENT_IS="event=pull_request&"
+export GITHUB_EVENT_NAME=pull_request HEAD_REPOSITORY=example/app PULL_REQUEST=5
+same_rule
+lost="$(job 7 1 cancelled)"
+STATUSES='{}' accept 1 "Run Scripts/record-local-pass.sh --pull-request 5" "$lost"
 # Main signs what it archived, and a merge group or a manual run is no pull request.
-for event in push merge_group workflow_dispatch workflow_run ""; do pull_request 1 "Only a pull request"; done
-unset event
-for from in other/app ""; do pull_request 1 "from a fork"; done
-unset from
-STATUSES='{}' pull_request 1 "Run Scripts/record-local-pass.sh --pull-request 5"
-STATUSES="$(on abc "$(status success 41 User "Archive (local)")")" pull_request 1 "$none"
-STATUSES="$(on abc "$(status success 42 Bot "Archive (local)")")" pull_request 1 "$none"
-STATUSES="$(on abc "$(status failure 42 User "Archive (local)")" "$pass")" pull_request 1 "$none"
-# Each job needs a pass of its own.
-STATUSES="$(on abc "$(status success)")" pull_request 1 "$none"
-JOB=iphone TREES='{"abc": "tree", "base": "older", "topic": "other"}' accept 1 "$none"
-# Another commit's pass, even with the same tree: what the archive job does depends on the base as well.
-for other in topic def; do
-    STATUSES="$(on "$other" "$pass")" TREES='{"abc": "tree", "base": "older", "topic": "tree"}' pull_request 1 "$none"
-done
-check=pull_request
-earlier archive
-# What happens when the pass comes too late: the archive is lost, `test` fails, the pass is recorded, and
-# only `test` runs again. That attempt lists the lost archive once more. So does another after it.
-STATUSES='{}' pull_request 1 "$none"
-again=$'iPhone tests never started\niPhone tests never started'
-CHANGE="$(relisted 2 "$archive")" ATTEMPTS="$again" pull_request 2 local
-grep -qF "GitHub gave this job no Mac in 1 attempt(s)" "$GITHUB_STEP_SUMMARY"
-CHANGE="$(relisted 2 "$archive") | $(relisted 3 "$archive")" ATTEMPTS="$again"$'\niPhone tests never started' pull_request 3 local
-CHANGE="$(relisted 2 "$archive")" ATTEMPTS="$again"$'\niPhone tests never started again' pull_request 3 local
-grep -qF "GitHub gave this job no Mac in 2 attempt(s)" "$GITHUB_STEP_SUMMARY"
-CHANGE="$(relisted 2 "$archive")" ATTEMPTS=$'cancelled by hand\ncancelled by hand' pull_request 2 "does not say that no Mac took the job"
-head="" pull_request 1 "Unknown head"
-unset head
-CHANGE="$(skip 1 "$archive")" ATTEMPTS="$twice" pull_request 2 local
-CHANGE="$(skip 1 "$archive")" pull_request 1 "every attempt skipped the job"
-for ended in failure timed_out skipped; do
-    CHANGE="($archive) |= (.conclusion = \"$ended\" | .runner_name = \"r\" | .steps = [{}])" pull_request 1 "ended in $ended"
-done
-CHANGE="if env.attempt == \"1\" then ($archive) |= (.runner_name = \"r\" | .conclusion = \"failure\") else . end" \
-    ATTEMPTS=$'iPhone tests never started\niPhone tests never started again' pull_request 2 "ended in failure"
-# Cancelled after a Mac took it, then by hand or by a newer commit before one did.
-CHANGE="($archive) |= (.runner_name = \"r\" | .steps = [{}])" pull_request 1 "say it went without a Mac"
-ATTEMPTS="cancelled by hand" pull_request 1 "does not say that no Mac took the job"
-NOTES='[{"message": "Canceling since a higher priority waiting request for Build-refs/pull/5/merge exists"}]' pull_request 1 "does not say that no Mac took the job"
-NOTES=outage pull_request 1 "could not say why the job ended"
-ATTEMPTS=outage pull_request 1 "could not say what attempt 1 did"
-STATUSES='{"abc": "outage"}' pull_request 1 "could not say whether the tests passed locally"
-JOB=other accept 1 "Expected iphone or archive"
-JOB=iphone TREES="$trees"
+for GITHUB_EVENT_NAME in push merge_group workflow_dispatch workflow_run ""; do accept 1 "Only a pull request" "$lost"; done
+GITHUB_EVENT_NAME=pull_request
+for HEAD_REPOSITORY in other/app ""; do accept 1 "from a fork" "$lost"; done
+HEAD_REPOSITORY=example/app
+HEAD_SHA="" accept 1 "Unknown head" "$lost"
+# What `test` makes of it, with a pass that counts. A draft skips the archive, and must fail all the same.
+gate="$(sed -n '/- name: Verify the selected jobs passed/,/^  [^ ]/p' .github/workflows/build.yml | sed -n 's/^          //p' | sed -n '/^echo /,$p')"
+gated() { CHECKS="$2" SCOPE="$3" ARCHIVE="$4" JOBS="[$lost]" STATUSES="$(on abc "$(status success)")" GITHUB_RUN_ATTEMPT=1 bash -ec "$gate" > "$work/log" 2>&1 && actual=passes || actual=fails
+    echo "Checks $2, scope $3, archive $4: test $actual"; [[ "$actual" == "$1" ]] || exit 1; }
+gated passes success full abandoned
+gated passes success app abandoned
+gated passes success docs skipped
+gated fails success full skipped
+gated fails success app skipped
+gated fails failure full abandoned
+gated fails success docs failure
+unset EVENT_IS GITHUB_EVENT_NAME HEAD_REPOSITORY HEAD_SHA
+JOB=iphone context="iPhone UI tests (local)" STATUSES='{}'
 
 # superseded <expected: yes or no> <event> <ref>, with how main compares with the commit
 superseded() {
@@ -441,13 +347,12 @@ EDIT='(.[].jobs[] | select(.name == "archive")) |= (.conclusion = "success" | .r
 # With one, only what else is missing is, or if it was recorded too late, the job that accepts it.
 accepted() { echo ".[] |= (.total_count += 1 | .jobs += [{id: 72, name: \"Accept the iPhone UI tests\", status: \"completed\", conclusion: \"$1\", runner_name: \"r\", steps: [{}]}])"; }
 lost() { echo "(.[].jobs[] | select(.name == \"$1\")) |= (.conclusion = \"cancelled\" | .runner_name = \"\" | .steps = [] | .id = $2)"; }
-export ATTEMPTS="iPhone tests never started"
+export ATTEMPTS="iPhone tests never started" JOBS
+JOBS="[$(job 7 1 cancelled)]"
 EDIT="$(accepted failure)" restart ": restart"
 grep -qxF "run rerun 7 --failed -R example/app" "$RERUNS"
 STATUSES="$(on abc "$(status success)")" EDIT="$(accepted failure)" restart ": restart only 72"
 grep -qxF "run rerun --job 72 -R example/app" "$RERUNS"
-STATUSES="$(on abc "$(status success)")" NOTES='[{"message": "The run was canceled by @owner."}]' EDIT="$(accepted failure)" restart ": restart"
-grep -qxF "run rerun 7 --failed -R example/app" "$RERUNS"
 # The archive is missing as well: both are started.
 STATUSES="$(on abc "$(status success)")" EDIT="$(accepted failure) | $(lost archive 71)" restart ": restart"
 grep -qxF "run rerun 7 --failed -R example/app" "$RERUNS"
