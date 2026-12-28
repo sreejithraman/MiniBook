@@ -87,7 +87,7 @@ final class ScreenshotTests: XCTestCase {
     func testLibraryDiscovery() {
         capture("03-library-on-this-network") { app in
             app.buttons["computer-Studio Mac"].waitToExist()
-            app.staticTexts["On This Network"].waitToExist()
+            app.staticTexts["nearby-section"].waitToExist()
             app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Kitchen iMac")).firstMatch.waitToExist()
         }
     }
@@ -433,7 +433,7 @@ final class ScreenshotTests: XCTestCase {
     @MainActor
     func testHelp() {
         capture("33-help-turn-on-screen-sharing") { app in
-            libraryAction(app, "How to Turn On Screen Sharing")
+            libraryAction(app, "Set Up a Mac")
         }
     }
 
@@ -757,7 +757,7 @@ final class ScreenshotTests: XCTestCase {
     @MainActor
     func testFirstLaunch() {
         capture("50-library-first-launch", scenario: "first-launch") { app in
-            app.staticTexts["On This Network"].waitToExist()
+            app.staticTexts["nearby-section"].waitToExist()
             let title = app.staticTexts["Add a Computer"].waitToExist()
             let nearby = app.buttons["discovered-Studio Mac"].waitToExist()
             XCTAssertLessThanOrEqual(title.frame.maxY, nearby.frame.minY)

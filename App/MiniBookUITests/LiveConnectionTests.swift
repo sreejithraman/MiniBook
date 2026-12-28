@@ -318,7 +318,7 @@ final class LiveConnectionTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-MiniBookDiagnostics"]
         app.launch()
-        app.staticTexts["On This Network"].waitToExist(30)
+        app.staticTexts["nearby-section"].waitToExist(30)
         let found = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", ".local"))
         let appeared = found.firstMatch.waitForExistence(timeout: 20)
         print("LIVE BONJOUR: \(appeared ? found.allElementsBoundByIndex.map(\.label).joined(separator: " | ") : "nothing found in 20 s")")
@@ -740,7 +740,7 @@ final class LiveConnectionTests: XCTestCase {
         } else {
             print("LIVE LOCAL NETWORK QUESTION: none seen (already answered?)")
         }
-        let nearby = app.staticTexts["On This Network"]
+        let nearby = app.staticTexts["nearby-section"]
         XCTAssertTrue(nearby.waitForExistence(timeout: 20), "the library should list Macs on this network")
         save(app, "device-library-nearby")
         app.terminate()

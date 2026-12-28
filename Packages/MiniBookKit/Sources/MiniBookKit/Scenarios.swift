@@ -116,7 +116,7 @@ public enum ScenarioCatalog {
         "unreachable-tailscale", "hp-unavailable",
         "fallback", "unreliable-network", "fit-to-device", "busy", "tunnel-failed", "local-network-denied", "drop",
         "remote-closed", "files-send-only", "file-drag", "remote-drag", "omarchy", "omarchy-crowded", "omarchy-hidden", "omarchy-new", "omarchy-no-ssh", "omarchy-asleep", "omarchy-theme",
-        "omarchy-locked", "showcase",
+        "omarchy-locked", "showcase", "saved-nearby",
         "mac-apps", "mac-spaces-one", "mac-spaces-eight", "mac-spaces-displays", "mac-spaces-backup", "mac-spaces-off", "mac-accent",
         "locked", "locked-asleep",
     ]
@@ -178,6 +178,12 @@ public enum ScenarioCatalog {
             setup.seed = .showcase
             // One of the saved Macs, which marks it as on the network, and two that are not saved.
             setup.discovered = Array(SimulatedDiscoveryProvider.sampleComputers.prefix(3))
+            return setup
+        case "saved-nearby":
+            // Only a saved Mac is on the network, so there is nothing to list as nearby.
+            var setup = ScenarioSetup(scenario)
+            setup.seed = .showcase
+            setup.discovered = Array(SimulatedDiscoveryProvider.sampleComputers.prefix(1))
             return setup
         case "first-launch":
             var setup = ScenarioSetup(scenario)

@@ -1743,11 +1743,25 @@ final class SessionFlowTests: XCTestCase {
     @MainActor
     func testSettingUpOmarchyIsExplainedBesideAMac() {
         let app = XCUIApplication.minibook(scenario: "empty")
-        app.buttons["How to Set Up Omarchy"].waitToExist().tap()
+        app.buttons["Set Up Omarchy"].waitToExist().tap()
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'omarchy pkg add wayshare'")).firstMatch.waitForExistence(timeout: 10))
         keepPicture(of: app, "omarchy-help")
         app.buttons["Done"].tap()
-        XCTAssertTrue(app.buttons["How to Turn On Screen Sharing"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Set Up a Mac"].waitForExistence(timeout: 5))
+    }
+
+    /// The badge on a saved computer says Nearby too, so the section has a name of its own.
+    @MainActor
+    func testNearbyListsOnlyComputersThatAreNotSaved() {
+        var app = XCUIApplication.minibook(scenario: "showcase")
+        app.buttons["discovered-Kitchen iMac"].waitToExist()
+        XCTAssertEqual(app.staticTexts["nearby-section"].waitToExist().label, "Nearby")
+        app.terminate()
+        app = XCUIApplication.minibook(scenario: "saved-nearby")
+        let card = app.buttons["computer-Studio Mac"].waitToExist()
+        let online = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS 'On this network'"), object: card)
+        XCTAssertEqual(XCTWaiter().wait(for: [online], timeout: 10), .completed, "the saved computer is near")
+        XCTAssertFalse(app.staticTexts["nearby-section"].exists)
     }
 
     @MainActor

@@ -213,6 +213,7 @@ struct LibraryView: View {
             Text("Nearby")
                 .font(.title3.bold())
                 .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("nearby-section")
             ComputerGrid(columns: .nearby(in: width, isAccessibilitySize: dynamicTypeSize.isAccessibilitySize), spacing: 12) {
                 ForEach(computers) { computer in
                     Button { connect(library.unsavedConfiguration(for: computer), kind: computer.kind) } label: {

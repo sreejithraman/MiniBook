@@ -392,6 +392,12 @@ extension XCUIElement {
         return XCTWaiter().wait(for: [expectation], timeout: timeout) == .completed
     }
 
+    /// Waits until the element's accessibility value is exactly `text`, as what was typed can take a moment to show.
+    func waitForValue(_ text: String, timeout: TimeInterval = 5) -> Bool {
+        let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", text), object: self)
+        return XCTWaiter().wait(for: [expectation], timeout: timeout) == .completed
+    }
+
     /// Waits until the element is where `isThere` says and has stopped moving. What a finger moved
     /// springs to its place after the finger has lifted, later still on a busy Mac.
     func waitForFrame(_ place: String, timeout: TimeInterval = 10, file: StaticString = #filePath, line: UInt = #line,
