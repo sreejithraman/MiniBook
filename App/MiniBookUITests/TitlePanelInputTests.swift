@@ -50,7 +50,40 @@ final class TitlePanelInputTests: XCTestCase {
         }
     }
 
+    /// A tap on another title closes the panel that is open and opens that title's own. The first
+    /// one's late close does not let keys through under the second. On an iPhone the outer two cover the middle title.
+    @MainActor
+    func testGoingFromOnePanelToAnotherKeepsTheKeys() throws {
+        for showsKeyboard in [false, true] {
+            let app = try connect(showsKeyboard: showsKeyboard)
+            let (connection, displays, files) = (Self.panels[0], Self.panels[1], Self.panels[2])
+            for (first, second) in [(connection, displays), (displays, files), (files, displays), (connection, files)] {
+                let sent = tally(app)
+                let frame = app.buttons[second.button].waitToExist().frame
+                let title = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX, dy: frame.midY))
+                app.buttons[first.button].tap()
+                let old = app.element(first.content).waitToExist(), new = app.element(second.content)
+                title.tap()
+                XCTAssertTrue(old.waitForNonExistence(timeout: 5), "\(first.button) closes")
+                new.waitToExist()
+                XCTAssertFalse(old.exists, "only \(second.button) is open")
+                pressKeys(in: app)
+                XCTAssertTrue(new.exists, "\(second.button) stays open")
+                app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.45)).tap()
+                XCTAssertTrue(new.waitForNonExistence(timeout: 5), "\(second.button) closes")
+                XCTAssertEqual(tally(app), sent, "\(first.button) to \(second.button)")
+                expectKeysReachTheDesktop(app, showsKeyboard: showsKeyboard)
+            }
+            app.terminate()
+        }
+    }
+
     // MARK: Steps
+
+    private static let panels = [
+        (button: "title-connection", content: "connection-details-view"), (button: "title-displays", content: "display-1"),
+        (button: "title-files", content: "files-menu"),
+    ]
 
     @MainActor
     private func connect(showsKeyboard: Bool) throws -> XCUIApplication {
@@ -74,7 +107,7 @@ final class TitlePanelInputTests: XCTestCase {
 
     @MainActor
     private func checkPanels(in app: XCUIApplication, showsKeyboard: Bool) throws {
-        for (button, content) in [("title-connection", "connection-details-view"), ("title-displays", "display-1"), ("title-files", "files-menu")] {
+        for (button, content) in Self.panels {
             let sent = tally(app)
             app.buttons[button].waitToExist().tap()
             let panel = app.element(content).waitToExist()
