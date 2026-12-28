@@ -73,7 +73,7 @@ private struct InputCaptureHost: UIViewRepresentable {
             view.setKeyboard(wanted: wanted, visible: visible, trackpad: trackpad)
             return
         }
-        let follow = { [weak view] in view?.setKeyboard(wanted: wanted, visible: visible, trackpad: trackpad) ?? () }
+        let follow: @MainActor @Sendable () -> Void = { [weak view] in view?.setKeyboard(wanted: wanted, visible: visible, trackpad: trackpad) ?? () }
         if capture.reportsDiagnostics, visible, !view.showsSoftwareKeyboard, ProcessInfo.processInfo.arguments.contains("-MiniBookLateKeyboardReport") {
             // For a UI test: iOS's word from before, that there is no keyboard, while the view is slow to follow.
             DispatchQueue.main.async { [weak view] in view?.reportNoKeyboard() }

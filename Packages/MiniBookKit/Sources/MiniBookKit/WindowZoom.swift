@@ -3,7 +3,7 @@
 
 public import Foundation
 public import RemoteDesktopCore
-public import RemoteDesktopInteraction
+import RemoteDesktopInteraction
 
 extension ViewportModel {
     /// Shows a rectangle of the display, in its pixels: all of it, or as wide as it goes with `focus` in sight.

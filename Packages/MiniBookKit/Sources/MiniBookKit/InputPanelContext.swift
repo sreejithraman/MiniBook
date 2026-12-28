@@ -1,7 +1,7 @@
 // Copyright © 2026 Sree Raman
 // SPDX-License-Identifier: Apache-2.0
 
-public import Foundation
+import Foundation
 
 /// Input devices attached to this one.
 public struct InputAccessories: OptionSet, Sendable, Hashable {
