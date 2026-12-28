@@ -75,5 +75,26 @@ final class LibraryDeleteTests: XCTestCase {
         XCTAssertTrue(app.buttons["try-demo"].exists)
         XCTAssertTrue(app.buttons["setup-guide-omarchy"].exists)
         XCTAssertFalse(app.staticTexts["Welcome to MiniBook"].exists)
+        openDemoFromMore(in: app)
+    }
+
+    /// The demo stays in More beside the button an empty library shows.
+    @MainActor
+    func testTheDemoIsInMoreWithAndWithoutComputers() {
+        for scenario in ["hp", "empty"] {
+            let app = XCUIApplication.minibook(scenario: scenario)
+            app.buttons["add-computer"].waitToExist()
+            XCTAssertEqual(app.buttons["try-demo"].waitForExistence(timeout: 3), scenario == "empty")
+            openDemoFromMore(in: app)
+            app.terminate()
+        }
+    }
+
+    @MainActor
+    private func openDemoFromMore(in app: XCUIApplication) {
+        app.buttons["More"].firstMatch.waitToExist().tap()
+        // The toolbar drops its items' identifiers in More, which tells this one from the button in the page.
+        app.buttons.matching(NSPredicate(format: "label == 'Try Demo' AND identifier != 'try-demo'")).firstMatch.waitToExist().tap()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "On this device"))
     }
 }

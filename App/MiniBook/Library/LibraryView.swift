@@ -383,11 +383,8 @@ struct LibraryView: View {
             Button("Add Computer", systemImage: "plus", action: addComputer)
                 .accessibilityIdentifier("add-computer")
         }
-        if !library.isEmpty {
-            ToolbarItem(placement: .secondaryAction) {
-                Button("Try Demo", systemImage: "play.circle") { connect(.demo) }
-                    .accessibilityIdentifier("try-demo")
-            }
+        ToolbarItem(placement: .secondaryAction) {
+            Button("Try Demo", systemImage: "play.circle") { connect(.demo) }
         }
         ToolbarItem(placement: .secondaryAction) {
             Button("Set Up a Mac", systemImage: "laptopcomputer") { setupHelp = .mac }
