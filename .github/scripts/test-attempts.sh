@@ -38,6 +38,9 @@ case "$*" in
             "not found") echo '{"message":"Not Found","status":"404"}'; exit 1 ;;
             *) jq -e --arg answer "$answer" "${EDIT:-.} | .[\$answer]" "$FIXTURES" ;;
         esac ;;
+    "api repos/example/app/compare/abc...main?per_page=1 --jq .status")
+        [[ "$COMPARED" != outage ]] || { echo "HTTP 502" >&2; exit 1; }
+        echo "$COMPARED" ;;
     "api repos/example/app/git/ref/heads/main --jq .object.sha")
         [[ "$MAIN" != outage ]] || { echo "HTTP 502" >&2; exit 1; }
         echo "$MAIN" ;;
@@ -141,11 +144,11 @@ doubt "archive never started" "del($sign)" "list of jobs is incomplete"
 doubt "archive never started" "del($sign) | .[].total_count -= 1" "it lists 0 upload jobs"
 doubt "archive never started" ".[].total_count = 101" "list of jobs is incomplete"
 
-# accept <attempt> <expected: here, local or a reason to refuse>, with IPHONE's result and ATTEMPTS
+# accept <attempt> <expected: here, local or a reason to refuse>, with RESULT, for the job JOB, and ATTEMPTS
 accept() {
     local actual
     : > "$GITHUB_STEP_SUMMARY"; : > "$SLEPT"
-    if GITHUB_RUN_ATTEMPT="$1" "$scripts/check-iphone.sh" > "$work/log" 2>&1; then
+    if GITHUB_RUN_ATTEMPT="$1" "$scripts/check-local-pass.sh" "$JOB" > "$work/log" 2>&1; then
         actual=here
         if [[ -s "$GITHUB_STEP_SUMMARY" ]]; then
             actual=local
@@ -156,7 +159,7 @@ accept() {
         [[ ! -s "$GITHUB_STEP_SUMMARY" ]] || { echo "A refusal must not say that a local run counts." >&2; exit 1; }
         actual="$(cat "$work/log")"
     fi
-    echo "iPhone tests $IPHONE in attempt $1, expected $2: ${actual//::error::/}"
+    echo "$JOB $RESULT in attempt $1, expected $2: ${actual//::error::/}"
     case "$2" in
         here|local) [[ "$actual" == "$2" ]] || exit 1 ;;
         *) [[ "$actual" == *"::error::"*"$2"* ]] || exit 1 ;;
@@ -168,20 +171,20 @@ status() { jq -nc --arg state "$1" --argjson id "${2:-42}" --arg type "${3:-User
     '{$context, $state, creator: {$id, $type, login: "someone"}, description: "4 passed on iPhone 17, iOS 27.0, with Xcode 27.3.", created_at: "2026-12-22T17:00:00Z"}'; }
 # on <commit> <status>…, newest first. NEWEST is the id of the first.
 on() { jq -sc --arg sha "$1" --argjson newest "${NEWEST:-100}" '{($sha): (to_entries | map(.value + {id: ($newest - .key)}))}' <<<"${*:2}"; }
-export GITHUB_REPOSITORY_OWNER_ID=42 IPHONE=abandoned TREES='{"abc": "tree", "base": "older", "topic": "other"}' STATUSES
+export GITHUB_REPOSITORY_OWNER_ID=42 JOB=iphone RESULT=abandoned TREES='{"abc": "tree", "base": "older", "topic": "other"}' STATUSES
 STATUSES="$(on abc "$(status success)")"
 export ATTEMPTS="iPhone tests never started"
 accept 1 local
 # GitHub's record decides, not the word the workflow has for it.
-for IPHONE in cancelled ""; do accept 1 local; done
-IPHONE=abandoned
+for RESULT in cancelled ""; do accept 1 local; done
+RESULT=abandoned
 grep -qF "4 passed on iPhone 17, iOS 27.0, with Xcode 27.3. Recorded 2026-12-22T17:00:00Z by @someone on abc." "$GITHUB_STEP_SUMMARY"
 ATTEMPTS=$'iPhone tests never started\niPhone tests never started again' accept 2 local
 # Not repeated in attempt 2, the job is listed there under another id, which has no notes.
 phone='.[].jobs[] | select(.name == "iPhone UI tests")'
 EDIT="if env.attempt == \"2\" then ($phone | .id) = 1 else . end" ATTEMPTS=$'iPhone tests never started\niPhone tests never started' accept 2 local
 # Passed here, nothing else is asked.
-IPHONE=success STATUSES=outage ATTEMPTS=outage accept 1 here
+RESULT=success STATUSES=outage ATTEMPTS=outage accept 1 here
 # It ran, or was skipped.
 EDIT="($phone) |= (.runner_name = \"r\" | .steps = [{}])" accept 1 "say it went without a Mac"
 for ended in failure skipped timed_out abandoned; do EDIT="($phone | .conclusion) = \"$ended\"" accept 1 "ended in $ended"; done
@@ -212,7 +215,7 @@ ATTEMPTS="not JSON" accept 1 "could not say what attempt 1 did"
 ATTEMPTS="an error" accept 1 "a list of jobs is incomplete"
 ATTEMPTS="not found" accept 1 "UI tests: GitHub could not say what attempt 1 did"
 EDIT="del($phone)" accept 1 "a list of jobs is incomplete"
-EDIT="del($phone) | .[].total_count -= 1" accept 1 "lists 0 iPhone jobs"
+EDIT="del($phone) | .[].total_count -= 1" accept 1 "lists 0 jobs named iPhone UI tests"
 EDIT="($phone | .status) = \"queued\"" accept 1 "the job has not ended"
 for key in runner_name steps id started_at completed_at; do EDIT="del($phone | .$key)" accept 1 "say it went without a Mac"; done
 accept "" "Unknown attempt"
@@ -250,6 +253,63 @@ TREES='{"abc": "tree", "base": "older", "topic": "outage"}' accept 1 "could not 
 TREES='{"abc": "tree", "base": "older"}' accept 1 "a parent of this commit could not be read"
 TREES='{"abc": "outage"}' accept 1 "could not describe this commit"
 TREES='{"abc": null}' accept 1 "could not be read"
+
+# The archive of a pull request. abc is its proposed merge. The recorded iPhone job, renamed, is the lost one.
+trees="$TREES"
+JOB=archive TREES=outage
+pull_request() { GITHUB_EVENT_NAME="${event-pull_request}" HEAD_REPOSITORY="${from-example/app}" PULL_REQUEST=5 \
+    EDIT="(.[].jobs[] | select(.name == \"archive\")).name = \"other\" | (.[].jobs[] | select(.name == \"iPhone UI tests\")).name = \"archive\" | ${CHANGE:-.}" accept "$@"; }
+archive='.[].jobs[] | select(.name == "archive")'
+pass="$(status success 42 User "Archive (local)")"
+STATUSES="$(on abc "$pass")"
+pull_request 1 local
+ATTEMPTS=$'iPhone tests never started\niPhone tests never started again' pull_request 2 local
+RESULT=success STATUSES=outage ATTEMPTS=outage pull_request 1 here
+# Main signs what it archived, and a merge group or a manual run is no pull request.
+for event in push merge_group workflow_dispatch workflow_run ""; do pull_request 1 "Only a pull request"; done
+unset event
+for from in other/app ""; do pull_request 1 "from a fork"; done
+unset from
+STATUSES='{}' pull_request 1 "Run Scripts/record-local-pass.sh --pull-request 5"
+STATUSES="$(on abc "$(status success 41 User "Archive (local)")")" pull_request 1 "$none"
+STATUSES="$(on abc "$(status success 42 Bot "Archive (local)")")" pull_request 1 "$none"
+STATUSES="$(on abc "$(status failure 42 User "Archive (local)")" "$pass")" pull_request 1 "$none"
+# Each job needs a pass of its own.
+STATUSES="$(on abc "$(status success)")" pull_request 1 "$none"
+JOB=iphone TREES='{"abc": "tree", "base": "older", "topic": "other"}' accept 1 "$none"
+# Another commit's pass, even with the same tree: what the archive job does depends on the base as well.
+for other in topic def; do
+    STATUSES="$(on "$other" "$pass")" TREES='{"abc": "tree", "base": "older", "topic": "tree"}' pull_request 1 "$none"
+done
+for ended in failure timed_out skipped; do
+    CHANGE="($archive) |= (.conclusion = \"$ended\" | .runner_name = \"r\" | .steps = [{}])" pull_request 1 "ended in $ended"
+done
+CHANGE="if env.attempt == \"1\" then ($archive) |= (.runner_name = \"r\" | .conclusion = \"failure\") else . end" \
+    ATTEMPTS=$'iPhone tests never started\niPhone tests never started again' pull_request 2 "ended in failure"
+# Cancelled after a Mac took it, then by hand or by a newer commit before one did.
+CHANGE="($archive) |= (.runner_name = \"r\" | .steps = [{}])" pull_request 1 "say it went without a Mac"
+ATTEMPTS="cancelled by hand" pull_request 1 "does not say that no Mac took the job"
+NOTES='[{"message": "Canceling since a higher priority waiting request for Build-refs/pull/5/merge exists"}]' pull_request 1 "does not say that no Mac took the job"
+NOTES=outage pull_request 1 "could not say why the job ended"
+ATTEMPTS=outage pull_request 1 "could not say what attempt 1 did"
+STATUSES='{"abc": "outage"}' pull_request 1 "could not say whether the tests passed locally"
+JOB=other accept 1 "Expected iphone or archive"
+JOB=iphone TREES="$trees"
+
+# superseded <expected: yes or no> <event> <ref>, with how main compares with the commit
+superseded() {
+    : > "$GITHUB_OUTPUT"
+    GITHUB_EVENT_NAME="$2" GITHUB_REF="$3" "$scripts/superseded.sh" > "$work/log" 2>&1
+    echo "Main is $COMPARED for a $2 of $3, expected superseded: $1"
+    [[ "$(cat "$GITHUB_OUTPUT")" == "$([[ "$1" == yes ]] && echo superseded=true)" ]] || exit 1
+}
+export COMPARED=ahead
+superseded yes push refs/heads/main
+superseded no workflow_dispatch refs/heads/main
+superseded no pull_request refs/pull/5/merge
+superseded no merge_group refs/heads/gh-readonly-queue/main/pr-5
+# The newest commit, also while GitHub still shows the main before it, and any doubt.
+for COMPARED in identical behind diverged null outage; do superseded no push refs/heads/main; done
 export ATTEMPTS="archive never started"
 
 # restart <expected decision>, for the run and attempt in the environment

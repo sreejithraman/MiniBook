@@ -23,6 +23,10 @@ in `project.yml` is for local development. Re-running a build keeps its number, 
 once, so the upload job first reads GitHub's record of the earlier attempts. It refuses unless every
 one of them ended without starting the upload.
 
+When several changes land together, a push that `main` has already moved past
+[starts no Mac job](testing.md#continuous-integration-and-releases). A run that has started its jobs is
+never cancelled for a newer one.
+
 Signing runs one build at a time. After testing, a superseded commit skips signing. The upload job
 selects the Xcode the archive was built with, checks it and the archive's SHA-256, then signs that
 same archive with a temporary keychain. If its runner lacks that Xcode, it stops before signing. It
@@ -37,7 +41,7 @@ GitHub often cancels a Mac job after 15 minutes without starting it. The reposit
 same iPhone tests locally instead, on a commit that has been pushed:
 
 ```sh
-Scripts/record-iphone-pass.sh [--phone <simulator udid> [--set <device set>]] [<commit>]
+Scripts/record-local-pass.sh [--phone <simulator udid> [--set <device set>]] [<commit>]
 ```
 
 It runs the commit's own code as you, with your sign-ins in reach, so it takes only the head of a branch
@@ -47,7 +51,9 @@ It tests a clean checkout of that commit on an iPhone 17 simulator, with the sam
 if every test passes does it put a status, `iPhone UI tests (local)`, on the commit. Build's
 **Accept the iPhone UI tests** job reads it when its own iPhone job was lost. The upload then goes
 ahead, and the run's summary says that it relies on a local run. Everything else must still pass on
-GitHub. Because of the lost job, the run is marked as failed or cancelled even after a good upload.
+GitHub. That includes the archive: [a local pass of it](testing.md#when-github-has-no-mac-for-a-pull-request)
+counts only for a pull request. Because of the lost job, the run is marked as failed or cancelled even
+after a good upload.
 
 The local pass counts only if:
 

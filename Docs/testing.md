@@ -433,6 +433,7 @@ pull request, the workflow compares the proposed merge with the base branch to s
 
 | Changes | Mac work |
 | --- | --- |
+| A draft pull request, whatever it changes | None, and `test` fails unless it only changes the files below |
 | Only `Docs/`, `.agents/` or Markdown at the repository root | None |
 | Only `App/` and any of the files above | Release archive |
 | Any other file, or a run outside a pull request | Release archive, then all package tests |
@@ -445,13 +446,17 @@ started and failed, unless that is only a job that reports a lost one. The archi
 tests share one Mac job, so a pull request waits for one machine. The tests run as `Scripts/test.sh`
 does locally. The archive job keeps the unsigned `MiniBook.xcarchive` zip for 30 days.
 
-On `main`, an independent iPhone job compiles the UI tests, starts the simulator and runs them from
+On `main`, a separate iPhone job compiles the UI tests, starts the simulator and runs them from
 the build's `.xctestrun` file. It reports their results in the workflow summary. A manual run of
 Build on a branch also runs this job, so a change to it can be measured before it reaches `main`;
 only `main` can sign. The simulator's first boot slows the whole runner for several minutes, so it
 starts after the build. The archive and iPhone jobs each keep an Xcode compilation cache, saved only
 from `main`. It is keyed on content and carries over to a fresh checkout. If GitHub never starts the
 iPhone job, [a local pass](testflight.md#when-github-has-no-mac-for-the-iphone-tests) can stand in for it.
+
+Before a push to `main` starts any Mac job, `checks` asks GitHub whether `main` already has a newer
+commit. If it does, the run ends there: that commit could no longer reach TestFlight, and the newer
+one's run covers it. If GitHub can't tell, the run goes on. Manual runs always do.
 
 `Scripts/sign-archive.sh` signs such an archive, or the zip of one, with the settings above:
 
@@ -471,3 +476,23 @@ For [internal TestFlight delivery](testflight.md), GitHub chooses the build numb
 tested archive in the `apple-release` environment. GitHub's record of a run doesn't show a local
 upload, so make one only from a run that can't upload by itself: a Build of `main` dispatched without
 `testflight`. Agents follow the [release skill](../.agents/skills/release/SKILL.md).
+
+### When GitHub has no Mac for a pull request
+
+The repository's owner can do the archive job's work locally, while the job waits or after it was lost:
+
+```sh
+Scripts/record-local-pass.sh --pull-request <number>
+```
+
+It takes the proposed merge that the pull request's newest Build tests, checks that out afresh and makes
+the unsigned archive, checks the string catalogs and, unless only the app changed, runs
+`Scripts/test.sh`. Only if all of it passes does it put a status, `Archive (local)`, on that merge commit.
+If Build's `test` job has already failed, it then starts that job alone again. It refuses drafts and
+forks, because it runs the code as you.
+
+`test` accepts the status only if GitHub's note on every attempt of the archive job says that no Mac took
+it, and the newest such status from the owner's own account is a success on the very commit the run tests. A
+job that ran, or that someone or a newer commit cancelled, can't be replaced. A new commit needs a new pass.
+Pushes to `main` never accept one, because TestFlight gets the archive that GitHub made. To withdraw a
+pass, record a newer status with the same context and another state.

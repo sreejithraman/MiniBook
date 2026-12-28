@@ -21,6 +21,18 @@ regression test when practical. Expand coverage to the callers and platforms tha
 [Testing](Docs/testing.md) covers the commands, fixtures and device requirements. When a check is
 unavailable, run the closest useful alternative and identify what it leaves unverified.
 
+## Pull requests and GitHub's Macs
+
+GitHub often has no Mac to give, so each pull request asks for as few as it can.
+
+- Keep a pull request in draft while you iterate, and test on your own Mac. A draft starts no Mac job, and
+  its `test` check fails until you mark it ready.
+- Keep at most two pull requests ready for review at a time.
+- Run benchmarks on a local Mac, not in Build.
+- If GitHub gives a ready pull request no Mac, the repository's owner can do the archive job's work with
+  `Scripts/record-local-pass.sh --pull-request <number>`. [Testing](Docs/testing.md#when-github-has-no-mac-for-a-pull-request)
+  says when that counts. It runs the pull request's code as you, so read it first.
+
 ## Sharing changes
 
 Review the diff for unintended files, private data and compatibility breaks. Keep public upstream
