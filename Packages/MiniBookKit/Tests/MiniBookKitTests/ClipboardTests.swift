@@ -751,7 +751,7 @@ import Testing
         try await waitUntil { sync.isHoldingASend }
         model.insertText("old")
         fixture.backend.sessions[0].simulateDisconnect(.connectionLost(detail: ""))
-        try await waitUntil { fixture.backend.sessions.count == 2 && model.phase == .connected }
+        try await waitUntil { fixture.backend.sessions.count == 2 && model.acceptsInput }
         let next = fixture.backend.sessions[1]
         model.insertText("new")
         #expect(next.receivedInput == [.text("new")])
