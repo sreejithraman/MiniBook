@@ -56,11 +56,19 @@ extension ConnectionPhase {
         case .waking: String(localized: "Waking…", bundle: #bundle)
         case .closingLastSession: String(localized: "Closing the last session…", bundle: #bundle)
         case .reachingHost: String(localized: "Contacting computer…", bundle: #bundle)
-        case .negotiating: String(localized: "Negotiating…", bundle: #bundle)
+        case .negotiating: String(localized: "Setting up connection…", bundle: #bundle)
         case .authenticating: String(localized: "Signing in…", bundle: #bundle)
         case .waitingForRemoteUser: String(localized: "Waiting for permission…", bundle: #bundle)
         case .preparingDisplays: String(localized: "Preparing displays…", bundle: #bundle)
         case .startingMedia: String(localized: "Starting video…", bundle: #bundle)
+        }
+    }
+
+    /// What has to happen for the step to end, where that is up to somebody.
+    public var explanation: String? {
+        switch self {
+        case .waitingForRemoteUser: String(localized: "Someone at the computer needs to approve.", bundle: #bundle)
+        default: nil
         }
     }
 }
@@ -88,7 +96,7 @@ extension UnavailableReason {
 extension ConnectionFailure {
     public var title: String {
         switch self {
-        case .unreachable, .closed: String(localized: "Can’t Reach Computer", bundle: #bundle)
+        case .unreachable, .closed: String(localized: "Couldn’t Connect", bundle: #bundle)
         case .refused: String(localized: "Connection Refused", bundle: #bundle)
         case .closedUnanswered: String(localized: "Display May Be Off", bundle: #bundle)
         case .timedOut: String(localized: "Connection Timed Out", bundle: #bundle)
@@ -120,6 +128,8 @@ extension ConnectionFailure {
             String(localized: "The computer refused the connection. Check that Screen Sharing is turned on.", bundle: #bundle)
         case .refused(let host):
             String(localized: "“\(host)” refused the connection. Check that Screen Sharing is turned on.", bundle: #bundle)
+        case .closedUnanswered(let host) where host.isEmpty:
+            String(localized: "The computer closed the connection without showing its screen. Its display may be off. Press a key on the computer, then try again.", bundle: #bundle)
         case .closedUnanswered(let host):
             String(localized: "“\(host)” closed the connection without showing its screen. Its display may be off. Press a key on the computer, then try again.", bundle: #bundle)
         case .timedOut(let phase):
@@ -151,6 +161,26 @@ extension ConnectionFailure {
         case .cancelled:
             ""
         }
+    }
+
+    /// The failure as told with another name than the address that was tried, or with none where the
+    /// screen already names the computer. An SSH server's identity stays with its own address.
+    public func naming(_ name: String?) -> ConnectionFailure {
+        let name = name ?? ""
+        return switch self {
+        case .unreachable(_, let detail): .unreachable(host: name, detail: detail)
+        case .refused: .refused(host: name)
+        case .closed: .closed(host: name)
+        case .closedUnanswered: .closedUnanswered(host: name)
+        default: self
+        }
+    }
+
+    /// ``message(connectingTo:tailscale:)`` with the computer called `name`, or not named at all.
+    public func message(connectingTo computer: ComputerConfiguration, tailscale: TailscaleStatus = .unknown, naming name: String?) -> String {
+        let plain = message(connectingTo: computer, tailscale: tailscale)
+        // The hint depends on the address, so it is worked out before that goes.
+        return naming(name).message + plain.dropFirst(message.count)
     }
 
     /// ``message`` for an attempt to reach `computer`. Nothing answering at what may be a Tailscale
@@ -231,7 +261,7 @@ extension ConnectionPhase {
         switch self {
         case .openingTunnel: String(localized: "The computer stopped responding while opening the SSH tunnel.", bundle: #bundle)
         case .waking, .closingLastSession, .reachingHost: String(localized: "The computer stopped responding while being contacted.", bundle: #bundle)
-        case .negotiating: String(localized: "The computer stopped responding while negotiating.", bundle: #bundle)
+        case .negotiating: String(localized: "The computer stopped responding while setting up the connection.", bundle: #bundle)
         case .authenticating: String(localized: "The computer stopped responding while signing in.", bundle: #bundle)
         case .waitingForRemoteUser: String(localized: "The computer stopped responding while waiting for permission.", bundle: #bundle)
         case .preparingDisplays: String(localized: "The computer stopped responding while preparing its displays.", bundle: #bundle)
@@ -339,7 +369,7 @@ extension DisconnectReason {
     public var title: String {
         switch self {
         case .userInitiated: String(localized: "Disconnected", bundle: #bundle)
-        case .remoteClosed: String(localized: "The Remote Computer Ended the Session", bundle: #bundle)
+        case .remoteClosed: String(localized: "Session Ended", bundle: #bundle)
         case .connectionLost: String(localized: "Connection Lost", bundle: #bundle)
         case .mediaStalled: String(localized: "Video Stopped", bundle: #bundle)
         case .protocolViolation: String(localized: "Unexpected Response", bundle: #bundle)
@@ -354,6 +384,18 @@ extension DisconnectReason {
         case .connectionLost(let detail): detail.isEmpty ? String(localized: "The network connection to the computer was interrupted.", bundle: #bundle) : detail
         case .mediaStalled: String(localized: "Video from the computer stopped arriving and couldn’t be restarted.", bundle: #bundle)
         case .protocolViolation(let detail): ConnectionFailure.unexpectedMessage(detail)
+        }
+    }
+
+    /// ``message``, naming the computer where nothing else on the screen does.
+    public func message(naming name: String?) -> String {
+        guard let name else { return message }
+        return switch self {
+        case .remoteClosed(let detail?) where !detail.isEmpty: detail
+        case .remoteClosed: String(localized: "“\(name)” stopped sharing its screen, logged out or shut down.", bundle: #bundle)
+        case .connectionLost(let detail) where detail.isEmpty: String(localized: "The network connection to “\(name)” was interrupted.", bundle: #bundle)
+        case .mediaStalled: String(localized: "Video from “\(name)” stopped arriving and couldn’t be restarted.", bundle: #bundle)
+        case .userInitiated, .connectionLost, .protocolViolation: message
         }
     }
 }

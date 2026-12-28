@@ -58,6 +58,8 @@ public final class PromptBroker: PromptHandler, FallbackPromptHandler, SecretAcc
         guard case .credentials(let request) = pending?.prompt, case .lockScreen = request.context else { return false }
         return true
     }
+    /// The session it answers for, so that a question can show which computer it is about.
+    @ObservationIgnored public internal(set) weak var session: SessionModel?
     /// Called when a question starts waiting for the user.
     @ObservationIgnored var onPending: (() -> Void)?
 
@@ -85,6 +87,9 @@ public final class PromptBroker: PromptHandler, FallbackPromptHandler, SecretAcc
     private var toRemove: [SecretKey: SavedPassword] = [:]
     /// What the user typed for a fallback rung, kept for that rung's reconnects only.
     private var fallbackCredentials: Credentials?
+    /// The user names typed this session. A server that turns a sign-in down keeps its name in the form.
+    private var typedUsernames: [SecretKey: String] = [:]
+    private var typedFallbackUsername: String?
     /// Key passphrases that were sent, by key name; kept so a reconnect does not ask again.
     private var sessionPassphrases: [String: String] = [:]
     /// Key passphrases read from where they were saved behind the owner check.
@@ -342,11 +347,13 @@ public final class PromptBroker: PromptHandler, FallbackPromptHandler, SecretAcc
             remembersLockScreenPassword = remember
         case (.credentials, .credentials(let username, let password)) where pending.isFromFallbackRung:
             fallbackCredentials = Credentials(username: username, password: password)
+            typedFallbackUsername = username
         case (.credentials(let request), .credentials(let username, let password)):
             let key = secretKey(for: request.context)
             let credentials = Credentials(username: username, password: password)
             sessionCredentials[key] = credentials
             sentSaved[key] = nil
+            if request.kind == .usernameAndPassword { typedUsernames[key] = username }
             // A user name that wasn't asked for is only the one known when the question was put.
             toRemember[key] = remember ? Credentials(username: request.kind == .passwordOnly ? "" : username, password: password) : nil
         case (.keyPassphrase(let request), .passphrase(let passphrase)):
@@ -373,7 +380,9 @@ public final class PromptBroker: PromptHandler, FallbackPromptHandler, SecretAcc
 
     /// The name to pre-fill in a credential prompt.
     public func suggestedUsername(for request: CredentialRequest) -> String {
-        request.suggestedUsername ?? sessionCredentials[secretKey(for: request.context)]?.username ?? savedUsername
+        let key = secretKey(for: request.context)
+        let typed = pending?.isFromFallbackRung == true ? typedFallbackUsername : typedUsernames[key]
+        return typed ?? request.suggestedUsername ?? sessionCredentials[key]?.username ?? savedUsername
     }
 
     /// What was last sent to a service this session: typed by the user or taken from the saved

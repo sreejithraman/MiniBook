@@ -57,3 +57,19 @@ struct PasswordWait: View {
         .onAppear { AccessibilityNotification.Announcement(title).post() }
     }
 }
+
+/// Once a password has been typed for the person: sending it is still theirs to do.
+struct PasswordTyped: View {
+    var body: some View {
+        Label("Press Return to send the password.", systemImage: "return")
+            .font(.subheadline.weight(.semibold))
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .glassEffect(.regular, in: .capsule)
+            .environment(\.colorScheme, .dark)
+            .allowsHitTesting(false)
+            // The stage says it aloud.
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("password-typed")
+    }
+}

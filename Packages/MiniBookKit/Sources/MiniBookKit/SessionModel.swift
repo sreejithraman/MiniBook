@@ -194,6 +194,20 @@ public final class SessionModel: Identifiable {
     public private(set) var externalDisplayMode: ExternalDisplayMode = .mirror
     /// True once the shown display has produced a frame in the current connection.
     public private(set) var hasFirstFrame = false
+    /// The picture on screen is from before the connection was made again. It is not the desktop as it is
+    /// now, so nothing done on it goes to the computer.
+    public private(set) var isShowingEarlierPicture = false
+    /// A dropped connection is coming back, until there is a new picture to use.
+    public var isRecovering: Bool {
+        guard !isResuming else { return false }
+        if case .reconnecting = phase { return true }
+        return phase == .connected && isShowingEarlierPicture && cameBackByItself
+    }
+    @ObservationIgnored private var cameBackByItself = false
+    /// How the connection the person last asked for turned out, until it has been played. Reconnecting by
+    /// itself sets nothing.
+    public private(set) var connectionFeedback: ConnectionFeedback?
+    @ObservationIgnored private var owesConnectionFeedback = false
     /// The connection was given up while the app was away and is being picked up again, with nothing
     /// wrong so far: the last picture stays clear, with no notice of a lost connection over it.
     public private(set) var isResuming = false
@@ -266,6 +280,10 @@ public final class SessionModel: Identifiable {
     @ObservationIgnored private var connectTask: Task<Void, Never>?
     @ObservationIgnored private var sessionTasks: [Task<Void, Never>] = []
     @ObservationIgnored private var bannerTask: Task<Void, Never>?
+    /// A notice that only informs, while one that comes first is up, and until when it is still news.
+    @ObservationIgnored private var waitingBanner: (banner: SessionBanner, until: Double)?
+    @ObservationIgnored private var isBannerHeld = false
+    @ObservationIgnored private var announcedBanner: UUID?
     @ObservationIgnored private var waitingForTextNotice: UUID?
     @ObservationIgnored private var timerTask: Task<Void, Never>?
     @ObservationIgnored private var sizerTask: Task<Void, Never>?
@@ -307,8 +325,11 @@ public final class SessionModel: Identifiable {
     @ObservationIgnored private var requestedDisplay: VirtualDisplaySizer.Proposal?
     /// Which virtual displays were last asked for in HDR, in order.
     @ObservationIgnored private var requestedHDR: [Bool] = []
-    /// The mode the user chose for this session from a failure ("Connect in Standard Mode").
+    /// The mode the user chose from a failure ("Connect in Standard Mode"), for that attempt and the
+    /// session it opens. What is saved stays, and trying again goes back to it.
     @ObservationIgnored private var modeOverride: ComputerConfiguration.Mode?
+    /// The user agreed to one attempt without the SSH tunnel, on the same terms.
+    @ObservationIgnored private var skipsTunnel = false
     /// The mode the automatic reconnects use after High Performance lost too much data. It lasts
     /// until a connection is up again (or the user retries): the next network may be fine.
     @ObservationIgnored private var demotion: ComputerConfiguration.Mode?
@@ -481,7 +502,7 @@ public final class SessionModel: Identifiable {
         macDesk.onNotReached = { [weak self] in
             self?.show(SessionBanner(
                 kind: .information, title: String(localized: "Couldn’t Go to That Space", bundle: #bundle),
-                message: String(localized: "The Mac was busy or didn’t answer in time. Try again.", bundle: #bundle)
+                message: String(localized: "The Mac was busy or didn’t answer in time. Try again.", bundle: #bundle), needsAttention: true
             ))
         }
         wantsWindows = savedDefaults?.bool(forKey: wantsWindowsKey) ?? false
@@ -490,6 +511,7 @@ public final class SessionModel: Identifiable {
             uiState.keptButtonIDs[desktop] = savedDefaults?.string(forKey: ToolbarButton.preferenceKey(desktop))
         }
         transfers.destinationDirectory = dependencies.downloadsDirectory
+        prompts.session = self
         prompts.isComputerSaved = computer.isDemo || dependencies.repository?.record(id: computer.id) != nil
         prompts.onPending = { [weak self] in
             // A question takes the screen; words must not go on reaching the computer behind it.
@@ -598,13 +620,33 @@ public final class SessionModel: Identifiable {
         }
     }
 
+    /// What to say aloud when it changes. The steps of connecting stay quiet, but for one that waits for
+    /// somebody.
+    public var spokenStatus: String? {
+        switch phase {
+        case .connecting(.waitingForRemoteUser?): ConnectionPhase.waitingForRemoteUser.title
+        case .connecting: String(localized: "Connecting…", bundle: #bundle)
+        case .reconnecting: statusLine
+        case .connected where isRecovering: String(localized: "Reconnecting…", bundle: #bundle)
+        case .connected: demoProgress ?? String(localized: "Connected", bundle: #bundle)
+        case .failed(let failure): failure.title
+        case .ended(let reason): reason.title
+        case .closed: nil
+        }
+    }
+
+    /// Readings about the stream while connected, where the back end gives them.
+    public var statisticsSource: (any SessionStatisticsSource)? {
+        phase == .connected ? session?.capabilities.statistics.value : nil
+    }
+
     /// True while the shown display is being resized or re-arranged; its last frame stays valid.
     public var isDisplayReconfiguring: Bool {
         phase == .connected && selectedDisplay?.state == .reconfiguring
     }
 
-    /// Whether input can be sent right now.
-    public var acceptsInput: Bool { phase == .connected && offersInput }
+    /// Whether input can be sent right now: never on a picture from before a reconnect.
+    public var acceptsInput: Bool { phase == .connected && offersInput && !isShowingEarlierPicture }
 
     /// Not only watching. The toolbar's input controls stay in place, dimmed, while a dropped
     /// connection comes back.
@@ -623,6 +665,7 @@ public final class SessionModel: Identifiable {
     /// Starts connecting. Called once by the session store when the session is opened.
     public func start() {
         guard connectTask == nil, session == nil else { return }
+        owesConnectionFeedback = true
         beginConnecting(reconnectAttempt: nil)
     }
 
@@ -630,6 +673,7 @@ public final class SessionModel: Identifiable {
         attempt += 1
         let token = attempt
         wantsEditor = false
+        connectionFeedback = nil
         connectionProgress = -1
         networkWatch?.cancel()
         networkWatch = nil
@@ -842,6 +886,7 @@ public final class SessionModel: Identifiable {
     private func showFailure(_ failure: ConnectionFailure) {
         updateTailscaleStatus()
         phase = .failed(failure)
+        settleConnectionFeedback(.failed)
         let changes = networkChanges
         networkChanges = nil
         guard failure.isFailureToReachHost, networkRetries < Self.maximumNetworkRetries, let changes else { return }
@@ -854,6 +899,7 @@ public final class SessionModel: Identifiable {
                 // In the background the return to the app does it.
                 guard !self.isInBackground else { continue }
                 self.networkRetries += 1
+                self.useTunnelAgain()
                 self.beginConnecting(reconnectAttempt: nil)
                 return
             }
@@ -882,6 +928,9 @@ public final class SessionModel: Identifiable {
         info = session.info
         setFeatures(SessionFeatures(session.capabilities))
         owesDisplayTouch = false
+        // The renderer goes on showing the last connection's picture until this one brings its own.
+        if hasFirstFrame { isShowingEarlierPicture = true }
+        if case .reconnecting = phase { cameBackByItself = true } else { cameBackByItself = false }
         hasFirstFrame = false
         forgetPasswordRequest()
         isRemoteScreenLocked = session.isRemoteScreenLocked
@@ -1096,6 +1145,8 @@ public final class SessionModel: Identifiable {
                 await renderer.frame(after: shown)
                 guard let self, self.attempt == token, !Task.isCancelled else { return }
                 self.hasFirstFrame = true
+                self.isShowingEarlierPicture = false
+                self.settleConnectionFeedback(.ready)
                 self.endResuming()
             })
         }
@@ -1168,6 +1219,9 @@ public final class SessionModel: Identifiable {
         demoProgress = nil
         uiState.isPasswordEntryPresented = false
         uiState.presentedTool = nil
+        // What is said about a connection goes with it.
+        waitingBanner = nil
+        dismissBanner()
         // Nothing heard for this connection may be typed into another.
         cancelDictation()
     }
@@ -1227,7 +1281,7 @@ public final class SessionModel: Identifiable {
 
     /// Wakes a Hyprland desktop's screen, if that is what a black picture means; see ``SleepingScreen``.
     private func watchForSleepingScreen() {
-        guard info?.desktopEnvironment == .hyprland, acceptsInput else { return }
+        guard info?.desktopEnvironment == .hyprland, phase == .connected, offersInput else { return }
         let token = attempt
         let clock = dependencies.clock
         sessionTasks.append(Task { [weak self, renderer] in
@@ -1537,7 +1591,7 @@ public final class SessionModel: Identifiable {
                 self.offerToTurnOnSSH(forFiles: false)
             } else if isRequested, let message {
                 let title = isMac ? String(localized: "Apps Aren’t Available", bundle: #bundle) : String(localized: "Windows Aren’t Available", bundle: #bundle)
-                self.show(SessionBanner(kind: .information, title: title, message: message))
+                self.show(SessionBanner(kind: .information, title: title, message: message, needsAttention: true))
             }
         }
     }
@@ -1771,7 +1825,7 @@ public final class SessionModel: Identifiable {
         guard !left.isEmpty else { return }
         keyNotice = SessionBanner(
             kind: .information, title: String(localized: "Password Sign-In over SSH Is Off", bundle: #bundle),
-            message: String(localized: "In MiniBook, this affects \(left.map { "“\($0)”" }.formatted(.list(type: .and))). Add an SSH key for that account to keep using SSH there.", bundle: #bundle)
+            message: String(localized: "In MiniBook, this affects \(left.map { "“\($0)”" }.formatted(.list(type: .and))). Add an SSH key for that account to keep using SSH there.", bundle: #bundle), needsAttention: true
         )
         showKeyNotice()
     }
@@ -1943,7 +1997,7 @@ public final class SessionModel: Identifiable {
         macDesk.stepsExplained()
         show(SessionBanner(
             kind: .information, title: String(localized: "Space Shortcuts Are Off", bundle: #bundle),
-            message: String(localized: "To go between Spaces from here, turn on “Move left a space” and “Move right a space” on the Mac, with their usual keys. They’re in System Settings › Keyboard › Keyboard Shortcuts › Mission Control.", bundle: #bundle)
+            message: String(localized: "To go between Spaces from here, turn on “Move left a space” and “Move right a space” on the Mac, with their usual keys. They’re in System Settings › Keyboard › Keyboard Shortcuts › Mission Control.", bundle: #bundle), needsAttention: true
         ))
     }
 
@@ -1984,7 +2038,7 @@ public final class SessionModel: Identifiable {
                 guard let self, self.session === session else { return }
                 self.show(SessionBanner(
                     kind: .information, title: String(localized: "Couldn’t Put the Mac to Sleep", bundle: #bundle),
-                    message: String(localized: "Try again, or choose Sleep from the Mac’s Apple menu.", bundle: #bundle)
+                    message: String(localized: "Try again, or choose Sleep from the Mac’s Apple menu.", bundle: #bundle), needsAttention: true
                 ))
             }
             if !isAsleep { sleeps.forget(id) }
@@ -2098,7 +2152,7 @@ public final class SessionModel: Identifiable {
 
     /// Starts over after a failure or an ended session, as the user asked.
     public func reconnect() {
-        startOver(asked: true)
+        startOver(asked: true, withSavedSettings: true)
     }
 
     /// The user asked for the computer while its session was up or on its way back, from the library, Siri,
@@ -2109,9 +2163,18 @@ public final class SessionModel: Identifiable {
 
     /// Starts over. Only when the user asks may a computer that lost its session be woken: a Mac
     /// that stopped answering in a session may have been put to sleep from it.
-    private func startOver(asked: Bool) {
+    ///
+    /// `withSavedSettings`: what the user agreed to for the last attempt is over.
+    private func startOver(asked: Bool, withSavedSettings: Bool = false) {
         guard session == nil, connectTask == nil else { return }
+        if withSavedSettings {
+            modeOverride = nil
+            demotion = nil
+        }
+        // Another network is not the one the user agreed to go without the tunnel on.
+        if withSavedSettings || !asked { useTunnelAgain() }
         if asked {
+            owesConnectionFeedback = true
             mayWake = true
             timesAsked += 1
             isWantedAfterSleep = false
@@ -2122,27 +2185,50 @@ public final class SessionModel: Identifiable {
         beginConnecting(reconnectAttempt: nil)
     }
 
-    /// Carries out a recovery action. Actions that need the interface (help, Settings) are the
+    private func useTunnelAgain() {
+        guard skipsTunnel else { return }
+        skipsTunnel = false
+        computer.tunnel.isEnabled = true
+        prompts.computer = computer
+    }
+
+    private func settleConnectionFeedback(_ feedback: ConnectionFeedback) {
+        guard owesConnectionFeedback else { return }
+        owesConnectionFeedback = false
+        connectionFeedback = feedback
+    }
+
+    /// The ``connectionFeedback`` to play now. Each is given out once.
+    public func takeConnectionFeedback() -> ConnectionFeedback? {
+        defer { connectionFeedback = nil }
+        return connectionFeedback
+    }
+
+    /// Carries out a recovery action. Trying again, and another mode, start from the saved settings; the
+    /// other actions carry on with the attempt that failed. Actions that need the interface (help, Settings) are the
     /// caller's to handle; this returns `false` for those.
     @discardableResult
     public func perform(_ action: RecoveryAction) -> Bool {
         switch action {
         case .retry:
-            demotion = nil
             reconnect()
         case .editCredentials:
             prompts.forgetCredentials()
-            reconnect()
+            startOver(asked: true)
         case .connectWithStandardMode:
+            useTunnelAgain()
             modeOverride = .standard
-            reconnect()
+            startOver(asked: true)
         case .connectWithoutTunnel:
-            computer.tunnel.isEnabled = false
-            prompts.computer = computer
-            reconnect()
+            if computer.tunnel.isEnabled {
+                skipsTunnel = true
+                computer.tunnel.isEnabled = false
+                prompts.computer = computer
+            }
+            startOver(asked: true)
         case .connectWithoutVerifying:
             allowsUnverifiedIdentity = true
-            reconnect()
+            startOver(asked: true)
         case .editConnection:
             wantsEditor = true
             close()
@@ -2156,7 +2242,9 @@ public final class SessionModel: Identifiable {
         guard phase != .closed else { return }
         phase = .closed
         onPictureInPictureRequest?(false)
-        bannerTask?.cancel()
+        waitingBanner = nil
+        dismissBanner()
+        connectionFeedback = nil
         networkWatch?.cancel()
         networkChanges = nil
         files.sessionEnded()
@@ -2436,6 +2524,24 @@ public final class SessionModel: Identifiable {
     public func dismissBanner() {
         bannerTask?.cancel()
         banner = nil
+        isBannerHeld = false
+        guard let (waiting, until) = waitingBanner else { return }
+        waitingBanner = nil
+        if dependencies.clock.uptime < until { show(waiting) }
+    }
+
+    /// Keeps the notice up while the person reads or touches it. Let go of, it stays as long as a new one.
+    public func setBannerHeld(_ held: Bool) {
+        guard banner != nil, held != isBannerHeld else { return }
+        isBannerHeld = held
+        if held { bannerTask?.cancel() } else { startBannerTimer() }
+    }
+
+    /// What to say aloud about ``banner``, once for each: its view can come and go meanwhile.
+    public func takeBannerAnnouncement() -> String? {
+        guard let banner, banner.id != announcedBanner else { return nil }
+        announcedBanner = banner.id
+        return banner.spoken
     }
 
     public func setAudioMuted(_ muted: Bool) {
@@ -4676,7 +4782,7 @@ public final class SessionModel: Identifiable {
                 self.show(SessionBanner(
                     kind: .information,
                     title: String(localized: "Password Not Typed", bundle: #bundle),
-                    message: String(localized: "The Mac didn’t wake up in time. Try again.", bundle: #bundle)
+                    message: String(localized: "The Mac didn’t wake up in time. Try again.", bundle: #bundle), needsAttention: true
                 ))
                 return
             }
@@ -4744,7 +4850,7 @@ public final class SessionModel: Identifiable {
                 show(SessionBanner(
                     kind: .information,
                     title: String(localized: "Couldn’t Paste", bundle: #bundle),
-                    message: String(localized: "MiniBook couldn’t send the clipboard to the computer.", bundle: #bundle)
+                    message: String(localized: "MiniBook couldn’t send the clipboard to the computer.", bundle: #bundle), needsAttention: true
                 ))
             }
             for input in paste.inputAfter {
@@ -4854,7 +4960,7 @@ public final class SessionModel: Identifiable {
             }
             message = String(localized: "Wait for typing or pasting to finish, then try again.", bundle: #bundle)
         }
-        let notice = SessionBanner(kind: .information, title: String(localized: "Waiting for Text", bundle: #bundle), message: message)
+        let notice = SessionBanner(kind: .information, title: String(localized: "Waiting for Text", bundle: #bundle), message: message, needsAttention: true)
         waitingForTextNotice = notice.id
         show(notice)
         return false
@@ -4991,15 +5097,27 @@ public final class SessionModel: Identifiable {
         show(SessionBanner(kind: .fallback, title: String(localized: "Connected in \(outcome.step.mode.title) Mode", bundle: #bundle), message: String(localized: "\(fallback.step.mode.title) isn’t available. \(why)", bundle: #bundle)))
     }
 
-    private func show(_ banner: SessionBanner) {
-        bannerTask?.cancel()
+    /// One notice at a time. The latest wins, but one that only informs waits for one that comes first.
+    func show(_ banner: SessionBanner) {
+        guard phase == .connected else { return }
+        if let shown = self.banner, shown.comesFirst, !banner.comesFirst {
+            let wait = banner.duration(ofShort: dependencies.bannerDuration ?? .seconds(6))
+            waitingBanner = (banner, dependencies.clock.uptime + wait / .seconds(1))
+            return
+        }
+        isBannerHeld = false
         self.banner = banner
-        guard let duration = dependencies.bannerDuration else { return }
+        startBannerTimer()
+    }
+
+    private func startBannerTimer() {
+        bannerTask?.cancel()
+        guard let banner, let duration = dependencies.bannerDuration.map(banner.duration(ofShort:)) else { return }
         let clock = dependencies.clock
         bannerTask = Task { [weak self] in
             try? await clock.sleep(for: duration)
             guard let self, !Task.isCancelled, self.banner?.id == banner.id else { return }
-            self.banner = nil
+            self.dismissBanner()
         }
     }
 
@@ -5100,7 +5218,10 @@ extension SessionModel: FileDragHost {
         pointerDisplay.flatMap { dropWellSurfacePoint(for: uiState.pointer, on: $0.id) }
     }
 
+    /// Only what went wrong with a drag is told this way.
     func showFileDragNotice(_ banner: SessionBanner) {
+        var banner = banner
+        banner.needsAttention = true
         show(banner)
     }
 }

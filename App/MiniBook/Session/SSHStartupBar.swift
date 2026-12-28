@@ -16,7 +16,7 @@ struct SSHStartupBar: View {
                 Text(message).fixedSize(horizontal: false, vertical: true)
             } icon: {
                 Image(systemName: startup.problem == nil ? "terminal.fill" : "exclamationmark.circle.fill")
-                    .foregroundStyle(startup.problem == nil ? .blue : .yellow)
+                    .foregroundStyle(startup.problem == nil ? .white : .yellow)
             }
             .font(.footnote)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -37,13 +37,14 @@ struct SSHStartupBar: View {
                     .accessibilityIdentifier("ssh-startup-connect")
             }
             .font(.subheadline.weight(.semibold))
+            .controlSize(.large)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
         .frame(maxWidth: 520)
         // Larger, it would leave nothing of the terminal to read.
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-        .glassEffect(.regular, in: .rect(cornerRadius: 22))
+        .glassEffect(.regular, in: .rect(cornerRadius: 16))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("ssh-startup")
         .onChange(of: message, initial: true) {

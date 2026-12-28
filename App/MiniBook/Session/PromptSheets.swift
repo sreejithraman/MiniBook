@@ -30,18 +30,25 @@ struct PromptSheet: View {
                 case .credentials(let request):
                     CredentialForm(request: request, broker: broker, computerName: computerName, isFromFallbackRung: pending.isFromFallbackRung)
                 case .hostKey(let challenge):
-                    HostKeyForm(challenge: challenge, broker: broker)
+                    HostKeyForm(challenge: challenge, broker: broker) { broker.cancelPending(id: pending.id) }
                 case .sessionSelect(let request):
-                    SessionSelectForm(request: request, broker: broker)
+                    SessionSelectForm(request: request, broker: broker, computerName: computerName)
                 case .keyPassphrase(let request):
                     AnswersForm(
-                        title: String(localized: "Key Passphrase"),
+                        identity: PromptIdentity(symbol: "key.fill", title: request.keyName, detail: String(localized: "SSH key for “\(computerName)”")),
+                        title: "",
                         instruction: String(localized: "Enter the passphrase for the key “\(request.keyName)”."),
+                        note: String(localized: "It only unlocks this key, and isn’t saved."),
                         failure: request.attempt > 1 ? String(localized: "That passphrase didn’t unlock the key.") : nil,
                         questions: [.init(text: String(localized: "Passphrase"), echoesInput: false)]
                     ) { broker.reply(.passphrase($0[0]), remember: false) }
                 case .keyboardInteractive(let request):
-                    AnswersForm(title: request.title.isEmpty ? String(localized: "Sign In") : request.title, instruction: request.instruction, failure: nil, questions: request.questions) {
+                    AnswersForm(
+                        identity: PromptIdentity(context: request.context, computerName: computerName, broker: broker),
+                        title: request.title, instruction: request.instruction,
+                        note: String(localized: "Your answer is used once and isn’t saved."),
+                        failure: nil, questions: request.questions
+                    ) {
                         broker.reply(.answers($0))
                     }
                 }
@@ -62,6 +69,70 @@ struct PromptSheet: View {
 
     private var isChangedHostKey: Bool {
         if case .hostKey(let challenge) = pending.prompt, case .changed = challenge.status { true } else { false }
+    }
+}
+
+/// Which computer, server or key is asking, and what for.
+private struct PromptIdentity: View {
+    var kind: ComputerKind?
+    /// In place of the computer's own symbol.
+    var symbol: String?
+    var accent = SessionAccent(tile: Color(uiColor: .secondarySystemFill), glyph: .primary, solid: .secondary)
+    let title: String
+    let detail: String
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        HStack(spacing: 12) {
+            if !dynamicTypeSize.isAccessibilitySize {
+                (symbol.map { Image(systemName: $0) } ?? Image(kind: kind))
+                    .font(.system(size: 24, weight: .medium))
+                    .foregroundStyle(accent.glyph)
+                    .frame(width: 48, height: 48)
+                    .background(accent.tile, in: .rect(cornerRadius: 12))
+                    .accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.headline).foregroundStyle(Color.primary)
+                Text(detail).font(.subheadline).foregroundStyle(Color.supportingText)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .textCase(nil)
+        .padding(.bottom, 8)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityIdentifier("prompt-identity")
+    }
+}
+
+extension PromptIdentity {
+    init(symbol: String, title: String, detail: String) {
+        self.symbol = symbol
+        self.title = title
+        self.detail = detail
+    }
+
+    @MainActor
+    init(context: PromptContext, computerName: String, broker: PromptBroker, isFromFallbackRung: Bool = false) {
+        let session = broker.session
+        func computer(_ detail: String) -> PromptIdentity {
+            var identity = PromptIdentity(kind: session?.shownKind, title: computerName, detail: detail)
+            if let session { identity.accent = session.accent }
+            return identity
+        }
+        self = switch context {
+        case .remoteDesktop:
+            computer(isFromFallbackRung || session?.computer.backendID == BackendID.vnc ? String(localized: "VNC") : String(localized: "Screen Sharing"))
+        case .sshTunnel(let host):
+            PromptIdentity(symbol: "lock.fill", title: host, detail: String(localized: "SSH tunnel to “\(computerName)”"))
+        case .fileAccess(let host):
+            PromptIdentity(symbol: "lock.fill", title: host, detail: session?.uiState.isFilesPresented == true
+                ? String(localized: "Files over SSH") : String(localized: "Windows and apps over SSH"))
+        case .lockScreen(let user, _):
+            computer(String(localized: "Unlock as “\(user)”"))
+        }
     }
 }
 
@@ -86,14 +157,11 @@ private struct CredentialForm: View {
     }
     private var canSubmit: Bool { !password.isEmpty && (!needsUsername || !username.isEmpty) }
 
-    /// A whole sentence for each service: a sentence put together from parts cannot be translated.
-    private var heading: LocalizedStringKey {
-        switch request.context {
-        case .remoteDesktop: "Sign in to “\(computerName)”"
-        case .sshTunnel(let host): "Sign in to the SSH server “\(host)”"
-        case .fileAccess(let host): "Sign in to “\(host)” over SSH"
-        case .lockScreen(let user, let host): "Password for “\(user)” on “\(host)”"
-        }
+    /// What was wrong with the last answer, said beside the fields and aloud.
+    private var failure: String? {
+        guard request.attempt > 1 else { return nil }
+        return request.previousFailure ?? (needsUsername
+            ? String(localized: "The user name or password is incorrect.") : String(localized: "The password is incorrect."))
     }
 
     /// It is typed at the lock screen, where the person then presses Return: nobody signs in.
@@ -119,10 +187,10 @@ private struct CredentialForm: View {
                     .onSubmit(submit)
                     .accessibilityIdentifier("prompt-password")
             } header: {
-                Text(heading)
+                PromptIdentity(context: request.context, computerName: computerName, broker: broker, isFromFallbackRung: isFromFallbackRung)
             } footer: {
-                if request.attempt > 1 {
-                    Label(request.previousFailure ?? String(localized: "The user name or password is incorrect."), systemImage: "exclamationmark.circle.fill")
+                if let failure {
+                    Label(failure, systemImage: "exclamationmark.circle.fill")
                         .foregroundStyle(Color.errorText)
                         .accessibilityIdentifier("prompt-error")
                 }
@@ -145,6 +213,10 @@ private struct CredentialForm: View {
                         Text(broker.isComputerSaved
                             ? "The password this user unlocks the computer with. MiniBook types it at the lock screen, and you press Return. It’s saved once it has worked."
                             : "The password this user unlocks the computer with. MiniBook types it at the lock screen, and you press Return.")
+                    } else if offersToSaveComputer {
+                        Text(remember
+                            ? "After you connect, this computer and its password are saved."
+                            : "The password is used for this connection only.")
                     }
                 }
             }
@@ -156,10 +228,8 @@ private struct CredentialForm: View {
                     .disabled(!canSubmit)
             }
         }
-        .onChange(of: request.attempt, initial: true) { _, attempt in
-            if attempt > 1 {
-                AccessibilityNotification.Announcement(request.previousFailure ?? String(localized: "The user name or password is incorrect.")).post()
-            }
+        .onChange(of: request.attempt, initial: true) {
+            if let failure { AccessibilityNotification.Announcement(failure).post() }
         }
         .onAppear {
             username = broker.suggestedUsername(for: request)
@@ -176,6 +246,7 @@ private struct CredentialForm: View {
 private struct HostKeyForm: View {
     let challenge: HostKeyChallenge
     let broker: PromptBroker
+    let onCancel: () -> Void
     @State private var remember = true
 
     private var previousFingerprint: String? {
@@ -191,7 +262,7 @@ private struct HostKeyForm: View {
                             .font(.headline)
                     } icon: {
                         Image(systemName: previousFingerprint == nil ? "key.viewfinder" : "exclamationmark.shield.fill")
-                            .foregroundStyle(previousFingerprint == nil ? Color.accentColor : .red)
+                            .foregroundStyle(previousFingerprint == nil ? Color.primary : Color.errorText)
                     }
                     .accessibilityAddTraits(.isHeader)
                     Text(explanation)
@@ -203,7 +274,7 @@ private struct HostKeyForm: View {
                 // The choice comes straight after the warning so that stopping never needs a scroll.
                 Section {
                     // Stopping is the safe choice, so it is the prominent one.
-                    Button { broker.cancelPending() } label: {
+                    Button(action: onCancel) {
                         Text("Cancel Connection").frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent).tint(.prominentFill)
@@ -212,13 +283,9 @@ private struct HostKeyForm: View {
                     .listRowBackground(Color.clear)
                     .keyboardShortcut(.defaultAction)
                 }
-                Section {
-                    Button("Connect Anyway", role: .destructive) { broker.reply(.trustHostKey(remember: true)) }
-                        .frame(maxWidth: .infinity)
-                }
             }
             Section("Server") {
-                LabeledContent("Address", value: challenge.port == 22 ? challenge.host : "\(challenge.host):\(challenge.port)")
+                LabeledContent("Address") { exact(challenge.port == 22 ? challenge.host : "\(challenge.host):\(challenge.port)") }
                 LabeledContent("Key Type", value: challenge.algorithm)
             }
             Section(previousFingerprint == nil ? "Fingerprint" : "New Fingerprint") {
@@ -228,9 +295,22 @@ private struct HostKeyForm: View {
                 Section("Fingerprint You Trusted Before") {
                     fingerprint(previousFingerprint)
                 }
+                // Only after both fingerprints: there is nothing to decide before they are compared.
+                Section {
+                    Button("Connect Anyway", role: .destructive) { broker.reply(.trustHostKey(remember: true)) }
+                        .foregroundStyle(Color.errorText)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity)
+                } footer: {
+                    Text("Connecting replaces the key saved for this server.")
+                }
             } else {
                 Section {
                     Toggle("Remember This Server", isOn: $remember)
+                } footer: {
+                    Text(remember
+                        ? "MiniBook warns you if the fingerprint changes."
+                        : "You’ll be asked to verify this server again next time.")
                 }
             }
         }
@@ -250,43 +330,63 @@ private struct HostKeyForm: View {
             : String(localized: "Someone could be intercepting the connection. Don’t continue unless you know why the key changed.")
     }
 
+    /// Compared with what the computer shows: a hyphen added where a line breaks would look like part of it.
+    private func exact(_ text: String) -> Text {
+        Text(verbatim: text).typesettingLanguage(.init(identifier: "zxx"))
+    }
+
     private func fingerprint(_ text: String) -> some View {
-        Text(text)
+        exact(text)
             .font(.callout.monospaced())
             .textSelection(.enabled)
             .accessibilityLabel("Fingerprint")
             // Checked character by character, so it is spoken that way.
-            .accessibilityValue(Text(text).speechSpellsOutCharacters())
+            .accessibilityValue(Text(verbatim: text).speechSpellsOutCharacters())
     }
 }
 
 private struct SessionSelectForm: View {
     let request: SessionSelectRequest
     let broker: PromptBroker
+    let computerName: String
 
     var body: some View {
         Form {
             Section {
                 ForEach(request.choices, id: \.self) { choice in
                     Button { broker.reply(.sessionChoice(choice)) } label: {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(choice.title).font(.body.weight(.medium))
-                            // A concrete colour: inside a button, hierarchical styles follow the tint.
-                            Text(choice.explanation(consoleUser: request.consoleUser))
-                                .font(.footnote)
-                                .foregroundStyle(Color.secondary)
+                        Label {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(choice.title).font(.body.weight(.medium))
+                                // A concrete colour: inside a button, hierarchical styles follow the tint.
+                                Text(choice.explanation(consoleUser: request.consoleUser))
+                                    .font(.footnote)
+                                    .foregroundStyle(Color.supportingText)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        } icon: {
+                            Image(systemName: choice == .askToShareConsole ? "display" : "person.fill")
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .foregroundStyle(Color.primary)
+                        .padding(.vertical, 4)
                     }
                 }
             } header: {
-                Text("\(request.consoleUser) is using this computer")
+                PromptIdentity(
+                    kind: broker.session?.shownKind, accent: broker.session?.accent ?? .mac,
+                    title: computerName, detail: String(localized: "\(request.consoleUser) is using this computer")
+                )
             } footer: {
                 if request.previousRequestDeclined {
                     Label("\(request.consoleUser) declined your request to share the display.", systemImage: "hand.raised.fill")
                         .foregroundStyle(Color.errorText)
+                        .accessibilityIdentifier("prompt-error")
                 }
             }
+        }
+        .onChange(of: request, initial: true) {
+            guard request.previousRequestDeclined else { return }
+            AccessibilityNotification.Announcement(String(localized: "\(request.consoleUser) declined your request to share the display.")).post()
         }
         .navigationTitle("Choose How to Connect")
     }
@@ -294,38 +394,59 @@ private struct SessionSelectForm: View {
 
 /// One or more free-form questions (keyboard-interactive sign-in, key passphrase).
 private struct AnswersForm: View {
+    let identity: PromptIdentity
     let title: String
     let instruction: String
+    /// What becomes of the answer.
+    let note: String
     let failure: String?
     let questions: [KeyboardInteractiveRequest.Question]
     var onSubmit: ([String]) -> Void
     @State private var answers: [String] = []
+    @FocusState private var focus: Int?
+
+    private var canSubmit: Bool { !answers.contains(where: \.isEmpty) }
+
+    private func next(after index: Int) {
+        if index + 1 < questions.count { focus = index + 1 } else if canSubmit { onSubmit(answers) }
+    }
 
     var body: some View {
         Form {
             Section {
                 ForEach(Array(questions.enumerated()), id: \.offset) { index, question in
                     let binding = Binding(get: { answers.indices.contains(index) ? answers[index] : "" }, set: { if answers.indices.contains(index) { answers[index] = $0 } })
-                    if question.echoesInput {
-                        TextField(question.text, text: binding)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                    } else {
-                        SecureField(question.text, text: binding)
+                    Group {
+                        if question.echoesInput {
+                            TextField(question.text, text: binding)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                        } else {
+                            SecureField(question.text, text: binding)
+                        }
                     }
+                    .focused($focus, equals: index)
+                    .submitLabel(index + 1 < questions.count ? .next : .continue)
+                    .onSubmit { next(after: index) }
                 }
             } header: {
                 // The server's name for the exchange can be any length, so it goes here rather than
                 // in the bar, which truncates.
                 VStack(alignment: .leading, spacing: 4) {
+                    identity
                     if !title.isEmpty {
-                        Text(title).font(.headline).foregroundStyle(.primary).textCase(nil)
+                        Text(title).font(.headline).foregroundStyle(Color.primary).textCase(nil)
                     }
                     if !instruction.isEmpty { Text(instruction).textCase(nil) }
                 }
             } footer: {
-                if let failure {
-                    Label(failure, systemImage: "exclamationmark.circle.fill").foregroundStyle(Color.errorText)
+                VStack(alignment: .leading, spacing: 8) {
+                    if let failure {
+                        Label(failure, systemImage: "exclamationmark.circle.fill")
+                            .foregroundStyle(Color.errorText)
+                            .accessibilityIdentifier("prompt-error")
+                    }
+                    Text(note)
                 }
             }
         }
@@ -336,9 +457,12 @@ private struct AnswersForm: View {
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 Button("Continue") { onSubmit(answers) }
-                    .disabled(answers.contains(where: \.isEmpty))
+                    .disabled(!canSubmit)
             }
         }
-        .onAppear { answers = Array(repeating: "", count: questions.count) }
+        .onAppear {
+            answers = Array(repeating: "", count: questions.count)
+            focus = questions.isEmpty ? nil : 0
+        }
     }
 }
