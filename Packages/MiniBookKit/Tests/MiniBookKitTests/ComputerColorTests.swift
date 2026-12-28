@@ -68,7 +68,7 @@ import Testing
     }
 
     @Test func withoutAColorOfItsOwnAComputerHasItsKinds() throws {
-        for (kind, color) in [(nil, .macBlue), (.macMini, .macBlue), (.omarchy, .omarchyGreen)] as [(ComputerKind?, DesktopColor)] {
+        for (kind, color) in [(nil, .neutral), (.macMini, .macBlue), (.omarchy, .omarchyGreen)] as [(ComputerKind?, DesktopColor)] {
             #expect(ComputerSummary(id: UUID(), name: "", kind: kind).color == color)
         }
     }
@@ -83,7 +83,7 @@ import Testing
         editor.address = "elsewhere.local"
         #expect(editor.automaticColor == .macBlue, "Automatic promises only what it will show")
         _ = try #require(await editor.save())
-        #expect(published.last == DesktopColor.macBlue.hex)
+        #expect(published.last == DesktopColor.neutral.hex)
         try await setup.choose(.pink)
         let moving = try #require(setup.library.editor(for: setup.id))
         moving.address = "third.local"
@@ -113,7 +113,7 @@ import Testing
         #expect(json["color"] == nil, "Automatic is stored as none, as before there was a choice")
         json["color"] = "teal"
         repository.save(try JSONDecoder().decode(ComputerConfiguration.self, from: JSONSerialization.data(withJSONObject: json)), now: Date())
-        #expect(try setup.shown() == DesktopColor.macBlue.hex)
+        #expect(try setup.shown() == DesktopColor.neutral.hex)
         let editor = try #require(setup.library.editor(for: setup.id))
         #expect(!editor.hasChanges)
         editor.configuration.name = "Renamed"

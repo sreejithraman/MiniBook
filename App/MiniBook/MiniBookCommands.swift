@@ -145,9 +145,9 @@ struct MiniBookCommands: Commands {
         CommandGroup(replacing: .help) {
             Button(SessionCommand.gestureGuide.title) { session?.run(.gestureGuide) }
                 .disabled(!isEnabled(.gestureGuide))
-            Button("Setting Up a Mac") { library?.showHelp(.mac) }
+            Button("Set Up a Mac") { library?.showHelp(.mac) }
                 .disabled(library == nil)
-            Button("Setting Up Omarchy") { library?.showHelp(.omarchy) }
+            Button("Set Up Omarchy") { library?.showHelp(.omarchy) }
                 .disabled(library == nil)
             Button("Try Demo") { library?.tryDemo() }
                 .disabled(library == nil)

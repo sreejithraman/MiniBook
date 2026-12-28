@@ -37,6 +37,9 @@ public struct DesktopColor: Sendable, Hashable {
     /// The green of the Omarchy app icon's screen.
     package static let omarchyGreen = DesktopColor(red: 0.224, green: 0.839, blue: 0.353)
 
+    /// For a computer that is not known to be either and told of none.
+    package static let neutral = DesktopColor(red: 0.56, green: 0.56, blue: 0.56)
+
     /// A computer's colour until it has told or been given one.
     package static func standard(for kind: ComputerKind?) -> DesktopColor { kind == .omarchy ? .omarchyGreen : .macBlue }
 

@@ -25,8 +25,8 @@ public struct ComputerSummary: Sendable, Hashable, Codable, Identifiable {
 
     public var kind: ComputerKind? { kindRaw.flatMap(ComputerKind.init(rawValue:)) }
 
-    /// The one it was given or told of, or else its kind's.
-    public var color: DesktopColor { colorHex.flatMap { DesktopColor(hex: $0) } ?? .standard(for: kind) }
+    /// The one it was given or told of, or else its kind's. Neutral while that is not known either.
+    public var color: DesktopColor { colorHex.flatMap { DesktopColor(hex: $0) } ?? .automatic(for: kind) ?? .neutral }
 }
 
 /// The saved computers, in the library's order, and the ways the system looks one up.

@@ -30,7 +30,7 @@ import Testing
     @Test(arguments: [false, true]) func everyColorsBlockCanBeRead(isDark: Bool) {
         let steps = stride(from: 0.0, through: 1, by: 0.125)
         let themes = steps.flatMap { red in steps.flatMap { green in steps.map { DesktopColor(red: red, green: green, blue: $0) } } }
-        for color in themes + ComputerColor.allCases.map(\.color) + [.omarchyGreen] {
+        for color in themes + ComputerColor.allCases.map(\.color) + [.omarchyGreen, .neutral] {
             let block = color.block(isDark: isDark)
             for text in [block.text, block.secondary] {
                 #expect(min(text.contrast(with: block.top), text.contrast(with: block.bottom)) >= 4.5, "\(color.hex)")

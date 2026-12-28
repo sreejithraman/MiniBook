@@ -6,6 +6,8 @@ made from the section for its version, so write entries as plain text for tester
 
 ## 1.3.0
 
+- Computers now show their own color and symbol, and a session opens from its computer's picture. Welcome,
+  the setup guides and the main buttons are clearer and stay within reach at large text sizes.
 - On the Workspaces page, windows now have their apps' icons. Touch and hold a workspace to list its
   windows in a wider glass popover. A green checkmark shows the current window. Tap a window to go to
   it, or slide to it and let go. The highlight follows your finger.
@@ -36,11 +38,11 @@ made from the section for its version, so write entries as plain text for tester
   to F12 names show only while fn is on. The toolbar no longer repeats what is right below it, such as
   esc and tab on the keyboard, and dims while you type. The hint on the trackpad goes away once you've
   used it.
-- The Computers widget has a new look: each computer is a block of its own color, with its picture and
-  when you last used it. The colors are blue for a Mac and green for an Omarchy desktop until MiniBook
-  has seen the Mac's accent color or the Omarchy theme's. To choose one yourself, touch and hold the
-  computer in MiniBook, tap Edit, and pick it under Widget Color. Widgets you already have change by
-  themselves.
+- The Computers widget has a new look: each computer is a block of its own color, with its picture and when
+  you last used it. The colors are blue for a Mac, green for an Omarchy desktop and gray for any other
+  computer until MiniBook has seen the Mac's accent color or the Omarchy theme's. To choose one yourself,
+  touch and hold the computer in MiniBook, tap Edit, and pick it under Widget Color. Widgets you already
+  have change by themselves.
 - The Computers widget and the Connect control now let iOS hide your computers' names while your iPhone
   or iPad is locked. For the widget, this follows what you allow when locked in Settings, under Face ID &
   Passcode or Touch ID & Passcode.
@@ -62,7 +64,7 @@ made from the section for its version, so write entries as plain text for tester
   in Files tap Sign In over SSH and then Turn On SSH. MiniBook shows Omarchy's own command, opens a
   terminal there and enters it. You press Return, type that computer's password and, once it's done, tap
   Connect. From then on, SSH there accepts only keys, no passwords. MiniBook adds a key for this device.
-- New help for sharing an Omarchy desktop with MiniBook: choose How to Set Up Omarchy in Computers.
+- New help for sharing an Omarchy desktop with MiniBook: choose Set Up Omarchy in Computers.
 - The Workspaces page now shows more of an Omarchy desktop. Tap “hidden” beside the number of the
   workspace you're on to list windows that are minimized or in the scratchpad, and tap one to bring it
   back. Each workspace shows how it arranges its windows, with the signs of Omarchy's own bar: a square

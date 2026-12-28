@@ -119,7 +119,7 @@ saved a computer, look in **More**.
   account to connect. Turn on **Remote Login** to list apps, tunnel over SSH or browse files.
 - **Omarchy** — Share your Hyprland desktop with [WayShare](https://github.com/wesleygrimes/wayshare).
 
-In MiniBook, choose a computer under **On This Network** or tap **+** to enter its name or IP address.
+In MiniBook, choose a computer under **Nearby** or tap **+** to enter its name or IP address.
 For the window map, open **Apps → Show Apps** on a Mac or **Workspaces → Show Windows**
 on Omarchy, then sign in over SSH.
 
