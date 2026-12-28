@@ -297,4 +297,29 @@ import Testing
         #expect(demo.uiState.inputPanel == .trackpad)
         #expect(environment.repository.records().isEmpty)
     }
+
+    // MARK: Appearance
+
+    /// iPad: another window, with its editor still open, saves only the color of a computer in a session.
+    @Test func anOpenSessionShowsAColorSavedInAnotherWindow() async throws {
+        let environment = await AppEnvironment.make(arguments: ["-MiniBookUITestMode"], pasteboard: InMemoryPasteboard())
+        let item = try #require(environment.library.items.first)
+        let session = environment.sessions.open(item.configuration)
+        defer { session.disconnect() }
+        try await waitUntil { session.phase == .connected }
+        let before = session.computer
+        for color in [ComputerColor.pink, nil] {
+            let editor = try #require(environment.library.editor(for: item.id))
+            editor.configuration.chosenColor = color
+            editor.configuration.awayHost = color == nil ? "" : "away.local"
+            _ = try #require(await editor.save())
+            #expect(session.computer.chosenColor == color && session.computer.chosenKind == before.chosenKind)
+            #expect(session.computer.awayHost == before.awayHost, "the rest waits for the next session")
+            #expect(session.phase == .connected)
+        }
+        let editor = try #require(environment.library.editor(for: item.id))
+        editor.configuration.chosenKind = .iMac
+        _ = try #require(await editor.save())
+        #expect(session.shownKind == .iMac && session.computer.chosenColor == nil)
+    }
 }

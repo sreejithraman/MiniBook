@@ -568,9 +568,13 @@ public final class SessionModel: Identifiable {
     /// What it is, or until that is known, what the person says. For words about the computer itself.
     public var likelyKind: ComputerKind? { kind ?? computer.chosenKind }
 
+    /// Takes up how the person wants the computer shown, its color too, as another window has saved it.
     func showChosenKind() {
-        guard let saved = dependencies.repository?.record(id: computer.id)?.configuration, saved.chosenKind != computer.chosenKind else { return }
+        guard let saved = dependencies.repository?.record(id: computer.id)?.configuration,
+              saved.chosenKind != computer.chosenKind || saved.chosenColor != computer.chosenColor
+        else { return }
         computer.chosenKind = saved.chosenKind
+        computer.chosenColor = saved.chosenColor
     }
 
     /// The computer as it is saved now, for what the session has learned about it: another window may
