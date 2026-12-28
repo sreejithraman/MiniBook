@@ -1,0 +1,131 @@
+// Copyright © 2026 Sree Raman
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import XCTest
+
+/// Finding, reading and choosing More's rows, in a phone's sheet and in an iPad's popover.
+///
+/// The rows run on under More's title and under its footer, where they still exist and count as hittable, and
+/// where a tap lands on Disconnect instead. So only a row's frame says whether it can be tapped. The list is dragged
+/// by coordinates of what is on screen: in a popover XCTest finds no visible part of the scroll view, and does not
+/// swipe it.
+@MainActor
+extension XCUIApplication {
+    /// Opens More from the toolbar, or leaves it open.
+    func openMoreRows(file: StaticString = #filePath, line: UInt = #line) {
+        if !buttons["disconnect"].exists { buttons["more-menu"].waitToExist(file: file, line: line).tap() }
+        buttons["disconnect"].waitToExist(file: file, line: line)
+        _ = settledMoreArea(file: file, line: line)
+    }
+
+    /// Scrolls all of a row between More's title and its footer. A dimmed row can be read here too: whether it can be
+    /// used is for the test to say.
+    @discardableResult
+    func moreRow(_ row: XCUIElement, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+        for attempt in 0...12 {
+            // A drag can open the sheet to its full height or scroll, so what there is room for is read again.
+            let area = settledMoreArea(file: file, line: line)
+            let frame = row.exists ? row.settledFrame() : nil
+            if let frame, area.holds(frame) { return row }
+            guard attempt < 12 else { break }
+            let travel: CGFloat = if let frame, frame.minY < area.minY {
+                // Just into view: any further, and a sheet at its top would come down with the finger.
+                area.minY - frame.minY + 24
+            } else if let frame {
+                area.midY - frame.midY
+            } else {
+                -area.height
+            }
+            dragMoreRows(by: travel, in: area)
+        }
+        XCTFail("\(row) is not between More's title and its footer: \(row.exists ? "\(row.frame)" : "it does not exist")", file: file, line: line)
+        return row
+    }
+
+    /// Chooses a row, or the `control` in it. Nothing is tapped unless all of it is in view and it can be used.
+    func tapMoreRow(_ row: XCUIElement, control: XCUIElement? = nil, file: StaticString = #filePath, line: UInt = #line) {
+        moreRow(row, file: file, line: line)
+        let target = control ?? row
+        let area = settledMoreArea(file: file, line: line)
+        guard target.exists, target.isEnabled, area.holds(target.frame) else {
+            XCTFail("\(target) cannot be tapped in \(area): \(target.exists ? "\(target.frame)" : "it does not exist")", file: file, line: line)
+            return
+        }
+        target.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    }
+
+    /// Scrolls towards the first row (`true`) or the last one, by most of what is in view.
+    func scrollMoreRows(back: Bool, file: StaticString = #filePath, line: UInt = #line) {
+        let area = settledMoreArea(file: file, line: line)
+        dragMoreRows(by: back ? area.height : -area.height, in: area)
+        _ = settledMoreArea(file: file, line: line)
+    }
+
+    /// Where a row can be seen and tapped: in the list, under the title bar and above Disconnect.
+    private func moreArea() -> CGRect? {
+        // One look, so that all the frames are of the same moment.
+        guard let more = try? element("more-sheet").snapshot() else { return nil }
+        func first(_ isIt: (XCUIElementSnapshot) -> Bool, in part: XCUIElementSnapshot) -> XCUIElementSnapshot? {
+            if isIt(part) { return part }
+            for child in part.children { if let found = first(isIt, in: child) { return found } }
+            return nil
+        }
+        guard let list = first({ $0.identifier == "more-commands" }, in: more)?.frame,
+              let title = first({ $0.identifier == "close-more" }, in: more)?.frame,
+              let footer = first({ $0.identifier == "disconnect" }, in: more)?.frame else { return nil }
+        let bar = first({ $0.elementType == .navigationBar }, in: more)?.frame
+        let top = max(list.minY, title.maxY, bar?.maxY ?? 0)
+        let area = CGRect(x: list.minX, y: top, width: list.width, height: min(list.maxY, footer.minY) - top)
+        return area.height > 0 && area.width > 0 ? area : nil
+    }
+
+    /// Once More has stopped opening, growing or scrolling.
+    private func settledMoreArea(file: StaticString, line: UInt) -> CGRect {
+        var last: CGRect?
+        let deadline = Date().addingTimeInterval(10)
+        repeat {
+            let now = moreArea()
+            if let now, now == last { return now }
+            last = now
+            Thread.sleep(forTimeInterval: 0.15)
+        } while Date() < deadline
+        XCTFail("More is not open, or does not stay in place: \(last.map { "\($0)" } ?? "none")", file: file, line: line)
+        return .zero
+    }
+
+    /// Down for a positive `travel`, which goes back to the rows before. Slowly, so that nothing scrolls on by itself.
+    private func dragMoreRows(by travel: CGFloat, in area: CGRect) {
+        guard area.height > 0 else { return }
+        let most = area.height * 0.7
+        let length = min(max(abs(travel), min(48, most)), most) * (travel < 0 ? -1 : 1)
+        // Placed from a button of More's own: the app's frame can be upright on an iPhone Duo held sideways. Clear of
+        // the switches at the rows' ends.
+        let origin = buttons["close-more"].frame.origin
+        let from = CGPoint(x: area.minX + area.width * 0.3, y: area.midY - length / 2)
+        let start = buttons["close-more"].coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: from.x - origin.x, dy: from.y - origin.y))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: length)), withVelocity: .slow, thenHoldForDuration: 0.1)
+    }
+}
+
+@MainActor
+extension XCUIElement {
+    /// Its frame once two looks agree, or the last one.
+    fileprivate func settledFrame() -> CGRect {
+        var last = frame
+        for _ in 0..<20 {
+            Thread.sleep(forTimeInterval: 0.1)
+            let now = frame
+            if now == last { return now }
+            last = now
+        }
+        return last
+    }
+}
+
+extension CGRect {
+    /// All of `frame` is in here, but for rounding.
+    fileprivate func holds(_ frame: CGRect) -> Bool {
+        !frame.isEmpty && insetBy(dx: -1, dy: -1).contains(frame)
+    }
+}

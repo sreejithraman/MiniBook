@@ -17,49 +17,24 @@ final class MoreMenuTests: XCTestCase {
         return app
     }
 
-    @MainActor
-    private func openMore(_ app: XCUIApplication) {
-        app.buttons["more-menu"].waitToExist().tap()
-        app.buttons["disconnect"].waitToExist()
-    }
-
-    /// A row further down, scrolled into view above the footer.
-    @MainActor
-    private func row(_ element: XCUIElement, _ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
-        let list = app.scrollViews["more-commands"].waitToExist()
-        let footer = app.buttons["disconnect"].frame.minY
-        func isShown() -> Bool {
-            guard element.exists else { return false }
-            let frame = element.frame
-            return !frame.isEmpty && frame.maxY <= footer
-        }
-        var isThere = isShown()
-        for _ in 0..<8 where !isThere {
-            list.swipeUp(velocity: .slow)
-            isThere = isShown()
-        }
-        XCTAssertTrue(isThere, "\(element)", file: file, line: line)
-        return element
-    }
-
     /// The Mac's apps are shown, and hidden again, from More.
     @MainActor
     func testShowAppsShowsAndHidesTheMacsApps() {
         let app = connect(scenario: "mac-apps")
         app.element("desktop-zone").waitToExist().tap()
         app.buttons["apps-show"].waitToExist()
-        openMore(app)
+        app.openMoreRows()
         let item = app.switches["show-windows"]
-        XCTAssertTrue(row(item, app).label.contains("Uses SSH"), item.label)
+        XCTAssertTrue(app.moreRow(item).label.contains("Uses SSH"), item.label)
         XCTAssertEqual(item.value as? String, "0")
-        item.switches.firstMatch.tap()
+        app.tapMoreRow(item, control: item.switches.firstMatch)
         // The question about the server closes More, which it could not open over.
         app.buttons["Trust"].firstMatch.waitToExist().tap()
         let mail = app.buttons["app-com.apple.mail"].waitToExist()
-        openMore(app)
-        XCTAssertEqual(row(item, app).value as? String, "1")
+        app.openMoreRows()
+        XCTAssertEqual(app.moreRow(item).value as? String, "1")
         keep("show-apps")
-        item.switches.firstMatch.tap()
+        app.tapMoreRow(item, control: item.switches.firstMatch)
         app.buttons["close-more"].tap()
         XCTAssertTrue(mail.waitForNonExistence(timeout: 10))
         app.buttons["apps-show"].waitToExist()
@@ -68,9 +43,9 @@ final class MoreMenuTests: XCTestCase {
     @MainActor
     func testCurtainModeSaysWhyItCannotBeUsed() {
         let app = connect(scenario: "hp")
-        openMore(app)
+        app.openMoreRows()
         let curtain = app.descendants(matching: .any)["curtain-mode"].firstMatch
-        XCTAssertTrue(row(curtain, app).label.contains("Only available in Standard mode."), curtain.label)
+        XCTAssertTrue(app.moreRow(curtain).label.contains("Only available in Standard mode."), curtain.label)
     }
 
     /// Nothing can be sent to a computer that is only watched.
@@ -82,11 +57,11 @@ final class MoreMenuTests: XCTestCase {
         app.remoteDisplay.waitToExist(30)
         app.showControls()
         XCTAssertFalse(app.element("toolbar-command").exists)
-        openMore(app)
+        app.openMoreRows()
         XCTAssertTrue(app.buttons["open-files"].isEnabled)
         XCTAssertFalse(app.buttons["compose-text"].exists || app.buttons["edit-toolbar"].exists || app.buttons["paste-password-menu"].exists)
         keep("view-only")
-        XCTAssertFalse(row(app.buttons["keyboard-shortcuts"], app).isEnabled)
+        XCTAssertFalse(app.moreRow(app.buttons["keyboard-shortcuts"]).isEnabled)
     }
 
     /// A Mac's shortcuts do something else on Omarchy, which has its own.
@@ -95,8 +70,8 @@ final class MoreMenuTests: XCTestCase {
         for (scenario, own, others) in [(nil, ".+  .*⌘.+", ".+  .*Super-.+"), ("omarchy", ".+  .*Super-.+", ".+  .*(⌘|Control-|Option-|Print Screen).*")] {
             let app = connect(scenario: scenario)
             app.element("desktop-zone").waitToExist()
-            openMore(app)
-            row(app.buttons["keyboard-shortcuts"], app).tap()
+            app.openMoreRows()
+            app.tapMoreRow(app.buttons["keyboard-shortcuts"])
             func shortcuts(_ keys: String) -> XCUIElement { app.buttons.matching(NSPredicate(format: "label MATCHES %@", keys)).firstMatch }
             let isThere = shortcuts(own).waitForExistence(timeout: 10)
             keep("shortcuts-\(scenario ?? "mac")")
@@ -113,7 +88,7 @@ final class MoreMenuTests: XCTestCase {
         let app = connect()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "has keyboard focus"))
         try app.requireHardwareKeys()
-        openMore(app)
+        app.openMoreRows()
         for key in ["a", "1", " ", "\r"] { app.typeKey(key, modifierFlags: []) }
         for key in [XCUIKeyboardKey.downArrow, .upArrow, .tab, .delete] { app.typeKey(key, modifierFlags: []) }
         app.typeKey("c", modifierFlags: .command)
@@ -134,17 +109,17 @@ final class MoreMenuTests: XCTestCase {
     @MainActor
     func testDisconnectStaysInPlaceAndMoreKeepsItsPlace() {
         let app = connect()
-        openMore(app)
+        app.openMoreRows()
         let exit = app.buttons["disconnect"]
-        // The first swipe opens the sheet to its full height.
-        let shortcuts = row(app.buttons["keyboard-shortcuts"], app)
-        let frame = exit.frame
+        // The first drag opens a phone's sheet to its full height.
+        let shortcuts = app.moreRow(app.buttons["keyboard-shortcuts"])
+        let (frame, scrolled) = (exit.frame, shortcuts.frame)
         XCTAssertTrue(exit.isHittable)
-        app.scrollViews["more-commands"].swipeDown(velocity: .slow)
+        app.scrollMoreRows(back: true)
+        XCTAssertGreaterThan(shortcuts.frame.minY, scrolled.minY + 20, "the rows did not scroll")
         XCTAssertEqual(exit.frame.minY, frame.minY, accuracy: 1)
-        _ = row(shortcuts, app)
-        let place = shortcuts.frame.minY
-        shortcuts.tap()
+        let place = app.moreRow(shortcuts).frame.minY
+        app.tapMoreRow(shortcuts)
         app.navigationBars["All Keyboard Shortcuts"].waitToExist().buttons.firstMatch.tap()
         shortcuts.waitToExist()
         shortcuts.waitForFrame("where it was") { abs($0.minY - place) < 2 }
@@ -155,7 +130,7 @@ final class MoreMenuTests: XCTestCase {
     @MainActor
     func testVoiceOverHasANameForEverythingInMore() throws {
         let app = connect()
-        openMore(app)
+        app.openMoreRows()
         keep("more")
         try app.performAccessibilityAudit(for: [.sufficientElementDescription, .trait, .hitRegion])
     }

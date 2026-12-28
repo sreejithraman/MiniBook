@@ -32,16 +32,11 @@ final class ToolbarEditorTests: XCTestCase {
             .allElementsBoundByIndex.map(\.identifier)
     }
 
-    /// From More, with its row clear of the footer, which would take the tap.
     @MainActor
     private func openEditor(_ app: XCUIApplication) {
         app.showControls()
-        app.buttons["more-menu"].waitToExist().tap()
-        let footer = app.buttons["disconnect"].waitToExist(), row = app.buttons["edit-toolbar"]
-        for _ in 0..<8 where !row.exists || row.frame.maxY > footer.frame.minY {
-            app.scrollViews["more-commands"].swipeUp(velocity: .slow)
-        }
-        row.tap()
+        app.openMoreRows()
+        app.tapMoreRow(app.buttons["edit-toolbar"])
         app.buttons["close-toolbar-editor"].waitToExist()
     }
 
@@ -61,10 +56,23 @@ final class ToolbarEditorTests: XCTestCase {
         search.tap()
         search.typeText(name)
         app.buttons["add-\(id)"].waitToExist().tap()
-        // While searching, the field has the title bar.
-        app.buttons["Close"].firstMatch.tap()
-        back(from: "Add to Toolbar", app)
+        leaveSearch(app)
         app.element("edit-\(id)").waitToExist()
+    }
+
+    /// On a phone the field has the title bar while searching, and its Close gives back the way out. On an iPad the bar
+    /// keeps Back above the field.
+    @MainActor
+    private func leaveSearch(_ app: XCUIApplication) {
+        let bar = app.navigationBars["Add to Toolbar"]
+        let (back, close) = (bar.buttons["BackButton"], app.buttons["Close"].firstMatch)
+        let isEither = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in close.exists || back.exists }, object: nil)
+        XCTAssertEqual(XCTWaiter().wait(for: [isEither], timeout: 10), .completed, "no way out of the search")
+        if close.exists {
+            close.tap()
+            XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+        }
+        self.back(from: "Add to Toolbar", app)
     }
 
     @MainActor
