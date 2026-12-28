@@ -62,31 +62,28 @@ and verifies automatic access for MiniBook Internal. Group membership is a separ
 
 ## When GitHub has no Mac for the iPhone tests
 
-For a local check alone, use the [iPhone test runner](../.github/scripts/iphone-tests.sh)
-on the assigned simulator. **Recording a pass publishes a GitHub status and can enable an
-upload.** The repository owner can record one for a pushed branch head after reviewing the
-code, which runs with access to the owner's sign-ins.
+The repository's owner can run them locally on an iPhone 17 simulator. **A recorded pass can enable an
+upload**, and the commit's code runs on your computer, so review it first.
 
 ```sh
-Scripts/record-local-pass.sh --phone <iPhone 17 simulator udid> [--set <device set>] <commit>
+Scripts/record-local-pass.sh --phone <simulator udid> [--set <device set>] <commit>
 ```
 
-Use the assigned booted iPhone on a shared Mac and a stable Xcode 27.1 or later. The script
-runs Build's tests in a clean checkout. It posts `iPhone UI tests (local)` only after verifying every test passed.
-[Build's acceptance check](../.github/scripts/check-local-pass.sh) requires all of the following.
-
-- Wherever the iPhone job took a Mac, in any Build of the commit, it passed. After a failure or a
-  job stopped partway, use a new commit or let GitHub run the tests in a fresh build. Why a job never
-  got a Mac doesn't matter. Uncertain history is refused.
-- The status covers the commit being built or a parent with the identical Git tree.
-  Builds of that parent then count too.
-- The owner's newest status passes. To withdraw it, record a newer status in the same
-  context with another state. The upload job checks again before signing.
-
-Everything else must pass on GitHub, including the archive. Once the wait ends, **Accept the
-iPhone UI tests** reads the status. The overall run can still show failure or cancellation after delivery.
-If automatic restarts run out, re-run the acceptance job first, then a missing archive or
+Everything else must still pass on GitHub, and a failure there needs a new commit or a fresh build. If
+automatic restarts have run out, re-run **Accept the iPhone UI tests** first, then a missing archive or
 upload job. Re-running all failed jobs would wait for the iPhone again.
+
+## When GitHub has no Mac for the upload
+
+Once the newest Build of `main` has ended with only Mac jobs missing, sign its build here. The first
+command uploads nothing.
+
+```sh
+Scripts/local-testflight.sh <run id>
+Scripts/local-testflight.sh --upload <build number> <run id>
+```
+
+**An upload uses up the build number, even if it fails.**
 
 ## What to Test
 

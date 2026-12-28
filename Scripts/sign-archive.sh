@@ -11,7 +11,12 @@
 #   Scripts/sign-archive.sh upload <archive> [--profile <App Store profile>]
 #                                  [--widgets-profile <App Store profile>] [--key <AuthKey_<key id>.p8>]
 #                                  [--issuer <issuer id>] [--key-id <key id>]
+#   Scripts/sign-archive.sh cloud|cloud-upload <archive> [--source <checkout>]
 #   Scripts/sign-archive.sh check device|upload      checks the settings without signing anything
+#
+# cloud signs for the App Store with the account in Xcode, checks the result and sends nothing.
+# cloud-upload then uploads it. Scripts/local-testflight.sh runs both. --source names the archive's own
+# source, for its entitlements.
 #
 # <archive> is a .xcarchive or a .zip holding one (the workflow's artifact). The app and its widget
 # extension each take a profile of their own. Settings not given as options come from .env (see
@@ -46,7 +51,10 @@ else
     [[ $# -gt 0 ]] && shift
     [[ -n "$archive" ]] || usage
 fi
-[[ "$mode" == device || "$mode" == upload ]] || usage
+cloud=0
+source="$scripts/.."
+if [[ "$mode" == cloud || "$mode" == cloud-upload ]]; then cloud=1; fi
+[[ "$mode" == device || "$mode" == upload || ( "$cloud" == 1 && "$checking" == 0 ) ]] || usage
 
 if [[ "$mode" == device ]]; then
     profile="${MINIBOOK_DEVELOPMENT_PROFILE:-}"
@@ -62,8 +70,9 @@ key_id="${MINIBOOK_ASC_KEY_ID:-}"
 while [[ $# -gt 0 ]]; do
     [[ $# -ge 2 ]] || usage
     case "$1" in
-        --profile) profile="$2" ;;
-        --widgets-profile) widgets_profile="$2" ;;
+        --source) (( cloud )) || usage; source="$2" ;;
+        --profile) (( ! cloud )) || usage; profile="$2" ;;
+        --widgets-profile) (( ! cloud )) || usage; widgets_profile="$2" ;;
         --device) [[ "$mode" == device ]] || usage; device="$2" ;;
         --key) [[ "$mode" == upload ]] || usage; key="$2" ;;
         --issuer) [[ "$mode" == upload ]] || usage; issuer="$2" ;;
@@ -75,7 +84,19 @@ done
 
 # MARK: - Settings
 
-if [[ "$mode" == device ]]; then
+signed_out="Xcode's Apple account can't sign. Sign in again under Xcode > Settings > Accounts."
+uuid="" widgets_uuid=""
+if (( cloud )); then
+    team="${MINIBOOK_DEVELOPMENT_TEAM:-}"
+    if [[ -z "$team" ]]; then
+        teams="$(defaults export com.apple.dt.Xcode - 2>/dev/null | plutil -extract IDEProvisioningTeamByIdentifier json -o - - 2>/dev/null \
+            | jq -r '[.[][] | select(.isFreeProvisioningTeam | not) | .teamID] | unique[]' 2>/dev/null)" || teams=""
+        [[ -n "$teams" ]] || fail "$signed_out"
+        [[ "$teams" != *$'\n'* ]] || fail "Xcode has several teams. Set MINIBOOK_DEVELOPMENT_TEAM."
+        team="$teams"
+    fi
+    widgets_team="$team"
+elif [[ "$mode" == device ]]; then
     [[ -n "$profile" ]] || fail "no development profile: pass --profile, or save one with Scripts/env.sh set MINIBOOK_DEVELOPMENT_PROFILE <path>"
     [[ -n "$widgets_profile" ]] || fail "no development profile for the widgets: pass --widgets-profile, or save one with Scripts/env.sh set MINIBOOK_WIDGETS_DEVELOPMENT_PROFILE <path>"
     [[ -n "$device" ]] || fail "no device: pass --device, or save the connected one with Scripts/env.sh set MINIBOOK_DEVICE --connected"
@@ -117,14 +138,14 @@ has_certificate() {
     rm -rf "$folder"
     return 1
 }
-has_certificate || fail "no $certificate certificate for the profile's team in the keychain. Download it in Xcode: Settings > Accounts > Manage Certificates."
+(( cloud )) || has_certificate || fail "no $certificate certificate for the profile's team in the keychain. Download it in Xcode: Settings > Accounts > Manage Certificates."
 
 redact() {
     if [[ -n "$device" ]]; then
         "$scripts/redact.sh" --device "$device" "$uuid" "$widgets_uuid" "$team" "$key_id" "$issuer"
     else
         "$scripts/redact.sh" "$uuid" "$widgets_uuid" "$team" "$key_id" "$issuer"
-    fi
+    fi | sed -E 's/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+/‹account›/g'
 }
 
 if (( checking )); then
@@ -156,16 +177,39 @@ if [[ "$archive" != "$work"/* ]]; then
     archive="$work/MiniBook.xcarchive"
 fi
 archived="$archive/Products/Applications/MiniBook.app"
-codesign --force --sign - --entitlements "$scripts/../App/MiniBookWidgets/MiniBookWidgets.entitlements" \
+codesign --force --sign - --entitlements "$source/App/MiniBookWidgets/MiniBookWidgets.entitlements" \
     "$archived/PlugIns/MiniBookWidgets.appex" >/dev/null 2>&1 || fail "could not prepare the archive's widgets for signing."
-codesign --force --sign - --entitlements "$scripts/../App/MiniBook/MiniBook.entitlements" \
+codesign --force --sign - --entitlements "$source/App/MiniBook/MiniBook.entitlements" \
     "$archived" >/dev/null 2>&1 || fail "could not prepare the archived app for signing."
 
 # MARK: - Signing
 
+# Xcode leaves its logs, and signed copies that they name, in the system's temporary folder.
+remove_leftovers() {
+    local logs folder name
+    logs="$(grep -oE '/[^"]*/MiniBook_[0-9_.-]+\.xcdistributionlogs' "$work/export.log" | head -1)" || return 0
+    [[ -n "$logs" && -d "$logs" ]] || return 0
+    folder="$(dirname "$logs")"
+    while IFS= read -r name; do
+        rm -rf "${folder:?}/${name:?}"
+    done < <(grep -rhoE '(XcodeDistPipeline\.|cms)~~~[A-Za-z0-9]{6}' "$logs" | sort -u)
+    rm -rf "${logs:?}"
+}
+
 export_archive() {  # export_archive <method> <destination> <output folder> [xcodebuild options…]
-    local method="$1" destination="$2" output="$3"
+    local method="$1" destination="$2" output="$3" signing
     shift 3
+    if (( cloud )); then
+        signing="<key>signingStyle</key><string>automatic</string>"
+        set -- -allowProvisioningUpdates "$@"
+    else
+        signing="<key>signingStyle</key><string>manual</string>
+    <key>signingCertificate</key><string>$certificate</string>
+    <key>provisioningProfiles</key><dict>
+        <key>$bundle_id</key><string>$uuid</string>
+        <key>$widgets_bundle_id</key><string>$widgets_uuid</string>
+    </dict>"
+    fi
     cat >"$work/options.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -173,20 +217,21 @@ export_archive() {  # export_archive <method> <destination> <output folder> [xco
 <dict>
     <key>method</key><string>$method</string>
     <key>destination</key><string>$destination</string>
-    <key>signingStyle</key><string>manual</string>
+    $signing
     <key>teamID</key><string>$team</string>
-    <key>signingCertificate</key><string>$certificate</string>
-    <key>provisioningProfiles</key><dict>
-        <key>$bundle_id</key><string>$uuid</string>
-        <key>$widgets_bundle_id</key><string>$widgets_uuid</string>
-    </dict>
     <key>manageAppVersionAndBuildNumber</key><false/>
     <key>uploadSymbols</key><true/>
 </dict>
 </plist>
 EOF
-    if ! xcodebuild -exportArchive -archivePath "$archive" -exportPath "$output" \
-        -exportOptionsPlist "$work/options.plist" "$@" >"$work/export.log" 2>&1; then
+    local status=0
+    xcodebuild -exportArchive -archivePath "$archive" -exportPath "$output" \
+        -exportOptionsPlist "$work/options.plist" "$@" >"$work/export.log" 2>&1 </dev/null || status=$?
+    if (( cloud )); then remove_leftovers; fi
+    if (( status != 0 )); then
+        if (( cloud )) && grep -qiE "no accounts|session.*expired|(unable|failed) to (log|sign) ?in|not (logged|signed) in" "$work/export.log"; then
+            fail "$signed_out"
+        fi
         grep -E "error|Error|failed" "$work/export.log" | redact >&2 || tail -20 "$work/export.log" | redact >&2
         fail "xcodebuild could not sign the archive."
     fi
@@ -225,6 +270,12 @@ check_bundle() {  # check_bundle <bundle> <bundle id> <what it is>
         [[ "$debuggable" == true ]] || fail "the signed $3 cannot be debugged."
     else
         [[ "$debuggable" != true ]] || fail "the signed $3 allows debugging, which the App Store refuses."
+        if (( cloud )); then
+            local authority
+            authority="$(codesign -dvv "$1" 2>&1)"
+            [[ "$authority" == *"Authority=Apple Distribution: "* && "$(entitlement beta-reports-active)" == true ]] ||
+                fail "the signed $3 is not signed for TestFlight."
+        fi
     fi
 }
 check_bundle "$app" "$bundle_id" app
@@ -240,6 +291,12 @@ if [[ "$mode" == device ]]; then
     if ! xcrun devicectl device process launch --device "$device" --terminate-existing --quiet "$bundle_id" 2>&1 | redact; then
         echo "The app is installed but did not launch: unlock the device and open it." >&2
     fi
+elif [[ "$mode" == cloud ]]; then
+    echo "Signed and checked MiniBook $version ($build). Nothing was uploaded."
+elif [[ "$mode" == cloud-upload ]]; then
+    echo "==> Uploading to App Store Connect"
+    export_archive app-store-connect upload "$work/upload"
+    echo "Uploaded MiniBook $version ($build)."
 else
     echo "==> Uploading to App Store Connect"
     export_archive app-store-connect upload "$work/upload" \

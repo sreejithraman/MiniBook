@@ -72,7 +72,7 @@ Run Xcode builds and signing on a Mac. When working across machines, use the sam
 revision and separate build directories. Check that the intended build succeeded before launch.
 Never erase a device to clear app state. Release borrowed devices and leave other sessions intact.
 
-On a shared Mac give the suite your booted simulator. Omit `--set` for Xcode's default device set.
+Give the suite a booted simulator. Omit `--set` for Xcode's default device set.
 
 ```sh
 Scripts/ui-test.sh --device <udid> --set <device set> -only-testing:MiniBookUITests/SessionFlowTests
@@ -235,26 +235,4 @@ Test changed commands separately with a safe fixture. A draft starts no Mac job.
 that `main` has already moved past, if the newer commit has a Build of its own.
 Only `main` can deliver a beta. See
 [releases](releases.md) for signing, local iPhone passes and recovery.
-
-### When GitHub has no Mac for a pull request
-
-The repository's owner can do the archive job's work locally. The script runs the pull request's code
-with access to the owner's sign-ins, so review it first.
-
-```sh
-Scripts/record-local-pass.sh --pull-request <number>
-```
-
-In a clean checkout of the proposed merge, it makes the unsigned archive, checks the string catalogs and,
-unless only the app changed, runs the package tests. If all of it passes, it posts `Archive (local)` on
-that merge commit and re-runs `test` if that had failed. It refuses drafts, forks and any Xcode but a
-stable 27.1 or later.
-
-[Build's `test` check](../.github/scripts/check-local-pass.sh) requires both of the following.
-
-- The owner's newest status on the exact commit being tested passes. To withdraw it, record a newer
-  status in the same context with another state.
-- Wherever the archive job took a Mac, in any Build of the pull request's head, it passed. A failure
-  or a job stopped partway needs a new commit. Why a job never got a Mac doesn't matter.
-
-If GitHub can't tell, `test` fails. `main` never accepts this pass, as TestFlight gets GitHub's archive.
+If a pull request gets no Mac, see [the local check](../CONTRIBUTING.md#when-github-has-no-mac).
