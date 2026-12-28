@@ -2,7 +2,7 @@
 # Copyright © 2026 MiniBook contributors
 # SPDX-License-Identifier: Apache-2.0
 #
-# The iPhone UI tests a beta needs, as Build and Scripts/record-iphone-pass.sh both run them.
+# The iPhone UI tests a beta needs, as Build and Scripts/record-local-pass.sh both run them.
 #
 #   iphone-tests.sh build [xcodebuild setting…]
 #   iphone-tests.sh test <simulator> <result bundle> [device set]

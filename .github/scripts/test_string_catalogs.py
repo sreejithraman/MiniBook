@@ -90,6 +90,17 @@ class StringCatalogTests(unittest.TestCase):
         self.assertIn("Verbinden", self.catalogs()[APP])
         self.assertEqual(self.run_script("--check").returncode, 0)
 
+    def test_a_checkout_behind_a_link_is_the_same_checkout(self):
+        # As in macOS's temporary folder: Xcode writes /var for what is really /private/var.
+        elsewhere = tempfile.TemporaryDirectory()
+        self.addCleanup(elsewhere.cleanup)
+        link = Path(elsewhere.name).resolve() / "link"
+        link.symlink_to(self.root)
+        for extraction in self.root.glob("DerivedData/**/*.stringsdata"):
+            extraction.write_text(extraction.read_text(encoding="utf-8").replace(str(self.root), str(link)), encoding="utf-8")
+        result = self.run_script("--check")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_without_a_build_it_fails(self):
         shutil.rmtree(self.root / "DerivedData")
         self.assertNotEqual(self.run_script("--check").returncode, 0)
