@@ -99,6 +99,9 @@ jobs:
       - name: Check when a local pass is recorded
         run: .github/scripts/test-local-pass.sh
 
+      - name: Check when a local build may upload
+        run: .github/scripts/test-local-testflight.sh
+
       - name: Check that UI tests leave a shared Mac as it is
         run: .github/scripts/test-ui-test.sh
 

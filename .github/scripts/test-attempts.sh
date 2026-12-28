@@ -81,6 +81,7 @@ esac
 FAKE
 printf '#!/bin/bash\necho "$1" >> "$SLEPT"\n' > "$work/sleep"
 chmod +x "$work/gh" "$work/sleep"
+export STATUSES='{}' GITHUB_REPOSITORY_OWNER_ID=42 GITHUB_RUN_NUMBER=39
 export GITHUB_REPOSITORY=example/app GITHUB_RUN_ID=7 GITHUB_SHA=abc MAIN=abc
 export COVERED=1
 export GITHUB_OUTPUT="$work/output" GITHUB_STEP_SUMMARY="$work/summary"
@@ -133,6 +134,20 @@ if MAIN=outage GITHUB_RUN_ATTEMPT=2 "$scripts/check-upload.sh" > /dev/null 2>&1;
     echo "An unknown main must stop the upload." >&2
     exit 1
 fi
+# Build 42 was uploaded from elsewhere, or may have been. The first attempt counts too.
+local_upload() { jq -nc --arg text "$1" --arg state "${2:-pending}" --argjson owner "${3:-42}" --arg context "${4:-TestFlight upload (local)}" \
+    '{abc: [{id: 2, state: "success", context: "Other", creator: {id: 42, type: "User"}},
+            {id: 1, $state, $context, description: $text, creator: {id: $owner, type: "User"}}]}'; }
+for state in pending success failure error; do STATUSES="$(local_upload "Build 42" "$state")" upload 1 "used by a local upload"; done
+STATUSES="$(local_upload "Build 42")" upload 2 "used by a local upload"
+STATUSES="$(local_upload "Build 42" pending 42 "testflight upload (LOCAL)")" upload 2 "used by a local upload"
+STATUSES="$(local_upload "Something else")" upload 2 "used by a local upload"
+STATUSES="$(local_upload "Build 41")" upload 2 allowed
+STATUSES="$(local_upload "Build 42" pending 41)" upload 2 allowed
+STATUSES="$(local_upload "Build 42" pending 42 Other)" upload 2 allowed
+for STATUSES in '{"abc": "outage"}' '{"abc": "blank"}' '{"abc": {"message": "Not Found"}}'; do upload 2 "Could not check for a local upload"; done
+STATUSES='{}'
+GITHUB_RUN_NUMBER="" upload 2 "Could not check for a local upload"
 # A record that leaves room for doubt: each edit is to a recorded answer.
 doubt() { EDIT="$2" ATTEMPTS="$1" upload 2 "$3"; }
 sign='.[].jobs[] | select(.name == "Sign and upload to TestFlight")'

@@ -12,7 +12,7 @@ trap 'rm -rf "$work"' EXIT
 # answers from files beside them, and note what they were asked.
 repository="$work/repository"
 mkdir -p "$repository/Scripts" "$repository/.github" "$work/bin"
-cp Scripts/record-local-pass.sh Scripts/redact.sh Scripts/test.sh "$repository/Scripts/"
+cp Scripts/record-local-pass.sh Scripts/clean-checkout.sh Scripts/redact.sh Scripts/test.sh "$repository/Scripts/"
 cp -R .github/scripts "$repository/.github/"
 printf 'DerivedData/\n*.xcarchive/\n' > "$repository/.gitignore"
 echo tested > "$repository/source"

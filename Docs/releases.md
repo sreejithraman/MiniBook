@@ -73,6 +73,18 @@ Everything else must still pass on GitHub, and a failure there needs a new commi
 automatic restarts have run out, re-run **Accept the iPhone UI tests** first, then a missing archive or
 upload job. Re-running all failed jobs would wait for the iPhone again.
 
+## When GitHub has no Mac for the upload
+
+Once the newest Build of `main` has ended with only Mac jobs missing, sign its build here. The first
+command uploads nothing.
+
+```sh
+Scripts/local-testflight.sh <run id>
+Scripts/local-testflight.sh --upload <build number> <run id>
+```
+
+**An upload uses up the build number, even if it fails.**
+
 ## What to Test
 
 The PR check looks for a new entry under the project's marketing version. When the previous
