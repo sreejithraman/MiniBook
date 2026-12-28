@@ -9,7 +9,7 @@ cd "$(dirname "$0")/../.."
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 bin="$work/bin" repository="$work/repository"
-mkdir -p "$repository/Scripts" "$repository/.github" "$bin/later" "$work/Xcode.app" "$work/tmp"
+mkdir -p "$repository/Scripts" "$repository/.github" "$bin/later" "$bin/claimed" "$work/Xcode.app" "$work/tmp"
 cp Scripts/local-testflight.sh Scripts/clean-checkout.sh Scripts/test.sh "$repository/Scripts/"
 cp -R .github/scripts "$repository/.github/"
 signer="$PWD/Scripts/sign-archive.sh"
@@ -22,7 +22,7 @@ here="$(dirname "$(command -v gh)")"
 [[ -f "$2/Info.plist" && "$3" == --source && -f "$4/source" ]] || exit 1
 echo "$1" >> "$here/signed"
 # What happens on GitHub during the work here.
-if [[ "$1" == cloud ]]; then for file in run jobs moved; do if [[ -s "$here/later/$file" ]]; then cp "$here/later/$file" "$here/$file"; fi; done; fi
+if [[ "$1" == cloud ]]; then for file in run jobs moved builds; do if [[ -s "$here/later/$file" ]]; then cp "$here/later/$file" "$here/$file"; fi; done; fi
 if [[ "$1" == cloud-upload ]]; then
     # The record must be there first.
     jq -e 'any(.[]; .context == "TestFlight upload (local)" and .state == "pending" and .description == "Build 42")' "$here/statuses" >/dev/null || exit 1
@@ -50,7 +50,7 @@ case "$*" in
     "api --paginate repos/example/app/actions/runs/7/jobs?filter=all&per_page=100") jq '{total_count: length, jobs: .}' "$here/jobs" ;;
     "api repos/example/app/actions/workflows/build.yml/runs?head_sha="*) echo '{"total_count": 1, "workflow_runs": [{"id": 7}]}' ;;
     "api repos/example/app/actions/workflows/build.yml/runs?branch=main&per_page=100")
-        echo '{"workflow_runs": [{"id": 5, "run_number": 5, "event": "push", "head_sha": "lastbeta"}]}' ;;
+        cat "$here/builds" ;;
     "api repos/example/app/actions/runs/5/jobs?per_page=100") echo '{"jobs": [{"name": "Verify Apple processing and What to Test", "conclusion": "success"}]}' ;;
     "api repos/example/app/git/ref/heads/main --jq .object.sha") if [[ -s "$here/moved" ]]; then echo elsewhere; else echo "$sha"; fi ;;
     "api repos/example/app/git/commits/"*) echo '{"tree": {"sha": "tree"}, "parents": []}' ;;
@@ -68,6 +68,7 @@ case "$*" in
             . + [status($id; $state)] + (if $rival then [status($rival; "pending")] else [] end)' "$here/statuses" > "$here/next"
         mv "$here/next" "$here/statuses"
         if [[ -s "$here/restarted" ]]; then jq "$(cat "$here/restarted")" "$here/run" > "$here/next"; mv "$here/next" "$here/run"; fi
+        if [[ -s "$here/claimed/builds" ]]; then cp "$here/claimed/builds" "$here/builds"; fi
         echo "$id" ;;
     *) echo "unexpected: gh $*" >&2; exit 1 ;;
 esac
@@ -183,11 +184,14 @@ artifact() { cp "$1" "$bin/artifact.zip"; jq -nc --arg digest "sha256:$(shasum -
     '{artifacts: [{id: 8, expired: false, $digest, workflow_run: {head_sha: $sha}}]}' > "$bin/artifacts"; }
 # GitHub made and tested everything, and only the upload found no Mac.
 ready() {
-    clear outage moved race restarted uploadfails notesfail marksfail archivefails testsfail testschange later/run later/jobs later/moved
+    clear outage moved race restarted uploadfails notesfail marksfail archivefails testsfail testschange later/run later/jobs later/moved later/builds claimed/builds
     echo 42 > "$bin/user"; echo "$commit" > "$bin/main"; echo true > "$bin/enabled"; echo '27.3 27C47' > "$bin/xcode"
     echo '[]' > "$bin/statuses"; echo '{"data": []}' > "$bin/apple"
     jq -nc --arg sha "$commit" '{id: 7, path: ".github/workflows/build.yml", event: "push", head_branch: "main", status: "completed",
         run_attempt: 2, run_number: 39, head_sha: $sha, head_repository: {full_name: "example/app"}}' > "$bin/run"
+    # A fork's pull request can come from a branch called main too.
+    echo '{"workflow_runs": [{"id": 9, "run_number": 50, "event": "pull_request", "head_sha": "fork"}, {"id": 7, "run_number": 39, "event": "push"},
+        {"id": 5, "run_number": 5, "event": "push", "head_sha": "lastbeta"}]}' > "$bin/builds"
     { attempt 1 cancelled cancelled; attempt 2 success success r r; } | jq -sc . > "$bin/jobs"
     artifact "$work/made.zip"
 }
@@ -239,7 +243,7 @@ ready; { attempt 1 failure cancelled r; attempt 2 cancelled success "" r; } | jq
 ready; edit jobs 'map(if .run_attempt == 2 and .name == "iPhone UI tests" then .conclusion = "failure" else . end)'; passed; refuse "the job took a Mac in Build 7 and did not pass"
 ready; echo '{"data": [{}]}' > "$bin/apple"; refuse "Apple already has build 42"
 for answer in '' '{}' '<html>'; do ready; echo "$answer" > "$bin/apple"; refuse "asc can't say"; done
-for outage in "runs/7" "attempts/2" "heads/main" "statuses?"; do ready; echo "$outage" > "$bin/outage"; refuse "error: "; done
+for outage in "runs/7" "runs?branch=main" "attempts/2" "heads/main" "statuses?"; do ready; echo "$outage" > "$bin/outage"; refuse "error: "; done
 ready; echo '27.4 27D5010a' > "$bin/xcode"; refuse "beta or release candidate"
 ready; echo '27.2 27B52' > "$bin/xcode"; refuse "GitHub archived with Xcode build 27C47, which is newer"
 ready; echo '27.4 27D50' > "$bin/xcode"; run "$prepared" cloud 7
@@ -290,6 +294,15 @@ for name in checks "test"; do
     ready; jq --arg name "$name" 'map(if .name == $name then .conclusion = "failure" else . end)' "$bin/jobs" > "$bin/later/jobs"
     run "$name did not pass" cloud --upload 42 7; claims 0
 done
+# A second Build of the same commit, before the work here, during it, and just as the number is recorded.
+local_record() { jq -nc --arg build "Build $1" --arg state "$2" '[{id: 60, $state, context: "TestFlight upload (local)", description: $build, creator: {id: 42, type: "User"}}]'; }
+newer() { jq '.workflow_runs += [{id: 8, run_number: 40, event: "workflow_dispatch"}]' "$bin/builds"; }
+ready; newer > "$work/newer"; cp "$work/newer" "$bin/builds"; local_record 43 success > "$bin/statuses"
+CLAIMS=1 refuse "is not the newest Build of main" --upload 42
+ready; cp "$work/newer" "$bin/later/builds"; run "is not the newest Build of main" cloud --upload 42 7; claims 0
+ready; cp "$work/newer" "$bin/claimed/builds"; run "is not the newest Build of main" cloud --upload 42 7; claims 1
+# The newest Build can still go out after an earlier one of the commit was used up.
+ready; local_record 41 pending > "$bin/statuses"; run "Delivered build 42" "cloud cloud-upload" --upload 42 7; claims 3
 # It makes an archive of its own, or another one.
 for before in lost ready; do
     "$before"; jq '.run_attempt = 3' "$bin/run" > "$bin/later/run"; { attempt 1 cancelled cancelled; attempt 2 cancelled success "" r; attempt 3 success success r r; } | jq -sc . > "$bin/later/jobs"

@@ -27,14 +27,17 @@ scripts=.github/scripts
 require_owner
 export GITHUB_REPOSITORY="$repository" GITHUB_REPOSITORY_OWNER_ID="$owner"
 
-# The run has ended, and no attempt of it started an upload.
+# The run has ended, no attempt of it started an upload, and no newer Build of main could deliver first.
 check_unused() {
-    local why
+    local why newest
     record="$(gh api "$api/actions/runs/$run")" || fail "GitHub does not show run $run"
     [[ "$(jq -r .status <<<"$record")" == completed ]] || fail "run $run has not ended. Cancel it first"
     attempt="$(jq -r .run_attempt <<<"$record")"
     [[ "$attempt" =~ ^[1-9][0-9]*$ ]] || fail "run $run can't be read"
     why="$("$scripts/upload-unused.sh" "$run" "$attempt")" || fail "${why:-the attempts of run $run could not be checked}"
+    newest="$(gh api "$api/actions/workflows/build.yml/runs?branch=main&per_page=100" \
+        | jq -e '[.workflow_runs[] | select(.event != "pull_request") | .run_number] | max')" || fail "GitHub can't say which Build of main is the newest"
+    [[ "$newest" == "$(jq -r .run_number <<<"$record")" ]] || fail "run $run is not the newest Build of main. Nothing was uploaded"
 }
 
 # What Build's upload job requires, except that a dispatched run need not have asked to send its build.
