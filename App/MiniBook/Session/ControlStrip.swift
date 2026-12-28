@@ -145,11 +145,11 @@ struct ControlStrip: View {
                 leadingZone(plan, contents: contents, vertical: vertical, length: length)
                 if plan.isJoined {
                     if hasMiddle {
-                        ZoneDivider(vertical: vertical)
+                        ZoneDivider(length: plan.dividerLength, vertical: vertical)
                         middleZone(plan, contents: contents, vertical: vertical)
                     }
                     if hasEnd {
-                        ZoneDivider(vertical: vertical)
+                        ZoneDivider(length: plan.dividerLength, vertical: vertical)
                         inputZone(plan, contents: contents, vertical: vertical)
                     }
                 }
@@ -248,7 +248,7 @@ struct ControlStrip: View {
         ForEach(SessionCommandCatalog.pinnedCommands(in: context).prefix(plan.pinnedCount), id: \.self) { command in
             pinnedKey(command, in: context).toolbarSlot(vertical: vertical).toolbarPosition(.pinned(command))
         }
-        if plan.dividesPins { ZoneDivider(vertical: vertical) }
+        if plan.dividesPins { ZoneDivider(length: plan.dividerLength, vertical: vertical) }
         if plan.showsModifiers {
             ForEach(ToolbarModifier.all, id: \.self) { modifier in
                 ToolbarModifierButton(session: session, modifier: modifier).toolbarSlot(vertical: vertical)
@@ -667,13 +667,14 @@ private struct Tracked<Content: View>: View {
 }
 
 private struct ZoneDivider: View {
-    var vertical = false
+    let length: CGFloat
+    let vertical: Bool
 
     var body: some View {
         Rectangle()
             .fill(Color.primary.opacity(0.32))
             .frame(width: vertical ? 18 : 1, height: vertical ? 1 : 18)
-            .frame(width: vertical ? ToolbarPlan.button : ToolbarPlan.divider, height: vertical ? ToolbarPlan.divider : ToolbarPlan.button)
+            .frame(width: vertical ? ToolbarPlan.button : length, height: vertical ? length : ToolbarPlan.button)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }

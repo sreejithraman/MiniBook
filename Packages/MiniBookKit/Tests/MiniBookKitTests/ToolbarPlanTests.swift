@@ -81,6 +81,83 @@ import Testing
         #expect(plan(378, contents).pinnedCount == 1 && !plan(378, contents).showsKeys)
     }
 
+    // MARK: Shortcuts and the narrowest rows
+
+    /// The room on phones 320, 375 and 402 points across, and either side of where a row changes.
+    private static let narrow: [CGFloat] = [296, 297, 331, 332, 340, 349, 350, 351, 358, 359, 378]
+
+    /// Shortcuts is for pinned commands without a button. It never opens with only the modifiers.
+    @Test(arguments: [0, 1, 2, 3, 6, 12])
+    func shortcutsAlwaysHasAPinnedCommand(_ pins: Int) {
+        for var contents in [mac, omarchy, other] {
+            contents.pinnedCount = pins
+            for length in stride(from: 1400.0, through: 296, by: -1) {
+                let plan = plan(length, contents)
+                #expect(plan.showsKeys == (plan.pinnedCount < pins), "\(length)")
+                #expect(plan.showsModifiers || plan.showsKeys, "\(length)")
+                #expect(plan.buttonLength >= 36 && plan.length(of: contents) <= length + 0.001, "\(length)")
+            }
+        }
+    }
+
+    @Test(arguments: narrow)
+    func withNothingPinnedTheModifiersStayOnTheToolbar(_ length: CGFloat) {
+        for var contents in [mac, omarchy, other] {
+            contents.pinnedCount = 0
+            let plan = plan(length, contents)
+            #expect(plan.showsModifiers && !plan.showsKeys && plan.pinnedCount == 0)
+        }
+    }
+
+    /// Eight buttons of 36 points and the ends of the bar are 296 points. The gaps give way, not the buttons.
+    @Test func theDividersGiveWayBeforeTheModifiersDo() {
+        var contents = mac
+        contents.pinnedCount = 0
+        #expect(plan(296, contents).buttonLength == 36 && plan(296, contents).dividerLength == 0)
+        #expect(plan(305, contents).buttonLength == 36 && plan(305, contents).dividerLength == 4.5)
+        #expect(plan(314, contents).buttonLength == 36 && plan(314, contents).dividerLength == ToolbarPlan.divider)
+        #expect(plan(378, contents).buttonLength == 44 && plan(378, contents).dividerLength == ToolbarPlan.divider)
+    }
+
+    @Test func onePinnedCommandIsBesideTheModifiersOrBehindShortcutsWithThem() {
+        var contents = mac
+        contents.pinnedCount = 1
+        for length: CGFloat in [332, 351, 359, 378] {
+            let plan = plan(length, contents)
+            #expect(plan.pinnedCount == 1 && plan.showsModifiers && !plan.showsKeys, "\(length)")
+        }
+        for length: CGFloat in [296, 331] {
+            let plan = plan(length, contents)
+            #expect(plan.pinnedCount == 0 && !plan.showsModifiers && plan.showsKeys && plan.buttonLength == 44, "\(length)")
+        }
+    }
+
+    /// Below the narrowest row 36-point buttons cannot all fit. Shortcuts is then the only way to the modifiers.
+    @Test func theModifiersCanBeReachedWhereTheirButtonsCannotFit() {
+        var contents = mac
+        contents.pinnedCount = 0
+        for length in stride(from: 295.0, through: 200, by: -1) {
+            for vertical in [false, true] {
+                let plan = plan(length, contents, vertical: vertical)
+                #expect(!plan.showsModifiers && plan.showsKeys)
+            }
+        }
+    }
+
+    @Test(arguments: [0, 1, 2, 3, 6])
+    func aWiderRowNeverPutsTheModifiersAwayAgain(_ pins: Int) {
+        var contents = mac
+        contents.pinnedCount = pins
+        var last = plan(200, contents)
+        for length in stride(from: 201.0, through: 1400, by: 1) {
+            let next = plan(length, contents)
+            #expect(next.showsModifiers || !last.showsModifiers, "\(length)")
+            #expect(!last.showsModifiers || !next.showsKeys || last.showsKeys, "\(length)")
+            last = next
+        }
+        #expect(last.pinnedCount == pins && !last.showsKeys)
+    }
+
     @Test func aKeptButtonMovesFromWhereItCanBeReached() {
         let pins = SessionCommandCatalog.defaultPins(for: .mac)
         let last = ToolbarButton.pinned(pins[pins.count - 1])

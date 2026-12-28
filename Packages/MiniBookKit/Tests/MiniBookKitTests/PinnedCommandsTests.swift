@@ -205,12 +205,45 @@ import Testing
 
     @Test func oneKeyIsNotFoldedIntoAButtonOfTheSameSize() {
         let contents = ToolbarContents(desktopLength: 118, pinnedCount: 1)
-        for length in stride(from: 1000.0, through: 360, by: -5) {
+        for length in stride(from: 1000.0, through: 332, by: -1) {
             let plan = ToolbarPlan.fitting(length, contents: contents)
             #expect(plan.pinnedCount == 1 && !plan.showsKeys, "\(length)")
         }
         // Shortcuts has the modifiers where they have no room, and the key with them.
-        #expect(ToolbarPlan.fitting(340, contents: contents).showsKeys)
+        #expect(ToolbarPlan.fitting(331, contents: contents).showsKeys)
+    }
+
+    /// What the keyboard or the trackpad below has is not pinned twice, and can leave nothing for Shortcuts.
+    @Test(arguments: [DesktopKind.mac, .omarchy], [DeckPage.keyboard, .trackpad])
+    func withEveryPinOnThePanelBelowThereIsNoShortcutsButton(_ desktop: DesktopKind, _ panel: DeckPage) async throws {
+        let model = try await Fixture(desktop == .omarchy ? [omarchyScenario()] : [fastScenario()]).connectedModel()
+        defer { model.disconnect() }
+        #expect(model.desktopKind == desktop)
+        let pins: [SessionCommand] = [.key(.tab), .key(.escape), .key(.returnOrEnter)]
+        func plan(_ length: CGFloat) -> ToolbarPlan {
+            ToolbarPlan.fitting(length, contents: ToolbarContents(desktopLength: 118, pinnedCount: toolbar(model).count))
+        }
+        model.setPinnedCommands(pins)
+        model.setDeckDocked(true)
+        model.setDeckPage(panel)
+        #expect(model.deckPage == panel)
+        model.setDockedCommands([])
+        #expect(toolbar(model) == pins)
+        for length: CGFloat in [296, 351, 378] { #expect(plan(length).showsKeys, "\(length)") }
+        #expect(Catalog.foldedCommands(plan(296), in: model.commandContext) == pins)
+
+        model.setDockedCommands([.key(.escape), .key(.returnOrEnter)])
+        #expect(toolbar(model) == [.key(.tab)])
+        #expect(plan(351).pinnedCount == 1 && !plan(351).showsKeys && plan(351).showsModifiers)
+
+        model.setDockedCommands(Set(pins))
+        #expect(toolbar(model).isEmpty)
+        for length: CGFloat in [296, 351, 378, 1000] {
+            #expect(!plan(length).showsKeys && plan(length).showsModifiers, "\(length)")
+        }
+        // The list itself is as it was left.
+        model.setDockedCommands([])
+        #expect(toolbar(model) == pins)
     }
 
     @Test func theSameKeysUnderAnotherNameCountAsPinned() async throws {

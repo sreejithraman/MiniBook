@@ -201,6 +201,54 @@ final class ToolbarZoneTests: XCTestCase {
         XCTAssertTrue(app.waitForRemoteDisplay(containing: " 4 key presses, 0 clicks"))
     }
 
+    /// Shortcuts is for pinned keys there is no room for. With none there is no button, whichever panel is up.
+    @MainActor
+    private func checkThereIsNoShortcutsButton(pinning pins: String, shows pin: String? = nil, scenario: String? = nil, desktop: String) {
+        let app = connect(scenario: scenario, extra: ["-toolbar.pinned.\(desktop)", pins])
+        func check(_ place: String) -> CGFloat {
+            XCTAssertFalse(app.buttons["pinned-keys"].exists, place)
+            let modifiers = ["toolbar-control", "toolbar-option", "toolbar-command"].map { app.element($0).waitToExist().frame }
+            // A little under a whole point can be lost in rounding.
+            for frame in modifiers { XCTAssertTrue(frame.width >= 35.5 && frame.height >= 43.5, "\(place) \(frame)") }
+            if let pin { XCTAssertTrue(app.buttons[pin].isHittable, place) }
+            return modifiers[0].minX
+        }
+        let alone = check("alone")
+        app.buttons["show-trackpad"].tap()
+        app.buttons["hide-panel"].waitToExist()
+        XCTAssertEqual(check("with the trackpad"), alone, accuracy: 1)
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses, 0 clicks"))
+    }
+
+    @MainActor
+    func testAMacWithNothingPinnedHasNoShortcutsButton() { checkThereIsNoShortcutsButton(pinning: "()", desktop: "mac") }
+
+    @MainActor
+    func testOmarchyWithNothingPinnedHasNoShortcutsButton() {
+        checkThereIsNoShortcutsButton(pinning: "()", scenario: "omarchy", desktop: "omarchy")
+    }
+
+    /// One pin takes no more room than the button would.
+    @MainActor
+    func testOnePinnedKeyHasItsOwnButton() {
+        checkThereIsNoShortcutsButton(pinning: "(\"key.41\")", shows: "pinned-key.41", desktop: "mac")
+    }
+
+    /// The keyboard below the laptop row has these keys itself, and leaves nothing for Shortcuts.
+    @MainActor
+    func testKeysOnTheKeyboardBelowLeaveNoShortcutsButton() {
+        for (scenario, desktop) in [("controls", "mac"), ("omarchy", "omarchy")] {
+            let app = connect(scenario: scenario, extra: ["-MiniBookFoldOverride", "docked", "-toolbar.pinned.\(desktop)", "(\"key.41\", \"key.43\")"])
+            app.element("laptop-controls").waitToExist()
+            app.buttons["show-mac-keyboard"].waitToExist().tap()
+            app.element("mac-keyboard").waitToExist()
+            XCTAssertTrue(app.buttons["pinned-key.41"].waitForNonExistence(timeout: 5), desktop)
+            XCTAssertFalse(app.buttons["pinned-key.43"].exists || app.buttons["pinned-keys"].exists, desktop)
+            for id in ["toolbar-control", "toolbar-option", "toolbar-command"] { XCTAssertTrue(app.element(id).isHittable, "\(desktop) \(id)") }
+            app.terminate()
+        }
+    }
+
     /// From one end of a button to the other. SwiftUI gives a `Button`, which Collapse is, the touches just
     /// beside it.
     @MainActor

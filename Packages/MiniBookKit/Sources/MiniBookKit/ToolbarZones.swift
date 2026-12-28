@@ -120,10 +120,12 @@ public struct ToolbarPlan: Sendable, Hashable {
     public var isJoined = false
     /// Along the toolbar. Across it a button is always ``button``.
     public var buttonLength: CGFloat = button
+    /// Between the zones of the one bar, and between the pinned commands and the modifiers.
+    public var dividerLength: CGFloat = divider
 
     public init(showsNames: Bool = true, showsZoom: Bool = true, showsTouchMode: Bool = true, showsPaste: Bool = true,
                 showsModifiers: Bool = true, pinnedCount: Int = 0, showsKeys: Bool = false, isJoined: Bool = false,
-                buttonLength: CGFloat = button) {
+                buttonLength: CGFloat = button, dividerLength: CGFloat = divider) {
         self.showsNames = showsNames
         self.showsZoom = showsZoom
         self.showsTouchMode = showsTouchMode
@@ -133,6 +135,7 @@ public struct ToolbarPlan: Sendable, Hashable {
         self.showsKeys = showsKeys
         self.isJoined = isJoined
         self.buttonLength = buttonLength
+        self.dividerLength = dividerLength
     }
 
     public static let button: CGFloat = 44
@@ -179,7 +182,7 @@ public struct ToolbarPlan: Sendable, Hashable {
         if plan.showsPaste { next(min(pinned, 1)) { $0.showsPaste = false } }
         next(0) { $0.showsZoom = false }
         next(0) { $0.isJoined = true }
-        // The modifiers go behind Shortcuts together, never one of them.
+        // The modifiers go behind Shortcuts together, never one of them, and only once closer zones do not help.
         if plan.showsModifiers { next(0) { $0.showsModifiers = false } }
         return layouts
     }
@@ -201,10 +204,13 @@ public struct ToolbarPlan: Sendable, Hashable {
                 guard plan.isJoined else { continue }
                 let fitted = plan.fittedButton(length, contents: contents)
                 last.buttonLength = max(leastButton, fitted)
-                guard fitted >= leastButton else { continue }
-                return last
+                if fitted >= leastButton { return last }
+                if let closer = last.withCloserZones(length, contents: contents) { return closer }
+                continue
             }
-            for count in stride(from: contents.pinnedCount, to: plan.pinnedCount, by: -1) {
+            // Without the modifiers Shortcuts is there in any case, and never without a pinned command if there is one.
+            let most = contents.hasModifiers && !plan.showsModifiers ? contents.pinnedCount - 1 : contents.pinnedCount
+            for count in stride(from: most, to: plan.pinnedCount, by: -1) {
                 let longer = layout.showing(count, in: contents)
                 if longer.length(of: contents) <= length {
                     plan = longer
@@ -224,6 +230,18 @@ public struct ToolbarPlan: Sendable, Hashable {
         two.buttonLength = 2
         let perPoint = two.length(of: contents) - one.length(of: contents)
         return min(Self.button, 1 + (length - one.length(of: contents)) / perPoint)
+    }
+
+    /// The bar in `length` with its shortest buttons and less between its zones. `nil` if that is not enough.
+    private func withCloserZones(_ length: CGFloat, contents: ToolbarContents) -> ToolbarPlan? {
+        var plan = self
+        plan.dividerLength = 0
+        let room = length - plan.length(of: contents)
+        plan.dividerLength = 1
+        let dividers = plan.length(of: contents) - (length - room)
+        guard room >= 0, dividers > 0 else { return nil }
+        plan.dividerLength = min(Self.divider, room / dividers)
+        return plan
     }
 
     /// The least room in which the toolbar works at all.
@@ -246,9 +264,9 @@ public struct ToolbarPlan: Sendable, Hashable {
         // The preview switch, and Hide or Collapse, around the pages.
         let trailing = CGFloat(contents.pageCount + [contents.hasKeyPreviewToggle, !contents.isLaptopRow].count { $0 }) * buttonLength
         let zones = [leading, middle, trailing].filter { $0 > 0 }
-        let inner = zones.reduce(0, +) + (dividesPins ? Self.divider : 0)
+        let inner = zones.reduce(0, +) + (dividesPins ? dividerLength : 0)
         let between = CGFloat(zones.count - 1)
-        return isJoined ? inner + between * Self.divider + Self.padding
+        return isJoined ? inner + between * dividerLength + Self.padding
             : inner + CGFloat(zones.count) * Self.padding + between * Self.islandGap
     }
 }

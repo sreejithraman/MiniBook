@@ -165,7 +165,7 @@ private struct PlanPicture: View {
         let zones = [leading, middle, trailing].filter { !$0.isEmpty }
         return layout {
             ForEach(zones.indices, id: \.self) { index in
-                if index > 0 { if plan.isJoined { Color.clear.frame(width: ToolbarPlan.divider, height: ToolbarPlan.divider) } else { Spacer(minLength: ToolbarPlan.islandGap) } }
+                if index > 0 { if plan.isJoined { Color.clear.frame(width: plan.dividerLength, height: plan.dividerLength) } else { Spacer(minLength: ToolbarPlan.islandGap) } }
                 layout { ForEach(zones[index].indices, id: \.self) { zones[index][$0] } }
                     .padding(vertical ? .vertical : .horizontal, plan.isJoined ? 0 : ToolbarPlan.padding / 2)
                     .background(plan.isJoined ? .clear : PreviewSurface.fill, in: .capsule)
@@ -213,7 +213,7 @@ private struct PlanPicture: View {
 
     private var middle: [AnyView] {
         var views = pins.prefix(plan.pinnedCount).map { face(.pinned($0)) }
-        if plan.dividesPins { views.append(slot(Rectangle().fill(.white.opacity(0.3)).frame(width: toolbar.isVertical ? 18 : 1, height: toolbar.isVertical ? 1 : 18), length: ToolbarPlan.divider)) }
+        if plan.dividesPins { views.append(slot(Rectangle().fill(.white.opacity(0.3)).frame(width: toolbar.isVertical ? 18 : 1, height: toolbar.isVertical ? 1 : 18), length: plan.dividerLength)) }
         if plan.showsModifiers { views += ToolbarModifier.all.map { slot(ToolbarModifierFace(session: session, modifier: $0)) } }
         if plan.showsKeys { views.append(face(.keys)) }
         if plan.showsPaste { views.append(face(.pasteMenu)) }
