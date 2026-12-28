@@ -48,20 +48,31 @@ final class MoreMenuTests: XCTestCase {
         XCTAssertTrue(app.moreRow(curtain).label.contains("Only available in Standard mode."), curtain.label)
     }
 
-    /// Nothing can be sent to a computer that is only watched.
+    /// Nothing can be sent to a computer that is only watched. Its files can be had: from the title, or from More where
+    /// the title is hidden or has no Files.
     @MainActor
     func testKeyboardShortcutsIsDimmedInAViewOnlySession() {
-        let app = XCUIApplication.minibook()
-        app.makeViewOnly("Studio Mac")
-        app.buttons["computer-Studio Mac"].tap()
-        app.remoteDisplay.waitToExist(30)
-        app.showControls()
-        XCTAssertFalse(app.element("toolbar-command").exists)
-        app.openMoreRows()
-        XCTAssertTrue(app.buttons["open-files"].isEnabled)
-        XCTAssertFalse(app.buttons["compose-text"].exists || app.buttons["edit-toolbar"].exists || app.buttons["paste-password-menu"].exists)
-        keep("view-only")
-        XCTAssertFalse(app.moreRow(app.buttons["keyboard-shortcuts"]).isEnabled)
+        for isTitleHidden in [false, true] {
+            let app = XCUIApplication.minibook(extra: ["-session.fullScreen", isTitleHidden ? "YES" : "NO"])
+            app.makeViewOnly("Studio Mac")
+            app.buttons["computer-Studio Mac"].tap()
+            app.remoteDisplay.waitToExist(30)
+            app.showControls()
+            XCTAssertFalse(app.element("toolbar-command").exists)
+            let titleFiles = app.buttons["title-files"], isInTitle = titleFiles.exists
+            if isTitleHidden { XCTAssertFalse(isInTitle) }
+            if isInTitle { XCTAssertTrue(titleFiles.isEnabled) }
+            app.openMoreRows()
+            let files = app.element("more-sheet").buttons["open-files"]
+            XCTAssertEqual(files.exists, !isInTitle, "Files is in one place")
+            if !isInTitle { XCTAssertTrue(files.isEnabled) }
+            XCTAssertFalse(app.buttons["compose-text"].exists || app.buttons["edit-toolbar"].exists || app.buttons["paste-password-menu"].exists)
+            keep("view-only-files-in-\(isInTitle ? "title" : "more")")
+            XCTAssertFalse(app.moreRow(app.buttons["keyboard-shortcuts"]).isEnabled)
+            app.buttons["close-more"].tap()
+            XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses, 0 clicks"), "\(app.remoteDisplay.value ?? "")")
+            app.terminate()
+        }
     }
 
     /// A Mac's shortcuts do something else on Omarchy, which has its own.
