@@ -142,6 +142,7 @@ struct ComputerEditorView: View {
                         .focused($focus, equals: .address)
                         .onSubmit { model.commitAddress() }
                         .foregroundStyle(model.addressProblem == nil ? .primary : Color.errorText)
+                        .accessibilityValue(model.addressProblem == nil ? model.address : String(localized: "\(model.address), Invalid"))
                         .accessibilityIdentifier("address")
                 }
             }

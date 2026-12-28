@@ -166,6 +166,24 @@ final class ComputerEditorTests: XCTestCase {
         XCTAssertFalse(away.exists, "nothing was saved")
     }
 
+    /// Not by colour alone, and only until it is corrected.
+    @MainActor
+    func testAnAddressThatCannotBeUsedSaysSo() {
+        let app = XCUIApplication.minibook()
+        edit("Studio Mac", in: app)
+        let address = app.textFields["address"].waitToExist()
+        let problem = app.staticTexts["Enter a host name or IP address."]
+        // At its end, as the text is trailing.
+        address.coordinate(withNormalizedOffset: CGVector(dx: 0.99, dy: 0.5)).tap()
+        address.typeText(" x")
+        XCTAssertTrue(problem.waitForExistence(timeout: 5))
+        XCTAssertEqual(address.value as? String, "studio-mac.local x, Invalid")
+        XCTAssertFalse(app.titleBarButton("Save").isEnabled)
+        address.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 2))
+        XCTAssertTrue(problem.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(address.value as? String, "studio-mac.local")
+    }
+
     /// The question Cancel asks gives the draft back as it was, with the caret where it was in the text.
     @MainActor
     func testKeepEditingReturnsTheCaret() {
