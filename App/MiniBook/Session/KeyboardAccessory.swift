@@ -14,14 +14,120 @@ import MiniBookKit
 /// (``SessionModel/touchAccessoryKey(_:_:)``), and scrolling the bar cancels them.
 struct KeyboardAccessoryBar: View {
     let session: SessionModel
+    /// Escape, Tab, the arrows, Shift and Paste have a row of their own under this one. A phone's bar then has the
+    /// session's own controls and the modifiers in place of the keys it would scroll through.
+    var hasSharedKeys = false
+    @State private var isPanelSwitchPressed = false
+    @State private var isDesktopPressed = false
+    @State private var workspaces: WorkspaceSlide?
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    /// From here on there is room for the keys and the controls side by side.
+    private static let wide: CGFloat = 700
 
     var body: some View {
         GeometryReader { proxy in
-            let transferring = session.transfers.hasActivity
-            let fixedButtons = transferring ? 4 : 3
-            let scrollingWidth = max(0, proxy.size.width - CGFloat(fixedButtons * 44) - 12)
+            Group {
+                if hasSharedKeys, proxy.size.width < Self.wide { controls(width: proxy.size.width) } else { keys(proxy) }
+            }
+            .frame(height: 48)
+        }
+        .frame(height: 48)
+        .clipShape(.rect(cornerRadius: 22))
+        .modifier(AccessorySurface())
+        .overlay(alignment: .topLeading) {
+            if workspaces != nil {
+                DesktopSlidePanel(session: session, workspaces: workspaces, room: 360).alignmentGuide(.top) { $0.height + 10 }.allowsHitTesting(false)
+            }
+        }
+        .padding(.horizontal, 6)
+        .padding(.bottom, 4)
+        // Fixed height, like the keyboard under it: keys stop growing at the largest
+        // non-accessibility size.
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("keyboard-accessory")
+        // UIKit hosts this, outside the session's views.
+        .environment(\.sessionAccent, session.accent)
+        .coordinateSpace(name: "session-stage")
+    }
+
+    private var hideButton: some View {
+        Button("Hide Keyboard", systemImage: "keyboard.chevron.compact.down") { session.setInputPanel(.hidden) }
+            .labelStyle(.iconOnly)
+            .font(.body.weight(.medium))
+            .foregroundStyle(.primary)
+            .frame(maxWidth: 44)
+            .frame(height: 44)
+            .contentShape(.rect)
+            .accessibilityShowsLargeContentViewer { Label("Hide Keyboard", systemImage: "keyboard.chevron.compact.down") }
+            .accessibilityIdentifier("accessory-dismiss")
+    }
+
+    /// The toolbar's own controls where the toolbar has them, so that they stay under the finger as the panels change.
+    private func controls(width: CGFloat) -> some View {
+        let contents = barContents
+        let plan = ToolbarPlan.fitting(width, contents: contents)
+        let context = session.commandContext
+        return HStack(spacing: 0) {
+            desktopZone(contents, plan)
+            SessionMoreMenu(session: session, plan: nil).toolbarSlot(vertical: false)
+            Spacer(minLength: 0)
+            ForEach(SessionCommandCatalog.pinnedCommands(in: context).prefix(plan.pinnedCount), id: \.self) { command in
+                PinnedKeyButton(session: session, command: command, isEnabled: SessionCommandCatalog.isEnabled(command, in: context))
+                    .toolbarSlot(vertical: false)
+            }
+            if plan.showsModifiers {
+                ForEach(ToolbarModifier.all, id: \.self) { ToolbarModifierButton(session: session, modifier: $0).toolbarSlot(vertical: false) }
+            }
+            if plan.showsKeys { shortcutsButton(plan).toolbarSlot(vertical: false) }
+            Spacer(minLength: 0)
+            panels
+            hideButton.toolbarSlot(vertical: false)
+        }
+        .padding(.horizontal, ToolbarPlan.padding / 2)
+        .frame(width: width)
+        .environment(\.toolbarButtonLength, plan.buttonLength)
+    }
+
+    private var barContents: ToolbarContents {
+        var contents = session.toolbarContents(textSize: textSize)
+        contents.hasPaste = false
+        contents.isTransferring = false
+        return contents
+    }
+
+    private var panels: some View {
+        PanelSwitch(session: session, isAboveKeyboard: true, isPressed: $isPanelSwitchPressed) { _, _ in true }
+    }
+
+    private func shortcutsButton(_ plan: ToolbarPlan) -> some View {
+        PinnedKeysButton(session: session, commands: SessionCommandCatalog.foldedCommands(plan, in: session.commandContext),
+                         offersModifiers: !plan.showsModifiers, isEnabled: session.acceptsInput)
+    }
+
+    @ViewBuilder
+    private func desktopZone(_ contents: ToolbarContents, _ plan: ToolbarPlan) -> some View {
+        if contents.desktopLength != nil {
+            DesktopZone(session: session, contents: contents, plan: plan, vertical: false, isPressed: $isDesktopPressed, workspaces: $workspaces,
+                        willSlide: {}) { _ in true }
+                .disabled(!session.acceptsInput)
+        }
+    }
+
+    private func keys(_ proxy: GeometryProxy) -> some View {
+        Group {
+            let isWide = proxy.size.width >= Self.wide
+            let hasPins = isWide && !SessionCommandCatalog.pinnedCommands(in: session.commandContext).isEmpty
+            let desktop: CGFloat = isWide && barContents.desktopLength != nil ? 52 : 0
+            let fixedButtons = 3 + [isWide, hasPins].count { $0 }
+            let scrollingWidth = max(0, proxy.size.width - CGFloat(fixedButtons * 44) - desktop - 12)
             // More, the trackpad and Hide stay put even while the user scrolls through function or keypad keys.
             HStack(spacing: 0) {
+                if isWide {
+                    desktopZone(barContents, .collapsed)
+                    SessionMoreMenu(session: session).frame(width: 44)
+                }
                 scrollingKeys(width: scrollingWidth)
                     .frame(width: scrollingWidth, height: 38)
                     // Keep the keys inside the glass, including during a bounce. The fixed buttons
@@ -36,41 +142,20 @@ struct KeyboardAccessoryBar: View {
                     .accessibilityIdentifier("keyboard-key-scroll")
                     .id(session.uiState.accessoryPage)
 
-                if transferring {
-                    StripTransferIndicator(session: session)
+                if hasPins { shortcutsButton(.collapsed).frame(width: 44) }
+                if isWide {
+                    panels
+                } else {
+                    SessionMoreMenu(session: session)
                         .frame(width: 44)
+                    // Over the keys and More while it is open.
+                    PanelButton(session: session)
+                        .frame(width: 44)
+                        .zIndex(1)
                 }
-                SessionMoreMenu(session: session)
-                    .frame(width: 44)
-                // Over the keys and More while it is open.
-                PanelButton(session: session)
-                    .frame(width: 44)
-                    .zIndex(1)
-                Button("Hide Keyboard", systemImage: "keyboard.chevron.compact.down") {
-                    session.setInputPanel(.hidden)
-                }
-                .labelStyle(.iconOnly)
-                .font(.body.weight(.medium))
-                .foregroundStyle(.primary)
-                .frame(width: 44, height: 44)
-                .contentShape(.rect)
-                .accessibilityShowsLargeContentViewer { Label("Hide Keyboard", systemImage: "keyboard.chevron.compact.down") }
-                .accessibilityIdentifier("accessory-dismiss")
+                hideButton.frame(width: 44)
             }
-            .frame(height: 48)
         }
-        .frame(height: 48)
-        .clipShape(.rect(cornerRadius: 22))
-        .glassEffect(.regular, in: .rect(cornerRadius: 22))
-        .padding(.horizontal, 6)
-        .padding(.bottom, 4)
-        // Fixed height, like the keyboard under it: keys stop growing at the largest
-        // non-accessibility size.
-        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("keyboard-accessory")
-        // UIKit hosts this, outside the session's views.
-        .environment(\.sessionAccent, session.accent)
     }
 
     /// On phones, stop at a whole group of keys. A sideways swipe never leaves part of a
@@ -186,9 +271,29 @@ struct KeyboardAccessoryBar: View {
     }
 }
 
+/// Glass, as the keyboard under it is, or an opaque surface.
+private struct AccessorySurface: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    func body(content: Content) -> some View {
+        content
+            .background { if reduceTransparency { RoundedRectangle(cornerRadius: 22).fill(Color(uiColor: .secondarySystemBackground)) } }
+            .glassEffect(reduceTransparency ? .identity : .regular, in: .rect(cornerRadius: 22))
+    }
+}
+
 /// Hosts the bar as a UIKit input accessory view.
 final class KeyboardAccessoryView: UIView {
     private let host: UIHostingController<KeyboardAccessoryBar>
+
+    /// A row of shared keys is under the bar. See ``KeyboardAccessoryBar/hasSharedKeys``.
+    var hasSharedKeys = false {
+        didSet {
+            guard hasSharedKeys != oldValue else { return }
+            host.rootView.hasSharedKeys = hasSharedKeys
+            host.rootView.session.controls.hasKeyPages = !hasSharedKeys
+        }
+    }
 
     init(session: SessionModel) {
         host = UIHostingController(rootView: KeyboardAccessoryBar(session: session))

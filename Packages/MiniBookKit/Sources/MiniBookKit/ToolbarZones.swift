@@ -60,45 +60,40 @@ extension SessionModel {
         return toolbarButtons.first { $0.id == id } ?? .page(.keyboard)
     }
 
-    public var hasCustomizedToolbar: Bool { hasChosenPins || uiState.keptButtonIDs[desktopKind] != nil }
+    /// Something to reset: another list or order of pins, or another button beside the handle.
+    public var hasCustomizedToolbar: Bool {
+        let defaults = SessionCommandCatalog.defaultPins(for: desktopKind).map(\.id)
+        return uiState.pinned[desktopKind].map { $0.ids != defaults } ?? false || uiState.keptButtonIDs[desktopKind] != nil
+    }
 }
 
-/// What a session's toolbar has to show, and the room its two names take. The names are measured
-/// by the view, since they depend on the text size and language.
+/// What a session's toolbar has to show, and the room the desktop's name takes. The name is measured
+/// by the view, since it depends on the text size and language.
 public struct ToolbarContents: Sendable, Hashable {
-    /// The computer menu's length with its name.
-    public var computerLength: CGFloat
-    /// The Desktop zone's length with its name. `nil` where there is no Desktop zone.
+    /// The Desktop zone's length with its name. `nil` where there is neither an app nor a workspace to switch.
     public var desktopLength: CGFloat?
-    /// More than one display to choose from.
-    public var hasDisplays: Bool
     public var pinnedCount: Int
-    /// In the switch between the keyboard, the trackpad and so on. None while only watching.
+    /// The keyboard and the trackpad. None while only watching.
     public var pageCount: Int
     public var keptButton: ToolbarButton
-    /// One of them is the desktop's own, which a tap on the Desktop zone, where there is one, shows too.
-    public var hasDesktopPage: Bool
-    /// The Paste menu, which starts the Input zone at every length.
+    /// Control, Option and Command, which stay in place whatever panel is up.
+    public var hasModifiers: Bool
     public var hasPaste: Bool
-    /// A transfer's progress stands beside More.
+    /// A transfer's progress stands beside the handle, where nothing else shows it.
     public var isTransferring: Bool
-    /// The fixed row above the laptop keyboard: without Hide, and with the computer menu at any width,
-    /// as there is no title bar to have it instead.
+    /// The fixed row above the laptop keyboard, which neither hides nor collapses.
     public var isLaptopRow: Bool
     /// The laptop row's switch for the preview of a pressed key.
     public var hasKeyPreviewToggle: Bool
 
-    public init(computerLength: CGFloat = ToolbarPlan.button, desktopLength: CGFloat? = nil, hasDisplays: Bool = false,
-                pinnedCount: Int = 0, pageCount: Int = 2, keptButton: ToolbarButton = .page(.keyboard),
-                hasDesktopPage: Bool = false, hasPaste: Bool = false,
+    public init(desktopLength: CGFloat? = nil, pinnedCount: Int = 0, pageCount: Int = 2, keptButton: ToolbarButton = .page(.keyboard),
+                hasModifiers: Bool = true, hasPaste: Bool = false,
                 isTransferring: Bool = false, isLaptopRow: Bool = false, hasKeyPreviewToggle: Bool = false) {
-        self.computerLength = computerLength
         self.desktopLength = desktopLength
-        self.hasDisplays = hasDisplays
         self.pinnedCount = pinnedCount
         self.pageCount = pageCount
         self.keptButton = pageCount == 0 ? .nothing : keptButton
-        self.hasDesktopPage = hasDesktopPage
+        self.hasModifiers = hasModifiers && pageCount > 0
         self.hasPaste = hasPaste
         self.isTransferring = isTransferring
         self.isLaptopRow = isLaptopRow
@@ -106,43 +101,51 @@ public struct ToolbarContents: Sendable, Hashable {
     }
 }
 
-/// How the toolbar's four zones (Session, Desktop, Pinned and Input) are shown at one length: the
-/// first rung of ``ladder(for:vertical:)`` that fits. What a rung leaves out is in Keys or More.
+/// How the toolbar is shown at one length. The Desktop zone and More lead, the pinned commands and the
+/// modifiers are in the middle, and the panels end it. What there is no room for is in Shortcuts or More.
 ///
-/// There are three islands for as long as the buttons that are elsewhere too can make room for them:
-/// Session and Desktop, Pinned, and Input. Then Pinned's Keys button goes to the end of the first, and
-/// one bar is for where not even two fit. No button is ever smaller than ``button``.
+/// The essential controls have their room first. Then come the first pinned commands that fit, with Shortcuts
+/// for the rest. There are three islands where there is room, and one bar where there is not.
 public struct ToolbarPlan: Sendable, Hashable {
-    /// The computer's and the desktop's names are beside their symbols.
+    /// The app's or the workspace's name is beside its symbol.
     public var showsNames = true
-    public var showsComputer = true
-    public var showsDisplays = false
     public var showsZoom = true
-    /// How many of the pinned keys have a button of their own, from the start of the list.
-    public var pinnedCount = 0
-    /// The Keys button, with the pinned keys that have none.
-    public var showsKeys = false
-    /// Keys, or the only pinned key, is at the end of the first island, not on one of its own.
-    public var isKeysFolded = false
     public var showsTouchMode = true
-    /// The desktop's own page is in the switch, beside the Desktop zone that opens it too.
-    public var showsDesktopPage = true
-    /// The Desktop zone is no longer than a button and the islands are closer together, for a phone narrower
-    /// than most.
-    public var isTight = false
+    public var showsPaste = true
+    public var showsModifiers = true
+    /// How many of the pinned commands have a button of their own, from the start of the list.
+    public var pinnedCount = 0
+    /// The Shortcuts button, with the pinned commands that have none.
+    public var showsKeys = false
     public var isJoined = false
-    /// The progress of a transfer, while there is one. Without it, More has Files.
-    public var showsTransfer = true
+    /// Along the toolbar. Across it a button is always ``button``.
+    public var buttonLength: CGFloat = button
+
+    public init(showsNames: Bool = true, showsZoom: Bool = true, showsTouchMode: Bool = true, showsPaste: Bool = true,
+                showsModifiers: Bool = true, pinnedCount: Int = 0, showsKeys: Bool = false, isJoined: Bool = false,
+                buttonLength: CGFloat = button) {
+        self.showsNames = showsNames
+        self.showsZoom = showsZoom
+        self.showsTouchMode = showsTouchMode
+        self.showsPaste = showsPaste
+        self.showsModifiers = showsModifiers
+        self.pinnedCount = pinnedCount
+        self.showsKeys = showsKeys
+        self.isJoined = isJoined
+        self.buttonLength = buttonLength
+    }
 
     public static let button: CGFloat = 44
+    /// The least a button can be along the toolbar, where the row has nothing more to give up.
+    static let leastButton: CGFloat = 36
     /// The Desktop zone with only its symbol.
     static let desktopSymbol: CGFloat = 52
     public static let divider: CGFloat = 9
     /// At both ends of an island together.
     public static let padding: CGFloat = 8
-    /// The least room between two islands. With the shorter one, two still fit across 320 points.
-    public var islandGap: CGFloat { isTight ? 7 : 12 }
-    /// Fewer pinned keys than this are not worth their room beside a Keys button.
+    /// The least room between two islands.
+    public static let islandGap: CGFloat = 12
+    /// While at least this many pinned commands have buttons, Zoom, Touch Mode and the names have theirs.
     static let fewestPinned = 3
 
     /// The visible button to move from or back to, including a menu holding an overflowed action.
@@ -150,85 +153,103 @@ public struct ToolbarPlan: Sendable, Hashable {
         switch button {
         case .pinned(let command) where !pins.prefix(pinnedCount).contains(command): showsKeys ? .keys : .more
         case .keys where !showsKeys: pinnedCount > 0 ? pins.first.map(ToolbarButton.pinned) ?? .more : .more
-        case .page(let page) where page.isAboveTrackpad && !showsDesktopPage: contents.desktopLength == nil ? .more : .desktop
-        case .connection where !showsComputer, .view where !showsDisplays, .zoom where !showsZoom, .touchMode where !showsTouchMode: .more
+        case .page(let page) where page.isAboveTrackpad: contents.desktopLength == nil ? .more : .desktop
+        case .connection, .view: .more
+        case .zoom where !showsZoom, .touchMode where !showsTouchMode, .pasteMenu where !showsPaste: .more
         default: button
         }
     }
 
     /// The handle shows at most one button alongside Expand. More has the rest.
-    public static let collapsed = ToolbarPlan(showsNames: false, showsComputer: false, showsZoom: false,
-                                              showsTouchMode: false, showsDesktopPage: false, isTight: true)
+    public static let collapsed = ToolbarPlan(showsNames: false, showsZoom: false, showsTouchMode: false, showsPaste: false, showsModifiers: false)
 
-    /// Every way to show `contents`, from the longest to the shortest.
-    static func ladder(for contents: ToolbarContents, vertical: Bool) -> [ToolbarPlan] {
+    /// The controls apart from the pinned commands, from the longest to the shortest, each with the fewest
+    /// pinned commands it is worth showing with.
+    private static func layouts(for contents: ToolbarContents, vertical: Bool) -> [(plan: ToolbarPlan, pinned: Int)] {
         let pinned = contents.pinnedCount
-        var plan = ToolbarPlan(showsNames: !vertical, showsDisplays: contents.hasDisplays, pinnedCount: pinned)
-        var ladder = [plan]
-        func rung(_ change: (inout ToolbarPlan) -> Void) {
+        var plan = ToolbarPlan(showsNames: !vertical && contents.desktopLength != nil, showsPaste: contents.hasPaste, showsModifiers: contents.hasModifiers)
+        var layouts = [(plan, min(pinned, fewestPinned))]
+        func next(_ least: Int, _ change: (inout ToolbarPlan) -> Void) {
             change(&plan)
-            if plan != ladder[ladder.count - 1] { ladder.append(plan) }
+            layouts.append((plan, least))
         }
-        // The Keys button takes the first trimmed key's room, so two go at first.
-        for count in stride(from: pinned - 2, through: fewestPinned, by: -1) {
-            rung { ($0.pinnedCount, $0.showsKeys) = (count, true) }
-        }
-        rung { $0.showsNames = false }
-        // One key is as long as the Keys button would be.
-        if pinned > 1 { rung { ($0.pinnedCount, $0.showsKeys) = (0, true) } }
-        rung { $0.showsTouchMode = false }
-        rung {
-            $0.showsDisplays = false
-            if !contents.isLaptopRow { $0.showsComputer = false }
-        }
-        rung { $0.showsZoom = false }
-        // A Mac over plain VNC has its page and no Desktop zone to open it from.
-        let zoneHasPage = contents.desktopLength != nil
-        if contents.hasDesktopPage, zoneHasPage { rung { $0.showsDesktopPage = false } }
-        rung { $0.isTight = true }
-        if contents.hasDesktopPage, !zoneHasPage { rung { $0.showsDesktopPage = false } }
-        if pinned > 0 {
-            rung { $0.isKeysFolded = true }
-            rung { ($0.pinnedCount, $0.showsKeys, $0.isKeysFolded) = (0, false, false) }
-        }
-        rung { $0.isJoined = true }
-        if contents.isTransferring { rung { $0.showsTransfer = false } }
-        return ladder
+        if plan.showsNames { next(min(pinned, fewestPinned)) { $0.showsNames = false } }
+        next(min(pinned, 1)) { _ in }
+        next(min(pinned, 1)) { $0.showsTouchMode = false }
+        if plan.showsPaste { next(min(pinned, 1)) { $0.showsPaste = false } }
+        next(0) { $0.showsZoom = false }
+        next(0) { $0.isJoined = true }
+        // The modifiers go behind Shortcuts together, never one of them.
+        if plan.showsModifiers { next(0) { $0.showsModifiers = false } }
+        return layouts
+    }
+
+    private func showing(_ count: Int, in contents: ToolbarContents) -> ToolbarPlan {
+        var plan = self
+        // One pinned command takes the room that Shortcuts would.
+        plan.pinnedCount = count == 0 && contents.pinnedCount == 1 && (showsModifiers || !contents.hasModifiers) ? 1 : count
+        plan.showsKeys = plan.pinnedCount < contents.pinnedCount || contents.hasModifiers && !showsModifiers
+        return plan
     }
 
     public static func fitting(_ length: CGFloat, contents: ToolbarContents, vertical: Bool = false) -> ToolbarPlan {
-        let ladder = ladder(for: contents, vertical: vertical)
-        return ladder.first { $0.length(of: contents) <= length } ?? ladder[ladder.count - 1]
+        var last = ToolbarPlan()
+        for (layout, least) in layouts(for: contents, vertical: vertical) {
+            var plan = layout.showing(least, in: contents)
+            last = plan
+            if plan.length(of: contents) > length {
+                guard plan.isJoined else { continue }
+                let fitted = plan.fittedButton(length, contents: contents)
+                last.buttonLength = max(leastButton, fitted)
+                guard fitted >= leastButton else { continue }
+                return last
+            }
+            for count in stride(from: contents.pinnedCount, to: plan.pinnedCount, by: -1) {
+                let longer = layout.showing(count, in: contents)
+                if longer.length(of: contents) <= length {
+                    plan = longer
+                    break
+                }
+            }
+            return plan
+        }
+        return last
+    }
+
+    /// The button's length with which the whole bar is `length` long.
+    private func fittedButton(_ length: CGFloat, contents: ToolbarContents) -> CGFloat {
+        // The length grows evenly with the button's.
+        var (one, two) = (self, self)
+        one.buttonLength = 1
+        two.buttonLength = 2
+        let perPoint = two.length(of: contents) - one.length(of: contents)
+        return min(Self.button, 1 + (length - one.length(of: contents)) / perPoint)
     }
 
     /// The least room in which the toolbar works at all.
     static func leastLength(for contents: ToolbarContents) -> CGFloat {
-        let ladder = ladder(for: contents, vertical: true)
-        return ladder[ladder.count - 1].length(of: contents)
+        fitting(0, contents: contents, vertical: true).length(of: contents)
     }
 
     /// The Desktop zone's length. `nil` where there is no Desktop zone.
     public func desktopLength(of contents: ToolbarContents) -> CGFloat? {
-        contents.desktopLength.map { showsNames ? $0 : isTight ? Self.button : Self.desktopSymbol }
+        contents.desktopLength.map { showsNames ? $0 : isJoined ? buttonLength : Self.desktopSymbol }
     }
+
+    /// The middle island has the pinned commands on one side of a divider and the modifiers on the other.
+    public var dividesPins: Bool { pinnedCount > 0 && showsModifiers }
 
     /// The length of all the islands and the least gaps between them, or of the bar.
     public func length(of contents: ToolbarContents) -> CGFloat {
-        let sessionButtons = [showsDisplays, showsZoom, contents.isTransferring && showsTransfer, true].count { $0 }
-        var session = CGFloat(sessionButtons) * Self.button
-        if showsComputer { session += showsNames ? contents.computerLength : Self.button }
-        let desktop = desktopLength(of: contents)
-        let pinned = CGFloat(pinnedCount + (showsKeys ? 1 : 0)) * Self.button
-        let pages = contents.pageCount - (contents.hasDesktopPage && !showsDesktopPage ? 1 : 0)
-        // Paste, Touch Mode, the preview switch and Hide or Collapse, around the pages.
-        let input = CGFloat(pages + [contents.hasPaste, showsTouchMode, contents.hasKeyPreviewToggle, !contents.isLaptopRow].count { $0 }) * Self.button
-
-        let first = [session, desktop, isKeysFolded ? pinned : nil].compactMap(\.self)
-        let islands = [first, isKeysFolded || pinned == 0 ? [] : [pinned], [input]].filter { !$0.isEmpty }
-        let zones = islands.flatMap(\.self)
-        let capsules = isJoined ? 1 : islands.count
-        return zones.reduce(0, +) + CGFloat(zones.count - capsules) * Self.divider + CGFloat(capsules) * Self.padding
-            + CGFloat(capsules - 1) * islandGap
+        let leading = (desktopLength(of: contents) ?? 0) + CGFloat([true, showsZoom, showsTouchMode].count { $0 }) * buttonLength
+        let middle = CGFloat(pinnedCount + (showsModifiers ? 3 : 0) + [showsKeys, showsPaste].count { $0 }) * buttonLength
+        // The preview switch, and Hide or Collapse, around the pages.
+        let trailing = CGFloat(contents.pageCount + [contents.hasKeyPreviewToggle, !contents.isLaptopRow].count { $0 }) * buttonLength
+        let zones = [leading, middle, trailing].filter { $0 > 0 }
+        let inner = zones.reduce(0, +) + (dividesPins ? Self.divider : 0)
+        let between = CGFloat(zones.count - 1)
+        return isJoined ? inner + between * Self.divider + Self.padding
+            : inner + CGFloat(zones.count) * Self.padding + between * Self.islandGap
     }
 }
 

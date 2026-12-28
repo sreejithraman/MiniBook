@@ -126,7 +126,7 @@ public enum SessionCommand: Sendable, Hashable {
     case shortcut(Shortcut)
     /// A combination the person recorded.
     case recorded(RecordedShortcut)
-    /// A menu of the pinned commands, where the toolbar has no room for even one button for them.
+    /// The grid of the pinned commands the toolbar has no room for.
     case pinnedKeys
     /// A menu of how the session is connected, where the toolbar has no room for the computer's own.
     case connection
@@ -194,7 +194,7 @@ public enum SessionCommand: Sendable, Hashable {
         case .showWindows: String(localized: "Show Windows", bundle: #bundle)
         case .showApps: String(localized: "Show Apps", bundle: #bundle)
         case .collapseControls: String(localized: "Hide Controls", bundle: #bundle)
-        case .desktopOnly: String(localized: "Desktop Only", bundle: #bundle)
+        case .desktopOnly: String(localized: "Fit & Hide Controls", bundle: #bundle)
         case .pictureInPicture:
             isOn ? String(localized: "Stop Picture in Picture", bundle: #bundle) : String(localized: "Picture in Picture", bundle: #bundle)
         case .highDynamicRange: String(localized: "High Dynamic Range", bundle: #bundle)
@@ -219,7 +219,7 @@ public enum SessionCommand: Sendable, Hashable {
         case .shortcut(let shortcut) where shortcut.id == "screenshots.toolbar": String(localized: "Screenshot Options", bundle: #bundle)
         case .shortcut(let shortcut): shortcut.title
         case .recorded(let shortcut): shortcut.name(on: .mac)
-        case .pinnedKeys: String(localized: "Keys", bundle: #bundle)
+        case .pinnedKeys: String(localized: "Shortcuts", bundle: #bundle)
         case .connection: String(localized: "Connection", bundle: #bundle)
         case .desktopPage(.workspaces): String(localized: "Workspaces", bundle: #bundle)
         case .desktopPage: String(localized: "Apps", bundle: #bundle)
@@ -251,7 +251,7 @@ public enum SessionCommand: Sendable, Hashable {
         case .showWindows: "macwindow.on.rectangle"
         case .showApps: "square.grid.2x2"
         case .collapseControls: "arrow.right.and.line.vertical.and.arrow.left"
-        case .desktopOnly: "display"
+        case .desktopOnly: "rectangle.arrowtriangle.2.inward"
         case .pictureInPicture: isOn ? "pip.exit" : "pip.enter"
         case .highDynamicRange: "square.stack.3d.up"
         case .remoteAction(let action): action.symbolName
@@ -269,7 +269,7 @@ public enum SessionCommand: Sendable, Hashable {
         // Omarchy's own mark, in the app's assets.
         case .omarchy(.menu): nil
         case .shortcut(let shortcut): Self.shortcutSymbols[shortcut.id]
-        case .pinnedKeys: "command"
+        case .pinnedKeys: "ellipsis.rectangle"
         case .connection: "info.circle"
         case .desktopPage(.workspaces): "rectangle.split.3x1"
         case .desktopPage: "square.grid.2x2"
@@ -350,10 +350,21 @@ public enum SessionCommand: Sendable, Hashable {
         }
     }
 
-    /// The symbol on that desktop. Where no key says ⌘, neither does the button for the keys.
+    /// The symbol on that desktop. They are the same on every kind for now.
     public func systemImage(isOn: Bool = false, on desktop: DesktopKind) -> String? {
-        if self == .pinnedKeys, desktop == .omarchy { return "keyboard.badge.ellipsis" }
-        return systemImage(isOn: isOn)
+        systemImage(isOn: isOn)
+    }
+
+    /// The name in More, where this app's own actions stand beside the computer's.
+    public func moreTitle(isOn: Bool = false, on desktop: DesktopKind) -> String {
+        switch self {
+        case .files: String(localized: "Files & Transfers", bundle: #bundle)
+        case .view: String(localized: "Displays", bundle: #bundle)
+        case .keyboardShortcuts: String(localized: "All Keyboard Shortcuts", bundle: #bundle)
+        case .omarchy(.fullScreen): String(localized: "Full Screen Window", bundle: #bundle)
+        case .paste: pinnedTitle(isOn: isOn)
+        default: title(isOn: isOn)
+        }
     }
 
     /// A key's or a modifier's name on that desktop. Omarchy has a PC's, as its own list of keys does.
@@ -476,11 +487,16 @@ public struct SessionCommandGroup: Sendable, Hashable, Identifiable {
     /// The part it is, whatever commands it has at the moment, so that one coming or going does not
     /// replace the others in an open menu.
     public enum ID: Sendable, Hashable {
+        /// The quick actions at the top of More.
         case main
+        /// What the title bar has while it is there.
         case session
+        /// What is typed or pasted.
+        case text
+        case computer
         /// What of the session is on screen, and how well.
         case shown
-        case computer
+        /// The controls themselves, and how to use them.
         case tools
         // In the tray the toolbar is edited from.
         case keys
@@ -523,12 +539,14 @@ public struct SessionCommandContext: Sendable, Hashable {
     public var pinned: [SessionCommand]?
     /// What the page of the deck right below the toolbar has a key or a button for.
     public var commandsBelow: Set<SessionCommand>
+    /// What the session's title bar offers now. None while it is hidden: More has those commands then.
+    public var titleCommands: Set<SessionCommand>
 
     public init(desktop: DesktopKind = .mac, capabilities: CommandCapabilities = [], whenConnected: CommandCapabilities = [],
                 remoteActions: [RemoteAction] = [],
                 isWindowed: Bool = false, isDeckDocked: Bool = false, canCollapseControls: Bool = false,
                 accessoryPage: AccessoryPage = .keys, isTransferring: Bool = false, desktopPage: DeckPage? = nil,
-                pinned: [SessionCommand]? = nil, commandsBelow: Set<SessionCommand> = []) {
+                pinned: [SessionCommand]? = nil, commandsBelow: Set<SessionCommand> = [], titleCommands: Set<SessionCommand> = []) {
         self.desktop = desktop
         self.capabilities = capabilities
         self.whenConnected = whenConnected
@@ -541,6 +559,7 @@ public struct SessionCommandContext: Sendable, Hashable {
         self.desktopPage = desktopPage
         self.pinned = pinned
         self.commandsBelow = commandsBelow
+        self.titleCommands = titleCommands
     }
 
     /// The page below the toolbar has a key or a button for `command`.
@@ -618,64 +637,80 @@ public enum SessionCommandCatalog {
         return (context.pinned ?? defaultPins(for: context.desktop)).filter { isAvailable($0, in: context) && !context.isBelow($0) }
     }
 
-    /// Those behind the Keys button.
+    /// Those behind the Shortcuts button.
     public static func foldedCommands(_ plan: ToolbarPlan, in context: SessionCommandContext) -> [SessionCommand] {
         Array(pinnedCommands(in: context).dropFirst(plan.pinnedCount))
     }
 
     // MARK: More
 
+    /// What More always ends with, apart from its groups: in a footer that does not scroll.
+    public static let moreExit = SessionCommand.disconnect
+
     /// More's commands. `plan` is what the toolbar or laptop row it is on shows, or `nil` on the keys
     /// row, which has none of the toolbar's own controls.
-    public static func moreMenu(_ plan: ToolbarPlan?, in context: SessionCommandContext) -> [SessionCommandGroup] {
-        var main: [SessionCommand] = []
-        if plan == nil {
-            for page in [AccessoryPage.keys, .functionKeys, .moreKeys] where page != context.accessoryPage {
-                main.append(.accessoryPage(page))
+    ///
+    /// A command that is on the toolbar, in the title bar or pinned within reach is left out, and is back as
+    /// soon as that way to it goes. A pin behind Shortcuts is within reach. `hasKeyPages`: the keys row has other
+    /// pages of keys to turn to.
+    public static func moreMenu(_ plan: ToolbarPlan?, in context: SessionCommandContext, hasKeyPages: Bool = true) -> [SessionCommandGroup] {
+        var reachable = context.titleCommands.union(context.commandsBelow.filter { $0 == .paste })
+        if let plan {
+            let pinned = pinnedCommands(in: context)
+            reachable.formUnion(plan.showsKeys ? pinned : Array(pinned.prefix(plan.pinnedCount)))
+            if plan.showsTouchMode { reachable.insert(.toggleInputMode) }
+            if plan.showsPaste { reachable.insert(.paste) }
+        } else {
+            // The keys row has the system's own Paste control.
+            reachable.insert(.paste)
+        }
+        func offered(_ commands: [SessionCommand]) -> [SessionCommand] {
+            commands.filter { command in
+                isAvailable(command, in: context) && !reachable.contains { $0.doesTheSame(as: command) }
             }
         }
-        if plan?.showsTouchMode != true { main.append(.toggleInputMode) }
-        if plan?.showsDesktopPage == false, let page = context.desktopPage { main.append(.desktopPage(page)) }
-        // The toolbar has a menu of its own for it.
-        if plan == nil { main.append(.paste) }
-        main += [.fullScreen, .composeText, .dictate]
-        var shown: [SessionCommand] = [.showWindows, .showApps]
-        if plan != nil { shown.append(.collapseControls) }
-        shown.append(.desktopOnly)
-        // The zoom commands are for any session, whatever else View has to choose from.
-        let choosesDisplays = context.capabilities.contains(.displayChoice) && plan?.showsDisplays != true
-        if viewMenuIncludesZoom(plan) || choosesDisplays { shown.append(.view) }
-        shown += [.quality, .pictureInPicture, .highDynamicRange]
-
-        // iOS shows about ten rows on a phone held upright, and Disconnect is to be one of them.
-        let connection: [SessionCommand] = plan?.showsComputer == false ? [.connection] : []
-        var groups = [
-            SessionCommandGroup(id: .main, kind: .inline, commands: main.filter { isAvailable($0, in: context) }),
-            SessionCommandGroup(id: .session, kind: .section(nil), commands: connection + [.disconnect]),
-            SessionCommandGroup(id: .shown, kind: .inline, commands: shown.filter { isAvailable($0, in: context) }),
-        ]
-        let computer = computerCommands(in: context)
-        if !computer.isEmpty {
-            let title = String(localized: "On the Computer", bundle: #bundle)
-            groups.append(SessionCommandGroup(id: .computer, kind: .section(title), commands: computer))
+        func section(_ title: String, _ id: SessionCommandGroup.ID, _ commands: [SessionCommand]) -> SessionCommandGroup {
+            SessionCommandGroup(id: id, kind: .section(title), commands: offered(commands))
         }
-        var tools: [SessionCommand] = []
-        if let plan, !plan.showsKeys, !foldedCommands(plan, in: context).isEmpty { tools.append(.pinnedKeys) }
-        if isAvailable(.editToolbar, in: context) { tools.append(.editToolbar) }
-        tools.append(.keyboardShortcuts)
-        // A transfer's progress is on the toolbar, and opens Files.
-        if !context.isTransferring || plan?.showsTransfer == false { tools.append(.files) }
-        if isAvailable(.mute, in: context) { tools.append(.mute) }
-        tools.append(.gestureGuide)
-        groups.append(SessionCommandGroup(id: .tools, kind: .inline, commands: tools))
-        return groups
+        // The presets are for every toolbar: its own Zoom goes between the whole desktop and the last zoom.
+        let zoom: [SessionCommand] = [.zoom]
+        let displays: [SessionCommand] = context.capabilities.contains(.displayChoice) ? [.view] : []
+        let hidesZoom = plan?.showsZoom != true
+        var tools: [SessionCommand] = [.toggleInputMode]
+        if plan == nil, hasKeyPages {
+            tools += [.keys, .functionKeys, .moreKeys].filter { $0 != context.accessoryPage }.map(SessionCommand.accessoryPage)
+        }
+        if plan?.showsKeys != true, !foldedCommands(plan ?? .collapsed, in: context).isEmpty { tools.append(.pinnedKeys) }
+        tools += [.editToolbar, .showWindows, .showApps, .keyboardShortcuts, .gestureGuide]
+        let computer = switch context.desktop {
+        case .mac: String(localized: "On the Mac", bundle: #bundle)
+        case .omarchy: String(localized: "On Omarchy", bundle: #bundle)
+        case .other: String(localized: "On the Computer", bundle: #bundle)
+        }
+        return [
+            SessionCommandGroup(id: .main, kind: .inline, commands: offered((hidesZoom ? zoom : []) + [.fullScreen, .mute])),
+            SessionCommandGroup(id: .session, kind: .inline, commands: offered([.connection] + displays + [.files])),
+            SessionCommandGroup(id: .text, kind: .inline, commands: offered([.paste, .composeText, .dictate])),
+            section(computer, .computer, moreComputerCommands(in: context)),
+            section(String(localized: "View", bundle: #bundle), .shown,
+                    (hidesZoom ? [] : zoom) + [.quality, .highDynamicRange, .desktopOnly, .collapseControls, .pictureInPicture]),
+            section(String(localized: "Controls", bundle: #bundle), .tools, tools),
+        ].filter { !$0.commands.isEmpty || $0.id == .text && offersPasswords(in: context) }
     }
 
-    /// Whether More's View menu starts with the zoom commands.
-    public static func viewMenuIncludesZoom(_ plan: ToolbarPlan?) -> Bool { plan?.showsZoom != true }
+    /// More has the passwords to type, whatever else pastes this device's clipboard.
+    public static func offersPasswords(in context: SessionCommandContext) -> Bool { context.capabilities.contains(.devicePaste) }
 
     private static func computerCommands(in context: SessionCommandContext) -> [SessionCommand] {
         context.remoteActions.map(SessionCommand.remoteAction) + (isAvailable(.curtain, in: context) ? [.curtain] : [])
+    }
+
+    /// More's part for the computer. The menu bar has Omarchy's among its keyboard shortcuts.
+    private static func moreComputerCommands(in context: SessionCommandContext) -> [SessionCommand] {
+        let omarchy: [SessionCommand] = context.desktop != .omarchy ? []
+            : [OmarchyShortcut.apps, .terminal, .menu, .float, .fullScreen].map(SessionCommand.omarchy)
+                + [.shortcut(OmarchyShortcut.layout), .omarchy(.close)]
+        return omarchy + computerCommands(in: context)
     }
 
     // MARK: Menu bar
@@ -749,6 +784,15 @@ public enum SessionCommandCatalog {
         .keypad0, .keypadPeriod, .keypadEnter,
     ]
 
+    /// The keys a computer has and a phone's keyboard lacks, for wherever there is room to list them.
+    public static let keyPages: [(title: String, keys: [SessionCommand])] = [
+        (String(localized: "Function Keys", bundle: #bundle), SessionCommand.functionKeys.map(SessionCommand.key)),
+        (String(localized: "More Keys", bundle: #bundle), ([
+            .leftArrow, .upArrow, .downArrow, .rightArrow, .home, .end, .pageUp, .pageDown, .deleteForward,
+        ] + systemKeys + [.capsLock] + functionKeys.dropFirst(SessionCommand.functionKeys.count)).map(SessionCommand.key)),
+        (String(localized: "Keypad", bundle: #bundle), keypadKeys.map(SessionCommand.key)),
+    ]
+
     // MARK: Keyboard shortcuts
 
     /// The menu of shortcuts, in More and in the menu bar. On Omarchy a Mac's do something else.
@@ -801,6 +845,18 @@ public enum CommandResult: Sendable, Hashable {
     case disabled
 }
 
+extension SessionCommand {
+    /// Whether the two are one action under different names: the Mac's own, and the keys for it.
+    func doesTheSame(as other: SessionCommand) -> Bool {
+        if self == other { return true }
+        let keys: [RemoteAction: String] = [.missionControl: "system.missionControl", .appExpose: "system.appWindows", .lockScreen: "system.lockScreen"]
+        return switch (self, other) {
+        case (.remoteAction(let action), .shortcut(let shortcut)), (.shortcut(let shortcut), .remoteAction(let action)): keys[action] == shortcut.id
+        default: false
+        }
+    }
+}
+
 extension SessionModel {
     var desktopKind: DesktopKind { DesktopKind(info) }
 
@@ -838,7 +894,8 @@ extension SessionModel {
             canCollapseControls: uiState.canCollapseControls && !uiState.areControlsCollapsed && deckPage != nil,
             accessoryPage: uiState.accessoryPage, isTransferring: transfers.hasActivity, desktopPage: desktopPage,
             pinned: uiState.pinned[desktopKind]?.commands,
-            commandsBelow: uiState.isDeckDocked ? uiState.dockedCommands : []
+            commandsBelow: uiState.isDeckDocked ? uiState.dockedCommands : [],
+            titleCommands: controls.titleCommands
         )
     }
 

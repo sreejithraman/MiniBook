@@ -172,6 +172,7 @@ struct PinnedCommands: Sendable, Hashable {
     private static func key(_ desktop: DesktopKind) -> String { "toolbar.pinned.\(desktop.rawValue)" }
 
     var commands: [SessionCommand] { entries.compactMap(\.command) }
+    var ids: [String] { entries.map(\.id) }
 
     /// Takes a new list and order of the commands this version knows, around those it does not.
     mutating func replaceCommands(with commands: [SessionCommand]) {
@@ -281,6 +282,15 @@ extension SessionModel {
     /// What is pinned to this kind of desktop's toolbar, with those this computer cannot run.
     public var pinnedCommands: [SessionCommand] {
         uiState.pinned[desktopKind]?.commands ?? SessionCommandCatalog.defaultPins(for: desktopKind)
+    }
+
+    /// How many of the pinned commands are recordings, which a reset or a removal would lose for good.
+    public var recordedPinCount: Int { pinnedCommands.count { if case .recorded = $0 { true } else { false } } }
+
+    /// Whether `command`, or another with the same keys, is pinned.
+    public func isPinned(_ command: SessionCommand) -> Bool {
+        let keys = command.combination
+        return pinnedCommands.contains { $0 == command || keys != nil && $0.combination == keys }
     }
 
     /// The person has chosen what is pinned, for this kind of desktop.

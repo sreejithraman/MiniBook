@@ -1,0 +1,107 @@
+// Copyright © 2026 Sree Raman
+// SPDX-License-Identifier: Apache-2.0
+
+import Foundation
+import RemoteDesktopCore
+import RemoteDesktopInteraction
+import RemoteDesktopSimulated
+import Testing
+@testable import MiniBookKit
+
+/// More and what the title bar and the toolbar leave to it, as a session drives them.
+@MainActor
+@Suite(.timeLimit(.minutes(10))) struct SessionControlsTests {
+    @Test func openingAndClosingMoreSendsNothing() async throws {
+        let fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        let session = try #require(fixture.backend.sessions.first)
+        model.tapModifier(.option)
+        try await settle()
+        let count = session.receivedInput.count
+        model.openMore()
+        #expect(model.controls.isMoreOpen && model.controls.hasFocus && !model.controls.isMoreFromKeysRow)
+        model.controls.closeMore()
+        #expect(!model.controls.isMoreOpen && !model.controls.hasFocus)
+        try await settle()
+        #expect(session.receivedInput.count == count)
+        #expect(model.uiState.modifiers.state(of: .option, side: .left) == .oneShot, "it stays for the next key")
+    }
+
+    /// Its key-up goes to More, so the computer would have it held.
+    @Test func aModifierHeldOnAKeyboardIsLetGoOfAsMoreOpens() async throws {
+        let fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        let session = try #require(fixture.backend.sessions.first)
+        model.keyDown(.leftCommand, source: .hardware)
+        model.openMore(fromKeysRow: true)
+        #expect(model.controls.isMoreFromKeysRow && !model.hasHeldKeys)
+        try await waitUntil { session.receivedInput.compactMap(\.key).last?.phase == .up }
+        #expect(session.receivedInput.compactMap(\.key).map(\.key) == [.leftCommand, .leftCommand])
+    }
+
+    @Test func moreHasTheConnectionOnlyWhileTheTitleIsHidden() async throws {
+        let model = try await Fixture().connectedModel()
+        defer { model.disconnect() }
+        func more() -> [SessionCommand] { SessionCommandCatalog.moreMenu(ToolbarPlan(), in: model.commandContext).flatMap(\.commands) }
+        #expect(!more().contains(.connection) && more().contains(.files))
+        model.controls.titleOffers = [.connection, .files, .view]
+        #expect(!more().contains(.files))
+        model.controls.isTitleHidden = true
+        #expect(more().contains(.connection) && more().contains(.files))
+    }
+
+    /// One place shows it: Files in the title, or the way to Files that is in reach.
+    @Test func transfersAreShownOnMoreOnlyWhileTheTitleHasNoFiles() async throws {
+        let model = try await Fixture().connectedModel()
+        defer { model.disconnect() }
+        #expect(!model.marksMoreWithTransfers)
+        model.transfers.activityLinger = .seconds(600)
+        _ = model.transfers.upload(URL(filePath: "/nowhere/\(UUID().uuidString)"))
+        try await waitUntil { model.transfers.hasActivity }
+        #expect(model.marksMoreWithTransfers)
+        model.controls.titleOffers = [.connection, .files]
+        #expect(!model.marksMoreWithTransfers)
+        model.controls.isTitleHidden = true
+        #expect(model.marksMoreWithTransfers)
+    }
+
+    /// The outcome goes by itself after a moment, and a failure has to be seen.
+    @Test func aFailedTransferStaysMarkedUntilItIsReviewed() async throws {
+        let model = try await Fixture().connectedModel()
+        defer { model.disconnect() }
+        model.controls.hasUnreviewedTransferFailure = true
+        #expect(!model.transfers.hasActivity && model.marksMoreWithTransfers)
+        model.controls.titleOffers = [.files]
+        #expect(!model.marksMoreWithTransfers)
+        model.controls.isTitleHidden = true
+        #expect(model.marksMoreWithTransfers)
+        model.controls.hasUnreviewedTransferFailure = false
+        #expect(!model.marksMoreWithTransfers)
+    }
+
+    @Test func onlyAHiddenTitleLeavesNotSecureToMore() async throws {
+        let model = try await Fixture().connectedModel()
+        defer { model.disconnect() }
+        #expect(!model.marksMoreAsNotSecure)
+        model.controls.isTitleHidden = true
+        #expect(model.marksMoreAsNotSecure == !model.isSessionEncrypted)
+    }
+
+    @Test func eachSessionHasControlsOfItsOwn() async throws {
+        let one = try await Fixture().connectedModel(), other = try await Fixture().connectedModel()
+        defer {
+            one.disconnect()
+            other.disconnect()
+        }
+        one.openMore()
+        #expect(one.controls === one.controls && one.controls.isMoreOpen && !other.controls.isMoreOpen)
+    }
+
+    @Test func theDesktopsPageLeadsThePanelsAFingerSlidesAlong() async throws {
+        let model = try await Fixture().connectedModel()
+        defer { model.disconnect() }
+        #expect(Set(model.slidePages) == Set(model.deckPages) && Array(model.slidePages.suffix(2)) == [.keyboard, .trackpad])
+    }
+}

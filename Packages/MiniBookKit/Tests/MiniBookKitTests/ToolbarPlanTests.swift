@@ -10,146 +10,104 @@ import Testing
 
 /// How the toolbar's zones give way as it gets shorter.
 @Suite struct ToolbarPlanTests {
-    /// A Mac with one display, six pinned keys, its Apps page and names as long as the design allowed for.
-    private let mac = ToolbarContents(computerLength: 150, desktopLength: 118, pinnedCount: 6, pageCount: 3, hasDesktopPage: true,
-                                      hasPaste: true)
+    /// A Mac with six pinned keys, its Desktop zone and names as long as the design allowed for.
+    private let mac = ToolbarContents(desktopLength: 118, pinnedCount: 6, hasPaste: true)
+    private let omarchy = ToolbarContents(desktopLength: 130, pinnedCount: 6, hasPaste: true)
+    /// Without a Desktop zone.
+    private let other = ToolbarContents(pinnedCount: 3, hasPaste: true)
 
     private func plan(_ length: CGFloat, _ contents: ToolbarContents? = nil, vertical: Bool = false) -> ToolbarPlan {
         ToolbarPlan.fitting(length, contents: contents ?? mac, vertical: vertical)
     }
 
-    /// Each rung with the least room it fits in, longest first.
-    private static let rungs: [(length: CGFloat, plan: ToolbarPlan)] = [
-        (941, ToolbarPlan(pinnedCount: 6)),
-        (897, ToolbarPlan(pinnedCount: 4, showsKeys: true)),
-        (853, ToolbarPlan(pinnedCount: 3, showsKeys: true)),
-        (681, ToolbarPlan(showsNames: false, pinnedCount: 3, showsKeys: true)),
-        (549, ToolbarPlan(showsNames: false, showsKeys: true)),
-        (505, ToolbarPlan(showsNames: false, showsKeys: true, showsTouchMode: false)),
-        (461, ToolbarPlan(showsNames: false, showsComputer: false, showsKeys: true, showsTouchMode: false)),
-        (417, ToolbarPlan(showsNames: false, showsComputer: false, showsZoom: false, showsKeys: true, showsTouchMode: false)),
-        (373, ToolbarPlan(showsNames: false, showsComputer: false, showsZoom: false, showsKeys: true, showsTouchMode: false,
-                          showsDesktopPage: false)),
-        (355, ToolbarPlan(showsNames: false, showsComputer: false, showsZoom: false, showsKeys: true, showsTouchMode: false,
-                          showsDesktopPage: false, isTight: true)),
-        (349, ToolbarPlan(showsNames: false, showsComputer: false, showsZoom: false, showsKeys: true, isKeysFolded: true,
-                          showsTouchMode: false, showsDesktopPage: false, isTight: true)),
-        (296, ToolbarPlan(showsNames: false, showsComputer: false, showsZoom: false, showsTouchMode: false, showsDesktopPage: false,
-                          isTight: true)),
-        (290, ToolbarPlan(showsNames: false, showsComputer: false, showsZoom: false, showsTouchMode: false, showsDesktopPage: false,
-                          isTight: true, isJoined: true)),
-    ]
+    @Test(arguments: [
+        ("iPad Pro 13″ landscape", 1352, ToolbarPlan(pinnedCount: 6)),
+        ("iPad Pro 11″ landscape", 1186, ToolbarPlan(pinnedCount: 6)),
+        ("iPad Pro 13″ portrait", 1008, ToolbarPlan(pinnedCount: 6)),
+        ("iPad Pro 11″ portrait", 810, ToolbarPlan(pinnedCount: 3, showsKeys: true)),
+        ("iPhone 17 Pro landscape", 726, ToolbarPlan(showsNames: false, pinnedCount: 3, showsKeys: true)),
+        ("iPhone 17 Pro portrait", 378, ToolbarPlan(showsNames: false, showsZoom: false, showsTouchMode: false, showsPaste: false,
+                                                     showsKeys: true, isJoined: true, buttonLength: 352 / 9)),
+        ("320 points across, with Display Zoom", 296, ToolbarPlan(showsNames: false, showsZoom: false, showsTouchMode: false, showsPaste: false,
+                                                                   showsModifiers: false, showsKeys: true, isJoined: true)),
+    ])
+    func eachDeviceHasWhatFits(_ device: String, length: CGFloat, expected: ToolbarPlan) {
+        #expect(plan(length) == expected, "\(device)")
+    }
+
+    /// The apps, More, the panels and the way to every pin have their room before anything else.
+    @Test func theEssentialsAreThereAtEveryLength() {
+        for contents in [mac, omarchy, other] {
+            for vertical in [false, true] {
+                for length in stride(from: 1400.0, through: 290, by: -1) {
+                    let plan = plan(length, contents, vertical: vertical)
+                    #expect(plan.length(of: contents) <= length + 0.001)
+                    #expect(plan.showsKeys == (plan.pinnedCount < contents.pinnedCount || !plan.showsModifiers))
+                    #expect(plan.buttonLength >= 36 && (plan.buttonLength == 44 || plan.isJoined))
+                    #expect(!vertical || !plan.showsNames)
+                }
+            }
+        }
+    }
+
+    @Test func aLongerToolbarNeverHasLess() {
+        var last = plan(290)
+        for length in stride(from: 291.0, through: 1400, by: 1) {
+            let next = plan(length)
+            #expect(next.showsModifiers || !last.showsModifiers)
+            #expect(next.showsZoom || !last.showsZoom)
+            #expect(next.showsPaste || !last.showsPaste)
+            #expect(next.showsTouchMode || !last.showsTouchMode)
+            #expect(next.showsNames || !last.showsNames)
+            #expect(!next.isJoined || last.isJoined)
+            last = next
+        }
+        #expect(last == ToolbarPlan(pinnedCount: 6))
+    }
+
+    @Test func theModifiersGoBehindShortcutsTogetherAndLast() {
+        for length in stride(from: 1400.0, through: 350, by: -1) { #expect(plan(length).showsModifiers) }
+        let least = plan(296)
+        #expect(!least.showsModifiers && least.showsKeys && least.buttonLength == 44)
+    }
+
+    @Test func thereIsNoShortcutsButtonWithoutOverflow() {
+        var contents = mac
+        #expect(!plan(1352).showsKeys)
+        contents.pinnedCount = 0
+        #expect(!plan(378, contents).showsKeys && plan(378, contents).pinnedCount == 0)
+        // One pin needs no more room than the button that would hide it.
+        contents.pinnedCount = 1
+        #expect(plan(378, contents).pinnedCount == 1 && !plan(378, contents).showsKeys)
+    }
 
     @Test func aKeptButtonMovesFromWhereItCanBeReached() {
         let pins = SessionCommandCatalog.defaultPins(for: .mac)
         let last = ToolbarButton.pinned(pins[pins.count - 1])
-        #expect(plan(1000).origin(of: last, in: mac, pins: pins) == last)
-        #expect(plan(550).origin(of: last, in: mac, pins: pins) == .keys)
-        #expect(plan(320).origin(of: last, in: mac, pins: pins) == .more)
-        #expect(plan(320).origin(of: .zoom, in: mac, pins: pins) == .more)
-        #expect(plan(320).origin(of: .page(.apps), in: mac, pins: pins) == .desktop)
-        #expect(plan(320).origin(of: .page(.trackpad), in: mac, pins: pins) == .page(.trackpad))
+        #expect(plan(1352).origin(of: last, in: mac, pins: pins) == last)
+        #expect(plan(378).origin(of: last, in: mac, pins: pins) == .keys)
+        #expect(plan(378).origin(of: .zoom, in: mac, pins: pins) == .more && plan(1352).origin(of: .zoom, in: mac, pins: pins) == .zoom)
+        #expect(plan(378).origin(of: .connection, in: mac, pins: pins) == .more)
+        #expect(plan(378).origin(of: .page(.apps), in: mac, pins: pins) == .desktop)
+        #expect(plan(378).origin(of: .page(.apps), in: other, pins: pins) == .more)
+        #expect(plan(378).origin(of: .page(.trackpad), in: mac, pins: pins) == .page(.trackpad))
     }
 
-    @Test func eachRungHoldsDownToItsOwnLength() {
-        #expect(ToolbarPlan.ladder(for: mac, vertical: false) == Self.rungs.map(\.plan))
-        for (index, rung) in Self.rungs.enumerated() {
-            #expect(rung.plan.length(of: mac) == rung.length)
-            #expect(plan(rung.length) == rung.plan)
-            if index > 0 { #expect(plan(Self.rungs[index - 1].length - 1) == rung.plan) }
-        }
-        #expect(plan(100) == Self.rungs[12].plan)
-    }
-
-    @Test(arguments: [
-        ("iPad Pro 13″ landscape", 1352, 0), ("iPad Pro 11″ landscape", 1186, 0), ("iPad Pro 13″ portrait", 1008, 0),
-        ("iPhone Duo open", 927, 1), ("iPad Pro 11″ portrait", 810, 3), ("iPhone 17 Pro landscape", 726, 3),
-        ("iPhone 17 Pro portrait", 378, 8), ("iPhone Duo folded, bottom edge", 358, 9), ("iPhone 13 mini", 351, 10),
-        ("320 points across, with Display Zoom", 296, 11),
-    ])
-    func devicesLandOnTheirRungs(_ device: String, length: CGFloat, rung: Int) {
-        #expect(plan(length) == Self.rungs[rung].plan, "\(device)")
-    }
-
-    /// Buttons that are elsewhere too go before any islands join.
-    @Test func allButTheNarrowestPhonesHaveThreeIslands() {
-        for length in stride(from: 1400.0, through: 355, by: -1) {
-            #expect(!plan(length).isJoined && !plan(length).isKeysFolded)
-        }
-        for length in stride(from: 1400.0, through: 290, by: -1) { #expect(plan(length).length(of: mac) <= length) }
-    }
-
-    @Test func aSideEdgeHasNoNames() {
-        #expect(!plan(2000, vertical: true).showsNames)
-        #expect(plan(2000, vertical: true).pinnedCount == 6)
-        // The folded Duo's side.
-        #expect(plan(480, vertical: true) == Self.rungs[6].plan)
-    }
-
-    @Test func displaysAndATransferTakeAButtonEach() {
-        var contents = mac
-        contents.hasDisplays = true
-        #expect(plan(985, contents).pinnedCount == 6 && plan(985, contents).showsDisplays)
-        #expect(plan(984, contents).pinnedCount == 4)
-        // They go with the computer menu, to More.
-        #expect(!plan(378, contents).showsDisplays && plan(378, contents).showsKeys)
-        contents.isTransferring = true
-        #expect(plan(1029, contents).pinnedCount == 6 && plan(1028, contents).pinnedCount == 4)
-        // On a phone held upright the keys make room for the progress.
-        #expect(!plan(378, contents).showsKeys && !plan(378, contents).isJoined && plan(417, contents).showsKeys)
-    }
-
-    /// Whatever else gives way, and only where there is something to paste into.
-    @Test func pasteHasItsRoomAtEveryLength() {
-        var without = mac
-        without.hasPaste = false
-        for (rung, other) in zip(ToolbarPlan.ladder(for: mac, vertical: false), ToolbarPlan.ladder(for: without, vertical: false)) {
-            #expect(rung == other && rung.length(of: mac) == rung.length(of: without) + ToolbarPlan.button)
-        }
-    }
-
-    /// It has an Apps page, and no Desktop zone that opens it too.
-    @Test func aMacOverPlainVNCKeepsItsPageForLonger() {
-        let vnc = ToolbarContents(computerLength: 150, pinnedCount: 3, pageCount: 3, hasDesktopPage: true, hasPaste: true)
-        #expect(plan(378, vnc).showsDesktopPage && plan(378, vnc).showsKeys)
-        // The narrowest of today's phones.
-        #expect(plan(346, vnc).showsDesktopPage && plan(346, vnc).showsKeys && !plan(346, vnc).isKeysFolded)
-        #expect(!plan(345, vnc).showsDesktopPage)
-        let page = ToolbarButton.page(.apps)
-        #expect(plan(346, vnc).origin(of: page, in: vnc, pins: []) == page)
-        #expect(plan(345, vnc).origin(of: page, in: vnc, pins: []) == .more)
-        var transferring = vnc
-        transferring.isTransferring = true
-        #expect(plan(378, transferring).origin(of: page, in: transferring, pins: []) == .more)
-    }
-
-    @Test func fewKeysGoStraightToTheKeysButton() {
-        let vnc = ToolbarContents(computerLength: 150, pinnedCount: 3)
-        #expect(ToolbarPlan.ladder(for: vnc, vertical: false).allSatisfy { !$0.showsKeys || $0.pinnedCount == 0 })
-        #expect(plan(1000, vnc).pinnedCount == 3)
-        // Without a Desktop zone, no page has another way to it.
-        let keepsDesktopPage = ToolbarPlan.ladder(for: vnc, vertical: false).allSatisfy { $0.showsDesktopPage }
-        #expect(keepsDesktopPage)
-        // Only watching, there is nothing to pin and no page to choose.
-        let watching = ToolbarContents(computerLength: 150, pageCount: 0)
+    @Test func watchingOnlyThereIsNothingToSendWith() {
+        let watching = ToolbarContents(pageCount: 0, keptButton: .page(.keyboard))
+        #expect(watching.keptButton == .nothing && !watching.hasModifiers)
         for length in stride(from: 1000.0, through: 100, by: -10) {
-            #expect(!plan(length, watching).showsKeys)
+            let plan = plan(length, watching)
+            #expect(!plan.showsKeys && !plan.showsModifiers && plan.pinnedCount == 0)
         }
     }
 
-    @Test func theLaptopRowKeepsTheComputerMenu() {
+    @Test func theLaptopRowHasNoEndToHideOrCollapseWith() {
         var contents = mac
         contents.isLaptopRow = true
-        for length in stride(from: 1000.0, through: 290, by: -1) {
-            let plan = plan(length, contents)
-            #expect(plan.showsComputer && plan.length(of: contents) <= length)
-            #expect(plan.isJoined == (length < 296))
-            // Zoom first, then Keys.
-            #expect(plan.showsKeys || plan.pinnedCount > 0 || !plan.showsZoom)
-        }
-        #expect(plan(461, contents).showsZoom && !plan(460, contents).showsZoom)
-        #expect(plan(417, contents).showsDesktopPage && !plan(416, contents).showsDesktopPage && !plan(355, contents).isKeysFolded)
-        #expect(plan(1000, contents).showsNames && plan(1000, contents).pinnedCount == 6)
+        let row = ToolbarPlan(pinnedCount: 6)
+        #expect(row.length(of: mac) - row.length(of: contents) == 44)
+        for length in stride(from: 1000.0, through: 260, by: -1) { #expect(plan(length, contents).length(of: contents) <= length + 0.001) }
     }
 
     // MARK: Desktop zone

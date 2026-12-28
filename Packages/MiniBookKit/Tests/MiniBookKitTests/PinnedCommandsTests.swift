@@ -33,10 +33,9 @@ import Testing
 
     // MARK: Identifiers
 
-    @Test func theKeysButtonHasNoCommandSignOnOmarchy() {
-        #expect(SessionCommand.pinnedKeys.systemImage(on: .omarchy) == "keyboard.badge.ellipsis")
-        #expect(SessionCommand.pinnedKeys.systemImage(on: .mac) == "command")
-        #expect(SessionCommand.view.systemImage(on: .omarchy) == SessionCommand.view.systemImage)
+    @Test func shortcutsHasOneNameAndSymbolOnEveryDesktop() {
+        for desktop in DesktopKind.allCases { #expect(SessionCommand.pinnedKeys.systemImage(on: desktop) == "ellipsis.rectangle") }
+        #expect(SessionCommand.pinnedKeys.title == "Shortcuts")
     }
 
     @Test func whatCanBePinnedComesBackFromItsIdentifier() throws {
@@ -205,17 +204,33 @@ import Testing
     }
 
     @Test func oneKeyIsNotFoldedIntoAButtonOfTheSameSize() {
-        let contents = ToolbarContents(computerLength: 150, desktopLength: 118, pinnedCount: 1, pageCount: 3, hasDesktopPage: true)
-        let ladder = ToolbarPlan.ladder(for: contents, vertical: false)
-        #expect(ladder.allSatisfy { !$0.showsKeys })
-        #expect(ToolbarPlan.fitting(329, contents: contents).pinnedCount == 1)
-        #expect(ladder.last?.pinnedCount == 0 && ladder.last?.isJoined == true)
-        let lengths = ladder.map { $0.length(of: contents) }
-        #expect(zip(lengths, lengths.dropFirst()).allSatisfy(>))
-        // Where even that is too much, it is in More.
-        var context = mac
-        context.pinned = [.key(.escape)]
-        #expect(Catalog.moreMenu(ladder.last, in: context).flatMap(\.commands).contains(.pinnedKeys))
+        let contents = ToolbarContents(desktopLength: 118, pinnedCount: 1)
+        for length in stride(from: 1000.0, through: 360, by: -5) {
+            let plan = ToolbarPlan.fitting(length, contents: contents)
+            #expect(plan.pinnedCount == 1 && !plan.showsKeys, "\(length)")
+        }
+        // Shortcuts has the modifiers where they have no room, and the key with them.
+        #expect(ToolbarPlan.fitting(340, contents: contents).showsKeys)
+    }
+
+    @Test func theSameKeysUnderAnotherNameCountAsPinned() async throws {
+        let model = try await Fixture().connectedModel()
+        defer { model.disconnect() }
+        #expect(model.isPinned(try recorded(.space, .leftCommand)), "Spotlight's keys")
+        #expect(!model.isPinned(try recorded(.space, .leftOption)) && !model.isPinned(.mute) && model.isPinned(.key(.escape)))
+        #expect(model.recordedPinCount == 0)
+        model.setPinnedCommands(model.pinnedCommands + [try recorded(.a, .leftCommand)])
+        #expect(model.recordedPinCount == 1)
+    }
+
+    @Test func theDefaultsPutBackByHandHaveNothingToReset() async throws {
+        let model = try await Fixture().connectedModel()
+        defer { model.disconnect() }
+        let pins = model.pinnedCommands
+        model.setPinnedCommands(pins.reversed())
+        #expect(model.hasCustomizedToolbar)
+        model.setPinnedCommands(pins)
+        #expect(!model.hasCustomizedToolbar)
     }
 
     // MARK: The tray

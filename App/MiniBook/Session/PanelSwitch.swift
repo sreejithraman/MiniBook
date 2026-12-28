@@ -4,51 +4,105 @@
 import MiniBookKit
 import SwiftUI
 
-/// The keyboard, the trackpad and, on an Omarchy desktop, the map of its workspaces or, on a Mac, its
-/// apps, always in this order. A tap shows one and, again, hides it. A finger that slides along the
-/// switch takes the one it lifts from.
+/// The keyboard and the trackpad, always in this order. A tap shows one and, again, hides it. Held, or slid
+/// along, it opens to the desktop's own page too, and the finger takes the one it lifts from. Away from the
+/// switch it takes none.
 struct PanelSwitch: View {
     let session: SessionModel
-    /// Without the desktop's own where the Desktop zone has to do for it.
-    let pages: [DeckPage]
     var vertical = false
+    /// On the row above the iOS keyboard the trackpad takes the keyboard's place, and nothing else moves.
+    var isAboveKeyboard = false
     @Binding var isPressed: Bool
     /// Told which page before a choice moves the toolbar from under the finger, and whether by a tap, and
     /// says whether it may.
     let willChange: (DeckPage, Bool) -> Bool
 
+    @State private var isOpen = false
     @State private var target: DeckPage?
     @State private var size = CGSize.zero
     @Environment(\.layoutDirection) private var layoutDirection
 
     private static let space = NamedCoordinateSpace.named("panel-switch")
 
+    private static let pages: [DeckPage] = [.keyboard, .trackpad]
+
     var body: some View {
-        PanelSwitchFace(session: session, pages: pages, target: target, vertical: vertical, choose: choose)
+        PanelSwitchFace(session: session, pages: Self.pages, vertical: vertical, choose: choose)
             .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
             .coordinateSpace(Self.space)
-            .pressAndSlide(PressAndSlide(space: Self.space, isPressed: $isPressed) { phase, location in
-                let page = PanelSwitchFace.page(
-                    at: location, in: size, of: pages, vertical: vertical, isReversed: layoutDirection == .rightToLeft
-                )
-                switch phase {
-                case .tapped:
-                    if let page, willChange(page, true) { choose(page) }
-                case .opened, .moved:
-                    target = page
-                case .lifted:
-                    target = nil
-                    if let page, page != session.deckPage, willChange(page, false) { choose(page) }
-                case .cancelled:
-                    target = nil
+            .pressAndSlide(PressAndSlide(space: Self.space, isPressed: $isPressed, onChange: follow))
+            .sensoryFeedback(.impact(weight: .medium), trigger: isOpen) { _, new in new }
+            .sensoryFeedback(.selection, trigger: target) { old, new in old != nil && new != nil }
+            .overlay(alignment: vertical ? .bottom : .trailing) {
+                if isOpen {
+                    OpenPanelSwitch(session: session, target: target, vertical: vertical)
+                        .frame(width: vertical ? size.width : openLength, height: vertical ? openLength : size.height)
                 }
-            })
-            .sensoryFeedback(.selection, trigger: target) { _, new in new != nil }
-            .onDisappear { isPressed = false }
+            }
+            .onDisappear {
+                isPressed = false
+                isOpen = false
+                target = nil
+            }
+    }
+
+    /// As long as its buttons are here, with one more for the desktop's page.
+    private var openLength: CGFloat {
+        (vertical ? size.height : size.width) / CGFloat(Self.pages.count) * CGFloat(session.slidePages.count)
+    }
+
+    private func follow(_ phase: PressAndSlide.Phase, _ location: CGPoint) {
+        let isReversed = layoutDirection == .rightToLeft
+        func page(of pages: [DeckPage]) -> DeckPage? {
+            // The open switch ends where this one does.
+            let isLong = pages.count > Self.pages.count, extra = openLength - (vertical ? size.height : size.width)
+            let point = CGPoint(x: location.x + (isLong && !vertical && !isReversed ? extra : 0), y: location.y + (isLong && vertical ? extra : 0))
+            let extent = isLong ? CGSize(width: vertical ? size.width : openLength, height: vertical ? openLength : size.height) : size
+            return PanelSwitchFace.page(at: point, in: extent, of: pages, vertical: vertical, isReversed: isReversed)
+        }
+        switch phase {
+        case .tapped:
+            if let page = page(of: Self.pages), willChange(page, true) { choose(page) }
+        case .opened:
+            isOpen = true
+            target = page(of: session.slidePages)
+        case .moved:
+            target = page(of: session.slidePages)
+        case .lifted:
+            let page = page(of: session.slidePages)
+            isOpen = false
+            target = nil
+            if let page, page != session.visiblePage, willChange(page, false) { choose(page) }
+        case .cancelled:
+            isOpen = false
+            target = nil
+        }
     }
 
     private func choose(_ page: DeckPage) {
-        if page == session.deckPage { session.setInputPanel(.hidden) } else { session.setDeckPage(page) }
+        if page == session.visiblePage {
+            session.setInputPanel(.hidden)
+        } else if isAboveKeyboard, page == .trackpad {
+            session.setTrackpadInKeyboard(true)
+        } else {
+            session.setDeckPage(page)
+        }
+    }
+}
+
+/// The switch under a finger, over the buttons before it.
+private struct OpenPanelSwitch: View {
+    let session: SessionModel
+    let target: DeckPage?
+    var vertical = false
+
+    var body: some View {
+        PanelSwitchFace(session: session, pages: session.slidePages, target: target, isSliding: true, vertical: vertical) { _ in }
+            .background(Color(white: 0.17), in: .rect(cornerRadius: KeyTone.cornerRadius + 4))
+            .overlay { RoundedRectangle(cornerRadius: KeyTone.cornerRadius + 4).strokeBorder(.white.opacity(0.18)) }
+            .environment(\.colorScheme, .dark)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
 
@@ -58,6 +112,8 @@ struct PanelSwitchFace: View {
     let pages: [DeckPage]
     /// The one under a sliding finger.
     var target: DeckPage?
+    /// It is a copy over the switch, not the one that the toolbar's motion goes by.
+    var isSliding = false
     var vertical = false
     let choose: (DeckPage) -> Void
     @Environment(\.sessionAccent) private var accent
@@ -76,6 +132,7 @@ struct PanelSwitchFace: View {
             ForEach(pages, id: \.self) { page in
                 let isShown = page == shown
                 page.glyph
+                    .toolbarSlot(vertical: vertical)
                     .overlay(alignment: .bottom) { if isShown, target != nil, page != target { ToolbarDot() } }
                     .accessibilityElement(children: .ignore)
                     .accessibilityAddTraits(isShown ? [.isButton, .isSelected] : .isButton)
@@ -84,7 +141,7 @@ struct PanelSwitchFace: View {
                     .accessibilityAction { choose(page) }
                     .accessibilityShowsLargeContentViewer { Label { Text(page.title(isDocked: isDocked)) } icon: { page.glyph } }
                     .accessibilityIdentifier(isDocked ? page.dockedIdentifier : page.controlIdentifier)
-                    .toolbarPosition(.page(page))
+                    .toolbarPosition(isSliding ? .nothing : .page(page))
             }
         }
         .overlay {
@@ -93,7 +150,7 @@ struct PanelSwitchFace: View {
                 GeometryReader { proxy in
                     ZStack(alignment: .topLeading) {
                         sliding(ToolbarTile(fill: target == nil ? accent.tile : .white), to: index, in: proxy.size)
-                        layout { ForEach(pages, id: \.self) { $0.glyph } }
+                        layout { ForEach(pages, id: \.self) { $0.glyph.toolbarSlot(vertical: vertical) } }
                             .frame(width: proxy.size.width, height: proxy.size.height)
                             .foregroundStyle(target == nil ? accent.glyph : .black)
                             .mask(alignment: .topLeading) { sliding(ToolbarTile(fill: .black), to: index, in: proxy.size) }
@@ -165,7 +222,7 @@ struct PanelButton: View {
             .accessibilityIdentifier(page.controlIdentifier)
             .overlay(alignment: .trailing) {
                 if isOpen {
-                    PanelSwitchFace(session: session, pages: session.deckPages, target: target) { _ in }
+                    PanelSwitchFace(session: session, pages: session.slidePages, target: target, isSliding: true) { _ in }
                         .background(Color(white: 0.17), in: .rect(cornerRadius: KeyTone.cornerRadius + 4))
                         .overlay { RoundedRectangle(cornerRadius: KeyTone.cornerRadius + 4).strokeBorder(.white.opacity(0.18)) }
                         .environment(\.colorScheme, .dark)
@@ -186,7 +243,7 @@ struct PanelButton: View {
     private func swap() { session.setTrackpadInKeyboard(!session.uiState.isTrackpadInKeyboard) }
 
     private func follow(_ phase: PressAndSlide.Phase, _ location: CGPoint) {
-        let pages = session.deckPages
+        let pages = session.slidePages
         let width = PanelSwitchFace.segment * CGFloat(pages.count)
         let isReversed = layoutDirection == .rightToLeft
         // The open switch ends where the button does.

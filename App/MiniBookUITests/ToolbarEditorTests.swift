@@ -32,12 +32,118 @@ final class ToolbarEditorTests: XCTestCase {
             .allElementsBoundByIndex.map(\.identifier)
     }
 
+    /// From More, with its row clear of the footer, which would take the tap.
+    @MainActor
+    private func openEditor(_ app: XCUIApplication) {
+        app.showControls()
+        app.buttons["more-menu"].waitToExist().tap()
+        let footer = app.buttons["disconnect"].waitToExist(), row = app.buttons["edit-toolbar"]
+        for _ in 0..<8 where !row.exists || row.frame.maxY > footer.frame.minY {
+            app.scrollViews["more-commands"].swipeUp(velocity: .slow)
+        }
+        row.tap()
+        app.buttons["close-toolbar-editor"].waitToExist()
+    }
+
     /// The system's own controls: the minus at the row's leading end, then its Delete.
     @MainActor
     private func remove(_ row: XCUIElement, _ app: XCUIApplication) {
         row.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: 28, dy: 0)).tap()
         app.buttons["Delete"].waitToExist().tap()
         XCTAssertTrue(row.waitForNonExistence(timeout: 5))
+    }
+
+    /// Finds a command by its name on the page of those that can be added, and adds it.
+    @MainActor
+    private func add(_ id: String, named name: String, _ app: XCUIApplication) {
+        app.buttons["add-to-toolbar"].waitToExist().tap()
+        let search = app.searchFields.firstMatch.waitToExist()
+        search.tap()
+        search.typeText(name)
+        app.buttons["add-\(id)"].waitToExist().tap()
+        // While searching, the field has the title bar.
+        app.buttons["Close"].firstMatch.tap()
+        back(from: "Add to Toolbar", app)
+        app.element("edit-\(id)").waitToExist()
+    }
+
+    @MainActor
+    private func record(_ app: XCUIApplication) {
+        app.buttons["add-to-toolbar"].waitToExist().tap()
+        app.buttons["record-shortcut"].waitToExist().tap()
+    }
+
+    @MainActor
+    private func keep(collapsed id: String, _ app: XCUIApplication) {
+        app.element("keep-when-collapsed").waitToExist().tap()
+        app.buttons["keep-\(id)"].waitToExist().tap()
+        XCTAssertTrue(app.buttons["keep-\(id)"].isSelected)
+        back(from: "When Collapsed", app)
+    }
+
+    @MainActor
+    private func back(from title: String, _ app: XCUIApplication) {
+        app.navigationBars[title].buttons.firstMatch.tap()
+        app.buttons["close-toolbar-editor"].waitToExist()
+    }
+
+    @MainActor
+    private func reset(_ app: XCUIApplication) {
+        let button = app.scrollEditor(to: app.buttons["reset-toolbar"])
+        XCTAssertTrue(button.isEnabled)
+        button.tap()
+        let alert = app.alerts["Reset Toolbar for All Macs?"].waitToExist()
+        alert.buttons["Reset Toolbar"].tap()
+        XCTAssertTrue(alert.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(button.isEnabled)
+    }
+
+    /// The eye shows what a change comes to, and nothing there or under it reaches the computer.
+    @MainActor
+    func testThePreviewSendsNothing() {
+        let app = connect()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        openEditor(app)
+        app.buttons["preview-toolbar"].tap()
+        let picture = app.element("toolbar-picture").waitToExist()
+        XCTAssertTrue(picture.label.contains("App Switcher") && picture.label.contains("Trackpad"), picture.label)
+        keep("preview")
+        for dx in [0.1, 0.3, 0.5, 0.7, 0.9] { picture.coordinate(withNormalizedOffset: CGVector(dx: dx, dy: 0.5)).tap() }
+        picture.press(forDuration: 1)
+        back(from: "Preview", app)
+        app.buttons["close-toolbar-editor"].tap()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses, 0 clicks"), "\(app.remoteDisplay.value ?? "")")
+    }
+
+    /// It would have to be recorded again, so taking it off is asked about.
+    @MainActor
+    func testRemovingARecordingAsksFirst() {
+        let app = connect(extra: ["-toolbar.pinned.mac", "(\"key.41\", \"\(recorded)\")"])
+        openEditor(app)
+        let row = app.element("edit-\(recorded)").waitToExist()
+        func askToRemove() {
+            row.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: 28, dy: 0)).tap()
+            app.buttons["Delete"].waitToExist().tap()
+        }
+        askToRemove()
+        app.alerts["Remove Shortcut?"].waitToExist().buttons["Cancel"].tap()
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        askToRemove()
+        app.alerts["Remove Shortcut?"].waitToExist().buttons["Remove"].tap()
+        XCTAssertTrue(row.waitForNonExistence(timeout: 5))
+    }
+
+    /// Shown before it is added, under whichever name it has.
+    @MainActor
+    func testWhatIsPinnedIsMarkedAmongWhatCanBeAdded() {
+        let app = connect()
+        openEditor(app)
+        app.buttons["add-to-toolbar"].waitToExist().tap()
+        let escape = app.buttons["add-key.41"].waitToExist()
+        XCTAssertFalse(escape.isEnabled)
+        XCTAssertEqual(escape.value as? String, "Already pinned")
+        XCTAssertTrue(app.buttons["add-key.44"].isEnabled)
+        keep("add")
     }
 
     @MainActor
@@ -47,8 +153,7 @@ final class ToolbarEditorTests: XCTestCase {
         pinnedZone(app).press(forDuration: 1.2)
         app.buttons["close-toolbar-editor"].waitToExist()
 
-        app.scrollEditor(to: app.buttons["add-files"]).tap()
-        app.scrollEditor(to: app.element("edit-key.43"), up: true)
+        add("files", named: "Files", app)
         remove(app.element("edit-key.43"), app)
         XCTAssertTrue(app.element("edit-files").exists)
         app.buttons["close-toolbar-editor"].tap()
@@ -66,10 +171,9 @@ final class ToolbarEditorTests: XCTestCase {
         let app = XCUIApplication.minibook(scenario: "omarchy", autoConnect: true)
         app.element("desktop-zone").waitToExist(30)
         app.showControls()
-        app.openToolbarEditor()
-        app.scrollEditor(to: app.element("add-omarchy.clipboard"))
-        keep("omarchy-buttons")
-        app.scrollEditor(to: app.buttons["record-shortcut"], up: true).tap()
+        openEditor(app)
+        keep("omarchy-editor")
+        record(app)
         for (key, name) in [("control", "Ctrl"), ("option", "Alt"), ("command", "Super")] {
             let button = app.element("record-\(key)").waitToExist()
             XCTAssertEqual(button.label, name)
@@ -92,8 +196,8 @@ final class ToolbarEditorTests: XCTestCase {
     func testACombinationIsPutTogetherOnScreenAndPressedFromTheToolbar() throws {
         let app = connect()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
-        app.openToolbarEditor()
-        app.scrollEditor(to: app.buttons["record-shortcut"]).tap()
+        openEditor(app)
+        record(app)
         XCTAssertFalse(app.buttons["add-shortcut"].waitToExist().isEnabled)
         app.element("record-option").tap()
         app.element("record-command").tap()
@@ -115,8 +219,8 @@ final class ToolbarEditorTests: XCTestCase {
     func testACombinationIsRecordedFromAHardwareKeyboard() throws {
         let app = connect()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
-        app.openToolbarEditor()
-        app.scrollEditor(to: app.buttons["record-shortcut"]).tap()
+        openEditor(app)
+        record(app)
         let recorder = app.element("shortcut-recorder").waitToExist()
         try app.requireHardwareKeys()
         for _ in 0..<3 {
@@ -139,8 +243,7 @@ final class ToolbarEditorTests: XCTestCase {
     func testChoosingNothingLeavesTheDesktopBesideExpandAndCanBeReset() {
         let app = connect()
         pinnedZone(app).press(forDuration: 1)
-        app.element("keep-when-collapsed").waitToExist().tap()
-        app.buttons["Nothing"].waitToExist().tap()
+        keep(collapsed: "nothing", app)
         app.buttons["close-toolbar-editor"].tap()
         app.buttons["collapse-controls"].waitToExist().tap()
         let expand = app.buttons["expand-controls"].waitToExist()
@@ -152,10 +255,7 @@ final class ToolbarEditorTests: XCTestCase {
         expand.tap()
         pinnedZone(app).press(forDuration: 1)
         app.buttons["close-toolbar-editor"].waitToExist()
-        let reset = app.scrollEditor(to: app.buttons["reset-toolbar"])
-        XCTAssertTrue(reset.isEnabled)
-        reset.tap()
-        app.buttons.matching(NSPredicate(format: "label == 'Reset to Defaults' AND identifier != 'reset-toolbar'")).firstMatch.waitToExist().tap()
+        reset(app)
         app.buttons["close-toolbar-editor"].tap()
         app.buttons["collapse-controls"].waitToExist().tap()
         expand.waitToExist()
@@ -166,8 +266,7 @@ final class ToolbarEditorTests: XCTestCase {
     func testTheKeptTrackpadCanOpenAndCloseWithTheToolbarFolded() {
         let app = connect()
         pinnedZone(app).press(forDuration: 1)
-        app.element("keep-when-collapsed").waitToExist().tap()
-        app.buttons["Trackpad"].firstMatch.waitToExist().tap()
+        keep(collapsed: "panel.trackpad", app)
         app.buttons["close-toolbar-editor"].tap()
         app.buttons["collapse-controls"].waitToExist().tap()
         app.buttons["expand-controls"].waitToExist()
@@ -243,7 +342,7 @@ final class ToolbarEditorTests: XCTestCase {
     @MainActor
     func testTheToolbarCanBeEmptiedAndReset() {
         let app = connect()
-        app.openToolbarEditor()
+        openEditor(app)
         let rows = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'edit-'"))
         XCTAssertFalse(app.scrollEditor(to: app.buttons["reset-toolbar"]).isEnabled)
         app.scrollEditor(to: rows.firstMatch, up: true)
@@ -256,9 +355,8 @@ final class ToolbarEditorTests: XCTestCase {
         XCTAssertTrue(app.buttons["pinned-keys"].waitForNonExistence(timeout: 5))
         XCTAssertTrue(pinned(app).isEmpty)
         // With nothing left to hold, More still has the way back.
-        app.openToolbarEditor()
-        app.scrollEditor(to: app.buttons["reset-toolbar"]).tap()
-        app.buttons.matching(NSPredicate(format: "label == 'Reset to Defaults' AND identifier != 'reset-toolbar'")).firstMatch.waitToExist().tap()
+        openEditor(app)
+        reset(app)
         app.scrollEditor(to: app.element("edit-key.41"), up: true)
         app.buttons["close-toolbar-editor"].tap()
         pinnedZone(app).waitToExist()
@@ -267,8 +365,8 @@ final class ToolbarEditorTests: XCTestCase {
     @MainActor
     func testACommandMovedToTheFrontStaysThere() {
         let app = connect()
-        app.openToolbarEditor()
-        app.scrollEditor(to: app.buttons["add-files"]).tap()
+        openEditor(app)
+        add("files", named: "Files", app)
         let first = app.scrollEditor(to: app.element("edit-key.41"), up: true)
         let added = app.element("edit-files").waitToExist()
         XCTAssertGreaterThan(added.frame.minY, first.frame.minY)
@@ -280,7 +378,7 @@ final class ToolbarEditorTests: XCTestCase {
                               withVelocity: .slow, thenHoldForDuration: 0.6)
         app.buttons["close-toolbar-editor"].tap()
 
-        app.openToolbarEditor()
+        openEditor(app)
         XCTAssertLessThan(app.element("edit-files").waitToExist().frame.minY, app.element("edit-key.41").waitToExist().frame.minY)
         app.buttons["close-toolbar-editor"].tap()
         XCTAssertTrue(app.buttons["close-toolbar-editor"].waitForNonExistence(timeout: 5))
@@ -369,9 +467,9 @@ final class ToolbarEditorTests: XCTestCase {
     @MainActor
     func testVoiceOverHasANameForEverythingInTheEditor() throws {
         let app = connect()
-        app.openToolbarEditor()
+        openEditor(app)
         try app.performAccessibilityAudit(for: [.sufficientElementDescription, .trait, .hitRegion])
-        app.scrollEditor(to: app.buttons["record-shortcut"]).tap()
+        record(app)
         app.element("shortcut-recorder").waitToExist()
         try app.performAccessibilityAudit(for: [.sufficientElementDescription, .trait]) { issue in
             // The system's keyboard is not this test's.
