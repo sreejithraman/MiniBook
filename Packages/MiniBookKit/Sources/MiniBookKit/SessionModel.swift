@@ -214,9 +214,12 @@ public final class SessionModel: Identifiable {
     public var isRecovering: Bool {
         guard !isResuming else { return false }
         if case .reconnecting = phase { return true }
-        return phase == .connected && isShowingEarlierPicture && cameBackByItself
+        return phase == .connected && isAwaitingPicture && isShowingEarlierPicture && cameBackByItself
     }
     @ObservationIgnored private var cameBackByItself = false
+    /// This connection has yet to show a new picture where the person looks. Once it has, a monitor still
+    /// waiting for its own only holds up input (``isShowingEarlierPicture``): nothing is wrong.
+    private var isAwaitingPicture = false
     /// How the connection the person last asked for turned out, until it has been played. Reconnecting by
     /// itself sets nothing.
     public private(set) var connectionFeedback: ConnectionFeedback?
@@ -649,7 +652,7 @@ public final class SessionModel: Identifiable {
         // Not connected as far as anyone can tell until the picture is new.
         case .connected where isResuming: String(localized: "Resuming…", bundle: #bundle)
         case .connected where isRecovering: String(localized: "Reconnecting…", bundle: #bundle)
-        case .connected where isShowingEarlierPicture: String(localized: "Connecting…", bundle: #bundle)
+        case .connected where isAwaitingPicture && isShowingEarlierPicture: String(localized: "Connecting…", bundle: #bundle)
         case .connected: demoProgress ?? String(localized: "Connected", bundle: #bundle)
         case .failed(let failure): failure.title
         case .ended(let reason): reason.title
@@ -694,6 +697,8 @@ public final class SessionModel: Identifiable {
     /// `withoutTunnel`: the user has just agreed to that, for this attempt alone.
     private func beginConnecting(reconnectAttempt: Int?, withoutTunnel: Bool = false) {
         setSkipsTunnel(withoutTunnel)
+        // An automatic attempt stays quiet, also after one asked for that never came to anything.
+        if reconnectAttempt != nil { owesConnectionFeedback = false }
         attempt += 1
         let token = attempt
         wantsEditor = false
@@ -954,6 +959,7 @@ public final class SessionModel: Identifiable {
         // The renderer goes on showing the last connection's picture until this one brings its own.
         if hasFirstFrame { isDevicePictureEarlier = true }
         isMonitorPictureEarlier = externalRenderer.hasFrame
+        isAwaitingPicture = true
         if case .reconnecting = phase { cameBackByItself = true } else { cameBackByItself = false }
         hasFirstFrame = false
         forgetPasswordRequest()
@@ -1178,10 +1184,13 @@ public final class SessionModel: Identifiable {
         updateExternalRenderer(restart: restart)
     }
 
+    /// Also when the picture is no longer the monitor's, which was still waiting for its own.
     private func pictureArrived() {
-        guard phase == .connected, hasFirstFrame, !isShowingEarlierPicture else { return }
+        guard isAwaitingPicture, phase == .connected, hasFirstFrame, !isShowingEarlierPicture else { return }
+        isAwaitingPicture = false
         settleConnectionFeedback(.ready)
         endResuming()
+        showKeyNotice()
     }
 
     private func sessionEnded(_ reason: DisconnectReason) {
@@ -1863,11 +1872,13 @@ public final class SessionModel: Identifiable {
         showKeyNotice()
     }
 
-    /// Waits while Files cover the banner.
+    /// Waits while Files cover the banner, for the connection to be back, and for a notice that comes first.
     @ObservationIgnored private var keyNotice: SessionBanner?
 
     private func showKeyNotice() {
-        guard let keyNotice, !uiState.isFilesPresented, filesReturn == nil else { return }
+        guard let keyNotice, session != nil, phase == .connected, banner?.comesFirst != true,
+              !uiState.isFilesPresented, filesReturn == nil
+        else { return }
         self.keyNotice = nil
         show(keyNotice)
     }
@@ -2552,7 +2563,8 @@ public final class SessionModel: Identifiable {
     public func dismissBanner() {
         bannerTask?.cancel()
         banner = nil
-        if let (waiting, until) = waitingBanner {
+        showKeyNotice()
+        if banner == nil, let (waiting, until) = waitingBanner {
             waitingBanner = nil
             if dependencies.clock.uptime < until { show(waiting) }
         }
@@ -3413,6 +3425,7 @@ public final class SessionModel: Identifiable {
             showLocalPointer()
         }
         pushExternalGeometry()
+        pictureArrived()
     }
 
     /// The whole display, fitted to the monitor and centred.
@@ -4415,6 +4428,7 @@ public final class SessionModel: Identifiable {
     }
 
     private func typeLoginPassword(_ password: String) {
+        guard acceptsInput, !password.isEmpty else { return }
         typePassword(password)
         loginPasswordsTyped += 1
         passwordTyped = PasswordRequest(request: passwordRequest)
@@ -4424,7 +4438,7 @@ public final class SessionModel: Identifiable {
     /// ``answerUnlockOffer()`` answers it. Withdrawn once a password has been typed for it, while
     /// the password field is up, and when the remote machine stops asking or the session drops.
     public var unlockOffer: UnlockOffer? {
-        guard let reason = passwordRequest else { return nil }
+        guard acceptsInput, let reason = passwordRequest else { return nil }
         // What can read the Keychain comes last.
         guard !isPasswordRequestAnswered, loginPasswordTurn == nil, !uiState.isPasswordEntryPresented else { return nil }
         // Read even if it isn't needed yet: a passcode set later can make it so.
@@ -4711,7 +4725,7 @@ public final class SessionModel: Identifiable {
                 asks = isReady && self.passwordRequest == reason
             }
             // Meanwhile the person may have left MiniBook or typed it in another way.
-            guard self.loginPasswordTurn == turn, !self.isInBackground, !self.isPasswordRequestAnswered else { return }
+            guard self.loginPasswordTurn == turn, self.acceptsInput, !self.isInBackground, !self.isPasswordRequestAnswered else { return }
             // Behind a paste the password would wait.
             guard asks == true, !self.isPasteOnItsWay else {
                 // It is asked again all the time, and has withdrawn the offer by itself.
@@ -4815,6 +4829,7 @@ public final class SessionModel: Identifiable {
     /// the saved one. The device owner is asked first if the password requires them. Return is not
     /// pressed: the person sends it.
     public func pasteLoginPassword() {
+        guard acceptsInput else { return }
         if lockedUser != nil {
             // The person may want it typed once more.
             isPasswordRequestAnswered = false
@@ -4830,7 +4845,7 @@ public final class SessionModel: Identifiable {
             let wasLocked = self.passwordRequest == .lockScreen
             var isGone = false
             guard await self.wakeRemote(for: turn) else {
-                guard self.loginPasswordTurn == turn, !self.isInBackground else { return }
+                guard self.loginPasswordTurn == turn, self.acceptsInput, !self.isInBackground else { return }
                 self.show(SessionBanner(
                     kind: .information,
                     title: String(localized: "Password Not Typed", bundle: #bundle),
@@ -4846,7 +4861,7 @@ public final class SessionModel: Identifiable {
                 isGone = !self.isRemoteScreenLocked
             }
             // Typed whatever the answer, since the person chose to, unless it was for a lock screen that has gone.
-            guard self.loginPasswordTurn == turn, !self.isInBackground, !(wasLocked && isGone) else { return }
+            guard self.loginPasswordTurn == turn, self.acceptsInput, !self.isInBackground, !(wasLocked && isGone) else { return }
             self.endLoginPassword(turn)
             self.typeLoginPassword(password)
         }
