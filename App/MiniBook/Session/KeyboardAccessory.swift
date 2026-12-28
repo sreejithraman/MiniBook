@@ -23,7 +23,8 @@ struct KeyboardAccessoryBar: View {
     @Environment(\.dynamicTypeSize) private var textSize
 
     /// From here on there is room for the keys and the controls side by side.
-    private static let wide: CGFloat = 700
+    fileprivate static let wide: CGFloat = 700
+    fileprivate static let margin: CGFloat = 6
 
     var body: some View {
         GeometryReader { proxy in
@@ -40,7 +41,7 @@ struct KeyboardAccessoryBar: View {
                 DesktopSlidePanel(session: session, workspaces: workspaces, room: 360).alignmentGuide(.top) { $0.height + 10 }.allowsHitTesting(false)
             }
         }
-        .padding(.horizontal, 6)
+        .padding(.horizontal, Self.margin)
         .padding(.bottom, 4)
         // Fixed height, like the keyboard under it: keys stop growing at the largest
         // non-accessibility size.
@@ -66,15 +67,10 @@ struct KeyboardAccessoryBar: View {
 
     /// The toolbar's own controls where the toolbar has them, so that they stay under the finger as the panels change.
     private func controls(width: CGFloat) -> some View {
-        var context = session.commandContext
-        context.commandsBelow.formUnion(SessionCommandCatalog.sharedKeys(withTrackpad: session.uiState.isTrackpadInKeyboard))
-        var contents = barContents
-        contents.pinnedCount = SessionCommandCatalog.pinnedCommands(in: context).count
-        let plan = ToolbarPlan.fitting(width, contents: contents)
+        let (context, contents, plan) = Self.sharedRow(of: session, width: width, textSize: textSize)
         return HStack(spacing: 0) {
             desktopZone(contents, plan)
-            SessionMoreMenu(session: session, onKeysRow: SessionCommandCatalog.commandsOnSharedRow(
-                plan, withTrackpad: session.uiState.isTrackpadInKeyboard, in: session.commandContext)).toolbarSlot(vertical: false)
+            SessionMoreMenu(session: session, keysRowWidth: width).toolbarSlot(vertical: false)
             Spacer(minLength: 0)
             ForEach(SessionCommandCatalog.pinnedCommands(in: context).prefix(plan.pinnedCount), id: \.self) { command in
                 PinnedKeyButton(session: session, command: command, isEnabled: SessionCommandCatalog.isEnabled(command, in: context))
@@ -83,7 +79,9 @@ struct KeyboardAccessoryBar: View {
             if plan.showsModifiers {
                 ForEach(ToolbarModifier.all, id: \.self) { ToolbarModifierButton(session: session, modifier: $0).toolbarSlot(vertical: false) }
             }
-            if plan.showsKeys { shortcutsButton(plan, in: context).toolbarSlot(vertical: false) }
+            if plan.showsKeys {
+                shortcutsButton(SessionCommandCatalog.foldedCommands(plan, in: context), offersModifiers: !plan.showsModifiers).toolbarSlot(vertical: false)
+            }
             Spacer(minLength: 0)
             panels
             hideButton.toolbarSlot(vertical: false)
@@ -93,20 +91,57 @@ struct KeyboardAccessoryBar: View {
         .environment(\.toolbarButtonLength, plan.buttonLength)
     }
 
-    private var barContents: ToolbarContents {
+    private static func contents(of session: SessionModel, textSize: DynamicTypeSize) -> ToolbarContents {
         var contents = session.toolbarContents(textSize: textSize)
         contents.hasPaste = false
         contents.isTransferring = false
         return contents
     }
 
+    private static func sharedRow(of session: SessionModel, width: CGFloat, textSize: DynamicTypeSize)
+        -> (context: SessionCommandContext, contents: ToolbarContents, plan: ToolbarPlan) {
+        var context = session.commandContext
+        context.commandsBelow.formUnion(SessionCommandCatalog.sharedKeys(withTrackpad: session.uiState.isTrackpadInKeyboard))
+        var contents = contents(of: session, textSize: textSize)
+        contents.pinnedCount = SessionCommandCatalog.pinnedCommands(in: context).count
+        return (context, contents, .fitting(width, contents: contents))
+    }
+
+    /// The row of keys at one width: whether it has the toolbar's controls too, the pins behind its Shortcuts and
+    /// the room for its keys.
+    private struct KeysLayout {
+        let isWide: Bool
+        let pins: [SessionCommand]
+        let desktop: CGFloat
+        let scrollingWidth: CGFloat
+        /// A phone's, a page of keys at a time.
+        var isPaged: Bool { scrollingWidth < 492 }
+
+        @MainActor init(_ session: SessionModel, width: CGFloat, hasDesktop: Bool) {
+            isWide = width >= KeyboardAccessoryBar.wide
+            pins = isWide ? SessionCommandCatalog.pinsBesideKeysRow(session.uiState.accessoryPage, in: session.commandContext) : []
+            desktop = isWide && hasDesktop ? 52 : 0
+            scrollingWidth = max(0, width - CGFloat((3 + [isWide, !pins.isEmpty].count { $0 }) * 44) - desktop - 12)
+        }
+    }
+
+    /// What there is a way to on the row and right below it, for More to leave out.
+    static func commandsInReach(of session: SessionModel, width: CGFloat, textSize: DynamicTypeSize) -> Set<SessionCommand> {
+        if !session.controls.hasKeyPages, width < wide {
+            return SessionCommandCatalog.commandsOnSharedRow(
+                sharedRow(of: session, width: width, textSize: textSize).plan, withTrackpad: session.uiState.isTrackpadInKeyboard, in: session.commandContext)
+        }
+        let layout = KeysLayout(session, width: width, hasDesktop: contents(of: session, textSize: textSize).desktopLength != nil)
+        return SessionCommandCatalog.commandsOnKeysRow(
+            session.uiState.accessoryPage, compact: layout.isPaged, hasShortcuts: !layout.pins.isEmpty, in: session.commandContext)
+    }
+
     private var panels: some View {
         PanelSwitch(session: session, isAboveKeyboard: true, isPressed: $isPanelSwitchPressed) { _, _ in true }
     }
 
-    private func shortcutsButton(_ plan: ToolbarPlan, in context: SessionCommandContext) -> some View {
-        PinnedKeysButton(session: session, commands: SessionCommandCatalog.foldedCommands(plan, in: context),
-                         offersModifiers: !plan.showsModifiers, isEnabled: session.acceptsInput)
+    private func shortcutsButton(_ commands: [SessionCommand], offersModifiers: Bool) -> some View {
+        PinnedKeysButton(session: session, commands: commands, offersModifiers: offersModifiers, isEnabled: session.acceptsInput, isOverKeyboard: true)
     }
 
     @ViewBuilder
@@ -120,21 +155,17 @@ struct KeyboardAccessoryBar: View {
 
     private func keys(_ proxy: GeometryProxy) -> some View {
         Group {
-            let isWide = proxy.size.width >= Self.wide
-            let hasPins = isWide && !SessionCommandCatalog.pinnedCommands(in: session.commandContext).isEmpty
-            let desktop: CGFloat = isWide && barContents.desktopLength != nil ? 52 : 0
-            let fixedButtons = 3 + [isWide, hasPins].count { $0 }
-            let scrollingWidth = max(0, proxy.size.width - CGFloat(fixedButtons * 44) - desktop - 12)
-            let more = SessionMoreMenu(session: session, onKeysRow: SessionCommandCatalog.commandsOnKeysRow(
-                session.uiState.accessoryPage, compact: isPaged(scrollingWidth), hasShortcuts: hasPins, in: session.commandContext))
+            let contents = Self.contents(of: session, textSize: textSize)
+            let layout = KeysLayout(session, width: proxy.size.width, hasDesktop: contents.desktopLength != nil)
+            let more = SessionMoreMenu(session: session, keysRowWidth: proxy.size.width)
             // More, the trackpad and Hide stay put even while the user scrolls through function or keypad keys.
             HStack(spacing: 0) {
-                if isWide {
-                    desktopZone(barContents, .collapsed)
+                if layout.isWide {
+                    desktopZone(contents, .collapsed)
                     more.frame(width: 44)
                 }
-                scrollingKeys(width: scrollingWidth)
-                    .frame(width: scrollingWidth, height: 38)
+                scrollingKeys(width: layout.scrollingWidth, isPaged: layout.isPaged)
+                    .frame(width: layout.scrollingWidth, height: 38)
                     // Keep the keys inside the glass, including during a bounce. The fixed buttons
                     // sit outside both the scroll view's drawing area and its gesture region.
                     .clipShape(.rect(topLeadingRadius: 16, bottomLeadingRadius: 16,
@@ -147,8 +178,11 @@ struct KeyboardAccessoryBar: View {
                     .accessibilityIdentifier("keyboard-key-scroll")
                     .id(session.uiState.accessoryPage)
 
-                if hasPins { shortcutsButton(.collapsed, in: session.commandContext).frame(width: 44) }
-                if isWide {
+                if !layout.pins.isEmpty {
+                    // The other pages have no modifiers.
+                    shortcutsButton(layout.pins, offersModifiers: session.uiState.accessoryPage != .keys).frame(width: 44)
+                }
+                if layout.isWide {
                     panels
                 } else {
                     more.frame(width: 44)
@@ -162,13 +196,11 @@ struct KeyboardAccessoryBar: View {
         }
     }
 
-    private func isPaged(_ width: CGFloat) -> Bool { width < 492 }
-
     /// On phones, stop at a whole group of keys. A sideways swipe never leaves part of a
     /// button at the rounded edge. Wider keyboards keep their natural key widths.
     @ViewBuilder
-    private func scrollingKeys(width: CGFloat) -> some View {
-        if isPaged(width) {
+    private func scrollingKeys(width: CGFloat, isPaged: Bool) -> some View {
+        if isPaged {
             // Escape, Tab, Command and the arrows on one page, at about the width of a letter.
             let gap: CGFloat = width < 234 ? 2 : 4
             let count = max(1, min(7, Int((width + gap) / (29 + gap))))
@@ -303,6 +335,8 @@ final class KeyboardAccessoryView: UIView {
 
     init(session: SessionModel) {
         host = UIHostingController(rootView: KeyboardAccessoryBar(session: session))
+        // One before this could have had none.
+        if !session.controls.hasKeyPages { session.controls.hasKeyPages = true }
         super.init(frame: CGRect(x: 0, y: 0, width: 320, height: Self.height))
         autoresizingMask = .flexibleWidth
         backgroundColor = .clear
@@ -328,6 +362,12 @@ final class KeyboardAccessoryView: UIView {
         let insets = Self.insets(of: self, session: host.rootView.session)
         let width = max(0, bounds.width - insets.left - insets.right)
         host.view.frame = CGRect(x: insets.left, y: 0, width: width, height: bounds.height)
+    }
+
+    /// How wide the bar is on `screen`, which the keyboard spans, for a view of the session to know without it.
+    static func barWidth(on screen: UIScreen, beside view: UIView, session: SessionModel) -> CGFloat {
+        let insets = insets(of: view, session: session)
+        return max(0, screen.bounds.width - insets.left - insets.right - 2 * KeyboardAccessoryBar.margin)
     }
 
     static func insets(of view: UIView, session: SessionModel) -> UIEdgeInsets {

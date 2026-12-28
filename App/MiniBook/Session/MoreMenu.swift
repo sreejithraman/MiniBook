@@ -14,15 +14,15 @@ struct SessionMoreMenu: View {
     let session: SessionModel
     /// What the toolbar it is on shows. The keys row has none.
     var plan: ToolbarPlan?
-    /// What the keys row it is on has in reach.
-    var onKeysRow: Set<SessionCommand> = []
+    /// Of the keys row it is on.
+    var keysRowWidth: CGFloat = 0
     @AccessibilityFocusState private var isFocused: Bool
 
     var body: some View {
         let warns = session.marksMoreAsNotSecure
         let controls = session.controls
         Button {
-            controls.keysRowCommands = onKeysRow
+            controls.keysRowWidth = keysRowWidth
             session.openMore(fromKeysRow: plan == nil)
         } label: {
             ControlStripGlyph(systemImage: "ellipsis")
@@ -143,6 +143,7 @@ private struct MoreHost: ViewModifier {
                                 .presentationDetents(height.map { [.height($0)] } ?? (verticalSizeClass == .compact ? [.large] : [.medium, .large]))
                                 .presentationDragIndicator(isDocked ? .hidden : .visible)
                         }
+                        .background { KeysRowReader(session: session) { if controls.isMoreOpen { controls.keysRowWidth = $0 } } }
                     if isDocked {
                         let top = origin.y
                         WindowReader { window, bottom in controls.deckHeight = max(200, window - top - bottom) }.id(top)
@@ -198,6 +199,45 @@ private struct WindowReader: UIViewRepresentable {
         view.onChange = onChange
         view.report()
     }
+}
+
+/// How wide the row above the iOS keyboard comes back, each time that changes with the screen.
+private struct KeysRowReader: UIViewRepresentable {
+    let session: SessionModel
+    let onChange: (CGFloat) -> Void
+
+    final class Probe: UIView {
+        weak var session: SessionModel?
+        var onChange: (CGFloat) -> Void = { _ in }
+        private var last: CGFloat?
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            report()
+        }
+
+        override func safeAreaInsetsDidChange() {
+            super.safeAreaInsetsDidChange()
+            report()
+        }
+
+        private func report() {
+            guard let session, let screen = window?.windowScene?.screen else { return }
+            let width = KeyboardAccessoryView.barWidth(on: screen, beside: self, session: session)
+            defer { last = width }
+            guard let last, last != width else { return }
+            // Not during an update of the view that it changes.
+            DispatchQueue.main.async { [onChange] in onChange(width) }
+        }
+    }
+
+    func makeUIView(context: Context) -> Probe {
+        let view = Probe()
+        view.isUserInteractionEnabled = false
+        return view
+    }
+
+    func updateUIView(_ view: Probe, context: Context) { (view.session, view.onChange) = (session, onChange) }
 }
 
 // MARK: Focus
@@ -310,6 +350,12 @@ private struct MoreView: View {
 
     private var close: () -> Void { { session.controls.closeMore() } }
 
+    /// As the row is now, also after the device was turned: it comes back like that.
+    private var onKeysRow: Set<SessionCommand> {
+        guard plan == nil else { return [] }
+        return KeyboardAccessoryBar.commandsInReach(of: session, width: session.controls.keysRowWidth, textSize: textSize)
+    }
+
     var body: some View {
         NavigationStack(path: $path) {
             commands
@@ -322,10 +368,14 @@ private struct MoreView: View {
                     }
                 }
                 .navigationDestination(for: MorePage.self) { page in
-                    MorePageView(session: session, page: page, plan: plan, leave: leave)
+                    MorePageView(session: session, page: page, plan: plan, onKeysRow: onKeysRow, leave: leave)
                         .navigationTitle(page.title(on: session.commandContext.desktop))
                         .navigationBarTitleDisplayMode(.inline)
                 }
+        }
+        .onChange(of: SessionCommandCatalog.pinsInMore(plan, in: session.commandContext, onKeysRow: onKeysRow).isEmpty) { _, isEmpty in
+            // The bar has them all since the device was turned.
+            if isEmpty { path.removeAll { $0 == .pins } }
         }
         .environment(\.sessionAccent, session.accent)
         .background { LocalFocus(onEscape: close) }
@@ -337,7 +387,7 @@ private struct MoreView: View {
     private var commands: some View {
         let context = session.commandContext
         let groups = SessionCommandCatalog.moreMenu(plan, in: context, hasKeyPages: session.controls.hasKeyPages,
-                                                    onKeysRow: session.controls.keysRowCommands)
+                                                    onKeysRow: onKeysRow)
         return ScrollView {
             column(groups, in: context).padding(16)
         }
@@ -621,6 +671,7 @@ private struct MorePageView: View {
     let session: SessionModel
     let page: MorePage
     let plan: ToolbarPlan?
+    let onKeysRow: Set<SessionCommand>
     let leave: (@escaping () -> Void) -> Void
 
     var body: some View {
@@ -644,7 +695,7 @@ private struct MorePageView: View {
         case .passwords: passwords
         case .shortcuts: shortcuts
         case .pins:
-            let pins = SessionCommandCatalog.pinsInMore(plan, in: session.commandContext, onKeysRow: session.controls.keysRowCommands)
+            let pins = SessionCommandCatalog.pinsInMore(plan, in: session.commandContext, onKeysRow: onKeysRow)
             ForEach(pins, id: \.self) { command in
                 commandRow(command, title: session.title(of: command)).accessibilityIdentifier(command.pinnedIdentifier)
             }

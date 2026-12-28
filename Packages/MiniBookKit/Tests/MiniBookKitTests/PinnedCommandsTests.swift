@@ -331,6 +331,30 @@ import Testing
         }
     }
 
+    /// Behind a wide row's own Shortcuts. With none left there is no button.
+    @Test func aWideRowsShortcutsHasOnlyThePinsThatItsPageLacks() throws {
+        for var context in [mac, omarchy] {
+            let defaults = Catalog.pinnedCommands(in: context)
+            #expect(Catalog.pinsBesideKeysRow(.keys, in: context) == defaults.filter { ![.key(.escape), .key(.tab)].contains($0) })
+            let own = try recorded(.k, .leftCommand)
+            context.pinned = [.key(.tab), own, .key(.f5), .key(.escape)]
+            #expect(Catalog.pinsBesideKeysRow(.keys, in: context) == [own, .key(.f5)])
+            #expect(Catalog.pinsBesideKeysRow(.functionKeys, in: context) == [.key(.tab), own, .key(.escape)])
+            context.pinned = [.key(.escape), .key(.tab)]
+            #expect(Catalog.pinsBesideKeysRow(.keys, in: context).isEmpty)
+            #expect(Catalog.pinsBesideKeysRow(.moreKeys, in: context) == [.key(.escape), .key(.tab)])
+            context.pinned = []
+            for page in [AccessoryPage.keys, .functionKeys, .moreKeys] { #expect(Catalog.pinsBesideKeysRow(page, in: context).isEmpty) }
+            // Whether the button is there decides how much room the keys have, so it must not go by that.
+            for page in [AccessoryPage.keys, .functionKeys, .moreKeys] {
+                func keys(_ compact: Bool) -> Set<SessionCommand> {
+                    Set(Catalog.keysRow(page, compact: compact, in: context).flatMap(\.self)).filter { if case .accessoryPage = $0 { false } else { true } }
+                }
+                #expect(keys(true) == keys(false))
+            }
+        }
+    }
+
     /// Only the page that the row itself turns to is left out.
     @Test func moreKeepsThePagesThatTheKeysRowHasNoKeyFor() {
         func pages(_ page: AccessoryPage, compact: Bool) -> [SessionCommand] {

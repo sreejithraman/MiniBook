@@ -419,6 +419,8 @@ struct PinnedKeysButton: View {
     /// The toolbar has no room for its modifiers either.
     var offersModifiers = false
     var isEnabled = true
+    /// On the row above the iOS keyboard, which would go if the grid took the keyboard from the session.
+    var isOverKeyboard = false
     @State private var page = Page.pins
     @State private var isOpen = false
     /// Waits for the grid to go, since a sheet cannot open over it, with the state it showed.
@@ -456,8 +458,8 @@ struct PinnedKeysButton: View {
             .accessibilityHint("Shows the keys there is no room for")
             .accessibilityShowsLargeContentViewer { Label(keys.title, systemImage: symbol) }
             .accessibilityIdentifier(keys.identifier() ?? "")
-            .onChange(of: isOpen) { _, new in session.controls.isShortcutsOpen = new }
-            .onDisappear { session.controls.isShortcutsOpen = false }
+            .onChange(of: isOpen) { _, new in session.setShortcutsOpen(new) }
+            .onDisappear { session.setShortcutsOpen(false) }
             .popover(isPresented: $isOpen) {
                 panel.onDisappear {
                     if wantsEditor {
@@ -505,8 +507,10 @@ struct PinnedKeysButton: View {
             .pickerStyle(.segmented)
             .accessibilityIdentifier("shortcut-pages")
         }
-        .frame(width: width)
+        // With its arrow at a side the popover has a little less.
+        .frame(idealWidth: width, maxWidth: width)
         .padding(12)
+        .background { if !isOverKeyboard { LocalFocus { isOpen = false } } }
         .presentationCompactAdaptation(.popover)
         .environment(\.colorScheme, .dark)
     }

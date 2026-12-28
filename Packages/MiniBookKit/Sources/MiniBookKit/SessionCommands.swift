@@ -662,6 +662,14 @@ public enum SessionCommandCatalog {
         return shared.union(pinsInReach(plan, in: context))
     }
 
+    /// The pinned commands that the row above the keyboard has no key for while it shows `page`: those behind its
+    /// Shortcuts. A row that scrolls has the keys that are out of sight too, so a narrow one has the same.
+    public static func pinsBesideKeysRow(_ page: AccessoryPage, in context: SessionCommandContext) -> [SessionCommand] {
+        var context = context
+        context.commandsBelow.formUnion(keysRow(page, compact: true, in: context).flatMap(\.self))
+        return pinnedCommands(in: context)
+    }
+
     /// What is in reach on the row above the keyboard while it shows `page`. `hasShortcuts`: a wide one has the pins too.
     public static func commandsOnKeysRow(_ page: AccessoryPage, compact: Bool, hasShortcuts: Bool, in context: SessionCommandContext) -> Set<SessionCommand> {
         Set(keysRow(page, compact: compact, in: context).flatMap(\.self) + (hasShortcuts ? pinnedCommands(in: context) : []))

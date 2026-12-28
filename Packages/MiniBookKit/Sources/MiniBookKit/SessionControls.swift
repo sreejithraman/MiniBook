@@ -27,11 +27,11 @@ public final class SessionControls {
     /// It was opened from the row above the iOS keyboard, which goes while More is open.
     public private(set) var isMoreFromKeysRow = false
     /// The grid of Shortcuts is over the session.
-    public var isShortcutsOpen = false
+    public fileprivate(set) var isShortcutsOpen = false
     /// The row above the iOS keyboard can turn to other pages of keys.
     public var hasKeyPages = true
-    /// What that row had in reach when More was opened from it.
-    public var keysRowCommands: Set<SessionCommand> = []
+    /// The width of that row, for More to know what it has in reach. The row itself goes while More is open.
+    public var keysRowWidth: CGFloat = 0
     /// Of the button that opened it, on screen.
     public var moreFrame = CGRect.zero
 
@@ -108,6 +108,13 @@ extension SessionModel {
     /// More leads to the transfers and shows how they go: the title's Files does while the title has it.
     public var marksMoreWithTransfers: Bool {
         (transfers.hasActivity || controls.hasUnreviewedTransferFailure) && !controls.titleCommands.contains(.files)
+    }
+
+    /// Keys stay on this device while the grid of Shortcuts is open, as they do for More.
+    public func setShortcutsOpen(_ isOpen: Bool) {
+        guard controls.isShortcutsOpen != isOpen else { return }
+        if isOpen { synchronizeHardwareModifiers([]) }
+        controls.isShortcutsOpen = isOpen
     }
 
     /// The panels a finger held on the switch slides along: the desktop's own page leads.

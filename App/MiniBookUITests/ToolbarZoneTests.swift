@@ -213,6 +213,37 @@ final class ToolbarZoneTests: XCTestCase {
         XCTAssertTrue(edit.waitForNonExistence(timeout: 5), file: file, line: line)
     }
 
+    /// A hardware keyboard is Shortcuts' while it is open, and the next key after it is the computer's again.
+    /// Escape closes it too, but not when XCTest types it on every simulator.
+    @MainActor
+    func testKeysPressedInShortcutsStayThere() throws {
+        let app = connect()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "has keyboard focus"))
+        try app.requireHardwareKeys()
+        try XCTSkipUnless(app.buttons["pinned-keys"].waitForExistence(timeout: 5), "This toolbar has room for every pin")
+        app.buttons["pinned-keys"].tap()
+        let edit = app.buttons["edit-from-shortcuts"].waitToExist()
+        for key in ["a", "1", " ", "\r"] { app.typeKey(key, modifierFlags: []) }
+        for key in [XCUIKeyboardKey.tab, .upArrow, .downArrow, .leftArrow, .rightArrow, .delete] { app.typeKey(key, modifierFlags: []) }
+        app.typeKey("c", modifierFlags: .command)
+        XCTAssertTrue(edit.exists)
+        /// A tap beside the grid is not the computer's.
+        func close() {
+            app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.3)).tap()
+            XCTAssertTrue(edit.waitForNonExistence(timeout: 5))
+        }
+        close()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses, 0 clicks"), "\(app.remoteDisplay.value ?? "")")
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "has keyboard focus"))
+        app.typeFirstHardwareKey()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 1 key presses"), "\(app.remoteDisplay.value ?? "")")
+        // What the grid itself presses goes to the computer.
+        app.buttons["pinned-keys"].tap()
+        app.buttons["pinned-key.41"].waitToExist().tap()
+        close()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 2 key presses"), "\(app.remoteDisplay.value ?? "")")
+    }
+
     /// Beside the handle, Shortcuts has the modifiers too, and stays open to show each state of them.
     @MainActor
     func testShortcutsShowsWhetherAModifierIsForTheNextKeyOrLocked() {

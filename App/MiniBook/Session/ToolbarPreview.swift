@@ -191,6 +191,7 @@ private struct PlanPicture: View {
         if plan.showsModifiers { names += ToolbarModifier.all.map { session.title(of: SessionCommand.modifier($0)) } }
         if plan.showsKeys { names.append(session.title(of: ToolbarButton.keys)) }
         if plan.showsPaste { names.append(session.title(of: ToolbarButton.pasteMenu)) }
+        if contents.hasKeyPreviewToggle { names.append(String(localized: "Character Preview")) }
         if contents.pageCount > 0 { names += [session.title(of: ToolbarButton.page(.keyboard)), session.title(of: ToolbarButton.page(.trackpad))] }
         return names
     }
@@ -221,7 +222,9 @@ private struct PlanPicture: View {
     }
 
     private var trailing: [AnyView] {
-        var views = contents.pageCount > 0 ? [face(.page(.keyboard)), face(.page(.trackpad))] : []
+        var views: [AnyView] = []
+        if contents.hasKeyPreviewToggle { views.append(slot(Image(systemName: "character.cursor.ibeam").font(.system(size: 18, weight: .medium)))) }
+        if contents.pageCount > 0 { views += [face(.page(.keyboard)), face(.page(.trackpad))] }
         if !contents.isLaptopRow { views.append(slot(Image(systemName: "arrow.right.and.line.vertical.and.arrow.left").font(.system(size: 16, weight: .semibold)))) }
         return views
     }

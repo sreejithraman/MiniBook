@@ -474,6 +474,27 @@ final class ToolbarEditorTests: XCTestCase {
         XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses"))
     }
 
+    /// Over the Mac keyboard a laptop row this wide has the switch for the preview of a pressed key.
+    @MainActor
+    func testThePreviewOfALaptopRowHasTheCharacterPreview() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "A phone that does not unfold has no laptop row this wide")
+        let app = XCUIApplication.minibook(autoConnect: true, extra: ["-MiniBookFoldOverride", "docked"])
+        app.remoteDisplay.waitToExist(30)
+        app.element("laptop-controls").waitToExist()
+        for (panel, isShown) in [("show-mac-keyboard", true), ("expand-trackpad", false)] {
+            app.buttons[panel].waitToExist().tap()
+            let toggle = app.switches["toggle-key-preview"]
+            if isShown { toggle.waitToExist() } else { XCTAssertTrue(toggle.waitForNonExistence(timeout: 5)) }
+            openEditor(app)
+            app.buttons["preview-toolbar"].waitToExist().tap()
+            let picture = app.element("toolbar-picture").waitToExist()
+            XCTAssertEqual(picture.label.contains("Character Preview"), isShown, picture.label)
+            keep("preview-laptop-\(isShown)")
+            back(from: "Preview", app)
+            app.buttons["close-toolbar-editor"].waitToExist().tap()
+        }
+    }
+
     @MainActor
     func testVoiceOverHasANameForEverythingInTheEditor() throws {
         let app = connect()

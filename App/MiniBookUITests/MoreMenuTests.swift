@@ -127,35 +127,61 @@ final class MoreMenuTests: XCTestCase {
         XCTAssertTrue(app.remoteDisplay.waitForNonExistence(timeout: 10))
     }
 
-    /// Over the keyboard, and the trackpad in its place, More has Shortcuts only for pins that the row has no way to.
+    /// The rows that there can be above the iOS keyboard.
+    private enum KeysRow {
+        /// A phone's, with keys only: More has the pins that are not among them, and the other pages of keys.
+        case narrow
+        /// A phone's over the keys that its keyboard and trackpad share, with the toolbar's own controls.
+        case shared
+        /// A phone's on its side, with Shortcuts, and a page of keys at a time.
+        case paged
+        /// An iPad's, with F1–F12 and all the keys side by side.
+        case full
+    }
+
+    private static let defaults = [
+        "mac": ["key.41", "key.43", "key.40", "system.spotlight", "system.missionControl", "screenshots.selection"],
+        "omarchy": ["key.41", "key.40", "omarchy.apps", "omarchy.terminal", "omarchy.fullScreen", "omarchy.close"],
+    ]
+
     @MainActor
-    private func checkPinsAreInOnePlace(over panel: String, pinned: [String], file: StaticString = #filePath, line: UInt = #line, in app: XCUIApplication) {
+    private func connect(on desktop: String, pinning pins: [String]) -> XCUIApplication {
+        connect(scenario: desktop == "mac" ? nil : desktop, extra: ["-toolbar.pinned.\(desktop)", "(" + pins.map { "\"\($0)\"" }.joined(separator: ", ") + ")"])
+    }
+
+    /// The row on screen, which has to be the one for this device and how it is held.
+    @MainActor
+    private func keysRow(_ app: XCUIApplication, sideways: Bool, file: StaticString = #filePath, line: UInt = #line) -> KeysRow {
         let row = app.element("keyboard-accessory").waitToExist(file: file, line: line)
-        let hasShortcuts = row.buttons["pinned-keys"].exists
+        let hasControls = row.descendants(matching: .any)["toolbar-command"].exists
         let turnsToFunctionKeys = row.descendants(matching: .any)["accessory-page-functionKeys"].exists
-        let onRow = pinned.filter { id in
-            row.descendants(matching: .any)["pinned-\(id)"].exists || ["key.41": "key-Escape", "key.43": "key-Tab"][id].map { app.element($0).exists } ?? false
-        }
+        // A phone's side has room for the full row where Shortcuts is not needed. An iPad's always has it.
+        let isFull = UIDevice.current.userInterfaceIdiom == .pad || sideways && app.element("keyboard-key-scroll").waitToExist().frame.width >= 492
+        let kind: KeysRow = isFull ? .full : sideways ? .paged : hasControls ? .shared : .narrow
+        XCTAssertEqual(turnsToFunctionKeys, kind == .full, "\(kind)", file: file, line: line)
+        XCTAssertEqual(hasControls, kind == .shared, "\(kind)", file: file, line: line)
+        XCTContext.runActivity(named: "Keys row: \(kind)") { _ in }
+        return kind
+    }
+
+    /// Over `panel` with the page of Escape and Tab, More has `pins` in its Shortcuts and nothing that the row has.
+    @MainActor
+    private func checkMore(over panel: String, on row: KeysRow, hasOnly pins: [String], of all: [String], in app: XCUIApplication,
+                           file: StaticString = #filePath, line: UInt = #line) {
         keep("\(panel)-row")
         app.openMoreRows()
-        keep("\(panel)-more-top")
+        let more = app.element("more-sheet")
         app.moreRow(app.buttons["keyboard-shortcuts"], file: file, line: line)
         keep("\(panel)-more")
-        let shortcuts = app.element("more-sheet").buttons["pinned-keys"]
-        let missing = hasShortcuts ? [] : pinned.filter { !onRow.contains($0) }
-        XCTAssertEqual(shortcuts.exists, !missing.isEmpty, "\(panel): Shortcuts on the row \(hasShortcuts), keys on it \(onRow)", file: file, line: line)
-        if hasShortcuts {
-            for id in pinned { XCTAssertFalse(app.element("more-sheet").buttons["more-\(id)"].exists, "\(panel) \(id)", file: file, line: line) }
-        }
-        if turnsToFunctionKeys {
-            XCTAssertFalse(app.element("more-sheet").buttons["Function Keys"].exists, panel, file: file, line: line)
-            XCTAssertTrue(app.element("more-sheet").buttons["More Keys"].exists, panel, file: file, line: line)
-        }
-        if !missing.isEmpty {
-            app.tapMoreRow(shortcuts, file: file, line: line)
+        XCTAssertEqual(more.buttons["pinned-keys"].exists, !pins.isEmpty, panel, file: file, line: line)
+        XCTAssertEqual(more.buttons["Function Keys"].exists, row == .narrow || row == .paged, panel, file: file, line: line)
+        XCTAssertEqual(more.buttons["More Keys"].exists, row != .shared, panel, file: file, line: line)
+        if row != .narrow { for id in all { XCTAssertFalse(more.buttons["more-\(id)"].exists, "\(panel) \(id)", file: file, line: line) } }
+        if !pins.isEmpty {
+            app.tapMoreRow(more.buttons["pinned-keys"], file: file, line: line)
             app.navigationBars["Shortcuts"].waitToExist(file: file, line: line)
-            for id in missing { app.element("more-sheet").buttons["pinned-\(id)"].waitToExist(file: file, line: line) }
-            for id in onRow { XCTAssertFalse(app.element("more-sheet").buttons["pinned-\(id)"].exists, "\(panel) \(id)", file: file, line: line) }
+            for id in pins { more.buttons["pinned-\(id)"].waitToExist(file: file, line: line) }
+            for id in all where !pins.contains(id) { XCTAssertFalse(more.buttons["pinned-\(id)"].exists, "\(panel) \(id)", file: file, line: line) }
             keep("\(panel)-more-shortcuts")
             app.navigationBars["Shortcuts"].buttons.firstMatch.tap()
         }
@@ -166,47 +192,116 @@ final class MoreMenuTests: XCTestCase {
 
     /// All of the pins on the row, some, or none.
     @MainActor
-    private func checkMoreOverTheKeyboard(scenario: String?, desktop: String, defaults: [String]) {
-        for pins in [["key.41", "key.43"], defaults, []] {
-            let app = connect(scenario: scenario, extra: ["-toolbar.pinned.\(desktop)", "(" + pins.map { "\"\($0)\"" }.joined(separator: ", ") + ")"])
+    private func checkMoreOverAPhonesKeyboard(on desktop: String) throws {
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "An iPad's row is wide")
+        XCUIDevice.shared.orientation = .portrait
+        for pins in [["key.41", "key.43"], Self.defaults[desktop]!, []] {
+            let app = connect(on: desktop, pinning: pins)
             app.showInputPanel("System Keyboard")
-            checkPinsAreInOnePlace(over: "\(desktop)-\(pins.count)-\(pins.last ?? "")-keyboard", pinned: pins, in: app)
-            app.element("keyboard-accessory").waitToExist().buttons["show-trackpad"].tap()
+            let kind = keysRow(app, sideways: false), row = app.element("keyboard-accessory")
+            let lacking = pins.filter { !["key.41", "key.43"].contains($0) }
+            XCTAssertEqual(row.buttons["pinned-keys"].exists, kind == .shared && !lacking.isEmpty)
+            let name = "\(desktop)-\(pins.count)-\(kind)"
+            checkMore(over: "\(name)-keyboard", on: kind, hasOnly: kind == .shared ? [] : lacking, of: pins, in: app)
+            row.waitToExist().buttons["show-trackpad"].tap()
             XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
-            checkPinsAreInOnePlace(over: "\(desktop)-\(pins.count)-\(pins.last ?? "")-trackpad", pinned: pins, in: app)
+            checkMore(over: "\(name)-trackpad", on: kind, hasOnly: kind == .shared ? [] : lacking, of: pins, in: app)
             app.terminate()
         }
     }
 
     @MainActor
-    func testOnAMacMoreOverTheKeyboardHasOnlyThePinsThatItsRowLacks() {
-        checkMoreOverTheKeyboard(scenario: nil, desktop: "mac", defaults: [
-            "key.41", "key.43", "key.40", "system.spotlight", "system.missionControl", "screenshots.selection",
-        ])
-    }
+    func testOnAMacMoreOverTheKeyboardHasOnlyThePinsThatItsRowLacks() throws { try checkMoreOverAPhonesKeyboard(on: "mac") }
 
     @MainActor
-    func testOnOmarchyMoreOverTheKeyboardHasOnlyThePinsThatItsRowLacks() {
-        checkMoreOverTheKeyboard(scenario: "omarchy", desktop: "omarchy", defaults: [
-            "key.41", "key.40", "omarchy.apps", "omarchy.terminal", "omarchy.fullScreen", "omarchy.close",
-        ])
-    }
+    func testOnOmarchyMoreOverTheKeyboardHasOnlyThePinsThatItsRowLacks() throws { try checkMoreOverAPhonesKeyboard(on: "omarchy") }
 
-    /// A phone on its side has the wide row, as an iPad does, with Shortcuts and F1–F12 on it.
+    /// A phone on its side has a wide row, as an iPad does: its Shortcuts has the pins that are not among its keys, and
+    /// More has neither.
     @MainActor
-    func testMoreOverAWideKeyboardLeavesShortcutsToItsRow() throws {
+    private func checkAWideRow(on desktop: String) {
         defer { XCUIDevice.shared.orientation = .portrait }
-        for (scenario, desktop) in [(nil, "mac"), ("omarchy", "omarchy")] as [(String?, String)] {
-            let pins = ["key.41", "key.40"]
-            let app = connect(scenario: scenario, extra: ["-toolbar.pinned.\(desktop)", "(\"key.41\", \"key.40\")"])
-            XCUIDevice.shared.orientation = .landscapeLeft
-            app.remoteDisplay.waitForFrame("on its side") { $0.width > $0.height }
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad
+        let all = Self.defaults[desktop]!, onKeys = ["key.41", "key.43"], modifiers = ["modifier.control", "modifier.option", "modifier.command"]
+        for pins in [all, onKeys] {
+            let app = connect(on: desktop, pinning: pins)
+            if !isPad {
+                XCUIDevice.shared.orientation = .landscapeLeft
+                app.remoteDisplay.waitForFrame("on its side") { $0.width > $0.height }
+            }
             app.showInputPanel("System Keyboard")
-            let row = app.element("keyboard-accessory").waitToExist()
-            try XCTSkipUnless(row.buttons["pinned-keys"].waitForExistence(timeout: 3), "This screen has no wide row")
-            checkPinsAreInOnePlace(over: "\(desktop)-wide-keyboard", pinned: pins, in: app)
+            let kind = keysRow(app, sideways: !isPad), row = app.element("keyboard-accessory"), shortcuts = row.buttons["pinned-keys"]
+            let lacking = pins.filter { !onKeys.contains($0) }
+            func checkGrid(has shown: [String], not others: [String]) {
+                shortcuts.waitToExist().tap()
+                app.buttons["edit-from-shortcuts"].waitToExist()
+                keep("\(desktop)-\(pins.count)-\(kind)-grid-\(shown.count)")
+                for id in shown { XCTAssertTrue(app.buttons["pinned-\(id)"].exists, id) }
+                for id in others { XCTAssertFalse(app.buttons["pinned-\(id)"].exists, id) }
+            }
+            XCTAssertEqual(shortcuts.exists, !lacking.isEmpty)
+            checkMore(over: "\(desktop)-\(pins.count)-\(kind)", on: kind, hasOnly: [], of: pins, in: app)
+            if !lacking.isEmpty {
+                row.waitToExist()
+                checkGrid(has: lacking, not: onKeys + modifiers)
+                app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.2)).tap()
+                XCTAssertTrue(app.buttons["edit-from-shortcuts"].waitForNonExistence(timeout: 5))
+            }
+            if kind == .full { app.revealAccessoryKey("accessory-page-functionKeys") }
+            app.showAccessoryPage("Function Keys")
+            row.descendants(matching: .any)["accessory-page-keys"].firstMatch.waitToExist()
+            checkGrid(has: pins + modifiers, not: [])
             app.terminate()
         }
+    }
+
+    @MainActor
+    func testOnAMacAWideRowHasEachPinOnce() { checkAWideRow(on: "mac") }
+
+    @MainActor
+    func testOnOmarchyAWideRowHasEachPinOnce() { checkAWideRow(on: "omarchy") }
+
+    /// Turned while it is open, More goes by the row as it is then.
+    @MainActor
+    func testTurningThePhoneUnderMoreKeepsEveryPinInReachOnce() throws {
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "An iPad's row is wide either way")
+        // A test that failed on its side leaves the device so.
+        XCUIDevice.shared.orientation = .portrait
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = connect(on: "mac", pinning: Self.defaults["mac"]!)
+        app.showInputPanel("System Keyboard")
+        let isNarrow = keysRow(app, sideways: false) == .narrow
+        app.openMoreRows()
+        let more = app.element("more-sheet"), shortcuts = more.buttons["pinned-keys"]
+        func turn(_ orientation: UIDeviceOrientation) {
+            XCUIDevice.shared.orientation = orientation
+            app.windows.firstMatch.waitForFrame("\(orientation.rawValue)") { ($0.width > $0.height) == orientation.isLandscape }
+        }
+        /// Rows out of sight are not there for a test.
+        func hasShortcuts() -> Bool {
+            app.moreRow(app.buttons["keyboard-shortcuts"])
+            keep("turned-\(XCUIDevice.shared.orientation.rawValue)")
+            return shortcuts.exists
+        }
+        XCTAssertEqual(hasShortcuts(), isNarrow)
+        turn(.landscapeLeft)
+        XCTAssertFalse(hasShortcuts(), "the wide row has them")
+        turn(.portrait)
+        XCTAssertEqual(hasShortcuts(), isNarrow)
+        if isNarrow {
+            // Also from its own page of them, which has nothing left to show.
+            app.tapMoreRow(shortcuts)
+            app.navigationBars["Shortcuts"].waitToExist()
+            turn(.landscapeLeft)
+            XCTAssertTrue(app.navigationBars["Shortcuts"].waitForNonExistence(timeout: 5))
+            turn(.portrait)
+            app.tapMoreRow(shortcuts)
+            for id in ["key.40", "system.spotlight", "system.missionControl", "screenshots.selection"] { more.buttons["pinned-\(id)"].waitToExist() }
+            app.navigationBars["Shortcuts"].buttons.firstMatch.tap()
+        }
+        app.buttons["close-more"].waitToExist().tap()
+        XCTAssertTrue(app.buttons["disconnect"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses, 0 clicks"), "\(app.remoteDisplay.value ?? "")")
     }
 
     /// Without the title, More says how far a copy is, and for a moment how it ended.
