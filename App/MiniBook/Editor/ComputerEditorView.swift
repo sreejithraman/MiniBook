@@ -37,7 +37,11 @@ struct ComputerEditorView: View {
     private enum Field: Hashable {
         case address
         case awayAddress
+        case name
+        case username
         case password
+        case port
+        case wakeAddress
     }
 
     var body: some View {
@@ -103,7 +107,7 @@ struct ComputerEditorView: View {
                 Task { placeAwayAddress() }
             }
             .onChange(of: showsConnection) { placeAwayAddress() }
-            .restoresSelection(after: showsAlert)
+            .restoresSelection(after: showsAlert, isEditing: focus != nil)
         }
         .interactiveDismissDisabled(model.hasChanges)
         .holdsUnsavedWork(model.hasChanges)
@@ -154,6 +158,7 @@ struct ComputerEditorView: View {
             if model.showsAwayAddressBelowAddress { awayAddress }
             FieldRow("Name") {
                 TextField("Name", text: $model.configuration.name, prompt: Text(model.namePlaceholder))
+                    .focused($focus, equals: .name)
                     .accessibilityIdentifier("name")
             }
             DisclosureGroup(isExpanded: $showsAppearance) {
@@ -276,6 +281,7 @@ struct ComputerEditorView: View {
                     .textContentType(.username)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
+                    .focused($focus, equals: .username)
                     .accessibilityIdentifier("username")
             }
             FieldRow("Password") {
@@ -349,6 +355,7 @@ struct ComputerEditorView: View {
             FieldRow("Port") {
                 TextField("Port", text: $model.portText, prompt: Text(verbatim: "5900"))
                     .keyboardType(.numberPad)
+                    .focused($focus, equals: .port)
                     .foregroundStyle(model.isPortValid ? .primary : Color.errorText)
                     // Not by colour alone.
                     .accessibilityValue(model.isPortValid ? model.portText : String(localized: "\(model.portText), Invalid"))
@@ -374,6 +381,7 @@ struct ComputerEditorView: View {
                         .keyboardType(.asciiCapable)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                        .focused($focus, equals: .wakeAddress)
                         .foregroundStyle(model.isWakeAddressValid ? .primary : Color.errorText)
                         .accessibilityValue(model.isWakeAddressValid ? model.wakeAddressText : String(localized: "\(model.wakeAddressText), Invalid"))
                         .accessibilityIdentifier("wake-address")

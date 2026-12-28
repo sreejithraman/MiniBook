@@ -200,6 +200,7 @@ struct SSHKeyFormView: View {
     @State private var showsStorage = false
     @State private var choosesFile = false
     @State private var confirmsDiscard = false
+    @FocusState private var focus: SSHKeyFormModel.ProblemPlace?
     @ScaledMetric(relativeTo: .caption2) private var keyBoxHeight = 160
     @Environment(\.dismiss) private var dismiss
 
@@ -213,6 +214,7 @@ struct SSHKeyFormView: View {
                         FieldRow("Name") {
                             TextField("Name", text: $model.name, prompt: Text(model.namePlaceholder))
                                 .autocorrectionDisabled()
+                                .focused($focus, equals: .name)
                                 .accessibilityIdentifier("ssh-key-name")
                         }
                     }
@@ -247,7 +249,7 @@ struct SSHKeyFormView: View {
             } message: {
                 Text(isNew ? "The new key won’t be created." : "The key won’t be imported.")
             }
-            .restoresSelection(after: confirmsDiscard)
+            .restoresSelection(after: confirmsDiscard, isEditing: focus != nil)
         }
         .interactiveDismissDisabled(model.isSaving || model.hasDraft)
         .holdsUnsavedWork(model.isSaving || model.hasDraft)
@@ -285,6 +287,7 @@ struct SSHKeyFormView: View {
                     .font(.caption2.monospaced())
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
+                    .focused($focus, equals: .privateKey)
                     .frame(height: keyBoxHeight)
                     .accessibilityLabel("Private Key")
                     .accessibilityIdentifier("ssh-key-text")
