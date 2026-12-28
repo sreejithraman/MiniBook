@@ -102,6 +102,10 @@ struct KeyboardTrackpad: View {
 struct PanelHoldTip: Tip {
     let page: DeckPage
 
-    var title: Text { page == .apps ? Text("Touch and hold for Apps") : Text("Touch and hold for Workspaces") }
-    var message: Text? { Text("Hold the keyboard button above and let go, or slide to another panel first.") }
+    var title: Text { page == .apps ? Text("Slide to Apps") : Text("Slide to Workspaces") }
+    /// True for a bar with one button for the panels and for one with a button for each.
+    var message: Text? {
+        page == .apps ? Text("Touch and hold the keyboard button above, slide to Apps, then let go.")
+            : Text("Touch and hold the keyboard button above, slide to Workspaces, then let go.")
+    }
 }

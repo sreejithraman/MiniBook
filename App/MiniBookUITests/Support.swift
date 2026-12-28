@@ -207,6 +207,22 @@ extension XCUIApplication {
         buttons[item.rawValue].firstMatch
     }
 
+    enum RowPanel: Int { case desktop, keyboard, trackpad }
+
+    /// Holds the panels' button on the row above the keyboard, slides to `panel` and lets go. A row with a button for
+    /// each starts from the keyboard's. One button for both opens as the last of the three, and the others are before it.
+    /// `isCancelled`: goes on well above the row before letting go.
+    func slideKeyboardRow(to panel: RowPanel, isRightToLeft: Bool = false, isCancelled: Bool = false, file: StaticString = #filePath, line: UInt = #line) {
+        let row = element("keyboard-accessory").waitToExist(file: file, line: line)
+        let (keyboard, trackpad) = (row.buttons["show-system-keyboard"], row.buttons["show-trackpad"])
+        let hasBoth = keyboard.exists && trackpad.exists
+        let button = keyboard.exists ? keyboard : trackpad.waitToExist(file: file, line: line)
+        let steps = panel.rawValue - (hasBoth ? RowPanel.keyboard : .trackpad).rawValue
+        let start = button.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let end = start.withOffset(CGVector(dx: CGFloat(steps) * (hasBoth ? button.frame.width : 44) * (isRightToLeft ? -1 : 1), dy: isCancelled ? -140 : 0))
+        start.press(forDuration: 0.6, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
+    }
+
     static var isOnDuo: Bool { ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] == "iPhone19,4" }
 
     /// Skips the rest of a test, from its first hardware key on, where no app ever gets one. Later

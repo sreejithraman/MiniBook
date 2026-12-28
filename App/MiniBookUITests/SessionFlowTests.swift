@@ -433,19 +433,13 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertEqual(row.frame.minY, place.minY, accuracy: 1)
         app.typeText("ok")
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “ok”"))
-        // Held, the button opens the whole switch, with its last panel under the finger. Slid to, the
-        // keyboard and the trackpad are swapped as by a tap.
-        func slide(to index: Double) {
-            let start = row.buttons.matching(NSPredicate(format: "identifier IN {'show-trackpad', 'show-system-keyboard'}")).firstMatch
-                .coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            start.press(forDuration: 0.6, thenDragTo: start.withOffset(CGVector(dx: (index - 2) * 44, dy: 0)))
-        }
-        slide(to: 1)
+        // Slid to, the keyboard and the trackpad are swapped as by a tap.
+        app.slideKeyboardRow(to: .trackpad)
         trackpad.waitToExist()
         XCTAssertEqual(row.frame.minY, place.minY, accuracy: 1)
-        slide(to: 0)
+        app.slideKeyboardRow(to: .keyboard)
         XCTAssertTrue(app.keyboards.keys["q"].waitForExistence(timeout: 5))
-        slide(to: 1)
+        app.slideKeyboardRow(to: .trackpad)
         trackpad.waitToExist()
         app.buttons["accessory-dismiss"].tap()
         XCTAssertTrue(row.waitForNonExistence(timeout: 5))
@@ -468,20 +462,47 @@ final class SessionFlowTests: XCTestCase {
         let row = app.element("keyboard-accessory").waitToExist()
         let button = row.buttons["show-trackpad"].waitToExist()
         button.tap()
-        // Whoever used the map last is told of the hold.
-        app.staticTexts["Touch and hold for Workspaces"].waitToExist()
-        let held = row.buttons["show-system-keyboard"]
-        if row.buttons["show-trackpad"].exists {
-            // Both are on the bar, and the map is on their other side, as on the toolbar.
-            let start = held.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            start.press(forDuration: 0.6, thenDragTo: start.withOffset(CGVector(dx: -held.frame.width, dy: 0)), withVelocity: .slow,
-                        thenHoldForDuration: 0.2)
-        } else {
-            // The switch opens with its end over the button, and the map is the last of it.
-            held.press(forDuration: 0.8)
-        }
+        // Whoever used the map last is told of the way back to it.
+        app.staticTexts["Slide to Workspaces"].waitToExist()
+        checkTheRowsSlide(app)
+    }
+
+    /// Mirrored, the desktop's page is at the other end.
+    @MainActor
+    func testTheKeyboardRowSlidesToTheMapFromRightToLeft() {
+        let app = XCUIApplication.minibook(scenario: "omarchy", autoConnect: true, extra: [
+            "-AppleTextDirection", "YES", "-NSForceRightToLeftWritingDirection", "YES"
+        ])
+        app.buttons["show-system-keyboard"].waitToExist(30).tap()
+        app.element("keyboard-accessory").buttons["show-trackpad"].waitToExist().tap()
+        checkTheRowsSlide(app, isRightToLeft: true)
+    }
+
+    /// From the trackpad in the keyboard's place: a hold that ends where it began, one that is called off, the slide,
+    /// and the desktop's own button where the row has it. None of them reaches the computer.
+    @MainActor
+    private func checkTheRowsSlide(_ app: XCUIApplication, isRightToLeft: Bool = false) {
+        let row = app.element("keyboard-accessory"), map = app.element("workspace-map"), trackpad = app.element("deck-trackpad")
+        trackpad.waitToExist()
+        app.slideKeyboardRow(to: .desktop, isRightToLeft: isRightToLeft, isCancelled: true)
+        XCTAssertFalse(map.waitForExistence(timeout: 2), "called off")
+        XCTAssertTrue(trackpad.exists && row.exists)
+        app.slideKeyboardRow(to: .trackpad, isRightToLeft: isRightToLeft)
+        XCTAssertFalse(map.waitForExistence(timeout: 2))
+        XCTAssertTrue(trackpad.exists && row.exists)
+        app.slideKeyboardRow(to: .desktop, isRightToLeft: isRightToLeft)
         map.waitToExist()
         XCTAssertTrue(row.waitForNonExistence(timeout: 5))
+        // The desktop's own button goes there with a tap.
+        app.buttons["hide-panel"].waitToExist().tap()
+        XCTAssertTrue(map.waitForNonExistence(timeout: 5))
+        app.buttons["show-system-keyboard"].tap()
+        row.waitToExist()
+        if row.buttons["desktop-zone"].exists {
+            row.buttons["desktop-zone"].tap()
+            map.waitToExist()
+        }
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses, 0 clicks"), "\(app.remoteDisplay.value ?? "")")
     }
 
     @MainActor
