@@ -1809,11 +1809,20 @@ final class SessionFlowTests: XCTestCase {
 
     @MainActor
     func testFilesTurnOnSSHAtAnOmarchyDesktopAndComeBack() {
+        checkFilesSSHSetup(extra: [])
+    }
+
+    @MainActor
+    func testFilesSSHSetupAtTheLargestTextSize() {
+        checkFilesSSHSetup(extra: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+    }
+
+    @MainActor
+    private func checkFilesSSHSetup(extra: [String]) {
         let app = XCUIApplication.minibook(scenario: "omarchy-no-ssh", autoConnect: true,
-                                       extra: ["-session.controlsCollapsed", "YES", "-toolbar.kept.omarchy", "more"])
-        app.buttons["more-menu"].waitToExist().tap()
-        app.buttons["open-files"].waitToExist().tap()
-        app.buttons["Sign In over SSH"].waitToExist().tap()
+                                       extra: ["-session.controlsCollapsed", "YES", "-toolbar.kept.omarchy", "more"] + extra)
+        app.buttons["title-files"].waitToExist().tap()
+        app.buttons["files-sign-in"].waitToExist().tap()
         app.buttons["files-turn-on-ssh"].waitToExist().tap()
         turnOnSSH(in: app, collapsed: true)
         app.navigationBars.buttons["Done"].waitToExist()
