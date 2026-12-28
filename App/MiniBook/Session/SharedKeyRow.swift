@@ -42,7 +42,8 @@ struct SharedKeyRow: View {
 }
 
 /// Shift and Paste in the corner of a trackpad, where the keyboard has them. The deck's capture view, which lies over
-/// this, reads the touches on Shift; those on Paste are the system control's until they slide.
+/// this, reads the touches on Shift; those on Paste are the system control's until they slide. Both keep to the text
+/// sizes of ``SharedKeyRow``, since they have the same room: the system's Paste is blank if its symbol does not fit.
 struct SharedPadKeys: View {
     let session: SessionModel
     let layout: DeckLayout
@@ -53,6 +54,7 @@ struct SharedPadKeys: View {
             ModifierKeyCap(session: session, modifier: .shift, pressed: session.uiState.deckPressedKeys.contains(shift.key.id),
                            deckKey: shift.key, showsName: true)
                 .placed(at: shift.frame)
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         }
     }
 }
@@ -141,6 +143,7 @@ struct SharedPadPaste: View {
 
     var body: some View {
         SharedPasteKey(session: session)
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             .gesture(PadStroke { samples in
                 session.setDeckLayout(layout, showsKeys: true)
                 session.pointing { session.handleTouches(samples, on: .deck, hitTested: true) }
