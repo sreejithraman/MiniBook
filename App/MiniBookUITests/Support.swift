@@ -174,18 +174,35 @@ extension XCUIApplication {
         XCTAssertEqual(XCTWaiter().wait(for: [landed], timeout: 15), .completed, "nothing reached the clipboard", file: file, line: line)
     }
 
-    /// Opens the toolbar's Paste menu.
-    func openPasteMenu() {
+    /// Opens where `item` is and gives it back, ready to be tapped: Paste's menu on a toolbar with room for one,
+    /// and otherwise More, where the passwords have a page of their own.
+    @discardableResult
+    func openPaste(_ item: PasteItem, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
         showControls()
-        buttons["paste-menu"].waitToExist().tap()
-        pasteItem(.clipboard).waitToExist()
+        if buttons["paste-menu"].exists {
+            buttons["paste-menu"].tap()
+            return pasteItem(item).waitToExist(file: file, line: line)
+        }
+        guard item != .clipboard else {
+            openMoreRows(file: file, line: line)
+            return moreRow(buttons["more-paste"], file: file, line: line)
+        }
+        openPasswordsInMore(file: file, line: line)
+        return pasteItem(item).waitToExist(file: file, line: line)
+    }
+
+    /// More has the passwords whether or not the toolbar has Paste.
+    func openPasswordsInMore(file: StaticString = #filePath, line: UInt = #line) {
+        openMoreRows(file: file, line: line)
+        tapMoreRow(buttons["paste-password-menu"], file: file, line: line)
+        pasteItem(.other).waitToExist(file: file, line: line)
     }
 
     enum PasteItem: String {
         case clipboard = "paste-clipboard", login = "paste-login-password", other = "paste-password"
     }
 
-    /// An item of that menu. One that cannot be used has the reason in its label.
+    /// An item of Paste's menu, or a password on More's page. One that cannot be used has the reason in its label.
     func pasteItem(_ item: PasteItem) -> XCUIElement {
         buttons[item.rawValue].firstMatch
     }
@@ -269,8 +286,16 @@ extension XCUIApplication {
     /// A tap on the picture beside More's menu or Paste's closes it, and does nothing else. iOS gives
     /// one on a button to the button too. The app's own frame is upright on an open iPhone Duo held
     /// sideways, so the tap is placed on the picture. There a toolbar down the right side has its menu
-    /// open where the tap would be, so it goes to the left.
+    /// open where the tap would be, so it goes to the left. A sheet at its full height, or on another page, has
+    /// its own way out.
     func closeMore() {
+        let sheet = element("more-sheet")
+        if sheet.exists, !buttons["close-more"].exists || sheet.frame.height > windowFrame.height * 0.75 {
+            if !buttons["close-more"].exists { buttons["BackButton"].firstMatch.tap() }
+            buttons["close-more"].waitToExist().tap()
+            XCTAssertTrue(sheet.waitForNonExistence(timeout: 5))
+            return
+        }
         let more = buttons["more-menu"], isAtRight = more.exists && more.frame.midX > remoteDisplay.frame.midX
         remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: isAtRight ? 0.03 : 0.97, dy: isAtRight ? 0.5 : 0.2)).tap()
         XCTAssertTrue(buttons["Compose Text…"].firstMatch.waitForNonExistence(timeout: 5))
@@ -369,11 +394,11 @@ extension XCUIApplication {
         buttons["close-toolbar-editor"].waitToExist()
     }
 
-    /// Scrolls the toolbar's editor until `element` is on screen.
+    /// Scrolls the toolbar's editor, or the page of it called `title`, until `element` is on screen.
     @discardableResult
-    func scrollEditor(to element: XCUIElement, up: Bool = false, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+    func scrollEditor(to element: XCUIElement, up: Bool = false, in title: String = "Edit Toolbar", file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
         let list = collectionViews.firstMatch.waitToExist()
-        let bar = navigationBars["Edit Toolbar"]
+        let bar = navigationBars[title]
         // A row under the title bar, or partly above the screen, can count as hittable too.
         func isShown() -> Bool { element.exists && element.frame.minY >= bar.frame.maxY && element.isHittable }
         for _ in 0..<40 {

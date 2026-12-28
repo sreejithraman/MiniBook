@@ -19,8 +19,9 @@
   pointer. Tap it to switch between the whole desktop and your last zoom. Where the toolbar has no room for the
   magnifier, pinch the desktop or choose **More → Zoom Presets**. Tap ⌘C and ⌘V below the pad to copy and
   paste on the remote computer. To paste from your iPhone or iPad, tap
-  the clipboard on the toolbar, then **Paste**. The same menu types the computer's **Login Password**
-  or, with **Password…**, one from your password manager.
+  the clipboard on the toolbar, then **Paste**. On an iPhone held upright, choose **More → Paste**, or use
+  **Paste** above the keyboard. **More → Paste Password** types the computer's **Login Password** or, with
+  **Password…**, one from your password manager.
 - **Swipe with three fingers on the trackpad.** On a Mac, left and right move between Spaces, up opens
   Mission Control and down shows the app's windows. An Omarchy desktop has the swipes of Omarchy 4.6:
   right goes to the next workspace, left to the previous one, up drops down the console (Omarchy 4.5
@@ -36,9 +37,9 @@
 - **Reach the keys you use most.** Control, Option and Command, or Ctrl, Alt and Super for Omarchy, are
   on the toolbar. Tap one and it goes with the next key. Your pinned keys follow where there's room.
   **Shortcuts** has the pinned keys that don't fit, F1 to F12 and more keys.
-  More are in **More → Keyboard Shortcuts**, which lists Omarchy's own on an Omarchy desktop.
-- **Choose your own keys.** Touch and hold a pinned key, or choose **More → Edit Toolbar**. Add, remove
-  and reorder them, or tap **Record Shortcut** to make a button of any key combination. The eye shows a
+  More are in **More → All Keyboard Shortcuts**, which lists Omarchy's own on an Omarchy desktop.
+- **Choose your own keys.** Touch and hold a pinned key, or choose **More → Edit Toolbar**. Remove and reorder
+  them, or tap **Add** for more keys and **Record Shortcut**, which makes a button of any key combination. The eye shows a
   preview. Macs,
   Omarchy desktops and other computers each keep their own set, on this device. At the largest text
   sizes holding a key shows its name large, so use More there.
@@ -61,8 +62,8 @@
 - **Find other controls.** Mute Sound, Full Screen and Disconnect are in More. What is already on the
   toolbar or at the top isn't repeated there.
 - **Fold like a laptop.** Type on the Mac keyboard and use the trackpad below the space bar.
-  The switch at the end of the toolbar expands the trackpad or brings back the keys. Tap the computer
-  at the start to check the connection or disconnect. In **Settings → Mac Keyboard**, choose
+  The switch at the end of the toolbar expands the trackpad or brings back the keys. **More** has Disconnect, and
+  Connection while the computer's name isn't at the top. In **Settings → Mac Keyboard**, choose
   whether to preview characters, feel a tap or hear a click as you type.
 - **Unfold for the desktop.** Choose **More → Fit & Hide Controls** to fit the whole Mac, hide the
   keyboard and collapse the floating toolbar. Tap the outward arrows to reopen it. In the column beside

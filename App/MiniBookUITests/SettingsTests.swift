@@ -12,7 +12,22 @@ final class SettingsTests: XCTestCase {
     @MainActor
     func testResetAsksAndPutsTheSettingsBack() {
         let app = XCUIApplication.minibook(extra: ["-MiniBookClipboardMode", "off"])
+        // A toolbar of the person's own, which a reset leaves alone.
+        openStudioMacsToolbarEditor(in: app)
+        let escape = app.element("edit-key.41").waitToExist()
+        escape.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: 28, dy: 0)).tap()
+        app.buttons["Delete"].waitToExist().tap()
+        XCTAssertTrue(escape.waitForNonExistence(timeout: 5))
+        app.buttons["close-toolbar-editor"].tap()
+        app.disconnectSession()
+
         open("Settings", in: app)
+        let clicks = app.switches["keyboard-clicks"]
+        for _ in 0..<6 where !clicks.exists || !clicks.isHittable { app.swipeUp() }
+        let before = clicks.waitToExist().value as? String
+        clicks.switches.firstMatch.tap()
+        XCTAssertNotEqual(clicks.value as? String, before)
+        for _ in 0..<6 where !app.switches["natural-scrolling"].isHittable { app.swipeDown() }
         app.staticTexts["Nothing is shared in either direction, even for computers with Share Clipboard turned on."].waitToExist()
         let reset = app.buttons["reset-settings"]
         for _ in 0..<6 where !reset.exists || !reset.isHittable { app.swipeUp() }
@@ -28,6 +43,24 @@ final class SettingsTests: XCTestCase {
         reset.tap()
         alert.waitToExist().buttons["Reset"].tap()
         XCTAssertTrue(reset.wait(for: \.isEnabled, toEqual: false, timeout: 5))
+        app.titleBarButton("Done").tap()
+
+        open("Settings", in: app)
+        app.staticTexts["Copies from the computer arrive automatically. This device sends only when you paste."].waitToExist()
+        for _ in 0..<6 where !clicks.exists || !clicks.isHittable { app.swipeUp() }
+        XCTAssertEqual(clicks.value as? String, before, "Mac Keyboard is back too")
+        app.titleBarButton("Done").tap()
+        // The computer is still there, with the toolbar as it was made.
+        openStudioMacsToolbarEditor(in: app)
+        app.element("edit-key.43").waitToExist()
+        XCTAssertFalse(app.element("edit-key.41").exists)
+    }
+
+    @MainActor
+    private func openStudioMacsToolbarEditor(in app: XCUIApplication) {
+        app.buttons["computer-Studio Mac"].waitToExist().tap()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        app.openToolbarEditor()
     }
 
     /// Clipboard Sharing in Settings limits each computer's own choice, and gives it back.

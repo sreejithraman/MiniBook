@@ -359,8 +359,7 @@ final class LiveConnectionTests: XCTestCase {
 
         // Device → Mac with the paste control.
         UIPasteboard.general.string = "minibook-device-\(nonce)"
-        app.openPasteMenu()
-        app.pasteItem(.clipboard).tap()
+        app.openPaste(.clipboard).tap()
         app.allowPasteIfAsked()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 clipboard sends"))
         mark("pasted")

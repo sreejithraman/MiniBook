@@ -286,12 +286,11 @@ final class ScreenshotTests: XCTestCase {
         capture("28b-session-paste-menu", autoConnect: true) { app in
             waitForSession(app)
             UIPasteboard.general.string = "Copied on this device"
-            app.openPasteMenu()
+            app.openPaste(.clipboard)
         }
         capture("28c-session-password-entry", autoConnect: true) { app in
             waitForSession(app)
-            app.openPasteMenu()
-            app.pasteItem(.other).tap()
+            app.openPaste(.other).tap()
             app.secureTextFields["password-entry-field"].waitToExist()
         }
     }
@@ -533,13 +532,15 @@ final class ScreenshotTests: XCTestCase {
         }
         capture("46-session-keyboard-shortcuts", autoConnect: true) { app in
             waitForSession(app)
-            app.buttons["more-menu"].waitToExist().tap()
-            app.buttons["Keyboard Shortcuts"].waitToExist().tap()
+            app.openMoreRows()
+            app.tapMoreRow(app.buttons["keyboard-shortcuts"])
+            app.navigationBars["All Keyboard Shortcuts"].waitToExist()
         }
         capture("46b-session-keyboard-shortcuts-omarchy", scenario: "omarchy", autoConnect: true) { app in
             app.element("desktop-zone").waitToExist(30)
-            app.buttons["more-menu"].waitToExist().tap()
-            app.buttons["Keyboard Shortcuts"].waitToExist().tap()
+            app.openMoreRows()
+            app.tapMoreRow(app.buttons["keyboard-shortcuts"])
+            app.navigationBars["All Keyboard Shortcuts"].waitToExist()
         }
     }
 
@@ -626,10 +627,12 @@ final class ScreenshotTests: XCTestCase {
             app.openToolbarEditor()
             app.element("edit-key.41").waitToExist()
             save("90-toolbar-editor\(suffix)")
-            app.scrollEditor(to: app.buttons["add-files"]).tap()
-            XCTAssertTrue(app.buttons["add-files"].waitForNonExistence(timeout: 5))
+            app.buttons["add-to-toolbar"].waitToExist().tap()
+            let files = app.scrollEditor(to: app.buttons["add-files"], in: "Add to Toolbar")
+            files.tap()
+            XCTAssertTrue(files.wait(for: \.isEnabled, toEqual: false, timeout: 5))
             save("91-toolbar-editor-tray\(suffix)")
-            app.scrollEditor(to: app.buttons["record-shortcut"], up: true).tap()
+            app.scrollEditor(to: app.buttons["record-shortcut"], up: true, in: "Add to Toolbar").tap()
             app.element("record-option").waitToExist().tap()
             app.element("record-command").tap()
             // Keys typed by a test do not reach an iPhone Duo's simulator.

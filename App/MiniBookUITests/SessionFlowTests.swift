@@ -456,10 +456,12 @@ final class SessionFlowTests: XCTestCase {
     func testHoldingTheKeyboardRowsButtonGoesToTheMap() {
         let app = XCUIApplication.minibook(scenario: "omarchy", autoConnect: true)
         let keyboard = app.buttons["show-system-keyboard"].waitToExist(30)
-        // The finger takes the panel it lifts from. A narrow toolbar has the map only on the Desktop zone.
-        let workspaces = app.buttons["show-workspaces"]
-        if workspaces.exists { keyboard.press(forDuration: 0.4, thenDragTo: workspaces) } else { app.element("desktop-zone").tap() }
+        // Held, the switch goes on to the desktop's page. The finger takes the panel it lifts from.
+        let start = keyboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.6, thenDragTo: start.withOffset(CGVector(dx: -keyboard.frame.width, dy: 0)), withVelocity: .slow,
+                    thenHoldForDuration: 0.2)
         let map = app.element("workspace-map").waitToExist()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses, 0 clicks"), "\(app.remoteDisplay.value ?? "")")
         app.buttons["hide-panel"].waitToExist().tap()
         XCTAssertTrue(map.waitForNonExistence(timeout: 5))
         keyboard.tap()
@@ -1321,8 +1323,9 @@ final class SessionFlowTests: XCTestCase {
             "-MiniBookFoldOverride", "docked", "-AppleTextDirection", "YES", "-NSForceRightToLeftWritingDirection", "YES"
         ])
         app.remoteDisplay.waitToExist()
-        let connection = app.element("connection-menu").waitToExist()
-        XCTAssertGreaterThan(connection.frame.midX, app.buttons["more-menu"].frame.midX)
+        // The row starts at the right, and the keys do not turn with it.
+        XCTAssertGreaterThan(app.buttons["more-menu"].waitToExist().frame.midX, app.buttons["expand-trackpad"].waitToExist().frame.midX)
+        XCTAssertLessThan(app.element("mac-key-s").waitToExist().frame.midX, app.element("mac-key-f").frame.midX)
         app.element("mac-key-s").waitToExist().tap()
         app.element("mac-key-f").tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “sf”"))
@@ -1441,11 +1444,22 @@ final class SessionFlowTests: XCTestCase {
     }
 
     @MainActor
-    func testTheFoldedConnectionMenuStillWarnsAboutPlainVNC() {
+    func testTheFoldedControlsStillWarnAboutPlainVNC() {
         let app = XCUIApplication.minibook(scenario: "vnc", autoConnect: true, extra: ["-MiniBookFoldOverride", "docked"])
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "Not Secure", timeout: 30))
-        let connection = app.buttons["connection-menu"].waitToExist()
-        XCTAssertTrue((connection.value as? String ?? "").contains("Not Secure"))
+        let more = app.buttons["more-menu"].waitToExist()
+        let title = app.buttons["title-connection"]
+        // Whichever leads to the connection says so.
+        let button = title.exists ? title : more
+        XCTAssertTrue((button.value as? String ?? "").contains("Not Secure"), "\(button.value ?? "")")
+        if title.exists {
+            title.tap()
+        } else {
+            app.openMoreRows()
+            app.tapMoreRow(app.buttons["connection-details"])
+        }
+        let protection = app.element("connection-protection").waitToExist()
+        XCTAssertTrue(protection.label.contains("Not Secure"), protection.label)
     }
 
     @MainActor

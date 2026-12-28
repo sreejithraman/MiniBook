@@ -4,7 +4,8 @@
 import UIKit
 import XCTest
 
-/// The toolbar's Paste menu: this device's clipboard, the computer's own password, or another.
+/// Pasting this device's clipboard, the computer's own password, or another: from the toolbar's Paste menu, or from
+/// More where the toolbar has no room for one.
 ///
 /// The system's password picker is another process's and cannot be driven from here: the field is
 /// typed into instead.
@@ -16,22 +17,35 @@ final class PasteMenuTests: XCTestCase {
     @MainActor
     private func connect(scenario: String? = nil, extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication.minibook(scenario: scenario, autoConnect: true, extra: extra)
-        app.buttons["paste-menu"].waitToExist(30)
+        app.buttons["more-menu"].waitToExist(30)
         return app
     }
 
     @MainActor
-    func testTheMenuHasThreeChoicesAndMoreHasNone() {
+    func testMoreHasThePasswordsAndPasteOnlyWhereTheToolbarHasNone() {
         for scenario in [nil, "omarchy", "vnc"] {
+            let name = scenario ?? "a Mac"
             let app = connect(scenario: scenario)
-            app.openPasteMenu()
-            for (item, title) in [(.clipboard, "Paste"), (.login, "Login Password"), (.other, "Password…")] as [(XCUIApplication.PasteItem, String)] {
-                XCTAssertTrue(app.pasteItem(item).label.hasPrefix(title), "\(app.pasteItem(item).label) on \(scenario ?? "a Mac")")
+            XCTAssertTrue(app.waitForRemoteDisplay(containing: "has keyboard focus"))
+            let isOnToolbar = app.buttons["paste-menu"].exists
+            let passwords = [(.login, "Login Password"), (.other, "Password…")] as [(XCUIApplication.PasteItem, String)]
+            if isOnToolbar {
+                app.openPaste(.clipboard)
+                for (item, title) in [(.clipboard, "Paste")] + passwords {
+                    XCTAssertTrue(app.pasteItem(item).label.hasPrefix(title), "\(app.pasteItem(item).label) on \(name)")
+                }
+                app.closeMore()
+            }
+            app.openMoreRows()
+            app.moreRow(app.buttons["paste-password-menu"])
+            XCTAssertEqual(app.buttons["more-paste"].exists, !isOnToolbar, "Paste is in one place on \(name)")
+            if !isOnToolbar { XCTAssertEqual(app.buttons["more-paste"].label, "Paste") }
+            app.openPasswordsInMore()
+            for (item, title) in passwords {
+                XCTAssertTrue(app.pasteItem(item).label.hasPrefix(title), "\(app.pasteItem(item).label) on \(name)")
             }
             app.closeMore()
-            app.buttons["more-menu"].tap()
-            app.buttons["Compose Text…"].firstMatch.waitToExist()
-            XCTAssertFalse(app.buttons["paste-clipboard"].exists || app.buttons["paste-password-menu"].exists)
+            XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses, 0 clicks"), "\(app.remoteDisplay.value ?? "")")
             app.terminate()
         }
     }
@@ -39,9 +53,9 @@ final class PasteMenuTests: XCTestCase {
     @MainActor
     func testTheLoginPasswordIsTypedAndNotSentAsAClipboard() {
         let app = connect()
-        app.openPasteMenu()
+        let login = app.openPaste(.login)
         XCTAssertTrue(app.pasteItem(.other).isEnabled)
-        app.pasteItem(.login).tap()
+        login.tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 passwords"), "\(app.remoteDisplay.value ?? "")")
         // The session's own tally does not spell a password out.
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “”"))
@@ -52,8 +66,7 @@ final class PasteMenuTests: XCTestCase {
     func testAPasswordEnteredInTheFieldIsSentWithReturnAndTheKeyboardGoesBack() {
         let app = connect()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "has keyboard focus"))
-        app.openPasteMenu()
-        app.pasteItem(.other).tap()
+        app.openPaste(.other).tap()
         let field = app.secureTextFields["password-entry-field"].waitToExist()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "no keyboard focus"))
         XCTAssertFalse(app.buttons["more-menu"].exists, "the field stands in the strip's place")
@@ -63,8 +76,7 @@ final class PasteMenuTests: XCTestCase {
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "has keyboard focus"))
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “”"), "none of it went to the remote display as keys: \(app.remoteDisplay.value ?? "")")
 
-        app.openPasteMenu()
-        app.pasteItem(.other).tap()
+        app.openPaste(.other).tap()
         app.buttons["password-entry-cancel"].waitToExist().tap()
         XCTAssertTrue(field.waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.buttons["more-menu"].waitForExistence(timeout: 5))
@@ -77,16 +89,13 @@ final class PasteMenuTests: XCTestCase {
     func testPasswordsAreInMoreAboveTheKeyboard() {
         let app = connect()
         app.showInputPanel("System Keyboard")
-        app.buttons["more-menu"].waitToExist().tap()
-        app.buttons["Paste Password"].waitToExist().tap()
-        // The items of a submenu lose their identifiers (iOS 27.0 iPad simulator).
-        app.buttons["Login Password"].firstMatch.waitToExist().tap()
+        app.openPasswordsInMore()
+        app.pasteItem(.login).tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 passwords"), "\(app.remoteDisplay.value ?? "")")
 
         // The password field borrows the keyboard, and System Keyboard is still on after it.
-        app.buttons["more-menu"].waitToExist().tap()
-        app.buttons["Paste Password"].waitToExist().tap()
-        app.buttons["Password…"].firstMatch.waitToExist().tap()
+        app.openPasswordsInMore()
+        app.pasteItem(.other).tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "no keyboard focus"))
         app.buttons["password-entry-cancel"].waitToExist().tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "has keyboard focus"))
@@ -101,24 +110,32 @@ final class PasteMenuTests: XCTestCase {
         UIPasteboard.general.items = []
         let app = connect()
         app.waitForTheMacsCopy()
-        app.openPasteMenu()
-        app.pasteItem(.clipboard).tap()
+        app.openPaste(.clipboard).tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 clipboard sends"))
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "has keyboard focus"))
     }
 
-    /// With sharing off MiniBook watches no clipboard, so the menu has to look as it opens.
+    /// With sharing off MiniBook watches no clipboard, so the menu has to look as it opens. More's Paste looks
+    /// when it is chosen, and sends nothing if there is nothing.
     @MainActor
     func testPasteFollowsTheClipboardWithSharingOff() {
         UIPasteboard.general.items = []
         let app = connect(extra: ["-MiniBookClipboardMode", "off"])
-        app.openPasteMenu()
+        let isOnToolbar = app.buttons["paste-menu"].exists
+        let paste = app.openPaste(.clipboard)
+        guard isOnToolbar else {
+            paste.tap()
+            XCTAssertTrue(paste.waitForNonExistence(timeout: 5))
+            XCTAssertTrue(app.waitForRemoteDisplay(containing: "0 clipboard sends"))
+            XCTAssertTrue(app.openPaste(.login).isEnabled)
+            return
+        }
         XCTAssertFalse(app.pasteItem(.clipboard).isEnabled)
         XCTAssertTrue(app.pasteItem(.clipboard).label.contains("No text on the clipboard"), app.pasteItem(.clipboard).label)
         XCTAssertTrue(app.pasteItem(.login).isEnabled)
         app.closeMore()
         UIPasteboard.general.string = "typed"
-        app.openPasteMenu()
+        app.openPaste(.clipboard)
         XCTAssertTrue(app.pasteItem(.clipboard).isEnabled)
         XCTAssertFalse(app.pasteItem(.clipboard).label.contains("No text"))
     }
