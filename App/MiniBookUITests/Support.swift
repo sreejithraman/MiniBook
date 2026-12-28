@@ -75,6 +75,11 @@ extension XCUIApplication {
         element("session-displays").waitToExist()
     }
 
+    /// A row of the displays. What stands under its title is in its label too.
+    func displayRow(_ title: String) -> XCUIElement {
+        element("session-displays").buttons.matching(NSPredicate(format: "label == %@ OR label BEGINSWITH %@", title, title + ", ")).firstMatch
+    }
+
     /// Shows the other display in a window of its own (iPad).
     func openDisplayWindow() {
         openDisplays()

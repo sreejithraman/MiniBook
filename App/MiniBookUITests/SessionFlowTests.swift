@@ -764,7 +764,7 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "zoom"))
         let first = app.remoteDisplay.value as? String ?? ""
         app.openDisplays()
-        app.buttons["External Display"].firstMatch.waitToExist().tap()
+        app.displayRow("External Display").waitToExist().tap()
         // The other display is a different size, so the report changes once it is showing.
         XCTAssertTrue(waitForRemoteDisplayValue(app) { $0 != first }, "the display did not switch")
         let zoom = { (value: String) in value.components(separatedBy: ", ").first { $0.hasPrefix("zoom") } }

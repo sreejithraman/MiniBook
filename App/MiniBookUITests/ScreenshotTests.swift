@@ -529,7 +529,7 @@ final class ScreenshotTests: XCTestCase {
         capture("45-session-view-menu-two-displays", scenario: "two-displays", autoConnect: true) { app in
             waitForSession(app)
             app.openDisplays()
-            app.buttons["Built-in Display"].firstMatch.waitToExist()
+            app.displayRow("Built-in Display").waitToExist()
         }
         capture("46-session-keyboard-shortcuts", autoConnect: true) { app in
             waitForSession(app)

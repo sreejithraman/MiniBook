@@ -79,8 +79,8 @@ final class MacSpacesTests: XCTestCase {
         func isWhole(_ card: XCUIElement) -> Bool { map.frame.insetBy(dx: -1, dy: -1).contains(card.frame) }
         func show(_ display: String) {
             app.openDisplays()
-            app.buttons[display].firstMatch.waitToExist().tap()
-            XCTAssertTrue(app.buttons[display].waitForNonExistence(timeout: 5))
+            app.displayRow(display).waitToExist().tap()
+            XCTAssertTrue(app.element("session-displays").waitForNonExistence(timeout: 5))
             Thread.sleep(forTimeInterval: 1)
         }
         XCTAssertTrue(first.isSelected && app.buttons["space-5"].isSelected && isWhole(first))
