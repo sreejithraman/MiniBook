@@ -10,7 +10,7 @@ final class LibraryDeleteTests: XCTestCase {
     }
 
     /// Where the question shows as a popover (iPad, an open Duo), it points at the saved computer
-    /// being deleted, not at a card under On This Network.
+    /// being deleted, not at a card under Nearby.
     @MainActor
     func testTheDeleteQuestionAppearsAtTheComputerBeingDeleted() throws {
         let app = XCUIApplication.minibook()
