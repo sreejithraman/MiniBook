@@ -58,6 +58,8 @@ public final class TransferQueue {
         public var progress: TransferProgress?
         /// Where a finished download is on this device. `nil` for uploads and until it has finished.
         public var localURL: URL?
+        /// The remote folder an upload goes to. `nil` for downloads, and until the usual folder is known.
+        public var remoteDirectory: String?
 
         public var isActive: Bool { state == .waiting || state == .running }
     }
@@ -131,6 +133,8 @@ public final class TransferQueue {
     /// something for it is not drawn again at every step of progress.
     public private(set) var hasActivity = false
     public private(set) var tally = Tally()
+    /// Transfers failed that nobody has looked at yet. Unlike ``activity`` this does not go by itself.
+    public private(set) var hasUnreviewedFailure = false
     /// How long ``activity`` goes on saying how the transfers ended.
     @ObservationIgnored public var activityLinger: Duration = .seconds(4)
     @ObservationIgnored private var run = Run()
@@ -246,6 +250,12 @@ public final class TransferQueue {
     /// Removes finished, failed and cancelled transfers from the list.
     public func clearCompleted() {
         items.removeAll { !$0.isActive }
+        reviewFailures()
+    }
+
+    /// The list of transfers, with what went wrong, is on screen.
+    public func reviewFailures() {
+        if hasUnreviewedFailure { hasUnreviewedFailure = false }
     }
 
     /// Suspends until nothing is waiting or running. For tests.
@@ -258,7 +268,9 @@ public final class TransferQueue {
 
     private func enqueue(name: String, direction: Item.Direction, work: Work) -> UUID {
         let id = UUID()
-        items.append(Item(id: id, name: name, direction: direction, state: .waiting))
+        var item = Item(id: id, name: name, direction: direction, state: .waiting)
+        if case .upload(_, let directory, _) = work { item.remoteDirectory = directory }
+        items.append(item)
         run.total += 1
         run.directions.insert(direction)
         if transfer != nil {
@@ -279,7 +291,9 @@ public final class TransferQueue {
         if let localURL { items[index].localURL = localURL }
         switch state {
         case .finished: run.finished += 1
-        case .failed: run.failed += 1
+        case .failed:
+            run.failed += 1
+            hasUnreviewedFailure = true
         case .cancelled: run.cancelled += 1
         case .waiting, .running: break
         }
@@ -360,7 +374,14 @@ public final class TransferQueue {
                 switch work {
                 case .upload(let local, let directory, _):
                     let target: String
-                    if let directory { target = directory } else { target = try await transfer.defaultUploadDirectory() }
+                    if let directory {
+                        target = directory
+                    } else if let files = transfer as? any SendFolderResolving {
+                        target = try await files.sendFolder()
+                    } else {
+                        target = try await transfer.defaultUploadDirectory()
+                    }
+                    self?.update(id) { $0.remoteDirectory = target }
                     stream = transfer.upload(from: local, toDirectory: target)
                 case .download(let remotePath, let local):
                     received = local

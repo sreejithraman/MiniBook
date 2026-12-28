@@ -33,6 +33,88 @@ enum FileTransferFailure {
     }
 }
 
+// MARK: - Send destination
+
+/// Where Send Files puts files when the user has not opened a folder to send to.
+public enum SendDestination: Sendable, Hashable {
+    /// Still being looked up.
+    case resolving
+    /// Files go to the folder at this path.
+    case folder(String)
+    /// The usual folder is missing or cannot be written to. `alternative` is another folder that could be
+    /// used, which is the user's to choose: nothing is sent there without asking.
+    case unavailable(wanted: String, alternative: String?)
+}
+
+/// The usual folder for sent files is not there. Sending stops instead of using another folder.
+struct SendFolderUnavailable: LocalizedError, Equatable {
+    var wanted: String
+    var alternative: String?
+
+    var errorDescription: String? {
+        String(localized: "“\(RemoteFolder.name(of: wanted))” isn’t available. Open Files to choose another folder.", bundle: #bundle)
+    }
+}
+
+/// Knows the folder for sent files better than ``FileTransfer/defaultUploadDirectory()``, which falls back
+/// to another one without saying so.
+protocol SendFolderResolving: FileTransfer {
+    /// Throws ``SendFolderUnavailable`` when the usual folder cannot be used.
+    func sendFolder() async throws -> String
+}
+
+public enum RemoteFolder {
+    /// What a folder is called: the last part of its path, or "/" for the root.
+    public static func name(of path: String) -> String {
+        path.split(separator: "/").last.map(String.init) ?? "/"
+    }
+}
+
+/// SFTP over a connection, with the folder that the desktop there keeps its downloads in. A Linux desktop
+/// can have another one than "Downloads", named in its own language or chosen by its user.
+struct SSHFileTransfer: SendFolderResolving {
+    let base: any FileTransfer
+    /// `nil` when the connection's server is not the computer itself.
+    let shell: (any SSHSessionHandle)?
+
+    var canBrowse: Bool { base.canBrowse }
+    func defaultUploadDirectory() async throws -> String { try await base.defaultUploadDirectory() }
+    func list(directory: String) async throws -> [RemoteFileEntry] { try await base.list(directory: directory) }
+    func upload(from localFile: URL, toDirectory remoteDirectory: String) -> AsyncThrowingStream<TransferProgress, any Error> {
+        base.upload(from: localFile, toDirectory: remoteDirectory)
+    }
+    func download(_ remotePath: String, to localFile: URL) -> AsyncThrowingStream<TransferProgress, any Error> {
+        base.download(remotePath, to: localFile)
+    }
+
+    /// Prints "found:" or "missing:" and the folder. `xdg-user-dir` answers with the home folder when none
+    /// is configured, and a Mac has no such command.
+    static let command = #"sh -c 'h=$(cd && pwd); d=$(xdg-user-dir DOWNLOAD 2>/dev/null); if [ -z "$d" ] || [ "${d%/}" = "$h" ]; then d="$h/Downloads"; fi; if [ -d "$d" ] && [ -w "$d" ]; then printf "found:%s" "$d"; else printf "missing:%s" "$d"; fi'"#
+
+    func sendFolder() async throws -> String {
+        if let answer = try? await shell?.run(Self.command) {
+            let text = String(decoding: answer, as: UTF8.self)
+            if let folder = Self.path(in: text, after: "found:") { return folder }
+            if let folder = Self.path(in: text, after: "missing:") {
+                throw SendFolderUnavailable(wanted: folder, alternative: try? await base.defaultUploadDirectory())
+            }
+        }
+        // No answer from a shell: SFTP itself looks for "Downloads", and gives the home folder without one.
+        let folder = try await base.defaultUploadDirectory()
+        guard RemoteFolder.name(of: folder) == "Downloads" else {
+            throw SendFolderUnavailable(wanted: folder == "/" ? "/Downloads" : folder + "/Downloads", alternative: folder)
+        }
+        return folder
+    }
+
+    /// A login shell can print a greeting of its own first.
+    private static func path(in text: String, after marker: String) -> String? {
+        guard let found = text.range(of: marker, options: .backwards) else { return nil }
+        let path = text[found.upperBound...]
+        return path.hasPrefix("/") ? String(path) : nil
+    }
+}
+
 // MARK: - File access
 
 /// Where a session's file transfer comes from, and the way to get one when it has none.
@@ -62,6 +144,10 @@ public final class FileAccessModel {
     public private(set) var state: State = .unavailable(FileAccessModel.notConnected)
     /// The file transfer to use; non-nil exactly when ``state`` is `.ready`.
     public private(set) var transfer: (any FileTransfer)?
+    /// Where Send Files puts files outside the browser. Browsing never changes it.
+    public private(set) var sendDestination: SendDestination = .resolving
+    /// Changes with ``transfer``. A view that shows ``sendDestination`` looks it up again for a new one.
+    public private(set) var transferRevision = 0
     /// Whether ``transfer`` can list folders. Without that, files can be sent (to the transfer's
     /// default folder) but not browsed.
     public var canBrowse: Bool { transfer?.canBrowse ?? false }
@@ -177,8 +263,8 @@ public final class FileAccessModel {
         if previous?.id != computer.id || own?.address != target?.address { closeOwn() }
         isSessionConnected = true
         self.builtIn = builtIn
-        tunnelFiles = tunnel?.makeFileTransfer()
         tunnelShell = computer.tunnelServerIsComputer ? tunnel : nil
+        tunnelFiles = tunnel.map { SSHFileTransfer(base: $0.makeFileTransfer(), shell: tunnelShell) }
         failure = nil
         refresh(transferChanged: true)
     }
@@ -213,6 +299,31 @@ public final class FileAccessModel {
             closeOwn()
             refresh(transferChanged: true)
         }
+    }
+
+    // MARK: Sending
+
+    /// Finds out where Send Files puts files, unless that is known. A folder that was missing is looked for
+    /// again: it can have been made since.
+    public func resolveSendDestination() async {
+        if case .folder = sendDestination { return }
+        guard let transfer else { return }
+        let revision = transferRevision
+        let found: SendDestination
+        do {
+            let folder = if let files = transfer as? any SendFolderResolving {
+                try await files.sendFolder()
+            } else {
+                try await transfer.defaultUploadDirectory()
+            }
+            found = .folder(folder)
+        } catch let error as SendFolderUnavailable {
+            found = .unavailable(wanted: error.wanted, alternative: error.alternative)
+        } catch {
+            found = .unavailable(wanted: "Downloads", alternative: nil)
+        }
+        guard revision == transferRevision, !Task.isCancelled else { return }
+        sendDestination = found
     }
 
     // MARK: Signing in
@@ -263,7 +374,7 @@ public final class FileAccessModel {
             self.signInTask = nil
             switch result {
             case .success(let handle):
-                self.own = (handle, handle.makeFileTransfer(), address)
+                self.own = (handle, SSHFileTransfer(base: handle.makeFileTransfer(), shell: handle), address)
                 self.onSignedIn()
             case .failure(.cancelled):
                 self.wasTurnedDown = true
@@ -346,6 +457,8 @@ public final class FileAccessModel {
         }
         if transferChanged {
             transfer = files
+            transferRevision += 1
+            sendDestination = .resolving
             onTransferChanged?(files)
         }
         if transferChanged, shellChanged {

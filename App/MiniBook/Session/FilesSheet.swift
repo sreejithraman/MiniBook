@@ -11,9 +11,18 @@ import MiniBookKit
 /// File access comes with the session when the back end has it, rides on the SSH tunnel when there
 /// is one, and otherwise needs a separate SSH sign-in, which this sheet offers.
 struct FilesSheet: View {
+    /// What the sheet was opened with.
+    enum Entry {
+        /// A command, such as the one in More: Send Files is offered here too.
+        case command
+        /// The title bar's Files, which has Send Files itself.
+        case browse
+        case transfers
+    }
+
     let session: SessionModel
-    @State private var showsImporter = false
-    @State private var importProblem: String?
+    var entry = Entry.command
+    @State private var sender = FileSender()
     @State private var showsDragHelp = false
 
     private var files: FileAccessModel { session.files }
@@ -35,14 +44,7 @@ struct FilesSheet: View {
         .sheet(isPresented: $showsDragHelp) {
             HelpSheet(topic: .draggingFiles)
         }
-        .fileImporter(isPresented: $showsImporter, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
-            if case .success(let urls) = result { send(urls) }
-        }
-        .alert("Couldn’t Send File", item: $importProblem) { _ in
-            Button("OK", role: .cancel) {}
-        } message: { problem in
-            Text(problem)
-        }
+        .picksFiles(for: sender, sendingWith: session.transfers)
     }
 
     @ViewBuilder
@@ -50,9 +52,15 @@ struct FilesSheet: View {
         switch files.state {
         case .ready:
             if let browser = session.fileBrowser {
-                FileBrowser(session: session, browser: browser, onSend: { showsImporter = true }, onDrop: send, onHelp: { showsDragHelp = true })
+                FileBrowser(
+                    session: session, browser: browser, entry: entry, onSend: { sender.pick(to: $0) },
+                    onDrop: { sender.send($0, to: browser.path, with: session.transfers) }, onHelp: { showsDragHelp = true }
+                )
             } else if !files.canBrowse {
-                SendOnlyFiles(session: session, onSend: { showsImporter = true }, onDrop: send, onHelp: { showsDragHelp = true })
+                SendOnlyFiles(
+                    session: session, onSend: { sender.pick(to: $0) },
+                    onDrop: { sender.send($0, to: nil, with: session.transfers) }, onHelp: { showsDragHelp = true }
+                )
             } else {
                 ProgressView()
             }
@@ -111,28 +119,13 @@ struct FilesSheet: View {
         Button("Turn On SSH…") { session.turnOnSSHForFiles() }
             .accessibilityIdentifier("files-turn-on-ssh")
     }
-
-    /// Queues local files for sending to the folder being shown. Picked and dropped files are only
-    /// readable for a moment, so each is copied aside first; the copy goes when it has been sent.
-    private func send(_ urls: [URL]) {
-        let directory = session.fileBrowser?.path
-        for url in urls {
-            let scoped = url.startAccessingSecurityScopedResource()
-            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            do {
-                session.transfers.upload(try StagedUpload(copying: url), toDirectory: directory)
-            } catch {
-                importProblem = String(localized: "“\(url.lastPathComponent)” couldn’t be read.")
-            }
-        }
-    }
 }
 
 /// Files through Screen Sharing itself: sending works, to the Mac's Downloads folder, but the Mac's
 /// folders cannot be listed. Browsing needs Remote Login, which is offered here.
 private struct SendOnlyFiles: View {
     let session: SessionModel
-    var onSend: () -> Void
+    var onSend: (String) -> Void
     var onDrop: ([URL]) -> Void
     var onHelp: () -> Void
 
@@ -142,10 +135,8 @@ private struct SendOnlyFiles: View {
         List {
             TransferSection(session: session)
             Section {
-                Button("Send Files…", systemImage: "square.and.arrow.up", action: onSend)
-                    .accessibilityIdentifier("files-send")
-            } footer: {
-                Text("Files go to the Downloads folder on “\(session.title)”.")
+                QuickSendRows(session: session, identifier: "files-send", onSend: onSend)
+                    .listRowInsets(EdgeInsets())
             }
             // Without SSH there is nothing to offer here, and an empty section would look broken.
             if files.isSigningIn || files.canSignIn || files.signInFailure != nil {
@@ -204,18 +195,29 @@ private struct DragHelpSection: View {
 
 private struct TransferSection: View {
     let session: SessionModel
+    @State private var isExpanded = true
     @State private var deleteFailure: String?
+
+    /// Those under way first.
+    private var items: [TransferQueue.Item] {
+        let all = session.transfers.items
+        return all.filter(\.isActive) + all.filter { !$0.isActive }
+    }
 
     // Reads the transfers itself so the enclosing list is not redrawn at every progress step.
     var body: some View {
         if !session.transfers.items.isEmpty {
             section
+                // What went wrong is in view, now and as it happens.
+                .onChange(of: session.transfers.hasUnreviewedFailure, initial: true) { _, failed in
+                    if failed { session.transfers.reviewFailures() }
+                }
         }
     }
 
     private var section: some View {
         Section {
-            ForEach(session.transfers.items) { item in
+            ForEach(isExpanded ? items : Array(items.prefix(1))) { item in
                 TransferRow(item: item) {
                     session.transfers.cancel(item.id)
                 } onDelete: {
@@ -228,11 +230,27 @@ private struct TransferSection: View {
             }
         } header: {
             HStack {
-                Text("Transfers")
+                if items.count > 1 {
+                    Button { isExpanded.toggle() } label: {
+                        HStack(spacing: 6) {
+                            Text("Transfers (\(items.count))")
+                            Image(systemName: isExpanded ? "chevron.down" : "chevron.forward").imageScale(.small)
+                        }
+                        .frame(minHeight: 44)
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
+                    .accessibilityIdentifier("transfers-expand")
+                } else {
+                    Text("Transfers")
+                }
                 Spacer()
-                if session.transfers.items.contains(where: { !$0.isActive }) {
-                    Button("Clear") { session.transfers.clearCompleted() }
+                if items.contains(where: { !$0.isActive }) {
+                    Button("Clear Finished") { session.transfers.clearCompleted() }
                         .font(.footnote)
+                        .accessibilityHint("Keeps the files you received")
+                        .accessibilityIdentifier("transfers-clear")
                 }
             }
         }
@@ -247,7 +265,8 @@ private struct TransferSection: View {
 private struct FileBrowser: View {
     let session: SessionModel
     let browser: RemoteFileBrowserModel
-    var onSend: () -> Void
+    let entry: FilesSheet.Entry
+    var onSend: (String) -> Void
     var onDrop: ([URL]) -> Void
     var onHelp: () -> Void
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -255,6 +274,12 @@ private struct FileBrowser: View {
     var body: some View {
         List {
             TransferSection(session: session)
+            if entry == .command {
+                Section {
+                    QuickSendRows(session: session, onSend: onSend)
+                        .listRowInsets(EdgeInsets())
+                }
+            }
             Section {
                 if let message = browser.errorMessage {
                     Label(message, systemImage: "exclamationmark.triangle")
@@ -294,6 +319,7 @@ private struct FileBrowser: View {
             return !urls.isEmpty
         }
         .navigationTitle(browser.breadcrumbs.last?.name ?? String(localized: "Files"))
+        .navigationSubtitle(session.title)
         .toolbarTitleMenu {
             ForEach(browser.breadcrumbs.reversed()) { crumb in
                 Button(crumb.name, systemImage: "folder") { browser.go(to: crumb.path) }
@@ -306,14 +332,25 @@ private struct FileBrowser: View {
                     .accessibilityIdentifier("files-up")
             }
             ToolbarItem(placement: .bottomBar) {
-                Button("Send File", systemImage: "square.and.arrow.up", action: onSend)
-                    .labelStyle(.titleAndIcon)
-                    .accessibilityIdentifier("files-send")
+                // To the folder in view, this once.
+                Button { onSend(browser.path) } label: {
+                    // A bar shows only the icon of a Label.
+                    HStack(spacing: 6) {
+                        Image(systemName: "square.and.arrow.up")
+                        Text("Send to “\(RemoteFolder.name(of: browser.path))”…").lineLimit(1).truncationMode(.middle)
+                    }
+                    .frame(maxWidth: 260)
+                    .padding(.horizontal, 4)
+                }
+                .disabled(browser.path.isEmpty || browser.errorMessage != nil)
+                .accessibilityIdentifier("files-send")
             }
             if session.files.isSignedIn {
                 ToolbarSpacer(.flexible, placement: .bottomBar)
                 ToolbarItem(placement: .bottomBar) {
+                    // It would end what is under way.
                     Button("Sign Out") { session.files.signOut() }
+                        .disabled(session.transfers.hasActiveTransfers)
                 }
             }
         }
@@ -384,25 +421,20 @@ private struct TransferRow: View {
 
     private var row: some View {
         HStack(spacing: 12) {
-            Image(systemName: item.direction == .upload ? "arrow.up.circle" : "arrow.down.circle")
-                .foregroundStyle(.secondary)
+            Image(systemName: item.symbolName)
+                .foregroundStyle(item.hasFailed ? AnyShapeStyle(Color.errorText) : AnyShapeStyle(.secondary))
                 .accessibilityLabel(item.direction == .upload ? "Upload" : "Download")
             VStack(alignment: .leading, spacing: 3) {
                 Text(item.name).lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
-                switch item.state {
-                case .waiting:
-                    Text("Waiting…").font(.footnote).foregroundStyle(.secondary)
-                case .running:
+                Text(verbatim: item.status)
+                    .font(.footnote)
+                    .monospacedDigit()
+                    .foregroundStyle(item.hasFailed ? Color.errorText : Color.supportingText)
+                    .fixedSize(horizontal: false, vertical: true)
+                if item.state == .running {
                     ProgressView(value: item.progress?.fraction)
-                        .accessibilityLabel("Progress")
-                case .finished:
-                    Text(item.direction == .upload ? "Sent" : "Saved to Files")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                case .failed(let message):
-                    Text(message).font(.footnote).foregroundStyle(Color.errorText)
-                case .cancelled:
-                    Text("Cancelled").font(.footnote).foregroundStyle(.secondary)
+                        .tint(.primary)
+                        .accessibilityHidden(true)
                 }
             }
             Spacer(minLength: 0)

@@ -22,6 +22,15 @@ public enum ExternalDisplayMode: String, Sendable, Hashable, CaseIterable {
         }
     }
 
+    /// The same choices where a second window of the app stands in for the monitor.
+    public var windowTitle: String {
+        switch self {
+        case .mirror: String(localized: "Mirror This Window", bundle: #bundle)
+        case .externalOnly: String(localized: "Other Window Only", bundle: #bundle)
+        case .dual: title
+        }
+    }
+
     public var symbolName: String {
         switch self {
         case .mirror: "rectangle.on.rectangle"

@@ -17,6 +17,13 @@ struct SessionScreen: View {
     @Environment(\.launchOptions) private var launchOptions
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var haptics = GestureHaptics()
+    @State private var titlePanel: SessionTitleAction?
+    /// From a panel's opening until it has gone from the screen, which is later than ``titlePanel`` says.
+    @State private var hasTitlePanel = false
+    /// What was chosen in the Files panel. Done once the panel has gone: it could not be presented over it.
+    @State private var filesChoice: FilesMenu.Choice?
+    @State private var filesEntry = FilesSheet.Entry.command
+    @State private var sender = FileSender()
 
     private var showsRemoteDisplay: Bool { session.phase.showsRemoteDisplay }
 
@@ -29,10 +36,7 @@ struct SessionScreen: View {
     }
     /// In landscape on a phone, showing the title and an input panel at once leaves very
     /// little height for the Mac. The title returns as soon as the panel closes.
-    private var hidesTitleBar: Bool {
-        let typing = verticalSizeClass == .compact && session.uiState.inputPanel != .hidden && session.acceptsInput
-        return showsRemoteDisplay && (session.uiState.showsFullScreen || typing)
-    }
+    private var hidesTitleBar: Bool { session.hidesTitleBar(isCompactHeight: verticalSizeClass == .compact) }
     /// The user's full screen with the whole screen to itself: only then are the system's own
     /// overlays and gestures held back. A window has no clock or home indicator to hide, and its
     /// edges are not the screen's.
@@ -41,11 +45,14 @@ struct SessionScreen: View {
     var body: some View {
         NavigationStack {
             content
+                .overlay {
+                    if hasTitlePanel {
+                        TitlePanelShield(holdsKeyboard: !session.uiState.isKeyboardRequested) { titlePanel = nil }.ignoresSafeArea()
+                    }
+                }
                 .navigationTitle(session.title)
-                .navigationSubtitle(showsRemoteDisplay ? session.statusLine : "")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { toolbar }
-                .toolbarTitleMenu { SessionConnectionMenu(session: session) }
                 .toolbarVisibility(hidesTitleBar ? .hidden : .automatic, for: .navigationBar)
                 // The remote display's letterbox is black in either appearance; bars must read on it.
                 .toolbarColorScheme(showsRemoteDisplay ? .dark : nil, for: .navigationBar)
@@ -73,8 +80,25 @@ struct SessionScreen: View {
                 .preferredColorScheme(userColorScheme)
         }
         .sheet(isPresented: Binding(get: { session.uiState.isFilesPresented }, set: { session.setFilesPresented($0) })) {
-            FilesSheet(session: session)
+            FilesSheet(session: session, entry: filesEntry)
                 .preferredColorScheme(userColorScheme)
+        }
+        // Known by the time Files is opened.
+        .task(id: session.files.transferRevision) { await session.files.resolveSendDestination() }
+        .picksFiles(for: sender, sendingWith: session.transfers)
+        .onChange(of: session.uiState.isFilesPresented) { _, isPresented in
+            if !isPresented { filesEntry = .command }
+        }
+        // The controls the panels belong to have gone. More has the same.
+        .onChange(of: hidesTitleBar) { _, hides in
+            if hides { titlePanel = nil }
+        }
+        // A question has fields of its own to type in.
+        .onChange(of: session.prompts.pending?.id) { _, question in
+            if question != nil { titlePanel = nil }
+        }
+        .onChange(of: session.offersDisplays) { _, offers in
+            if !offers, titlePanel == .displays { titlePanel = nil }
         }
         .sheet(item: Binding(get: { session.uiState.presentedTool }, set: { session.setPresentedTool($0) })) { tool in
             Group {
@@ -107,6 +131,8 @@ struct SessionScreen: View {
             session.captureThumbnail()
             ExternalDisplayController.shared.sessionDisappeared(session)
         }
+        // Outside the sheets and the title's panels, which have the computer's colour too.
+        .environment(\.sessionAccent, session.accent)
     }
 
     private var spokenStatus: String {
@@ -132,16 +158,75 @@ struct SessionScreen: View {
             } deck: {
                 InputDeck(session: session)
             }
-            .environment(\.sessionAccent, session.accent)
         case .closed:
             Color.black.ignoresSafeArea()
         }
+    }
+
+    // MARK: Title bar
+
+    @ToolbarContentBuilder
+    private var titleBar: some ToolbarContent {
+        if session.offersDisplays {
+            ToolbarItem(placement: .topBarLeading) {
+                DisplaysTitleButton(session: session) { openPanel(.displays) }
+                    .titlePanel(.displays, shown: $titlePanel, onClose: panelClosed) {
+                        SessionDisplaysView(session: session) { titlePanel = nil }
+                    }
+            }
+        }
+        ToolbarItem(placement: .principal) {
+            SessionTitle(session: session) { openPanel(.connection) }
+                .titlePanel(.connection, shown: $titlePanel, onClose: panelClosed) { ConnectionDetailsView(session: session) }
+        }
+        ToolbarItem(placement: .topBarTrailing) {
+            FilesTitleButton(session: session) { openPanel(.files) }
+                .titlePanel(.files, shown: $titlePanel, onClose: filesPanelClosed) {
+                    FilesMenu(session: session) {
+                        filesChoice = $0
+                        titlePanel = nil
+                    }
+                }
+        }
+    }
+
+    private func openPanel(_ action: SessionTitleAction) {
+        // A press or drag under way ends. A locked modifier stays as it is.
+        session.cancelGestures()
+        hasTitlePanel = true
+        titlePanel = action
+    }
+
+    private func panelClosed() {
+        // Another can have been opened from its own control since.
+        if titlePanel == nil { hasTitlePanel = false }
+    }
+
+    private func filesPanelClosed() {
+        panelClosed()
+        guard let choice = filesChoice else { return }
+        filesChoice = nil
+        switch choice {
+        case .send(let folder): sender.pick(to: folder)
+        case .browse: openFiles(.browse)
+        case .transfers: openFiles(.transfers)
+        case .signIn:
+            // The questions are asked over the sheet. Turning them down leaves the desktop as it is.
+            openFiles(.browse)
+            session.files.signIn()
+        }
+    }
+
+    private func openFiles(_ entry: FilesSheet.Entry) {
+        filesEntry = entry
+        session.setFilesPresented(true)
     }
 
     // MARK: Toolbar
 
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
+        if showsRemoteDisplay { titleBar }
         if session.phase == .connected {
             if session.computer.isDemo {
                 ToolbarItem(placement: .topBarLeading) {
@@ -169,7 +254,7 @@ struct SessionScreen: View {
     }
 }
 
-/// The title's menu belongs to the navigation bar or to the lower pane, depending on the fold.
+/// The menu of the computer's button on the toolbar.
 struct SessionConnectionMenu: View {
     let session: SessionModel
 
