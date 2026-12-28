@@ -637,6 +637,12 @@ public enum SessionCommandCatalog {
         return (context.pinned ?? defaultPins(for: context.desktop)).filter { isAvailable($0, in: context) && !context.isBelow($0) }
     }
 
+    /// What the row under a phone's keys row has: Shift and Paste over either panel, and the others only over the keyboard.
+    public static func sharedKeys(withTrackpad: Bool) -> Set<SessionCommand> {
+        let keys: Set<SessionCommand> = [.key(.escape), .key(.tab), .key(.leftArrow), .key(.rightArrow), .key(.upArrow), .key(.downArrow)]
+        return (withTrackpad ? [] : keys).union([.modifier(.shift), .paste])
+    }
+
     /// Those behind the Shortcuts button.
     public static func foldedCommands(_ plan: ToolbarPlan, in context: SessionCommandContext) -> [SessionCommand] {
         Array(pinnedCommands(in: context).dropFirst(plan.pinnedCount))

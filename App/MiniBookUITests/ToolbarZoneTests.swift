@@ -203,15 +203,18 @@ final class ToolbarZoneTests: XCTestCase {
 
     /// Shortcuts is for pinned keys there is no room for. With none there is no button, whichever panel is up.
     @MainActor
-    private func checkThereIsNoShortcutsButton(pinning pins: String, shows pin: String? = nil, scenario: String? = nil, desktop: String) {
-        let app = connect(scenario: scenario, extra: ["-toolbar.pinned.\(desktop)", pins])
+    private func checkThereIsNoShortcutsButton(pinning pins: String, shows pin: String? = nil, scenario: String? = nil, desktop: String,
+                                               edge: String = "bottom") {
+        let app = connect(scenario: scenario, extra: ["-toolbar.pinned.\(desktop)", pins, "-session.controlsEdge", edge])
         func check(_ place: String) -> CGFloat {
             XCTAssertFalse(app.buttons["pinned-keys"].exists, place)
             let modifiers = ["toolbar-control", "toolbar-option", "toolbar-command"].map { app.element($0).waitToExist().frame }
             // A little under a whole point can be lost in rounding.
-            for frame in modifiers { XCTAssertTrue(frame.width >= 35.5 && frame.height >= 43.5, "\(place) \(frame)") }
+            for frame in modifiers {
+                XCTAssertTrue(min(frame.width, frame.height) >= 35.5 && max(frame.width, frame.height) >= 43.5, "\(place) \(frame)")
+            }
             if let pin { XCTAssertTrue(app.buttons[pin].isHittable, place) }
-            return modifiers[0].minX
+            return edge == "bottom" ? modifiers[0].minX : modifiers[0].midX
         }
         let alone = check("alone")
         app.buttons["show-trackpad"].tap()
@@ -232,6 +235,12 @@ final class ToolbarZoneTests: XCTestCase {
     @MainActor
     func testOnePinnedKeyHasItsOwnButton() {
         checkThereIsNoShortcutsButton(pinning: "(\"key.41\")", shows: "pinned-key.41", desktop: "mac")
+    }
+
+    /// Down the side of a phone, over its trackpad, a full row has about 350 points.
+    @MainActor
+    func testOnePinnedKeyKeepsItsButtonBesideTheTrackpad() {
+        checkThereIsNoShortcutsButton(pinning: "(\"key.41\")", shows: "pinned-key.41", desktop: "mac", edge: "right")
     }
 
     /// The keyboard below the laptop row has these keys itself, and leaves nothing for Shortcuts.

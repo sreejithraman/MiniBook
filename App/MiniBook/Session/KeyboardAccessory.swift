@@ -66,9 +66,11 @@ struct KeyboardAccessoryBar: View {
 
     /// The toolbar's own controls where the toolbar has them, so that they stay under the finger as the panels change.
     private func controls(width: CGFloat) -> some View {
-        let contents = barContents
+        var context = session.commandContext
+        context.commandsBelow.formUnion(SessionCommandCatalog.sharedKeys(withTrackpad: session.uiState.isTrackpadInKeyboard))
+        var contents = barContents
+        contents.pinnedCount = SessionCommandCatalog.pinnedCommands(in: context).count
         let plan = ToolbarPlan.fitting(width, contents: contents)
-        let context = session.commandContext
         return HStack(spacing: 0) {
             desktopZone(contents, plan)
             SessionMoreMenu(session: session, plan: nil).toolbarSlot(vertical: false)
@@ -80,7 +82,7 @@ struct KeyboardAccessoryBar: View {
             if plan.showsModifiers {
                 ForEach(ToolbarModifier.all, id: \.self) { ToolbarModifierButton(session: session, modifier: $0).toolbarSlot(vertical: false) }
             }
-            if plan.showsKeys { shortcutsButton(plan).toolbarSlot(vertical: false) }
+            if plan.showsKeys { shortcutsButton(plan, in: context).toolbarSlot(vertical: false) }
             Spacer(minLength: 0)
             panels
             hideButton.toolbarSlot(vertical: false)
@@ -101,8 +103,8 @@ struct KeyboardAccessoryBar: View {
         PanelSwitch(session: session, isAboveKeyboard: true, isPressed: $isPanelSwitchPressed) { _, _ in true }
     }
 
-    private func shortcutsButton(_ plan: ToolbarPlan) -> some View {
-        PinnedKeysButton(session: session, commands: SessionCommandCatalog.foldedCommands(plan, in: session.commandContext),
+    private func shortcutsButton(_ plan: ToolbarPlan, in context: SessionCommandContext) -> some View {
+        PinnedKeysButton(session: session, commands: SessionCommandCatalog.foldedCommands(plan, in: context),
                          offersModifiers: !plan.showsModifiers, isEnabled: session.acceptsInput)
     }
 
@@ -142,7 +144,7 @@ struct KeyboardAccessoryBar: View {
                     .accessibilityIdentifier("keyboard-key-scroll")
                     .id(session.uiState.accessoryPage)
 
-                if hasPins { shortcutsButton(.collapsed).frame(width: 44) }
+                if hasPins { shortcutsButton(.collapsed, in: session.commandContext).frame(width: 44) }
                 if isWide {
                     panels
                 } else {

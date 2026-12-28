@@ -246,6 +246,27 @@ import Testing
         #expect(toolbar(model) == pins)
     }
 
+    /// The keys a phone's keyboard and trackpad share are not in the row above them too.
+    @Test func aPhonesSharedKeysLeaveNoShortcutsButtonOfTheirOwn() throws {
+        for var context in [mac, omarchy] {
+            let own = try recorded(.k, .leftCommand)
+            context.pinned = [.key(.tab), own, .key(.escape), .modifier(.shift), .key(.upArrow)]
+            context.commandsBelow = Catalog.sharedKeys(withTrackpad: false)
+            #expect(Catalog.pinnedCommands(in: context) == [own])
+            context.commandsBelow = Catalog.sharedKeys(withTrackpad: true)
+            #expect(Catalog.pinnedCommands(in: context) == [.key(.tab), own, .key(.escape), .key(.upArrow)])
+
+            context.pinned = [.key(.tab), .key(.escape)]
+            context.commandsBelow = Catalog.sharedKeys(withTrackpad: false)
+            let contents = ToolbarContents(desktopLength: 118, pinnedCount: Catalog.pinnedCommands(in: context).count)
+            // The row's widths on phones 320, 375 and 402 points across.
+            for length: CGFloat in [308, 363, 390] {
+                let plan = ToolbarPlan.fitting(length, contents: contents)
+                #expect(!plan.showsKeys && plan.showsModifiers && plan.pinnedCount == 0)
+            }
+        }
+    }
+
     @Test func theSameKeysUnderAnotherNameCountAsPinned() async throws {
         let model = try await Fixture().connectedModel()
         defer { model.disconnect() }
