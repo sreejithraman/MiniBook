@@ -170,16 +170,16 @@ struct SessionScreen: View {
     private var titleBar: some ToolbarContent {
         if session.offersDisplays {
             ToolbarItem(placement: .topBarLeading) {
-                DisplaysTitleButton(session: session) { press(.displays) }
+                DisplaysTitleButton(session: session) { openPanel(.displays) }
                     .titlePanel(.displays, in: $titlePanels, isSheet: showsPanelsAsSheets, taps: titlePanelTaps, onSwitch: openPanel, onClose: panelClosed) { panel(.displays) }
             }
         }
         ToolbarItem(placement: .principal) {
-            SessionTitle(session: session) { press(.connection) }
+            SessionTitle(session: session) { openPanel(.connection) }
                 .titlePanel(.connection, in: $titlePanels, isSheet: showsPanelsAsSheets, taps: titlePanelTaps, onSwitch: openPanel, onClose: panelClosed) { panel(.connection) }
         }
         ToolbarItem(placement: .topBarTrailing) {
-            FilesTitleButton(session: session) { press(.files) }
+            FilesTitleButton(session: session) { openPanel(.files) }
                 .titlePanel(.files, in: $titlePanels, isSheet: showsPanelsAsSheets, taps: titlePanelTaps, onSwitch: openPanel, onClose: panelClosed) { panel(.files) }
         }
     }
@@ -191,10 +191,6 @@ struct SessionScreen: View {
         case .connection: ConnectionDetailsView(session: session, statistics: session.statisticsSource)
         case .files: FilesMenu(session: session) { titlePanels.close(choosing: $0) }
         }
-    }
-
-    private func press(_ action: SessionTitleAction) {
-        if !titlePanelTaps.isAnswered(action) { openPanel(action) }
     }
 
     private var titleActions: Set<SessionTitleAction> { session.titleActions(isCompactHeight: verticalSizeClass == .compact) }

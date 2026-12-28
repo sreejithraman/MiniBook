@@ -120,10 +120,10 @@ final class TitlePanelTaps {
     private struct Control { weak var view: UIView? }
     @ObservationIgnored private var controls: [SessionTitleAction: Control] = [:]
     @ObservationIgnored private weak var watcher: TouchWatcher?
-    @ObservationIgnored private var answered: (action: SessionTitleAction, at: TimeInterval)?
     private(set) var comingUp: SessionTitleAction?
 
     func open(_ action: SessionTitleAction) {
+        watcher?.end = nil
         if comingUp == nil { comingUp = action }
     }
 
@@ -141,21 +141,11 @@ final class TitlePanelTaps {
 
     func presents(_ action: SessionTitleAction, shown: SessionTitleAction?) -> Bool { (comingUp ?? shown) == action }
 
-    /// Asked once for each press. True for UIKit's own press of the control that a tap has already been answered for: the
-    /// panel can have been closed since. That press can also never come, so one after a new touch or three seconds later is another.
-    func isAnswered(_ action: SessionTitleAction) -> Bool {
-        watcher?.end = nil
-        guard let last = answered else { return false }
-        answered = nil
-        return last.action == action && ProcessInfo.processInfo.systemUptime - last.at < 3
-    }
-
     fileprivate func add(_ view: UIView, for action: SessionTitleAction) {
         controls[action] = Control(view: view)
         guard let window = view.window, watcher?.view !== window else { return }
         watcher.map { $0.view?.removeGestureRecognizer($0) }
         let watcher = TouchWatcher()
-        watcher.began = { [weak self] in self?.answered = nil }
         window.addGestureRecognizer(watcher)
         self.watcher = watcher
     }
@@ -168,7 +158,7 @@ final class TitlePanelTaps {
         watcher = nil
     }
 
-    /// Asked once for each tap.
+    /// Asked once for each tap. The app answers it from here on: UIKit's own press of the control does not follow.
     fileprivate func takeControl() -> SessionTitleAction? {
         guard let watcher, let point = watcher.end else { return nil }
         watcher.end = nil
@@ -178,14 +168,17 @@ final class TitlePanelTaps {
             // As far as a finger reaches a small control.
             return frame.insetBy(dx: min(0, (frame.width - 44) / 2), dy: min(0, (frame.height - 44) / 2)).contains(point)
         }?.key
-        answered = tapped.map { ($0, ProcessInfo.processInfo.systemUptime) }
+        if let tapped, let view = controls[tapped]?.view {
+            watcher.cancelPress(of: view, apartFrom: controls.filter { $0.key != tapped }.compactMap(\.value.view))
+        }
         return tapped
     }
 
     /// Sees where a touch beside what is presented ends, and leaves it to whoever else wants it.
     fileprivate final class TouchWatcher: UIGestureRecognizer {
         var end: CGPoint?
-        var began: () -> Void = {}
+        /// What the touch could still become.
+        private let recognizers = NSHashTable<UIGestureRecognizer>.weakObjects()
 
         init() {
             super.init(target: nil, action: nil)
@@ -195,17 +188,31 @@ final class TitlePanelTaps {
 
         override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
             end = nil
-            began()
+            recognizers.removeAllObjects()
         }
 
         override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
-            if let point = touches.first?.location(in: nil), event.allTouches?.count == 1, !isOnPanel(point) { end = point }
+            if let point = touches.first?.location(in: nil), event.allTouches?.count == 1, !isOnPanel(point) {
+                end = point
+                for recognizer in touches.first?.gestureRecognizers ?? [] where recognizer !== self { recognizers.add(recognizer) }
+            }
             state = .failed
         }
 
         override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { state = .failed }
         override func canPrevent(_ other: UIGestureRecognizer) -> Bool { false }
         override func canBePrevented(by other: UIGestureRecognizer) -> Bool { false }
+
+        /// The control's recognizer has seen the tap, and can still be waiting for the panel to go before it presses. Only its
+        /// own: one that also serves another control, the window or the desktop is left alone.
+        func cancelPress(of control: UIView, apartFrom others: [UIView]) {
+            for recognizer in recognizers.allObjects where recognizer.isEnabled && recognizer.state == .ended {
+                guard let view = recognizer.view, control.isDescendant(of: view), !others.contains(where: { $0.isDescendant(of: view) }) else { continue }
+                recognizer.isEnabled = false
+                recognizer.isEnabled = true
+            }
+            recognizers.removeAllObjects()
+        }
 
         /// Displays and Files cover the middle title.
         private func isOnPanel(_ point: CGPoint) -> Bool {
