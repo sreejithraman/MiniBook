@@ -1,0 +1,130 @@
+// Copyright © 2026 Sree Raman
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import XCTest
+
+/// Keys stay on this device while a panel of the title bar is open, and while the sheet or the picker it leads
+/// to is, whether or not the iOS keyboard is up. Afterwards the desktop has them again.
+final class TitlePanelInputTests: XCTestCase {
+    override func setUp() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+    }
+
+    @MainActor
+    func testPanelsKeepAHardwareKeyboardsKeys() throws {
+        let app = try connect(showsKeyboard: false)
+        try checkPanels(in: app, showsKeyboard: false)
+    }
+
+    @MainActor
+    func testPanelsOverTheKeyboardKeepItsKeysAndLeaveItUp() throws {
+        let app = try connect(showsKeyboard: true)
+        try checkPanels(in: app, showsKeyboard: true)
+    }
+
+    @MainActor
+    func testTheFilesSheetAndPickerKeepTheKeys() throws {
+        for showsKeyboard in [false, true] {
+            let app = try connect(showsKeyboard: showsKeyboard)
+            let sent = tally(app)
+            app.buttons["title-files"].tap()
+            app.buttons["files-browse"].waitToExist().tap()
+            app.element("file-Documents").waitToExist()
+            pressKeys(in: app)
+            app.buttons["Done"].tap()
+            XCTAssertTrue(app.buttons["Done"].waitForNonExistence(timeout: 5))
+            XCTAssertEqual(tally(app), sent)
+            expectKeysReachTheDesktop(app, showsKeyboard: showsKeyboard)
+
+            let sentLater = tally(app)
+            app.buttons["title-files"].tap()
+            app.buttons["files-quick-send"].waitToExist().tap()
+            let cancel = app.buttons["Cancel"].firstMatch.waitToExist()
+            pressKeys(in: app)
+            cancel.tap()
+            XCTAssertTrue(cancel.waitForNonExistence(timeout: 5))
+            XCTAssertEqual(tally(app), sentLater)
+            expectKeysReachTheDesktop(app, showsKeyboard: showsKeyboard)
+            app.terminate()
+        }
+    }
+
+    // MARK: Steps
+
+    @MainActor
+    private func connect(showsKeyboard: Bool) throws -> XCUIApplication {
+        let app = XCUIApplication.minibook(scenario: "two-displays", autoConnect: true)
+        app.remoteDisplay.waitToExist()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        try app.requireHardwareKeys()
+        if showsKeyboard {
+            app.showInputPanel("System Keyboard")
+            app.buttons["accessory-dismiss"].waitToExist()
+        }
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "has keyboard focus"))
+        // The simulators can lose the first one.
+        for _ in 0..<3 where typed(app).isEmpty {
+            app.typeKey("b", modifierFlags: [])
+            _ = app.waitForRemoteDisplay(containing: "typed “b", timeout: 10)
+        }
+        XCTAssertFalse(typed(app).isEmpty, "no hardware key reached the remote display")
+        return app
+    }
+
+    @MainActor
+    private func checkPanels(in app: XCUIApplication, showsKeyboard: Bool) throws {
+        for (button, content) in [("title-connection", "connection-details-view"), ("title-displays", "display-1"), ("title-files", "files-menu")] {
+            let sent = tally(app)
+            app.buttons[button].waitToExist().tap()
+            let panel = app.element(content).waitToExist()
+            if showsKeyboard {
+                XCTAssertTrue(app.buttons["accessory-dismiss"].exists, "the keyboard stays")
+                let key = app.keyboards.keys["a"].firstMatch
+                if key.exists, key.isHittable { key.tap() }
+                // The bar over the keyboard is part of it.
+                let escape = app.buttons["Escape"].firstMatch
+                if escape.exists, escape.isHittable { escape.tap() }
+            }
+            pressKeys(in: app)
+            XCTAssertTrue(panel.exists, "\(button) stays open")
+            app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.45)).tap()
+            XCTAssertTrue(panel.waitForNonExistence(timeout: 5), "\(button) closes")
+            XCTAssertEqual(tally(app), sent, button)
+            expectKeysReachTheDesktop(app, showsKeyboard: showsKeyboard)
+        }
+    }
+
+    /// Characters, a chord, a paste and the keys that move through controls. Return and Space first: with nothing
+    /// focused they choose nothing.
+    @MainActor
+    private func pressKeys(in app: XCUIApplication) {
+        for key in ["a", " ", "\r"] { app.typeKey(key, modifierFlags: []) }
+        app.typeKey("c", modifierFlags: .command)
+        app.typeKey("v", modifierFlags: .command)
+        app.typeKey("q", modifierFlags: [.control, .shift])
+        for key in [XCUIKeyboardKey.delete, .downArrow, .upArrow] { app.typeKey(key, modifierFlags: []) }
+    }
+
+    /// Without the status and zoom, which are not input.
+    @MainActor
+    private func tally(_ app: XCUIApplication) -> String {
+        let value = app.remoteDisplay.value as? String ?? ""
+        return value.range(of: "typed ").map { String(value[$0.lowerBound...]) }?.replacing(/, (has|no) keyboard focus.*/, with: "") ?? value
+    }
+
+    @MainActor
+    private func typed(_ app: XCUIApplication) -> String {
+        (app.remoteDisplay.value as? String)?.firstMatch(of: /typed “([^”]*)”/).map { String($0.1) } ?? ""
+    }
+
+    /// A plain key arrives as itself: no modifier is still down there.
+    @MainActor
+    private func expectKeysReachTheDesktop(_ app: XCUIApplication, showsKeyboard: Bool, line: UInt = #line) {
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "has keyboard focus"), "\(app.remoteDisplay.value ?? "")", line: line)
+        if showsKeyboard { XCTAssertTrue(app.buttons["accessory-dismiss"].waitForExistence(timeout: 5), "the keyboard is back", line: line) }
+        let before = typed(app)
+        app.typeKey("z", modifierFlags: [])
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “\(before)z”"), "\(app.remoteDisplay.value ?? "")", line: line)
+    }
+}

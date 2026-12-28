@@ -62,6 +62,7 @@ private struct InputCaptureHost: UIViewRepresentable {
         // Read so that this view is refreshed when the status changes; the value itself is computed
         // on demand in the view.
         _ = capture.session.statusLine
+        view.keepsKeysHere = capture.session.controls.hasFocus
         // After this update, not inside it: showing or hiding the keyboard makes UIKit move its
         // keyboard-tracking layout at once, which re-renders SwiftUI from within this update. On
         // iOS 27.1 (iPhone Duo) that re-entry traps the view graph in a cycle and the app freezes
@@ -111,6 +112,17 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
         }
     }
     private var trackpadElements: [UIAccessibilityElement]?
+    /// A control of this app is open over the session. The iOS keyboard can still be up, with its bar and the
+    /// trackpad in its place, which nothing over the session covers.
+    var keepsKeysHere = false {
+        didSet {
+            accessory?.isUserInteractionEnabled = !keepsKeysHere
+            trackpadInput?.isUserInteractionEnabled = !keepsKeysHere
+        }
+    }
+    /// New keys, text and pastes must not reach the computer. The key-up of what was down before still does.
+    var refusesKeys: Bool { surface == .stage && (session?.controls.hasFocus == true || isCovered) }
+    private var closedPanelWithEscape = false
     private var touchIDs: [UITouch: Int] = [:]
     private var nextTouchID = 0
     private var wantsKeyboardFocus = false
@@ -391,6 +403,18 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
 
     private func handle(_ press: UIPress, isDown: Bool) -> Bool {
         guard surface == .stage, let session, session.acceptsInput, let key = press.key else { return false }
+        if key.keyCode == .keyboardEscape, isDown ? session.controls.isLocalPanelOpen : closedPanelWithEscape {
+            // Its key-up is not for the computer either, nor for UIKit, which would end the typing.
+            closedPanelWithEscape = isDown
+            if isDown { session.controls.escapeLocalPanel() }
+            return true
+        }
+        if refusesKeys {
+            if !isDown { session.keyUp(KeyCode(rawValue: UInt16(truncatingIfNeeded: key.keyCode.rawValue)), source: .hardware) }
+            // UIKit makes text of what it is passed, a moment later: the panel could have gone by then. It only needs
+            // the keys that move between controls.
+            return ![.keyboardTab, .keyboardUpArrow, .keyboardDownArrow, .keyboardLeftArrow, .keyboardRightArrow].contains(key.keyCode)
+        }
         // ⌃⌥⌘ with one of the app's letters is this app's menu command, not for the remote machine.
         if AppShortcut.isAppShortcut(key) {
             if isDown { AppShortcut.perform(key, in: session) }
@@ -452,13 +476,13 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
 
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
         if action == #selector(paste(_:)) {
-            return surface == .stage && session?.acceptsInput == true
+            return surface == .stage && session?.acceptsInput == true && !refusesKeys
         }
         return super.canPerformAction(action, withSender: sender)
     }
 
     override func paste(_ sender: Any?) {
-        guard surface == .stage, let session else { return }
+        guard surface == .stage, let session, !refusesKeys else { return }
         guard session.routesHardwarePaste else {
             // Clipboard sharing is off: ⌘V reaches the remote machine as keys and pastes what it has.
             session.pasteFromHardwareKeyboard(nil, changeCount: nil)
@@ -620,6 +644,7 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
     override var inputAccessoryView: UIView? {
         guard showsSoftwareKeyboard, surface == .stage, let session else { return nil }
         if accessory == nil { accessory = KeyboardAccessoryStack(session: session, hasRow: hasKeyRow, hasSharedKeys: isCompact) }
+        accessory?.isUserInteractionEnabled = !keepsKeysHere
         return accessory
     }
 
@@ -630,6 +655,7 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
     var hasText: Bool { true }
 
     func insertText(_ text: String) {
+        guard !refusesKeys else { return }
         // A hardware key already went out as a key event; if the system delivers its text as well,
         // typing it again would double every character.
         if let last = lastHardwareText, last.hash == text.hashValue, ProcessInfo.processInfo.systemUptime - last.time < 0.05 {
@@ -641,6 +667,7 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
     }
 
     func deleteBackward() {
+        guard !refusesKeys else { return }
         send(placeholder.delete())
     }
 

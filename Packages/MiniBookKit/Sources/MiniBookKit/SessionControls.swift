@@ -45,8 +45,16 @@ public final class SessionControls {
     /// Of the pane below the fold, folded like a laptop.
     public var deckHeight: CGFloat?
 
+    /// One of the title bar's panels is open, over the iOS keyboard if that is up, or the picker it led to, until
+    /// that has gone.
+    public fileprivate(set) var isLocalPanelOpen = false
+    @ObservationIgnored fileprivate var onEscape: () -> Void = {}
+
     /// A control of this app has the keyboard: keys must not reach the computer.
-    public var hasFocus: Bool { isMoreOpen }
+    public var hasFocus: Bool { isMoreOpen || isLocalPanelOpen }
+
+    /// Escape, where the iOS keyboard stays up and the panel does not get it.
+    public func escapeLocalPanel() { onEscape() }
 
     /// What the title bar offers now.
     public var titleCommands: Set<SessionCommand> { isTitleHidden ? [] : titleOffers }
@@ -73,12 +81,21 @@ public final class SessionControls {
 extension SessionModel {
     public var controls: SessionControls { SessionControls.of(self) }
 
-    /// Nothing but More may answer keys while it is open, so a modifier held on a hardware keyboard is let go
+    /// Nothing but More may answer keys while it is open, so a key held on a hardware keyboard is let go
     /// of first: its key-up goes to More. Those chosen on screen stay for the next key.
     public func openMore(fromKeysRow: Bool = false) {
         guard !controls.isMoreOpen, phase.showsRemoteDisplay else { return }
-        synchronizeHardwareModifiers([])
+        letGoOfHardwareKeys()
         controls.openMore(fromKeysRow: fromKeysRow)
+    }
+
+    /// Keys stay on this device while a panel of the title bar is open, also those of the iOS keyboard, which
+    /// stays where it is.
+    public func setLocalPanelOpen(_ isOpen: Bool, onEscape: @escaping () -> Void = {}) {
+        controls.onEscape = onEscape
+        guard controls.isLocalPanelOpen != isOpen else { return }
+        if isOpen { letGoOfHardwareKeys() }
+        controls.isLocalPanelOpen = isOpen
     }
 
     /// Not Secure has to stay in sight. The title says so while it shows.

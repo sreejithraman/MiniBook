@@ -209,12 +209,17 @@ public struct KeyboardState: Sendable, Hashable {
     ///
     /// ``latchedModifiers`` and caps lock are left alone; ``ModifierLatch/releaseAll()`` releases
     /// the latch's own keys.
-    public mutating func releaseAll() -> [InputEvent] {
+    public mutating func releaseAll() -> [InputEvent] { releaseAll { _ in true } }
+
+    /// The same for one keyboard, whose key-ups will go elsewhere.
+    public mutating func releaseAll(from source: Source) -> [InputEvent] { releaseAll { $0 == source } }
+
+    private mutating func releaseAll(where matches: (Source) -> Bool) -> [InputEvent] {
         var events: [InputEvent] = []
         for modifierPass in [false, true] {
             var index = presses.count - 1
             while index >= 0 {
-                if (presses[index].key.modifier != nil) == modifierPass {
+                if (presses[index].key.modifier != nil) == modifierPass, matches(presses[index].source) {
                     events += release(at: index)
                 }
                 index -= 1

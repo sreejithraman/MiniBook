@@ -34,7 +34,7 @@ extension InputCaptureView: UITextInput {
     }
 
     func replace(_ range: UITextRange, withText text: String) {
-        guard let range = current(range) else { return }
+        guard !refusesKeys, let range = current(range) else { return }
         let completes = range == placeholder.markedRange
         // Dictation adds words, and never swaps the last one without saying which.
         guard let edit = placeholder.replace(range, with: text, corrects: textInputMode?.primaryLanguage != "dictation") else { return }
@@ -52,6 +52,7 @@ extension InputCaptureView: UITextInput {
         set {}
     }
     func setMarkedText(_ markedText: String?, selectedRange: NSRange) {
+        guard !refusesKeys else { return }
         let text = markedText ?? ""
         if !text.isEmpty { session?.beginComposingText() }
         let selection = Range(selectedRange, in: text).map { text.distance(from: text.startIndex, to: $0.lowerBound)..<text.distance(from: text.startIndex, to: $0.upperBound) }

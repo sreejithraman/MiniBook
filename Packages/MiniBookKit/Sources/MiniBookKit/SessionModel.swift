@@ -4378,6 +4378,13 @@ public final class SessionModel: Identifiable {
         sendKeyPresses(keyboard.synchronize(flags: flags))
     }
 
+    /// Something of this app takes the keyboard next, and with it the key-ups. What an input method was
+    /// composing goes first, as when the keyboard leaves. Modifiers chosen on screen stay for the next key.
+    func letGoOfHardwareKeys() {
+        commitMarkedText()
+        sendKeyPresses(keyboard.releaseAll(from: .hardware))
+    }
+
     /// Whether any key is held right now (on screen or hardware).
     public var hasHeldKeys: Bool { !keyboard.isEmpty }
 

@@ -41,6 +41,43 @@ import Testing
         #expect(session.receivedInput.compactMap(\.key).map(\.key) == [.leftCommand, .leftCommand])
     }
 
+    /// The title's panels, More and the picker take the keyboard: nothing may stay down, or repeat, on the computer.
+    @Test(arguments: [false, true]) func aHeldKeyIsLetGoOfAsAPanelOpens(opensMore: Bool) async throws {
+        let fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        let session = try #require(fixture.backend.sessions.first)
+        model.tapModifier(.option)
+        model.keyDown(.leftShift, source: .hardware)
+        model.keyDown(.a, characters: "A", charactersIgnoringModifiers: "a", source: .hardware)
+        if opensMore { model.openMore() } else { model.setLocalPanelOpen(true) }
+        #expect(model.controls.hasFocus && !model.hasHeldKeys)
+        try await waitUntil { session.receivedInput.compactMap(\.key).filter { $0.phase == .up }.map(\.key).contains(.leftShift) }
+        let count = session.receivedInput.count
+        // Their own key-ups can still come.
+        model.keyUp(.a, source: .hardware)
+        model.keyUp(.leftShift, source: .hardware)
+        try await Task.sleep(for: KeyboardState.repeatDelay * 2)
+        #expect(session.receivedInput.count == count)
+    }
+
+    @Test func escapeClosesATitlePanelAndOpeningItSendsNothing() async throws {
+        let fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        let session = try #require(fixture.backend.sessions.first)
+        model.tapModifier(.option)
+        try await settle()
+        let count = session.receivedInput.count
+        model.setLocalPanelOpen(true) { model.setLocalPanelOpen(false) }
+        #expect(model.controls.isLocalPanelOpen && model.controls.hasFocus)
+        model.controls.escapeLocalPanel()
+        #expect(!model.controls.hasFocus)
+        try await settle()
+        #expect(session.receivedInput.count == count)
+        #expect(model.uiState.modifiers.state(of: .option, side: .left) == .oneShot, "it stays for the next key")
+    }
+
     @Test func moreHasTheConnectionOnlyWhileTheTitleIsHidden() async throws {
         let model = try await Fixture().connectedModel()
         defer { model.disconnect() }

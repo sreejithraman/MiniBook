@@ -47,7 +47,7 @@ struct SessionScreen: View {
             content
                 .overlay {
                     if hasTitlePanel {
-                        TitlePanelShield(holdsKeyboard: !session.uiState.isKeyboardRequested) { titlePanel = nil }.ignoresSafeArea()
+                        TitlePanelShield(holdsKeyboard: false) { titlePanel = nil }.ignoresSafeArea()
                     }
                 }
                 .navigationTitle(session.title)
@@ -89,6 +89,8 @@ struct SessionScreen: View {
         .onChange(of: session.uiState.isFilesPresented) { _, isPresented in
             if !isPresented { filesEntry = .command }
         }
+        // Keys stay here from the panel to the picker it leads to.
+        .onChange(of: hasTitlePanel || sender.isPicking) { _, isOpen in session.setLocalPanelOpen(isOpen) { titlePanel = nil } }
         // The controls the panels belong to have gone. More has the same.
         .onChange(of: hidesTitleBar) { _, hides in
             if hides { titlePanel = nil }
@@ -126,6 +128,7 @@ struct SessionScreen: View {
         }
         .onDisappear {
             UIApplication.shared.isIdleTimerDisabled = false
+            session.setLocalPanelOpen(false)
             // The session stays open behind the library: nothing may stay pressed meanwhile. (App
             // lifecycle events reach every session from `SessionLifecycle`.)
             session.releaseAllInput()

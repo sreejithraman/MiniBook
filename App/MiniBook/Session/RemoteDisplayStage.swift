@@ -144,7 +144,8 @@ struct RemoteDisplayStage: View {
                     session: session,
                     surface: .stage,
                     takesKeyboard: session.phase == .connected && !session.isShowingEarlierPicture && session.prompts.pending == nil
-                        && !session.uiState.isPasswordEntryPresented && session.uiState.presentedTool == nil,
+                        && !session.uiState.isPasswordEntryPresented && session.uiState.presentedTool == nil
+                        && !session.uiState.isFilesPresented,
                     showsKeyboard: session.uiState.isKeyboardRequested,
                     showsTrackpad: session.uiState.isTrackpadInKeyboard,
                     accessibilityLabel: String(localized: "Remote Display, \(session.selectedDisplay?.name ?? session.title)"),
