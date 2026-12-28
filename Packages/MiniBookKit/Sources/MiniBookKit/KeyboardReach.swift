@@ -90,6 +90,18 @@ extension DeckLayout {
         return height >= 200 ? height : min(200, panelHeight(availableHeight: availableHeight))
     }
 
+    /// The button that opens the whole page, where only a short one fits.
+    public static let fullPageButton = ViewSize(width: 112, height: MacMapLayout.target)
+
+    /// In the upper right corner of the trackpad under the page, which goes around it.
+    public static func fullPageButton(in trackpad: ViewRect) -> ViewRect {
+        ViewRect(x: trackpad.maxX - fullPageButton.width, y: trackpad.y, width: fullPageButton.width, height: fullPageButton.height)
+    }
+
+    public static var fullPageNotch: ViewSize {
+        ViewSize(width: fullPageButton.width + WorkspaceMapLayout.rowSpacing, height: fullPageButton.height + WorkspaceMapLayout.rowSpacing)
+    }
+
     /// What is left for a Mac's Spaces and apps above the page's keys and the least trackpad: for a row of each, big
     /// enough to tap. `nil` where it is not.
     public static func compactAppsHeight(inDeckOf height: Double) -> Double? {

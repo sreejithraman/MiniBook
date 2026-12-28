@@ -120,8 +120,13 @@ final class KeyboardSwapTests: XCTestCase {
         // Only an iPhone with a Home button is lower.
         let bottom = window.height > 700 ? 34 : 0
         app.terminate()
-        let saved = "((\(Int(window.width)),\(Int(window.height)),\(bottom),\(Double(window.maxY - shift) + 64)))"
-        let next = try launch(["-session.keyboardReaches", saved])
+        // Not the height it would have by itself, so that it shows which one it goes by.
+        let kept = Double(window.maxY - shift) + 64
+        let other = try launch(.keyboardReach(kept - 24, in: window.size, bottom: bottom))
+        try requireUpright(other)
+        XCTAssertEqual(try places(other)["modifier-shift"] ?? 0, shift + 24, accuracy: 1, "the saved height is not used")
+        other.terminate()
+        let next = try launch(.keyboardReach(kept, in: window.size, bottom: bottom))
         try requireUpright(next)
         let start = try places(next)
         try showKeyboard(next)
@@ -184,6 +189,7 @@ final class KeyboardSwapTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(min(element.frame.width, element.frame.height), 43.9, id)
         }
         XCTAssertGreaterThanOrEqual(app.element("deck-trackpad").frame.height, 95.9)
+        XCTAssertEqual(app.buttons["full-page"].exists, size.height < 700, "only where the whole page does not fit")
         // Every Space can be reached, a page at a time.
         let map = app.scrollViews.containing(.button, identifier: "space-1").firstMatch, last = app.buttons["space-8"]
         for _ in 0..<8 where !(last.exists && map.frame.insetBy(dx: -1, dy: -1).contains(last.frame)) { map.swipeLeft(velocity: .slow) }
@@ -202,5 +208,14 @@ final class KeyboardSwapTests: XCTestCase {
         XCTAssertTrue(workspace.wait(for: \.isHittable, toEqual: true, timeout: 5))
         XCTAssertGreaterThanOrEqual(app.element("deck-trackpad").frame.height, 95.9)
         try checkPage("workspaces", app, showing: app.element("workspace-map").exists ? "workspace-map" : "workspace-strip")
+    }
+}
+
+extension [String] {
+    /// Launches with a keyboard's height saved for this window. As XML it has numbers, which the other form of a
+    /// property list has not.
+    static func keyboardReach(_ reach: Double, in window: CGSize, bottom: Int) -> [String] {
+        let numbers = [Double(window.width), Double(window.height), Double(bottom), reach].map { "<real>\($0)</real>" }.joined()
+        return ["-session.keyboardReaches", "<array><array>\(numbers)</array></array>"]
     }
 }

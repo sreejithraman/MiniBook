@@ -149,10 +149,16 @@ struct SharedPadPaste: View {
 }
 
 /// Hands a stroke that began on a control to the trackpad under it.
-private struct PadStroke: UIGestureRecognizerRepresentable {
+struct PadStroke: UIGestureRecognizerRepresentable {
+    /// A SwiftUI button never lets go of a finger, so a stroke from one goes on beside it.
+    var isBesideButton = false
     let send: ([TouchSample]) -> Void
 
-    func makeUIGestureRecognizer(context: Context) -> Recognizer { Recognizer() }
+    func makeUIGestureRecognizer(context: Context) -> Recognizer {
+        let recognizer = Recognizer()
+        recognizer.isBesideButton = isBesideButton
+        return recognizer
+    }
 
     func handleUIGestureRecognizerAction(_ recognizer: Recognizer, context: Context) {
         let point = ViewPoint(context.converter.location(in: SharedPadKeys.space))
@@ -174,10 +180,13 @@ private struct PadStroke: UIGestureRecognizerRepresentable {
     final class Recognizer: UIGestureRecognizer {
         /// Apart from the capture view's own fingers, which count up from 1.
         private(set) var finger = 1_000_000
+        var isBesideButton = false
         private(set) var time: TimeInterval = 0
         private(set) var travel = CGSize.zero
         private var touch: UITouch?
         private var start = CGPoint.zero
+
+        override func canBePrevented(by recognizer: UIGestureRecognizer) -> Bool { !isBesideButton }
 
         override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
             for new in touches {

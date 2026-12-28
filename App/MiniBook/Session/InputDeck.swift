@@ -214,8 +214,11 @@ private struct DeckPanel: View {
                 touchSurface(cardsHeight: cardsHeight, isCompactApps: compactApps != nil, hasStrip: hasStrip, tools: tools)
                     .padding(.trailing, cardsHeight == nil ? 0 : covered(0, area.size.height))
                 if hasTools {
-                    TrackpadTools(session: session, commands: tools)
-                        .padding(.trailing, coveredBelow)
+                    HStack(spacing: 6) {
+                        TrackpadTools(session: session, commands: tools)
+                        if hasStrip, isCompact, wantsMap { FullPageButton(session: session).frame(width: FullPageButton.width, height: 44) }
+                    }
+                    .padding(.trailing, coveredBelow)
                 }
             }
         }
@@ -279,7 +282,7 @@ private struct DeckPanel: View {
             ZStack(alignment: .topLeading) {
                 if sharesSurface {
                     ForEach(layout.trackpadRegions, id: \.self) { region in
-                        TrackpadSurface(hasHint: region.width >= 240).placed(at: region)
+                        TrackpadSurface(hasHint: region.width >= 240, notch: isCompactApps ? DeckLayout.fullPageNotch : nil).placed(at: region)
                     }
                     Group {
                         if let cardsHeight, isCompactApps {
@@ -315,6 +318,14 @@ private struct DeckPanel: View {
                     deckShowsKeys: sharesSurface || hasSharedKeys,
                     trackpadFrames: trackpad.map(CGRect.init)
                 )
+                if isCompactApps, let pad = layout.trackpadRegions.first {
+                    FullPageButton(session: session) { samples in
+                        session.setDeckLayout(layout, showsKeys: true)
+                        session.handleTouches(samples, on: .deck, hitTested: true)
+                    }
+                        .placed(at: DeckLayout.fullPageButton(in: pad))
+                        .opacity(1 - growth)
+                }
                 if let shared { SharedPadPaste(session: session, layout: layout).placed(at: shared.paste) }
             }
             .coordinateSpace(SharedPadKeys.space)

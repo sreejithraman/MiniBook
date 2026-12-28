@@ -56,6 +56,10 @@ import Testing
         let cards = try #require(WorkspaceMapLayout.cardsHeight(inDeckOf: deck) ?? DeckLayout.compactAppsHeight(inDeckOf: deck))
         let layout = DeckLayout(in: ViewSize(width: width - 16, height: deck), mapHeight: cards + WorkspaceMapLayout.rowSpacing + WorkspaceMapLayout.actionsHeight)
         #expect(layout.trackpadRegions[0].height >= 96 - 0.01 && layout.trackpadRegions[0].maxY <= deck + 0.01)
+        // Where the whole page needs a button, it is in the trackpad's corner and leaves most of it.
+        let button = DeckLayout.fullPageButton(in: layout.trackpadRegions[0])
+        #expect(button.maxX == layout.trackpadRegions[0].maxX && button.y == layout.trackpadRegions[0].y && button.height >= 44)
+        #expect(button.width * button.height < layout.trackpadRegions[0].width * layout.trackpadRegions[0].height * 0.2)
         let map = ViewSize(width: width - 16, height: cards - WorkspaceMapLayout.rowSpacing - MacMapLayout.appsHeight(of: cards))
         for spaces in [1, 4, 8, 16] {
             let grid = MacMapLayout(spaces: spaces, aspect: 1512 / 982, in: map)
