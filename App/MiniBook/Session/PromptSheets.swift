@@ -274,11 +274,8 @@ private struct HostKeyForm: View {
                 // The choice comes straight after the warning so that stopping never needs a scroll.
                 Section {
                     // Stopping is the safe choice, so it is the prominent one.
-                    Button(action: onCancel) {
-                        Text("Cancel Connection").frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent).tint(.prominentFill)
-                    .controlSize(.large)
+                    Button("Cancel Connection", action: onCancel)
+                    .buttonStyle(.action(.primary))
                     .listRowInsets(EdgeInsets())
                     .listRowBackground(Color.clear)
                     .keyboardShortcut(.defaultAction)

@@ -81,9 +81,11 @@ struct FilesSheet: View {
                         Text("Remote Login must be turned on at “\(session.title)”.")
                     }
                 } actions: {
-                    Button("Sign In over SSH") { files.signIn() }
-                        .buttonStyle(.borderedProminent).tint(.prominentFill)
-                        .disabled(!files.canSignIn)
+                    ActionButtons {
+                        Button("Sign In over SSH") { files.signIn() }
+                            .buttonStyle(.action(.primary))
+                            .disabled(!files.canSignIn)
+                    }
                 }
             }
             .navigationTitle("Files")
@@ -94,14 +96,10 @@ struct FilesSheet: View {
                 } description: {
                     Text(message)
                 } actions: {
-                    if session.canTurnOnSSH {
-                        turnOnSSH.buttonStyle(.borderedProminent).tint(.prominentFill)
+                    ActionButtons {
+                        if session.canTurnOnSSH { turnOnSSH.buttonStyle(.action(.primary)) }
                         Button("Try Again") { files.signIn() }
-                            .buttonStyle(.bordered)
-                            .disabled(!files.canSignIn)
-                    } else {
-                        Button("Try Again") { files.signIn() }
-                            .buttonStyle(.borderedProminent).tint(.prominentFill)
+                            .buttonStyle(.action(session.canTurnOnSSH ? .secondary : .primary))
                             .disabled(!files.canSignIn)
                     }
                 }

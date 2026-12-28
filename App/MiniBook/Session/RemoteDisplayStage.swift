@@ -454,7 +454,7 @@ private struct StageStatus: View {
                     ?? String(localized: "The network connection was interrupted."))
                 RecoveryActions {
                     Button("Disconnect") { session.disconnect() }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.action(.secondary))
                 }
                 .padding(.top, 8)
             }
@@ -502,9 +502,9 @@ private struct StageStatus: View {
                 if !message.isEmpty { explanation(message) }
                 RecoveryActions {
                     Button("Reconnect") { session.reconnect() }
-                        .buttonStyle(.borderedProminent).tint(.prominentFill)
+                        .buttonStyle(.action(.primary))
                     Button("Close") { session.disconnect() }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.action(.secondary))
                 }
                 .padding(.top, 8)
             }

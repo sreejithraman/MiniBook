@@ -275,7 +275,7 @@ struct MapCardMark: View {
     @Environment(\.sessionAccent) private var accent
 
     var body: some View {
-        RoundedRectangle(cornerRadius: KeyTone.surfaceRadius).strokeBorder(accent.glyph, lineWidth: 1.5)
+        RoundedRectangle(cornerRadius: KeyTone.surfaceRadius).strokeBorder(accent.mark, lineWidth: 1.5)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }
@@ -613,10 +613,16 @@ private struct WindowTile: View {
             .lineLimit(1)
             .truncationMode(.tail)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .foregroundStyle(isFocused ? accent.glyph : .primary)
-            .background(isFocused ? accent.highlight : .primary.opacity(isOnTile ? 0.05 : 0.1), in: .rect(cornerRadius: KeyTone.cornerRadius))
+            .foregroundStyle(!isFocused ? .primary : isOnTile ? accent.glyph : accent.mark)
+            .background(fill, in: .rect(cornerRadius: KeyTone.cornerRadius))
             .flatOutline()
             .contentShape(.rect)
+    }
+
+    /// Away from the lit tile the one with the focus brings its own ground along.
+    private var fill: Color {
+        guard isFocused else { return .primary.opacity(isOnTile ? 0.05 : 0.1) }
+        return isOnTile ? accent.highlight : accent.body
     }
 
     private func nameBesideIcon(width: CGFloat) -> some View {

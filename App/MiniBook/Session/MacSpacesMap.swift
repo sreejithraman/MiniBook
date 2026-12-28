@@ -304,7 +304,7 @@ private struct SpaceCard: View {
                         if !isFullScreen { Rectangle().fill(.white.opacity(isFront ? 0.28 : 0.14)).frame(height: max(3, min(8, size.height * 0.06))) }
                     }
                     .clipShape(.rect(cornerRadius: radius))
-                    .overlay { RoundedRectangle(cornerRadius: radius).strokeBorder(isFront ? accent.glyph : .black.opacity(0.55), lineWidth: isFront ? 1.5 : 1) }
+                    .overlay { RoundedRectangle(cornerRadius: radius).strokeBorder(isFront ? accent.mark : .black.opacity(0.55), lineWidth: isFront ? 1.5 : 1) }
                     .overlay { if iconSide > 0 { icon(window.app, side: min(iconSide, height * 0.8, width * 0.8)) } }
                     .frame(width: width, height: height)
                     .offset(x: window.frame.x * x, y: window.frame.y * y)

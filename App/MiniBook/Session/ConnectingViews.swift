@@ -77,13 +77,7 @@ struct RecoveryActions<Content: View>: View {
 
     var body: some View {
         // One arrangement, whatever would fit beside each other.
-        ActionButtons {
-            VStack(spacing: 12) { content }
-                .buttonSizing(.flexible)
-                .buttonBorderShape(.capsule)
-                .controlSize(.large)
-                .frame(maxWidth: 360)
-        }
+        ActionButtons { content }
     }
 }
 
@@ -135,18 +129,18 @@ struct FailureView: View {
             let leadsWithTailscale = tailscale != nil && session.tailscaleStatus == .off
             RecoveryActions {
                 if let tailscale, leadsWithTailscale {
-                    openTailscale(tailscale).buttonStyle(.borderedProminent).tint(.prominentFill)
+                    openTailscale(tailscale).buttonStyle(.action(.primary))
                 }
                 ForEach(Array(actions.enumerated()), id: \.offset) { index, action in
                     if index == 1, let tailscale, !leadsWithTailscale {
-                        openTailscale(tailscale).buttonStyle(.bordered)
+                        openTailscale(tailscale).buttonStyle(.action(.secondary))
                     }
                     if index == 0, !leadsWithTailscale {
-                        button(for: action).buttonStyle(.borderedProminent).tint(.prominentFill)
+                        button(for: action).buttonStyle(.action(.primary))
                     } else if case .showHelp = action {
-                        button(for: action)
+                        button(for: action).buttonStyle(.action(.tertiary))
                     } else {
-                        button(for: action).buttonStyle(.bordered)
+                        button(for: action).buttonStyle(.action(.secondary))
                     }
                 }
             }
