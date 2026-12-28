@@ -596,7 +596,17 @@ struct SessionBannerView: View {
     @AccessibilityFocusState private var isRead: Bool
     @AccessibilityFocusState private var isDismissRead: Bool
 
-    private var isHeld: Bool { isTouched || isScrolling || isHovered || isRead || isDismissRead }
+    /// VoiceOver has gone on to something outside the notice. Its own focus states may not hear of that where
+    /// the new place is UIKit's, such as the title.
+    @State private var isFocusElsewhere = false
+
+    private var isHeld: Bool { isTouched || isScrolling || isHovered || (isRead || isDismissRead) && !isFocusElsewhere }
+
+    private func focusMoved(to element: NSObject) {
+        let label = element.accessibilityLabel
+        isFocusElsewhere = label?.hasPrefix(banner.title) != true && label != String(localized: "Dismiss")
+        if isFocusElsewhere { isHovered = false }
+    }
 
     private var symbol: String {
         if banner.kind == .fallback { return "exclamationmark.triangle.fill" }
@@ -647,6 +657,9 @@ struct SessionBannerView: View {
         .contentShape(.rect(cornerRadius: 16))
         .simultaneousGesture(DragGesture(minimumDistance: 0).updating($isTouched) { _, touched, _ in touched = true })
         .onHover { isHovered = $0 }
+        .onReceive(NotificationCenter.default.publisher(for: UIAccessibility.elementFocusedNotification)) {
+            if let element = $0.userInfo?[UIAccessibility.focusedElementUserInfoKey] as? NSObject { focusMoved(to: element) }
+        }
         .onChange(of: isHeld) { _, held in onHold(held) }
         .onDisappear { onHold(false) }
         .accessibilityElement(children: .contain)
