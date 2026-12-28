@@ -34,6 +34,17 @@ Report reachable failures in order of impact, with the location, trigger, conseq
 any gaps in verification. If no findings remain, say so. Recheck requested fixes against the
 affected paths and preserve unrelated edits and commit history.
 
+## Pull requests and GitHub's Macs
+
+GitHub often has no Mac to give, so ask for as few as you can.
+
+- Keep a pull request in draft while you iterate, and test on your own Mac. A draft starts no Mac job, and
+  its `test` check fails until you mark it ready, unless it only changes documentation.
+- Keep at most two pull requests ready for review at a time.
+- Run benchmarks on a local Mac, not in Build.
+- If a ready pull request gets no Mac, the repository's owner can
+  [record a local pass](Docs/testing.md#when-github-has-no-mac-for-a-pull-request).
+
 ## Sharing changes
 
 Review the diff for unintended files, private data and compatibility breaks. Keep public upstream

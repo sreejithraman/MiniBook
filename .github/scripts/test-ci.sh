@@ -54,6 +54,16 @@ expect() { actual="$(decide)"; echo "Expected $1, decided $actual"; [[ "$actual"
 { job checks success runner; job archive cancelled; job test failure runner; job iphone skipped; } | expect restart
 { job checks success runner; job archive success runner; job test success runner; job iphone cancelled; } | expect restart
 { job checks cancelled; job archive skipped; job test failure runner; job iphone skipped; } | expect restart
+# A pull request accepted `test` without the archive GitHub lost. Starting it again would undo that.
+{ job checks success runner; job archive cancelled; job "test" success runner; job "iPhone UI tests" skipped; } \
+    | expect "no unstarted jobs"
+# A draft's archive is skipped, not lost.
+{ job checks success runner; job archive skipped; job "test" failure runner; } | expect "no unstarted jobs"
+# The checks of main were lost, so everything after them had nothing to go on.
+{ job checks cancelled; job archive skipped; job "test" failure runner; job "iPhone UI tests" skipped
+  job "Accept the iPhone UI tests" failure runner; } | expect restart
+{ job checks failure runner; job archive skipped; job "test" failure runner; job "iPhone UI tests" skipped
+  job "Accept the iPhone UI tests" failure runner; } | expect "no unstarted jobs"
 grep -qxF '    needs: [checks, archive]' "$root/.github/workflows/build.yml"
 # `test` waits for checks and the archive, not for iPhone, so here it failed for a reason of its own.
 { job checks success runner; job archive success runner; job test failure runner; job iphone cancelled; } \

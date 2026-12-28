@@ -9,6 +9,8 @@ on:
   push:
     branches: [main]
   pull_request:
+    # A draft starts no Mac, so marking it ready must start a run.
+    types: [opened, synchronize, reopened, ready_for_review]
   merge_group:
   workflow_dispatch:
     inputs:
@@ -44,6 +46,7 @@ jobs:
       pull-requests: read
     outputs:
       scope: ${{ steps.changes.outputs.scope }}
+      superseded: ${{ steps.newest.outputs.superseded }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -58,6 +61,9 @@ jobs:
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
             # The first parent of the proposed merge is the base branch.
             scope="$(.github/scripts/pr-scope.sh HEAD^1 HEAD)"
+            # GitHub's record of a run names only the pull request's head. Scripts/record-local-pass.sh
+            # tests what the run does, so it reads the proposed merge here.
+            echo "::notice title=Proposed merge::$GITHUB_SHA"
           fi
           echo "scope=$scope" >> "$GITHUB_OUTPUT"
 
@@ -90,8 +96,8 @@ jobs:
       - name: Check when a build may upload, and when it is restarted
         run: .github/scripts/test-attempts.sh
 
-      - name: Check when a local pass of the iPhone tests is recorded
-        run: .github/scripts/test-iphone-pass.sh
+      - name: Check when a local pass is recorded
+        run: .github/scripts/test-local-pass.sh
 
       - name: Check that UI tests leave a shared Mac as it is
         run: .github/scripts/test-ui-test.sh
@@ -106,12 +112,21 @@ jobs:
             exit 1
           fi
 
+      # Last, to know as much as possible before any Mac is asked for.
+      - name: Check whether main has moved past this commit
+        id: newest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/superseded.sh
+
   # One Mac archives the app, then runs the package tests unless only the app changed. GitHub often
   # never starts a Mac job (actions/runner-images#15291), so every extra Mac job is another chance
   # of a run that waits 15 minutes for nothing.
   archive:
     needs: checks
-    if: needs.checks.outputs.scope != 'docs'
+    if: >-
+      needs.checks.outputs.scope != 'docs' && needs.checks.outputs.superseded != 'true' &&
+      !(github.event_name == 'pull_request' && github.event.pull_request.draft)
     outputs:
       version: ${{ steps.archive.outputs.version }}
       build: ${{ steps.archive.outputs.build }}
@@ -144,27 +159,12 @@ jobs:
         run: |
           # The last upstream build was 3. A new run always issues a new number; its later attempts keep it.
           build=$((GITHUB_RUN_NUMBER + 3))
-          xcodegen generate --quiet
           cas="$RUNNER_TEMP/compilation-cache"
           if [[ -d "$cas" && "$(du -sm "$cas" | cut -f1)" -gt "$COMPILATION_CACHE_LIMIT_MB" ]]; then rm -rf "$cas"; fi
           # Compilation caching is keyed on content, so it hits on a fresh checkout where DerivedData would not.
-          xcodebuild archive -project MiniBook.xcodeproj -scheme MiniBook -configuration Release \
-              -destination generic/platform=iOS -archivePath build/MiniBook.xcarchive -derivedDataPath DerivedData \
-              CURRENT_PROJECT_VERSION="$build" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
-              COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH="$cas" \
-              -quiet
+          .github/scripts/archive.sh "$build" COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH="$cas"
           ditto -c -k --keepParent build/MiniBook.xcarchive build/MiniBook.xcarchive.zip
-          plist=build/MiniBook.xcarchive/Info.plist
-          version="$(plutil -extract ApplicationProperties.CFBundleShortVersionString raw "$plist")"
-          # Each check exits by itself: /bin/bash 3.2 does not stop `set -e` for a failed [[ ]].
-          [[ "$version" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]] \
-            || { echo "::error::The archive's version '$version' is not a release version."; exit 1; }
-          bundle_build="$(plutil -extract ApplicationProperties.CFBundleVersion raw "$plist")"
-          [[ "$bundle_build" == "$build" ]] \
-            || { echo "::error::The archive's build number is '$bundle_build', not $build."; exit 1; }
-          bundle_id="$(plutil -extract ApplicationProperties.CFBundleIdentifier raw "$plist")"
-          [[ "$bundle_id" == world.sree.minibook ]] \
-            || { echo "::error::The archive's bundle ID is '$bundle_id', not world.sree.minibook."; exit 1; }
+          version="$(plutil -extract ApplicationProperties.CFBundleShortVersionString raw build/MiniBook.xcarchive/Info.plist)"
           digest="$(shasum -a 256 build/MiniBook.xcarchive.zip | cut -d' ' -f1)"
           printf 'version=%s\nbuild=%s\ndigest=%s\n' "$version" "$build" "$digest" >> "$GITHUB_OUTPUT"
           printf 'MiniBook %s (%s) from %s, unsigned. SHA-256 %s\n' "$version" "$build" "$GITHUB_SHA" "$digest" >> "$GITHUB_STEP_SUMMARY"
@@ -197,12 +197,22 @@ jobs:
   # Keep one check name for branch rules, including when a pull request needs no Mac.
   test:
     needs: [checks, archive]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.checks.outputs.superseded != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+
+      # GitHub often gives a pull request's archive job no Mac. The same work on the owner's Mac then counts.
       - name: Verify the selected jobs passed
         env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PULL_REQUEST: ${{ github.event.pull_request.number }}
           CHECKS: ${{ needs.checks.result }}
           SCOPE: ${{ needs.checks.outputs.scope }}
           ARCHIVE: ${{ needs.archive.result }}
@@ -211,13 +221,18 @@ jobs:
           [[ "$CHECKS" == success ]] || { echo "::error::The checks job ended in $CHECKS."; exit 1; }
           case "$SCOPE/$ARCHIVE" in
             docs/skipped|app/success|full/success) ;;
+            app/skipped|full/skipped) echo "::error::The archive was skipped. Mark a draft ready for review to start it."; exit 1 ;;
+            app/*|full/*) RESULT="$ARCHIVE" .github/scripts/check-local-pass.sh archive ;;
             *) exit 1 ;;
           esac
 
   # Runs on main, and on a manual run of any branch so that a change to it can be measured first.
   iphone:
     name: iPhone UI tests
-    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    needs: checks
+    if: >-
+      needs.checks.outputs.superseded != 'true' &&
+      (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
     runs-on: xcode-27
     timeout-minutes: 60
     steps:
@@ -276,8 +291,8 @@ jobs:
   # GitHub often gives the iPhone job no Mac. The same tests passed on the owner's Mac then count.
   accept:
     name: Accept the iPhone UI tests
-    needs: iphone
-    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+    needs: [checks, iphone]
+    if: ${{ !cancelled() && needs.checks.outputs.superseded != 'true' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -289,8 +304,8 @@ jobs:
       - name: Check how the iPhone UI tests passed
         env:
           GH_TOKEN: ${{ github.token }}
-          IPHONE: ${{ needs.iphone.result }}
-        run: .github/scripts/check-iphone.sh
+          RESULT: ${{ needs.iphone.result }}
+        run: .github/scripts/check-local-pass.sh iphone
 
   upload:
     name: Sign and upload to TestFlight
@@ -337,8 +352,8 @@ jobs:
         if: steps.source.outputs.current == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          IPHONE: ${{ needs.iphone.result }}
-        run: .github/scripts/check-iphone.sh
+          RESULT: ${{ needs.iphone.result }}
+        run: .github/scripts/check-local-pass.sh iphone
 
       - name: Verify the unsigned archive from this run
         if: steps.source.outputs.current == 'true'

@@ -49,6 +49,9 @@ With automatic delivery enabled, a push to `main` already requests a beta. Check
 for that exact commit before starting another. For a requested fresh beta, choose
 **Actions → Build → Run workflow**, select `main` and check **Send this build**.
 
+A push that `main` has already moved past starts no Mac job if the newer commit has a Build of its own.
+A running build is never cancelled for a newer one.
+
 Signing runs one build at a time. A superseded commit skips signing. The upload job checks
 the archive's SHA-256 and Xcode version, then signs that archive with a temporary keychain.
 A retry can upload only if every earlier attempt is known to have stopped before upload.
@@ -65,21 +68,23 @@ upload.** The repository owner can record one for a pushed branch head after rev
 code, which runs with access to the owner's sign-ins.
 
 ```sh
-Scripts/record-iphone-pass.sh --phone <iPhone 17 simulator udid> [--set <device set>] <commit>
+Scripts/record-local-pass.sh --phone <iPhone 17 simulator udid> [--set <device set>] <commit>
 ```
 
-Use the assigned booted iPhone on a shared Mac. The script runs Build's tests in a clean
-checkout. It posts `iPhone UI tests (local)` only after verifying every test passed.
-[Build's acceptance check](../.github/scripts/check-iphone.sh) requires all of the following.
+Use the assigned booted iPhone on a shared Mac and a stable Xcode 27.1 or later. The script
+runs Build's tests in a clean checkout. It posts `iPhone UI tests (local)` only after verifying every test passed.
+[Build's acceptance check](../.github/scripts/check-local-pass.sh) requires all of the following.
 
-- GitHub confirms no runner ever took the iPhone job in any attempt. A test failure,
-  manual cancellation or uncertain history cannot be replaced by a local pass.
+- Wherever the iPhone job took a Mac, in any Build of the commit, it passed. After a failure or a
+  job stopped partway, use a new commit or let GitHub run the tests in a fresh build. Why a job never
+  got a Mac doesn't matter. Uncertain history is refused.
 - The status covers the commit being built or a parent with the identical Git tree.
+  Builds of that parent then count too.
 - The owner's newest status passes. To withdraw it, record a newer status in the same
   context with another state. The upload job checks again before signing.
 
-Everything else must pass on GitHub. Once the wait ends, **Accept the iPhone UI tests**
-reads the status. The overall run can still show failure or cancellation after delivery.
+Everything else must pass on GitHub, including the archive. Once the wait ends, **Accept the
+iPhone UI tests** reads the status. The overall run can still show failure or cancellation after delivery.
 If automatic restarts run out, re-run the acceptance job first, then a missing archive or
 upload job. Re-running all failed jobs would wait for the iPhone again.
 
