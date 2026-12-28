@@ -319,7 +319,6 @@ final class ScreenshotTests: XCTestCase {
         }
         capture("27c-ssh-key-import") { app in
             libraryAction(app, "SSH Keys")
-            app.buttons["add-ssh-key"].waitToExist().tap()
             app.buttons["Import Existing Key"].waitToExist().tap()
             app.textViews["ssh-key-text"].waitToExist()
         }
