@@ -145,7 +145,7 @@ public final class TransferQueue {
     private var current: (id: UUID, task: Task<Void, Never>)?
     /// The running transfer lost its connection, as opposed to being cancelled by the user.
     private var interruptedID: UUID?
-    private var transfer: (any FileTransfer)?
+    private(set) var transfer: (any FileTransfer)?
     /// Whether there is a file transfer to queue for. Without one, whatever is queued fails at once.
     public var isAvailable: Bool { transfer != nil }
     /// The folder downloads go to when no destination is given. The app sets its Documents folder,

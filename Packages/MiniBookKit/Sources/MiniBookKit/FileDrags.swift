@@ -147,25 +147,31 @@ public final class FileDragModel {
         guard dragMoved(names: names, to: point) == .copy else { return false }
         let outgoing = outgoing
         self.outgoing = nil
+        // Without a place to aim at, the files are for the usual folder there is now. Signing in for files can
+        // bring another one, of another account, before they are copied and sent.
+        let transfer = transfers.transfer
         Task { [weak self] in
             async let copies = files()
-            var directory: String?
+            var destination = UploadDestination.usual(shown: nil)
             if let outgoing {
                 do {
-                    directory = try await outgoing.drop()
+                    destination = .folder(try await outgoing.drop())
                 } catch {
                     // Only a drop the machine turned down is news; a session that ended says so itself.
                     if error as? FileDragError == .notAccepted { self?.noteRefusal() }
                     for copy in await copies { copy.discard() }
                     return
                 }
+            } else if let transfer, !(transfer is SSHFileTransfer) {
+                // One that cannot say fails by itself, unless it has been replaced.
+                destination = .usual(shown: (try? await transfer.defaultUploadDirectory()) ?? "~/Downloads")
             }
             let staged = await copies
             guard let self else {
                 for copy in staged { copy.discard() }
                 return
             }
-            for copy in staged { self.transfers.upload(copy, to: directory.map { .folder($0) } ?? .usual(shown: nil)) }
+            for copy in staged { self.transfers.upload(copy, to: destination) }
             if staged.count < names.count { self.noteUnreadable(names.count - staged.count) }
         }
         return true

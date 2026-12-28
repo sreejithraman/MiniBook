@@ -254,6 +254,51 @@ private actor Gate {
         #expect((queue.items.first?.state == .finished) == isSame)
     }
 
+    /// Dropped where nothing on the desktop can be aimed at, before the sign-in finishes: while the file is still
+    /// copied aside, or while it waits for another.
+    @Test(arguments: [("demo", "", true), ("demo", "bob", false), (nil, "", false)] as [(String?, String, Bool)], [false, true])
+    func aDropBeforeTheSignInFinishesOnlyGoesToTheSameFolder(who: (account: String?, sshUser: String, isSame: Bool), waitsForAnother: Bool) async throws {
+        let user = who.sshUser.isEmpty ? "demo" : who.sshUser, copying = Gate(), sending = Gate()
+        let builtIn = Folders(usual: "~/Downloads", canBrowse: false, gate: sending), sftp = Folders(usual: "/Users/\(user)/Downloads")
+        var server = ScriptedSSHConnector.Server()
+        server.files = sftp
+        let connector = ScriptedSSHConnector(server), hostKeys = InMemoryKnownHostsStore()
+        await hostKeys.remember(server.hostKey, for: Endpoint(host: "test.local", port: 22))
+        var scenario = fastScenario()
+        scenario.fileDrags = nil
+        if who.account == nil { scenario.account = nil }
+        var fixture = try Fixture([scenario])
+        fixture.computer.tunnel.username = who.sshUser
+        fixture.ssh = SSHServices(connector: connector, hostKeys: hostKeys, keys: SSHKeyStore(secrets: fixture.secrets))
+        let session = try await fixture.connectedModel(), queue = session.transfers
+        session.files.setBuiltIn(builtIn)
+
+        if waitsForAnother {
+            await copying.open()
+            queue.upload(try staged(), to: .folder("/first"))
+            try await waitUntil { builtIn.directories == ["/first"] }
+        }
+        let count = queue.items.count, copy = try staged()
+        #expect(session.fileDrags.drop(names: ["a.txt"], at: ViewPoint(x: 200, y: 150)) {
+            await copying.wait()
+            return [copy]
+        })
+        if waitsForAnother { try await waitUntil { queue.items.count == count + 1 } }
+        session.files.signIn()
+        await session.files.waitUntilSettled()
+        #expect(session.files.isSignedIn && connector.logins.map(\.username) == [user] && queue.items.count == (waitsForAnother ? 2 : 0))
+        await copying.open()
+        await sending.open()
+        try await waitUntil { queue.items.count == count + 1 }
+        await queue.waitUntilIdle()
+
+        let there = "/Users/\(user)/Downloads"
+        #expect(sftp.directories == (who.isSame ? [there] : []) && builtIn.directories == (waitsForAnother ? ["/first"] : []))
+        #expect(queue.items.last?.state == (who.isSame ? .finished : .failed(message: "Files now go to “\(there)” instead of “~/Downloads”. Open Files to send this again.")))
+        #expect(!FileManager.default.fileExists(atPath: copy.file.path))
+        session.disconnect()
+    }
+
     @Test func aFolderOtherThanTheOneShownIsNotUsedQuietly() async throws {
         let files = Folders(usual: "/home/sam/Incoming")
         let queue = TransferQueue()
