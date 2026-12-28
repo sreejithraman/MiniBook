@@ -15,8 +15,9 @@ public struct LibraryColumns: Sendable, Hashable {
     /// At accessibility text sizes a name needs more of the width.
     public static func saved(in width: CGFloat, isAccessibilitySize: Bool) -> LibraryColumns {
         if isAccessibilitySize { return fitting(width, minimum: 320, maximum: 480, limit: 4) }
-        let minimum: CGFloat = width < 600 ? 158 : width < 900 ? 220 : 260
-        return fitting(width, minimum: minimum, maximum: 360, limit: 4)
+        // A narrow window stays at two, so that the wider cards from 600 points on never take a column away.
+        if width < 600 { return fitting(width, minimum: 158, maximum: 360, limit: 2) }
+        return fitting(width, minimum: width < 900 ? 220 : 260, maximum: 360, limit: 4)
     }
 
     /// Rows of computers nearby. They lead with an address, which is longer than a name.
