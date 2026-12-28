@@ -512,6 +512,7 @@ struct PinnedKeysButton: View {
         .padding(12)
         .background { if !isOverKeyboard { LocalFocus { isOpen = false } } }
         .presentationCompactAdaptation(.popover)
+        .sessionPanelBackground()
         .environment(\.colorScheme, .dark)
     }
 

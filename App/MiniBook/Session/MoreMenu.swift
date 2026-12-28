@@ -140,6 +140,7 @@ private struct MoreHost: ViewModifier {
                             more
                                 .frame(idealWidth: 380, idealHeight: height.map { min(640, $0 - ToolbarPlan.button - 24) } ?? 640)
                                 .presentationCompactAdaptation(.sheet)
+                                .sessionPanelBackground()
                                 .presentationDetents(height.map { [.height($0)] } ?? (verticalSizeClass == .compact ? [.large] : [.medium, .large]))
                                 .presentationDragIndicator(isDocked ? .hidden : .visible)
                         }
@@ -347,6 +348,7 @@ private struct MoreView: View {
     let leave: (@escaping () -> Void) -> Void
     @State private var path: [MorePage] = []
     @Environment(\.dynamicTypeSize) private var textSize
+    @ScaledMetric(relativeTo: .footnote) private var tileSymbolSize: CGFloat = 20
 
     private var close: () -> Void { { session.controls.closeMore() } }
 
@@ -447,7 +449,8 @@ private struct MoreView: View {
                     }
                 } label: {
                     VStack(spacing: 4) {
-                        Image(systemName: command.systemImage(isOn: isOn, on: context.desktop) ?? "").font(.system(size: 20, weight: .medium))
+                        Image(systemName: command.systemImage(isOn: isOn, on: context.desktop) ?? "")
+                            .font(.system(size: min(tileSymbolSize, 48), weight: .medium))
                         Text(command.moreTitle(isOn: isOn, on: context.desktop)).font(.footnote.weight(.medium)).multilineTextAlignment(.center)
                     }
                     .foregroundStyle(command == .mute && isOn ? session.accent.glyph : .primary)
@@ -613,16 +616,18 @@ private struct MoreLabel<Trailing: View>: View {
     var isPadded = true
     @ViewBuilder let trailing: Trailing
     @Environment(\.dynamicTypeSize) private var textSize
+    @ScaledMetric(relativeTo: .body) private var symbolSize: CGFloat = 20
 
     var body: some View {
+        let size = min(symbolSize, 48)
         let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 8))
         HStack(spacing: 12) {
             Group {
                 if isOmarchy { Image(.omarchy) } else if let symbol { Image(systemName: symbol) } else { Color.clear }
             }
-            .font(.system(size: 20, weight: .medium))
+            .font(.system(size: size, weight: .medium))
             .foregroundStyle(isWarning ? AnyShapeStyle(.yellow) : AnyShapeStyle(.primary))
-            .frame(width: 24, height: 24)
+            .frame(width: size + 4, height: size + 4)
             .accessibilityHidden(true)
             layout {
                 VStack(alignment: .leading, spacing: 2) {

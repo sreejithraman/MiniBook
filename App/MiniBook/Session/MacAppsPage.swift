@@ -235,10 +235,7 @@ struct MacAppsPage: View {
                     .foregroundStyle(Color.supportingText)
                     .fixedSize(horizontal: false, vertical: true)
                 Button("Show Apps") { session.setShowsWindows(true) }
-                    .font(.footnote.weight(.semibold))
-                    .buttonStyle(.borderedProminent)
-                    .foregroundStyle(session.accent.glyph)
-                    .tint(session.accent.tile)
+                    .buttonStyle(.compactAction)
                     .accessibilityIdentifier("apps-show")
             } else {
                 Label("Apps Use SSH", systemImage: "terminal")

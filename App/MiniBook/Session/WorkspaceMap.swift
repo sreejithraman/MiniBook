@@ -137,10 +137,7 @@ struct WorkspaceMap: View {
                         ProgressView().frame(width: 44, height: 44)
                     } else {
                         Button("Show Windows") { session.setShowsWindows(true) }
-                            .font(.footnote.weight(.semibold))
-                            .buttonStyle(.borderedProminent)
-                            .foregroundStyle(session.accent.glyph)
-                            .tint(session.accent.tile)
+                            .buttonStyle(.compactAction)
                             .disabled(session.showsWindows)
                             .accessibilityIdentifier("map-show-windows")
                     }
