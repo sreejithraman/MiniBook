@@ -111,10 +111,11 @@ extension SessionModel {
     }
 
     /// Keys stay on this device while the grid of Shortcuts is open, as they do for More.
-    public func setShortcutsOpen(_ isOpen: Bool) {
+    /// Over the iOS keyboard it leaves that up, and `onEscape` closes it.
+    public func setShortcutsOpen(_ isOpen: Bool, onEscape: @escaping () -> Void = {}) {
         guard controls.isShortcutsOpen != isOpen else { return }
-        if isOpen { synchronizeHardwareModifiers([]) }
         controls.isShortcutsOpen = isOpen
+        setLocalPanelOpen(isOpen, onEscape: onEscape)
     }
 
     /// The panels a finger held on the switch slides along: the desktop's own page leads.

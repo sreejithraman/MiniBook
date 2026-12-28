@@ -458,7 +458,7 @@ struct PinnedKeysButton: View {
             .accessibilityHint("Shows the keys there is no room for")
             .accessibilityShowsLargeContentViewer { Label(keys.title, systemImage: symbol) }
             .accessibilityIdentifier(keys.identifier() ?? "")
-            .onChange(of: isOpen) { _, new in session.setShortcutsOpen(new) }
+            .onChange(of: isOpen) { _, new in session.setShortcutsOpen(new) { isOpen = false } }
             .onDisappear { session.setShortcutsOpen(false) }
             .popover(isPresented: $isOpen) {
                 panel.onDisappear {
