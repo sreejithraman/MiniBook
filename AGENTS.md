@@ -18,6 +18,9 @@ read-only requests and preserve other people's changes.
   the TestFlight notes. Otherwise put `Changelog: none` on its own line in the pull request
   description. Check the [release branch and version](Docs/releases.md#work-on-two-versions)
   before choosing a PR base or changelog section.
+- While two versions are active, target `main` for current-release fixes and shared tooling,
+  skills and documentation, then merge them forward by PR into `next/X.Y.Z`. Target
+  `next/X.Y.Z` directly for next-version features.
 - For shared behaviour see [design decisions](Docs/architecture.md). For undocumented Mac
   behaviour follow the [protocol investigation guide](Docs/testing.md#protocol-investigations).
   Review changes against the [contributor checks](CONTRIBUTING.md#reviewing-a-change).

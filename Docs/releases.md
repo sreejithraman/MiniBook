@@ -9,18 +9,22 @@ Use `main` for the version going to TestFlight. When work on the next version ov
 create `next/X.Y.Z` from `main`. For example, while testing 1.3.0 on `main`, start new
 1.4.0 features from `origin/next/1.4.0`.
 
-Target those feature pull requests at **`next/1.4.0`**. Add visible changes under
-`## 1.4.0` in
-[CHANGELOG.md](../CHANGELOG.md). Pull requests run checks. Only `main` can deliver a beta.
+Target feature pull requests at `next/1.4.0`. Add visible changes under `## 1.4.0` in
+[CHANGELOG.md](../CHANGELOG.md). Only `main` can deliver a beta.
 
-Keep 1.3.0 fixes on `main` and merge them forward by pull request into `next/1.4.0`. Keep the
-newer marketing version and both changelog sections. After 1.3.0 ships and is tagged, bring in
-the last fixes and open a pull request from `next/1.4.0` to `main` when 1.4.0 is ready for
-TestFlight. Merging can upload a build. Resume development on `main` after the merge.
+Land 1.3.0 fixes and shared maintenance on `main`, then merge them forward by pull request
+into `next/1.4.0`. Keep the newer marketing version and both changelog sections. Leave fixes
+already documented under 1.3.0 there. If the forward merge adds no further user-visible
+behaviour, put `Changelog: none` on its own line in the PR description. Document any
+additional visible behaviour under 1.4.0.
 
 Test the release candidate from the intended `main` commit. Keep the version, source and
 test results together. A pass on diverging next-version code cannot establish that the release
 candidate works. For a test-only Build, leave **Send this build** unchecked.
+
+After 1.3.0 ships and is tagged, bring in the last fixes and open a pull request from
+`next/1.4.0` to `main` when 1.4.0 is ready for TestFlight. Merging can upload a build.
+Resume development on `main` after the merge.
 
 ## Choose a version
 
@@ -81,10 +85,12 @@ upload job. Re-running all failed jobs would wait for the iPhone again.
 
 ## What to Test
 
-Each build's notes are made from the [changelog](../CHANGELOG.md) section for its version, so they
-need no separate edit. They list what is new since the last beta testers received, then the standing
-request in [TestFlight.txt](../App/TestFlight.txt), then the rest of that version. The oldest entries
-give way to a link if the notes pass Apple's 4,000 characters. Keep each entry under 1,000.
+The PR check looks for a new entry under the project's marketing version. When the previous
+beta is known, the notes instead collect new entries across all versions so a forwarded fix
+can appear once without duplicating its entry. The standing request in
+[TestFlight.txt](../App/TestFlight.txt) follows, then the rest of the current version.
+Without a previous beta, only the current section supplies entries. The oldest entries give
+way to a link if the notes pass Apple's 4,000 characters. Keep each entry under 1,000.
 
 A pull request that changes the app adds an entry at the top of the version's section. Describe what
 people will notice in plain text and what to try if that isn't obvious. The `checks` job fails without
@@ -181,18 +187,10 @@ After [App Review](app-review.md), confirm the version is live on the App Store.
 selected iOS build to the Build run on `main`, including the upload and processing jobs. Read
 the version and changelog at the shipped commit, even if development has moved on.
 
-On branches that include `Scripts/prepare_release.py` (introduced on `next/1.4.0`), Python 3,
-Git and an authenticated `asc` CLI can draft the notes from a version and the numeric ID at
-the end of the GitHub Actions run URL. For example, to check MiniBook 1.1.0:
-
-```sh
-git fetch origin main
-Scripts/prepare_release.py 1.1.0 50562042005
-```
-
-The helper checks for a successful run and a conflicting remote tag. It only prints a Markdown
-draft. Without the helper, perform the same checks by hand. Review the notes for users and
-include a comparison with the previous shipped tag.
+Check for a successful run and any conflicting remote tag. On `next/1.4.0`,
+`Scripts/prepare_release.py <version> <numeric GitHub run ID>` performs these checks and
+prints a Markdown draft using Git, Python 3 and an authenticated `asc` CLI. Review the
+notes for users and include a comparison with the previous shipped tag.
 
 If CI cannot prove delivery, verify the archive's source commit, version and build against the
 upload receipt and Apple's selected build. This includes manual uploads and runs marked failed
