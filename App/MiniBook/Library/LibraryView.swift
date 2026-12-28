@@ -14,8 +14,6 @@ struct LibraryView: View {
 
     /// This window, for the unsaved work in it.
     @State private var window = UUID()
-    /// Only the window that presented the session should hide its library from assistive navigation.
-    @State private var sessionCoversLibrary = false
     @State private var editor: ComputerEditorModel?
     /// The kind of computer whose setup is explained.
     @State private var setupHelp: ComputerKind?
@@ -49,7 +47,6 @@ struct LibraryView: View {
                 .toolbar { toolbar }
         }
         .tint(.primary)
-        .accessibilityHidden(sessionCoversLibrary)
         .sheet(item: $editor) { model in
             ComputerEditorView(
                 model: model, sshKeys: environment.sshKeys, hostKeys: environment.hostKeys,
@@ -103,9 +100,9 @@ struct LibraryView: View {
         .sheet(isPresented: $showsSSHKeys) {
             SSHKeysView(store: environment.sshKeys, hostKeys: environment.hostKeys, owner: environment.owner)
         }
-        .fullScreenCover(item: $sessions.presented, onDismiss: { sessionCoversLibrary = false }) { session in
+        .fullScreenCover(item: $sessions.presented) { session in
             SessionScreen(session: session)
-                .onAppear { sessionCoversLibrary = true }
+                .background(SessionAccessibility())
                 .environment(\.launchOptions, environment.options)
                 .environment(\.unsavedWorkContext, unsavedWorkContext(in: session.id))
                 .modifier(SessionOpening(
@@ -471,6 +468,29 @@ struct LibraryView: View {
 
     private func connect(_ configuration: ComputerConfiguration, kind: ComputerKind? = nil) {
         sessions.open(configuration, kind: kind)
+    }
+}
+
+/// The zoom transition can leave the library's navigation bar and cards in the accessibility tree.
+/// Hide just the presenter in this window, including while the session presents sheets of its own.
+private struct SessionAccessibility: UIViewControllerRepresentable {
+    final class Controller: UIViewController {
+        weak var library: UIView?
+
+        override func viewWillAppear(_ animated: Bool) {
+            super.viewWillAppear(animated)
+            guard let presenter = presentingViewController?.viewIfLoaded,
+                  !presenter.accessibilityElementsHidden, !view.isDescendant(of: presenter) else { return }
+            library = presenter
+            presenter.accessibilityElementsHidden = true
+        }
+    }
+
+    func makeUIViewController(context: Context) -> Controller { Controller() }
+    func updateUIViewController(_ controller: Controller, context: Context) {}
+
+    static func dismantleUIViewController(_ controller: Controller, coordinator: ()) {
+        controller.library?.accessibilityElementsHidden = false
     }
 }
 

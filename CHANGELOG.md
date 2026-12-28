@@ -8,6 +8,7 @@ made from the section for its version, so write entries as plain text for tester
 
 - Computers now show their own color and symbol, and a session opens from its computer's picture. Welcome,
   the setup guides and the main buttons are clearer and stay within reach at large text sizes.
+- While a session is open, VoiceOver skips the list of computers behind it.
 - Tap the computer's name at the top of a session to see how it's connected. Switch displays and open Files
   from there too. What you type while one of these is open stays on this device. Every transfer names the
   folder it goes to, and you can choose another one. If that folder has changed since, nothing is sent and
