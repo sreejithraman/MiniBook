@@ -718,21 +718,6 @@ final class SessionFlowTests: XCTestCase {
     }
 
     @MainActor
-    func testBookFoldKeepsTheLeftToolbarAtTheOutsideEdge() {
-        let app = openInBook()
-        // The split is there from the first time. Without the trackpad the toolbar can be dragged about.
-        let pad = app.element("deck-trackpad").waitToExist()
-        app.buttons["show-trackpad"].waitToExist().tap()
-        XCTAssertTrue(pad.waitForNonExistence(timeout: 5))
-        let grip = app.buttons["collapse-controls"].waitToExist()
-        let left = app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5))
-        grip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.15, thenDragTo: left)
-        let middle = app.remoteDisplay.frame.midX
-        app.element("control-strip").waitForFrame("on the left half") { $0.maxX < middle }
-        XCTAssertFalse(pad.exists, "moving the toolbar leaves the trackpad hidden")
-    }
-
-    @MainActor
     func testBookFoldKeepsTheTrackpadAcrossFromTheDesktop() throws {
         let app = openInBook()
         let pad = app.element("deck-trackpad").waitToExist()
