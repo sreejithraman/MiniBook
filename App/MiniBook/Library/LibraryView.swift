@@ -101,10 +101,14 @@ struct LibraryView: View {
             SessionScreen(session: session)
                 .environment(\.launchOptions, environment.options)
                 .environment(\.unsavedWorkContext, unsavedWorkContext(in: session.id))
-                .modifier(PreviewZoom(
-                    computer: session.computer.id, previews: previews,
-                    isPossible: !reduceMotion && library.records.contains { $0.id == session.computer.id }
+                .modifier(SessionOpening(
+                    computer: session.computer.id, previews: previews, reducesMotion: reduceMotion,
+                    hasPreview: library.records.contains { $0.id == session.computer.id }
                 ))
+        }
+        // Before iOS 27 there is no fade to open with, so a session is there at once.
+        .transaction(value: sessions.presented?.id) { transaction in
+            if #unavailable(iOS 27), reduceMotion { transaction.disablesAnimations = true }
         }
         .environment(\.unsavedWorkContext, unsavedWorkContext(in: window))
         .onChange(of: scenePhase == .active && sessions.canOpenRequest(in: window), initial: true) { _, opens in
@@ -461,27 +465,35 @@ struct LibraryView: View {
     }
 }
 
-/// Opens a session out of its computer's preview and closes it back into it. A computer without one, and anyone who
-/// prefers less motion, gets the standard presentation. The choice stays as it was when the session opened: another
-/// would replace the session's view while it is on screen, as when a nearby computer is saved from it.
-private struct PreviewZoom: ViewModifier {
+/// A session opens out of its computer's preview and closes back into it. With Reduce Motion it fades instead, and
+/// a computer without a card has the system's own way in. Settled when it opens, for the way back to match.
+private struct SessionOpening: ViewModifier {
+    private enum Style { case zoom, fade, system }
+
     let computer: UUID
     let previews: Namespace.ID
-    @State private var zooms: Bool
+    @State private var style: Style
 
-    init(computer: UUID, previews: Namespace.ID, isPossible: Bool) {
+    init(computer: UUID, previews: Namespace.ID, reducesMotion: Bool, hasPreview: Bool) {
         self.computer = computer
         self.previews = previews
-        _zooms = State(initialValue: isPossible)
+        _style = State(initialValue: reducesMotion ? .fade : hasPreview ? .zoom : .system)
     }
 
     func body(content: Content) -> some View {
-        if zooms {
+        switch style {
+        case .zoom:
             content
                 .navigationTransition(.zoom(sourceID: computer, in: previews))
                 // Its gestures close what opened this way, and here they belong to the remote desktop.
                 .interactiveDismissDisabled()
-        } else {
+        case .fade:
+            if #available(iOS 27, *) {
+                content.navigationTransition(.crossFade).interactiveDismissDisabled()
+            } else {
+                content
+            }
+        case .system:
             content
         }
     }
