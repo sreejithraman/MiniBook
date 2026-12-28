@@ -19,7 +19,7 @@ import json
 import os
 import sys
 
-root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+root = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 arguments = argparse.ArgumentParser()
 arguments.add_argument("--check", action="store_true")
 arguments.add_argument("derived", nargs="?", default=os.path.join(root, "DerivedData"))
@@ -32,7 +32,7 @@ if not extractions:
 catalogs = collections.defaultdict(dict)  # catalog path -> {key: comment}
 for extraction in extractions:
     data = json.load(open(extraction))
-    parts = os.path.relpath(data["source"], root).split("/")
+    parts = os.path.relpath(os.path.realpath(data["source"]), root).split("/")
     # By the target that compiled it: the widgets share some of the app's files, and each bundle looks
     # strings up in its own catalog.
     if parts[0] == "App" and "MiniBookWidgets.build" in extraction.split(os.sep):
