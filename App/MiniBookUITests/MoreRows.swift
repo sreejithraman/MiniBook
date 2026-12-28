@@ -24,12 +24,15 @@ extension XCUIApplication {
     /// used is for the test to say.
     @discardableResult
     func moreRow(_ row: XCUIElement, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
-        for attempt in 0...12 {
+        var places: [Int] = []
+        for attempt in 0...40 {
             // A drag can open the sheet to its full height or scroll, so what there is room for is read again.
             let area = settledMoreArea(file: file, line: line)
             let frame = row.exists ? row.settledFrame() : nil
             if let frame, area.holds(frame) { return row }
-            guard attempt < 12 else { break }
+            places.append(Int(frame?.minY ?? -1))
+            // A phone folded like a laptop has room for a row or two, which takes more drags.
+            guard attempt < (area.height < 200 ? 40 : 12) else { break }
             let travel: CGFloat = if let frame, frame.minY < area.minY {
                 // Just into view: any further, and a sheet at its top would come down with the finger.
                 area.minY - frame.minY + 24
@@ -40,7 +43,7 @@ extension XCUIApplication {
             }
             dragMoreRows(by: travel, in: area)
         }
-        XCTFail("\(row) is not between More's title and its footer: \(row.exists ? "\(row.frame)" : "it does not exist")", file: file, line: line)
+        XCTFail("\(row) is not between More's title and its footer: \(row.exists ? "\(row.frame)" : "it does not exist"), after drags at \(places)", file: file, line: line)
         return row
     }
 
