@@ -94,7 +94,8 @@ final class UnlockOfferTests: XCTestCase {
         let app = openOmarchyUnlock()
         let unlock = app.buttons["unlock-offer"]
         let password = app.secureTextFields["prompt-password"].waitToExist()
-        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS[c] %@", "Password for “demo” on")).firstMatch.exists)
+        let identity = app.element("prompt-identity").label
+        XCTAssertTrue(identity.contains("Studio Mac") && identity.contains("Unlock as “demo”"), identity)
         password.typeText("wrong\n")
         app.element("prompt-error").waitToExist()
         password.tap()

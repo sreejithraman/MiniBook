@@ -9,7 +9,11 @@ import XCTest
 final class SessionFlowTests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
     }
+
+    /// Also after a failure or a skip, for the classes that come next.
+    override func tearDown() { XCUIDevice.shared.orientation = .portrait }
 
     @MainActor
     func testConnectTypeClickZoomAndDisconnect() {
@@ -42,28 +46,45 @@ final class SessionFlowTests: XCTestCase {
         app.buttons["computer-Studio Mac"].waitToExist()
     }
 
-    /// A display fitted to an HDR screen is HDR, and the title menu says so under the connection.
+    /// A display fitted to an HDR screen is HDR, and the connection details say so beside its size.
     /// The Studio Mac shows the Mac's own displays, which are never HDR, until it fits this device.
     @MainActor
-    func testTheTitleMenuSaysHDROnlyWhileADisplayIsHDR() {
+    func testTheConnectionDetailsSayHDROnlyWhileADisplayIsHDR() {
         let app = XCUIApplication.minibook(extra: ["-MiniBookHDRScreen"])
-        func openTitleMenu() {
-            let bar = app.navigationBars.firstMatch
-            let title = bar.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Studio Mac")).firstMatch
-            if title.exists { title.tap() } else { bar.staticTexts["Studio Mac"].firstMatch.waitToExist().tap() }
-            app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Direct Connection")).firstMatch.waitToExist()
+        // The display's own row, so that details that are closed or without it never pass for SDR.
+        let row = app.element("connection-details-view").descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS ' × '")).firstMatch
+        func openDetails() {
+            app.buttons["title-connection"].waitToExist().tap()
+            let protection = app.element("connection-protection").waitToExist()
+            XCTAssertTrue(protection.label.hasPrefix("Direct Connection"), protection.label)
         }
-        func closeTitleMenu() {
-            // Tap below the menu but above the toolbar. A tap on Full Screen hides the title.
-            app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75)).tap()
-            XCTAssertTrue(app.buttons["Disconnect"].waitForNonExistence(timeout: 5))
+        func closeDetails() {
+            // Beside the panel, which can be nearly as high as the screen, and above the toolbar.
+            app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.5)).tap()
+            XCTAssertTrue(app.element("connection-protection").waitForNonExistence(timeout: 5))
+        }
+        /// Leaves the details open on what it saw.
+        func assertDisplay(isHDR: Bool, _ message: String, line: UInt = #line) {
+            var label = ""
+            for attempt in 1...5 {
+                openDetails()
+                // At least two looks, however long one takes: the details can follow a change a moment later.
+                for look in 1...2 {
+                    label = row.waitToExist().label
+                    if label.contains(" × "), label.contains("HDR") == isHDR { return }
+                    if look == 1 { Thread.sleep(forTimeInterval: 1.5) }
+                }
+                if attempt < 5 { closeDetails() }
+            }
+            XCTFail("\(message): \(label)", line: line)
         }
 
         app.buttons["computer-Studio Mac"].waitToExist().tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
-        openTitleMenu()
-        XCTAssertFalse(app.buttons["HDR"].exists, "the Mac's own displays are SDR")
-        app.buttons["Disconnect"].waitToExist().tap()
+        assertDisplay(isHDR: false, "the Mac's own displays are SDR")
+        closeDetails()
+        app.disconnectSession()
 
         // Just after a session closes, a long press sometimes opens no context menu on iPad.
         let edit = app.buttons["Edit"]
@@ -76,10 +97,9 @@ final class SessionFlowTests: XCTestCase {
         for _ in 0..<4 where !display.isHittable { app.swipeUp() }
         display.waitToExist().tap()
         // On a short screen (the iPhone Duo's outer display) the section opens below the fold.
-        let show = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Show")).firstMatch
-        for _ in 0..<4 where !show.waitForExistence(timeout: 1) { app.swipeUp() }
-        show.waitToExist().tap()
-        app.buttons["Fit This Device"].waitToExist().tap()
+        let fit = app.buttons["display-fit-device"]
+        for _ in 0..<4 where !fit.waitForExistence(timeout: 1) || !fit.isHittable { app.swipeUp() }
+        fit.waitToExist().tap()
         // Scrolled down, the sheet's bar leaves its buttons out of the hierarchy.
         let save = app.buttons["Save"]
         for _ in 0..<4 where !save.waitForExistence(timeout: 1) { app.swipeDown() }
@@ -87,28 +107,21 @@ final class SessionFlowTests: XCTestCase {
 
         app.buttons["computer-Studio Mac"].waitToExist().tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
-        // HDR follows the screen's report once the session is up, a display change later; the
-        // menu shows what was true when it opened, so it is opened again until the row comes.
-        for _ in 0..<5 {
-            openTitleMenu()
-            if app.buttons["HDR"].waitForExistence(timeout: 2) { break }
-            closeTitleMenu()
-        }
-        XCTAssertTrue(app.buttons["HDR"].exists)
+        // HDR follows the screen's report once the session is up, a display change later.
+        assertDisplay(isHDR: true, "fitted to an HDR screen")
 
-        // Turned off in the More menu, the display goes back to SDR, and the title menu says so.
-        closeTitleMenu()
+        // Turned off in More, the display goes back to SDR, and the details say so.
+        closeDetails()
         app.buttons["more-menu"].waitToExist().tap()
-        app.descendants(matching: .any)["high-dynamic-range"].waitToExist().tap()
-        // The menu shows what was true when it opened, so it is opened again until the row goes.
-        let hdrRow = app.buttons["HDR"]
-        for _ in 0..<5 {
-            openTitleMenu()
-            let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: hdrRow)
-            if XCTWaiter().wait(for: [gone], timeout: 2) == .completed { break }
-            closeTitleMenu()
-        }
-        XCTAssertFalse(hdrRow.exists)
+        let toggle = app.switches["high-dynamic-range"].waitToExist()
+        let exit = app.buttons["disconnect"].waitToExist()
+        for _ in 0..<6 where toggle.frame.maxY > exit.frame.minY - 8 { app.scrollViews["more-commands"].swipeUp(velocity: .slow) }
+        XCTAssertEqual(toggle.value as? String, "1")
+        flip(toggle)
+        XCTAssertTrue(toggle.waitForValue("0"), "\(toggle.value ?? "")")
+        app.buttons["close-more"].tap()
+        XCTAssertTrue(exit.waitForNonExistence(timeout: 5))
+        assertDisplay(isHDR: false, "turned off")
     }
 
     @MainActor
@@ -526,7 +539,6 @@ final class SessionFlowTests: XCTestCase {
         app.buttons["show-trackpad"].waitToExist().tap()
         app.element("deck-trackpad").waitToExist()
         try XCTSkipUnless(app.turnToLandscape(), "The simulator must support rotation")
-        defer { XCUIDevice.shared.orientation = .portrait }
         let pad = app.element("deck-trackpad")
         let picture = app.element("remote-picture").waitToExist()
         let strip = app.element("control-strip").waitToExist()
@@ -707,28 +719,54 @@ final class SessionFlowTests: XCTestCase {
 
     @MainActor
     func testBookFoldKeepsTheLeftToolbarAtTheOutsideEdge() {
-        let app = XCUIApplication.minibook(scenario: "controls", autoConnect: true, extra: ["-MiniBookFoldOverride", "book"])
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        let app = openInBook()
+        // The split is there from the first time. Without the trackpad the toolbar can be dragged about.
+        let pad = app.element("deck-trackpad").waitToExist()
+        app.buttons["show-trackpad"].waitToExist().tap()
+        XCTAssertTrue(pad.waitForNonExistence(timeout: 5))
         let grip = app.buttons["collapse-controls"].waitToExist()
         let left = app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5))
         grip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.15, thenDragTo: left)
         let middle = app.remoteDisplay.frame.midX
         app.element("control-strip").waitForFrame("on the left half") { $0.maxX < middle }
+        XCTAssertFalse(pad.exists, "moving the toolbar leaves the trackpad hidden")
     }
 
     @MainActor
     func testBookFoldKeepsTheTrackpadAcrossFromTheDesktop() throws {
-        let app = XCUIApplication.minibook(scenario: "controls", autoConnect: true, extra: ["-MiniBookFoldOverride", "book"])
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
-        try XCTSkipUnless(app.turnToLandscape(), "The simulator must support rotation")
-        defer { XCUIDevice.shared.orientation = .portrait }
-        app.buttons["show-trackpad"].waitToExist().tap()
+        let app = openInBook()
         let pad = app.element("deck-trackpad").waitToExist()
+        try XCTSkipUnless(app.turnToLandscape(), "The simulator must support rotation")
         let hinge = app.element("simulated-fold-label").waitToExist().frame.midX
-        XCTAssertGreaterThan(pad.frame.minX, hinge)
+        pad.waitForFrame("beyond the hinge") { $0.minX > hinge }
         XCTAssertGreaterThan(app.buttons["quick-compose"].waitToExist().frame.minX, hinge)
         XCTAssertLessThan(app.element("remote-picture").waitToExist().frame.maxX, hinge)
         XCTAssertLessThan(app.element("control-strip").waitToExist().frame.maxX, hinge)
+    }
+
+    /// A trackpad hidden in book posture is still hidden on return there. Flat has a choice of its own.
+    @MainActor
+    func testBookFoldAndFlatEachKeepTheirOwnTrackpadChoice() {
+        let hiddenInBook = ["-session.inputPanel.book", "hidden", "-session.inputPanel", "trackpad"]
+        var app = openInBook(extra: hiddenInBook)
+        app.buttons["collapse-controls"].waitToExist()
+        XCTAssertFalse(app.element("deck-trackpad").exists)
+        app.terminate()
+
+        app = .minibook(scenario: "controls", autoConnect: true, extra: hiddenInBook)
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        app.element("deck-trackpad").waitToExist()
+        app.terminate()
+
+        app = openInBook(extra: ["-session.inputPanel", "hidden"])
+        app.element("deck-trackpad").waitToExist()
+    }
+
+    @MainActor
+    private func openInBook(extra: [String] = []) -> XCUIApplication {
+        let app = XCUIApplication.minibook(scenario: "controls", autoConnect: true, extra: ["-MiniBookFoldOverride", "book"] + extra)
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        return app
     }
 
     /// Guards against a pinch right after switching displays doing nothing until the pointer moves.
@@ -876,6 +914,7 @@ final class SessionFlowTests: XCTestCase {
         app.buttons["Import"].tap()
         app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "This isn’t an SSH private key.")).firstMatch.waitToExist()
         app.buttons["Cancel"].tap()
+        app.buttons["Discard Changes"].waitToExist().tap()
 
         app.buttons["Known Hosts"].waitToExist().tap()
         app.staticTexts["No Known Hosts"].waitToExist()
@@ -902,8 +941,8 @@ final class SessionFlowTests: XCTestCase {
         password.press(forDuration: 1.2)
         if app.menuItems["Select All"].waitForExistence(timeout: 2) { app.menuItems["Select All"].tap() }
         password.typeText(XCUIKeyboardKey.delete.rawValue)
-        let off = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == NO"), object: owner)
-        XCTAssertEqual(XCTWaiter().wait(for: [off], timeout: 15), .completed)
+        XCTAssertTrue(owner.waitForNonExistence(timeout: 15))
+        XCTAssertFalse(app.staticTexts["Password Security"].exists)
     }
 
     /// Taps a switch where its control is: tapping a form row's title does not toggle it.
@@ -1079,7 +1118,7 @@ final class SessionFlowTests: XCTestCase {
         app.element("control-strip").waitForFrame("at the top") { $0.midY < middle }
         XCTAssertGreaterThanOrEqual(grip.frame.minY.rounded(), 44)
         app.buttons["more-menu"].waitToExist().tap()
-        app.buttons["Desktop Only"].waitToExist()
+        app.buttons["Fit & Hide Controls"].waitToExist()
         XCTAssertFalse(app.buttons["Full Screen"].exists || app.buttons["Exit Full Screen"].exists)
         app.menuItem("Disconnect").tap()
         app.buttons["computer-Studio Mac"].waitToExist()
@@ -1770,7 +1809,7 @@ final class SessionFlowTests: XCTestCase {
         app.buttons["show-system-keyboard"].waitToExist().tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
         app.buttons["more-menu"].tap()
-        app.menuItem("Desktop Only").tap()
+        app.menuItem("Fit & Hide Controls").tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
         if app.buttons["move-toolbar"].exists {
             XCTAssertTrue(app.buttons["more-menu"].isHittable)

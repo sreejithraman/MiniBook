@@ -79,6 +79,39 @@ final class ComputerEditorTests: XCTestCase {
         XCTAssertTrue(app.titleBarButton("Save").isEnabled)
     }
 
+    /// Closing Connection moves the away address below the address. With the animations a person sees and the
+    /// keyboard up, the one field stays, with the text, and goes on being typed in.
+    @MainActor
+    func testClosingConnectionWhileTypingKeepsTheAwayAddress() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-MiniBookScenario", "hp"]
+        app.launch()
+        edit("Studio Mac", in: app)
+        let connection = app.buttons["Connection"]
+        for _ in 0..<3 where !connection.exists || !connection.isHittable { app.swipeUp() }
+        connection.waitToExist().tap()
+        let fields = app.textFields.matching(identifier: "away-address")
+        let away = fields.firstMatch.waitToExist()
+        away.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        away.typeText("studio.example")
+        XCTAssertTrue(connection.isHittable)
+        connection.tap()
+        // The row says nothing of being open. What only it holds has gone.
+        XCTAssertTrue(app.textFields["port"].waitForNonExistence(timeout: 5), "Connection closed")
+
+        XCTAssertEqual(app.state, .runningForeground)
+        XCTAssertEqual(fields.count, 1)
+        XCTAssertEqual(away.value as? String, "studio.example")
+        XCTAssertTrue(app.keyboards.firstMatch.exists, "the keyboard stays")
+        away.typeText(".net")
+        XCTAssertEqual(away.value as? String, "studio.example.net")
+        app.titleBarButton("Save").tap()
+        XCTAssertTrue(away.waitForNonExistence(timeout: 5))
+        edit("Studio Mac", in: app)
+        XCTAssertEqual(away.waitToExist().value as? String, "studio.example.net", "saved")
+    }
+
     @MainActor
     func testDeletingNamesTheComputerAndCanBeCancelled() {
         let app = XCUIApplication.minibook()

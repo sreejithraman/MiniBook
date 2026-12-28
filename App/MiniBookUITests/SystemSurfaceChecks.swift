@@ -73,7 +73,7 @@ final class SystemSurfaceChecks: XCTestCase {
     /// that never answer.
     @MainActor
     private func sessionScreen(of app: XCUIApplication) -> XCUIElement {
-        app.staticTexts.matching(NSPredicate(format: "label IN %@", ["Contacting computer…", "Can’t Reach Computer"])).firstMatch
+        app.staticTexts.matching(NSPredicate(format: "label IN %@", ["Contacting computer…", "Couldn’t Connect"])).firstMatch
     }
 
     /// Waits for a session with one computer, by its title: any session looks the same otherwise.
@@ -273,7 +273,7 @@ final class SystemSurfaceChecks: XCTestCase {
         let manage = minibook.buttons["Manage SSH Keys"]
         for _ in 0..<8 where !(manage.exists && manage.isHittable) {
             minibook.swipeUp()
-            let ssh = minibook.buttons["SSH"].firstMatch
+            let ssh = minibook.buttons["ssh-settings"].firstMatch
             if !manage.exists, ssh.exists, ssh.isHittable { ssh.tap() }
         }
         manage.tap()

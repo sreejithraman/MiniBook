@@ -30,6 +30,51 @@ final class SettingsTests: XCTestCase {
         XCTAssertTrue(reset.wait(for: \.isEnabled, toEqual: false, timeout: 5))
     }
 
+    /// Clipboard Sharing in Settings limits each computer's own choice, and gives it back.
+    @MainActor
+    func testClipboardSharingOffHoldsEachComputersChoice() {
+        let app = XCUIApplication.minibook()
+        let share = app.switches["share-clipboard"]
+        func openAudioAndClipboard() {
+            app.buttons["computer-Studio Mac"].waitToExist().press(forDuration: 1.5)
+            app.buttons["Edit"].waitToExist().tap()
+            app.textFields["address"].waitToExist()
+            let group = app.buttons["Audio and Clipboard"]
+            for _ in 0..<4 where !group.exists || !group.isHittable { app.swipeUp() }
+            group.waitToExist().tap()
+            for _ in 0..<3 where !share.exists || !share.isHittable { app.swipeUp() }
+            share.waitToExist()
+        }
+        func choose(_ mode: String) {
+            open("Settings", in: app)
+            let choice = app.buttons[mode].waitToExist()
+            for _ in 0..<4 where !choice.isHittable { app.swipeUp() }
+            choice.tap()
+            app.titleBarButton("Done").tap()
+        }
+
+        openAudioAndClipboard()
+        XCTAssertEqual(share.value as? String, "1")
+        XCTAssertTrue(share.isEnabled)
+        app.titleBarButton("Cancel").tap()
+
+        choose("Off")
+        openAudioAndClipboard()
+        XCTAssertEqual(share.value as? String, "0", "Settings shares with no computer")
+        XCTAssertFalse(share.isEnabled)
+        XCTAssertTrue(share.label.contains("Clipboard Sharing is off in MiniBook’s Settings."), share.label)
+        // Saving something else must not save the switch as it looks now.
+        for _ in 0..<4 where !app.textFields["name"].isHittable { app.swipeDown() }
+        app.textFields["name"].tap()
+        app.textFields["name"].typeText(" ")
+        app.titleBarButton("Save").tap()
+
+        choose("When You Paste")
+        openAudioAndClipboard()
+        XCTAssertEqual(share.value as? String, "1", "the computer’s own choice is back")
+        XCTAssertTrue(share.isEnabled)
+    }
+
     @MainActor
     func testDeletingAKeyNamesItAndCanBeCancelled() {
         let app = XCUIApplication.minibook()

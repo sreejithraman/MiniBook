@@ -240,9 +240,11 @@ final class LiveConnectionTests: XCTestCase {
     func testSSHTunnelWithFiles() throws {
         let host = try host()
         let app = launchAndAdd(host) { app in
-            app.staticTexts["SSH"].tap()
+            app.buttons["ssh-settings"].tap()
             let toggle = app.switches["use-ssh-tunnel"].waitToExist()
             if (toggle.value as? String) != "1" { toggle.switches.firstMatch.exists ? toggle.switches.firstMatch.tap() : toggle.tap() }
+            // Its page is part of the draft; Add is on the form.
+            app.navigationBars["SSH"].buttons.firstMatch.tap()
         }
         app.buttons["computer-\(host.address)"].waitToExist().tap()
         // First contact with this SSH server: its key has to be trusted.

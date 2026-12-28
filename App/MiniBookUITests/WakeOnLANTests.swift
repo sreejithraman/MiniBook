@@ -57,13 +57,14 @@ final class WakeOnLANTests: XCTestCase {
         XCTAssertGreaterThan(Date().timeIntervalSince(woken), 2, "not as soon as the first one's time is up")
     }
 
-    /// The field is under Connection, which starts closed.
+    /// The field is under Wake on LAN, which starts closed.
     private func openWakeAddress(in app: XCUIApplication) -> XCUIElement {
         let field = app.textFields["wake-address"]
         if !field.waitForExistence(timeout: 2) {
-            let connection = app.buttons["Connection"].waitToExist()
-            for _ in 0..<4 where !connection.isHittable { app.swipeUp() }
-            connection.tap()
+            // Its label goes on with "Configured" once there is an address.
+            let wake = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Wake on LAN")).firstMatch
+            for _ in 0..<4 where !wake.exists || !wake.isHittable { app.swipeUp() }
+            wake.waitToExist().tap()
         }
         // On an iPad's short sheet the form has not made it until it is near.
         for _ in 0..<4 where !field.waitForExistence(timeout: 1) || !field.isHittable { app.swipeUp() }

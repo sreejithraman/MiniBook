@@ -63,6 +63,7 @@ final class ComputerKindTests: XCTestCase {
     private func openIcon(of card: XCUIElement, in app: XCUIApplication) -> XCUIElement {
         card.press(forDuration: 1.0)
         app.buttons["Edit"].waitToExist().tap()
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Appearance")).firstMatch.waitToExist().tap()
         return app.buttons["computer-icon"].waitToExist()
     }
 

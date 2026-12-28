@@ -65,8 +65,8 @@ final class SidePanelTests: XCTestCase {
                 app.buttons["more-menu"].tap()
                 app.menuItem("Controls and Gestures").tap()
             }
-            app.staticTexts["Move and Click"].waitToExist()
-            let row = app.staticTexts["Change Its Width"]
+            app.buttons["Move and Click"].waitToExist()
+            let row = app.buttons["Resize the Trackpad"]
             // A swipe carries past the row on an iPhone on its side.
             for _ in 0..<3 where !row.exists {
                 let start = app.collectionViews.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))

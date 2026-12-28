@@ -24,8 +24,11 @@ final class ScreenshotTests: XCTestCase {
 
     override func setUp() {
         continueAfterFailure = true
+        XCUIDevice.shared.orientation = .portrait
         try? FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
     }
+
+    override func tearDown() { XCUIDevice.shared.orientation = .portrait }
 
     /// Launches the app, lets `prepare` bring it to the screen, and saves what is showing.
     @MainActor
@@ -118,8 +121,9 @@ final class ScreenshotTests: XCTestCase {
             display.waitToExist().tap()
             // The options belong to Fit This Device.
             XCTAssertFalse(app.switches["retina-display"].exists)
-            app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Show")).firstMatch.waitToExist().tap()
-            app.buttons["Fit This Device"].waitToExist().tap()
+            let fit = app.buttons["display-fit-device"]
+            for _ in 0..<4 where !fit.waitForExistence(timeout: 1) || !fit.isHittable { app.swipeUp() }
+            fit.waitToExist().tap()
             let secondary = app.switches["secondary-display"]
             for _ in 0..<4 where !secondary.isHittable { app.swipeUp() }
             app.switches["retina-display"].waitToExist()
@@ -508,10 +512,8 @@ final class ScreenshotTests: XCTestCase {
     func testSessionMenus() {
         capture("43-session-title-menu", autoConnect: true) { app in
             waitForSession(app)
-            let bar = app.navigationBars.firstMatch
-            let title = bar.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Studio Mac")).firstMatch
-            if title.exists { title.tap() } else { bar.staticTexts["Studio Mac"].firstMatch.waitToExist().tap() }
-            app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Direct Connection")).firstMatch.waitToExist()
+            app.buttons["title-connection"].waitToExist().tap()
+            app.element("connection-protection").waitToExist()
         }
         capture("44-session-more-menu", autoConnect: true) { app in
             waitForSession(app)

@@ -14,6 +14,11 @@ final class FileDragTests: XCTestCase {
         continueAfterFailure = false
     }
 
+    /// Also after a failure, which skips what a test defers.
+    override func tearDown() {
+        XCUIDevice.shared.orientation = .portrait
+    }
+
     @MainActor
     private func copyFiles(extra: [String] = []) -> XCUIApplication {
         // In this scenario the simulated Mac picks two files up by itself a moment after connecting.
@@ -39,15 +44,14 @@ final class FileDragTests: XCTestCase {
     @MainActor
     func testATopHandleLeavesTheDropWellClear() {
         XCUIDevice.shared.orientation = .landscapeLeft
-        defer { XCUIDevice.shared.orientation = .portrait }
-        let app = copyFiles(extra: ["-session.controlsCollapsed", "YES", "-session.controlsEdge", "top"])
+        let app = copyFiles(extra: ["-session.controlsCollapsed", "YES", "-session.controlsEdge", "top", "-session.fullScreen", "YES"])
         app.buttons["expand-controls"].waitToExist()
         app.buttons["transfer-indicator"].waitToExist()
     }
 
     @MainActor
     func testNothingLeavesRoomOnlyForProgressAndExpandDuringACopy() {
-        let app = copyFiles(extra: ["-session.controlsCollapsed", "YES", "-toolbar.kept.mac", "nothing"])
+        let app = copyFiles(extra: ["-session.controlsCollapsed", "YES", "-toolbar.kept.mac", "nothing", "-session.fullScreen", "YES"])
         let progress = app.buttons["transfer-indicator"]
         let expand = app.buttons["expand-controls"]
         let strip = app.element("control-strip")
@@ -70,20 +74,42 @@ final class FileDragTests: XCTestCase {
     }
 
     @MainActor
-    func testFilesDraggedOnTheComputerAreCopiedByLettingGoOverTheWell() {
-        let app = copyFiles()
-        // The narrowest phone's toolbar has no room for the progress. Files is in More there.
-        if app.frame.width > 320 { app.buttons["transfer-indicator"].waitToExist() }
-        app.tapSessionControl("open-files")
+    private func expectBothFilesSaved(in app: XCUIApplication) {
         let saved = NSPredicate(format: "label CONTAINS %@", "Saved to Files")
         for name in ["Holiday.mov", "Readme.txt"] {
             let transfer = app.element("transfer-\(name)").waitToExist()
             XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: saved, object: transfer)], timeout: 30), .completed, name)
         }
+    }
+
+    /// The title's folder shows the progress. The toolbar has none to show as well.
+    @MainActor
+    func testFilesDraggedOnTheComputerAreCopiedByLettingGoOverTheWell() {
+        let app = copyFiles()
+        let files = app.buttons["title-files"].waitToExist()
+        XCTAssertTrue(files.waitForValue(containing: "transfer"), "\(files.value ?? "")")
+        XCTAssertFalse(app.buttons["transfer-indicator"].exists)
+        XCTAssertFalse((app.buttons["more-menu"].value as? String ?? "").contains("File Transfers"))
+        files.tap()
+        app.buttons["files-transfers"].waitToExist().tap()
+        expectBothFilesSaved(in: app)
         app.buttons["files-drag-help"].waitToExist().tap()
         let help = app.navigationBars["About Dragging Files"].waitToExist()
         help.buttons["Done"].tap()
         XCTAssertTrue(help.waitForNonExistence(timeout: 5))
+        app.buttons["Done"].tap()
+        XCTAssertTrue(app.remoteDisplay.waitForExistence(timeout: 5))
+    }
+
+    /// Without the title, More shows it and has the way to Files.
+    @MainActor
+    func testWithoutTheTitleMoreShowsTheProgress() {
+        let app = copyFiles(extra: ["-session.fullScreen", "YES"])
+        XCTAssertFalse(app.buttons["title-files"].exists)
+        let more = app.buttons["more-menu"].waitToExist()
+        XCTAssertTrue(more.waitForValue(containing: "File Transfers"), "\(more.value ?? "")")
+        app.tapSessionControl("open-files")
+        expectBothFilesSaved(in: app)
         app.buttons["Done"].tap()
         XCTAssertTrue(app.remoteDisplay.waitForExistence(timeout: 5))
     }
