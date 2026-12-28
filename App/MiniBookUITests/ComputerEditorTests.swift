@@ -63,7 +63,7 @@ final class ComputerEditorTests: XCTestCase {
         port.typeText("70000")
         XCTAssertEqual(port.value as? String, "70000, Invalid")
         XCTAssertTrue(app.staticTexts["Enter a port from 1 to 65535."].exists)
-        app.navigationBars["SSH"].buttons.firstMatch.tap()
+        closeSSH(in: app)
 
         XCTAssertFalse(app.titleBarButton("Save").isEnabled)
         XCTAssertFalse(away.exists, "a tunnel doesn’t use it")
@@ -74,9 +74,15 @@ final class ComputerEditorTests: XCTestCase {
         port.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 5) + "2222")
         XCTAssertEqual(port.value as? String, "2222")
         flip(app.switches["use-ssh-tunnel"])
-        app.navigationBars["SSH"].buttons.firstMatch.tap()
+        closeSSH(in: app)
         XCTAssertEqual(away.waitToExist().value as? String, "studio.example.ts.net")
         XCTAssertTrue(app.titleBarButton("Save").isEnabled)
+        app.titleBarButton("Save").tap()
+        XCTAssertTrue(away.waitForNonExistence(timeout: 5))
+        edit("Studio Mac", in: app)
+        XCTAssertEqual(away.waitToExist().value as? String, "studio.example.ts.net")
+        openSSH(in: app)
+        XCTAssertEqual(port.waitToExist().value as? String, "2222")
     }
 
     /// Closing Connection leaves the away address in place while someone types in it. With the animations a person sees and the
@@ -153,12 +159,20 @@ final class ComputerEditorTests: XCTestCase {
         XCTAssertEqual(away.value as? String, marked.replacingOccurrences(of: "1", with: "124"), "and its caret")
         XCTAssertGreaterThan(away.frame.minY, connection.frame.minY, "it hasn’t moved")
 
-        app.textFields["username"].tap()
-        XCTAssertTrue(app.textFields["name"].waitForExistence(timeout: 5))
-        XCTAssertLessThan(away.waitToExist().frame.minY, app.textFields["name"].frame.minY, "it moves below the address")
-        XCTAssertEqual(fields.count, 1)
+        let username = app.textFields["username"]
+        username.tap()
         app.typeText("3")
-        XCTAssertTrue((app.textFields["username"].value as? String)?.contains("3") == true, "typing goes on in the field tapped")
+        XCTAssertTrue((username.value as? String)?.contains("3") == true, "typing goes on in the field tapped")
+
+        // The keyboard can put the first rows above the visible part of the form on a closed Duo.
+        let address = app.textFields["address"], name = app.textFields["name"]
+        for _ in 0..<4 where !address.exists || !address.isHittable {
+            app.slideList(from: 0.2, to: 0.5)
+        }
+        XCTAssertLessThan(address.waitToExist().frame.minY, away.waitToExist().frame.minY)
+        XCTAssertLessThan(away.frame.minY, name.waitToExist().frame.minY, "it moves below the address")
+        XCTAssertEqual(fields.count, 1)
+        XCTAssertEqual(away.value as? String, marked.replacingOccurrences(of: "1", with: "124"))
         app.titleBarButton("Cancel").tap()
         app.buttons["Discard Changes"].waitToExist().tap()
         XCTAssertTrue(away.waitForNonExistence(timeout: 5))
@@ -221,7 +235,7 @@ final class ComputerEditorTests: XCTestCase {
         app.buttons["Connection"].tap()
         openSSH(in: app)
         flip(app.switches["use-ssh-tunnel"].waitToExist())
-        app.navigationBars["SSH"].buttons.firstMatch.tap()
+        closeSSH(in: app)
         XCTAssertTrue(away.waitForNonExistence(timeout: 5))
         app.titleBarButton("Add").tap()
 
@@ -229,7 +243,7 @@ final class ComputerEditorTests: XCTestCase {
         XCTAssertFalse(away.exists)
         openSSH(in: app)
         flip(app.switches["use-ssh-tunnel"].waitToExist())
-        app.navigationBars["SSH"].buttons.firstMatch.tap()
+        closeSSH(in: app)
         XCTAssertEqual(away.waitToExist().value as? String, "attic.example.ts.net")
     }
 
@@ -258,6 +272,13 @@ final class ComputerEditorTests: XCTestCase {
         let ssh = app.buttons["ssh-settings"]
         for _ in 0..<4 where !ssh.waitForExistence(timeout: 1) || !ssh.isHittable { app.swipeUp() }
         ssh.waitToExist().tap()
+    }
+
+    /// The closed Duo puts Back at the side, outside the navigation bar.
+    @MainActor
+    private func closeSSH(in app: XCUIApplication) {
+        app.buttons["BackButton"].firstMatch.waitToExist().tap()
+        XCTAssertTrue(app.switches["use-ssh-tunnel"].waitForNonExistence(timeout: 5))
     }
 
     /// Taps a switch where its control is: tapping a form row's title does not toggle it.
