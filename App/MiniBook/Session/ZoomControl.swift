@@ -94,6 +94,12 @@ private struct ZoomGlyph: View {
             .accessibilityAction { session.toggleZoom() }
             .accessibilityAction(named: "Scale to Fit") { session.setScaleToFit(true) }
             .accessibilityAction(named: "Actual Size") { session.setZoomMode(.actualSize) }
+            .accessibilityActions {
+                if session.activeWindowRect != nil {
+                    Button("Whole Window") { session.zoom(to: .whole) }
+                    Button("Window Width") { session.zoom(to: .width) }
+                }
+            }
             .accessibilityShowsLargeContentViewer { Label("Zoom", systemImage: "plus.magnifyingglass") }
             .accessibilityIdentifier("zoom")
     }

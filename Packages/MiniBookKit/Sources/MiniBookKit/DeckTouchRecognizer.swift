@@ -18,6 +18,8 @@ import RemoteDesktopInteraction
 ///   finger on the keys, it was never typing: typing does not slide, and fingers that type do not
 ///   move together. The trackpad grows over the keys and takes it, and every finger that lands until
 ///   the last one lifts. A key already held stays held, so holding Space while dragging works.
+/// - On a key that lies on a trackpad (``DeckLayout/init(sharedKeysIn:)``), anything more than a tap may move is a
+///   stroke.
 /// - Moved, but neither of those: it is not holding the key, and a tap does not last that long. It
 ///   becomes the trackpad's once it has slid ``minimumSlide``; lifted before then, it sends nothing.
 ///
@@ -194,7 +196,9 @@ struct DeckTouchRecognizer: Sendable, Hashable {
                 case .pending:
                     let distance = sample.location.distance(to: finger.start)
                     let quick = sample.timestamp - finger.startTime < Self.holdDelay
-                    if distance > (quick ? max(Self.minimumSlide, keyUnit) : Self.minimumSlide) { slid = true }
+                    // Keys that lie on a trackpad, with no keyboard around them, are not typed on in haste.
+                    let slide = keyUnit == 0 ? tapSlop : quick ? max(Self.minimumSlide, keyUnit) : Self.minimumSlide
+                    if distance > slide { slid = true }
                 default:
                     break
                 }

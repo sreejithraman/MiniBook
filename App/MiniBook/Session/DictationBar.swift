@@ -40,7 +40,7 @@ struct DictationBar: View {
         .padding(.trailing, 4)
         .padding(.vertical, 2)
         .frame(maxWidth: 520)
-        .glassEffect(.regular, in: .capsule)
+        .modifier(FloatingPanel(cornerRadius: 26))
         .environment(\.colorScheme, .dark)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("dictation-bar")

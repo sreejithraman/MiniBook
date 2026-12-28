@@ -204,6 +204,11 @@ public struct SessionPreferences: Sendable, Hashable {
     /// What everyone has who never moved the slider: it is only saved once it differs. 0 ships it off.
     public static let defaultPointerMomentum = 1.0
 
+    /// Where the panels for a fold or an attached mouse are kept, apart from ``inputPanel``.
+    var panelStore = InputPanelStore()
+    /// The panel to save in place of ``inputPanel`` while one of those shows.
+    private var heldInputPanel: InputPanel?
+
     public init() {}
 
     /// Practice with the same pointer and scrolling as a real connection, starting from a clean desk.
@@ -240,6 +245,8 @@ public struct SessionPreferences: Sendable, Hashable {
     private static let secondaryDisplayEdgeKey = "input.secondaryDisplayEdge"
 
     public init(defaults: UserDefaults) {
+        panelStore = InputPanelStore(defaults)
+        heldInputPanel = defaults.string(forKey: InputPanelStore.heldPanelKey).flatMap(InputPanel.init(rawValue:))
         if let raw = defaults.string(forKey: Self.inputModeKey), let mode = InputMode(rawValue: raw) { inputMode = mode }
         if let raw = defaults.string(forKey: Self.inputPanelKey), let panel = InputPanel(rawValue: raw) { inputPanel = panel.undocked }
         if let raw = defaults.string(forKey: Self.defaultInputPanelKey), let panel = InputPanel(rawValue: raw), panel != .hidden {
@@ -280,7 +287,7 @@ public struct SessionPreferences: Sendable, Hashable {
 
     public func save(to defaults: UserDefaults) {
         defaults.set(inputMode.rawValue, forKey: Self.inputModeKey)
-        defaults.set(inputPanel.rawValue, forKey: Self.inputPanelKey)
+        defaults.set((heldInputPanel ?? inputPanel).rawValue, forKey: Self.inputPanelKey)
         defaults.set(defaultInputPanel.rawValue, forKey: Self.defaultInputPanelKey)
         defaults.set(dockedInputPanel?.rawValue, forKey: Self.dockedInputPanelKey)
         defaults.set(isFullScreen, forKey: Self.fullScreenKey)
@@ -329,17 +336,45 @@ public final class SessionUIState {
     /// every step of a pan or a pinch.
     public private(set) var zoomMode: ViewportModel.ZoomMode = .fit
     /// The locally tracked pointer, in the shown display's pixels.
-    public internal(set) var pointer: PixelPoint = .zero
+    public internal(set) var pointer: PixelPoint = .zero {
+        // Pointing says what the modifiers are for.
+        didSet { if !areSuggestionsDismissed, !modifiers.isEmpty, pointer != oldValue { areSuggestionsDismissed = true } }
+    }
     public internal(set) var selectedDisplay: DisplayID?
     /// The display on the monitor, while a trackpad has taken the pointer across to it (Both
     /// Displays); ``pointer`` is then in its pixels. `nil` while the pointer is on the shown display.
     public internal(set) var pointerDisplay: DisplayID?
     public internal(set) var inputMode: InputMode
     /// What the keyboard control last chose for the bottom of the screen.
-    public internal(set) var inputPanel: InputPanel
+    public internal(set) var inputPanel: InputPanel {
+        didSet { if inputPanel != oldValue, !isApplyingPanel, !isDeckDocked { panelStore.remember(inputPanel, in: panelContext) } }
+    }
+    @ObservationIgnored var panelStore: InputPanelStore
+    @ObservationIgnored var panelContext = InputPanelContext.standard
+    /// The panel outside the present ``panelContext``.
+    @ObservationIgnored var standardPanel: InputPanel
+    /// What was attached when the session first showed.
+    @ObservationIgnored var openingAccessories: InputAccessories?
+    @ObservationIgnored private var isApplyingPanel = false
+
+    /// Shows a panel that the person did not choose just now.
+    func applyPanel(_ change: () -> Void) {
+        isApplyingPanel = true
+        change()
+        isApplyingPanel = false
+    }
+
     /// True while the layout has given the deck a pane of its own (a device folded like a laptop).
     /// Reported by the view layer; it is a fact about the device's pose, not a user choice.
-    public internal(set) var isDeckDocked = false
+    public internal(set) var isDeckDocked = false {
+        didSet {
+            // Turned from a book straight into a laptop, the panel to come back to is not the book's.
+            guard isDeckDocked, !oldValue, panelContext == .book else { return }
+            applyPanel { inputPanel = standardPanel }
+            panelContext = .standard
+            panelStore.hold(nil)
+        }
+    }
     /// How far the trackpad beside the Mac keyboard has grown over the keys, from 0 to 1: it rises
     /// as a finger on it nears the keys, is 1 from when the finger reaches them, and falls back to 0
     /// when the last finger lifts.
@@ -378,7 +413,18 @@ public final class SessionUIState {
     /// Insets left for the keyboard and deck. Separate so toolbar layout need not observe every pan.
     public internal(set) var inputInsets = ViewInsets.zero
     public var bottomObstruction: Double { inputInsets.bottom }
-    public internal(set) var modifiers = ModifierLatch()
+    public internal(set) var modifiers = ModifierLatch() {
+        didSet { if areSuggestionsDismissed, modifiers.activeModifiers != oldValue.activeModifiers { areSuggestionsDismissed = false } }
+    }
+    /// The person has pointed since the modifiers that are on were pressed. See ``SessionModel/modifierSuggestions``.
+    public internal(set) var areSuggestionsDismissed = false
+    /// The four arrows that a tap on the direction key opens are over the desktop.
+    public internal(set) var isArrowPadShown = false
+    /// The keyboard has Escape, Tab, the direction key, Shift and Paste in a row of their own below its bar, or the
+    /// trackpad in its place has the last two. The bar need not have them too.
+    public internal(set) var hasSharedKeys = false
+    /// How far up a panel goes for its toolbar to float where the keyboard's bar is, once a phone's keyboard has shown.
+    public internal(set) var keyboardPanelReach: Double?
     public internal(set) var accessoryPage: AccessoryPage = .keys
     public internal(set) var isFilesPresented = false
     public internal(set) var presentedTool: SessionTool?
@@ -390,6 +436,8 @@ public final class SessionUIState {
     init(preferences: SessionPreferences) {
         inputMode = preferences.inputMode
         inputPanel = preferences.inputPanel
+        standardPanel = preferences.inputPanel
+        panelStore = preferences.panelStore
         isFullScreen = preferences.isFullScreen
         areControlsCollapsed = preferences.areControlsCollapsed
         controlStripPosition = preferences.controlStripPosition
