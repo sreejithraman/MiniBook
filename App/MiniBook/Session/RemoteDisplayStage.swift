@@ -22,7 +22,6 @@ struct RemoteDisplayStage: View {
     @State private var hasPlacedControls = false
     /// A password has just been typed for the person, who has yet to press Return.
     @State private var passwordAwaitingReturn: Int?
-    @State private var startupBarHeight: CGFloat = 0
 
     /// A notice or offer slides in from its edge, or with Reduce Motion fades in where it stays.
     private func arrival(from edge: Edge) -> AnyTransition {
@@ -105,6 +104,37 @@ struct RemoteDisplayStage: View {
         fit.bottom = max(fit.bottom, bottomObstruction(safe: safe))
         if ui.usesKeyboardToolbar { return (fit, fit) }
         return strip.fittedInsets(in: size, preserving: fit)
+    }
+
+    /// What is said at the top of the picture, and what the person can do about a locked screen.
+    @ViewBuilder
+    private func notices(_ banner: SessionBanner?) -> some View {
+        let unlockOffer = session.unlockOffer
+        let awaitsReturn = passwordAwaitingReturn != nil && session.isReturnAwaited
+        VStack(spacing: 8) {
+            if session.fileDrags.remoteDrag == nil {
+                // Above any notice: it is what the person is doing now.
+                if let dictation = session.dictation {
+                    DictationBar(session: session, state: dictation).layoutPriority(1)
+                }
+                if let banner {
+                    SessionBannerView(banner: banner, onHold: { session.setBannerHeld($0, for: banner.id) }) { session.dismissBanner() }
+                        .transition(arrival(from: .top))
+                }
+                if let unlockOffer {
+                    UnlockControl(session: session, offer: unlockOffer).layoutPriority(1)
+                        .transition(arrival(from: .top))
+                } else if session.isWaitingToTypePassword {
+                    PasswordWait(isMac: !session.callsCommandSuper).layoutPriority(1).transition(.opacity)
+                } else if awaitsReturn {
+                    PasswordTyped().layoutPriority(1).transition(.opacity)
+                }
+            }
+        }
+        .environment(\.colorScheme, .dark)
+        .animation(arrivalAnimation, value: unlockOffer)
+        .animation(arrivalAnimation, value: session.isWaitingToTypePassword)
+        .animation(arrivalAnimation, value: awaitsReturn)
     }
 
     var body: some View {
@@ -215,68 +245,41 @@ struct RemoteDisplayStage: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                 .ignoresSafeArea(ignoredRegions, edges: ignoredEdges)
             }
-            // A terminal's text starts at the top, and is what the user has to read meanwhile.
-            .overlay(alignment: .bottom) {
-                Group {
-                    if let startup = session.sshStartup, !session.uiState.isPasswordEntryPresented {
-                        SSHStartupBar(session: session, startup: startup)
-                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { startupBarHeight = $0 }
-                            .onDisappear { startupBarHeight = 0 }
-                            .padding(.leading, (layoutDirection == .leftToRight ? controls.left : controls.right) + 16)
-                            .padding(.trailing, max(layoutDirection == .leftToRight ? controls.right : controls.left, sideDeck) + 16)
-                            .padding(.bottom, controls.bottom + 8)
-                            .transition(arrival(from: .bottom))
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                .ignoresSafeArea(ignoredRegions, edges: ignoredEdges)
-                .animation(arrivalAnimation, value: session.sshStartup)
-            }
             .overlay {
                 StageStatus(session: session)
                     .padding(.trailing, sideDeck)
             }
-            .overlay(alignment: .top) {
+            .overlay {
+                let ui = session.uiState
+                let edge = isDocked || ui.isPasswordEntryPresented || ui.usesKeyboardToolbar || strip.isInColumn ? nil : strip.edge
+                let margin: CGFloat = edge == .left || edge == .right ? 60 : 16
+                let top = max(edge == .top ? strip.frame.maxY - safe.top + 8 : 8, ui.isWindowed ? 44 : 8)
+                let bottom = max(0, controls.bottom - insets.bottom) + 8
+                let startup = ui.isPasswordEntryPresented ? nil : session.sshStartup
                 // The drop well has the top of the picture while files are dragged there.
-                if session.fileDrags.remoteDrag == nil {
-                    let ui = session.uiState
-                    let edge = isDocked || ui.isPasswordEntryPresented || ui.usesKeyboardToolbar || strip.isInColumn ? nil : strip.edge
-                    let top = edge == .top ? strip.frame.maxY - safe.top + 8 : 8
-                    // A long notice scrolls above what is at the bottom rather than cover it. Where the bar for SSH
-                    // leaves no room for two lines, they cover the bar's words but not its buttons.
-                    let controlsBottom = max(0, controls.bottom - insets.bottom) + 8
-                    let barBottom = startupBarHeight > 0 ? controlsBottom + startupBarHeight + 8 : controlsBottom
-                    let bottom = max(controlsBottom, min(barBottom, proxy.size.height - top - 112))
-                    let unlockOffer = session.unlockOffer
-                    let awaitsReturn = passwordAwaitingReturn != nil && session.isReturnAwaited
-                    VStack(spacing: 8) {
-                        // Above any notice: it is what the person is doing now.
-                        if let dictation = session.dictation {
-                            DictationBar(session: session, state: dictation).layoutPriority(1)
-                        }
-                        if let banner = session.banner {
-                            SessionBannerView(banner: banner, onHold: { session.setBannerHeld($0, for: banner.id) }) { session.dismissBanner() }
-                                .transition(arrival(from: .top))
-                        }
-                        if let unlockOffer {
-                            UnlockControl(session: session, offer: unlockOffer).layoutPriority(1)
-                                .transition(arrival(from: .top))
-                        } else if session.isWaitingToTypePassword {
-                            PasswordWait(isMac: !session.callsCommandSuper).layoutPriority(1).transition(.opacity)
-                        } else if awaitsReturn {
-                            PasswordTyped().layoutPriority(1).transition(.opacity)
-                        }
+                let banner = session.fileDrags.remoteDrag == nil ? session.banner : nil
+                // They share the room between the title and the controls, and scroll in what each gets of it.
+                // Where that is low and wide, such as on a phone on its side, they stand side by side.
+                let isBeside = startup != nil && banner != nil
+                    && proxy.size.height - top - bottom < 300 && proxy.size.width - 2 * margin - sideDeck >= 560
+                let layout = isBeside
+                    ? AnyLayout(HStackLayout(alignment: .bottom, spacing: 8)) : AnyLayout(VStackLayout(spacing: 8))
+                layout {
+                    notices(banner).frame(maxHeight: isBeside ? .infinity : nil, alignment: .top)
+                    if !isBeside { Spacer(minLength: 0).layoutPriority(-1) }
+                    // A terminal's text starts at the top, and is what the user has to read meanwhile.
+                    if let startup {
+                        SSHStartupBar(session: session, startup: startup)
+                            .transition(arrival(from: .bottom))
                     }
-                    .padding(.horizontal, edge == .left || edge == .right ? 60 : 16)
-                    .padding(.trailing, sideDeck)
-                    .padding(.top, max(top, ui.isWindowed ? 44 : 8))
-                    .padding(.bottom, bottom)
-                    .environment(\.colorScheme, .dark)
-                    .animation(arrivalAnimation, value: unlockOffer)
-                    .animation(arrivalAnimation, value: session.isWaitingToTypePassword)
-                    .animation(arrivalAnimation, value: awaitsReturn)
-                    .animation(arrivalAnimation, value: session.banner?.id)
                 }
+                .padding(.horizontal, margin)
+                .padding(.trailing, sideDeck)
+                .padding(.top, top)
+                .padding(.bottom, bottom)
+                .frame(maxWidth: .infinity)
+                .animation(arrivalAnimation, value: startup)
+                .animation(arrivalAnimation, value: banner?.id)
             }
             .onChange(of: session.banner?.id, initial: true) {
                 guard let words = session.takeBannerAnnouncement() else { return }
@@ -562,8 +565,6 @@ struct SessionBannerView: View {
     @State private var isHovered = false
     /// Also while it glides on after the finger has left.
     @State private var isScrolling = false
-    @State private var hasMore = false
-    @State private var position = ScrollPosition(edge: .top)
     @AccessibilityFocusState private var isRead: Bool
     @AccessibilityFocusState private var isDismissRead: Bool
 
@@ -593,24 +594,7 @@ struct SessionBannerView: View {
                 .foregroundStyle(banner.kind == .fallback || banner.needsAttention ? .yellow : .white)
                 .font(.title3)
                 .accessibilityHidden(true)
-            ViewThatFits(in: .vertical) {
-                words
-                ScrollView { words }
-                    .scrollPosition($position)
-                    .scrollIndicatorsFlash(onAppear: true)
-                    .scrollIndicatorsFlash(trigger: banner.id)
-                    .onScrollGeometryChange(for: Bool.self) { $0.visibleRect.maxY < $0.contentSize.height - 1 } action: { hasMore = $1 }
-                    // It can end between two lines, as if that were all.
-                    .mask {
-                        VStack(spacing: 0) {
-                            Color.black
-                            LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: hasMore ? 32 : 0)
-                        }
-                    }
-                    .onScrollPhaseChange { _, phase in isScrolling = phase != .idle }
-                    .onDisappear { isScrolling = false }
-            }
-            .onChange(of: banner.id) { position.scrollTo(edge: .top) }
+            FloatingWords(id: banner.id, isScrolling: $isScrolling) { words }
             Button(action: onDismiss) {
                 Image(systemName: "xmark")
                     .font(.footnote.weight(.semibold))
@@ -638,5 +622,36 @@ struct SessionBannerView: View {
         .onDisappear { onHold(false) }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("session-banner")
+    }
+}
+
+/// Words in a panel that floats over the session. Where there is no room for all of them they scroll,
+/// each new text from its first line.
+struct FloatingWords<ID: Hashable, Content: View>: View {
+    let id: ID
+    var isScrolling: Binding<Bool> = .constant(false)
+    @ViewBuilder var content: Content
+    @State private var hasMore = false
+    @State private var position = ScrollPosition(edge: .top)
+
+    var body: some View {
+        ViewThatFits(in: .vertical) {
+            content
+            ScrollView { content }
+                .scrollPosition($position)
+                .scrollIndicatorsFlash(onAppear: true)
+                .scrollIndicatorsFlash(trigger: id)
+                .onScrollGeometryChange(for: Bool.self) { $0.visibleRect.maxY < $0.contentSize.height - 1 } action: { hasMore = $1 }
+                // It can end between two lines, as if that were all.
+                .mask {
+                    VStack(spacing: 0) {
+                        Color.black
+                        LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: hasMore ? 32 : 0)
+                    }
+                }
+                .onScrollPhaseChange { _, phase in isScrolling.wrappedValue = phase != .idle }
+                .onDisappear { isScrolling.wrappedValue = false }
+        }
+        .onChange(of: id) { position.scrollTo(edge: .top) }
     }
 }

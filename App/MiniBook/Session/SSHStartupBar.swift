@@ -12,16 +12,18 @@ struct SSHStartupBar: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             // Over glass and whatever picture is behind it, so nothing here is dimmed.
-            Label {
-                Text(message).fixedSize(horizontal: false, vertical: true)
-            } icon: {
-                Image(systemName: startup.problem == nil ? "terminal.fill" : "exclamationmark.circle.fill")
-                    .foregroundStyle(startup.problem == nil ? .white : .yellow)
+            FloatingWords(id: message) {
+                Label {
+                    Text(message).fixedSize(horizontal: false, vertical: true)
+                } icon: {
+                    Image(systemName: startup.problem == nil ? "terminal.fill" : "exclamationmark.circle.fill")
+                        .foregroundStyle(startup.problem == nil ? .white : .yellow)
+                }
+                .font(.footnote)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("ssh-startup-message")
             }
-            .font(.footnote)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("ssh-startup-message")
             HStack(spacing: 10) {
                 if session.isOpeningWindows {
                     ProgressView()
@@ -37,7 +39,11 @@ struct SSHStartupBar: View {
                     .accessibilityIdentifier("ssh-startup-connect")
             }
             .font(.subheadline.weight(.semibold))
+            // Beside a notice or the toolbar, a little smaller rather than broken in two.
+            .lineLimit(1)
+            .minimumScaleFactor(0.6)
             .controlSize(.large)
+            .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
