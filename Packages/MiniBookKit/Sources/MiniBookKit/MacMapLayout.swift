@@ -36,8 +36,11 @@ public struct MacMapLayout: Sendable, Hashable {
             let height = max(1, (size.height - Self.rowSpacing * Double(rows - 1)) / Double(rows))
             return ViewSize(width: min(width, height * 1.8), height: min(height, width / 1.1))
         }
-        // A lower map has too few rows of them to show how the Spaces lie.
-        let hasRoom = size.height >= 3 * Self.tappableHeight + 2 * Self.rowSpacing
+        // A lower map has too few rows of them to show how the Spaces lie. Where only two cards fit beside each other,
+        // lower ones would bring no more than a row into view.
+        let isNarrow = size.width < 3 * Self.minimumCard.width + 2 * Self.spacing
+        let leastRows = isNarrow ? 2.0 : 3
+        let hasRoom = size.height >= leastRows * Self.tappableHeight + (leastRows - 1) * Self.rowSpacing
         let least = hasRoom ? Self.tappableHeight : Self.minimumCard.height
         let whole = (1...count).map { columns in
             let rows = (count + columns - 1) / columns
