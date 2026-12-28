@@ -78,6 +78,45 @@ import Testing
         #expect(model.uiState.modifiers.state(of: .option, side: .left) == .oneShot, "it stays for the next key")
     }
 
+    @Test func closingOnePanelLeavesTheOthersKeysAndEscapeAlone() async throws {
+        let model = try await Fixture().connectedModel()
+        defer { model.disconnect() }
+        model.setLocalPanelOpen(true) { model.setLocalPanelOpen(false) }
+        model.setShortcutsOpen(true) { model.setShortcutsOpen(false) }
+        model.controls.escapeLocalPanel()
+        #expect(!model.controls.isShortcutsOpen && model.controls.hasFocus)
+        model.controls.escapeLocalPanel()
+        #expect(!model.controls.hasFocus)
+
+        model.setShortcutsOpen(true) { model.setShortcutsOpen(false) }
+        model.setLocalPanelOpen(false)
+        #expect(model.controls.hasFocus)
+        model.controls.escapeLocalPanel()
+        #expect(!model.controls.isShortcutsOpen && !model.controls.hasFocus)
+    }
+
+    @Test func shortcutsReleasesHeldKeysAndKeepsTheNextKeyLocalUntilEscape() async throws {
+        let fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        let session = try #require(fixture.backend.sessions.first)
+        model.keyDown(.leftShift, source: .hardware)
+        model.setShortcutsOpen(true) { model.setShortcutsOpen(false) }
+        #expect(model.controls.isLocalPanelOpen && !model.hasHeldKeys)
+        model.keyUp(.leftShift, source: .hardware)
+        model.controls.escapeLocalPanel()
+        #expect(!model.controls.hasFocus)
+        // A key kept local by the input view can be released after dismissal.
+        model.keyUp(.a, source: .hardware)
+        model.keyDown(.a, source: .hardware)
+        model.keyUp(.a, source: .hardware)
+        try await waitUntil { session.receivedInput.compactMap(\.key).count >= 4 }
+        try await settle()
+        let keys = session.receivedInput.compactMap(\.key)
+        #expect(keys.map(\.key) == [.leftShift, .leftShift, .a, .a])
+        #expect(keys.map(\.phase) == [.down, .up, .down, .up])
+    }
+
     @Test func moreHasTheConnectionOnlyWhileTheTitleIsHidden() async throws {
         let model = try await Fixture().connectedModel()
         defer { model.disconnect() }

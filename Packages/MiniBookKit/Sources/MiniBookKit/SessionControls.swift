@@ -27,7 +27,8 @@ public final class SessionControls {
     /// It was opened from the row above the iOS keyboard, which goes while More is open.
     public private(set) var isMoreFromKeysRow = false
     /// The grid of Shortcuts is over the session.
-    public fileprivate(set) var isShortcutsOpen = false
+    public var isShortcutsOpen: Bool { closeShortcuts != nil }
+    fileprivate var closeShortcuts: (() -> Void)?
     /// The row above the iOS keyboard can turn to other pages of keys.
     public var hasKeyPages = true
     /// The width of that row, for More to know what it has in reach. The row itself goes while More is open.
@@ -47,16 +48,16 @@ public final class SessionControls {
     /// Of the pane below the fold, folded like a laptop.
     public var deckHeight: CGFloat?
 
-    /// One of the title bar's panels is open, over the iOS keyboard if that is up, or the picker it led to, until
-    /// that has gone.
-    public fileprivate(set) var isLocalPanelOpen = false
-    @ObservationIgnored fileprivate var onEscape: () -> Void = {}
+    /// A title panel, its sheet or picker, and Shortcuts can close in either order. Each keeps the keys
+    /// here until its own dismissal, even if the other one's dismissal arrives late.
+    public var isLocalPanelOpen: Bool { isShortcutsOpen || closePanel != nil }
+    fileprivate var closePanel: (() -> Void)?
 
     /// A control of this app has the keyboard: keys must not reach the computer.
     public var hasFocus: Bool { isMoreOpen || isLocalPanelOpen }
 
     /// Escape, where the iOS keyboard stays up and the panel does not get it.
-    public func escapeLocalPanel() { onEscape() }
+    public func escapeLocalPanel() { (closeShortcuts ?? closePanel)?() }
 
     /// What the title bar offers now.
     public var titleCommands: Set<SessionCommand> { isTitleHidden ? [] : titleOffers }
@@ -94,10 +95,8 @@ extension SessionModel {
     /// Keys stay on this device while a panel of the title bar is open, also those of the iOS keyboard, which
     /// stays where it is.
     public func setLocalPanelOpen(_ isOpen: Bool, onEscape: @escaping () -> Void = {}) {
-        controls.onEscape = onEscape
-        guard controls.isLocalPanelOpen != isOpen else { return }
-        if isOpen { letGoOfHardwareKeys() }
-        controls.isLocalPanelOpen = isOpen
+        if isOpen && !controls.isLocalPanelOpen { letGoOfHardwareKeys() }
+        controls.closePanel = isOpen ? onEscape : nil
     }
 
     /// Not Secure has to stay in sight. The title says so while it shows.
@@ -113,9 +112,8 @@ extension SessionModel {
     /// Keys stay on this device while the grid of Shortcuts is open, as they do for More.
     /// Over the iOS keyboard it leaves that up, and `onEscape` closes it.
     public func setShortcutsOpen(_ isOpen: Bool, onEscape: @escaping () -> Void = {}) {
-        guard controls.isShortcutsOpen != isOpen else { return }
-        controls.isShortcutsOpen = isOpen
-        setLocalPanelOpen(isOpen, onEscape: onEscape)
+        if isOpen && !controls.isLocalPanelOpen { letGoOfHardwareKeys() }
+        controls.closeShortcuts = isOpen ? onEscape : nil
     }
 
     /// The panels a finger held on the switch slides along: the desktop's own page leads.

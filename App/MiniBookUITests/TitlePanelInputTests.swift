@@ -24,6 +24,26 @@ final class TitlePanelInputTests: XCTestCase {
     }
 
     @MainActor
+    func testShortcutsOnTheKeyboardRowKeepsTheKeysAndLeavesTheKeyboardUp() throws {
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "The iPad's wide row has all the keys")
+        let app = try connect(showsKeyboard: true)
+        let row = app.element("keyboard-accessory").waitToExist()
+        let keyboard = app.keyboards.firstMatch
+        try XCTSkipUnless(keyboard.exists && keyboard.frame.intersects(app.windowFrame), "Needs the software keyboard on screen")
+        let sent = tally(app)
+        row.buttons["pinned-keys"].waitToExist().tap()
+        let grid = app.buttons["edit-from-shortcuts"].waitToExist()
+        pressKeys(in: app)
+        XCTAssertTrue(grid.exists)
+        app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.25)).tap()
+        XCTAssertTrue(grid.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(tally(app), sent)
+        XCTAssertTrue(keyboard.frame.intersects(app.windowFrame))
+        expectKeysReachTheDesktop(app, showsKeyboard: true)
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 2 key presses, 0 clicks"), "\(app.remoteDisplay.value ?? "")")
+    }
+
+    @MainActor
     func testTheFilesSheetAndPickerKeepTheKeys() throws {
         for showsKeyboard in [false, true] {
             let app = try connect(showsKeyboard: showsKeyboard)
