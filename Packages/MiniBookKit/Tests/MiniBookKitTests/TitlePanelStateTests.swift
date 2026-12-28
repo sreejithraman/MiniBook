@@ -97,17 +97,29 @@ import Testing
         #expect(!state.isPresented)
     }
 
-    /// A tap beside always gets the desktop back in the end, but not while the panel is only slow to go.
-    @Test func aTapGivesUpAPanelThatNeverSaidItWent() {
+    /// A tap beside always gets the desktop back in the end, but not while the panel is only slow to go. What was
+    /// chosen there is given up with it, whatever becomes of the desktop before the late news.
+    @Test(arguments: [nil, "send"] as [String?], [0, 1, 2])
+    func aTapGivesUpAPanelThatNeverSaidItWent(choice: String?, losses: Int) {
         var (state, number) = opened(.files)
         let start = ContinuousClock.now
-        state.dismiss(at: start)
+        if let choice { state.close(choosing: choice, at: start) } else { state.dismiss(at: start) }
         #expect(state.shown == nil && state.isPresented)
         state.dismiss(at: start + .milliseconds(1600))
         #expect(state.isPresented, "still on screen")
+        var slow = state
+        #expect(slow.hasGone(.files, opening: number) == choice && slow.hasGone(.files, opening: number) == nil, "in time")
+
         state.dismiss(at: start + .seconds(4))
         #expect(!state.isPresented)
+        if losses > 0 { state.keepOnly([]) }
+        if losses > 1 { state.keepOnly(Self.all) }
         #expect(state.hasGone(.files, opening: number) == nil && !state.isPresented)
+
+        // A later choice counts, also where the system tells only of the panel that was given up.
+        state.open(.files)
+        state.close(choosing: "browse", at: start + .seconds(4))
+        #expect(state.hasGone(.files, opening: number) == "browse" && state.hasGone(.files, opening: number) == nil)
     }
 
     @Test func aPanelThatGoesByItselfIsClosed() {

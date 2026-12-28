@@ -66,7 +66,7 @@ public struct TitlePanelState<Choice: Sendable>: Sendable {
         // One that closed before it came up says nothing for itself: it was on screen in the one that has gone now.
         let gone = openings.filter { $0.number == number || $0.action == action && !$0.hasAppeared && $0.closedAt != nil }.map(\.number)
         openings.removeAll { gone.contains($0.number) }
-        guard shown == nil, let choice, choice.number == number || gone.contains(choice.number) else { return nil }
+        guard shown == nil, let choice, gone.contains(choice.number) else { return nil }
         self.choice = nil
         return choice.choice
     }
