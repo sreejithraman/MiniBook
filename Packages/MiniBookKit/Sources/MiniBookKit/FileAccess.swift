@@ -106,11 +106,12 @@ public enum RemoteFolder {
     }
 
     /// Whether two paths name one folder. Screen Sharing's own transfer writes the home folder as "~", which
-    /// only the computer knows the path of.
-    static func isSame(_ one: String, _ other: String) -> Bool {
+    /// only the computer knows the path of, and which is another one for another account: `sameHome` when both
+    /// are known to be the same account's.
+    static func isSame(_ one: String, _ other: String, sameHome: Bool) -> Bool {
         let one = one.split(separator: "/"), other = other.split(separator: "/")
         if one == other { return true }
-        guard (one.first == "~") != (other.first == "~") else { return false }
+        guard sameHome, (one.first == "~") != (other.first == "~") else { return false }
         let (short, full) = one.first == "~" ? (one.dropFirst(), other[...]) : (other.dropFirst(), one[...])
         return !short.isEmpty && full.count > short.count && full.suffix(short.count) == short
     }
@@ -122,13 +123,16 @@ struct SSHFileTransfer: FileTransfer {
     let base: any FileTransfer
     /// `nil` when the connection's server is not the computer itself.
     let shell: (any SSHSessionHandle)?
+    /// Signed in to the computer as the account the session uses, as far as is known.
+    let isSessionAccount: Bool
     /// This long without an answer from the shell, it is given up: files can still move while it hangs.
     private let patience: Duration
     private let questions = Questions()
 
-    init(base: any FileTransfer, shell: (any SSHSessionHandle)?, patience: Duration = .seconds(5)) {
+    init(base: any FileTransfer, shell: (any SSHSessionHandle)?, isSessionAccount: Bool = false, patience: Duration = .seconds(5)) {
         self.base = base
         self.shell = shell
+        self.isSessionAccount = isSessionAccount
         self.patience = patience
     }
 
@@ -371,7 +375,8 @@ public final class FileAccessModel {
         isSessionConnected = true
         self.builtIn = builtIn
         tunnelShell = computer.tunnelServerIsComputer ? tunnel : nil
-        tunnelFiles = tunnel.map { SSHFileTransfer(base: $0.makeFileTransfer(), shell: tunnelShell) }
+        let isSessionAccount = computer.tunnelServerIsComputer && isSessionAccount(computer.tunnelUsername)
+        tunnelFiles = tunnel.map { SSHFileTransfer(base: $0.makeFileTransfer(), shell: tunnelShell, isSessionAccount: isSessionAccount) }
         failure = nil
         refresh(transferChanged: true)
     }
@@ -469,6 +474,7 @@ public final class FileAccessModel {
         let token = generation
         let prompts = CurrentSignInPrompts(prompts: prompts) { [weak self] in self?.generation == token }
         let access = access
+        let isSessionAccount = isSessionAccount(target.username)
         signInTask = Task { [weak self] in
             let result: Result<any SSHSessionHandle, SSHConnectionError>
             do throws(SSHConnectionError) {
@@ -484,7 +490,7 @@ public final class FileAccessModel {
             self.signInTask = nil
             switch result {
             case .success(let handle):
-                self.own = (handle, SSHFileTransfer(base: handle.makeFileTransfer(), shell: handle), address)
+                self.own = (handle, SSHFileTransfer(base: handle.makeFileTransfer(), shell: handle, isSessionAccount: isSessionAccount), address)
                 self.onSignedIn()
             case .failure(.cancelled):
                 self.wasTurnedDown = true
@@ -525,6 +531,12 @@ public final class FileAccessModel {
         while let signInTask {
             await signInTask.value
         }
+    }
+
+    /// Whether an SSH login with this name is the account that the session signed in with. Not when either is unknown.
+    private func isSessionAccount(_ username: String) -> Bool {
+        let name = username.trimmingCharacters(in: .whitespaces)
+        return !name.isEmpty && accountCredentials()?.username.trimmingCharacters(in: .whitespaces) == name
     }
 
     /// The computer's SSH server, where this session can reach it.

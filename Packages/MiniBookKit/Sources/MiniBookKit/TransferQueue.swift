@@ -393,7 +393,8 @@ public final class TransferQueue {
                         target = try await transfer.defaultUploadDirectory()
                     case .usual(let shown):
                         target = try await transfer.usualFolder(shown: shown)
-                        if let shown, !RemoteFolder.isSame(shown, target) { throw SendFolderChanged(shown: shown, actual: target) }
+                        let sameHome = (transfer as? SSHFileTransfer)?.isSessionAccount ?? false
+                        if let shown, !RemoteFolder.isSame(shown, target, sameHome: sameHome) { throw SendFolderChanged(shown: shown, actual: target) }
                     }
                     self?.update(id) { $0.remoteDirectory = target }
                     stream = transfer.upload(from: local, toDirectory: target)

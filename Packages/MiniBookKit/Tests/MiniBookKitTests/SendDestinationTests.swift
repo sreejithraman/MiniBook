@@ -188,28 +188,70 @@ private actor Gate {
 
     // MARK: The transfer changes
 
-    /// Signing in for files replaces Screen Sharing's own transfer while files wait, or while they are picked.
-    @Test func filesWaitingWhenTheSignInFinishesGoToTheSameFolder() async throws {
-        let gate = Gate()
-        let builtIn = Folders(usual: "~/Downloads", canBrowse: false, gate: gate), sftp = Folders(usual: "/Users/sam/Downloads")
-        let shown = FileAccessModel(ssh: nil, prompts: ScriptedPrompts())
-        shown.sessionConnected(computer: ComputerConfiguration(name: "Studio", host: "studio.local"), tunnel: nil, builtIn: builtIn)
-        await shown.resolveSendDestination()
-        #expect(shown.usualDestination == .usual(shown: "~/Downloads"))
-
+    /// Signing in for files replaces Screen Sharing's own transfer while files wait, or while they are picked. Its
+    /// "~" is the session's account: with a saved SSH user name, or when nobody knows, it is not the home folder there.
+    @Test(arguments: [("sam", "", true), ("sam", "bob", false), (nil, "", false)] as [(String?, String, Bool)])
+    func filesWaitingWhenTheSignInFinishesOnlyGoToTheSameFolder(account: String?, sshUser: String, isSame: Bool) async throws {
+        let user = sshUser.isEmpty ? "sam" : sshUser, gate = Gate()
+        let builtIn = Folders(usual: "~/Downloads", canBrowse: false, gate: gate), sftp = Folders(usual: "/Users/\(user)/Downloads")
+        var server = ScriptedSSHConnector.Server()
+        server.password = "right"
+        server.files = sftp
+        let connector = ScriptedSSHConnector(server)
+        let files = FileAccessModel(
+            ssh: SSHServices(connector: connector, hostKeys: InMemoryKnownHostsStore(), keys: SSHKeyStore(secrets: InMemorySecretStore())),
+            prompts: ScriptedPrompts([.trustHostKey(remember: false), .credentials(username: "", password: "right")]),
+            accountCredentials: { account.map { ($0, "") } }
+        )
         let queue = TransferQueue()
-        queue.setTransfer(builtIn)
-        for _ in 0..<2 { queue.upload(try staged(), to: shown.usualDestination) }
+        files.onTransferChanged = { queue.setTransfer($0) }
+        var computer = ComputerConfiguration(name: "Studio", host: "studio.local", username: "sam")
+        computer.tunnel.username = sshUser
+        files.sessionConnected(computer: computer, tunnel: nil, builtIn: builtIn)
+        await files.resolveSendDestination()
+        let picked = files.usualDestination
+        #expect(picked == .usual(shown: "~/Downloads"))
+
+        for _ in 0..<2 { queue.upload(try staged(), to: picked) }
         try await waitUntil { builtIn.directories.count == 1 }
-        queue.setTransfer(sftp)
+        files.signIn()
+        await files.waitUntilSettled()
+        #expect(files.isSignedIn && connector.logins.map(\.username) == [user])
         await gate.open()
         await queue.waitUntilIdle()
         // Picked before, sent after.
-        queue.upload(try staged(), to: shown.usualDestination)
+        queue.upload(try staged(), to: picked)
         await queue.waitUntilIdle()
-        #expect(builtIn.directories == ["~/Downloads"] && sftp.directories == ["/Users/sam/Downloads", "/Users/sam/Downloads"])
-        #expect(queue.items.map(\.state) == [.finished, .finished, .finished])
-        #expect(queue.items.map(\.remoteDirectory) == ["~/Downloads", "/Users/sam/Downloads", "/Users/sam/Downloads"])
+        let there = "/Users/\(user)/Downloads"
+        let later: TransferQueue.Item.State = isSame ? .finished : .failed(message: "Files now go to “\(there)” instead of “~/Downloads”. Open Files to send this again.")
+        #expect(builtIn.directories == ["~/Downloads"] && sftp.directories == (isSame ? [there, there] : []))
+        #expect(queue.items.map(\.state) == [.finished, later, later])
+
+        // Sent again from where the folder is shown.
+        await files.resolveSendDestination()
+        queue.upload(try staged(), to: files.usualDestination)
+        await queue.waitUntilIdle()
+        #expect(sftp.directories.count == (isSame ? 3 : 1) && queue.items.last?.remoteDirectory == there && queue.items.last?.state == .finished)
+    }
+
+    /// The session comes back through a tunnel while files are picked. Its server can be another computer.
+    @Test(arguments: [("", "", true), ("bob", "", false), ("", "gateway.local", false)])
+    func filesPickedBeforeATunnelIsUsedOnlyGoToTheSameFolder(sshUser: String, gateway: String, isSame: Bool) async throws {
+        let sftp = Folders(usual: "/Users/\(sshUser.isEmpty ? "sam" : sshUser)/Downloads")
+        let files = FileAccessModel(ssh: nil, prompts: ScriptedPrompts(), accountCredentials: { ("sam", "") })
+        var computer = ComputerConfiguration(name: "Studio", host: "studio.local", username: "sam")
+        (computer.tunnel.username, computer.tunnel.host) = (sshUser, gateway)
+        files.sessionConnected(computer: computer, tunnel: nil, builtIn: Folders(usual: "~/Downloads", canBrowse: false))
+        await files.resolveSendDestination()
+        let picked = files.usualDestination
+        files.sessionInterrupted()
+        files.sessionConnected(computer: computer, tunnel: try await connection(sftp), builtIn: nil)
+        let queue = TransferQueue()
+        queue.setTransfer(files.transfer)
+        queue.upload(try staged(), to: picked)
+        await queue.waitUntilIdle()
+        #expect(picked == .usual(shown: "~/Downloads") && sftp.directories == (isSame ? [sftp.usual] : []))
+        #expect((queue.items.first?.state == .finished) == isSame)
     }
 
     @Test func aFolderOtherThanTheOneShownIsNotUsedQuietly() async throws {
@@ -233,7 +275,9 @@ private actor Gate {
         ("~/Downloads", "/Users/sam/Desktop", false), ("~/Downloads", "/Downloads", false), ("/Users/a/Downloads", "/Users/b/Downloads", false), ("~", "/Users/sam", false),
     ])
     func theHomeFolderHasTwoNames(one: String, other: String, isSame: Bool) {
-        #expect(RemoteFolder.isSame(one, other) == isSame && RemoteFolder.isSame(other, one) == isSame)
+        #expect(RemoteFolder.isSame(one, other, sameHome: true) == isSame && RemoteFolder.isSame(other, one, sameHome: true) == isSame)
+        let needsHome = one.hasPrefix("~") != other.hasPrefix("~")
+        #expect(RemoteFolder.isSame(one, other, sameHome: false) == (isSame && !needsHome))
     }
 
     // MARK: The shell hangs
