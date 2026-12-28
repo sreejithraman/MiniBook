@@ -42,6 +42,8 @@ struct ComputerCard: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(.rect)
+        // The words reach the lower corners, which the system's own shape rounds off.
+        .contentShape(.contextMenuPreview, .rect(topLeadingRadius: Thumbnail.cornerRadius, topTrailingRadius: Thumbnail.cornerRadius))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(configuration.displayName)
         .accessibilityValue(

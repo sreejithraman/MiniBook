@@ -423,7 +423,8 @@ struct LibraryView: View {
         Button("Edit", systemImage: "pencil") { editor = library.editor(for: item.id) }
         Button("Duplicate", systemImage: "plus.square.on.square") { library.duplicate(item.id) }
         Divider()
-        Button("Delete", systemImage: "trash", role: .destructive) { pendingDeletion = item }
+        // The library's neutral tint would take the symbol too.
+        Button("Delete", systemImage: "trash", role: .destructive) { pendingDeletion = item }.tint(.red)
     }
 
     /// Siri, a widget or a control can open a session while the library shows a sheet, which would
