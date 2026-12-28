@@ -470,8 +470,16 @@ final class SessionFlowTests: XCTestCase {
         button.tap()
         // Whoever used the map last is told of the hold.
         app.staticTexts["Touch and hold for Workspaces"].waitToExist()
-        // The switch opens with its end over the button, and the map is the last of it.
-        row.buttons["show-system-keyboard"].press(forDuration: 0.8)
+        let held = row.buttons["show-system-keyboard"]
+        if row.buttons["show-trackpad"].exists {
+            // Both are on the bar, and the map is on their other side, as on the toolbar.
+            let start = held.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            start.press(forDuration: 0.6, thenDragTo: start.withOffset(CGVector(dx: -held.frame.width, dy: 0)), withVelocity: .slow,
+                        thenHoldForDuration: 0.2)
+        } else {
+            // The switch opens with its end over the button, and the map is the last of it.
+            held.press(forDuration: 0.8)
+        }
         map.waitToExist()
         XCTAssertTrue(row.waitForNonExistence(timeout: 5))
     }

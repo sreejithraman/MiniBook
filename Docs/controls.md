@@ -19,7 +19,7 @@
   pointer. Tap it to switch between the whole desktop and your last zoom. Where the toolbar has no room for the
   magnifier, pinch the desktop or choose **More → Zoom Presets**. Tap ⌘C and ⌘V below the pad to copy and
   paste on the remote computer. To paste from your iPhone or iPad, tap
-  the clipboard on the toolbar, then **Paste**. On an iPhone held upright, choose **More → Paste**, or use
+  the clipboard on the toolbar, then **Paste**. On an iPhone held upright, choose **More → Paste from This Device**, or use
   **Paste** above the keyboard. **More → Paste Password** types the computer's **Login Password** or, with
   **Password…**, one from your password manager.
 - **Swipe with three fingers on the trackpad.** On a Mac, left and right move between Spaces, up opens

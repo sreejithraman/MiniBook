@@ -39,7 +39,7 @@ final class PasteMenuTests: XCTestCase {
             app.openMoreRows()
             app.moreRow(app.buttons["paste-password-menu"])
             XCTAssertEqual(app.buttons["more-paste"].exists, !isOnToolbar, "Paste is in one place on \(name)")
-            if !isOnToolbar { XCTAssertEqual(app.buttons["more-paste"].label, "Paste") }
+            if !isOnToolbar { XCTAssertEqual(app.buttons["more-paste"].label, "Paste from This Device") }
             app.openPasswordsInMore()
             for (item, title) in passwords {
                 XCTAssertTrue(app.pasteItem(item).label.hasPrefix(title), "\(app.pasteItem(item).label) on \(name)")
