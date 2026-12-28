@@ -182,10 +182,35 @@ final class ToolbarZoneTests: XCTestCase {
         XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses, 0 clicks"), "\(app.remoteDisplay.value ?? "")")
     }
 
+    /// Closes Shortcuts with a tap on the desktop, as far as can be from the title bar, the toolbar, the grid and
+    /// the edges of the screen. iOS gives a tap that closes a popover to this app's own controls under it too.
     @MainActor
-    private func closeKeys(_ app: XCUIApplication) {
-        app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.3)).tap()
-        XCTAssertTrue(app.buttons["edit-from-shortcuts"].waitForNonExistence(timeout: 5))
+    private func closeKeys(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        let edit = app.buttons["edit-from-shortcuts"].waitToExist(file: file, line: line)
+        var taken = [edit.frame.union(app.element("shortcut-pages").waitToExist(file: file, line: line).frame).insetBy(dx: -12, dy: -12)]
+        func look(_ part: XCUIElementSnapshot) {
+            if [.button, .navigationBar, .popover, .segmentedControl].contains(part.elementType)
+                || ["control-strip", "laptop-controls"].contains(part.identifier) { taken.append(part.frame) }
+            part.children.forEach(look)
+        }
+        guard let screen = try? app.snapshot() else { return XCTFail("nothing to look at", file: file, line: line) }
+        look(screen)
+        // The edges of the screen, and the status bar, are the system's: a tap there may never reach the popover.
+        let window = screen.frame, display = app.remoteDisplay, desktop = display.frame
+        taken.append(CGRect(x: window.minX, y: window.minY, width: window.width, height: 64))
+        func room(_ point: CGPoint) -> CGFloat {
+            taken.map { hypot(max($0.minX - point.x, 0, point.x - $0.maxX), max($0.minY - point.y, 0, point.y - $0.maxY)) }
+                .reduce(min(point.x - window.minX, window.maxX - point.x, window.maxY - point.y), min)
+        }
+        let places = (1..<20).flatMap { x in (1..<20).map { y in CGVector(dx: Double(x) / 20, dy: Double(y) / 20) } }
+        func at(_ place: CGVector) -> CGPoint {
+            CGPoint(x: desktop.minX + place.dx * desktop.width, y: desktop.minY + place.dy * desktop.height)
+        }
+        guard let clear = places.max(by: { room(at($0)) < room(at($1)) }), room(at(clear)) >= 16 else {
+            return XCTFail("no part of the desktop is clear of the controls", file: file, line: line)
+        }
+        display.coordinate(withNormalizedOffset: clear).tap()
+        XCTAssertTrue(edit.waitForNonExistence(timeout: 5), file: file, line: line)
     }
 
     @MainActor
@@ -343,9 +368,10 @@ final class ToolbarZoneTests: XCTestCase {
                 XCTAssertFalse(frame.intersects(strip.frame), "\(key) at the \(edge): \(frame) over \(strip.frame)")
             }
             opened.append(edge)
-            app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap()
+            closeKeys(app)
             for key in folded.keys { XCTAssertTrue(app.buttons[key].waitForNonExistence(timeout: 5), key) }
         }
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses, 0 clicks"), "\(app.remoteDisplay.value ?? "")")
         try XCTSkipIf(opened.isEmpty, "The toolbar has room for every key at every edge")
     }
 

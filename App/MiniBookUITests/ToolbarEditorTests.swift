@@ -103,7 +103,8 @@ final class ToolbarEditorTests: XCTestCase {
         let alert = app.alerts["Reset Toolbar for All Macs?"].waitToExist()
         alert.buttons["Reset Toolbar"].tap()
         XCTAssertTrue(alert.waitForNonExistence(timeout: 5))
-        XCTAssertFalse(button.isEnabled)
+        // The pins are back above it, and can have moved it out of an iPad's sheet.
+        XCTAssertFalse(app.scrollEditor(to: button).isEnabled)
     }
 
     /// The eye shows what a change comes to, and nothing there or under it reaches the computer.
@@ -231,17 +232,18 @@ final class ToolbarEditorTests: XCTestCase {
         record(app)
         let recorder = app.element("shortcut-recorder").waitToExist()
         try app.requireHardwareKeys()
+        // One look at a busy simulated iPad can take four seconds.
         for _ in 0..<3 {
             app.typeKey("j", modifierFlags: [.control, .shift])
-            if recorder.waitForValue(containing: "Control-Shift-J", timeout: 4) { break }
+            if recorder.waitForValue(containing: "Control-Shift-J", timeout: 15) { break }
         }
-        XCTAssertTrue(recorder.waitForValue(containing: "Control-Shift-J", timeout: 5), "\(recorder.value ?? "")")
+        XCTAssertTrue(recorder.waitForValue(containing: "Control-Shift-J"), "\(recorder.value ?? "")")
         // The system names a key without the Shift that is held.
         for _ in 0..<3 {
             app.typeKey("5", modifierFlags: [.control, .shift])
-            if recorder.waitForValue(containing: "Control-Shift-5", timeout: 4) { break }
+            if recorder.waitForValue(containing: "Control-Shift-5", timeout: 15) { break }
         }
-        XCTAssertTrue(recorder.waitForValue(containing: "Control-Shift-5", timeout: 5), "\(recorder.value ?? "")")
+        XCTAssertTrue(recorder.waitForValue(containing: "Control-Shift-5"), "\(recorder.value ?? "")")
         app.buttons["add-shortcut"].tap()
         app.element("edit-recorded.control+shift.34").waitToExist()
         XCTAssertTrue(app.buttons["close-toolbar-editor"].exists)
