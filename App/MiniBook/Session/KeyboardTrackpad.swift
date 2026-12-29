@@ -12,6 +12,9 @@ import UIKit
 final class KeyboardTrackpadView: UIInputView {
     private let host: UIHostingController<KeyboardTrackpad>
     private var heightConstraint: NSLayoutConstraint?
+    weak var sharedRow: UIView? {
+        didSet { setNeedsLayout() }
+    }
 
     var height: CGFloat {
         didSet { if height != oldValue { heightConstraint?.constant = height } }
@@ -37,6 +40,11 @@ final class KeyboardTrackpadView: UIInputView {
         fatalError("init(coder:) is not used")
     }
 
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        setNeedsLayout()
+    }
+
     override func safeAreaInsetsDidChange() {
         super.safeAreaInsetsDidChange()
         setNeedsLayout()
@@ -44,9 +52,18 @@ final class KeyboardTrackpadView: UIInputView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        // As wide as the keyboard, but for what its window keeps free at the sides.
-        let insets = KeyboardAccessoryView.insets(of: self, session: host.rootView.session)
-        host.view.frame = CGRect(x: insets.left, y: 0, width: max(0, bounds.width - insets.left - insets.right), height: bounds.height)
+        let session = host.rootView.session
+        let insets = KeyboardAccessoryView.insets(of: self, session: session)
+        var frame = CGRect(x: bounds.minX + insets.left, y: bounds.minY,
+                           width: max(0, bounds.width - insets.left - insets.right), height: bounds.height)
+        // UIKit can give the keyboard more room than its accessory. The hidden row still lays
+        // out under the bar. Follow its edges across windows, including the notch and touch surface.
+        if session.uiState.hasSharedKeys, let sharedRow, let screen = window?.screen, sharedRow.window?.screen === screen {
+            let row = convert(sharedRow.convert(sharedRow.bounds, to: screen.coordinateSpace), from: screen.coordinateSpace)
+            let aligned = frame.intersection(CGRect(x: row.minX, y: frame.minY, width: row.width, height: frame.height))
+            if !aligned.isEmpty { frame = aligned }
+        }
+        host.view.frame = frame
     }
 }
 

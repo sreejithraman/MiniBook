@@ -523,6 +523,7 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
         // Made before it is wanted: UIKit asks for `inputView` while it makes an input view on an iPad.
         if trackpad, trackpadInput == nil, let session {
             trackpadInput = KeyboardTrackpadView(session: session, height: trackpadReach - KeyboardAccessoryView.height + trackpadCorrection)
+            trackpadInput?.sharedRow = accessory?.sharedRow
         }
         defer { updateKeyRow() }
         // While something else has the focus, such as a question, none comes for the room that the panel left.
@@ -719,6 +720,8 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
         if accessory == nil {
             let stack = KeyboardAccessoryStack(session: session, hasRow: hasKeyRow, hasSharedKeys: isCompact)
             stack.onAppear = { [weak self] in self?.expectKeyboard() }
+            stack.onRowLayout = { [weak self] in self?.trackpadInput?.setNeedsLayout() }
+            trackpadInput?.sharedRow = stack.sharedRow
             accessory = stack
         }
         accessory?.isUserInteractionEnabled = !keepsKeysHere
@@ -878,6 +881,8 @@ final class KeyboardAccessoryStack: UIView {
     private let bar: KeyboardAccessoryView
     private let row: UIHostingController<SharedKeyRow>
     var onAppear: () -> Void = {}
+    var onRowLayout: () -> Void = {}
+    var sharedRow: UIView { row.view }
 
     var hasRow: Bool {
         didSet {
@@ -892,7 +897,11 @@ final class KeyboardAccessoryStack: UIView {
     /// In that row or, two of them, on the trackpad in the keyboard's place.
     var hasSharedKeys: Bool {
         get { bar.hasSharedKeys }
-        set { bar.hasSharedKeys = newValue }
+        set {
+            guard bar.hasSharedKeys != newValue else { return }
+            bar.hasSharedKeys = newValue
+            setNeedsLayout()
+        }
     }
 
     init(session: SessionModel, hasRow: Bool, hasSharedKeys: Bool) {
@@ -915,6 +924,7 @@ final class KeyboardAccessoryStack: UIView {
     override func didMoveToWindow() {
         super.didMoveToWindow()
         if window != nil { onAppear() }
+        onRowLayout()
     }
 
     @available(*, unavailable)
@@ -933,6 +943,7 @@ final class KeyboardAccessoryStack: UIView {
         bar.frame = CGRect(x: 0, y: hasRow ? -1 : 0, width: bounds.width, height: KeyboardAccessoryView.height)
         let insets = KeyboardAccessoryView.insets(of: self, session: session)
         row.view.frame = CGRect(x: insets.left, y: KeyboardAccessoryView.height, width: max(0, bounds.width - insets.left - insets.right), height: SharedKeyRow.height)
+        onRowLayout()
     }
 
     override var intrinsicContentSize: CGSize {

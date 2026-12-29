@@ -8,7 +8,8 @@ final class SharedKeyTextSizeTests: XCTestCase {
     override func setUp() { continueAfterFailure = false }
 
     private struct Look {
-        var size: CGSize
+        var frame: CGRect
+        var size: CGSize { frame.size }
         /// The part of the key that its symbol and word take. None is a blank key.
         var ink: Double
     }
@@ -27,7 +28,7 @@ final class SharedKeyTextSizeTests: XCTestCase {
             context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
             context.flush()
         }
-        return Look(size: key.frame.size, ink: Double(pixels.count { $0 > 140 }) / Double(pixels.count))
+        return Look(frame: key.frame, ink: Double(pixels.count { $0 > 140 }) / Double(pixels.count))
     }
 
     /// Paste, and Shift when it is off, on for the next key and locked. Shift is off again afterwards.
@@ -69,9 +70,10 @@ final class SharedKeyTextSizeTests: XCTestCase {
         for (place, looks) in [("deck", deck), ("in the keyboard's place", inKeyboard)] {
             for (name, look) in looks.sorted(by: { $0.key < $1.key }) {
                 let model = try XCTUnwrap(keyboard[name])
-                print("SHARED-KEYS \(text) \(place) \(name): \(look.size.width.formatted())x\(look.size.height.formatted()), ink \(look.ink.formatted()), keyboard's \(model.ink.formatted())")
+                print("SHARED-KEYS \(text) \(place) \(name): \(look.frame), keyboard \(model.frame), ink \(look.ink.formatted()), keyboard's \(model.ink.formatted())")
                 XCTAssertEqual(look.size.width, model.size.width, accuracy: 1, "\(place), \(name)")
                 XCTAssertEqual(look.size.height, model.size.height, accuracy: 1, "\(place), \(name)")
+                XCTAssertEqual(look.frame.midX, model.frame.midX, accuracy: 1, "\(place), \(name)")
                 XCTAssertGreaterThan(model.ink, 0.02, "the keyboard's \(name) is blank")
                 XCTAssertEqual(look.ink / model.ink, 1, accuracy: 0.15, "\(place), \(name)")
             }
