@@ -743,7 +743,10 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
 
         // ⌘ latched on the bar applies to the next key typed on the system keyboard, then lets go.
-        let command = app.element("modifier-command").waitToExist()
+        let shared = app.element("shared-keys").exists
+        let command = app.element(shared ? "toolbar-command" : "modifier-command").waitToExist()
+        XCTAssertTrue(command.isHittable)
+        XCTAssertEqual(command.value as? String, "Off")
         command.tap()
         XCTAssertEqual(command.value as? String, "On for the next key")
         app.typeText("c")
@@ -761,13 +764,17 @@ final class SessionFlowTests: XCTestCase {
         app.typeText("d")
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “d”"))
 
-        app.showAccessoryPage("Function Keys")
-        app.element("key-F5").waitToExist().tap()
+        app.showKeyboardKey("F5", on: "Function Keys").tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "5 key presses"))
-        app.showAccessoryPage("More Keys")
-        app.element("key-Page Down").waitToExist().tap()
+        app.showKeyboardKey("Page Down", on: "More Keys").tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "6 key presses"))
-        app.element("accessory-page-keys").tap()
+        if shared {
+            app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.2)).tap()
+            XCTAssertTrue(app.element("shortcut-pages").waitForNonExistence(timeout: 5))
+            XCTAssertTrue(app.waitForRemoteDisplay(containing: "6 key presses, 0 clicks"))
+        } else {
+            app.element("accessory-page-keys").tap()
+        }
         app.element("key-Escape").waitToExist()
 
         app.element("accessory-dismiss").tap()
@@ -779,35 +786,73 @@ final class SessionFlowTests: XCTestCase {
         let app = XCUIApplication.minibook(autoConnect: true)
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
         let width = app.windowFrame.width
-        try XCTSkipUnless(width < 540, "The compact keyboard scrolls")
+        try XCTSkipUnless(width < 540, "Start with a compact keyboard")
         app.showInputPanel("System Keyboard")
+        if app.element("shared-keys").exists {
+            app.element("direction-key").waitToExist().tap()
+            XCTAssertTrue(app.element("arrow-right").waitToExist().isHittable)
+            app.buttons["close-arrow-pad"].tap()
+            let command = app.element("toolbar-command").waitToExist()
+            command.press(forDuration: 0.05, thenDragTo: app.element("key-Escape"))
+            XCTAssertEqual(command.value as? String, "Off")
+            XCTAssertTrue(app.element("shared-paste").waitToExist().isHittable)
+            XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses, 0 clicks"))
+            // The shared row is fixed. The sideways keyboard has the scrolling row.
+            XCTAssertTrue(app.turnToLandscape())
+            app.element("keyboard-key-scroll").waitToExist()
+        }
         let command = app.element("modifier-command").waitToExist()
         if width >= 375 {
             XCTAssertTrue(app.element("key-Right Arrow").waitToExist().isHittable)
         }
         command.press(forDuration: 0.05, thenDragTo: app.element("key-Escape"))
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "0 key presses"))
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses, 0 clicks"))
         XCTAssertEqual(command.value as? String, "Off")
         app.revealAccessoryKey("accessory-paste")
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "0 key presses"))
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses, 0 clicks"))
+        if app.element("accessory-page-functionKeys").exists {
+            app.revealAccessoryKey("accessory-page-functionKeys")
+        }
         app.showAccessoryPage("Function Keys")
         let row = app.element("keyboard-key-scroll").waitToExist()
         let more = app.buttons["more-menu"]
         let dismiss = app.buttons["accessory-dismiss"]
         let moreFrame = more.frame
         let dismissFrame = dismiss.frame
-        XCTAssertLessThanOrEqual(row.frame.maxX, moreFrame.minX)
+        if moreFrame.minX < row.frame.minX {
+            XCTAssertLessThanOrEqual(moreFrame.maxX, row.frame.minX)
+            XCTAssertLessThanOrEqual(row.frame.maxX, dismissFrame.minX)
+        } else {
+            XCTAssertLessThanOrEqual(row.frame.maxX, moreFrame.minX)
+        }
         XCTAssertLessThanOrEqual(moreFrame.maxX, dismissFrame.minX)
         app.element("accessory-page-keys").waitToExist().press(forDuration: 0.6, thenDragTo: app.element("key-F4"))
         XCTAssertTrue(app.element("key-F1").waitToExist().isHittable)
         app.revealAccessoryKey("key-F12")
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "0 key presses"))
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses, 0 clicks"))
         XCTAssertEqual(more.frame, moreFrame)
         XCTAssertEqual(dismiss.frame, dismissFrame)
         app.revealAccessoryKey("key-F1", scrollingBack: true)
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "0 key presses"))
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses, 0 clicks"))
+        if row.frame.contains(app.element("key-F12").frame) {
+            // When all twelve fit, use the longer page to exercise both ends of the scroll view.
+            app.openMoreRows()
+            app.tapMoreRow(app.buttons["More Keys"])
+            let home = app.element("key-Home").waitToExist()
+            let end = app.element("key-Keypad Enter")
+            XCTAssertFalse(row.frame.contains(end.frame))
+            app.revealAccessoryKey("key-Keypad Enter")
+            XCTAssertFalse(row.frame.contains(home.frame))
+            XCTAssertEqual(more.frame, moreFrame)
+            XCTAssertEqual(dismiss.frame, dismissFrame)
+            app.revealAccessoryKey("key-Home", scrollingBack: true)
+            XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses, 0 clicks"))
+            app.element("accessory-page-keys").tap()
+            app.revealAccessoryKey("accessory-page-functionKeys")
+            app.showAccessoryPage("Function Keys")
+        }
         app.element("key-F1").tap()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 key presses"))
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 1 key presses, 0 clicks"))
         dismiss.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 10))
     }
@@ -1095,11 +1140,14 @@ final class SessionFlowTests: XCTestCase {
 
         // A copy can arrive while the paste key is already on screen.
         app.showInputPanel("System Keyboard")
-        app.revealAccessoryKey("accessory-paste")
+        let shared = app.element("shared-keys").exists
+        if !shared { app.revealAccessoryKey("accessory-paste") }
+        let paste = app.element(shared ? "shared-paste" : "accessory-paste")
+        XCTAssertTrue(paste.waitToExist().isHittable)
         UIPasteboard.general.string = "from the phone"
         // The key is made again for the copy, which is noticed within a second.
         Thread.sleep(forTimeInterval: 2)
-        app.element("accessory-paste").waitToExist().tap()
+        paste.waitToExist().tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 clipboard sends"))
         // ⌘ down, then V down: the paste reached the Mac as ⌘V.
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "2 key presses"))

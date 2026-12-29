@@ -145,6 +145,36 @@ extension XCUIApplication {
         XCTAssertEqual(trackpad.isSelected, title == "Trackpad", file: file, line: line)
     }
 
+    /// The phone's shared row keeps the keyboard in place and puts the other keys in Shortcuts.
+    func showKeyboardKey(_ name: String, on page: String, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+        let key: XCUIElement
+        if element("shared-keys").exists || element("shortcut-pages").exists {
+            if !element("shortcut-pages").exists {
+                element("keyboard-accessory").buttons["pinned-keys"].waitToExist(file: file, line: line).tap()
+            }
+            buttons[page == "Function Keys" ? "F1–F12" : page].waitToExist(file: file, line: line).tap()
+            key = buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'pinned-key.' AND label == %@", name)).firstMatch
+            // A partially visible key can be hittable even with its center behind the picker.
+            let pages = element("shortcut-pages").waitToExist(file: file, line: line)
+            let top = buttons["edit-from-shortcuts"].frame.maxY
+            let bottom = pages.frame.minY
+            if key.waitToExist(file: file, line: line).frame.maxY > bottom {
+                let origin = pages.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0))
+                let start = origin.withOffset(CGVector(dx: 0, dy: (top - bottom) * 0.35))
+                let end = origin.withOffset(CGVector(dx: 0, dy: (top - bottom) * 0.75))
+                start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
+            }
+            key.waitForFrame("between the Shortcuts header and page picker", file: file, line: line) {
+                $0.minY >= top && $0.maxY <= bottom
+            }
+        } else {
+            showAccessoryPage(page)
+            key = element("key-\(name)")
+        }
+        XCTAssertTrue(key.waitToExist(file: file, line: line).isHittable, file: file, line: line)
+        return key
+    }
+
     func showAccessoryPage(_ title: String) {
         let functions = buttons["accessory-page-functionKeys"]
         if title == "Function Keys", functions.exists, functions.isHittable {
