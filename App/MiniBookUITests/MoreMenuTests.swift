@@ -145,9 +145,9 @@ final class MoreMenuTests: XCTestCase {
         case narrow
         /// A phone's over the keys that its keyboard and trackpad share, with the toolbar's own controls.
         case shared
-        /// A phone's on its side, with Shortcuts, and a page of keys at a time.
+        /// Separate panel buttons, but only room for a page of keys at a time.
         case paged
-        /// An iPad's, with F1–F12 and all the keys side by side.
+        /// The keys include a button for F1–F12.
         case full
     }
 
@@ -163,13 +163,33 @@ final class MoreMenuTests: XCTestCase {
 
     /// The row on screen, which has to be the one for this device and how it is held.
     @MainActor
-    private func keysRow(_ app: XCUIApplication, sideways: Bool, file: StaticString = #filePath, line: UInt = #line) -> KeysRow {
+    private func keysRow(_ app: XCUIApplication, widePins: Int? = nil, file: StaticString = #filePath, line: UInt = #line) -> KeysRow {
         let row = app.element("keyboard-accessory").waitToExist(file: file, line: line)
         let hasControls = row.descendants(matching: .any)["toolbar-command"].exists
+        let kind: KeysRow
+        if let widePins {
+            let keys = row.descendants(matching: .any)["keyboard-key-scroll"]
+            keys.waitForFrame("a visible key strip", file: file, line: line) { !$0.isEmpty }
+            let scroll = keys.frame
+            let keyboard = row.buttons["show-system-keyboard"].waitToExist(file: file, line: line).frame
+            let trackpad = row.buttons["show-trackpad"].waitToExist(file: file, line: line).frame
+            XCTAssertNotEqual(keyboard.midX, trackpad.midX, file: file, line: line)
+            let more = row.buttons["more-menu"].waitToExist(file: file, line: line).frame
+            let shortcuts = row.buttons["pinned-keys"]
+            let next = shortcuts.exists ? shortcuts.frame : keyboard
+            // Bound the scroll frame by the two 44 pt slots and the 6 pt padding on each side.
+            // On a mini, removing Shortcuts can give this same keyboard a full row.
+            let usable = min(scroll.width, abs(next.midX - more.midX) - 44 - 2 * 6)
+            XCTContext.runActivity(named: "Keys: pins \(widePins), scroll \(scroll), usable \(usable), More \(more), next \(next)") { _ in }
+            XCTAssertGreaterThan(usable, 0, file: file, line: line)
+            kind = usable >= 492 ? .full : .paged
+            if UIDevice.current.userInterfaceIdiom == .pad, app.windowFrame.width > 900 {
+                XCTAssertEqual(kind, .full, file: file, line: line)
+            }
+        } else {
+            kind = hasControls ? .shared : .narrow
+        }
         let turnsToFunctionKeys = row.descendants(matching: .any)["accessory-page-functionKeys"].exists
-        // A phone's side has room for the full row where Shortcuts is not needed. An iPad's always has it.
-        let isFull = UIDevice.current.userInterfaceIdiom == .pad || sideways && app.element("keyboard-key-scroll").waitToExist().frame.width >= 492
-        let kind: KeysRow = isFull ? .full : sideways ? .paged : hasControls ? .shared : .narrow
         XCTAssertEqual(turnsToFunctionKeys, kind == .full, "\(kind)", file: file, line: line)
         XCTAssertEqual(hasControls, kind == .shared, "\(kind)", file: file, line: line)
         XCTContext.runActivity(named: "Keys row: \(kind)") { _ in }
@@ -210,7 +230,7 @@ final class MoreMenuTests: XCTestCase {
         for pins in [["key.41", "key.43"], Self.defaults[desktop]!, []] {
             let app = connect(on: desktop, pinning: pins)
             app.showInputPanel("System Keyboard")
-            let kind = keysRow(app, sideways: false), row = app.element("keyboard-accessory")
+            let kind = keysRow(app), row = app.element("keyboard-accessory")
             let lacking = pins.filter { !["key.41", "key.43"].contains($0) }
             XCTAssertEqual(row.buttons["pinned-keys"].exists, kind == .shared && !lacking.isEmpty)
             let name = "\(desktop)-\(pins.count)-\(kind)"
@@ -242,7 +262,7 @@ final class MoreMenuTests: XCTestCase {
                 app.remoteDisplay.waitForFrame("on its side") { $0.width > $0.height }
             }
             app.showInputPanel("System Keyboard")
-            let kind = keysRow(app, sideways: !isPad), row = app.element("keyboard-accessory"), shortcuts = row.buttons["pinned-keys"]
+            let kind = keysRow(app, widePins: pins.count), row = app.element("keyboard-accessory"), shortcuts = row.buttons["pinned-keys"]
             let lacking = pins.filter { !onKeys.contains($0) }
             func checkGrid(has shown: [String], not others: [String]) {
                 shortcuts.waitToExist().tap()
@@ -282,7 +302,7 @@ final class MoreMenuTests: XCTestCase {
         defer { XCUIDevice.shared.orientation = .portrait }
         let app = connect(on: "mac", pinning: Self.defaults["mac"]!)
         app.showInputPanel("System Keyboard")
-        let isNarrow = keysRow(app, sideways: false) == .narrow
+        let isNarrow = keysRow(app) == .narrow
         app.openMoreRows()
         let more = app.element("more-sheet"), shortcuts = more.buttons["pinned-keys"]
         func turn(_ orientation: UIDeviceOrientation) {

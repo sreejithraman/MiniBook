@@ -27,7 +27,8 @@ extension XCUIApplication {
         var places: [Int] = []
         for attempt in 0...40 {
             // A drag can open the sheet to its full height or scroll, so what there is room for is read again.
-            let area = settledMoreArea(file: file, line: line)
+            let layout = settledMoreArea(file: file, line: line)
+            let area = layout.visible
             let frame = row.exists ? row.settledFrame() : nil
             if let frame, area.holds(frame) { return row }
             places.append(Int(frame?.minY ?? -1))
@@ -42,7 +43,7 @@ extension XCUIApplication {
                 -area.height
             }
             // On a short laptop pane a flick can carry the row past both edges on alternating drags.
-            dragMoreRows(by: travel, in: area, precise: area.height < 200 && frame != nil)
+            dragMoreRows(by: travel, in: layout, precise: area.height < 200 && frame != nil)
         }
         XCTFail("\(row) is not between More's title and its footer: \(row.exists ? "\(row.frame)" : "it does not exist"), after drags at \(places)", file: file, line: line)
         return row
@@ -52,7 +53,7 @@ extension XCUIApplication {
     func tapMoreRow(_ row: XCUIElement, control: XCUIElement? = nil, file: StaticString = #filePath, line: UInt = #line) {
         moreRow(row, file: file, line: line)
         let target = control ?? row
-        let area = settledMoreArea(file: file, line: line)
+        let area = settledMoreArea(file: file, line: line).visible
         guard target.exists, target.isEnabled, area.holds(target.frame) else {
             XCTFail("\(target) cannot be tapped in \(area): \(target.exists ? "\(target.frame)" : "it does not exist")", file: file, line: line)
             return
@@ -62,13 +63,20 @@ extension XCUIApplication {
 
     /// Scrolls towards the first row (`true`) or the last one, by most of what is in view.
     func scrollMoreRows(back: Bool, file: StaticString = #filePath, line: UInt = #line) {
-        let area = settledMoreArea(file: file, line: line)
-        dragMoreRows(by: back ? area.height : -area.height, in: area)
+        let layout = settledMoreArea(file: file, line: line)
+        dragMoreRows(by: back ? layout.visible.height : -layout.visible.height, in: layout)
         _ = settledMoreArea(file: file, line: line)
     }
 
+    private struct MoreArea: Equatable {
+        let visible: CGRect
+        let list: CGRect
+        let footer: CGRect
+        let close: CGRect
+    }
+
     /// Where a row can be seen and tapped: in the list, under the title bar and above Disconnect.
-    private func moreArea() -> CGRect? {
+    private func moreArea() -> MoreArea? {
         // One look, so that all the frames are of the same moment.
         guard let more = try? element("more-sheet").snapshot() else { return nil }
         func first(_ isIt: (XCUIElementSnapshot) -> Bool, in part: XCUIElementSnapshot) -> XCUIElementSnapshot? {
@@ -82,12 +90,13 @@ extension XCUIApplication {
         let bar = first({ $0.elementType == .navigationBar }, in: more)?.frame
         let top = max(list.minY, title.maxY, bar?.maxY ?? 0)
         let area = CGRect(x: list.minX, y: top, width: list.width, height: min(list.maxY, footer.minY) - top)
-        return area.height > 0 && area.width > 0 ? area : nil
+        guard area.height > 0, area.width > 0 else { return nil }
+        return MoreArea(visible: area, list: list, footer: footer, close: title)
     }
 
     /// Once More has stopped opening, growing or scrolling.
-    private func settledMoreArea(file: StaticString, line: UInt) -> CGRect {
-        var last: CGRect?
+    private func settledMoreArea(file: StaticString, line: UInt) -> MoreArea {
+        var last: MoreArea?
         let deadline = Date().addingTimeInterval(10)
         repeat {
             let now = moreArea()
@@ -96,18 +105,22 @@ extension XCUIApplication {
             Thread.sleep(forTimeInterval: 0.15)
         } while Date() < deadline
         XCTFail("More is not open, or does not stay in place: \(last.map { "\($0)" } ?? "none")", file: file, line: line)
-        return .zero
+        return MoreArea(visible: .zero, list: .zero, footer: .zero, close: .zero)
     }
 
     /// Down for a positive `travel`, which goes back to the rows before. Hold at the end to avoid coasting.
-    private func dragMoreRows(by travel: CGFloat, in area: CGRect, precise: Bool = false) {
+    private func dragMoreRows(by travel: CGFloat, in layout: MoreArea, precise: Bool = false) {
+        let area = layout.visible
         guard area.height > 0 else { return }
         let most = area.height * (precise ? 0.5 : 0.7)
         let length = min(max(abs(travel), min(48, most)), most) * (travel < 0 ? -1 : 1)
         // Measure from More itself because a sideways Duo can report an upright app frame.
-        // Start in the scroll view's padding. A slow drag can activate a row as the sheet grows.
-        let origin = buttons["close-more"].frame.origin
-        let from = CGPoint(x: area.minX + 8, y: area.midY - length / 2)
+        // The list can include a popover's arrow. Disconnect shares the cards' 16 pt inset.
+        // Start halfway through that padding so a slow drag cannot activate a row.
+        let origin = layout.close.origin
+        let x = max(area.minX + 8, layout.footer.minX - 8)
+        let from = CGPoint(x: x, y: area.midY - length / 2)
+        XCTContext.runActivity(named: "More drag: list \(layout.list), footer \(layout.footer), close \(origin), from \(from), dy \(length)") { _ in }
         let start = buttons["close-more"].coordinate(withNormalizedOffset: .zero)
             .withOffset(CGVector(dx: from.x - origin.x, dy: from.y - origin.y))
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: length)),
