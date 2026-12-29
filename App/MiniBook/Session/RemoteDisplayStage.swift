@@ -199,6 +199,7 @@ struct RemoteDisplayStage: View {
                     Color.clear
                         .frame(width: picture.width, height: picture.height)
                         .accessibilityElement()
+                        .accessibilityLabel("Desktop")
                         .accessibilityIdentifier("remote-picture")
                         .accessibilityHidden(false)
                         .allowsHitTesting(false)
