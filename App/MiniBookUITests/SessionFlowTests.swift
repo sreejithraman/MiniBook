@@ -843,7 +843,9 @@ final class SessionFlowTests: XCTestCase {
         command.press(forDuration: 0.05, thenDragTo: app.element("key-Escape"))
         XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses, 0 clicks"))
         XCTAssertEqual(command.value as? String, "Off")
-        app.revealAccessoryKey("accessory-paste")
+        // The drag can have turned the row to its next page, with Paste on the one before.
+        let paste = app.element("accessory-paste").waitToExist()
+        app.revealAccessoryKey("accessory-paste", scrollingBack: paste.frame.midX < app.element("keyboard-key-scroll").frame.midX)
         XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses, 0 clicks"))
         if app.element("accessory-page-functionKeys").exists {
             app.revealAccessoryKey("accessory-page-functionKeys")
