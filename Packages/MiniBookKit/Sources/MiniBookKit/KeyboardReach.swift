@@ -33,11 +33,11 @@ public struct KeyboardReaches: Sendable, Hashable {
         measured(in: window, bottomInset: bottomInset) ?? Self.estimate(in: window, bottomInset: bottomInset)
     }
 
-    /// A keyboard's own height and the keys above it. iOS tells neither before it has shown one. It comes in three
-    /// heights, each measured with iOS 27: without a home indicator at 375 points wide, with one at 393 and 402, and on
-    /// a large phone at 440. Those from 414 have always had the last one's keys.
+    /// A keyboard's own height and the keys above it, measured on iOS 27. The Duo's outer display has a
+    /// shorter keyboard than other wide phones. Use that measurement only for the window it came from.
     public static func estimate(in window: ViewSize, bottomInset: Double) -> Double {
-        keysAbove + (bottomInset <= 0 ? 233 : window.width >= 414 ? 320 : 301)
+        if window == ViewSize(width: 466, height: 678), bottomInset == 34 { return keysAbove + 265 }
+        return keysAbove + (bottomInset <= 0 ? 233 : window.width >= 414 ? 320 : 301)
     }
 
     /// The bar and the row of keys.

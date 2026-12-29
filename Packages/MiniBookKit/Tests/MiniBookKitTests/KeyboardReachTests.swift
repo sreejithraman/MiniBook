@@ -43,7 +43,8 @@ import Testing
 
     /// The first keyboard is where iOS 27 puts it, as measured on simulated iPhones: 667 points of height less where the
     /// row of keys began, and so on. Turning the phone and back asks for the same window again.
-    @Test(arguments: [(375.0, 667.0, 0.0, 341.0), (393, 852, 34, 409), (402, 874, 34, 409), (440, 956, 34, 428)])
+    @Test(arguments: [(375.0, 667.0, 0.0, 341.0), (393, 852, 34, 409), (402, 874, 34, 409), (440, 956, 34, 428),
+                      (466, 678, 34, 373)])
     func theFirstHeightIsWhatWasMeasured(width: Double, height: Double, bottom: Double, reach: Double) {
         let window = ViewSize(width: width, height: height)
         var reaches = KeyboardReaches()
@@ -56,8 +57,19 @@ import Testing
         #expect(reaches.reach(in: window, bottomInset: bottom) == reach + 5)
     }
 
+    @Test func theOuterDisplayUsesItsOwnSavedKeyboardHeight() {
+        let outer = ViewSize(width: 466, height: 678)
+        var reaches = KeyboardReaches()
+        reaches.note(349, in: outer, bottomInset: 34)
+        let saved = KeyboardReaches(saved: reaches.saved)
+        #expect(saved.reach(in: outer, bottomInset: 34) == 349)
+        #expect(saved.reach(in: outer, bottomInset: 0) == 341)
+        #expect(saved.reach(in: ViewSize(width: 466, height: 956), bottomInset: 34) == 428)
+    }
+
     /// Every iPhone held upright keeps a trackpad worth having, on an estimate too.
-    @Test(arguments: [(320.0, 568.0, 0.0, 20.0), (375, 667, 0, 20), (375, 812, 34, 50), (393, 852, 34, 59), (402, 874, 34, 62), (430, 932, 34, 59), (440, 956, 34, 62)])
+    @Test(arguments: [(320.0, 568.0, 0.0, 20.0), (375, 667, 0, 20), (375, 812, 34, 50), (393, 852, 34, 59), (402, 874, 34, 62),
+                      (430, 932, 34, 59), (440, 956, 34, 62), (466, 678, 34, 82)])
     func thePanelIsAsTallAsTheKeyboardAndStillATrackpad(width: Double, height: Double, bottom: Double, top: Double) throws {
         let window = ViewSize(width: width, height: height), room = height - top - bottom
         let reach = KeyboardReaches.estimate(in: window, bottomInset: bottom)
