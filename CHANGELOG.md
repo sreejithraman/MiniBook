@@ -13,10 +13,10 @@ made from the section for its version, so write entries as plain text for tester
   from there too. What you type while one of these is open stays on this device. Every transfer names the
   folder it goes to, and you can choose another one. If that folder has changed since, nothing is sent and
   MiniBook says so. If a transfer fails, a mark stays until you've looked.
-- More now opens as a sheet, or beside its button on iPad, with Disconnect always in reach. What you already
-  have on the toolbar or at the top isn't repeated there. The zoom choices are under Zoom Presets. With Show
-  Apps on, Whole Window and Window Width zoom to the window in front on your Mac. Desktop Only is now called
-  Fit & Hide Controls.
+- More now opens as a sheet, or beside its button on iPad, with Disconnect always in reach. It keeps your
+  place when you go back from Shortcuts or another screen. What you already have on the toolbar or at the
+  top isn't repeated there. The zoom choices are under Zoom Presets. With Show Apps on, Whole Window and
+  Window Width zoom to the window in front on your Mac. Desktop Only is now called Fit & Hide Controls.
 - The toolbar keeps Control, Option and Command, or Ctrl, Alt and Super for Omarchy. Tap one for the next
   key. Shortcuts holds the pinned keys that don't fit, F1 to F12 and more keys. Tapping the desktop to close
   it no longer clicks on the computer. On an iPhone held upright, Paste has moved to More, and to the row
