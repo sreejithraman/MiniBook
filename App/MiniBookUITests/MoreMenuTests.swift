@@ -56,6 +56,101 @@ final class MoreMenuTests: XCTestCase {
         app.buttons["apps-show"].waitToExist()
     }
 
+    /// A finger that drags the rows, or Disconnect, chooses nothing. Slowly: a fast drag never did.
+    @MainActor
+    func testADragThatStartsOnARowChoosesNothing() throws {
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "an iPad's popover has no such drags")
+        let app = connect()
+        let rows = ["more-paste", "paste-password-menu", "enter-full-screen", "more-remote.lockScreen", "disconnect"]
+        XCTAssertEqual(dragRows(app, rows, by: -208, .slowDrag) + dragRows(app, ["more-paste"], by: 208, .slowDrag), [])
+    }
+
+    /// A tap chooses at both of More's sizes, also straight after a drag of the same row.
+    @MainActor
+    func testATapStraightAfterADragChooses() {
+        UIPasteboard.general.string = "Copied on this device"
+        let app = connect()
+        // The iPad's toolbar has Paste.
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad
+        let row = app.buttons[isPad ? "paste-password-menu" : "more-paste"]
+        for count in 1...2 {
+            app.openMoreRows()
+            app.moreRow(row)
+            if count == 2 { drag(row, by: -120, .slowDrag) }
+            row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            if isPad {
+                app.buttons["paste-login-password"].waitToExist()
+            } else {
+                app.allowPasteIfAsked()
+                XCTAssertTrue(app.waitForRemoteDisplay(containing: " \(count) clipboard sends"))
+            }
+        }
+    }
+
+    /// A finger that drags a switch leaves it as it is, and a tap still turns it.
+    @MainActor
+    func testADragThatStartsOnASwitchDoesNotTurnIt() {
+        let app = connect(scenario: "mac-apps")
+        app.element("desktop-zone").waitToExist().tap()
+        app.buttons["apps-show"].waitToExist()
+        app.openMoreRows()
+        let item = app.switches["show-windows"]
+        for _ in 1...3 {
+            app.moreRow(item)
+            drag(item.switches.firstMatch, by: -120, .slowDrag)
+            XCTAssertFalse(app.buttons["Trust"].firstMatch.waitForExistence(timeout: 2))
+            XCTAssertEqual(item.value as? String, "0")
+        }
+        app.tapMoreRow(item, control: item.switches.firstMatch)
+        app.buttons["Trust"].firstMatch.waitToExist()
+        app.buttons["Cancel"].firstMatch.tap()
+    }
+
+    @MainActor
+    private func drag(_ element: XCUIElement, by travel: CGFloat, _ velocity: XCUIGestureVelocity) {
+        let start = element.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: travel)), withVelocity: velocity, thenHoldForDuration: 0)
+    }
+
+    /// Drags from each row in turn, from More's smaller size. Those that chose something.
+    @MainActor
+    private func dragRows(_ app: XCUIApplication, _ rows: [String], by travel: CGFloat, _ velocity: XCUIGestureVelocity) -> [String] {
+        UIPasteboard.general.string = "Copied on this device"
+        var chosen: [String] = []
+        for (index, id) in rows.enumerated() {
+            app.openMoreRows()
+            let row = app.buttons[id].waitToExist()
+            if id != "disconnect" { app.moreRow(row) }
+            let (place, top) = (row.frame.minY, app.buttons["close-more"].frame.minY)
+            drag(row, by: travel, velocity)
+            // Pulled down, More can close. Pushed up, it stays, on its first page.
+            let isOpen = app.buttons["disconnect"].waitForExistence(timeout: 2)
+            if !isOpen, travel > 0 { app.allowPasteIfAsked() }
+            let value = app.element("remote-display").exists ? app.remoteDisplay.value as? String ?? "" : "disconnected"
+            let isUntouched = isOpen || travel > 0 && !app.element("more-sheet").exists && value.contains(" 0 key presses") && value.contains(" 0 clipboard sends")
+            XCTContext.runActivity(named: "Drag \(index + 1) by \(travel) from \(id): \(isUntouched ? "nothing chosen" : "CHOSEN"), More \(isOpen ? "open" : "closed"), \(value)") { activity in
+                if !isUntouched { activity.add(XCTAttachment(screenshot: XCUIScreen.main.screenshot())) }
+            }
+            if isUntouched {
+                if isOpen, id == "more-paste" {
+                    XCTAssertTrue(abs(row.frame.minY - place) > 40 || abs(app.buttons["close-more"].frame.minY - top) > 40, "nothing moved with the finger")
+                }
+                if isOpen { app.buttons["close-more"].tap() }
+                XCTAssertTrue(app.element("more-sheet").waitForNonExistence(timeout: 5))
+            } else {
+                chosen.append(id)
+                app.allowPasteIfAsked()
+                app.launch()
+                app.remoteDisplay.waitToExist(30)
+                app.showControls()
+            }
+        }
+        // Time for iOS to ask about the paste, and for what was sent to arrive.
+        app.allowPasteIfAsked()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses") && app.waitForRemoteDisplay(containing: " 0 clipboard sends"))
+        return chosen
+    }
+
     @MainActor
     func testCurtainModeSaysWhyItCannotBeUsed() {
         let app = connect(scenario: "hp")
@@ -410,4 +505,9 @@ final class MoreMenuTests: XCTestCase {
         attachment.lifetime = .keepAlways
         add(attachment)
     }
+}
+
+private extension XCUIGestureVelocity {
+    /// As a person does who reads along: the swipes' own slow speed is much faster.
+    static let slowDrag = XCUIGestureVelocity(150)
 }
