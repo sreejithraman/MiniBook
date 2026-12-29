@@ -280,6 +280,8 @@ public final class SessionModel: Identifiable {
     @ObservationIgnored public let externalRenderer = DisplayRenderer()
     /// The display ``externalRenderer`` is consuming frames of.
     @ObservationIgnored private var externalShownDisplay: DisplayID?
+    /// System mirroring stops the subscription but leaves its last picture in the renderer.
+    @ObservationIgnored private var stoppedMonitorDisplay: DisplayID?
     /// The monitor shows the device's picture while mirroring (where the system cannot mirror).
     @ObservationIgnored private var externalMirrorsPicture = false
     /// The user's input mode, kept while External Only forces trackpad mode.
@@ -1156,18 +1158,21 @@ public final class SessionModel: Identifiable {
 
     private func apply(layout newLayout: DesktopLayout, restartRenderer: Bool) {
         let previous = selectedDisplay
-        layout = newLayout
-        var restart = restartRenderer
-        // The display the person chose for this computer comes back whenever the layout has it:
-        // after a reconnect (whose first layouts may be empty or partial) and in later sessions.
-        if let chosen = chosenDisplay, newLayout[chosen] != nil, uiState.selectedDisplay != chosen {
-            uiState.selectedDisplay = chosen
-            restart = true
-        } else if uiState.selectedDisplay.flatMap({ newLayout[$0] }) == nil {
-            uiState.selectedDisplay = newLayout.primaryDisplay?.id
-            restart = true
+        // Restore the chosen display when it returns, even after an empty or partial layout.
+        let next = chosenDisplay.flatMap { newLayout[$0] }
+            ?? uiState.selectedDisplay.flatMap { newLayout[$0] } ?? newLayout.primaryDisplay
+        let restart = restartRenderer || next?.id != uiState.selectedDisplay
+        if !restartRenderer, let previous, previous.id != next?.id {
+            prepareToReplacePicture()
         }
-        guard let display = selectedDisplay else { return }
+        layout = newLayout
+        if uiState.selectedDisplay != next?.id { uiState.selectedDisplay = next?.id }
+        guard let display = next else {
+            devicePicture?.cancel()
+            renderer.stop()
+            updateExternalRenderer(restart: false)
+            return
+        }
         if previous?.pixelSize != display.pixelSize || restart {
             uiState.viewport.contentSize = display.pixelSize
             uiState.pointer = display.clamping(uiState.pointer)
@@ -1263,6 +1268,7 @@ public final class SessionModel: Identifiable {
         renderer.stop()
         externalRenderer.stop()
         externalShownDisplay = nil
+        stoppedMonitorDisplay = nil
         session = nil
         // The SSH connection may outlast this session, and the next one would press the rest of the keys.
         macDesk.endTrip()
@@ -2676,16 +2682,20 @@ public final class SessionModel: Identifiable {
 
     public func selectDisplay(_ id: DisplayID) {
         guard layout[id] != nil, id != selectedDisplay?.id else { return }
-        cancelLoginPassword()
-        prepareToChangeDisplay()
-        // Manual selection retargets the next touch. Crossing an edge continues the current drag.
-        isDevicePictureEarlier = true
-        hasFirstFrame = false
-        isMonitorPictureEarlier = externalDisplay != nil || externalRenderer.hasFrame
+        prepareToReplacePicture()
         show(display: id, zoom: .fit)
     }
 
+    /// Manual selection and layout fallback retarget the next touch. Edge crossing continues a drag.
+    private func prepareToReplacePicture() {
+        prepareToChangeDisplay()
+        isDevicePictureEarlier = true
+        hasFirstFrame = false
+        isMonitorPictureEarlier = externalDisplay != nil || externalRenderer.hasFrame
+    }
+
     private func prepareToChangeDisplay() {
+        cancelLoginPassword()
         let interrupted = isPasteOnItsWay
         leaveTextField()
         if !interrupted { releaseAllInput() }
@@ -3413,7 +3423,7 @@ public final class SessionModel: Identifiable {
         }
         let wasExternalOnly = externalDisplayMode == .externalOnly
         // Before anything changes: what the fingers down were doing is for the picture that was here, or was not.
-        if mode == .externalOnly, isMonitorPictureEarlier, acceptsInput {
+        if mode == .externalOnly, acceptsInput, needsMonitorPicture(for: selectedDisplay?.id) {
             prepareToChangeDisplay()
         } else if wasExternalOnly != (mode == .externalOnly) {
             cancelGestures()
@@ -3428,6 +3438,11 @@ public final class SessionModel: Identifiable {
         }
         updateExternalRenderer(restart: false)
         if wasExternalOnly != (mode == .externalOnly) { paneChanged() }
+    }
+
+    private func needsMonitorPicture(for id: DisplayID?) -> Bool {
+        let source = externalShownDisplay ?? stoppedMonitorDisplay
+        return isMonitorPictureEarlier || source != nil && source != id
     }
 
     /// Points ``externalRenderer`` at the display the monitor should show.
@@ -3445,6 +3460,7 @@ public final class SessionModel: Identifiable {
         if let session, let target, restart || target.id != externalShownDisplay {
             monitorPicture?.cancel()
             externalRenderer.stop()
+            if !restart { isMonitorPictureEarlier = needsMonitorPicture(for: target.id) }
             let shown = externalRenderer.frameCount
             externalRenderer.start(frames: session.frames(for: target.id), cursor: session.cursor())
             externalShownDisplay = target.id
@@ -3460,6 +3476,7 @@ public final class SessionModel: Identifiable {
         } else if target == nil, externalShownDisplay != nil {
             monitorPicture?.cancel()
             externalRenderer.stop()
+            stoppedMonitorDisplay = externalRenderer.hasFrame ? externalShownDisplay : nil
             externalShownDisplay = nil
         }
         if let id = uiState.pointerDisplay, !isOnMonitor(id) || layout[id] == nil {
@@ -4282,6 +4299,8 @@ public final class SessionModel: Identifiable {
     /// Holds ⌘ and presses Tab, as a quick ⌘Tab does: lifting now goes to the app used before.
     public func beginAppSwitch() {
         guard acceptsInput, appSwitchOffset == nil else { return }
+        // The opening delay and the finger must both start with the actual Command-Tab.
+        guard !isPasteOnItsWay else { return showWaitingForText() }
         if let cancelledSwitchOffset {
             self.cancelledSwitchOffset = nil
             appSwitchOffset = cancelledSwitchOffset
@@ -4515,7 +4534,13 @@ public final class SessionModel: Identifiable {
     /// Before text that is not typed key by key: a modifier still down on the remote machine would make
     /// shortcuts or capitals of the characters.
     private func letGoOfModifiers() {
-        if !uiState.modifiers.isEmpty || hasHeldKeys { releaseAllInput() }
+        guard !uiState.modifiers.isEmpty || hasHeldKeys else { return }
+        // The keyboard is in delivery order. A finger the recognizer is tracking can be newer.
+        if deliveringPaste {
+            releaseKeyboard(notifyingRemote: true, includingPointer: false)
+        } else {
+            releaseAllInput()
+        }
     }
 
     /// Types a password at the remote machine as key presses. It goes on neither clipboard and is
@@ -4530,20 +4555,23 @@ public final class SessionModel: Identifiable {
         isRequestInDoubt = false
         if isPasteOnItsWay {
             noteAction()
-            pastesOnTheirWay[pastesOnTheirWay.count - 1].inputAfter.append { model, last in
-                model.sendPassword(password, login: login, current: last)
-            }
+            pastesOnTheirWay[pastesOnTheirWay.count - 1].inputAfter.append(.password(password, login: login))
             return
         }
         sendPassword(password, login: login)
+        offerReturn(afterLogin: login)
     }
 
-    private func sendPassword(_ password: String, login: Bool, current: Bool = true) {
+    private func sendPassword(_ password: String, login: Bool) {
         letGoOfModifiers()
         for event in translator.events(forInsertedText: password, modifiers: []) { deliver(event, isSecret: true) }
         inputTally.notePassword()
-        isReturnAwaited = current && passwordRequest == .lockScreen
-        if login || isReturnAwaited { loginPasswordsTyped += 1 }
+        if login { loginPasswordsTyped += 1 }
+    }
+
+    private func offerReturn(afterLogin login: Bool) {
+        isReturnAwaited = passwordRequest == .lockScreen
+        if isReturnAwaited && !login { loginPasswordsTyped += 1 }
     }
 
     /// The remote machine is asking for a password and the session has the computer's own to type:
@@ -5079,7 +5107,7 @@ public final class SessionModel: Identifiable {
     /// Keep subsequent strokes in their original form until it is known which modifiers they use.
     private func afterPaste(_ action: @escaping (SessionModel) -> Void) {
         inputRevision += 1
-        pastesOnTheirWay[pastesOnTheirWay.count - 1].inputAfter.append { model, _ in action(model) }
+        pastesOnTheirWay[pastesOnTheirWay.count - 1].inputAfter.append(.action(action))
     }
 
     private func sendReadyPastes() {
@@ -5124,8 +5152,18 @@ public final class SessionModel: Identifiable {
                 ))
             }
         }
-        for (index, action) in paste.inputAfter.enumerated() {
-            action(self, pastesOnTheirWay.isEmpty && index == paste.inputAfter.count - 1)
+        // A focus handoff can release no keys, and on a Mac a hover need not change the field.
+        var entry: (revision: Int, login: Bool)?
+        for input in paste.inputAfter {
+            switch input {
+            case .password(let password, let login):
+                sendPassword(password, login: login)
+                entry = (inputRevision, login)
+            case .action(let action): action(self)
+            }
+        }
+        if let entry, entry.revision == inputRevision, pastesOnTheirWay.isEmpty {
+            offerReturn(afterLogin: entry.login)
         }
         if !pastesOnTheirWay.isEmpty { finishShortcut() }
         deliveringPaste = false
@@ -5199,7 +5237,8 @@ public final class SessionModel: Identifiable {
         // While a file drag holds a remote button, even a move from here would release it.
         if case .pointer = event, fileDrags.holdsRemotePointer { return }
         // On Hyprland even pointing at another window can give it the focus.
-        if isByPerson, event.actsOnRemote(on: desktopKind) {
+        let acts = isByPerson && event.actsOnRemote(on: desktopKind)
+        if acts {
             noteAction()
             cancelLoginPassword()
         }
@@ -5213,6 +5252,7 @@ public final class SessionModel: Identifiable {
         if isPasteOnItsWay {
             return afterPaste {
                 $0.finishShortcut()
+                if acts { $0.inputRevision += 1 }
                 $0.transmit(event, isSecret: isSecret)
             }
         }
@@ -5222,7 +5262,7 @@ public final class SessionModel: Identifiable {
     /// SSH and keystrokes travel separately. Never replay a command after waiting for text:
     /// it could act on a different window.
     private func canChangeWindows() -> Bool {
-        let message: String
+        let message: String?
         switch dictationPhase {
         case .starting, .listening:
             message = String(localized: "Stop dictation, then try again.", bundle: #bundle)
@@ -5236,12 +5276,17 @@ public final class SessionModel: Identifiable {
                 inputRevision += 1
                 return true
             }
-            message = String(localized: "Wait for typing or pasting to finish, then try again.", bundle: #bundle)
+            message = nil
         }
+        showWaitingForText(message)
+        return false
+    }
+
+    private func showWaitingForText(_ reason: String? = nil) {
+        let message = reason ?? String(localized: "Wait for typing or pasting to finish, then try again.", bundle: #bundle)
         let notice = SessionBanner(kind: .information, title: String(localized: "Waiting for Text", bundle: #bundle), message: message, needsAttention: true)
         waitingForTextNotice = notice.id
         show(notice)
-        return false
     }
 
     private func dismissWaitingForText() {
@@ -5264,8 +5309,11 @@ public final class SessionModel: Identifiable {
         var sharesClipboard = false
         var keys: (press: [InputEvent], modifiersUp: [InputEvent])?
         let fromDevice: Bool
-        /// Password guidance applies only if that entry was the last action.
-        var inputAfter: [(SessionModel, _ last: Bool) -> Void] = []
+        enum Input {
+            case password(String, login: Bool)
+            case action((SessionModel) -> Void)
+        }
+        var inputAfter: [Input] = []
     }
 
     /// `isSecret` keeps a password out of ``inputTally``.
@@ -5332,19 +5380,22 @@ public final class SessionModel: Identifiable {
         fileDrags.inputWillBeReleased(everything: notifyingRemote)
         cancelGestures()
         interact(relative: false) { pointerInterpreter.cancel(context: &$0) }
-        keyRepeat?.cancel()
-        if notifyingRemote, isPasteOnItsWay { return afterPaste { $0.releaseKeyboard(notifyingRemote: true) } }
+        if notifyingRemote, isPasteOnItsWay {
+            keyRepeat?.cancel()
+            return afterPaste { $0.releaseKeyboard(notifyingRemote: true) }
+        }
         releaseKeyboard(notifyingRemote: notifyingRemote)
     }
 
-    private func releaseKeyboard(notifyingRemote: Bool) {
+    private func releaseKeyboard(notifyingRemote: Bool, includingPointer: Bool = true) {
+        keyRepeat?.cancel()
         let keyUps = keyboard.releaseAll()
         if notifyingRemote { sendKeyPresses(keyUps) }
         if !uiState.modifiers.isEmpty {
             let events = updateLatch { $0.releaseAll() }
             if notifyingRemote { send(events) }
         }
-        if notifyingRemote { deliver(.releaseAll) }
+        if notifyingRemote && includingPointer { deliver(.releaseAll) }
     }
 
     // MARK: Banners and thumbnails

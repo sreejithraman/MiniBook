@@ -862,6 +862,49 @@ import Testing
         #expect(session.receivedInput == control.events + [.text("c")])
     }
 
+    @Test(arguments: ["lift", "cancel", "tap"], ["fallback", "failure", "password"])
+    func aLaterAccessoryTouchKeepsItsOwnLifetime(end: String, route: String) async throws {
+        var fixture = try fixture(mode: .off)
+        let clock = StillClock(runs: true) { $0 <= .seconds(1) ? .held : .usual }
+        fixture.clock = clock
+        let model = try await connected(fixture)
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        clock.stop()
+        model.tapModifier(.shift)
+        var pending: CheckedContinuation<String?, Never>?
+        defer { pending?.resume(returning: nil) }
+        model.pasteFromDevice(changeCount: nil) { await withCheckedContinuation { pending = $0 } }
+        try await waitUntil { pending != nil }
+        if route == "password" { model.typePassword("chosen") }
+        var held = false
+        model.onDeckKey = { held = $0 == .tab }
+        model.touchAccessoryKey(.tab, .began)
+        if end != "tap" {
+            clock.advance(by: .seconds(1))
+            try await waitUntil { held }
+        }
+        pending?.resume(returning: route == "fallback" ? "plain" : nil)
+        pending = nil
+        try await waitUntil {
+            switch route {
+            case "fallback": session.receivedInput.contains(.text("plain"))
+            case "password": model.inputTally.passwords == 1
+            default: model.banner?.needsAttention == true
+            }
+        }
+        model.touchAccessoryKey(.tab, end == "cancel" ? .cancelled : .ended)
+        model.insertText("next")
+        try await waitUntil { session.receivedInput.last == .text("next") }
+        let sent = session.receivedInput
+        let tabs = sent.compactMap(\.key).filter { $0.key == .tab }
+        #expect(tabs.map(\.phase) == [.down, .up])
+        #expect(tabs.first?.modifiers.hasShift == (route == "failure"))
+        #expect(!model.hasHeldKeys && model.uiState.modifiers.isEmpty)
+        try await Task.sleep(for: KeyboardState.repeatDelay + KeyboardState.repeatInterval * 2)
+        #expect(session.receivedInput == sent)
+    }
+
     @Test func aSilentProviderCannotHoldAKeyDown() async throws {
         var fixture = try fixture(mode: .explicit)
         let delay = SessionModel.pasteLoadLimit

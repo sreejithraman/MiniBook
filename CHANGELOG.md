@@ -10,6 +10,7 @@ made from the section for its version, so write entries as plain text for tester
   If you tap that Paste button and start typing, your keys wait for the paste. Opening Files or
   reconnecting cancels a paste that’s still loading. If the text can’t load, typing resumes.
   The demo hides Paste from This Device.
+- If you slide on the Mac apps button during a paste, MiniBook asks you to try again after it finishes.
 - When MiniBook detects a lock, unlock or switch to or from a password field, it discards input
   still waiting to be sent and asks you to check the field.
 - When you switch displays, MiniBook waits for a picture from the display you chose before sending

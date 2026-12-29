@@ -267,6 +267,38 @@ import Testing
         return (model, try #require(fixture.backend.sessions.first))
     }
 
+    @Test(arguments: [false, true], ["early lift", "early cancel", "late lift", "late cancel"])
+    func aSlideCannotOpenBehindPendingText(success: Bool, end: String) async throws {
+        let fixture = try Fixture()
+        var preferences = SessionPreferences(defaults: fixture.defaults)
+        preferences.clipboardMode = .off
+        preferences.save(to: fixture.defaults)
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        var reply: CheckedContinuation<String?, Never>?
+        defer { reply?.resume(returning: nil) }
+        model.pasteFromDevice(changeCount: nil) { await withCheckedContinuation { reply = $0 } }
+        try await waitUntil { reply != nil }
+        model.beginAppSwitch()
+        model.moveAppSwitch(to: 2)
+        #expect(model.appSwitchOffset == nil && model.banner?.needsAttention == true)
+        func finish() {
+            if end.hasSuffix("cancel") { model.cancelAppSwitch() } else { model.finishAppSwitch() }
+        }
+        if end.hasPrefix("early") { finish() }
+        model.insertText("after")
+        reply?.resume(returning: success ? "plain" : nil)
+        reply = nil
+        try await waitUntil { session.receivedInput.last == .text("after") }
+        if end.hasPrefix("late") { finish() }
+        #expect(session.receivedInput == (success ? [.text("plain"), .text("after")] : [.text("after")]))
+        model.beginAppSwitch()
+        model.moveAppSwitch(to: 2)
+        model.finishAppSwitch()
+        #expect(keys(session) == ["⌘↓", "⇥↓", "⇥↑", "⇥↓", "⇥↑", "⌘↑"])
+    }
+
     @Test func theSlideHoldsCommandAndLiftingLetsGo() async throws {
         let (model, session) = try await connected()
         defer { model.disconnect() }

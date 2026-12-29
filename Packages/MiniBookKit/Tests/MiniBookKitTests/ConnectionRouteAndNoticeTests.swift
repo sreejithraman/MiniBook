@@ -525,6 +525,71 @@ private extension SimulatedSession {
         #expect(spoken.said == ["Connected"] && model.connectionFeedback == nil)
     }
 
+    @Test func systemMirroringKeepsTheSameMonitorSourceCurrent() async throws {
+        let fixture = try Fixture()
+        let model = try await startedOnMonitor(fixture, fixture.backend)
+        defer { model.disconnect() }
+        model.setExternalDisplayMode(.mirror)
+        model.keyDown(.leftShift, source: .hardware)
+        model.setExternalDisplayMode(.externalOnly)
+        #expect(model.acceptsInput && model.hasHeldKeys)
+        model.keyUp(.leftShift, source: .hardware)
+        #expect(fixture.backend.sessions[0].receivedInput.compactMap(\.key).map(\.phase) == [.down, .up])
+    }
+
+    @Test(arguments: ["monitor", "via mirror", "layout"])
+    func replacingAReadySourceRetiresInputBeforeItsNextPicture(route: String) async throws {
+        let fixture = try Fixture([fastScenario(.twoDisplays)])
+        let late = Mutex<DisplayID?>(nil)
+        let backend = LateBackend(fixture.backend, includingFirst: true) { id in late.withLock { $0 == id } }
+        let model = try await started(fixture, backend)
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        let first = model.layout.displays[0], second = model.layout.displays[1]
+        if route != "layout" {
+            model.externalScreenChanged(ExternalScreen(size: ViewSize(width: 1920, height: 1080), scale: 1), preferredMode: .dual)
+            try await waitUntil { model.externalRenderer.lastFramePixelSize == second.pixelSize }
+            if route == "via mirror" { model.setExternalDisplayMode(.mirror) }
+        } else {
+            model.selectDisplay(second.id)
+            try await waitUntil { model.hasFirstFrame && model.acceptsInput }
+        }
+        late.withLock { $0 = first.id }
+        let sync = HeldClipboard(succeeds: true)
+        model.clipboard.connected(sync, isEncrypted: true)
+        model.keyDown(.leftShift, source: .hardware)
+        let before = session.receivedInput
+        model.paste("first", changeCount: nil)
+        try await waitUntil { sync.isHoldingASend }
+        defer { sync.finishSend() }
+        model.typePassword("obsolete")
+        model.keyUp(.leftShift, source: .hardware)
+        if route != "layout" {
+            model.setExternalDisplayMode(.externalOnly)
+        } else {
+            let configuration = try #require(session.capabilities.displayConfiguration.value)
+            try await configuration.selectPhysicalDisplays(.single(first.id))
+            try await waitUntil { model.selectedDisplay?.id == first.id }
+        }
+        #expect(!model.acceptsInput && !model.hasHeldKeys && model.isShowingEarlierPicture)
+        #expect(session.receivedInput == before + [.releaseAll])
+        let point = ViewPoint(x: 200, y: 150)
+        model.pointerButtons(.primary, at: point)
+        model.pointerButtons([], at: point)
+        model.insertText("early")
+        sync.finishSend()
+        try await waitUntil { model.clipboard.sendCount == 1 }
+        #expect(session.receivedInput == before + [.releaseAll])
+        #expect(model.inputTally.passwords == 0 && model.loginPasswordsTyped == 0 && !model.isReturnAwaited)
+        backend.late[0].sendPictures()
+        try await waitUntil { model.acceptsInput }
+        model.pointerButtons(.primary, at: point)
+        let click = try #require(session.receivedInput.last?.pointer)
+        #expect(click.display == first.id && click.buttons == .primary)
+        model.pointerButtons([], at: point)
+        #expect(model.connectionFeedback == nil && !model.isRecovering)
+    }
+
     @Test func selectingAWaitingMonitorReleasesKeysBeforeTheClipboardReplies() async throws {
         let fixture = try Fixture()
         let backend = lateMonitor(fixture)
@@ -829,8 +894,8 @@ private extension SimulatedSession {
         #expect(!model.isReturnAwaited)
     }
 
-    @Test(arguments: [false, true])
-    func aQueuedPasswordWaitsForDeliveryBeforeAskingForReturn(pressReturn: Bool) async throws {
+    @Test(arguments: ["none", "More", "hover", "Return", "click"])
+    func aQueuedPasswordWaitsForDeliveryBeforeAskingForReturn(then: String) async throws {
         let fixture = try Fixture()
         let model = try await fixture.connectedModel()
         defer { model.disconnect() }
@@ -843,11 +908,26 @@ private extension SimulatedSession {
         model.setPasswordEntryPresented(true)
         model.submitPasswordEntry("chosen")
         #expect(!model.isReturnAwaited && model.loginPasswordsTyped == 0)
-        if pressReturn { model.pressKey(.returnOrEnter) }
+        let point = ViewPoint(x: 200, y: 150)
+        switch then {
+        case "More":
+            model.openMore()
+            #expect(model.controls.isMoreOpen)
+            model.controls.closeMore()
+        case "hover": model.pointerMoved(to: point)
+        case "Return": model.pressKey(.returnOrEnter)
+        case "click": model.pointerButtons(.primary, at: point)
+        default: break
+        }
         sync.finishSend()
         try await waitUntil { model.inputTally.passwords == 1 }
-        #expect(model.isReturnAwaited == !pressReturn)
-        #expect(model.loginPasswordsTyped == (pressReturn ? 0 : 1))
+        let input = fixture.backend.sessions[0].receivedInput
+        if then == "hover" { #expect(input.last?.pointer?.buttons.isEmpty == true) }
+        if then == "click" { #expect(input.last?.pointer?.buttons == .primary) }
+        if then == "Return" { #expect(input.last?.key?.key == .returnOrEnter) }
+        let current = then != "Return" && then != "click"
+        #expect(model.isReturnAwaited == current)
+        #expect(model.loginPasswordsTyped == (current ? 1 : 0))
     }
 
     @Test func aDroppedConnectionAsksForNoReturn() async throws {
