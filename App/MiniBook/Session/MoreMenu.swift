@@ -360,7 +360,13 @@ private struct MoreView: View {
 
     var body: some View {
         NavigationStack(path: $path) {
-            commands
+            Group {
+                if #available(iOS 27.0, *) {
+                    commands.toolbarMinimizationBehavior(.never, for: .navigationBar)
+                } else {
+                    commands
+                }
+            }
                 .navigationTitle("More")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
