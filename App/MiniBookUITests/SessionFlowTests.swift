@@ -1318,6 +1318,54 @@ final class SessionFlowTests: XCTestCase {
     }
 
     @MainActor
+    func testKeyboardModifiersApplyToKeysWithoutClickingTheDesktop() {
+        let app = XCUIApplication.minibook(autoConnect: true)
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        app.showInputPanel("System Keyboard")
+        app.keyboards.firstMatch.waitToExist()
+        let bar = app.element("keyboard-accessory").waitToExist()
+        let shared = app.element("shared-keys").exists
+        let command = bar.buttons[shared ? "toolbar-command" : "modifier-command"].waitToExist()
+        let option = bar.buttons[shared ? "toolbar-option" : "modifier-option"]
+        let shift = app.element("modifier-shift")
+
+        func expect(_ presses: Int, clicks: Int = 0, line: UInt = #line) {
+            let counts = "typed “”, \(presses) key presses, \(clicks) clicks, 0 secondary clicks"
+            XCTAssertTrue(app.waitForRemoteDisplay(containing: counts, timeout: 5), "\(app.remoteDisplay.value ?? "")", line: line)
+        }
+        expect(0)
+        command.tap()
+        expect(1)
+        XCTAssertEqual(command.value as? String, "On for the next key")
+        app.typeText("c")
+        expect(2)
+        XCTAssertEqual(command.value as? String, "Off")
+
+        if !shared { app.revealAccessoryKey("modifier-option") }
+        option.waitToExist().tap()
+        expect(3)
+        XCTAssertEqual(option.value as? String, "On for the next key")
+        if !shared { app.revealAccessoryKey("modifier-shift") }
+        shift.waitToExist().tap()
+        shift.tap()
+        expect(4)
+        XCTAssertEqual(option.value as? String, "On for the next key")
+        XCTAssertEqual(shift.value as? String, "Locked")
+        if !shared { app.revealAccessoryKey("key-Escape", scrollingBack: true) }
+        app.element("key-Escape").tap()
+        expect(5)
+        XCTAssertEqual(option.value as? String, "Off")
+        XCTAssertEqual(shift.value as? String, "Locked")
+        if !shared { app.revealAccessoryKey("modifier-shift") }
+        shift.tap()
+        XCTAssertEqual(shift.value as? String, "Off")
+        expect(5)
+
+        app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap()
+        expect(5, clicks: 1)
+    }
+
+    @MainActor
     func testClosingMoreAboveTheKeyboardDoesNotClickTheDesktop() {
         let app = XCUIApplication.minibook(autoConnect: true)
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))

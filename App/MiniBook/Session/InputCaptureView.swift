@@ -315,6 +315,9 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
     private func forward(_ touches: Set<UITouch>, phase: TouchSample.Phase, event: UIEvent?) {
         var samples: [TouchSample] = []
         for touch in touches {
+            // An unhandled touch can travel from the keyboard accessory to its first responder.
+            // The key already handled it. It must not also click on the desktop.
+            if surface == .stage, let accessory, touch.view?.isDescendant(of: accessory) == true { continue }
             let location = ViewPoint(touch.preciseLocation(in: self))
             switch touch.type {
             case .indirectPointer where surface == .stage:
