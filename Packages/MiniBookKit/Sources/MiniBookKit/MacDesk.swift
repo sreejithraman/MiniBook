@@ -642,9 +642,25 @@ public final class MacDesk: Desk {
     /// not much later, when it would take away what they are at. Control-Left, Control-Right or ⌘Tab of their
     /// own takes its place.
     func personActed(goesElsewhere: Bool = false) {
-        // Also called for the keys pressed on the way.
-        guard !isPressing else { return }
+        // Also called for the keys pressed on the way, and for what a paste held up from before the tap.
+        guard !isPressing, sending.map({ !$0.isPressing && $0.taps == taps }) ?? true else { return }
         if goesElsewhere { endTrip() } else { hasActed = true }
+    }
+
+    /// When input was given. A paste may send it only later, when nothing else tells it from what came after a tap,
+    /// or from the keys pressed on the way to a Space.
+    struct Moment {
+        fileprivate let taps: Int, isPressing: Bool
+    }
+
+    var moment: Moment { Moment(taps: taps, isPressing: isPressing) }
+
+    /// Sends input that was given at `moment`.
+    func sending(from moment: Moment, _ send: () -> Void) {
+        let before = sending
+        sending = moment
+        defer { sending = before }
+        send()
     }
 
     /// The person moved the pointer, on a display of the Mac's or on one not known to be.
@@ -885,6 +901,8 @@ public final class MacDesk: Desk {
     @ObservationIgnored private var hasActed = false
     /// An arrow is being pressed on the way to the ``destination``.
     @ObservationIgnored private var isPressing = false
+    /// Of the input being sent, where a paste held it up.
+    @ObservationIgnored private var sending: Moment?
     /// The display the pointer has to be on for the arrows on the way to the ``destination``, on a Mac with several.
     @ObservationIgnored private var pointedDisplay: MacMap.Display.ID?
     /// How often the person moved the pointer while it had to be there, other than on that display.

@@ -5109,6 +5109,7 @@ public final class SessionModel: Identifiable {
         settleTouches()
         var paste = paste
         paste.sharesClipboard = clipboard.isAvailable
+        paste.moment = macDesk.moment
         if !paste.sharesClipboard { beginComposingText() }
         // A decoded paste already owns its modifiers. A provider doesn't until it succeeds.
         if !paste.fromDevice, !isPasteOnItsWay {
@@ -5121,7 +5122,8 @@ public final class SessionModel: Identifiable {
     /// Keep subsequent strokes in their original form until it is known which modifiers they use.
     private func afterPaste(registeringAction: Bool = true, _ action: @escaping (SessionModel) -> Void) {
         if registeringAction { noteAction() }
-        pastesOnTheirWay[pastesOnTheirWay.count - 1].inputAfter.append(action)
+        let moment = macDesk.moment
+        pastesOnTheirWay[pastesOnTheirWay.count - 1].inputAfter.append { model in model.macDesk.sending(from: moment) { action(model) } }
     }
 
     private func sendReadyPastes() {
@@ -5152,12 +5154,15 @@ public final class SessionModel: Identifiable {
         if pastesOnTheirWay.isEmpty { dismissWaitingForText() }
         guard acceptsInput else { return discardPastes() }
         pasteDelivery = .input
+        func sendNow(_ action: (SessionModel) -> Void) {
+            guard let moment = paste.moment else { return action(self) }
+            macDesk.sending(from: moment) { action(self) }
+        }
         if let text = paste.text, !paste.fromDevice || canLoadDevicePaste {
             if !paste.sharesClipboard {
-                letGoOfModifiers()
-                type(text)
+                sendNow { $0.letGoOfModifiers(); $0.type(text) }
             } else if arrived {
-                pressPaste(paste.keys)
+                sendNow { $0.pressPaste(paste.keys) }
             } else {
                 if let keys = paste.keys { send(keys.modifiersUp) }
                 show(SessionBanner(
@@ -5319,6 +5324,7 @@ public final class SessionModel: Identifiable {
         var sharesClipboard = false
         var keys: (press: [InputEvent], modifiersUp: [InputEvent])?
         let fromDevice: Bool
+        var moment: MacDesk.Moment?
         var inputAfter: [(SessionModel) -> Void] = []
     }
 
