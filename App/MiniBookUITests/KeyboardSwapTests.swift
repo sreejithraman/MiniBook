@@ -132,12 +132,17 @@ final class KeyboardSwapTests: XCTestCase {
     private func leastToolbarWidth(_ app: XCUIApplication) throws -> CGFloat {
         let isOnBar = app.element("keyboard-accessory").exists
         // Clear at both sides together.
-        let room = app.windowFrame.width - (isOnBar ? 12 : 24)
+        let safe = try safeWindow(app)
+        let margin: CGFloat = isOnBar ? 6 : 12
+        let room = safe.width - 2 * margin
         var controls: [CGRect] = []
         func walk(_ element: any XCUIElementSnapshot) {
             if element.elementType == .button || element.identifier == "desktop-zone" { controls.append(element.frame) } else { element.children.forEach(walk) }
         }
-        walk(try app.element(isOnBar ? "keyboard-accessory" : "control-strip").snapshot())
+        let row = try app.element(isOnBar ? "keyboard-accessory" : "control-strip").snapshot()
+        XCTAssertEqual(row.frame.minX, safe.left + margin, accuracy: 1)
+        XCTAssertEqual(row.frame.width, room, accuracy: 1)
+        walk(row)
         // Not what is only around others, as the panels' two buttons have.
         controls = controls.filter { control in !controls.contains { $0 != control && control.insetBy(dx: -0.5, dy: -0.5).contains($0) } }
         let needed = controls.reduce(8 + 2 * 9) { $0 + max(44, $1.width) }
@@ -153,15 +158,35 @@ final class KeyboardSwapTests: XCTestCase {
         return tops
     }
 
-    /// Every place the desktop has had on the screen, and its width there. XCTest looks only once the app is at rest, so
-    /// the app keeps them. The last one is where it is.
+    private func dimensions(_ text: Substring) throws -> (CGFloat, CGFloat, CGFloat) {
+        let fields = text.split(separator: "x")
+        let values = try fields.map { try XCTUnwrap(Double($0)) }
+        return try XCTUnwrap(values.count == 3 ? (values[0], values[1], values[2]) : nil, "Bad geometry: \(text)")
+    }
+
+    /// The window, independently of the toolbar and picture being checked. A camera column can occupy one side.
     @MainActor
-    private func path(_ app: XCUIApplication) throws -> [(top: CGFloat, width: CGFloat)] {
+    private func safeWindow(_ app: XCUIApplication) throws -> (left: CGFloat, width: CGFloat, bottom: Int) {
+        let value = try XCTUnwrap(app.remoteDisplay.value as? String)
+        let field = try XCTUnwrap(value.components(separatedBy: ", ").first { $0.hasPrefix("safe window ") })
+        let (left, width, bottom) = try dimensions(field.dropFirst("safe window ".count))
+        XCTAssertGreaterThan(width, 0)
+        XCTAssertLessThanOrEqual(left + width, app.windowFrame.width + 1)
+        return (left, width, Int(bottom.rounded()))
+    }
+
+    private struct Place {
+        let top, width, room: CGFloat
+    }
+
+    /// The desktop's position, width and available height on each change, including intermediate frames.
+    @MainActor
+    private func path(_ app: XCUIApplication) throws -> [Place] {
         let value = try XCTUnwrap(app.remoteDisplay.value as? String)
         let start = try XCTUnwrap(value.range(of: "desktop path "), value)
-        let path = value[start.upperBound...].split(separator: " ").compactMap { place -> (top: CGFloat, width: CGFloat)? in
-            let numbers = place.split(separator: "x").compactMap { Double($0) }
-            return numbers.count == 2 ? (numbers[0], numbers[1]) : nil
+        let path = try value[start.upperBound...].split(separator: " ").map { place in
+            let (top, width, room) = try dimensions(place)
+            return Place(top: top, width: width, room: room)
         }
         XCTAssertFalse(path.isEmpty, value)
         return path
@@ -180,14 +205,26 @@ final class KeyboardSwapTests: XCTestCase {
 
     /// It goes from one place to another without turning back or overshooting.
     @MainActor
-    private func checkMove(_ name: String, _ app: XCUIApplication, since count: Int) throws {
+    private func checkMove(_ name: String, _ app: XCUIApplication, since count: Int, dismissing: Bool) throws {
         let way = try path(app).dropFirst(count - 1), start = try XCTUnwrap(way.first), end = try XCTUnwrap(way.last)
         print("KEYBOARD-SWAP \(name) on the way: \(way.map { "\($0.top.formatted())x\($0.width.formatted())" }.joined(separator: " "))")
         let isDown = end.top >= start.top
         for (one, next) in zip(way, way.dropFirst()) {
             XCTAssertTrue(isDown ? next.top >= one.top - 1 : next.top <= one.top + 1, "\(name): the desktop turns back on the way: \(way)")
         }
-        for place in way { XCTAssertEqual(place.width, start.width, accuracy: 1, "\(name): the desktop's scale on the way") }
+        // Only deliberately hiding the panel or opening it from Hidden exposes a different Fit area.
+        // The default simulated display is 2560 × 1600. Its width is limited by whichever edge fits first.
+        let width = try safeWindow(app).width
+        XCTAssertEqual(dismissing ? end.width : start.width, width, accuracy: 1, name)
+        for place in way {
+            XCTAssertEqual(place.width, min(width, place.room * 2560 / 1600), accuracy: 1, "\(name): Fit on the way")
+            if abs(start.width - end.width) <= 1 {
+                XCTAssertEqual(place.width, start.width, accuracy: 1, "\(name): the desktop's scale on the way")
+            }
+        }
+        for (one, next) in zip(way, way.dropFirst()) {
+            XCTAssertTrue(dismissing ? next.width >= one.width - 1 : next.width <= one.width + 1, "\(name): scale turns back: \(way)")
+        }
     }
 
     /// A test is of no use without the software keyboard, which a hardware one can keep away. Then the bar is at the
@@ -229,12 +266,12 @@ final class KeyboardSwapTests: XCTestCase {
         app.buttons["accessory-dismiss"].waitToExist().tap()
         XCTAssertTrue(app.buttons["accessory-dismiss"].waitForNonExistence(timeout: 5))
         app.buttons["show-trackpad"].waitToExist()
-        try checkMove("\(name), keyboard dismissed", app, since: count)
+        try checkMove("\(name), keyboard dismissed", app, since: count, dismissing: true)
         count = try path(app).count
         app.buttons["show-trackpad"].tap()
         app.element("deck-trackpad").waitToExist()
         _ = try places(app)
-        try checkMove("\(name), trackpad opened", app, since: count)
+        try checkMove("\(name), trackpad opened", app, since: count, dismissing: false)
     }
 
     /// Notes how far each moved, for the estimate, and holds that to a limit. The desktop's scale never changes.
@@ -286,8 +323,7 @@ final class KeyboardSwapTests: XCTestCase {
 
         // As the next launch reads it. A test's launch forgets, so that it is given the height.
         let window = app.windowFrame, shift = try XCTUnwrap(pad["modifier-shift"])
-        // Only an iPhone with a Home button is lower.
-        let bottom = window.height > 700 ? 34 : 0
+        let bottom = try safeWindow(app).bottom
         app.terminate()
         // Not the height it would have by itself, so that it shows which one it goes by.
         let kept = Double(window.maxY - shift) + 64
@@ -300,6 +336,30 @@ final class KeyboardSwapTests: XCTestCase {
         let start = try places(next)
         try showKeyboard(next, "next-session", from: start, within: 1)
         try check("next-session", next, from: start, within: 1)
+    }
+
+    @MainActor
+    func testTheKeyboardKeepsTheUsersZoom() throws {
+        let app = try launch()
+        try requireUpright(app)
+        app.buttons["show-trackpad"].tap()
+        XCTAssertTrue(app.element("deck-trackpad").waitForNonExistence(timeout: 5))
+        let picture = app.element("remote-picture")
+        let width = try safeWindow(app).width
+        app.remoteDisplay.pinch(withScale: 2.5, velocity: 2)
+        picture.waitForFrame("zoomed in") { $0.width > width + 1 }
+        let zoomed = picture.frame.width
+        XCTAssertGreaterThan(zoomed, width + 1)
+        let count = try path(app).count
+        app.buttons["show-system-keyboard"].waitToExist().tap()
+        app.buttons["accessory-dismiss"].waitToExist()
+        try requireKeyboard(app, "zoomed")
+        _ = try places(app)
+        XCTAssertEqual(picture.frame.width, zoomed, accuracy: 0.5)
+        for place in try path(app).dropFirst(count - 1) {
+            XCTAssertEqual(place.width, zoomed, accuracy: 1)
+        }
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "0 key presses, 0 clicks"))
     }
 
     /// A session that opens with the keyboard asks iOS for it once. Asked again on the way, as when the keys above it
@@ -392,7 +452,18 @@ final class KeyboardSwapTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(min(element.frame.width, element.frame.height), 43.9, id)
         }
         XCTAssertGreaterThanOrEqual(app.element("deck-trackpad").frame.height, 95.9)
-        XCTAssertEqual(app.buttons["full-page"].exists, size.height < 700, "only where the whole page does not fit")
+        // The full map needs 150 points for the cards, 44 for actions, 96 for the pad and two 6-point gaps.
+        let deck = app.element("input-deck").frame.height - CGFloat(try safeWindow(app).bottom) - 14
+        let full = app.buttons["full-page"]
+        XCTAssertEqual(full.exists, deck < 150 + 44 + 96 + 12, "only where the whole page does not fit")
+        if full.exists {
+            XCTAssertTrue(full.isHittable)
+            full.tap()
+            app.element("full-page-content").waitToExist()
+            app.buttons["full-page-done"].waitToExist().tap()
+            XCTAssertTrue(app.element("full-page-content").waitForNonExistence(timeout: 5))
+            XCTAssertTrue(full.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        }
         // Every Space can be reached, a page at a time.
         let map = app.scrollViews.containing(.button, identifier: "space-1").firstMatch, last = app.buttons["space-8"]
         for _ in 0..<8 where !(last.exists && map.frame.insetBy(dx: -1, dy: -1).contains(last.frame)) { map.swipeLeft(velocity: .slow) }

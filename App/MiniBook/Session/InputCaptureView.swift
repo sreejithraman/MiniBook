@@ -114,7 +114,7 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
         didSet {
             guard reportsDiagnostics, desktopPath == nil, surface == .stage,
                   ProcessInfo.processInfo.arguments.contains("-MiniBookDesktopPath") else { return }
-            desktopPath = DesktopPath { [weak self] in self?.session?.uiState.viewport.contentFrame }
+            desktopPath = DesktopPath { [weak self] in self?.session?.uiState.viewport }
         }
     }
     private var desktopPath: DesktopPath?
@@ -287,7 +287,8 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
             let zoom = Int((session.uiState.viewport.magnification * 100).rounded())
             let mode = session.uiState.inputMode == .touch ? "touch mode" : "trackpad mode"
             let display = session.selectedDisplay.map { "display \($0.pixelSize.width)×\($0.pixelSize.height)" } ?? "no display"
-            return "\(status), \(mode), zoom \(zoom) %, \(display), \(session.inputTally.summary), \(session.inputTally.deletes) deletes, \(session.clipboard.sendCount) clipboard sends, \(isFirstResponder ? "has keyboard focus" : "no keyboard focus")\(desktopPath.map { ", \(keyboardReloads) reloads\($0.summary)" } ?? "")"
+            let path = desktopPath.map { ", \(keyboardReloads) reloads\($0.summary(in: window))" } ?? ""
+            return "\(status), \(mode), zoom \(zoom) %, \(display), \(session.inputTally.summary), \(session.inputTally.deletes) deletes, \(session.clipboard.sendCount) clipboard sends, \(isFirstResponder ? "has keyboard focus" : "no keyboard focus")\(path)"
         }
         set {}
     }
@@ -849,11 +850,11 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
 /// For UI tests, which look at the app only once it is at rest: where the desktop was at each refresh of the screen.
 @MainActor private final class DesktopPath: NSObject {
     private var places: [String] = []
-    private let place: () -> ViewRect?
+    private let viewport: () -> ViewportModel?
     private var link: CADisplayLink?
 
-    init(_ place: @escaping () -> ViewRect?) {
-        self.place = place
+    init(_ viewport: @escaping () -> ViewportModel?) {
+        self.viewport = viewport
         super.init()
         let link = CADisplayLink(target: Target(self), selector: #selector(Target.tick))
         link.add(to: .main, forMode: .common)
@@ -862,11 +863,17 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
 
     isolated deinit { link?.invalidate() }
 
-    var summary: String { ", desktop path \(places.joined(separator: " "))" }
+    func summary(in window: UIWindow?) -> String {
+        guard let window else { return "" }
+        let safe = window.bounds.inset(by: window.safeAreaInsets)
+        return ", safe window \(safe.minX)x\(safe.width)x\(window.safeAreaInsets.bottom), desktop path \(places.joined(separator: " "))"
+    }
 
     private func note() {
-        guard let frame = place(), frame.width > 0 else { return }
-        let text = "\(Int(frame.y.rounded()))x\(Int(frame.width.rounded()))"
+        guard let view = viewport(), view.contentFrame.width > 0 else { return }
+        let frame = view.contentFrame
+        let room = view.viewSize.height - view.safeAreaInsets.top - view.safeAreaInsets.bottom
+        let text = "\(Int(frame.y.rounded()))x\(Int(frame.width.rounded()))x\(room)"
         if places.last != text { places.append(text) }
     }
 
