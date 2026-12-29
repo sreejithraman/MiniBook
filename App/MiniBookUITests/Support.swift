@@ -185,6 +185,24 @@ extension XCUIApplication {
         buttons[title].waitToExist().tap()
     }
 
+    /// For a failure whose cause is not known: which of these are on screen, where, and what the session says of itself.
+    /// Never what was typed.
+    func noteWhatShows(_ identifiers: [String]) {
+        guard let root = try? snapshot() else { return XCTContext.runActivity(named: "On screen: no answer") { _ in } }
+        var notes: [String] = []
+        func look(at element: XCUIElementSnapshot) {
+            if identifiers.contains(element.identifier) {
+                notes.append("\(element.identifier) \(element.frame)\(element.isSelected ? " selected" : "")\(element.isEnabled ? "" : " disabled")")
+            }
+            if element.identifier == "remote-display", let value = element.value as? String {
+                notes.append("session \(["High Performance", "has keyboard focus", "no keyboard focus"].filter(value.contains))")
+            }
+            element.children.forEach(look)
+        }
+        look(at: root)
+        XCTContext.runActivity(named: "On screen in \(root.frame): \(notes.joined(separator: ", "))") { _ in }
+    }
+
     func revealAccessoryKey(_ identifier: String, scrollingBack: Bool = false,
                             file: StaticString = #filePath, line: UInt = #line) {
         let key = element(identifier)
@@ -194,6 +212,7 @@ extension XCUIApplication {
             guard attempt < 4 else { break }
             if scrollingBack { row.swipeRight() } else { row.swipeLeft() }
         }
+        noteWhatShows(["keyboard-key-scroll", identifier, "modifier-command", "key-Escape", "key-Right Arrow", "accessory-page-functionKeys"])
         XCTFail("Could not scroll the whole \(identifier) key into view", file: file, line: line)
     }
 
@@ -508,6 +527,15 @@ extension XCUIElement {
     @discardableResult
     func waitToExist(_ timeout: TimeInterval = 15, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
         XCTAssertTrue(waitForExistence(timeout: timeout), "\(self) did not appear", file: file, line: line)
+        return self
+    }
+
+    /// The same, and one that does not come leaves a note of what is there instead.
+    @discardableResult
+    func waitToExist(in app: XCUIApplication, orNote identifiers: [String], file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+        let isThere = waitForExistence(timeout: 15)
+        if !isThere { app.noteWhatShows(identifiers) }
+        XCTAssertTrue(isThere, "\(self) did not appear", file: file, line: line)
         return self
     }
 }

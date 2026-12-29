@@ -626,7 +626,8 @@ final class ScreenshotTests: XCTestCase {
         }
         capture("87-toolbar-apps-page", scenario: "mac-apps", autoConnect: true, settle: 2) { app in
             app.element("desktop-zone").waitToExist(30).tap()
-            app.buttons["apps-show"].waitToExist().tap()
+            app.buttons["apps-show"]
+                .waitToExist(in: app, orNote: ["desktop-zone", "mac-apps", "hide-panel", "deck-trackpad", "more-menu"]).tap()
             app.buttons["Trust"].firstMatch.waitToExist().tap()
             app.buttons["app-com.apple.mail"].waitToExist()
         }

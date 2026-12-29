@@ -32,8 +32,20 @@ final class MoreMenuTests: XCTestCase {
         XCTAssertTrue(app.moreRow(item).label.contains("Uses SSH"), item.label)
         XCTAssertEqual(item.value as? String, "0")
         app.tapMoreRow(item, control: item.switches.firstMatch)
+        let tapped = Date()
+        // The switch is on from the tap until the sign-in ends, so its value says how far a failed run got.
+        func note(_ moment: String) {
+            let seconds = Date().timeIntervalSince(tapped)
+            let value = (try? item.snapshot()).map { "\($0.value ?? "none")" } ?? "not on screen"
+            XCTContext.runActivity(named: "Show Apps \(moment), \(seconds) s after the tap returned: switch \(value)") { _ in }
+        }
+        note("tapped")
         // The question about the server closes More, which it could not open over.
-        app.buttons["Trust"].firstMatch.waitToExist().tap()
+        let trust = app.buttons["Trust"].firstMatch
+        let isAsked = trust.waitForExistence(timeout: 15)
+        if !isAsked { note("without Trust") }
+        XCTAssertTrue(isAsked, "\(trust) did not appear")
+        trust.tap()
         let mail = app.buttons["app-com.apple.mail"].waitToExist()
         app.openMoreRows()
         XCTAssertEqual(app.moreRow(item).value as? String, "1")

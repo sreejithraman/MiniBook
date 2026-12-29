@@ -555,7 +555,8 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertTrue(apps.waitForNonExistence(timeout: 5))
         app.buttons["show-system-keyboard"].tap()
         app.element("keyboard-accessory").buttons["show-trackpad"].waitToExist().tap()
-        let tip = app.staticTexts["Slide to Apps"].waitToExist()
+        let tip = app.staticTexts["Slide to Apps"]
+            .waitToExist(in: app, orNote: ["keyboard-accessory", "show-system-keyboard", "show-trackpad", "deck-trackpad", "mac-apps", "accessory-dismiss"])
         app.slideKeyboardRow(to: .desktop, isCancelled: true)
         XCTAssertFalse(apps.waitForExistence(timeout: 2), "called off")
         XCTAssertTrue(tip.exists, "a slide that was called off teaches nothing")
@@ -740,10 +741,13 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
         app.showInputPanel("System Keyboard")
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+        app.noteWhatShows(["delete", "accessory-dismiss"])
         let verbatim = "Teh  cafe's -- \"é\" 😀日本"
         app.typeText(verbatim)
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “\(verbatim)”, 0 key presses"), "\(app.remoteDisplay.value ?? "")")
         let delete = app.keyboards.keys["delete"].firstMatch.waitToExist()
+        // Keys of a keyboard that is off the screen are still there to be found.
+        delete.waitForFrame("on screen after typing") { app.windowFrame.contains($0) }
         func count() -> Int {
             (app.remoteDisplay.value as? String ?? "").firstMatch(of: /(\d+) deletes/).flatMap { Int($0.1) } ?? 0
         }
@@ -2044,7 +2048,8 @@ final class SessionFlowTests: XCTestCase {
 
     @MainActor
     private func turnOnSSH(in app: XCUIApplication, collapsed: Bool = false) {
-        let command = app.staticTexts["window-setup-command"].waitToExist()
+        let command = app.staticTexts["window-setup-command"]
+            .waitToExist(in: app, orNote: ["strip-show-windows", "Turn On SSH", "Set Up Windows", "window-setup-begin", "window-setup-add", "ssh-startup-connect"])
         XCTAssertTrue(command.label.hasPrefix("omarchy-setup-security-sshd --key="))
         keepPicture(of: app, "ssh-offer")
         app.buttons["window-setup-begin"].tap()
