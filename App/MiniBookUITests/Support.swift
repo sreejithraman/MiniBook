@@ -484,13 +484,21 @@ extension XCUIElement {
     func waitForFrame(_ place: String, timeout: TimeInterval = 10, file: StaticString = #filePath, line: UInt = #line,
                       where isThere: (CGRect) -> Bool) {
         var last: CGRect?
+        var reads = 0
+        var isConfirming = false
         let deadline = Date().addingTimeInterval(timeout)
-        repeat {
+        while true {
             let now = exists ? frame : nil
             if let now, now == last, isThere(now) { return }
+            let previous = last
             last = now
+            reads += 1
             Thread.sleep(forTimeInterval: 0.2)
-        } while Date() < deadline
+            if Date() < deadline || reads < 2 { continue }
+            // One read can take the whole wait. The first frame in place still gets one comparison.
+            guard !isConfirming, let now, isThere(now), !(previous.map(isThere) ?? false) else { break }
+            isConfirming = true
+        }
         XCTFail("\(self) is not \(place): \(last.map { "\($0)" } ?? "gone")", file: file, line: line)
     }
 

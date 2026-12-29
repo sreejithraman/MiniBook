@@ -142,7 +142,7 @@ final class SessionFlowTests: XCTestCase {
         app.buttons["more-menu"].waitToExist().tap()
         let toggle = app.switches["high-dynamic-range"].waitToExist()
         let exit = app.buttons["disconnect"].waitToExist()
-        for _ in 0..<6 where toggle.frame.maxY > exit.frame.minY - 8 { app.scrollViews["more-commands"].swipeUp(velocity: .slow) }
+        app.moreRow(toggle)
         XCTAssertEqual(toggle.value as? String, "1")
         flip(toggle)
         XCTAssertTrue(toggle.waitForValue("0"), "\(toggle.value ?? "")")

@@ -97,13 +97,18 @@ extension XCUIApplication {
     /// Once More has stopped opening, growing or scrolling.
     private func settledMoreArea(file: StaticString, line: UInt) -> MoreArea {
         var last: MoreArea?
+        var attempts = 0
+        var needsConfirmation: Bool
         let deadline = Date().addingTimeInterval(10)
         repeat {
+            attempts += 1
             let now = moreArea()
             if let now, now == last { return now }
+            // A single snapshot can take the entire wait. Give the first usable area one comparison.
+            needsConfirmation = last == nil && now != nil
             last = now
             Thread.sleep(forTimeInterval: 0.15)
-        } while Date() < deadline
+        } while attempts < 2 || needsConfirmation || Date() < deadline
         XCTFail("More is not open, or does not stay in place: \(last.map { "\($0)" } ?? "none")", file: file, line: line)
         return MoreArea(visible: .zero, list: .zero, footer: .zero, close: .zero)
     }
