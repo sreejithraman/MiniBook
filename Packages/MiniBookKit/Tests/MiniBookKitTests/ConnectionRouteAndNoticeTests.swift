@@ -462,7 +462,11 @@ private extension SimulatedSession {
         let displays = model.layout.displays
         late.withLock { $0 = displays[1].id }
         push(model, right: 600)
-        #expect(model.pointerDisplay?.id == displays[1].id)
+        #expect(model.pointerDisplay?.id == displays[0].id, "the monitor still shows the other display")
+        try await waitUntil {
+            push(model, right: 600)
+            return model.pointerDisplay?.id == displays[1].id
+        }
         fixture.backend.sessions[0].drop()
         try await waitUntil { backend.late.count == 1 && model.acceptsInput }
         #expect(model.pointerDisplay?.id == displays[0].id, "back on the display with a new picture")

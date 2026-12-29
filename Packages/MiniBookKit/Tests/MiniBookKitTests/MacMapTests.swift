@@ -241,8 +241,14 @@ private let mapsEverySpace = MacSpacesScript.source != nil
         #expect(followed() == "D1")
         model.setExternalDisplayMode(.dual)
         #expect(model.externalDisplay?.id == displays[0].id && followed() == "D1")
+        // The pointer is not on the monitor before that shows its new display.
         model.uiState.pointerDisplay = displays[0].id
-        #expect(model.pointerDisplay?.id == displays[0].id && followed() == "D0")
+        #expect(model.pointerDisplay?.id == displays[1].id && followed() == "D1")
+        try await waitUntil {
+            model.uiState.pointerDisplay = displays[0].id
+            return model.pointerDisplay?.id == displays[0].id
+        }
+        #expect(followed() == "D0")
         model.externalScreenDisconnected()
         #expect(followed() == "D1")
         // Not one the Mac tells of: the first, as before there was one to follow.
