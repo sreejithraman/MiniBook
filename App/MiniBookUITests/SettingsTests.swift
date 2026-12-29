@@ -7,7 +7,10 @@ import XCTest
 final class SettingsTests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
     }
+
+    override func tearDown() { XCUIDevice.shared.orientation = .portrait }
 
     @MainActor
     func testResetAsksAndPutsTheSettingsBack() {

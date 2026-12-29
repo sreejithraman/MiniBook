@@ -6,7 +6,12 @@ import XCTest
 
 /// Shift and Paste in the corner of an upright iPhone's trackpad look as they do above the keyboard, with large text too.
 final class SharedKeyTextSizeTests: XCTestCase {
-    override func setUp() { continueAfterFailure = false }
+    override func setUp() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+    }
+
+    override func tearDown() { XCUIDevice.shared.orientation = .portrait }
 
     @MainActor
     func testPracticeOffersShiftWithoutDevicePasteOnAllThreeSurfaces() throws {

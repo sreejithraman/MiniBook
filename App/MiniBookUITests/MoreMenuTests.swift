@@ -7,7 +7,11 @@ import XCTest
 final class MoreMenuTests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
     }
+
+    // A failed check leaves the test without its `defer`.
+    override func tearDown() { XCUIDevice.shared.orientation = .portrait }
 
     @MainActor
     private func connect(scenario: String? = nil, extra: [String] = []) -> XCUIApplication {

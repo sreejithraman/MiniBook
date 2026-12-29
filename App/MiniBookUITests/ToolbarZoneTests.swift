@@ -9,7 +9,10 @@ final class ToolbarZoneTests: XCTestCase {
 
     override func setUp() {
         continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
     }
+
+    override func tearDown() { XCUIDevice.shared.orientation = .portrait }
 
     @MainActor
     private func connect(scenario: String? = nil, extra: [String] = []) -> XCUIApplication {
