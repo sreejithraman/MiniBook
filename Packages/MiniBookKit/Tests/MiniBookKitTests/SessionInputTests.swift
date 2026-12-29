@@ -135,7 +135,7 @@ import Testing
         }
         let revision = model.inputRevision
         fixture.backend.sessions[0].simulateDisconnect(.connectionLost(detail: ""))
-        try await waitUntil { fixture.backend.attempts == 2 && model.phase == .connected }
+        try await waitUntil { fixture.backend.attempts == 2 && model.acceptsInput }
         #expect(marked.isEmpty && model.inputRevision > revision)
         model.insertText("new")
         #expect(model.inputTally.typed == "new")

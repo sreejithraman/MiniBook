@@ -32,6 +32,10 @@ public final class ComputerEditorModel: Identifiable {
     public var problem: String?
     /// A ``save()`` is under way, perhaps waiting for the owner.
     public private(set) var isSaving = false
+    /// The away address belongs directly below the address rather than among the optional connection
+    /// settings: the computer has one. Once there it stays while the form is open, also when cleared, so
+    /// that the field never moves from under whoever is typing in it.
+    public private(set) var showsAwayAddressBelowAddress: Bool
 
     /// What the form would save if nothing were edited.
     private var original: ComputerConfiguration
@@ -80,6 +84,7 @@ public final class ComputerEditorModel: Identifiable {
         self.onSave = onSave
         address = configuration.host
         awayAddress = configuration.awayHost
+        showsAwayAddressBelowAddress = !configuration.awayHost.isEmpty
         portText = configuration.port.map(String.init) ?? ""
         tunnelPortText = configuration.tunnel.port == 22 ? "" : String(configuration.tunnel.port)
         wakeAddressText = configuration.wakeAddress?.description ?? ""
@@ -136,6 +141,9 @@ public final class ComputerEditorModel: Identifiable {
 
     public var title: String { isNew ? String(localized: "New Computer", bundle: #bundle) : String(localized: "Edit Computer", bundle: #bundle) }
 
+    /// What the saved computer is called, whatever is typed now: for confirming its deletion.
+    public var savedName: String { original.displayName }
+
     /// The name shown as the placeholder when the Name field is empty.
     public var namePlaceholder: String {
         ParsedAddress(address)?.host ?? String(localized: "Optional", bundle: #bundle)
@@ -152,6 +160,17 @@ public final class ComputerEditorModel: Identifiable {
 
     public var canSave: Bool { isAddressValid && isAwayAddressValid && isPortValid && isTunnelPortValid && isWakeAddressValid && !isSaving }
 
+    /// Shown under the port field once something that is not a port has been typed.
+    public var portProblem: String? { isPortValid ? nil : Self.portMessage }
+
+    /// The same for the SSH port.
+    public var tunnelPortProblem: String? { isTunnelPortValid ? nil : Self.portMessage }
+
+    private static var portMessage: String { String(localized: "Enter a port from 1 to 65535.", bundle: #bundle) }
+
+    /// A hardware address is entered that the computer can be woken with.
+    public var isWakeConfigured: Bool { HardwareAddress(wakeAddressText) != nil }
+
     /// Whether a password is saved or typed, the remote-desktop one or one for SSH, which the
     /// Password Security options apply to.
     public var hasPassword: Bool {
@@ -166,7 +185,7 @@ public final class ComputerEditorModel: Identifiable {
 
     /// Text ``resolved()`` leaves out, which was never saved like that.
     private var hasUnusableText: Bool {
-        !isPortValid || !isTunnelPortValid || !isAwayAddressValid
+        !isPortValid || !isTunnelPortValid || awayAddressError != nil && awayAddress != configuration.awayHost
     }
 
     /// Shown under the address field once something invalid has been typed.
@@ -176,12 +195,14 @@ public final class ComputerEditorModel: Identifiable {
             : String(localized: "Enter a host name or IP address.", bundle: #bundle)
     }
 
-    /// The same for the away address.
-    public var awayAddressProblem: String? {
-        // Not shown, nor used, with a tunnel.
-        guard !isTunnelEnabled, !awayAddress.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+    /// The same for the away address, which is neither shown nor used with a tunnel.
+    public var awayAddressProblem: String? { isTunnelEnabled ? nil : awayAddressError }
+
+    /// What is wrong with the away address, shown or not.
+    private var awayAddressError: String? {
+        guard !awayAddress.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
         guard let parsed = ParsedAddress(awayAddress) else { return String(localized: "Enter a host name or IP address.", bundle: #bundle) }
-        guard let port = parsed.port, port != resolved().endpoint.port else { return nil }
+        guard let port = parsed.port, port != (enteredPort ?? 5900) else { return nil }
         return String(localized: "The away address uses the same port as the first one. Enter it without a port.", bundle: #bundle)
     }
 
@@ -233,7 +254,7 @@ public final class ComputerEditorModel: Identifiable {
     /// The colour Automatic gives the computer in the Computers widget, under the same condition.
     public var automaticColor: DesktopColor {
         let isHere = resolved().remoteDesktopRoute == original.remoteDesktopRoute
-        return (isHere ? repository.accent(configuration.id) : nil) ?? .standard(for: configuration.chosenKind ?? automaticKind)
+        return (isHere ? repository.accent(configuration.id) : nil) ?? .automatic(for: configuration.chosenKind ?? automaticKind) ?? .neutral
     }
 
     // MARK: Intents
@@ -297,20 +318,30 @@ public final class ComputerEditorModel: Identifiable {
     public func useAwayName() {
         guard let name = suggestedAwayName ?? suggestedFullAwayName else { return }
         awayAddress = name
+        showsAwayAddressBelowAddress = true
     }
+
+    /// Call when the field among the connection settings has been left: an away address entered there
+    /// moves below the address.
+    public func settleAwayAddress() {
+        if !awayAddress.trimmingCharacters(in: .whitespaces).isEmpty { showsAwayAddressBelowAddress = true }
+    }
+
+    /// The port typed with the address, or else in its own field.
+    private var enteredPort: UInt16? { ParsedAddress(address)?.port ?? UInt16(portText) }
 
     /// The configuration as it would be saved.
     public func resolved() -> ComputerConfiguration {
         var result = configuration
         if let parsed = ParsedAddress(address) {
             result.host = parsed.host
-            result.port = parsed.port ?? UInt16(portText)
             if let username = parsed.username, result.username.isEmpty { result.username = username }
         } else {
             result.host = address.trimmingCharacters(in: .whitespaces)
-            result.port = UInt16(portText)
         }
-        result.awayHost = ParsedAddress(awayAddress)?.host ?? ""
+        result.port = enteredPort
+        // One that can't be used is only ever saved behind a tunnel, where it is hidden: what was stored stays.
+        if awayAddressError == nil { result.awayHost = ParsedAddress(awayAddress)?.host ?? "" }
         // Left as it was, it stays as stored: one this version can't read is not lost.
         if wakeAddressText != originalWakeAddressText {
             if let address = HardwareAddress(wakeAddressText) { result.wakeAddress = address } else { result.removeWakeAddress() }

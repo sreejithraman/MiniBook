@@ -8,7 +8,7 @@ import TipKit
 import UIKit
 import MiniBookKit
 
-/// Home: the saved computers, and the Macs found on the network.
+/// Home: the saved computers, and those found on the network.
 struct LibraryView: View {
     let environment: AppEnvironment
 
@@ -17,6 +17,8 @@ struct LibraryView: View {
     @State private var editor: ComputerEditorModel?
     /// The kind of computer whose setup is explained.
     @State private var setupHelp: ComputerKind?
+    /// The guide closed to go on with adding a computer, whose sheet has to wait for it.
+    @State private var addsAfterHelp = false
     @State private var pendingDeletion: LibraryModel.Item?
     @State private var showsSettings = false
     @State private var showsSSHKeys = false
@@ -26,10 +28,13 @@ struct LibraryView: View {
     private let addComputerTip = AddComputerTip()
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Between the margins, for how many computers go beside each other.
+    @State private var width: CGFloat = 0
+    /// The previews that sessions open out of.
+    @Namespace private var previews
 
     private var library: LibraryModel { environment.library }
     private var sessions: SessionStore { environment.sessions }
@@ -41,8 +46,12 @@ struct LibraryView: View {
                 .navigationTitle("Computers")
                 .toolbar { toolbar }
         }
+        .tint(.primary)
         .sheet(item: $editor) { model in
-            ComputerEditorView(model: model, sshKeys: environment.sshKeys, hostKeys: environment.hostKeys) { _ in
+            ComputerEditorView(
+                model: model, sshKeys: environment.sshKeys, hostKeys: environment.hostKeys,
+                clipboardMode: SessionPreferences(defaults: environment.defaults).clipboardMode
+            ) { _ in
                 editor = nil
             } onDelete: {
                 editor = nil
@@ -55,7 +64,7 @@ struct LibraryView: View {
                     .font(.callout.weight(.medium))
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
-                    .glassEffect(.regular, in: .capsule)
+                    .glassEffect(.regular, in: .rect(cornerRadius: 24))
                     .padding(.horizontal)
                     .padding(.bottom, 24)
                     .allowsHitTesting(false)
@@ -75,8 +84,15 @@ struct LibraryView: View {
         } message: {
             Text(wakeFailure?.explanation ?? "")
         }
-        .sheet(item: $setupHelp) { kind in
-            HelpSheet(topic: .enableScreenSharing, kind: kind)
+        .sheet(item: $setupHelp) {
+            guard addsAfterHelp else { return }
+            addsAfterHelp = false
+            if sessions.presented == nil { addComputer() }
+        } content: { kind in
+            HelpSheet(topic: .enableScreenSharing, kind: kind) {
+                addsAfterHelp = true
+                setupHelp = nil
+            }
         }
         .sheet(isPresented: $showsSettings) {
             SettingsView(environment: environment)
@@ -86,8 +102,17 @@ struct LibraryView: View {
         }
         .fullScreenCover(item: $sessions.presented) { session in
             SessionScreen(session: session)
+                .background(SessionAccessibility())
                 .environment(\.launchOptions, environment.options)
                 .environment(\.unsavedWorkContext, unsavedWorkContext(in: session.id))
+                .modifier(SessionOpening(
+                    computer: session.computer.id, previews: previews, reducesMotion: reduceMotion,
+                    hasPreview: library.records.contains { $0.id == session.computer.id }
+                ))
+        }
+        // Before iOS 27 there is no fade to open with, so a session is there at once.
+        .transaction(value: sessions.presented?.id) { transaction in
+            if #unavailable(iOS 27), reduceMotion { transaction.disablesAnimations = true }
         }
         .environment(\.unsavedWorkContext, unsavedWorkContext(in: window))
         .onChange(of: scenePhase == .active && sessions.canOpenRequest(in: window), initial: true) { _, opens in
@@ -128,156 +153,212 @@ struct LibraryView: View {
     // MARK: Pieces
 
     private var content: some View {
-        let nearby = library.discovered
+        let nearby = library.discoveryState == .searching ? library.discovered : []
         return ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                if !library.isEmpty {
-                    cardGrid {
-                        ForEach(library.items) { item in
-                            Button { connect(item.configuration) } label: {
-                                ComputerCard(item: item, now: library.now)
-                            }
-                            .buttonStyle(.plain)
-                            .contextMenu { contextMenu(for: item) }
-                            // On the card, so that where it shows as a popover (iPad, an open Duo)
-                            // it points at the computer being deleted.
-                            .confirmationDialog(
-                                "Delete “\(item.configuration.displayName)”?",
-                                isPresented: Binding(
-                                    get: { pendingDeletion?.id == item.id },
-                                    set: { if !$0, pendingDeletion?.id == item.id { pendingDeletion = nil } }
-                                ),
-                                titleVisibility: .visible
-                            ) {
-                                Button("Delete Computer", role: .destructive) { library.delete(item.id) }
-                            }
-                            .accessibilityIdentifier("computer-\(item.configuration.displayName)")
-                        }
+            VStack(alignment: .leading, spacing: 24) {
+                if library.isEmpty {
+                    if nearby.isEmpty {
+                        introduction
+                    } else {
+                        // An inline tip leaves the title, nearby computers and their hit targets clear.
+                        TipView(addComputerTip).frame(maxWidth: 560)
                     }
-                } else if library.discoveryState == .denied {
-                    localNetworkDenied
-                    addByAddress
-                    gettingStarted
-                } else if nearby.isEmpty {
-                    welcome
                 } else {
-                    // An inline tip leaves the title, nearby computers and their hit targets clear.
-                    TipView(addComputerTip)
+                    saved
+                    if library.discoveryState == .denied { localNetworkDenied }
                 }
-                switch library.discoveryState {
-                case .denied where !library.isEmpty:
-                    localNetworkDenied
-                case .searching where !nearby.isEmpty:
-                    VStack(alignment: .leading, spacing: 0) {
-                        discoveryHeader.padding(.bottom, 6)
-                        ForEach(nearby) { computer in
-                            if computer.id != nearby.first?.id {
-                                Divider().padding(.leading, dynamicTypeSize.isAccessibilitySize ? 0 : 60)
-                            }
-                            Button { connect(library.unsavedConfiguration(for: computer), kind: computer.kind) } label: {
-                                DiscoveredRow(computer: computer)
-                            }
-                            .buttonStyle(.plain)
-                            .contextMenu {
-                                Button("Connect", systemImage: "play") { connect(library.unsavedConfiguration(for: computer), kind: computer.kind) }
-                                Button("Add…", systemImage: "plus") { editor = library.editor(for: computer) }
-                            }
-                            .accessibilityHint("Connects to this computer")
-                            .accessibilityIdentifier("discovered-\(computer.name)")
-                        }
+                if !nearby.isEmpty {
+                    self.nearby(nearby)
+                    if library.isEmpty {
+                        ActionButtons { tryDemo }
+                        setupGuides
                     }
-                    if library.isEmpty { gettingStarted }
-                default:
-                    EmptyView()
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             .padding(.horizontal)
             .padding(.vertical, 8)
+            // Fades only: what is saved stays where it is while computers come and go.
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: nearby.map(\.id))
         }
         .defaultScrollAnchor(library.isEmpty && nearby.isEmpty ? .center : .top, for: .alignment)
         .refreshable { await library.refreshDiscovery() }
     }
 
-    /// Two columns on a phone; larger cards where there is room for them. At the largest text sizes
-    /// a name needs the width: one column on a phone, wider cards elsewhere.
-    private func cardGrid(@ViewBuilder content: () -> some View) -> some View {
-        let large = dynamicTypeSize.isAccessibilitySize
-        let regular = horizontalSizeClass == .regular
-        let columns = large && !regular
-            ? [GridItem(.flexible(), spacing: 16, alignment: .top)]
-            : [GridItem(.adaptive(minimum: regular ? (large ? 320 : 220) : 158, maximum: large ? 480 : 360), spacing: 16, alignment: .top)]
-        return LazyVGrid(columns: columns, alignment: .leading, spacing: 20) {
-            content()
+    private var saved: some View {
+        ComputerGrid(columns: .saved(in: width, isAccessibilitySize: dynamicTypeSize.isAccessibilitySize), spacing: 20) {
+            ForEach(library.items) { item in
+                Button { connect(item.configuration) } label: {
+                    ComputerCard(item: item, now: library.now, previews: previews)
+                }
+                .buttonStyle(.plain)
+                .contextMenu { contextMenu(for: item) }
+                .accessibilityActions { actions(for: item) }
+                // On the card, so that where it shows as a popover (iPad, an open Duo)
+                // it points at the computer being deleted.
+                .confirmationDialog(
+                    "Delete “\(item.configuration.displayName)”?",
+                    isPresented: Binding(
+                        get: { pendingDeletion?.id == item.id },
+                        set: { if !$0, pendingDeletion?.id == item.id { pendingDeletion = nil } }
+                    ),
+                    titleVisibility: .visible
+                ) {
+                    Button("Delete Computer", role: .destructive) { library.delete(item.id) }
+                }
+                .accessibilityIdentifier("computer-\(item.configuration.displayName)")
+            }
         }
     }
 
-    private var welcome: some View {
-        let landscape = verticalSizeClass == .compact && !dynamicTypeSize.isAccessibilitySize
-        let layout = landscape ? AnyLayout(HStackLayout(spacing: 32)) : AnyLayout(VStackLayout(spacing: 22))
-        return layout {
-            VStack(spacing: landscape ? 12 : 22) {
-                Image(AppIconChoice.shared.icon.picture)
-                    .resizable()
-                    .frame(width: 86, height: 86)
-                    .accessibilityHidden(true)
-                VStack(spacing: 8) {
-                    Text("Connect to a Mac")
-                        .font(.title2.bold())
-                        .accessibilityAddTraits(.isHeader)
-                    Text("Turn on Screen Sharing on a nearby Mac, or add a computer by its name or IP address.")
-                        .foregroundStyle(Color.supportingText)
-                        .fixedSize(horizontal: false, vertical: true)
+    private func nearby(_ computers: [DiscoveredComputer]) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Nearby")
+                .font(.title3.bold())
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("nearby-section")
+            ComputerGrid(columns: .nearby(in: width, isAccessibilitySize: dynamicTypeSize.isAccessibilitySize), spacing: 12) {
+                ForEach(computers) { computer in
+                    Button { connect(library.unsavedConfiguration(for: computer), kind: computer.kind) } label: {
+                        DiscoveredRow(computer: computer)
+                    }
+                    .buttonStyle(.plain)
+                    .contextMenu {
+                        Button("Connect", systemImage: "play") { connect(library.unsavedConfiguration(for: computer), kind: computer.kind) }
+                        Button("Add…", systemImage: "plus") { editor = library.editor(for: computer) }
+                    }
+                    .accessibilityActions {
+                        Button("Add…") { editor = library.editor(for: computer) }
+                    }
+                    .accessibilityHint("Connects to this computer")
+                    .accessibilityIdentifier("discovered-\(computer.name)")
+                    .transition(.opacity)
                 }
             }
+        }
+        .transition(.opacity)
+    }
+
+    /// What there is to do with no computer to show: at first launch, without Local Network access, or after the
+    /// last one was deleted, which is no reason to be welcomed again.
+    private var introduction: some View {
+        let isDenied = library.discoveryState == .denied
+        let landscape = verticalSizeClass == .compact && !dynamicTypeSize.isAccessibilitySize
+        let layout = landscape ? AnyLayout(HStackLayout(spacing: 32)) : AnyLayout(VStackLayout(spacing: 28))
+        return layout {
+            VStack(spacing: landscape ? 12 : 20) {
+                if isDenied {
+                    introductionSymbol("network.slash")
+                } else if AddComputerTip.hasHadComputer {
+                    introductionSymbol("display")
+                } else {
+                    Image(AppIconChoice.shared.icon.freestandingMark)
+                        .resizable()
+                        .frame(width: 96, height: 96)
+                        .accessibilityHidden(true)
+                }
+                VStack(spacing: 8) {
+                    Group {
+                        if isDenied {
+                            Text("Local Network Access Is Off")
+                        } else if AddComputerTip.hasHadComputer {
+                            Text("No Saved Computers")
+                        } else {
+                            Text("Welcome to MiniBook")
+                        }
+                    }
+                    .font(.title2.bold())
+                    .accessibilityAddTraits(.isHeader)
+                    Group {
+                        if isDenied {
+                            Text("Allow MiniBook to find computers on your local network. You can still add a computer by address. Connecting on this network may need access too.")
+                        } else if AddComputerTip.hasHadComputer {
+                            Text("Turn on Screen Sharing on a nearby Mac, or add a computer by name or IP address.")
+                        } else {
+                            Text("Control your Mac or Omarchy desktop from this device.")
+                        }
+                    }
+                    .foregroundStyle(Color.supportingText)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
             .frame(maxWidth: .infinity)
-            VStack(spacing: 16) {
-                addByAddress
-                gettingStarted
+            VStack(spacing: 24) {
+                ActionButtons {
+                    if isDenied {
+                        openSettings.buttonStyle(.action(.primary))
+                        addByAddress("Add by Address").buttonStyle(.action(.secondary))
+                    } else {
+                        addByAddress("Add a Computer").buttonStyle(.action(.primary))
+                    }
+                    tryDemo
+                }
+                setupGuides
             }
         }
         .multilineTextAlignment(.center)
-        .frame(maxWidth: landscape ? 680 : 360)
+        .frame(maxWidth: landscape ? 720 : 400)
         .frame(maxWidth: .infinity)
         .padding(.vertical, 16)
-        .padding(.horizontal)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(isDenied ? "local-network-denied" : "introduction")
     }
 
-    private var addByAddress: some View {
-        Button(action: addComputer) {
-            Label("Add a Computer", systemImage: "plus")
-                .font(.headline)
-                .frame(maxWidth: .infinity, minHeight: 28)
+    private func introductionSymbol(_ name: String) -> some View {
+        Image(systemName: name)
+            .font(.system(size: 48))
+            .foregroundStyle(Color.supportingText)
+            .accessibilityHidden(true)
+    }
+
+    private func addByAddress(_ title: LocalizedStringKey) -> some View {
+        Button(title, systemImage: "plus", action: addComputer)
+            .accessibilityIdentifier("add-by-address")
+    }
+
+    private var tryDemo: some View {
+        Button("Try Demo", systemImage: "play.circle") { connect(.demo) }
+            .buttonStyle(.action(.tertiary))
+            .accessibilityHint("Opens a simulated Mac on this device.")
+            .accessibilityIdentifier("try-demo")
+    }
+
+    private var openSettings: some View {
+        Button("Open Settings") {
+            if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
         }
-        .buttonStyle(.borderedProminent)
-        .controlSize(.large)
-        .tint(.prominentFill)
-        .accessibilityIdentifier("add-by-address")
+    }
+
+    private var setupGuides: some View {
+        VStack(spacing: 8) {
+            Text("Setup Guides")
+                .font(.subheadline)
+                .foregroundStyle(Color.supportingText)
+                .accessibilityAddTraits(.isHeader)
+            // Side by side while both names fit on a line.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) { guideButtons }.fixedSize()
+                VStack(spacing: 12) { guideButtons }
+            }
+        }
         .frame(maxWidth: 360)
         .frame(maxWidth: .infinity)
     }
 
-    private var gettingStarted: some View {
-        VStack(spacing: 8) {
-            Button { connect(.demo) } label: {
-                Label("Try Demo", systemImage: "play.circle.fill")
-                    .font(.headline)
-                    .frame(minHeight: 44)
-                    .contentShape(.rect)
-            }
-            .accessibilityHint("Opens a simulated Mac on this device.")
-            .accessibilityIdentifier("try-demo")
-            ForEach([ComputerKind.mac, .omarchy], id: \.self) { kind in
-                Button { setupHelp = kind } label: {
-                    Text(HelpTopic.enableScreenSharing.title(on: kind))
-                        .font(.subheadline)
-                        .multilineTextAlignment(.center)
-                        .frame(minHeight: 44)
-                        .contentShape(.rect)
+    private var guideButtons: some View {
+        ForEach([ComputerKind.mac, .omarchy], id: \.self) { kind in
+            Button { setupHelp = kind } label: {
+                Label {
+                    Text(verbatim: kind.name)
+                } icon: {
+                    Image(kind: kind == .mac ? .macBook : kind).foregroundStyle(ComputerTint(kind: kind).symbol)
                 }
             }
+            .buttonStyle(.action(.secondary))
+            .accessibilityLabel(kind == .omarchy ? "Set Up Omarchy" : "Set Up a Mac")
+            .accessibilityIdentifier("setup-guide-\(kind.rawValue)")
         }
-        .frame(maxWidth: .infinity)
     }
 
     private func addComputer() {
@@ -285,33 +366,24 @@ struct LibraryView: View {
         editor = library.editorForNewComputer()
     }
 
-    /// Across the whole width, not in a card's cell: it is about the list, not one computer.
+    /// Under the saved computers and across the columns: it is about the list, not one computer.
     private var localNetworkDenied: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label("Local Network Access Is Off", systemImage: "network.slash")
-                .font(.headline)
-                .accessibilityAddTraits(.isHeader)
-            Text("MiniBook needs it to find computers near you.")
-                .font(.subheadline)
-                .foregroundStyle(Color.supportingText)
-            Button("Open Settings") {
-                if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Label("Local Network Access Is Off", systemImage: "network.slash")
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+                Text("Allow MiniBook to find computers near you. Connecting on this network may need it too.")
+                    .font(.subheadline)
+                    .foregroundStyle(Color.supportingText)
             }
-            .buttonStyle(.bordered)
-            .controlSize(.large)
+            openSettings.buttonStyle(.action(.secondary)).frame(maxWidth: 360)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding()
+        .padding(16)
+        .frame(maxWidth: 560, alignment: .leading)
         .background(.fill.quaternary, in: .rect(cornerRadius: 16))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("local-network-denied")
-    }
-
-    private var discoveryHeader: some View {
-        Text("On This Network")
-            .font(.title3.bold())
-            .padding(.top, library.isEmpty ? 0 : 8)
-            .accessibilityAddTraits(.isHeader)
     }
 
     @ToolbarContentBuilder
@@ -320,17 +392,14 @@ struct LibraryView: View {
             Button("Add Computer", systemImage: "plus", action: addComputer)
                 .accessibilityIdentifier("add-computer")
         }
-        if !library.isEmpty {
-            ToolbarItem(placement: .secondaryAction) {
-                Button("Try Demo", systemImage: "play.circle.fill") { connect(.demo) }
-                    .accessibilityIdentifier("try-demo")
-            }
+        ToolbarItem(placement: .secondaryAction) {
+            Button("Try Demo", systemImage: "play.circle") { connect(.demo) }
         }
         ToolbarItem(placement: .secondaryAction) {
-            Button("How to Turn On Screen Sharing", systemImage: "questionmark.circle") { setupHelp = .mac }
+            Button("Set Up a Mac", systemImage: "laptopcomputer") { setupHelp = .mac }
         }
         ToolbarItem(placement: .secondaryAction) {
-            Button("How to Set Up Omarchy", systemImage: "questionmark.circle") { setupHelp = .omarchy }
+            Button { setupHelp = .omarchy } label: { Label { Text("Set Up Omarchy") } icon: { Image(kind: .omarchy) } }
         }
         ToolbarItem(placement: .secondaryAction) {
             Button("Settings", systemImage: "gear") { showsSettings = true }
@@ -343,13 +412,20 @@ struct LibraryView: View {
     @ViewBuilder
     private func contextMenu(for item: LibraryModel.Item) -> some View {
         Button("Connect", systemImage: "play") { connect(item.configuration) }
+        actions(for: item)
+    }
+
+    /// What else can be done with a saved computer, in its menu and as VoiceOver's actions.
+    @ViewBuilder
+    private func actions(for item: LibraryModel.Item) -> some View {
         if item.configuration.wakeAddress != nil {
             Button("Wake", systemImage: "power") { wake(item) }
         }
         Button("Edit", systemImage: "pencil") { editor = library.editor(for: item.id) }
         Button("Duplicate", systemImage: "plus.square.on.square") { library.duplicate(item.id) }
         Divider()
-        Button("Delete", systemImage: "trash", role: .destructive) { pendingDeletion = item }
+        // The library's neutral tint would take the symbol too.
+        Button("Delete", systemImage: "trash", role: .destructive) { pendingDeletion = item }.tint(.red)
     }
 
     /// Siri, a widget or a control can open a session while the library shows a sheet, which would
@@ -368,6 +444,7 @@ struct LibraryView: View {
     private func closeSheets() {
         editor = nil
         setupHelp = nil
+        addsAfterHelp = false
         pendingDeletion = nil
         showsSettings = false
         showsSSHKeys = false
@@ -391,6 +468,74 @@ struct LibraryView: View {
 
     private func connect(_ configuration: ComputerConfiguration, kind: ComputerKind? = nil) {
         sessions.open(configuration, kind: kind)
+    }
+}
+
+/// The zoom transition can leave the library's navigation bar and cards in the accessibility tree.
+/// Hide just the presenter in this window, including while the session presents sheets of its own.
+private struct SessionAccessibility: UIViewControllerRepresentable {
+    final class Controller: UIViewController {
+        weak var library: UIView?
+
+        override func viewWillAppear(_ animated: Bool) {
+            super.viewWillAppear(animated)
+            guard let presenter = presentingViewController?.viewIfLoaded,
+                  !presenter.accessibilityElementsHidden, !view.isDescendant(of: presenter) else { return }
+            library = presenter
+            presenter.accessibilityElementsHidden = true
+        }
+    }
+
+    func makeUIViewController(context: Context) -> Controller { Controller() }
+    func updateUIViewController(_ controller: Controller, context: Context) {}
+
+    static func dismantleUIViewController(_ controller: Controller, coordinator: ()) {
+        controller.library?.accessibilityElementsHidden = false
+    }
+}
+
+/// A session opens out of its computer's preview and closes back into it. With Reduce Motion it fades instead, and
+/// a computer without a card has the system's own way in. Settled when it opens, for the way back to match.
+private struct SessionOpening: ViewModifier {
+    private enum Style { case zoom, fade, system }
+
+    let computer: UUID
+    let previews: Namespace.ID
+    @State private var style: Style
+
+    init(computer: UUID, previews: Namespace.ID, reducesMotion: Bool, hasPreview: Bool) {
+        self.computer = computer
+        self.previews = previews
+        _style = State(initialValue: reducesMotion ? .fade : hasPreview ? .zoom : .system)
+    }
+
+    func body(content: Content) -> some View {
+        switch style {
+        case .zoom:
+            content
+                .navigationTransition(.zoom(sourceID: computer, in: previews))
+                // Its gestures close what opened this way, and here they belong to the remote desktop.
+                .interactiveDismissDisabled()
+        case .fade:
+            if #available(iOS 27, *) {
+                content.navigationTransition(.crossFade).interactiveDismissDisabled()
+            } else {
+                content
+            }
+        case .system:
+            content
+        }
+    }
+}
+
+private extension AppIcon {
+    /// The laptop of the icon without its background.
+    var freestandingMark: ImageResource {
+        switch self {
+        case .mac: .welcomeMark
+        case .both: .welcomeMarkBoth
+        case .omarchy: .welcomeMarkOmarchy
+        }
     }
 }
 
@@ -422,6 +567,8 @@ struct AddComputerTip: Tip {
     var title: Text { Text("Add a Computer") }
     var message: Text? { Text("Choose a computer below, or tap + to enter an address.") }
     var image: Image? { Image(systemName: "plus.circle") }
+
+    var options: [any TipOption] { MaxDisplayCount(1) }
 
     var rules: [Rule] {
         #Rule(Self.$hasHadComputer) { $0 == false }

@@ -73,16 +73,37 @@ public struct SessionBanner: Sendable, Hashable, Identifiable {
     public var kind: Kind
     public var title: String
     public var message: String
+    /// Something the person asked for didn't happen, or they can do something about it. Such a notice
+    /// takes the place of one that only informs, and never the other way round.
+    public var needsAttention: Bool
 
-    public init(kind: Kind, title: String, message: String) {
+    public init(kind: Kind, title: String, message: String, needsAttention: Bool = false) {
         id = UUID()
         self.kind = kind
         self.title = title
         self.message = message
+        self.needsAttention = needsAttention
+    }
+
+    var comesFirst: Bool { needsAttention || kind == .fallback }
+
+    /// Said aloud for the notice.
+    var spoken: String { [title, message].filter { !$0.isEmpty }.joined(separator: ". ") }
+
+    /// How long it stays up, given how long a short one does: longer for a text that takes longer to read.
+    func duration(ofShort short: Duration) -> Duration {
+        short * min(max(Double(spoken.count) / 120, 1), 2.5)
     }
 
     /// Said wherever a session that is not encrypted is described.
     public static let notEncryptedMessage = String(localized: "Without an encrypted tunnel between devices, others on the network could see your screen and what you type.", bundle: #bundle)
+}
+
+/// How a connection the person asked for turned out, to be felt once. See ``SessionModel/connectionFeedback``.
+public enum ConnectionFeedback: Sendable, Hashable {
+    /// The desktop is there to use.
+    case ready
+    case failed
 }
 
 /// A value snapshot of a session's optional features, for building menus.

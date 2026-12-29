@@ -14,19 +14,16 @@ extension SessionModel {
 
     /// What the toolbar has to show of this session, with its names measured at this text size.
     func toolbarContents(textSize: DynamicTypeSize, isLaptopRow: Bool = false, hasKeyPreviewToggle: Bool = false) -> ToolbarContents {
-        let computer = ComputerMenu.length(of: ComputerMenu.name(of: self, isLaptopRow: isLaptopRow), textSize: textSize)
         let context = commandContext
         return ToolbarContents(
-            computerLength: computer,
-            // A Mac's apps, or an Omarchy desktop's workspaces. Other desktops have neither.
-            desktopLength: hasDesktopZone ? DesktopZone.length(of: self, textSize: textSize) : nil,
-            hasDisplays: layout.displays.count > 1,
+            // A Mac's apps, also one reached as a plain VNC server, or an Omarchy desktop's workspaces.
+            desktopLength: offersInput && (hasDesktopZone || desktopPage != nil) ? DesktopZone.length(of: self, textSize: textSize) : nil,
             pinnedCount: SessionCommandCatalog.pinnedCommands(in: context).count,
-            pageCount: offersInput ? deckPages.count : 0,
+            pageCount: offersInput ? 2 : 0,
             keptButton: keptButton,
-            hasDesktopPage: desktopPage != nil,
             hasPaste: hasPasteMenu,
-            isTransferring: transfers.hasActivity,
+            // More shows it itself.
+            isTransferring: marksMoreWithTransfers && keptButton != .more,
             isLaptopRow: isLaptopRow,
             hasKeyPreviewToggle: hasKeyPreviewToggle
         )
@@ -50,65 +47,6 @@ private enum ToolbarName {
 
     private static func traits(_ textSize: DynamicTypeSize) -> UITraitCollection {
         UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(min(textSize, largest)))
-    }
-}
-
-// MARK: Session
-
-/// What the computer is, with its name where there is room, and its connection's menu.
-struct ComputerMenu: View {
-    let session: SessionModel
-    let contents: ToolbarContents
-    let plan: ToolbarPlan
-
-    var body: some View {
-        let warns = Self.warns(session, isLaptopRow: contents.isLaptopRow)
-        Menu {
-            SessionConnectionMenu(session: session)
-        } label: {
-            HStack(spacing: 6) {
-                Group {
-                    if warns {
-                        Image(systemName: "lock.open.fill").foregroundStyle(.yellow)
-                    } else {
-                        Image(kind: session.shownKind)
-                    }
-                }
-                .font(.system(size: 17, weight: .medium))
-                if plan.showsNames {
-                    Text(verbatim: Self.name(of: session, isLaptopRow: contents.isLaptopRow))
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .frame(width: plan.showsNames ? contents.computerLength : ToolbarPlan.button, height: ToolbarPlan.button)
-            .contentShape(.rect)
-        }
-        .dynamicTypeSize(...ToolbarName.largest)
-        .tint(.primary)
-        .accessibilityLabel(session.title)
-        .accessibilityValue(session.statusLine)
-        .accessibilityShowsLargeContentViewer { Label { Text(verbatim: session.title) } icon: { Image(kind: session.shownKind) } }
-        .accessibilityIdentifier("connection-menu")
-    }
-
-    /// Folded like a laptop there is no title bar to say so.
-    static func warns(_ session: SessionModel, isLaptopRow: Bool) -> Bool {
-        isLaptopRow && !session.computer.isDemo && session.info != nil && !session.isSessionEncrypted
-    }
-
-    static func name(of session: SessionModel, isLaptopRow: Bool) -> String {
-        warns(session, isLaptopRow: isLaptopRow) ? String(localized: "Not Secure") : session.title
-    }
-
-    static func length(of name: String, textSize: DynamicTypeSize) -> CGFloat {
-        // The symbol, the chevron, the gaps between them and a margin at each end.
-        let fixed: CGFloat = 26 + 6 + 6 + 10 + 16
-        return min(fixed + ToolbarName.width(name, textSize: textSize), ToolbarName.scaled(150, textSize: textSize))
     }
 }
 
@@ -146,12 +84,13 @@ struct DesktopZone: View {
     /// Not the zone's own: a transfer's progress can come or go beside it under the finger.
     fileprivate static let space = NamedCoordinateSpace.named("session-stage")
     private static let symbol: CGFloat = 26
+    /// How far across from the zone a finger can lift and still have chosen.
+    private static let reach: CGFloat = 120
 
     var body: some View {
         let length = plan.desktopLength(of: contents)
         let isOpen = session.appSwitchOffset != nil || workspaces != nil
-        // Without a button in the switch, its page is this one's to mark.
-        let isMarked = !plan.showsDesktopPage && session.isDesktopPageShown && !isOpen
+        let isMarked = session.isDesktopPageShown && !isOpen
         HStack(spacing: 7) {
             symbol.frame(minWidth: Self.symbol)
             if plan.showsNames {
@@ -170,7 +109,8 @@ struct DesktopZone: View {
         }
         .contentShape(.rect)
         // The largest text sizes show a control's name large while it is held.
-        .pressAndSlide(PressAndSlide(space: Self.space, opensOnHold: !textSize.isAccessibilitySize, isPressed: $isPressed, onChange: follow))
+        .pressAndSlide(PressAndSlide(space: Self.space, opensOnHold: session.hasDesktopZone && !textSize.isAccessibilitySize,
+                                     opensOnSlide: session.hasDesktopZone, isPressed: $isPressed, onChange: follow))
         .sensoryFeedback(.selection, trigger: session.appSwitchOffset) { _, new in new != nil }
         .sensoryFeedback(.selection, trigger: workspaces?.selected) { _, new in new != nil }
         // The number on it is as fresh as the map's.
@@ -191,7 +131,7 @@ struct DesktopZone: View {
                 .frame(minWidth: 24, minHeight: 24)
                 // In an iPhone Duo's column it is a button like the others, whose surface is all around it.
                 .background(.white.opacity(isInColumn ? 0 : 0.22), in: .rect(cornerRadius: 6))
-        } else if let app = session.frontApp, let icon = icons.image(for: app.id, data: session.macDesk.icons[app.id]) {
+        } else if plan.showsNames, let app = session.frontApp, let icon = icons.image(for: app.id, data: session.macDesk.icons[app.id]) {
             Image(uiImage: icon).resizable().interpolation(.high).scaledToFit().frame(width: Self.symbol, height: Self.symbol)
         } else {
             Image(systemName: Self.systemImage(for: session)).font(.system(size: 17, weight: .medium))
@@ -208,11 +148,9 @@ struct DesktopZone: View {
         return session.desk.state?.currentWorkspace == nil ? String(localized: "Workspaces") : String(localized: "Workspace")
     }
 
-    /// Not the symbol of the desktop's own page, whose button can be on the toolbar too, nor that of the App
-    /// Switcher among the trackpad's buttons. It stands for the app in front while nobody knows its icon. On an Omarchy
-    /// desktop it stands for the current workspace's number while nobody knows that.
+    /// On an Omarchy desktop it stands for the current workspace's number while nobody knows that.
     static func systemImage(for session: SessionModel) -> String {
-        session.showsWorkspaceStrip ? "number.square" : "macwindow"
+        session.showsWorkspaceStrip ? "number.square" : "square.grid.2x2"
     }
 
     static func length(of session: SessionModel, textSize: DynamicTypeSize) -> CGFloat {
@@ -241,6 +179,9 @@ struct DesktopZone: View {
                 session.moveAppSwitch(to: 1 + steps)
             }
         case .lifted:
+            // Away from the zone the finger has changed its mind.
+            let distance = vertical ? location.x - start.x : location.y - start.y
+            if abs(distance) > Self.reach { return follow(.cancelled, location) }
             follow(.moved, location)
             if let slide = workspaces, let number = slide.selected, number != slide.current { session.goToWorkspace(number) }
             workspaces = nil
@@ -392,7 +333,7 @@ struct PinnedKeyFace: View {
             .lineLimit(1)
             .minimumScaleFactor(0.6)
         } else {
-            Text(command.keyCap ?? command.title)
+            Text(command.toolbarCap)
                 .font(.system(size: size - 3, weight: .semibold, design: .rounded))
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
@@ -431,7 +372,7 @@ private struct PinnedZoneButton<Label: View>: View {
     }
 }
 
-private extension SessionModel {
+extension SessionModel {
     /// A tap on a pinned command that showed its state as `isOn`. One that could not act by the time it
     /// was tapped says so.
     func press(_ command: SessionCommand, shownOn isOn: Bool) {
@@ -471,49 +412,63 @@ struct PinnedKeyButton: View {
     }
 }
 
-/// A pinned command in More, where the toolbar has no room even for the Keys button.
-struct PinnedMenuItem: View {
-    let session: SessionModel
-    let command: SessionCommand
-
-    var body: some View {
-        let isOn = session.isOn(command)
-        let title = session.title(of: command)
-        Button { session.press(command, shownOn: isOn) } label: {
-            if let symbol = command.pinnedImage(isOn: isOn) { Label(title, systemImage: symbol) } else { Text(title) }
-        }
-        .disabled(!SessionCommandCatalog.isEnabled(command, in: session.commandContext))
-    }
-}
-
 /// The pinned commands the toolbar has no room for, in a grid that opens from one button.
 struct PinnedKeysButton: View {
     let session: SessionModel
     let commands: [SessionCommand]
-    let isEnabled: Bool
+    /// The toolbar has no room for its modifiers either.
+    var offersModifiers = false
+    var isEnabled = true
+    /// On the row above the iOS keyboard, which would go if the grid took the keyboard from the session.
+    var isOverKeyboard = false
+    @State private var page = Page.pins
     @State private var isOpen = false
     /// Waits for the grid to go, since a sheet cannot open over it, with the state it showed.
     @State private var chosen: (command: SessionCommand, isOn: Bool)?
-    @ScaledMetric(relativeTo: .caption) private var scaledCell: CGFloat = 76
+    /// After the grid has gone, in place of a command.
+    @State private var wantsEditor = false
+    @ScaledMetric(relativeTo: .caption) private var scaledCell: CGFloat = 88
+    @Environment(\.sessionAccent) private var accent
     @Environment(\.dynamicTypeSize) private var textSize
 
     private static let spacing: CGFloat = 8
 
+    /// The person's own, and the keys that no on-screen keyboard here has.
+    private enum Page: Hashable { case pins, functionKeys, moreKeys }
+
+    private var shown: [SessionCommand] {
+        switch page {
+        case .pins: (offersModifiers ? ToolbarModifier.all.map(SessionCommand.modifier) : []) + commands
+        case .functionKeys: SessionCommandCatalog.keyPages[0].keys
+        case .moreKeys: SessionCommandCatalog.keyPages.dropFirst().flatMap(\.keys)
+        }
+    }
+
     /// Three across and the toolbar fit between a folded iPhone Duo's edge and its clock.
-    private var cell: CGFloat { min(scaledCell, 84) }
+    private var cell: CGFloat { min(scaledCell, 96) }
 
     var body: some View {
         let keys = SessionCommand.pinnedKeys
         let symbol = keys.systemImage(on: session.commandContext.desktop) ?? ""
-        PinnedZoneButton(session: session, isEnabled: isEnabled) { isOpen = true } label: { ControlStripGlyph(systemImage: symbol) }
+        PinnedZoneButton(session: session, isEnabled: isEnabled) {
+            page = .pins
+            isOpen = true
+        } label: { ControlStripGlyph(systemImage: symbol).background { if isOpen { ToolbarTile(fill: accent.tile) } }.foregroundStyle(isOpen ? accent.glyph : .primary) }
             .accessibilityLabel(keys.title)
             .accessibilityHint("Shows the keys there is no room for")
             .accessibilityShowsLargeContentViewer { Label(keys.title, systemImage: symbol) }
             .accessibilityIdentifier(keys.identifier() ?? "")
+            .onChange(of: isOpen) { _, new in session.setShortcutsOpen(new) { isOpen = false } }
+            .onDisappear { session.setShortcutsOpen(false) }
             .popover(isPresented: $isOpen) {
                 panel.onDisappear {
+                    if wantsEditor {
+                        wantsEditor = false
+                        session.run(.editToolbar)
+                    }
                     guard let (command, isOn) = chosen else { return }
                     chosen = nil
+                    session.setShortcutsOpen(false)
                     session.press(command, shownOn: isOn)
                 }
             }
@@ -522,16 +477,43 @@ struct PinnedKeysButton: View {
     private var panel: some View {
         let isLarge = textSize.isAccessibilitySize
         // Names this large need a line each.
-        let columns = isLarge ? 1 : min(3, commands.count)
+        let columns = isLarge ? 1 : 3
         let width = isLarge ? 280 : CGFloat(columns) * (cell + Self.spacing) - Self.spacing
-        return ScrollIfNeeded {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Self.spacing), count: columns), spacing: Self.spacing) {
-                ForEach(commands, id: \.self, content: key)
+        return VStack(spacing: 12) {
+            let header = isLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout())
+            header {
+                Text(SessionCommand.pinnedKeys.title).font(.headline).accessibilityAddTraits(.isHeader)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button("Edit Toolbar") {
+                    wantsEditor = true
+                    isOpen = false
+                }
+                .font(.subheadline)
+                .foregroundStyle(.primary)
+                .frame(minHeight: 44)
+                .disabled(!SessionCommandCatalog.isEnabled(.editToolbar, in: session.commandContext))
+                .accessibilityIdentifier("edit-from-shortcuts")
             }
-            .frame(width: width)
+            .padding(.horizontal, 4)
+            ScrollIfNeeded {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Self.spacing), count: columns), spacing: Self.spacing) {
+                    ForEach(shown, id: \.self, content: key)
+                }
+            }
+            Picker("Keys", selection: $page) {
+                Text("Pinned").tag(Page.pins)
+                Text("F1–F12").tag(Page.functionKeys)
+                Text("More Keys").tag(Page.moreKeys)
+            }
+            .pickerStyle(.segmented)
+            .accessibilityIdentifier("shortcut-pages")
         }
+        // With its arrow at a side the popover has a little less.
+        .frame(idealWidth: width, maxWidth: width)
         .padding(12)
+        .background { if !isOverKeyboard { LocalFocus { isOpen = false } } }
         .presentationCompactAdaptation(.popover)
+        .sessionPanelBackground()
         .environment(\.colorScheme, .dark)
     }
 
@@ -540,10 +522,15 @@ struct PinnedKeysButton: View {
         let isOn = session.isOn(command)
         let title = session.title(of: command)
         let layout = isLarge ? AnyLayout(HStackLayout(spacing: 12)) : AnyLayout(VStackLayout(spacing: 4))
-        let isEnabled = SessionCommandCatalog.isEnabled(command, in: session.commandContext)
+        let isEnabled = SessionCommandCatalog.isEnabled(command, in: session.shortcutsContext)
         // A key may be wanted again, or held to repeat, so it is read from when the finger lands.
         var held: KeyCode?
         if case .key(let key) = command, key.modifier == nil, key != .capsLock { held = key }
+        var state: ModifierLatch.State?
+        if case .modifier(let modifier) = command {
+            held = modifier.key
+            state = session.uiState.modifiers.state(of: modifier)
+        }
         return Button {
             guard held == nil else { return }
             if case .key = command {
@@ -555,7 +542,11 @@ struct PinnedKeysButton: View {
             }
         } label: {
             layout {
-                PinnedKeyFace(command: command, isOn: isOn, size: 20).frame(minWidth: isLarge ? 44 : 0)
+                if case .modifier(let modifier) = command, let state {
+                    ToolbarModifierFace(session: session, modifier: modifier, state: state)
+                } else {
+                    PinnedKeyFace(command: command, isOn: isOn, size: 20).frame(minWidth: isLarge ? 44 : 0)
+                }
                 Text(title).font(.caption).lineLimit(2).minimumScaleFactor(0.7)
                     .multilineTextAlignment(isLarge ? .leading : .center)
             }
@@ -564,13 +555,14 @@ struct PinnedKeysButton: View {
             // Room for a name on two lines, so that every key is as tall.
             .frame(minHeight: isLarge ? 44 : cell * 0.9)
             .background(.white.opacity(0.12), in: .rect(cornerRadius: 12))
-            .overlay(alignment: .bottom) { if isOn { ToolbarDot() } }
+            .overlay(alignment: .bottom) { if isOn, state == nil { ToolbarDot() } }
             .contentShape(.rect)
         }
         .buttonStyle(StripButtonStyle())
         .modifier(HeldKey(session: session, key: held, isEnabled: isEnabled) { session.press(command, shownOn: isOn) })
         .disabled(!isEnabled)
         .accessibilityLabel(title)
+        .accessibilityValue(state?.value ?? Text(verbatim: ""))
         .accessibilityAddTraits(isOn ? .isSelected : [])
         .accessibilityIdentifier(command.pinnedIdentifier)
     }
@@ -596,5 +588,119 @@ private struct HeldKey: ViewModifier {
         } else {
             content
         }
+    }
+}
+
+// MARK: Modifiers
+
+enum ToolbarModifier {
+    /// Those that stay in place on the toolbar whatever panel is up. Shift is with the letters.
+    static let all: [ModifierLatch.Modifier] = [.control, .option, .command]
+}
+
+private extension ModifierLatch.State {
+    var value: Text {
+        switch self {
+        case .off: Text("Off")
+        case .oneShot: Text("On for the next key")
+        case .locked: Text("Locked")
+        }
+    }
+}
+
+private extension SessionCommand {
+    var toolbarCap: String {
+        if case .modifier(let modifier) = self { modifier.symbol } else { keyCap ?? title }
+    }
+}
+
+/// A modifier for the next key or click, or until it is tapped again. Held, it goes with whatever is done meanwhile.
+struct ToolbarModifierButton: View {
+    let session: SessionModel
+    let modifier: ModifierLatch.Modifier
+    @State private var isPressed = false
+    @Environment(\.sessionAccent) private var accent
+
+    var body: some View {
+        let state = session.uiState.modifiers.state(of: modifier, side: .left)
+        let name = session.title(of: .modifier(modifier))
+        let key = modifier.key ?? .function
+        ToolbarModifierFace(session: session, modifier: modifier, state: state)
+            .opacity(isPressed ? 0.6 : 1)
+            .controlStripTarget()
+            .gesture(KeyTouch { phase in
+                isPressed = phase == .began
+                session.touchAccessoryKey(key, phase)
+            })
+            .onDisappear { session.touchAccessoryKey(key, .cancelled) }
+            .sensoryFeedback(.selection, trigger: state)
+            .accessibilityElement(children: .ignore)
+            .accessibilityAddTraits(state == .off ? .isButton : [.isButton, .isSelected])
+            .accessibilityLabel(name)
+            .accessibilityValue(state.value)
+            .accessibilityAction { session.tapModifier(modifier) }
+            .accessibilityShowsLargeContentViewer { Text(verbatim: "\(modifier.symbol)  \(name)") }
+            .accessibilityIdentifier("toolbar-\(modifier.rawValue)")
+    }
+}
+
+/// Off has no mark, the next key a dot and locked a lock, so that they differ without colour too.
+struct ToolbarModifierFace: View {
+    let session: SessionModel
+    let modifier: ModifierLatch.Modifier
+    var state = ModifierLatch.State.off
+    @Environment(\.sessionAccent) private var accent
+
+    var body: some View {
+        Group {
+            if session.callsCommandSuper, let label = ModifierKeyCap.pcLabel(of: modifier) {
+                Text(label).font(.system(size: 13, weight: .semibold, design: .rounded)).minimumScaleFactor(0.6).lineLimit(1).padding(.horizontal, 5)
+            } else {
+                Text(verbatim: modifier.symbol).font(.system(size: 19, weight: .medium))
+            }
+        }
+        .foregroundStyle(state == .off ? .primary : accent.glyph)
+        .frame(maxWidth: ToolbarPlan.button, maxHeight: ToolbarPlan.button)
+        .background { if state != .off { ToolbarTile(fill: accent.tile) } }
+        .overlay(alignment: .bottom) { if state == .oneShot { ToolbarDot().padding(.bottom, 3) } }
+        .overlay(alignment: .bottomTrailing) {
+            if state == .locked {
+                Image(systemName: "lock.fill").font(.system(size: 8, weight: .bold)).foregroundStyle(accent.glyph).padding(8)
+            }
+        }
+    }
+}
+
+/// Takes the tap beside an open popover, which iOS gives to what is under it as well as closing the popover. Nothing
+/// reaches the computer with it.
+struct PopoverShield: ViewModifier {
+    let session: SessionModel
+    /// Over the content and no larger, for controls that would take the tap themselves.
+    var isInFront = false
+    @State private var isUp = false
+
+    func body(content: Content) -> some View {
+        let isOpen = session.controls.isShortcutsOpen || session.controls.isMoreOpen
+        content
+            .background {
+                if !isInFront, isOpen || isUp {
+                    // The laptop row is small, and what is open over it is beside the desktop and the deck.
+                    Color.clear.contentShape(.rect).frame(width: 4000, height: 4000).onTapGesture {}.accessibilityHidden(true)
+                }
+            }
+            .overlay {
+                if isInFront, isOpen || isUp {
+                    Color.clear.contentShape(.rect).onTapGesture {}.accessibilityHidden(true)
+                }
+            }
+            .task(id: isOpen) {
+                if isOpen {
+                    isUp = true
+                } else if isUp {
+                    // Until the finger that closed it has gone.
+                    try? await Task.sleep(for: .milliseconds(300))
+                    if !Task.isCancelled { isUp = false }
+                }
+            }
     }
 }

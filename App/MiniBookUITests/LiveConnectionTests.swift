@@ -77,14 +77,12 @@ final class LiveConnectionTests: XCTestCase {
             Thread.sleep(forTimeInterval: 1)
             zoom.tap()
         } else {
-            app.openViewMenu()
-            // Submenus can lose their identifiers. Exercise fitting even when the session starts fitted.
-            let command = app.buttons["Scale to Fit"].waitToExist()
-            if !command.isEnabled {
-                app.buttons["Actual Size"].waitToExist().tap()
-                app.openViewMenu()
-            }
-            command.waitToExist().tap()
+            app.tapSessionControl("zoom-presets")
+            // It starts fitted, so away and back.
+            app.buttons["actual-size"].waitToExist().tap()
+            Thread.sleep(forTimeInterval: 1)
+            app.buttons["scale-to-fit"].tap()
+            app.closeMore()
         }
         Thread.sleep(forTimeInterval: 2)
         print("LIVE RETINA FITTED: \(app.remoteDisplay.value as? String ?? "")")
@@ -92,7 +90,7 @@ final class LiveConnectionTests: XCTestCase {
         disconnectAndDelete(app, host)
     }
 
-    /// Standard mode, which starts at Adaptive quality; Full can be chosen from the View menu.
+    /// Standard mode, which starts at Adaptive quality; Full can be chosen from More.
     @MainActor
     func testStandardAdaptive() throws {
         let host = try host()
@@ -240,9 +238,11 @@ final class LiveConnectionTests: XCTestCase {
     func testSSHTunnelWithFiles() throws {
         let host = try host()
         let app = launchAndAdd(host) { app in
-            app.staticTexts["SSH"].tap()
+            app.buttons["ssh-settings"].tap()
             let toggle = app.switches["use-ssh-tunnel"].waitToExist()
             if (toggle.value as? String) != "1" { toggle.switches.firstMatch.exists ? toggle.switches.firstMatch.tap() : toggle.tap() }
+            // Its page is part of the draft; Add is on the form.
+            app.navigationBars["SSH"].buttons.firstMatch.tap()
         }
         app.buttons["computer-\(host.address)"].waitToExist().tap()
         // First contact with this SSH server: its key has to be trusted.
@@ -318,7 +318,7 @@ final class LiveConnectionTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-MiniBookDiagnostics"]
         app.launch()
-        app.staticTexts["On This Network"].waitToExist(30)
+        app.staticTexts["nearby-section"].waitToExist(30)
         let found = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", ".local"))
         let appeared = found.firstMatch.waitForExistence(timeout: 20)
         print("LIVE BONJOUR: \(appeared ? found.allElementsBoundByIndex.map(\.label).joined(separator: " | ") : "nothing found in 20 s")")
@@ -359,8 +359,7 @@ final class LiveConnectionTests: XCTestCase {
 
         // Device → Mac with the paste control.
         UIPasteboard.general.string = "minibook-device-\(nonce)"
-        app.openPasteMenu()
-        app.pasteItem(.clipboard).tap()
+        app.openPaste(.clipboard).tap()
         app.allowPasteIfAsked()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 clipboard sends"))
         mark("pasted")
@@ -740,7 +739,7 @@ final class LiveConnectionTests: XCTestCase {
         } else {
             print("LIVE LOCAL NETWORK QUESTION: none seen (already answered?)")
         }
-        let nearby = app.staticTexts["On This Network"]
+        let nearby = app.staticTexts["nearby-section"]
         XCTAssertTrue(nearby.waitForExistence(timeout: 20), "the library should list Macs on this network")
         save(app, "device-library-nearby")
         app.terminate()

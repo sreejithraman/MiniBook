@@ -18,6 +18,8 @@ import RemoteDesktopInteraction
 ///   finger on the keys, it was never typing: typing does not slide, and fingers that type do not
 ///   move together. The trackpad grows over the keys and takes it, and every finger that lands until
 ///   the last one lifts. A key already held stays held, so holding Space while dragging works.
+/// - On a key that lies on a trackpad (``DeckLayout/init(sharedKeysIn:)``), anything more than a tap may move is a
+///   stroke.
 /// - Moved, but neither of those: it is not holding the key, and a tap does not last that long. It
 ///   becomes the trackpad's once it has slid ``minimumSlide``; lifted before then, it sends nothing.
 ///
@@ -194,7 +196,9 @@ struct DeckTouchRecognizer: Sendable, Hashable {
                 case .pending:
                     let distance = sample.location.distance(to: finger.start)
                     let quick = sample.timestamp - finger.startTime < Self.holdDelay
-                    if distance > (quick ? max(Self.minimumSlide, keyUnit) : Self.minimumSlide) { slid = true }
+                    // Keys that lie on a trackpad, with no keyboard around them, are not typed on in haste.
+                    let slide = keyUnit == 0 ? tapSlop : quick ? max(Self.minimumSlide, keyUnit) : Self.minimumSlide
+                    if distance > slide { slid = true }
                 default:
                     break
                 }
@@ -394,14 +398,16 @@ struct DeckTouchRecognizer: Sendable, Hashable {
         return modifiers.map(\.order).max().map { sendKeys(touchedBefore: $0 + 1, at: time) } ?? []
     }
 
-    /// The trackpad takes the whole deck. Fingers waiting on keys become its fingers from where
-    /// they are now, so the pointer starts from there without a jump.
+    /// The Mac keyboard gives way where the fingers are now to avoid a jump. On a trackpad key,
+    /// hand over the movement too. It may be the only move before the finger lifts.
     private mutating func grow(at time: Double, into trackpad: inout [TouchSample]) {
         hasGrown = true
         for (id, finger) in fingers.sorted(by: { $0.key < $1.key }) {
             guard case .pending = finger.role else { continue }
             fingers[id]?.role = .trackpad
-            trackpad.append(TouchSample(id: id, phase: .began, location: finger.last, timestamp: time))
+            let stroke = keyUnit == 0 && finger.hasTravelled
+            trackpad.append(TouchSample(id: id, phase: .began, location: stroke ? finger.start : finger.last, timestamp: time))
+            if stroke { trackpad.append(TouchSample(id: id, phase: .moved, location: finger.last, timestamp: time)) }
         }
     }
 

@@ -32,11 +32,10 @@ import Testing
         desktop: .omarchy, capabilities: [.input, .controls, .devicePaste, .windows, .localPicture, .sheets], isDeckDocked: true
     )
 
-    /// A toolbar with room for everything, for a Mac's display picker and six pinned keys.
-    private let wide = ToolbarPlan(showsDisplays: true, pinnedCount: 6)
-    /// The shortest, with everything it can leave out in More.
-    private let shortest = ToolbarPlan(showsNames: false, showsComputer: false, showsZoom: false, showsTouchMode: false,
-                                       showsDesktopPage: false, isJoined: true)
+    /// A toolbar with room for everything and six pinned keys.
+    private let wide = ToolbarPlan(pinnedCount: 6)
+    /// A phone's, with everything it can leave out in More.
+    private let shortest = ToolbarPlan(showsNames: false, showsZoom: false, showsTouchMode: false, showsPaste: false, showsKeys: true, isJoined: true)
 
     // MARK: Availability
 
@@ -92,7 +91,7 @@ import Testing
     @Test func everyCommandASurfaceShowsIsAvailable() {
         for context in [mac, vnc, omarchy] {
             let pinned = Catalog.pinnedCommands(in: context)
-            let contents = ToolbarContents(computerLength: 120, desktopLength: 90, pinnedCount: pinned.count, pageCount: 2)
+            let contents = ToolbarContents(desktopLength: 90, pinnedCount: pinned.count)
             let plans = [nil] + [250, 400, 1000].map { ToolbarPlan.fitting($0, contents: contents) }
             var shown = plans.flatMap { Catalog.moreMenu($0, in: context).flatMap(\.commands) }
             shown += pinned + Catalog.workspaceStripActions(in: context) + Catalog.workspaceMapActions(in: context)
@@ -200,71 +199,114 @@ import Testing
 
     private func flat(_ groups: [SessionCommandGroup]) -> [SessionCommand] { groups.flatMap(\.commands) }
 
+    /// Of a Mac's actions, Mission Control is pinned.
+    private let macActions: [SessionCommand] = [.remoteAction(.lockScreen), .curtain]
+
     @Test func moreOnAWideToolbar() {
         let groups = Catalog.moreMenu(wide, in: mac)
-        #expect(groups.map(\.kind) == [.inline, .section(nil), .inline, .section("On the Computer"), .inline])
-        #expect(flat(groups) == [
-            .fullScreen, .composeText,
-            .disconnect,
-            .collapseControls, .desktopOnly, .quality, .pictureInPicture, .highDynamicRange,
-            .remoteAction(.missionControl), .remoteAction(.lockScreen), .curtain,
-            .editToolbar, .keyboardShortcuts, .files, .mute, .gestureGuide,
+        #expect(groups.map(\.kind) == [.inline, .inline, .inline, .section("On the Mac"), .section("View"), .section("Controls")])
+        #expect(groups.map(\.commands) == [
+            [.fullScreen, .mute], [.connection, .view, .files], [.composeText], macActions,
+            [.zoom, .quality, .highDynamicRange, .desktopOnly, .collapseControls, .pictureInPicture],
+            [.editToolbar, .keyboardShortcuts, .gestureGuide],
         ])
     }
 
     @Test func moreTakesWhatAShortToolbarHasNoRoomFor() {
-        #expect(flat(Catalog.moreMenu(shortest, in: mac)) == [
-            .toggleInputMode, .desktopPage(.apps), .fullScreen, .composeText,
-            .connection, .disconnect,
-            .collapseControls, .desktopOnly, .view, .quality, .pictureInPicture, .highDynamicRange,
-            .remoteAction(.missionControl), .remoteAction(.lockScreen), .curtain,
-            .pinnedKeys, .editToolbar, .keyboardShortcuts, .files, .mute, .gestureGuide,
+        #expect(Catalog.moreMenu(shortest, in: mac).map(\.commands) == [
+            [.zoom, .fullScreen, .mute], [.connection, .view, .files], [.paste, .composeText], macActions,
+            [.quality, .highDynamicRange, .desktopOnly, .collapseControls, .pictureInPicture],
+            [.toggleInputMode, .editToolbar, .keyboardShortcuts, .gestureGuide],
         ])
-        #expect(Catalog.viewMenuIncludesZoom(shortest) && !Catalog.viewMenuIncludesZoom(wide))
-        // With Zoom on the toolbar, View is only for choosing displays.
-        var zoomed = shortest
-        zoomed.showsZoom = true
-        #expect(flat(Catalog.moreMenu(zoomed, in: mac)).contains(.view))
-        #expect(!flat(Catalog.moreMenu(zoomed, in: vnc)).contains(.view))
-        #expect(flat(Catalog.moreMenu(shortest, in: vnc)).contains(.view))
+    }
+
+    /// What does the same as a pin is not offered twice, and is back once the pin goes.
+    @Test func moreLeavesOutWhatIsPinnedWithinReach() {
+        let missionControl = SessionCommand.remoteAction(.missionControl)
+        #expect(!flat(Catalog.moreMenu(shortest, in: mac)).contains(missionControl), "behind Shortcuts it is within reach")
+        var context = mac
+        context.pinned = [.key(.escape)]
+        #expect(flat(Catalog.moreMenu(shortest, in: context)).contains(missionControl))
+        context.pinned = [.mute, .files]
+        #expect(!flat(Catalog.moreMenu(wide, in: context)).contains(.mute))
+        // Collapsed, the pins are out of reach but for the way to them in More.
+        #expect(flat(Catalog.moreMenu(.collapsed, in: context)).contains(.mute) && flat(Catalog.moreMenu(.collapsed, in: context)).contains(.pinnedKeys))
+        var desktop = omarchy
+        #expect(flat(Catalog.moreMenu(shortest, in: desktop)).filter { if case .omarchy = $0 { true } else { false } } == [.omarchy(.menu), .omarchy(.float)])
+        desktop.pinned = []
+        #expect(flat(Catalog.moreMenu(shortest, in: desktop)).filter { if case .omarchy = $0 { true } else { false } }
+            == [.omarchy(.apps), .omarchy(.terminal), .omarchy(.menu), .omarchy(.float), .omarchy(.fullScreen), .omarchy(.close)])
+    }
+
+    @Test func moreHasTheTitlesCommandsWhileTheTitleIsHidden() {
+        let title: Set<SessionCommand> = [.connection, .view, .files]
+        #expect(title.isSubset(of: flat(Catalog.moreMenu(shortest, in: mac))), "also while nothing is transferring")
+        var shown = mac
+        shown.titleCommands = title
+        for plan in [nil, wide, shortest, .collapsed] {
+            let more = flat(Catalog.moreMenu(plan, in: shown))
+            #expect(title.isDisjoint(with: more))
+            // They are not a choice of display.
+            #expect(more.contains(.zoom) && more.contains(.quality))
+        }
+        // With one display and no other screen there is nothing to choose.
+        #expect(!flat(Catalog.moreMenu(shortest, in: vnc)).contains(.view))
     }
 
     /// Whatever a toolbar leaves out is one menu away.
-    @Test func everyRungKeepsEveryCommandInReach() {
-        let contents = ToolbarContents(computerLength: 150, desktopLength: 118, hasDisplays: true, pinnedCount: 6, pageCount: 3, hasDesktopPage: true)
-        for isLaptopRow in [false, true] {
-            var contents = contents
-            contents.isLaptopRow = isLaptopRow
-            for plan in ToolbarPlan.ladder(for: contents, vertical: false) {
-                let more = flat(Catalog.moreMenu(plan, in: mac))
-                #expect(plan.showsComputer != more.contains(.connection))
+    @Test func everyLengthKeepsEveryCommandInReach() {
+        for (context, desktopLength) in [(mac, 118.0), (omarchy, 130), (vnc, nil)] as [(SessionCommandContext, CGFloat?)] {
+            let pins = Catalog.pinnedCommands(in: context)
+            let contents = ToolbarContents(desktopLength: desktopLength, pinnedCount: pins.count, hasPaste: true)
+            for plan in [ToolbarPlan.collapsed] + stride(from: 290.0, through: 1400, by: 10).map({ ToolbarPlan.fitting($0, contents: contents) }) {
+                let more = flat(Catalog.moreMenu(plan, in: context))
                 #expect(plan.showsTouchMode != more.contains(.toggleInputMode))
-                #expect(plan.showsDesktopPage != more.contains(.desktopPage(.apps)))
-                #expect(plan.showsZoom != Catalog.viewMenuIncludesZoom(plan))
-                #expect((plan.showsZoom && plan.showsDisplays) != more.contains(.view))
-                #expect((plan.showsKeys || plan.pinnedCount == 6) != more.contains(.pinnedKeys))
-                #expect(Set(more).count == more.count)
+                #expect(plan.showsPaste != more.contains(.paste))
+                #expect(more.contains(.zoom), "the presets have no other place")
+                #expect((plan.showsKeys || plan.pinnedCount == pins.count) != more.contains(.pinnedKeys))
+                #expect(Set(more).count == more.count && !more.contains(Catalog.moreExit))
             }
         }
     }
 
-    /// The toolbar has a menu of its own for it. The keys row has only the clipboard, so More has the passwords.
-    @Test func onlyTheKeysRowHasPasteInMore() {
-        for context in [mac, omarchy, vnc] {
-            for plan in [wide, shortest] { #expect(!flat(Catalog.moreMenu(plan, in: context)).contains(.paste)) }
-            #expect(flat(Catalog.moreMenu(nil, in: context)).contains(.paste))
+    @Test func onlyTitleFilesReplacesTheTransferSummaryInMore() {
+        var context = mac
+        for hasTitle in [false, true] {
+            context.titleCommands = hasTitle ? [.files] : []
+            for transferring in [false, true] {
+                context.isTransferring = transferring
+                for pinned in [false, true] {
+                    context.pinned = pinned ? [.files] : []
+                    let row = Catalog.commandsOnKeysRow(.keys, compact: true, hasShortcuts: pinned, in: context)
+                    for plan in [wide, shortest, nil] {
+                        let commands = flat(Catalog.moreMenu(plan, in: context, onKeysRow: row))
+                        #expect(commands.count { $0 == .files } == (hasTitle ? 0 : 1))
+                    }
+                }
+            }
         }
-        // The demo echoes what it is sent on the screen, passwords too.
-        var demo = mac
-        demo.capabilities.remove(.devicePaste)
-        #expect(!flat(Catalog.moreMenu(nil, in: demo)).contains(.paste))
     }
 
-    @Test func aTransfersProgressOpensFilesInPlaceOfMore() {
-        var transferring = mac
-        transferring.isTransferring = true
-        #expect(!flat(Catalog.moreMenu(wide, in: transferring)).contains(.files))
-        #expect(flat(Catalog.moreMenu(ToolbarPlan(isJoined: true, showsTransfer: false), in: transferring)).contains(.files))
+    @Test func passwordsAreInMoreWhereverTheyCanBeTyped() {
+        var demo = mac
+        demo.capabilities.remove(.devicePaste)
+        #expect(!Catalog.offersPasswords(in: demo) && !flat(Catalog.moreMenu(shortest, in: demo)).contains(.paste))
+        for var context in [mac, omarchy, vnc, demo] {
+            let supported = context.capabilities.contains(.devicePaste)
+            #expect(Catalog.offersPasswords(in: context) == supported)
+            for page in [AccessoryPage.keys, .functionKeys, .moreKeys] {
+                context.accessoryPage = page
+                for pinned in [true, false] {
+                    context.pinned = pinned ? [.paste] : []
+                    for wideRow in [false, true] {
+                        let grid = wideRow && !Catalog.pinsBesideKeysRow(page, in: context).isEmpty
+                        let row = Catalog.commandsOnKeysRow(page, compact: !wideRow, hasShortcuts: grid, in: context)
+                        let menu = flat(Catalog.moreMenu(nil, in: context, onKeysRow: row))
+                        #expect(menu.contains(.paste) == (supported && page != .keys && !(wideRow && pinned)))
+                    }
+                }
+            }
+        }
     }
 
     @Test func aWindowAndTheUpperPaneAreAlwaysFullScreen() {
@@ -276,43 +318,41 @@ import Testing
         #expect(!flat(Catalog.moreMenu(wide, in: docked)).contains(.fullScreen))
     }
 
-    @Test func moreOnTheKeysRowHasTheToolbarsCommandsAndTheOtherPages() {
-        #expect(flat(Catalog.moreMenu(nil, in: mac)) == [
-            .accessoryPage(.functionKeys), .accessoryPage(.moreKeys), .toggleInputMode, .paste, .fullScreen,
-            .composeText,
-            .disconnect,
-            .desktopOnly, .view, .quality, .pictureInPicture, .highDynamicRange,
-            .remoteAction(.missionControl), .remoteAction(.lockScreen), .curtain,
-            .editToolbar, .keyboardShortcuts, .files, .mute, .gestureGuide,
-        ])
-        var functions = vnc
-        functions.accessoryPage = .functionKeys
-        functions.isWindowed = true
-        functions.isTransferring = true
-        // The transfer's progress opens Files; a window is always full screen.
-        #expect(flat(Catalog.moreMenu(nil, in: functions)) == [
-            .accessoryPage(.keys), .accessoryPage(.moreKeys), .toggleInputMode, .paste,
-            .composeText,
-            .disconnect,
-            .desktopOnly, .view,
-            .editToolbar, .keyboardShortcuts, .gestureGuide,
-        ])
-        #expect(Catalog.viewMenuIncludesZoom(nil))
+    @Test func moreOnTheKeysRowHasTheOtherPages() {
+        let more = flat(Catalog.moreMenu(nil, in: mac))
+        #expect(more.contains(.accessoryPage(.functionKeys)) && more.contains(.accessoryPage(.moreKeys)) && !more.contains(.accessoryPage(.keys)))
+        #expect(more.contains(.pinnedKeys) && more.contains(.toggleInputMode))
+        #expect(!flat(Catalog.moreMenu(nil, in: mac, hasKeyPages: false)).contains(.accessoryPage(.functionKeys)))
+        #expect(!flat(Catalog.moreMenu(shortest, in: mac)).contains(.accessoryPage(.functionKeys)))
+    }
+
+    /// Those the pages of the keys row have, for wherever that row is not.
+    @Test func everyKeyOfTheKeysRowIsAmongAllKeyboardShortcuts() {
+        let listed = Set(Catalog.keyPages.flatMap(\.keys))
+        let rows = [AccessoryPage.functionKeys, .moreKeys].flatMap { Catalog.keysRow($0, compact: true, in: mac) }.flatMap(\.self)
+        for case .key(let key) in rows { #expect(listed.contains(.key(key)), "\(key)") }
     }
 
     @Test func groupsKeepTheirIdentityAsCommandsComeAndGo() {
-        var transferring = mac
-        transferring.isTransferring = true
-        let before = Catalog.moreMenu(nil, in: transferring), after = Catalog.moreMenu(nil, in: mac)
+        var titled = mac
+        titled.titleCommands = [.connection]
+        let before = Catalog.moreMenu(shortest, in: titled), after = Catalog.moreMenu(shortest, in: mac)
         #expect(before != after && before.map(\.id) == after.map(\.id))
-        #expect(after.map(\.id) == [.main, .session, .shown, .computer, .tools])
-        #expect(Catalog.moreMenu(nil, in: vnc).map(\.id) == [.main, .session, .shown, .tools])
+        #expect(after.map(\.id) == [.main, .session, .text, .computer, .shown, .tools])
     }
 
     @Test func moreOnAPlainVNCServerHasNoComputerSection() {
-        let groups = Catalog.moreMenu(wide, in: vnc)
-        #expect(groups.map(\.kind) == [.inline, .section(nil), .inline, .inline])
-        #expect(flat(groups) == [.fullScreen, .composeText, .disconnect, .desktopOnly, .editToolbar, .keyboardShortcuts, .files, .gestureGuide])
+        #expect(Catalog.moreMenu(wide, in: vnc).map(\.commands) == [
+            [.fullScreen], [.connection, .files], [.composeText], [.zoom, .desktopOnly], [.editToolbar, .keyboardShortcuts, .gestureGuide],
+        ])
+    }
+
+    @Test func watchingOnlyOffersNothingToSend() {
+        var watching = vnc
+        watching.capabilities = [.localPicture, .sheets]
+        let more = flat(Catalog.moreMenu(ToolbarPlan(showsPaste: false, showsModifiers: false), in: watching))
+        #expect(more == [.fullScreen, .connection, .files, .zoom, .desktopOnly, .keyboardShortcuts, .gestureGuide])
+        #expect(!Catalog.isEnabled(.keyboardShortcuts, in: watching) && !Catalog.offersPasswords(in: watching))
     }
 
     @Test func dictateFollowsComposeTextWhereSpeechCanBeTyped() {
@@ -326,19 +366,13 @@ import Testing
         #expect(!Catalog.isAvailable(.dictate, in: vnc))
     }
 
-    @Test func moreOnAMacsAppsPageHasShowAppsInPlaceOfShowWindows() {
+    @Test func aMacsAppsPageHasShowAppsAndOmarchyShowWindows() {
         var apps = vnc
         apps.desktop = .mac
         apps.capabilities.insert(.apps)
-        let groups = Catalog.moreMenu(wide, in: apps)
-        #expect(flat(groups) == [.fullScreen, .composeText, .disconnect, .showApps, .desktopOnly, .editToolbar, .keyboardShortcuts, .files, .gestureGuide])
+        #expect(flat(Catalog.moreMenu(wide, in: apps)).contains(.showApps) && !flat(Catalog.moreMenu(wide, in: apps)).contains(.showWindows))
+        #expect(flat(Catalog.moreMenu(wide, in: omarchy)).contains(.showWindows))
         #expect(Catalog.workspaceStripActions(in: apps).isEmpty)
-    }
-
-    @Test func moreOnOmarchyFoldedLikeALaptop() {
-        #expect(flat(Catalog.moreMenu(wide, in: omarchy)) == [
-            .composeText, .disconnect, .showWindows, .editToolbar, .keyboardShortcuts, .files, .gestureGuide,
-        ])
     }
 
     // MARK: Menu bar
@@ -383,11 +417,12 @@ import Testing
 
     // MARK: Keys row
 
-    @Test func theKeysPageFitsEscapeTabCommandAndTheArrowsFirstOnAPhone() {
+    @Test func theKeysPageKeepsModifiersAndPasteTogetherBeforePagingArrows() {
         let arrows: [SessionCommand] = [.key(.leftArrow), .key(.downArrow), .key(.upArrow), .key(.rightArrow)]
         let others: [SessionCommand] = [.modifier(.control), .modifier(.option), .modifier(.shift), .modifier(.function)]
         #expect(Catalog.keysRow(.keys, compact: true, in: mac) == [
-            [.key(.escape), .key(.tab), .modifier(.command)] + arrows + [.paste] + others + [.key(.deleteBackward), .key(.deleteForward)],
+            [.key(.escape), .key(.tab), .modifier(.control), .modifier(.option), .modifier(.command), .modifier(.shift), .paste]
+                + arrows + [.modifier(.function), .key(.deleteBackward), .key(.deleteForward)],
         ])
         #expect(Catalog.keysRow(.keys, compact: false, in: mac) == [
             [.key(.escape), .key(.tab)] + others + [.modifier(.command)] + arrows + [.paste],
@@ -459,6 +494,8 @@ import Testing
             .highDynamicRange: "high-dynamic-range", .curtain: "curtain-mode", .gestureGuide: "guide-in-menu",
         ]
         for (command, identifier) in identifiers { #expect(command.identifier() == identifier) }
+        #expect(SessionCommand.files.moreTitle(on: .mac) == "Files & Transfers" && SessionCommand.view.moreTitle(on: .mac) == "Displays")
+        #expect(SessionCommand.desktopOnly.title == "Fit & Hide Controls")
         #expect(SessionCommand.files.title == "Files…" && SessionCommand.composeText.title == "Compose Text…")
         #expect(SessionCommand.dictate.title(isOn: false) == "Dictate" && SessionCommand.dictate.systemImage(isOn: false) == "mic")
         #expect(SessionCommand.dictate.title(isOn: true) == "Stop Dictation" && SessionCommand.dictate.systemImage(isOn: true) == "mic.slash")
@@ -549,6 +586,33 @@ import Testing
         model.run(.key(.escape))
         try await waitUntil { session.receivedInput.contains { $0.key?.key == .escape && $0.key?.phase == .up } }
         #expect(!session.receivedInput.contains { $0.key.map { $0.key != .escape } ?? false })
+    }
+
+    /// Pressed as VoiceOver does it, from what the button showed: next key, locked, off.
+    @Test func aModifiersButtonGoesThroughItsThreeStates() async throws {
+        let fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        let session = try #require(fixture.backend.sessions.first)
+        for modifier in [ModifierLatch.Modifier.control, .option, .command] {
+            let command = SessionCommand.modifier(modifier)
+            for expected in [ModifierLatch.State.oneShot, .locked, .off] {
+                #expect(model.run(command, shownOn: model.isOn(command)) == .done)
+                #expect(model.uiState.modifiers.state(of: modifier) == expected && model.isOn(command) == (expected != .off))
+            }
+        }
+        try await waitUntil { session.receivedInput.compactMap(\.key).count >= 6 }
+        #expect(session.receivedInput.compactMap(\.key).map(\.key)
+            == [.leftControl, .leftControl, .leftOption, .leftOption, .leftCommand, .leftCommand])
+
+        // The next key used it up since the button showed it.
+        model.run(.modifier(.command))
+        model.run(.key(.escape))
+        #expect(!model.isOn(.modifier(.command)))
+        model.run(.modifier(.command), shownOn: true)
+        #expect(!model.isOn(.modifier(.command)))
+
+        model.disconnect()
+        #expect(model.run(.modifier(.command), shownOn: false) != .done && !model.isOn(.modifier(.command)))
     }
 
     @Test func runningACommandDoesWhatItsControlDid() async throws {

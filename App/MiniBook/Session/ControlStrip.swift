@@ -9,9 +9,9 @@ import TipKit
 import UIKit
 import MiniBookKit
 
-/// A movable toolbar on the remote display, or a fixed row above the laptop keyboard. Its four zones
-/// (Session, Desktop, Pinned and Input) are islands along the edge. ``ToolbarPlan`` decides what each of
-/// them shows.
+/// A movable toolbar on the remote display, or a fixed row above the laptop keyboard. The desktop's switcher and
+/// More lead, the pinned commands and the modifiers are in the middle, and the panels end it.
+/// ``ToolbarPlan`` decides what there is room for.
 struct ControlStrip: View {
     let session: SessionModel
     /// No floating layout when the deck has a pane of its own.
@@ -60,6 +60,7 @@ struct ControlStrip: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .modifier(PopoverShield(session: session))
             .task(id: previousTarget) {
                 guard previousTarget != nil else { return }
                 try? await Task.sleep(for: .milliseconds(400))
@@ -69,6 +70,9 @@ struct ControlStrip: View {
             // The position and drag use physical screen edges. The buttons keep the reading order.
             .environment(\.layoutDirection, .leftToRight)
             .environment(\.colorScheme, .dark)
+            .morePresentation(session, plan: placement.isCollapsed ? .collapsed : placement.plan, isDocked: false)
+            .onChange(of: SessionControls.Toolbar(length: placement.available, isVertical: placement.vertical, contents: placement.contents),
+                      initial: true) { _, toolbar in session.controls.toolbar = toolbar }
         } else {
             laptopControls
         }
@@ -83,7 +87,7 @@ struct ControlStrip: View {
                 stack(vertical: vertical) {
                     keptControl(placement)
                         .toolbarPosition(placement.contents.keptButton)
-                    if session.transfers.hasActivity { StripTransferIndicator(session: session) }
+                    if placement.contents.isTransferring { StripTransferIndicator(session: session) }
                     end(placement)
                 }
                 .modifier(IslandSurface(placement: placement))
@@ -120,39 +124,50 @@ struct ControlStrip: View {
         .position(placement.centre(translation: translation))
         .onChange(of: translation != .zero && placement.columnEdge != nil) { _, new in session.setToolbarDraggedPastTrackpad(new) }
         .onDisappear { session.setToolbarDraggedPastTrackpad(false) }
+        .onChange(of: translation != .zero) { _, isDragged in
+            // The finger moves the toolbar, whatever it came down on.
+            if isDragged { ToolbarModifier.all.forEach { session.touchAccessoryKey($0.key ?? .function, .cancelled) } }
+        }
         .animation(reduceMotion ? nil : .snappy(duration: 0.28), value: collapsed)
         .animation(reduceMotion ? nil : .snappy, value: ui.controlStripPosition)
         .animation(reduceMotion ? nil : .snappy, value: placement.isInColumn)
         .animation(reduceMotion ? nil : .snappy, value: ui.inputInsets)
     }
 
-    /// One capsule for Session and Desktop, one for Pinned and one for Input, spread along the edge.
-    /// Touches between them reach the desktop. `length` is theirs together, which the zoom control's
-    /// slide spans.
+    /// Three islands spread along the edge, or one bar where there is no room for them. Touches between
+    /// islands reach the desktop. `length` is theirs together, which the zoom control's slide spans.
     private func islands(_ plan: ToolbarPlan, contents: ToolbarContents, vertical: Bool = false, length: CGFloat) -> some View {
-        let hasPinned = plan.pinnedCount > 0 || plan.showsKeys
+        let hasMiddle = plan.pinnedCount > 0 || plan.showsKeys || plan.showsModifiers || plan.showsPaste
+        // Watching only, a laptop row has nothing at its end.
+        let hasEnd = contents.pageCount > 0 || contents.hasKeyPreviewToggle || !contents.isLaptopRow
         return stack(vertical: vertical) {
             island(vertical: vertical) {
-                sessionZone(plan, contents: contents, vertical: vertical, length: length)
-                desktopZone(plan, contents: contents, vertical: vertical)
-                if plan.isKeysFolded {
-                    ZoneDivider(vertical: vertical)
-                    pinnedKeys(plan)
-                }
+                leadingZone(plan, contents: contents, vertical: vertical, length: length)
                 if plan.isJoined {
-                    ZoneDivider(vertical: vertical)
-                    inputZone(plan, contents: contents, vertical: vertical)
+                    if hasMiddle {
+                        ZoneDivider(length: plan.dividerLength, vertical: vertical)
+                        middleZone(plan, contents: contents, vertical: vertical)
+                    }
+                    if hasEnd {
+                        ZoneDivider(length: plan.dividerLength, vertical: vertical)
+                        inputZone(plan, contents: contents, vertical: vertical)
+                    }
                 }
-            }
-            if hasPinned, !plan.isKeysFolded {
-                Spacer(minLength: plan.islandGap)
-                island(vertical: vertical) { pinnedKeys(plan) }
             }
             if !plan.isJoined {
-                Spacer(minLength: plan.islandGap)
-                island(vertical: vertical) { inputZone(plan, contents: contents, vertical: vertical) }
+                if hasMiddle {
+                    Spacer(minLength: ToolbarPlan.islandGap)
+                    island(vertical: vertical) { middleZone(plan, contents: contents, vertical: vertical) }
+                }
+                if hasEnd {
+                    Spacer(minLength: ToolbarPlan.islandGap)
+                    island(vertical: vertical) { inputZone(plan, contents: contents, vertical: vertical) }
+                        // The open switch is over what is before it.
+                        .zIndex(1)
+                }
             }
         }
+        .environment(\.toolbarButtonLength, plan.buttonLength)
     }
 
     private func island(vertical: Bool, @ViewBuilder _ content: () -> some View) -> some View {
@@ -197,9 +212,14 @@ struct ControlStrip: View {
                     }
                 }
                 .coordinateSpace(name: "session-stage")
+                .modifier(FadesWhileTyping(session: session))
+                .morePresentation(session, plan: plan, isDocked: true)
+                .onChange(of: SessionControls.Toolbar(length: length, isVertical: false, contents: contents), initial: true) { _, toolbar in
+                    session.controls.toolbar = toolbar
+                }
         }
         .frame(height: 48)
-        .modifier(FadesWhileTyping(session: session))
+        .modifier(PopoverShield(session: session))
         // The panel stands over the fold, above the row.
         .zIndex(1)
         .accessibilityElement(children: .contain)
@@ -209,29 +229,36 @@ struct ControlStrip: View {
     // MARK: Zones
 
     @ViewBuilder
-    private func sessionZone(_ plan: ToolbarPlan, contents: ToolbarContents, vertical: Bool, length: CGFloat) -> some View {
-        // Something is always before Zoom, for a finger on it to have room to slide that way.
-        if plan.showsComputer {
-            ComputerMenu(session: session, contents: contents, plan: plan).toolbarPosition(.connection)
-        } else {
-            SessionMoreMenu(session: session, plan: plan).toolbarPosition(.more)
+    private func leadingZone(_ plan: ToolbarPlan, contents: ToolbarContents, vertical: Bool, length: CGFloat) -> some View {
+        if contents.desktopLength != nil {
+            desktopButton(plan, contents: contents, vertical: vertical).toolbarPosition(.desktop)
         }
-        if plan.showsDisplays {
-            displayMenu.toolbarPosition(.view)
-        }
+        SessionMoreMenu(session: session, plan: plan).toolbarSlot(vertical: vertical).toolbarPosition(.more)
         if plan.showsZoom {
-            zoomControl(vertical: vertical, length: length).toolbarPosition(.zoom)
+            zoomControl(vertical: vertical, length: length).toolbarSlot(vertical: vertical).toolbarPosition(.zoom)
         }
-        if contents.isTransferring, plan.showsTransfer { StripTransferIndicator(session: session) }
-        if plan.showsComputer { SessionMoreMenu(session: session, plan: plan).toolbarPosition(.more) }
+        if plan.showsTouchMode {
+            InputModeButton(session: session).toolbarSlot(vertical: vertical).toolbarPosition(.touchMode)
+        }
     }
 
     @ViewBuilder
-    private func desktopZone(_ plan: ToolbarPlan, contents: ToolbarContents, vertical: Bool) -> some View {
-        if contents.desktopLength != nil {
-            ZoneDivider(vertical: vertical)
-            desktopButton(plan, contents: contents, vertical: vertical).toolbarPosition(.desktop)
+    private func middleZone(_ plan: ToolbarPlan, contents: ToolbarContents, vertical: Bool) -> some View {
+        let context = session.commandContext
+        ForEach(SessionCommandCatalog.pinnedCommands(in: context).prefix(plan.pinnedCount), id: \.self) { command in
+            pinnedKey(command, in: context).toolbarSlot(vertical: vertical).toolbarPosition(.pinned(command))
         }
+        if plan.dividesPins { ZoneDivider(length: plan.dividerLength, vertical: vertical) }
+        if plan.showsModifiers {
+            ForEach(ToolbarModifier.all, id: \.self) { modifier in
+                ToolbarModifierButton(session: session, modifier: modifier).toolbarSlot(vertical: vertical)
+            }
+            .takesInput(of: session)
+        }
+        if plan.showsKeys {
+            keysButton(plan, in: context).toolbarSlot(vertical: vertical).toolbarPosition(.keys)
+        }
+        if plan.showsPaste { PasteMenu(session: session).takesInput(of: session).toolbarSlot(vertical: vertical).toolbarPosition(.pasteMenu) }
     }
 
     private func desktopButton(_ plan: ToolbarPlan, contents: ToolbarContents, vertical: Bool) -> some View {
@@ -244,41 +271,27 @@ struct ControlStrip: View {
         .takesInput(of: session)
     }
 
-    @ViewBuilder
-    private func pinnedKeys(_ plan: ToolbarPlan) -> some View {
-        let context = session.commandContext
-        ForEach(SessionCommandCatalog.pinnedCommands(in: context).prefix(plan.pinnedCount), id: \.self) { command in
-            pinnedKey(command, in: context).toolbarPosition(.pinned(command))
-        }
-        if plan.showsKeys {
-            keysButton(plan, in: context).toolbarPosition(.keys)
-        }
-    }
-
     private func pinnedKey(_ command: SessionCommand, in context: SessionCommandContext) -> some View {
         PinnedKeyButton(session: session, command: command, isEnabled: SessionCommandCatalog.isEnabled(command, in: context))
     }
 
     private func keysButton(_ plan: ToolbarPlan, in context: SessionCommandContext) -> some View {
-        PinnedKeysButton(session: session, commands: SessionCommandCatalog.foldedCommands(plan, in: context),
+        PinnedKeysButton(session: session, commands: SessionCommandCatalog.foldedCommands(plan, in: context), offersModifiers: !plan.showsModifiers,
                          isEnabled: SessionCommandCatalog.isEnabled(.pinnedKeys, in: context))
     }
 
     @ViewBuilder
     private func inputZone(_ plan: ToolbarPlan, contents: ToolbarContents, vertical: Bool) -> some View {
-        if contents.hasPaste { PasteMenu(session: session).takesInput(of: session).toolbarPosition(.pasteMenu) }
-        if plan.showsTouchMode { InputModeButton(session: session, inMenu: false).toolbarPosition(.touchMode) }
-        if contents.hasKeyPreviewToggle { keyPreviewToggle }
+        if contents.hasKeyPreviewToggle { keyPreviewToggle.toolbarSlot(vertical: vertical) }
         if session.offersInput {
             Tracked { frame in
-                let pages = session.deckPages.filter { plan.showsDesktopPage || $0 != session.desktopPage }
-                PanelSwitch(session: session, pages: pages, vertical: vertical, isPressed: $isPanelSwitchPressed) {
+                PanelSwitch(session: session, vertical: vertical, isPressed: $isPanelSwitchPressed) {
                     leavePage(from: frame.wrappedValue, for: $0, isTap: $1)
                 }
             }
             .takesInput(of: session)
         }
-        if let placement { end(placement) }
+        if let placement { end(placement).toolbarSlot(vertical: vertical) }
     }
 
     /// A choice of page moves most toolbars from under the finger. One that stays, at the top or beside
@@ -442,7 +455,7 @@ struct ControlStrip: View {
         switch contents.keptButton {
         case .nothing: EmptyView()
         case .page(let page): pageButton(page).disabled(!session.acceptsInput)
-        case .connection: ComputerMenu(session: session, contents: contents, plan: .collapsed)
+        case .connection: ConnectionButton(session: session)
         case .view: displayMenu
         case .zoom:
             let track = placement.zoomTrack
@@ -452,7 +465,7 @@ struct ControlStrip: View {
         case .desktop: desktopButton(.collapsed, contents: contents, vertical: placement.vertical)
         case .keys: keysButton(.collapsed, in: session.commandContext)
         case .pasteMenu: PasteMenu(session: session).takesInput(of: session)
-        case .touchMode: InputModeButton(session: session, inMenu: false)
+        case .touchMode: InputModeButton(session: session)
         case .pinned(let command): pinnedKey(command, in: session.commandContext).id(command)
         }
     }
@@ -524,7 +537,7 @@ private struct FadesWhileTyping: ViewModifier {
 
     /// Progress and a warning stay as they are.
     private var mayFade: Bool {
-        !isVoiceOverOn && contrast != .increased && !session.transfers.hasActivity && !ComputerMenu.warns(session, isLaptopRow: true)
+        !isVoiceOverOn && contrast != .increased && !session.marksMoreWithTransfers && !session.marksMoreAsNotSecure
     }
 
     func body(content: Content) -> some View {
@@ -564,6 +577,23 @@ private extension EnvironmentValues {
     @Entry var toolbarMotion: ToolbarMotion?
 }
 
+extension EnvironmentValues {
+    /// Of a button along the toolbar, less than its height on the narrowest phones.
+    @Entry var toolbarButtonLength = ToolbarPlan.button
+}
+
+/// A button's place along the toolbar.
+private struct ToolbarSlot: ViewModifier {
+    let vertical: Bool
+    @Environment(\.toolbarButtonLength) private var length
+
+    func body(content: Content) -> some View {
+        content
+            .frame(width: vertical ? ToolbarPlan.button : length, height: vertical ? length : ToolbarPlan.button)
+            .contentShape(.rect)
+    }
+}
+
 private struct ToolbarPosition: ViewModifier {
     let button: ToolbarButton
     @Environment(\.toolbarMotion) private var motion
@@ -578,6 +608,8 @@ private struct ToolbarPosition: ViewModifier {
 }
 
 extension View {
+    func toolbarSlot(vertical: Bool) -> some View { modifier(ToolbarSlot(vertical: vertical)) }
+
     func toolbarPosition(_ button: ToolbarButton) -> some View {
         modifier(ToolbarPosition(button: button))
     }
@@ -635,13 +667,14 @@ private struct Tracked<Content: View>: View {
 }
 
 private struct ZoneDivider: View {
-    var vertical = false
+    let length: CGFloat
+    let vertical: Bool
 
     var body: some View {
         Rectangle()
             .fill(Color.primary.opacity(0.32))
             .frame(width: vertical ? 18 : 1, height: vertical ? 1 : 18)
-            .frame(width: vertical ? ToolbarPlan.button : ToolbarPlan.divider, height: vertical ? ToolbarPlan.divider : ToolbarPlan.button)
+            .frame(width: vertical ? ToolbarPlan.button : length, height: vertical ? length : ToolbarPlan.button)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }
@@ -649,191 +682,33 @@ private struct ZoneDivider: View {
 
 private struct InputModeButton: View {
     let session: SessionModel
-    let inMenu: Bool
 
     private let command = SessionCommand.toggleInputMode
 
     var body: some View {
         let direct = session.isOn(command)
         let symbol = command.systemImage(isOn: direct) ?? ""
-        Group {
-            if inMenu {
-                Button(command.title, systemImage: symbol) { session.run(command) }
-            } else {
-                Button { session.run(command) } label: { ControlStripGlyph(systemImage: symbol) }
-                    .buttonStyle(StripButtonStyle())
-                    .accessibilityLabel(command.title)
-                    .accessibilityShowsLargeContentViewer { Label(command.title, systemImage: symbol) }
-            }
-        }
-        .accessibilityValue(direct ? "Direct Input" : "Trackpad")
-        .accessibilityHint("Switches between touching the screen directly and using it as a trackpad")
-        .accessibilityIdentifier(command.identifier() ?? "")
-        .disabled(!SessionCommandCatalog.isEnabled(command, in: session.commandContext))
+        Button { session.run(command) } label: { ControlStripGlyph(systemImage: symbol) }
+            .buttonStyle(StripButtonStyle())
+            .accessibilityLabel(command.title)
+            .accessibilityShowsLargeContentViewer { Label(command.title, systemImage: symbol) }
+            .accessibilityValue(direct ? "Direct Input" : "Trackpad")
+            .accessibilityHint("Switches between touching the screen directly and using it as a trackpad")
+            .accessibilityIdentifier(command.identifier() ?? "")
+            .disabled(!SessionCommandCatalog.isEnabled(command, in: session.commandContext))
     }
 }
 
-/// More, shared by the toolbar, the laptop row and the bar attached to the iOS keyboard.
-/// What it holds comes from ``SessionCommandCatalog/moreMenu(_:in:)``.
-struct SessionMoreMenu: View {
+/// How the session is connected, for a toolbar that keeps this while it is collapsed.
+private struct ConnectionButton: View {
     let session: SessionModel
-    /// What the toolbar it is on shows. The keys row has none.
-    var plan: ToolbarPlan?
 
     var body: some View {
-        let context = session.commandContext
-        StripMenu(title: String(localized: "More"), systemImage: "ellipsis") {
-            ForEach(SessionCommandCatalog.moreMenu(plan, in: context)) { group in
-                switch group.kind {
-                case .inline:
-                    items(group.commands, in: context)
-                case .section(let title?):
-                    Section(title) { items(group.commands, in: context) }
-                case .section(nil):
-                    Section { items(group.commands, in: context) }
-                }
-            }
+        StripMenu(title: session.title, systemImage: session.marksMoreAsNotSecure ? "lock.open.fill" : SessionCommand.connection.systemImage ?? "") {
+            SessionConnectionMenu(session: session)
         }
-        .accessibilityIdentifier("more-menu")
-    }
-
-    private func items(_ commands: [SessionCommand], in context: SessionCommandContext) -> some View {
-        ForEach(commands, id: \.self) { command in
-            SessionMenuItem(session: session, command: command, context: context, plan: plan)
-        }
-    }
-}
-
-/// One of the catalog's commands as an item of More.
-private struct SessionMenuItem: View {
-    let session: SessionModel
-    let command: SessionCommand
-    let context: SessionCommandContext
-    let plan: ToolbarPlan?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        let isOn = session.isOn(command)
-        let enabled = SessionCommandCatalog.isEnabled(command, in: context)
-        let title = command.title(isOn: isOn)
-        let symbol = command.systemImage(isOn: isOn, on: context.desktop) ?? ""
-        switch command {
-        case .accessoryPage:
-            Button(title) { session.run(command) }
-        case .toggleInputMode:
-            InputModeButton(session: session, inMenu: true)
-        case .paste:
-            // Only on the keys row, which has the clipboard beside this.
-            Menu("Paste Password", systemImage: "key") { PastePasswordActions(session: session) }
-                .accessibilityIdentifier("paste-password-menu")
-        case .fullScreen:
-            Button(title, systemImage: symbol) { withAnimation(reduceMotion ? nil : .smooth) { _ = session.run(command) } }
-                .accessibilityIdentifier(command.identifier(isOn: isOn) ?? "")
-        case .pinnedKeys:
-            if let plan {
-                submenu(title, symbol, enabled: enabled) {
-                    ForEach(SessionCommandCatalog.foldedCommands(plan, in: context), id: \.self) { key in
-                        PinnedMenuItem(session: session, command: key)
-                        .accessibilityIdentifier(key.pinnedIdentifier)
-                    }
-                }
-                .accessibilityIdentifier(command.identifier() ?? "")
-            }
-        case .connection:
-            Menu(title, systemImage: symbol) { SessionConnectionDetails(session: session) }
-                .accessibilityIdentifier(command.identifier() ?? "")
-        case .pictureInPicture, .collapseControls, .desktopOnly, .files:
-            Button(title, systemImage: symbol) { session.run(command) }
-                .accessibilityIdentifier(command.identifier(isOn: isOn) ?? "")
-        case .dictate:
-            DictateButton(session: session)
-        case .composeText, .gestureGuide, .editToolbar:
-            Button(title, systemImage: symbol) { session.run(command) }
-                .disabled(!enabled)
-                .accessibilityIdentifier(command.identifier() ?? "")
-        case .showWindows, .showApps:
-            Toggle(isOn: binding(isOn)) { explained(title, Text("Uses SSH"), symbol) }
-                .accessibilityIdentifier(command.identifier() ?? "")
-        case .view:
-            Menu(title, systemImage: symbol) { SessionViewMenu(session: session, includesZoom: SessionCommandCatalog.viewMenuIncludesZoom(plan)) }
-                .accessibilityIdentifier(command.identifier() ?? "")
-        case .quality:
-            QualityPicker(session: session).pickerStyle(.menu)
-                .accessibilityIdentifier(command.identifier() ?? "")
-        case .highDynamicRange:
-            // Screen Sharing's symbol for the same setting. Off and disabled where HDR cannot
-            // happen; the choice itself is kept for when it can.
-            Toggle(title, systemImage: symbol, isOn: binding(isOn))
-                .disabled(!enabled)
-                .accessibilityIdentifier(command.identifier() ?? "")
-        case .mute:
-            Toggle(title, systemImage: command.systemImage ?? "", isOn: binding(isOn))
-                .accessibilityIdentifier(command.identifier() ?? "")
-        case .desktopPage:
-            Toggle(title, systemImage: symbol, isOn: binding(isOn))
-                .disabled(!enabled)
-                .accessibilityIdentifier(command.identifier() ?? "")
-        case .remoteAction:
-            Button(title, systemImage: symbol) { session.run(command) }
-                .disabled(!enabled)
-        case .curtain:
-            curtainControl
-        case .keyboardShortcuts:
-            submenu(title, symbol, enabled: enabled) {
-                let desktop = session.commandContext.desktop
-                ForEach(SessionCommandCatalog.keyboardShortcuts(for: desktop)) { group in
-                    if case .section(let title?) = group.kind {
-                        Section(title) {
-                            ForEach(group.commands, id: \.self) { shortcut in
-                                Button(shortcut.shortcutTitle(on: desktop)) { session.run(shortcut) }
-                            }
-                        }
-                    }
-                }
-            }
-        case .disconnect:
-            Button(title, systemImage: symbol, role: .destructive) { session.run(command) }
-        case .inputPanel, .zoom, .key, .modifier, .omarchy, .shortcut, .recorded:
-            EmptyView()
-        }
-    }
-
-    /// A toggle's state, which running the command turns over.
-    private func binding(_ isOn: Bool) -> Binding<Bool> {
-        Binding(get: { isOn }, set: { if $0 != session.isOn(command) { session.run(command) } })
-    }
-
-    /// Curtain mode hides the computer's own screen.
-    @ViewBuilder
-    private var curtainControl: some View {
-        switch session.features.curtain {
-        case .available:
-            Toggle(command.title, systemImage: command.systemImage ?? "", isOn: binding(session.isOn(command)))
-                .accessibilityIdentifier(command.identifier() ?? "")
-        case .unavailable(.notSupportedByBackend):
-            EmptyView()
-        case .unavailable(let reason):
-            Button {} label: { explained(command.title, Text(reason.explanation), command.systemImage ?? "") }
-                .disabled(true)
-        }
-    }
-
-    /// A menu shows the second text as a subtitle, which wraps, though not one inside a `Label`.
-    @ViewBuilder
-    private func explained(_ title: String, _ explanation: Text, _ symbol: String) -> some View {
-        Text(title)
-        explanation
-        Image(systemName: symbol)
-    }
-
-    /// iOS doesn't dim a menu inside a menu. One that cannot be opened is a button, which it dims.
-    @ViewBuilder
-    private func submenu(_ title: String, _ symbol: String, enabled: Bool, @ViewBuilder content: () -> some View) -> some View {
-        if enabled {
-            Menu(title, systemImage: symbol, content: content)
-        } else {
-            Button(title, systemImage: symbol) {}.disabled(true)
-        }
+        .accessibilityValue(session.statusLine)
+        .accessibilityIdentifier("connection-menu")
     }
 }
 
@@ -854,11 +729,15 @@ struct StripMenu<Content: View>: View {
 struct QualityPicker: View {
     let session: SessionModel
 
+    static func title(of preset: QualityPreset) -> String {
+        preset == .adaptive ? String(localized: "Adaptive Quality") : String(localized: "Full Quality")
+    }
+
     var body: some View {
         let command = SessionCommand.quality
         Picker(command.title, systemImage: command.systemImage ?? "", selection: Binding(get: { session.quality }, set: { session.setQuality($0) })) {
             ForEach(session.features.qualityPresets, id: \.self) { preset in
-                Text(preset == .adaptive ? "Adaptive Quality" : "Full Quality").tag(preset)
+                Text(Self.title(of: preset)).tag(preset)
             }
         }
     }
@@ -941,6 +820,16 @@ struct StripTransferIndicator: View {
     var body: some View {
         if let activity = session.transfers.activity {
             TransferIndicator(activity: activity) { session.setFilesPresented(true) }
+        } else if session.controls.hasUnreviewedTransferFailure {
+            Button { session.setFilesPresented(true) } label: {
+                Image(systemName: "exclamationmark.circle").font(.system(size: 22, weight: .medium)).foregroundStyle(.yellow).controlStripTarget()
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("File Transfers")
+            .accessibilityValue("Transfer failed")
+            .accessibilityHint("Opens Files")
+            .accessibilityShowsLargeContentViewer { Label("Transfer failed", systemImage: "exclamationmark.circle") }
+            .accessibilityIdentifier("transfer-indicator")
         }
     }
 }
@@ -959,7 +848,7 @@ struct ControlStripGlyph: View {
 extension View {
     /// Dark enough for white glyphs, even over a white window on the remote desktop.
     fileprivate func toolbarGlass(isOn: Bool) -> some View {
-        glassEffect(isOn ? .regular.tint(.black.opacity(0.4)) : .identity, in: .capsule)
+        modifier(ToolbarGlass(isOn: isOn))
             .contentShape(isOn ? AnyShape(.capsule) : AnyShape(.rect(cornerRadius: KeyTone.cornerRadius + 4)))
     }
 
@@ -968,5 +857,17 @@ extension View {
     func controlStripTarget() -> some View {
         frame(minWidth: 36, idealWidth: 44, maxWidth: 44, minHeight: 36, idealHeight: 44, maxHeight: 44)
             .contentShape(.rect)
+    }
+}
+
+/// Or an opaque surface, for those who asked for less transparency.
+private struct ToolbarGlass: ViewModifier {
+    let isOn: Bool
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    func body(content: Content) -> some View {
+        content
+            .background { if isOn, reduceTransparency { Capsule().fill(Color(white: 0.13)).overlay { Capsule().strokeBorder(.white.opacity(0.25)) } } }
+            .glassEffect(isOn && !reduceTransparency ? .regular.tint(.black.opacity(0.4)) : .identity, in: .capsule)
     }
 }

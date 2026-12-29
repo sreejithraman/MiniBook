@@ -12,38 +12,44 @@ struct SSHStartupBar: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             // Over glass and whatever picture is behind it, so nothing here is dimmed.
-            Label {
-                Text(message).fixedSize(horizontal: false, vertical: true)
-            } icon: {
-                Image(systemName: startup.problem == nil ? "terminal.fill" : "exclamationmark.circle.fill")
-                    .foregroundStyle(startup.problem == nil ? .blue : .yellow)
+            FloatingWords(id: message) {
+                Label {
+                    Text(message).fixedSize(horizontal: false, vertical: true)
+                } icon: {
+                    Image(systemName: startup.problem == nil ? "terminal.fill" : "exclamationmark.circle.fill")
+                        .foregroundStyle(startup.problem == nil ? .white : .yellow)
+                }
+                .font(.footnote)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("ssh-startup-message")
             }
-            .font(.footnote)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("ssh-startup-message")
             HStack(spacing: 10) {
                 if session.isOpeningWindows {
                     ProgressView()
                         .accessibilityLabel("Connecting…")
                 }
                 Spacer(minLength: 0)
-                Button("Cancel", role: .cancel) { session.cancelSSHStartup() }
-                    .buttonStyle(.bordered)
-                    .accessibilityIdentifier("ssh-startup-cancel")
-                Button(startup.problem == nil ? "Connect" : "Try Again") { session.connectAfterSSHStartup() }
-                    .buttonStyle(.borderedProminent).tint(.prominentFill)
-                    .disabled(session.isOpeningWindows)
-                    .accessibilityIdentifier("ssh-startup-connect")
+                ActionButtons(spacing: 10) {
+                    Button(startup.problem == nil ? "Connect" : "Try Again") { session.connectAfterSSHStartup() }
+                        .buttonStyle(.action(.primary))
+                        .disabled(session.isOpeningWindows)
+                        .accessibilityIdentifier("ssh-startup-connect")
+                    Button("Cancel", role: .cancel) { session.cancelSSHStartup() }
+                        .buttonStyle(.action(.secondary))
+                        .accessibilityIdentifier("ssh-startup-cancel")
+                }
             }
             .font(.subheadline.weight(.semibold))
+            .controlSize(.large)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
         .frame(maxWidth: 520)
         // Larger, it would leave nothing of the terminal to read.
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-        .glassEffect(.regular, in: .rect(cornerRadius: 22))
+        // Dark enough for small white words over a bright desktop.
+        .glassEffect(.regular.tint(.black.opacity(0.4)), in: .rect(cornerRadius: 16))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("ssh-startup")
         .onChange(of: message, initial: true) {

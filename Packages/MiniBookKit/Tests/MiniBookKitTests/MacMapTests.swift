@@ -241,8 +241,14 @@ private let mapsEverySpace = MacSpacesScript.source != nil
         #expect(followed() == "D1")
         model.setExternalDisplayMode(.dual)
         #expect(model.externalDisplay?.id == displays[0].id && followed() == "D1")
+        // The pointer is not on the monitor before that shows its new display.
         model.uiState.pointerDisplay = displays[0].id
-        #expect(model.pointerDisplay?.id == displays[0].id && followed() == "D0")
+        #expect(model.pointerDisplay?.id == displays[1].id && followed() == "D1")
+        try await waitUntil {
+            model.uiState.pointerDisplay = displays[0].id
+            return model.pointerDisplay?.id == displays[0].id
+        }
+        #expect(followed() == "D0")
         model.externalScreenDisconnected()
         #expect(followed() == "D1")
         // Not one the Mac tells of: the first, as before there was one to follow.
@@ -725,6 +731,28 @@ private let mapsEverySpace = MacSpacesScript.source != nil
         try await waitUntil { asked >= 2 && desk.destination == nil }
         try await settle()
         #expect(scripted.current.displays[0].current == (isEnded ? 1 : 3) && presses == (isEnded ? 0 : 2))
+    }
+
+    /// One that begins between two of them, with the Mac too slow to have followed the first: it is not pressed again.
+    @Test(.enabled(if: mapsEverySpace)) func aPasteOnTheWayDoublesNoStep() async throws {
+        let scripted = ScriptedMac(Self.mac())
+        let desk = await desk(scripted)
+        await desk.lookAtMap()
+        var held = 0, presses = 0
+        desk.areKeysHeldUp = {
+            guard presses == 1, held < 2 else { return false }
+            held += 1
+            return true
+        }
+        press(on: desk) { step in
+            presses += 1
+            guard presses > 1 else { return }
+            if presses == 2 { scripted.press(step) }
+            scripted.press(step)
+        }
+        desk.go(to: 3)
+        try await waitUntil { desk.destination == nil }
+        #expect(held == 2 && presses == 2 && scripted.current.displays[0].current == 3)
     }
 
     /// A trip that ended left the pointer on its way to the other display.

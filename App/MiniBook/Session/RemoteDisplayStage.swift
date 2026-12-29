@@ -18,7 +18,17 @@ struct RemoteDisplayStage: View {
     @Environment(\.launchOptions) private var launchOptions
     @Environment(\.foldContext) private var fold
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hasPlacedControls = false
+    /// A password has just been typed for the person, who has yet to press Return.
+    @State private var passwordAwaitingReturn: Int?
+
+    /// A notice or offer slides in from its edge, or with Reduce Motion fades in where it stays.
+    private func arrival(from edge: Edge) -> AnyTransition {
+        reduceMotion ? .opacity.animation(.easeOut(duration: 0.2)) : .move(edge: edge).combined(with: .opacity)
+    }
+    /// What is already there moves over for it at once with Reduce Motion.
+    private var arrivalAnimation: Animation? { reduceMotion ? nil : .snappy }
 
     private struct Metrics: Equatable {
         var size: CGSize
@@ -47,6 +57,12 @@ struct RemoteDisplayStage: View {
         let ui = session.uiState
         guard ui.isKeyboardRequested else { return ui.bottomObstruction }
         return max(ui.bottomObstruction, safe.bottom + KeyboardAccessoryView.height)
+    }
+
+    /// How much of a view this wide is the fold and the pane after it, where a trackpad would be.
+    private func paneClearance(width: CGFloat) -> CGFloat {
+        guard fold.pose == .book, let division = fold.division else { return 0 }
+        return max(0, layoutDirection == .leftToRight ? width - division.minX : division.maxX)
     }
 
     /// The column beyond the desktop, or the trackpad beside it, where the toolbar can be. `nil` if there is
@@ -96,6 +112,37 @@ struct RemoteDisplayStage: View {
         return strip.fittedInsets(in: size, preserving: fit)
     }
 
+    /// What is said at the top of the picture, and what the person can do about a locked screen.
+    @ViewBuilder
+    private func notices(_ banner: SessionBanner?) -> some View {
+        let unlockOffer = session.unlockOffer
+        let awaitsReturn = passwordAwaitingReturn != nil && session.isReturnAwaited
+        VStack(spacing: 8) {
+            if session.fileDrags.remoteDrag == nil {
+                // Above any notice: it is what the person is doing now.
+                if let dictation = session.dictation {
+                    DictationBar(session: session, state: dictation).layoutPriority(1)
+                }
+                if let banner {
+                    SessionBannerView(banner: banner, onHold: { session.setBannerHeld($0, for: banner.id) }) { session.dismissBanner() }
+                        .transition(arrival(from: .top))
+                }
+                if let unlockOffer {
+                    UnlockControl(session: session, offer: unlockOffer).layoutPriority(1)
+                        .transition(arrival(from: .top))
+                } else if session.isWaitingToTypePassword {
+                    PasswordWait(isMac: !session.callsCommandSuper).layoutPriority(1).transition(.opacity)
+                } else if awaitsReturn {
+                    PasswordTyped().layoutPriority(1).transition(.opacity)
+                }
+            }
+        }
+        .environment(\.colorScheme, .dark)
+        .animation(arrivalAnimation, value: unlockOffer)
+        .animation(arrivalAnimation, value: session.isWaitingToTypePassword)
+        .animation(arrivalAnimation, value: awaitsReturn)
+    }
+
     var body: some View {
         VerticalBarEdgeReader { edge in
             stage(barEdge: edge)
@@ -111,6 +158,8 @@ struct RemoteDisplayStage: View {
             )
             let input = session.uiState.inputInsets
             let sideDeck = session.shownDeckSurface == nil ? 0 : max(0, max(input.left, input.right) - insets.trailing)
+            // Folded like a book, words and buttons keep to the desktop's pane, clear of the fold.
+            let sideClearance = max(sideDeck, paneClearance(width: proxy.size.width))
             let safe = ViewInsets(insets, layoutDirection: layoutDirection)
                 .union(ViewInsets(left: input.left, right: input.right))
             let column = column(in: size, insets: insets)
@@ -133,13 +182,14 @@ struct RemoteDisplayStage: View {
                 InputCapture(
                     session: session,
                     surface: .stage,
-                    takesKeyboard: session.phase == .connected && session.prompts.pending == nil
-                        && !session.uiState.isPasswordEntryPresented && session.uiState.presentedTool == nil,
+                    takesKeyboard: session.phase == .connected && !session.isShowingEarlierPicture && session.prompts.pending == nil
+                        && !session.uiState.isPasswordEntryPresented && session.uiState.presentedTool == nil
+                        && !session.uiState.isFilesPresented,
                     showsKeyboard: session.uiState.isKeyboardRequested,
                     showsTrackpad: session.uiState.isTrackpadInKeyboard,
                     accessibilityLabel: String(localized: "Remote Display, \(session.selectedDisplay?.name ?? session.title)"),
                     accessibilityHint: session.computer.isDemo
-                        ? String(localized: "Try clicking, scrolling with two fingers, pressing Command-C and typing a few words. Choose Disconnect in More to leave the demo.")
+                        ? String(localized: "Try clicking, scrolling with two fingers, pressing Command-C and typing a few words, in any order. Choose Done, or End Demo in More, to leave.")
                         : "",
                     reportsDiagnostics: launchOptions.reportsDiagnostics
                 )
@@ -149,6 +199,7 @@ struct RemoteDisplayStage: View {
                     Color.clear
                         .frame(width: picture.width, height: picture.height)
                         .accessibilityElement()
+                        .accessibilityLabel("Desktop")
                         .accessibilityIdentifier("remote-picture")
                         .accessibilityHidden(false)
                         .allowsHitTesting(false)
@@ -203,58 +254,62 @@ struct RemoteDisplayStage: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                 .ignoresSafeArea(ignoredRegions, edges: ignoredEdges)
             }
-            // A terminal's text starts at the top, and is what the user has to read meanwhile.
-            .overlay(alignment: .bottom) {
-                Group {
-                    if let startup = session.sshStartup, !session.uiState.isPasswordEntryPresented {
-                        SSHStartupBar(session: session, startup: startup)
-                            .padding(.leading, (layoutDirection == .leftToRight ? controls.left : controls.right) + 16)
-                            .padding(.trailing, max(layoutDirection == .leftToRight ? controls.right : controls.left, sideDeck) + 16)
-                            .padding(.bottom, controls.bottom + 8)
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                .ignoresSafeArea(ignoredRegions, edges: ignoredEdges)
-                .animation(.snappy, value: session.sshStartup)
+            .overlay {
+                StageStatus(session: session, trailingClearance: sideClearance - sideDeck)
+                    .padding(.trailing, sideDeck)
             }
             .overlay {
-                StageStatus(session: session)
-                    .padding(.trailing, sideDeck)
-            }
-            .overlay(alignment: .top) {
+                let ui = session.uiState
+                let edge = isDocked || ui.isPasswordEntryPresented || ui.usesKeyboardToolbar || strip.isInColumn ? nil : strip.edge
+                // Room for a toolbar at a side. Past the fold it takes none from the desktop's pane.
+                let isLeftToRight = layoutDirection == .leftToRight
+                let leading: CGFloat = edge == (isLeftToRight ? .left : .right) ? 60 : 16
+                let trailing = sideClearance + (edge == (isLeftToRight ? .right : .left) && sideClearance == sideDeck ? 60 : 16)
+                let top = max(edge == .top ? strip.frame.maxY - safe.top + 8 : 8, ui.isWindowed ? 44 : 8)
+                let bottom = max(0, controls.bottom - insets.bottom) + 8
+                let startup = ui.isPasswordEntryPresented ? nil : session.sshStartup
                 // The drop well has the top of the picture while files are dragged there.
-                if session.fileDrags.remoteDrag == nil {
-                    let ui = session.uiState
-                    let edge = isDocked || ui.isPasswordEntryPresented || ui.usesKeyboardToolbar || strip.isInColumn ? nil : strip.edge
-                    let top = edge == .top ? strip.frame.maxY - safe.top + 8 : 8
-                    let unlockOffer = session.unlockOffer
-                    VStack(spacing: 8) {
-                        // Above any notice: it is what the person is doing now.
-                        if let dictation = session.dictation {
-                            DictationBar(session: session, state: dictation)
-                        }
-                        if let banner = session.banner {
-                            SessionBannerView(banner: banner) { session.dismissBanner() }
-                        }
-                        if let unlockOffer {
-                            UnlockControl(session: session, offer: unlockOffer)
-                                .transition(.move(edge: .top).combined(with: .opacity))
-                        } else if session.isWaitingToTypePassword {
-                            PasswordWait(isMac: !session.callsCommandSuper).transition(.opacity)
-                        }
-                    }
-                    .padding(.horizontal, edge == .left || edge == .right ? 60 : 16)
-                    .padding(.trailing, sideDeck)
-                    .padding(.top, max(top, ui.isWindowed ? 44 : 8))
-                    .environment(\.colorScheme, .dark)
-                    .animation(.snappy, value: unlockOffer)
-                    .animation(.snappy, value: session.isWaitingToTypePassword)
-                    .onChange(of: session.loginPasswordsTyped) {
-                        AccessibilityNotification.Announcement(String(localized: "Password typed. Press Return to send it.")).post()
+                let banner = session.fileDrags.remoteDrag == nil ? session.banner : nil
+                // They share the room between the title and the controls, and scroll in what each gets of it.
+                // Where that is low and wide, such as on a phone on its side, they stand side by side.
+                let isBeside = startup != nil && banner != nil
+                    && proxy.size.height - top - bottom < 300 && proxy.size.width - leading - trailing >= 560
+                let layout = isBeside
+                    ? AnyLayout(HStackLayout(alignment: .bottom, spacing: 8)) : AnyLayout(VStackLayout(spacing: 8))
+                layout {
+                    notices(banner).frame(maxHeight: isBeside ? .infinity : nil, alignment: .top)
+                    if !isBeside { Spacer(minLength: 0).layoutPriority(-1) }
+                    // A terminal's text starts at the top, and is what the user has to read meanwhile.
+                    if let startup {
+                        SSHStartupBar(session: session, startup: startup)
+                            .transition(arrival(from: .bottom))
                     }
                 }
+                .padding(.leading, leading)
+                .padding(.trailing, trailing)
+                .padding(.top, top)
+                .padding(.bottom, bottom)
+                .frame(maxWidth: .infinity)
+                .animation(arrivalAnimation, value: startup)
+                .animation(arrivalAnimation, value: banner?.id)
             }
+            .onChange(of: session.banner?.id, initial: true) {
+                guard let words = session.takeBannerAnnouncement() else { return }
+                var text = AttributedString(words)
+                text.accessibilitySpeechAnnouncementPriority = .high
+                AccessibilityNotification.Announcement(text).post()
+            }
+            .onChange(of: session.loginPasswordsTyped) { _, count in
+                guard session.isReturnAwaited else { return }
+                AccessibilityNotification.Announcement(String(localized: "Password typed. Press Return to send it.")).post()
+                passwordAwaitingReturn = count
+            }
+            .task(id: passwordAwaitingReturn) {
+                guard passwordAwaitingReturn != nil else { return }
+                try? await Task.sleep(for: .seconds(6))
+                if !Task.isCancelled { passwordAwaitingReturn = nil }
+            }
+            .playsConnectionFeedback(of: session)
             .onChange(of: openColumn, initial: true) { _, new in session.setOpenColumn(new) }
             .onChange(of: metrics, initial: true) { _, new in
                 session.stageLayoutChanged(size: new.size, safeArea: new.insets, deviceScale: new.scale, toolbarInColumn: new.toolbarInColumn)
@@ -392,9 +447,22 @@ struct StagePaneProbe: ViewModifier {
 /// What is said over the remote display when it is not simply live.
 private struct StageStatus: View {
     let session: SessionModel
+    /// What is kept free of words and buttons. The picture is dimmed there all the same.
+    let trailingClearance: CGFloat
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
+    /// The computer's name, where the title bar that has it is hidden.
+    private var name: String? { session.uiState.showsFullScreen ? session.title : nil }
+
     var body: some View {
+        // The card fades away as the desktop becomes usable.
+        ZStack { status }
+            .animation(.easeOut(duration: 0.18), value: session.phase)
+            .animation(.easeOut(duration: 0.18), value: session.isShowingEarlierPicture)
+    }
+
+    @ViewBuilder
+    private var status: some View {
         switch session.phase {
         case .reconnecting where session.isResuming, .connected where session.isResuming:
             // Coming back after time away: the last picture stays clear until the new one arrives.
@@ -406,11 +474,31 @@ private struct StageStatus: View {
                 .allowsHitTesting(false)
                 .accessibilityLabel("Resuming")
                 .accessibilityIdentifier("session-resuming")
+                .padding(.trailing, trailingClearance)
+        case .reconnecting where session.isRecovering, .connected where session.isRecovering:
+            dimmed {
+                ProgressView().controlSize(.large)
+                heading(String(localized: "Reconnecting…"))
+                if session.phase == .connected {
+                    explanation(name.map { String(localized: "Waiting for a new picture from “\($0)”.") }
+                        ?? String(localized: "Waiting for the first picture"))
+                } else {
+                    explanation(name.map { String(localized: "The connection to “\($0)” was interrupted.") }
+                        ?? String(localized: "The network connection was interrupted."))
+                }
+                RecoveryActions {
+                    Button("Disconnect") { session.disconnect() }
+                        .buttonStyle(.action(.secondary))
+                }
+                .padding(.top, 8)
+            }
         case .connected where !session.hasFirstFrame:
             ProgressView()
                 .controlSize(.large)
                 .tint(.white)
                 .accessibilityLabel("Waiting for the first picture")
+                .padding(.trailing, trailingClearance)
+                .allowsHitTesting(false)
         case .connected where session.isDisplayReconfiguring:
             // A resize is in flight. The last frame stays up, slightly dimmed, until the new size
             // arrives; blanking would make every rotation flash.
@@ -421,6 +509,7 @@ private struct StageStatus: View {
                     .tint(.white)
                     .padding(14)
                     .background(.black.opacity(0.5), in: .circle)
+                    .padding(.trailing, trailingClearance)
             }
             .allowsHitTesting(false)
             .accessibilityElement()
@@ -438,95 +527,177 @@ private struct StageStatus: View {
             .padding()
             // Clear of the keyboard, and of the words in the middle when the picture is elsewhere.
             .padding(.bottom, session.uiState.bottomObstruction)
+            .padding(.trailing, trailingClearance)
             .frame(maxHeight: .infinity, alignment: session.externalDisplayMode == .externalOnly ? .top : .center)
-        case .reconnecting:
-            dimmed {
-                ProgressView().controlSize(.large)
-                Text("Reconnecting…").font(.headline).accessibilityAddTraits(.isHeader)
-                Text("The connection to “\(session.title)” was interrupted.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                Button("Disconnect") { session.disconnect() }
-                    .buttonStyle(.bordered)
-            }
         case .ended(let reason):
             dimmed {
-                Text(reason.title).font(.headline).multilineTextAlignment(.center).accessibilityAddTraits(.isHeader)
-                if !reason.message.isEmpty {
-                    Text(reason.message)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                }
-                ActionButtons {
+                heading(reason.title)
+                let message = reason.message(naming: name)
+                if !message.isEmpty { explanation(message) }
+                RecoveryActions {
                     Button("Reconnect") { session.reconnect() }
-                        .buttonStyle(.borderedProminent).tint(.prominentFill)
+                        .buttonStyle(.action(.primary))
                     Button("Close") { session.disconnect() }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.action(.secondary))
                 }
+                .padding(.top, 8)
             }
         default:
             EmptyView()
         }
     }
 
+    private func heading(_ text: String) -> some View {
+        Text(text)
+            .font(.headline)
+            .multilineTextAlignment(.center)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private func explanation(_ text: String) -> some View {
+        Text(text)
+            .font(.subheadline)
+            .foregroundStyle(Color.supportingText)
+            .multilineTextAlignment(.center)
+    }
+
     /// A card over the last frame, which stays visible but dimmed behind it. At the largest text
-    /// sizes the card is wider, and scrolls if its buttons would not fit on the screen otherwise.
+    /// sizes the card is wider, with narrower margins, and scrolls if its buttons would not fit on the
+    /// screen otherwise.
     private func dimmed(@ViewBuilder content: () -> some View) -> some View {
-        let card = VStack(spacing: 12) {
+        let isLarge = dynamicTypeSize.isAccessibilitySize
+        let card = VStack(spacing: 8) {
             content()
         }
-        .padding(24)
-        .frame(maxWidth: dynamicTypeSize.isAccessibilitySize ? 520 : 340)
+        .padding(.vertical, 24)
+        .padding(.horizontal, isLarge ? 8 : 24)
+        .frame(maxWidth: isLarge ? 520 : 340)
         return ZStack {
             Color.black.opacity(0.55).ignoresSafeArea()
             ScrollIfNeeded { card }
                 .background(.regularMaterial, in: .rect(cornerRadius: 24))
                 .clipShape(.rect(cornerRadius: 24))
-                .padding()
+                .padding(isLarge ? 8 : 16)
+                .padding(.trailing, trailingClearance)
                 .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("session-recovery")
         }
+        .transition(.opacity)
     }
 }
 
-/// A notice that floats over the session without stopping it.
+/// A notice that floats over the session without stopping it. It is said aloud by the stage, once.
+/// Its words scroll where there is no room for all of them; the way to dismiss it stays in place.
 struct SessionBannerView: View {
     let banner: SessionBanner
+    /// The person is touching or reading it, so it should not go away by itself.
+    var onHold: (Bool) -> Void = { _ in }
     var onDismiss: () -> Void
+    @GestureState private var isTouched = false
+    @State private var isHovered = false
+    /// Also while it glides on after the finger has left.
+    @State private var isScrolling = false
+    @AccessibilityFocusState private var isRead: Bool
+    @AccessibilityFocusState private var isDismissRead: Bool
+
+    /// VoiceOver has gone on to something outside the notice. Its own focus states may not hear of that where
+    /// the new place is UIKit's, such as the title.
+    @State private var isFocusElsewhere = false
+
+    private var isHeld: Bool { isTouched || isScrolling || isHovered || (isRead || isDismissRead) && !isFocusElsewhere }
+
+    private func focusMoved(to element: NSObject) {
+        let label = element.accessibilityLabel
+        isFocusElsewhere = label?.hasPrefix(banner.title) != true && label != String(localized: "Dismiss")
+        if isFocusElsewhere { isHovered = false }
+    }
+
+    private var symbol: String {
+        if banner.kind == .fallback { return "exclamationmark.triangle.fill" }
+        return banner.needsAttention ? "exclamationmark.circle.fill" : "info.circle.fill"
+    }
+
+    /// Over glass and whatever picture is behind it, so nothing here is dimmed.
+    private var words: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(banner.title).font(.subheadline.weight(.semibold))
+            if !banner.message.isEmpty {
+                Text(banner.message).font(.footnote)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .accessibilityFocused($isRead)
+    }
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            Image(systemName: banner.kind == .fallback ? "exclamationmark.triangle.fill" : "info.circle.fill")
-                .foregroundStyle(banner.kind == .fallback ? .yellow : .blue)
+            Image(systemName: symbol)
+                .foregroundStyle(banner.kind == .fallback || banner.needsAttention ? .yellow : .white)
                 .font(.title3)
                 .accessibilityHidden(true)
-            // Over glass and whatever picture is behind it, so nothing here is dimmed.
-            VStack(alignment: .leading, spacing: 2) {
-                Text(banner.title).font(.subheadline.weight(.semibold))
-                if !banner.message.isEmpty {
-                    Text(banner.message).font(.footnote)
-                }
+            FloatingWords(id: banner.id, isScrolling: $isScrolling) { words }
+            Button(action: onDismiss) {
+                Image(systemName: "xmark")
+                    .font(.footnote.weight(.semibold))
+                    .frame(width: 44, height: 44)
+                    .contentShape(.rect)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityElement(children: .combine)
-            Button("Dismiss", systemImage: "xmark", action: onDismiss)
-                .labelStyle(.iconOnly)
-                .buttonStyle(.plain)
-                .foregroundStyle(.primary)
-                .frame(minWidth: 28, minHeight: 28)
+            .buttonStyle(.plain)
+            .foregroundStyle(.primary)
+            .accessibilityLabel("Dismiss")
+            .accessibilityFocused($isDismissRead)
+            // The target reaches into the notice's margins; the symbol lines up with the title.
+            .padding(.vertical, -12)
+            .padding(.trailing, -12)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
         .frame(maxWidth: 520)
-        .glassEffect(.regular, in: .rect(cornerRadius: 22))
+        // Larger, it would leave nothing of the desktop.
+        .dynamicTypeSize(...DynamicTypeSize.accessibility3)
+        // Dark enough for small white words over a bright desktop.
+        .glassEffect(.regular.tint(.black.opacity(0.4)), in: .rect(cornerRadius: 16))
+        .contentShape(.rect(cornerRadius: 16))
+        .simultaneousGesture(DragGesture(minimumDistance: 0).updating($isTouched) { _, touched, _ in touched = true })
+        .onHover { isHovered = $0 }
+        .onReceive(NotificationCenter.default.publisher(for: UIAccessibility.elementFocusedNotification)) {
+            if let element = $0.userInfo?[UIAccessibility.focusedElementUserInfoKey] as? NSObject { focusMoved(to: element) }
+        }
+        .onChange(of: isHeld) { _, held in onHold(held) }
+        .onDisappear { onHold(false) }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("session-banner")
-        // A notice goes away by itself after a few seconds, so it is said aloud when it comes.
-        .onChange(of: banner.id, initial: true) {
-            var text = AttributedString([banner.title, banner.message].filter { !$0.isEmpty }.joined(separator: ". "))
-            text.accessibilitySpeechAnnouncementPriority = .high
-            AccessibilityNotification.Announcement(text).post()
+    }
+}
+
+/// Words in a panel that floats over the session. Where there is no room for all of them they scroll,
+/// each new text from its first line.
+struct FloatingWords<ID: Hashable, Content: View>: View {
+    let id: ID
+    var isScrolling: Binding<Bool> = .constant(false)
+    @ViewBuilder var content: Content
+    @State private var hasMore = false
+    @State private var position = ScrollPosition(edge: .top)
+
+    var body: some View {
+        ViewThatFits(in: .vertical) {
+            content
+            ScrollView { content }
+                .scrollPosition($position)
+                .scrollIndicatorsFlash(onAppear: true)
+                .scrollIndicatorsFlash(trigger: id)
+                .onScrollGeometryChange(for: Bool.self) { $0.visibleRect.maxY < $0.contentSize.height - 1 } action: { hasMore = $1 }
+                // It can end between two lines, as if that were all.
+                .mask {
+                    VStack(spacing: 0) {
+                        Color.black
+                        LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: hasMore ? 32 : 0)
+                    }
+                }
+                .onScrollPhaseChange { _, phase in isScrolling.wrappedValue = phase != .idle }
+                .onDisappear { isScrolling.wrappedValue = false }
         }
+        .onChange(of: id) { position.scrollTo(edge: .top) }
     }
 }

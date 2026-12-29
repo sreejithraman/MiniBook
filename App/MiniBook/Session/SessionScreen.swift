@@ -16,7 +16,13 @@ struct SessionScreen: View {
     let session: SessionModel
     @Environment(\.launchOptions) private var launchOptions
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.dynamicTypeSize) private var textSize
     @State private var haptics = GestureHaptics()
+    @State private var titlePanels = TitlePanelState<FilesMenu.Choice>()
+    @State private var titlePanelTaps = TitlePanelTaps()
+    @State private var filesEntry = FilesSheet.Entry.command
+    @State private var sender = FileSender()
 
     private var showsRemoteDisplay: Bool { session.phase.showsRemoteDisplay }
 
@@ -29,9 +35,9 @@ struct SessionScreen: View {
     }
     /// In landscape on a phone, showing the title and an input panel at once leaves very
     /// little height for the Mac. The title returns as soon as the panel closes.
-    private var hidesTitleBar: Bool {
-        let typing = verticalSizeClass == .compact && session.uiState.inputPanel != .hidden && session.acceptsInput
-        return showsRemoteDisplay && (session.uiState.showsFullScreen || typing)
+    private var hidesTitleBar: Bool { session.hidesTitleBar(isCompactHeight: verticalSizeClass == .compact) }
+    private var showsPanelsAsSheets: Bool {
+        textSize.isAccessibilitySize && (horizontalSizeClass == .compact || verticalSizeClass == .compact)
     }
     /// The user's full screen with the whole screen to itself: only then are the system's own
     /// overlays and gestures held back. A window has no clock or home indicator to hide, and its
@@ -41,11 +47,14 @@ struct SessionScreen: View {
     var body: some View {
         NavigationStack {
             content
+                .overlay {
+                    if titlePanels.isPresented, showsRemoteDisplay {
+                        TitlePanelShield { titlePanels.dismiss() }.ignoresSafeArea()
+                    }
+                }
                 .navigationTitle(session.title)
-                .navigationSubtitle(showsRemoteDisplay ? session.statusLine : "")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { toolbar }
-                .toolbarTitleMenu { SessionConnectionMenu(session: session) }
                 .toolbarVisibility(hidesTitleBar ? .hidden : .automatic, for: .navigationBar)
                 // The remote display's letterbox is black in either appearance; bars must read on it.
                 .toolbarColorScheme(showsRemoteDisplay ? .dark : nil, for: .navigationBar)
@@ -64,19 +73,42 @@ struct SessionScreen: View {
         }
         .background { TransferAnnouncer(session: session) }
 
-        .sheet(item: session.promptForSheet(inFiles: false)) { pending in
+        .titlePanelSheet(in: $titlePanels, isSheet: showsPanelsAsSheets, taps: titlePanelTaps, onClose: panelClosed) { panel($0) }
+        .sheet(item: afterPanels(session.promptForSheet(inFiles: false))) { pending in
             PromptSheet(pending: pending, broker: session.prompts, computerName: session.title)
-                .preferredColorScheme(userColorScheme)
+                .sessionSheetAppearance(userColorScheme, hidesStatusBar: ownsTheScreen)
         }
-        .sheet(item: Binding(get: { session.windowSetup }, set: { if $0 == nil { session.cancelWindowSetup() } })) { setup in
+        .sheet(item: afterPanels(Binding(get: { session.windowSetup }, set: { if $0 == nil { session.cancelWindowSetup() } }))) { setup in
             WindowSetupSheet(setup: setup, session: session)
-                .preferredColorScheme(userColorScheme)
+                .sessionSheetAppearance(userColorScheme, hidesStatusBar: ownsTheScreen)
         }
-        .sheet(isPresented: Binding(get: { session.uiState.isFilesPresented }, set: { session.setFilesPresented($0) })) {
-            FilesSheet(session: session)
-                .preferredColorScheme(userColorScheme)
+        .sheet(isPresented: Binding(get: { session.uiState.isFilesPresented && !titlePanels.isPresented }, set: { session.setFilesPresented($0) })) {
+            FilesSheet(session: session, entry: filesEntry)
+                .sessionSheetAppearance(userColorScheme, hidesStatusBar: ownsTheScreen)
         }
-        .sheet(item: Binding(get: { session.uiState.presentedTool }, set: { session.setPresentedTool($0) })) { tool in
+        // Known by the time Files is opened.
+        .task(id: session.files.transferRevision) { await session.files.resolveSendDestination() }
+        .picksFiles(for: sender, sendingWith: session.transfers)
+        .onChange(of: session.uiState.isFilesPresented) { _, isPresented in
+            if !isPresented { filesEntry = .command }
+        }
+        // Keys stay here from the panel to the sheet or the picker it leads to, and what that says of a file it cannot read.
+        .onChange(of: keepsKeysHere) { updateKeyGate() }
+        .task(id: titlePanelTaps.comingUp) {
+            guard titlePanelTaps.comingUp != nil, (try? await Task.sleep(for: .seconds(3))) != nil else { return }
+            // It never will. If it was closed meanwhile, nothing says that it has gone.
+            titlePanelTaps.giveUp()
+            if titlePanels.shown == nil { titlePanels.keepOnly([]) }
+        }
+        // A panel goes with the control it belongs to: the desktop or a display was lost, or the title is hidden.
+        .onChange(of: titleActions) { _, actions in
+            titlePanels.keepOnly(actions)
+            titlePanelTaps.keepOnly(actions)
+        }
+        .onChange(of: hasSheet) { _, hasSheet in
+            if hasSheet { titlePanels.close() }
+        }
+        .sheet(item: afterPanels(Binding(get: { session.uiState.presentedTool }, set: { session.setPresentedTool($0) }))) { tool in
             Group {
                 switch tool {
                 case .composeText: ComposeTextSheet(session: session)
@@ -84,10 +116,11 @@ struct SessionScreen: View {
                 case .toolbarEditor: ToolbarEditor(session: session)
                 }
             }
-            .preferredColorScheme(userColorScheme)
+            .sessionSheetAppearance(userColorScheme, hidesStatusBar: ownsTheScreen)
         }
         // Connection status changes on its own, so it is announced.
-        .onChange(of: spokenStatus) { _, status in
+        .onChange(of: session.spokenStatus) { _, status in
+            guard let status else { return }
             AccessibilityNotification.Announcement(status).post()
         }
         .onChange(of: session.phase == .connected, initial: true) { _, connected in
@@ -101,21 +134,15 @@ struct SessionScreen: View {
         }
         .onDisappear {
             UIApplication.shared.isIdleTimerDisabled = false
+            session.setLocalPanelOpen(false)
             // The session stays open behind the library: nothing may stay pressed meanwhile. (App
             // lifecycle events reach every session from `SessionLifecycle`.)
             session.releaseAllInput()
             session.captureThumbnail()
             ExternalDisplayController.shared.sessionDisappeared(session)
         }
-    }
-
-    private var spokenStatus: String {
-        switch session.phase {
-        case .connected: session.demoProgress ?? String(localized: "Connected")
-        case .ended(let reason): reason.title
-        case .failed(let failure): failure.title
-        default: session.statusLine
-        }
+        // Outside the sheets and the title's panels, which have the computer's colour too.
+        .environment(\.sessionAccent, session.accent)
     }
 
     @ViewBuilder
@@ -132,16 +159,92 @@ struct SessionScreen: View {
             } deck: {
                 InputDeck(session: session)
             }
-            .environment(\.sessionAccent, session.accent)
         case .closed:
             Color.black.ignoresSafeArea()
         }
+    }
+
+    // MARK: Title bar
+
+    @ToolbarContentBuilder
+    private var titleBar: some ToolbarContent {
+        if session.offersDisplays {
+            ToolbarItem(placement: .topBarLeading) {
+                DisplaysTitleButton(session: session) { openPanel(.displays) }
+                    .titlePanel(.displays, in: $titlePanels, isSheet: showsPanelsAsSheets, taps: titlePanelTaps, onSwitch: openPanel, onClose: panelClosed) { panel(.displays) }
+            }
+        }
+        ToolbarItem(placement: .principal) {
+            SessionTitle(session: session) { openPanel(.connection) }
+                .titlePanel(.connection, in: $titlePanels, isSheet: showsPanelsAsSheets, taps: titlePanelTaps, onSwitch: openPanel, onClose: panelClosed) { panel(.connection) }
+        }
+        ToolbarItem(placement: .topBarTrailing) {
+            FilesTitleButton(session: session) { openPanel(.files) }
+                .titlePanel(.files, in: $titlePanels, isSheet: showsPanelsAsSheets, taps: titlePanelTaps, onSwitch: openPanel, onClose: panelClosed) { panel(.files) }
+        }
+    }
+
+    @ViewBuilder
+    private func panel(_ action: SessionTitleAction) -> some View {
+        switch action {
+        case .displays: SessionDisplaysView(session: session) { titlePanels.close() }
+        case .connection: ConnectionDetailsView(session: session, statistics: session.statisticsSource)
+        case .files: FilesMenu(session: session) { titlePanels.close(choosing: $0) }
+        }
+    }
+
+    private var titleActions: Set<SessionTitleAction> { session.titleActions(isCompactHeight: verticalSizeClass == .compact) }
+
+    private func openPanel(_ action: SessionTitleAction) {
+        // The press can come after its control has gone, or a sheet has been asked for.
+        guard titleActions.contains(action), !hasSheet else { return }
+        // A press or drag under way ends. A locked modifier stays as it is.
+        session.cancelGestures()
+        titlePanels.open(action)
+        titlePanelTaps.open(action)
+        // Before the next key, which can come before the next update. Checked again then: the panel can have gone by that time.
+        updateKeyGate()
+        DispatchQueue.main.async { updateKeyGate() }
+    }
+
+    /// A question, a tool or Files, on screen or waiting for the title's panel to go.
+    private var hasSheet: Bool {
+        session.prompts.pending != nil || session.windowSetup != nil || session.uiState.isFilesPresented || session.uiState.presentedTool != nil
+    }
+
+    /// A sheet that is asked for while a panel is on screen would never come.
+    private func afterPanels<Item>(_ item: Binding<Item?>) -> Binding<Item?> {
+        Binding(get: { titlePanels.isPresented ? nil : item.wrappedValue }, set: { item.wrappedValue = $0 })
+    }
+
+    private var keepsKeysHere: Bool { titlePanels.isPresented || hasSheet || sender.isPresenting }
+
+    private func updateKeyGate() {
+        session.setLocalPanelOpen(keepsKeysHere) { titlePanels.dismiss() }
+    }
+
+    private func panelClosed(_ choice: FilesMenu.Choice?) {
+        guard let choice, showsRemoteDisplay else { return }
+        switch choice {
+        case .send(let destination): sender.pick(to: destination)
+        case .browse: openFiles(.browse)
+        case .signIn:
+            // The questions are asked over the sheet. Turning them down leaves the desktop as it is.
+            openFiles(.browse)
+            session.files.signIn()
+        }
+    }
+
+    private func openFiles(_ entry: FilesSheet.Entry) {
+        filesEntry = entry
+        session.setFilesPresented(true)
     }
 
     // MARK: Toolbar
 
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
+        if showsRemoteDisplay { titleBar }
         if session.phase == .connected {
             if session.computer.isDemo {
                 ToolbarItem(placement: .topBarLeading) {
@@ -169,7 +272,7 @@ struct SessionScreen: View {
     }
 }
 
-/// The title's menu belongs to the navigation bar or to the lower pane, depending on the fold.
+/// The menu of the computer's button on the toolbar.
 struct SessionConnectionMenu: View {
     let session: SessionModel
 

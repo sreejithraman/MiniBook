@@ -1418,6 +1418,84 @@ import Testing
         #expect(hasPasted && keys(session).count(where: { $0 == .rightArrow }) == 3 && scripted.current.displays[0].current == 4)
     }
 
+    /// A session on the first of four Spaces with a paste on its way to the Mac, and how often a trip has waited for it.
+    @MainActor private final class HeldPaste {
+        let model: SessionModel, session: SimulatedSession, scripted: ScriptedMac, sync = HeldClipboard(succeeds: true)
+        var waits = 0
+        init(_ model: SessionModel, _ session: SimulatedSession, _ scripted: ScriptedMac) { (self.model, self.session, self.scripted) = (model, session, scripted) }
+
+        /// Taps a Space, whose way is found but not begun while the paste holds up its keys.
+        func tap(_ space: MacMap.Space.ID) async throws {
+            let isHeldUp = model.macDesk.areKeysHeldUp
+            model.macDesk.areKeysHeldUp = { [weak self] in
+                guard isHeldUp?() == true else { return false }
+                self?.waits += 1
+                return true
+            }
+            model.goToSpace(space)
+            try await waitUntil { self.waits > 0 }
+            #expect(model.macDesk.destination == space)
+        }
+    }
+
+    private func heldPaste() async throws -> HeldPaste {
+        let scripted = ScriptedMac(.fourSpaces)
+        let (model, fixture, _) = try await showingApps { scripted.run($0) }
+        let paste = HeldPaste(model, fixture.backend.sessions[0], scripted)
+        scripted.play(on: paste.session)
+        model.macDesk.beginWatching()
+        try await waitUntil { model.macDesk.map != nil }
+        model.clipboard.connected(paste.sync, isEncrypted: true)
+        model.paste("Copied here", changeCount: nil)
+        try await waitUntil { paste.sync.isHoldingASend }
+        return paste
+    }
+
+    /// Typed before the tap, it is not what the person does after it, however late it comes.
+    @Test(.enabled(if: MacSpacesScript.source != nil)) func textAPasteHeldUpBeforeTheTapKeepsTheWay() async throws {
+        let paste = try await heldPaste(), model = paste.model, session = paste.session
+        defer { model.disconnect() }
+        model.insertText("rest")
+        try await paste.tap(3)
+        try await Task.sleep(for: MacDesk.busyPatience + .milliseconds(100))
+        #expect(!typed(session).contains("rest"))
+        paste.sync.finishSend()
+        try await waitUntil { model.macDesk.destination == nil }
+        #expect(typed(session) == "rest" && keys(session).count(where: { $0 == .rightArrow }) == 2)
+        #expect(paste.scripted.current.displays[0].current == 3 && model.banner == nil)
+    }
+
+    /// Pressed before the tap, it takes the Mac to another Space than the one the way was found from.
+    @Test(.enabled(if: MacSpacesScript.source != nil), arguments: [false, true])
+    func anArrowAPasteHeldUpBeforeTheTapStillLeadsThere(isClosed: Bool) async throws {
+        let paste = try await heldPaste(), model = paste.model, session = paste.session
+        defer { model.disconnect() }
+        model.perform(MacSpaceStep.next.shortcut)
+        try await paste.tap(3)
+        #expect(!keys(session).contains(.rightArrow))
+        if isClosed { model.macDesk.endWatching() }
+        paste.sync.finishSend()
+        try await waitUntil { model.macDesk.destination == nil }
+        // The Mac follows a moment later, also what would be one too many.
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(paste.scripted.current.displays[0].current == 3 && keys(session).count(where: { $0 == .rightArrow }) == 2)
+        #expect(model.banner == nil)
+    }
+
+    /// Given after the tap, it takes the place of the way also where a paste holds it up.
+    @Test(.enabled(if: MacSpacesScript.source != nil)) func anArrowAPasteHeldUpAfterTheTapEndsTheWay() async throws {
+        let paste = try await heldPaste(), model = paste.model, session = paste.session
+        defer { model.disconnect() }
+        try await paste.tap(4)
+        model.perform(MacSpaceStep.next.shortcut)
+        #expect(model.macDesk.destination == 4 && !keys(session).contains(.rightArrow))
+        paste.sync.finishSend()
+        try await waitUntil { model.macDesk.destination == nil }
+        try await Task.sleep(for: .milliseconds(600))
+        #expect(paste.scripted.current.displays[0].current == 2 && keys(session).count(where: { $0 == .rightArrow }) == 1)
+        #expect(model.banner == nil)
+    }
+
     @Test(.enabled(if: MacSpacesScript.source != nil)) func aSpaceThatIsNotReachedIsToldOf() async throws {
         let scripted = ScriptedMac(.twoDisplays)
         let (model, fixture, _) = try await showingApps { scripted.run($0) }

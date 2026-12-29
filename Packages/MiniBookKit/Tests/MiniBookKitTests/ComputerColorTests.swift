@@ -53,8 +53,22 @@ import Testing
         #expect(try setup.shown() == "#7daea3")
     }
 
+    /// Its card takes the colour of its theme once the library is back on screen, and keeps one that was chosen.
+    @Test func aCardFollowsItsComputersTheme() async throws {
+        let setup = try Setup()
+        let library = setup.library
+        #expect(library.items.first?.color == nil)
+        setup.tell("#7daea3")
+        library.reload()
+        #expect(library.items.first?.color?.hex == "#7daea3")
+        try await setup.choose(.graphite)
+        #expect(library.items.first?.color == ComputerColor.graphite.color)
+        try await setup.choose(nil)
+        #expect(library.items.first?.color?.hex == "#7daea3")
+    }
+
     @Test func withoutAColorOfItsOwnAComputerHasItsKinds() throws {
-        for (kind, color) in [(nil, .macBlue), (.macMini, .macBlue), (.omarchy, .omarchyGreen)] as [(ComputerKind?, DesktopColor)] {
+        for (kind, color) in [(nil, .neutral), (.macMini, .macBlue), (.omarchy, .omarchyGreen)] as [(ComputerKind?, DesktopColor)] {
             #expect(ComputerSummary(id: UUID(), name: "", kind: kind).color == color)
         }
     }
@@ -67,9 +81,9 @@ import Testing
         setup.fixture.repository.onChange { published.append(try? setup.shown()) }
         let editor = try #require(setup.library.editor(for: setup.id))
         editor.address = "elsewhere.local"
-        #expect(editor.automaticColor == .macBlue, "Automatic promises only what it will show")
+        #expect(editor.automaticColor == .neutral, "Automatic promises only what it will show")
         _ = try #require(await editor.save())
-        #expect(published.last == DesktopColor.macBlue.hex)
+        #expect(published.last == DesktopColor.neutral.hex)
         try await setup.choose(.pink)
         let moving = try #require(setup.library.editor(for: setup.id))
         moving.address = "third.local"
@@ -99,7 +113,7 @@ import Testing
         #expect(json["color"] == nil, "Automatic is stored as none, as before there was a choice")
         json["color"] = "teal"
         repository.save(try JSONDecoder().decode(ComputerConfiguration.self, from: JSONSerialization.data(withJSONObject: json)), now: Date())
-        #expect(try setup.shown() == DesktopColor.macBlue.hex)
+        #expect(try setup.shown() == DesktopColor.neutral.hex)
         let editor = try #require(setup.library.editor(for: setup.id))
         #expect(!editor.hasChanges)
         editor.configuration.name = "Renamed"

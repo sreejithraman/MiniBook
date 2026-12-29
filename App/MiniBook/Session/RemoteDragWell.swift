@@ -40,7 +40,7 @@ struct RemoteDragWell: View {
             Color.clear
             if let drag, let region = region {
                 Magnified(factor: magnification) {
-                    Well(drag: drag, isTargeted: session.fileDrags.isPointerOverDropWell)
+                    Well(drag: drag, accent: session.accent, isTargeted: session.fileDrags.isPointerOverDropWell)
                         .scaleEffect(magnification)
                 }
                 // For hit-testing the remote pointer. Only plain layout lies between here and the
@@ -100,6 +100,7 @@ private struct Magnified: Layout {
 
 private struct Well: View {
     let drag: RemoteFileDrag
+    let accent: SessionAccent
     let isTargeted: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -148,12 +149,15 @@ private struct Well: View {
         // Takes no touches, so no large content viewer; it grows with the text as far as its place
         // at the top of the picture allows.
         .dynamicTypeSize(...DynamicTypeSize.accessibility3)
-        .glassEffect(isTargeted ? .regular.tint(.prominentFill) : .regular, in: .rect(cornerRadius: 24))
-        // Dashed while waiting; solid and tinted while the pointer is over it, when letting go copies.
+        .foregroundStyle(isTargeted ? accent.glyph : .white)
+        .background { if isTargeted { RoundedRectangle(cornerRadius: 16).fill(accent.tile) } }
+        .glassEffect(isTargeted ? .identity : .regular.tint(.black.opacity(0.4)), in: .rect(cornerRadius: 16))
+        // Dashed while waiting; solid and in the computer's colour while the pointer is over it, when
+        // letting go copies.
         .overlay {
-            RoundedRectangle(cornerRadius: 24)
-                .strokeBorder(style: StrokeStyle(lineWidth: isTargeted ? 3 : 2, dash: isTargeted ? [] : [7, 5]))
-                .foregroundStyle(.white.opacity(isTargeted ? 0.9 : 0.55))
+            RoundedRectangle(cornerRadius: 16)
+                .strokeBorder(style: StrokeStyle(lineWidth: isTargeted ? 1.5 : 1, dash: isTargeted ? [] : [7, 5]))
+                .foregroundStyle(isTargeted ? accent.glyph : .white.opacity(0.55))
         }
         .scaleEffect(isTargeted && !reduceMotion ? 1.04 : 1)
         .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: isTargeted)

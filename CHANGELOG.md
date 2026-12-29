@@ -6,6 +6,54 @@ made from the section for its version, so write entries as plain text for tester
 
 ## 1.3.0
 
+- On an upright iPhone, Shift and Paste stay in place when you switch between keyboard and trackpad.
+  If you tap that Paste button and start typing, your keys wait for the paste. Finishing the paste
+  no longer clears a word you’re composing or repeats Tab after you lift your finger.
+  Opening Files or reconnecting cancels a paste that’s still loading. If the text can’t load,
+  typing resumes. The demo hides Paste from This Device.
+- If you slide on the Mac apps button during a paste, MiniBook asks you to try again after it finishes.
+- When MiniBook detects a lock, unlock or switch to or from a password field, it discards input
+  still waiting to be sent and asks you to check the field.
+- When you switch displays, MiniBook waits for a picture from the display you chose before sending
+  new input. If Dictate moves into Shortcuts, you can start dictation there.
+- If another window turns clipboard sharing off, Reset to Defaults warns you before turning it back on.
+  If a key or server changes while you’re confirming its removal, MiniBook keeps the new one.
+- Choosing a different SSH key type or storage option now protects your draft. You can’t change the
+  details while the key is being saved.
+- If you cancel while MiniBook is looking up the destination, it won’t send the file.
+  You can send files to an open folder once its contents have loaded.
+- Computers now show their own color and symbol, and a session opens from its computer's picture. Welcome,
+  the setup guides and the main buttons are clearer and stay within reach at large text sizes.
+- While a session is open, VoiceOver skips the list of computers behind it.
+- Tap the computer's name at the top of a session to see how it's connected. Switch displays and open Files
+  from there too. What you type while one of these is open stays on this device. Every transfer names the
+  folder it goes to, and you can choose another one. If that folder has changed since, nothing is sent and
+  MiniBook says so. If a transfer fails, a mark stays until you've looked. When Files is missing from
+  the title bar, Files & Transfers in More shows progress even if Files is pinned.
+- More now opens as a sheet, or beside its button on iPad, with Disconnect always in reach. It keeps your
+  place when you go back from Shortcuts or another screen. If the toolbar shows the magnifier, choose
+  More → Zoom Presets. Otherwise choose More → Zoom. With Show Apps on, Whole Window and
+  Window Width zoom to the window in front on your Mac. Desktop Only is now called Fit & Hide Controls.
+- The toolbar keeps Control, Option and Command, or Ctrl, Alt and Super for Omarchy. Tap one for the next
+  key. Shortcuts holds the pinned keys that don't fit, F1 to F12 and more keys. Tapping the desktop,
+  trackpad, Spaces or apps to close it no longer acts on the computer. On an iPhone held upright, Paste
+  has moved to More, and to the row above the keyboard while that's open.
+- Edit Toolbar now has a preview, a searchable list of keys to add, and a page for what stays when the
+  toolbar collapses.
+- With the iOS keyboard up on an iPhone, Escape, Tab, arrows, Shift and Paste sit between the toolbar
+  and the keyboard. Slide on the arrow key to press an arrow, or tap it for all four. The toolbar
+  preview follows the keyboard layout too.
+- MiniBook is better at remembering whether you had the keyboard or the trackpad open. If a mouse is
+  connected when a session opens, the trackpad starts hidden.
+- On a small iPhone, Full View opens the whole Apps or Workspaces page.
+- Signing in now shows which computer or server is asking, and keeps the user name you typed if the password
+  was wrong. If the SSH tunnel fails, you can agree to connect once without it. After a dropped connection,
+  nothing you type or tap reaches the computer until its new picture is there.
+- Controls and Gestures shows each gesture with a small picture. In the demo you can try each one straight
+  away.
+- A computer's settings are easier to scan, with SSH on its own page and problems explained next to the
+  field. Settings has Reset to Defaults. MiniBook names the computer, key or SSH server before you delete or
+  forget it.
 - On the Workspaces page, windows now have their apps' icons. Touch and hold a workspace to list its
   windows in a wider glass popover. A green checkmark shows the current window. Tap a window to go to
   it, or slide to it and let go. The highlight follows your finger.
@@ -16,6 +64,8 @@ made from the section for its version, so write entries as plain text for tester
   Keep Keyboard, pick another button such as Trackpad or a shortcut you recorded, or choose Nothing.
   The button slides into place and back unless Reduce Motion is on. With Scale to Fit, the desktop
   can now use the space behind the collapsed toolbar.
+- On a folded iPhone, connection messages stay clear of the fold. At large text sizes, long notices scroll
+  and no longer cover the SSH setup steps.
 - On an open iPhone Duo in full screen, the toolbar stays open in the column beside the camera.
   Drag it out or tap the four arrows to choose another edge, where you can collapse it. Drag it back
   to return it. With the iOS keyboard up, the desktop and the row of keys above it reach the edge too.
@@ -27,7 +77,7 @@ made from the section for its version, so write entries as plain text for tester
 - The row of keys above the iOS keyboard now has a backspace key, for when the trackpad is in the
   keyboard's place. Swipe along the row to find it.
 - What is on in the toolbar and on the keyboard is now marked in the app icon's colors: blue for a Mac,
-  green for an Omarchy desktop. Once MiniBook can see the computer's windows or apps over SSH, it uses
+  green for an Omarchy desktop and neutral for any other computer. Once MiniBook can see the computer's windows or apps over SSH, it uses
   the computer's own color instead: the accent of the Omarchy theme, or the Mac's accent color. The mark
   slides as you switch between the keyboard, trackpad and other pages, and a small dot shows what else is
   on. The app, Space or workspace you're on is marked the same way.
@@ -35,12 +85,15 @@ made from the section for its version, so write entries as plain text for tester
   that light up under your finger. Where a Mac's top row has its own keys, such as brightness, their F1
   to F12 names show only while fn is on. The toolbar no longer repeats what is right below it, such as
   esc and tab on the keyboard, and dims while you type. The hint on the trackpad goes away once you've
-  used it.
-- The Computers widget has a new look: each computer is a block of its own color, with its picture and
-  when you last used it. The colors are blue for a Mac and green for an Omarchy desktop until MiniBook
-  has seen the Mac's accent color or the Omarchy theme's. To choose one yourself, touch and hold the
-  computer in MiniBook, tap Edit, and pick it under Widget Color. Widgets you already have change by
-  themselves.
+  used it. The computer's own button has left the toolbar there: Disconnect is in More, and so is
+  Connection while the computer's name isn't at the top.
+- Hold an iPhone Duo like a book, and the trackpad opens on the half across from the desktop the first
+  time. If you hide it, it stays hidden.
+- The Computers widget has a new look: each computer is a block of its own color, with its picture and when
+  you last used it. The colors are blue for a Mac, green for an Omarchy desktop and gray for any other
+  computer until MiniBook has seen the Mac's accent color or the Omarchy theme's. To choose one yourself,
+  touch and hold the computer in MiniBook, tap Edit, open Appearance and pick it under Widget Color. Widgets
+  you already have change by themselves.
 - The Computers widget and the Connect control now let iOS hide your computers' names while your iPhone
   or iPad is locked. For the widget, this follows what you allow when locked in Settings, under Face ID &
   Passcode or Touch ID & Passcode.
@@ -53,7 +106,7 @@ made from the section for its version, so write entries as plain text for tester
 - If you connect to a Mac that's already locked, MiniBook now offers Unlock in more cases. Before, you
   often had to press a key first. It works if Remote Management is turned on in the Mac's Sharing
   settings, except in High Performance, and for most Macs whose apps you see on the Apps page while your
-  own account is on the screen. Otherwise, choose Login Password in the Paste button's menu.
+  own account is on the screen. Otherwise, choose Paste Password in More, then Login Password.
 - Fixed: the password that Unlock or Login Password types could arrive incomplete if your Mac's display
   was asleep or you had just connected. MiniBook now wakes the Mac first, which can take up to ten
   seconds, and shows Getting Your Mac Ready… meanwhile. Typing, tapping the desktop or switching displays
@@ -62,7 +115,7 @@ made from the section for its version, so write entries as plain text for tester
   in Files tap Sign In over SSH and then Turn On SSH. MiniBook shows Omarchy's own command, opens a
   terminal there and enters it. You press Return, type that computer's password and, once it's done, tap
   Connect. From then on, SSH there accepts only keys, no passwords. MiniBook adds a key for this device.
-- New help for sharing an Omarchy desktop with MiniBook: choose How to Set Up Omarchy in Computers.
+- New help for sharing an Omarchy desktop with MiniBook: choose Set Up Omarchy in Computers.
 - The Workspaces page now shows more of an Omarchy desktop. Tap “hidden” beside the number of the
   workspace you're on to list windows that are minimized or in the scratchpad, and tap one to bring it
   back. Each workspace shows how it arranges its windows, with the signs of Omarchy's own bar: a square
@@ -74,12 +127,11 @@ made from the section for its version, so write entries as plain text for tester
 - On an Omarchy desktop, you can add more buttons to the toolbar: Minimize Window, Change Layout,
   Scratchpad, Clipboard Manager, Screenshot and Lock Screen. Choose Edit Toolbar in More. Minimize Window
   needs Omarchy 4.6 or later with its dock turned on. On 4.5 it works only on floating workspaces.
-- On an Omarchy desktop, Keyboard Shortcuts in More, and in the menu bar of an iPad with a keyboard, now
+- On an Omarchy desktop, All Keyboard Shortcuts in More, and in the menu bar of an iPad with a keyboard, now
   lists Omarchy's own shortcuts, such as Keybindings, Clipboard Manager and Scratchpad, instead of a
   Mac's. There, in Edit Toolbar and in VoiceOver, keys have Omarchy's names: Ctrl, Alt, Super and Print.
 - On an Omarchy desktop, the modifier keys above the iOS keyboard and on the iPhone Duo's keyboard now
-  say ctrl, alt and super instead of showing a Mac's symbols. The toolbar's Keys button, which holds the
-  keys there's no room for, shows a keyboard instead of ⌘.
+  say ctrl, alt and super instead of showing a Mac's symbols.
 - On an Omarchy desktop, swiping with three fingers on the trackpad now does what it does on Omarchy
   4.6's own: right for the next workspace, left for the previous one, up for the console and down for the
   Omarchy menu. Before, it sent a Mac's shortcuts. The console needs Omarchy 4.5 or later.
@@ -100,8 +152,8 @@ made from the section for its version, so write entries as plain text for tester
 - Fixed: turning your device restarted the picture of an Omarchy desktop whose monitor can't change size,
   and could end the connection. Now the picture is only fitted to the new shape.
 - On an Omarchy desktop, the toolbar's Launcher button is now called Apps, as in Omarchy, with a grid
-  instead of a magnifying glass. The button that changes workspace no longer looks like the one for the
-  Workspaces page: it shows the workspace's number, or # until MiniBook knows it. On any computer, Zoom
+  instead of a magnifying glass. The button that changes workspace shows the workspace's number, or #
+  until MiniBook knows it. Tap it for the Workspaces page. On any computer, Zoom
   now has a plus in its magnifying glass, so it no longer looks like Spotlight.
 - Fixed: you couldn't connect to an Omarchy desktop that had locked and turned its display off. MiniBook
   now turns the display on and connects, if you connect through SSH or have used Show Windows with that
@@ -120,8 +172,8 @@ made from the section for its version, so write entries as plain text for tester
   C for ç. Works with most keyboard layouts in Latin letters, but not yet with punctuation.
 - Fixed: ⇧ in the bar above the iOS keyboard did nothing to letters, numbers and punctuation. Now it
   makes them capitals and symbols, as on a Mac keyboard.
-- The keys behind the toolbar's Keys button, such as Delete and the arrows, now repeat while you hold
-  them.
+- The keys behind the toolbar's Shortcuts button, such as Delete and the arrows, now repeat while you
+  hold them.
 - Fixed: a modifier could be lost when you typed quickly. A quick ⌘ with → in the bar above the iOS
   keyboard could send the arrow without ⌘, and on the Mac keyboard a modifier you tapped while another
   key was still down was forgotten.
@@ -156,7 +208,7 @@ made from the section for its version, so write entries as plain text for tester
   each time. MiniBook keeps them on your device, out of backups, and deletes them when you delete the
   Mac, change its address or turn Show Apps off.
 - The Mac's battery and Sleep are now on the Apps page also where there's only room for its row of keys.
-- More now has Applications, under On the Computer, which opens the Mac's Applications panel. In Edit
+- More now has Applications, under On the Mac, which opens the Mac's Applications panel. In Edit
   Toolbar you can put it on the toolbar too. On macOS 15 and earlier it should open Launchpad instead,
   but we haven't been able to try that. If you have such a Mac, let us know what it does.
 - On a Mac with two displays, the Spaces on the Apps page now follow the display you're looking at in
@@ -181,8 +233,8 @@ made from the section for its version, so write entries as plain text for tester
 - If a shortcut connects to a computer you've since deleted, it now asks you to choose one that's saved
   in MiniBook. Before, the question said only Computer.
 - In More, Show Apps and Show Windows now say that they use SSH, and Curtain Mode says why it isn't
-  available. For a computer set to View Only, Keyboard Shortcuts is dimmed there, like everything else
-  you can't use.
+  available. For a computer set to View Only, All Keyboard Shortcuts is dimmed there, like everything
+  else you can't use.
 - VoiceOver now tells you about every file that couldn't be sent or received. A second one that failed
   shortly after the first could go unsaid.
 

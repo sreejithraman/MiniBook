@@ -72,8 +72,7 @@ struct WindowSetupSheet: View {
             }
             .safeAreaBar(edge: .bottom) {
                 proceed
-                    .buttonStyle(.borderedProminent).tint(.prominentFill)
-                    .controlSize(.large)
+                    .buttonStyle(.action(.primary))
                     .padding(.horizontal, 20)
                     .padding(.bottom, 8)
             }

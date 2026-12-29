@@ -38,6 +38,7 @@ public final class DisplayRenderer: Sendable {
         /// The frames are HDR (PQ-encoded), and the layer is set up to show them so.
         var showsHDR = false
         var texturePath: TexturePath?
+        var frameSource: UUID?
         var frameTask: Task<Void, Never>?
         var cursorTask: Task<Void, Never>?
         /// Waiting for any frame; see ``frame(after:)``.
@@ -217,12 +218,7 @@ public final class DisplayRenderer: Sendable {
     /// screen stays there until the first new frame arrives.
     public func start(frames: FrameMailbox, cursor: AsyncStream<CursorState>?) {
         stop()
-        let frameTask = Task.detached(priority: .userInitiated) { [weak self] in
-            while let frame = await frames.next() {
-                guard !Task.isCancelled, let self else { return }
-                self.submit(frame)
-            }
-        }
+        let source = UUID()
         let cursorTask = cursor.map { stream in
             Task.detached(priority: .userInitiated) { [weak self] in
                 for await cursor in stream {
@@ -233,7 +229,13 @@ public final class DisplayRenderer: Sendable {
         }
         let replaced = state.withLock { state in
             defer {
-                state.frameTask = frameTask
+                state.frameSource = source
+                state.frameTask = Task.detached(priority: .userInitiated) { [weak self] in
+                    while let frame = await frames.next() {
+                        guard !Task.isCancelled, let self else { return }
+                        self.submit(frame, from: source)
+                    }
+                }
                 state.cursorTask = cursorTask
             }
             return (state.frameTask, state.cursorTask)
@@ -247,6 +249,7 @@ public final class DisplayRenderer: Sendable {
     public func stop() {
         let tasks = state.withLock { state in
             defer {
+                state.frameSource = nil
                 state.frameTask = nil
                 state.cursorTask = nil
             }
@@ -264,11 +267,17 @@ public final class DisplayRenderer: Sendable {
 
     /// Shows a frame directly, bypassing ``start(frames:cursor:)``.
     public func submit(_ frame: DisplayFrame) {
+        submit(frame, from: nil)
+    }
+
+    func submit(_ frame: DisplayFrame, from source: UUID?) {
         // Standard-mode frames are sRGB, High Performance frames Display P3, and HDR ones Display
         // P3 with PQ; the surface says which.
         let space = Imaging.colorSpace(of: frame.surface)
         let isHDR = Imaging.isPQ(frame.surface)
-        let (waiters, newSpace, newHDR): ([CheckedContinuation<Void, Never>], CGColorSpace?, Bool?) = state.withLock { state in
+        let update: ([CheckedContinuation<Void, Never>], CGColorSpace?, Bool?)? = state.withLock { state in
+            // stop() can run while the old task is preparing its last frame.
+            guard source == nil || source == state.frameSource else { return nil }
             state.inputs.frame = frame
             state.inputs.frameSerial &+= 1
             var changedSpace: CGColorSpace?
@@ -284,6 +293,7 @@ public final class DisplayRenderer: Sendable {
             defer { state.frameWaiters.removeAll() }
             return (Array(state.frameWaiters.values), changedSpace, changedHDR)
         }
+        guard let (waiters, newSpace, newHDR) = update else { return }
         if newSpace != nil || newHDR != nil {
             let box = layerBox
             let apply: @MainActor () -> Void = {

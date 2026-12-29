@@ -31,7 +31,13 @@ public protocol KnownHostsStore: HostKeyStore {
     /// Every remembered host, sorted by name and port.
     func all() async -> [KnownHost]
     func remove(host: String, port: UInt16) async
+    func remove(ifMatching host: KnownHost) async
     func removeAll() async
+}
+
+extension KnownHostsStore {
+    /// Stores without an atomic comparison must leave the entry in place.
+    public func remove(ifMatching host: KnownHost) async {}
 }
 
 private struct KnownHostsTable {
@@ -70,6 +76,10 @@ public actor InMemoryKnownHostsStore: KnownHostsStore {
     public func remember(_ key: KnownHostKey, for server: Endpoint) { table.remember(key, for: server, at: Date()) }
     public func all() -> [KnownHost] { table.sorted }
     public func remove(host: String, port: UInt16) { _ = table.remove(host: host, port: port) }
+    public func remove(ifMatching host: KnownHost) async {
+        guard table.hosts[host.id] == host else { return }
+        remove(host: host.host, port: host.port)
+    }
     public func removeAll() { table = KnownHostsTable() }
 }
 
@@ -138,6 +148,11 @@ public actor FileHostKeyStore: KnownHostsStore {
     public func remove(host: String, port: UInt16) {
         var table = loaded()
         if table.remove(host: host, port: port) { save(table) }
+    }
+
+    public func remove(ifMatching host: KnownHost) async {
+        guard loaded().hosts[host.id] == host else { return }
+        remove(host: host.host, port: host.port)
     }
 
     public func removeAll() {

@@ -173,7 +173,7 @@ struct DisplayWindowContent: View {
                     ContentUnavailableView(
                         "No Display to Show",
                         systemImage: "display.2",
-                        description: Text("Choose a display under View in the session.")
+                        description: Text("Choose a display from Displays in the session.")
                     )
                     .environment(\.colorScheme, .dark)
                 }

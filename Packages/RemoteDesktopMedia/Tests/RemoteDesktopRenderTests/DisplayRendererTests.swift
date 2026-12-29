@@ -562,6 +562,20 @@ struct CursorCompositionTests {
         renderer.stop()
     }
 
+    @Test func anInFlightSubmissionFromAnotherSourceCannotAdvanceTheFrame() async throws {
+        let renderer = DisplayRenderer()
+        defer { renderer.stop() }
+        renderer.submit(try makeFrame(width: 10, height: 10) { _, _ in .red })
+        let count = renderer.frameCount
+        let mailbox = FrameMailbox()
+        renderer.start(frames: mailbox, cursor: nil)
+        renderer.submit(try makeFrame(width: 30, height: 30) { _, _ in .green }, from: UUID())
+        #expect(renderer.frameCount == count && renderer.lastFramePixelSize == PixelSize(width: 10, height: 10))
+        mailbox.publish(try makeFrame(width: 20, height: 20) { _, _ in .blue })
+        #expect(await eventually { renderer.frameCount == count + 1 })
+        #expect(renderer.lastFramePixelSize == PixelSize(width: 20, height: 20))
+    }
+
     @Test func stopKeepsTheLastFrameAndStartReplacesTheSource() async throws {
         let renderer = DisplayRenderer()
         let first = FrameMailbox()

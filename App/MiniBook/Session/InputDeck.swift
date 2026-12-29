@@ -25,6 +25,7 @@ struct InputDeck: View {
     @GestureState private var widthBeforeDrag: Double?
 
     private var isDocked: Bool { fold.pose == .docked }
+    private var accessories: AccessoryDiscovery { .shared }
 
     var body: some View {
         let surface = isDocked ? session.uiState.deckSurface : session.shownDeckSurface
@@ -34,9 +35,8 @@ struct InputDeck: View {
             let bookFold = division.map { Double($0.minX)..<Double($0.maxX) }
             let width = DeckLayout.sidePanelWidth(in: size, bookFold: bookFold, preferred: session.uiState.sidePanelWidth,
                                                    showsMap: session.deckPage?.isAboveTrackpad == true).map { CGFloat($0) }
-            let height = width == nil ? CGFloat(DeckLayout.panelHeight(
-                availableHeight: size.height, showsMap: session.deckPage?.isAboveTrackpad == true
-            )) : nil
+            let showsMap = session.deckPage?.isAboveTrackpad == true
+            let height = width == nil ? CGFloat(panelHeight(in: proxy, showsMap: showsMap)) : nil
             let alignment: Alignment = width == nil ? .bottom : .trailing
             let overlap = EdgeInsets(top: 0, leading: 0, bottom: height.map { $0 + proxy.safeAreaInsets.bottom } ?? 0,
                                      trailing: width.map { $0 + (division?.width ?? 0) + proxy.safeAreaInsets.trailing } ?? 0)
@@ -67,11 +67,12 @@ struct InputDeck: View {
                     }
                     .background(Color(uiColor: .secondarySystemBackground))
                 } else if let surface {
-                    DeckPanel(session: session, surface: surface, reachesEdge: reach > 0, leavesColumn: hasToolbar, covered: covered)
+                    DeckPanel(session: session, surface: surface, isCompact: isCompact(proxy), reachesEdge: reach > 0, leavesColumn: hasToolbar, covered: covered)
                         .allowsHitTesting(isSettled)
                         .opacity(session.uiState.isToolbarDraggedPastTrackpad ? 0.3 : 1)
                         .animation(.easeOut(duration: 0.15), value: session.uiState.isToolbarDraggedPastTrackpad)
                         .frame(width: width.map { $0 + extra.width }, height: height)
+                        .modifier(PopoverShield(session: session, isInFront: true))
                         .overlay(alignment: .leading) {
                             if let width, isResizable { sideHandle(width: width, range: DeckLayout.sidePanelRange(in: size, showsMap: session.deckPage?.isAboveTrackpad == true)) }
                         }
@@ -82,7 +83,7 @@ struct InputDeck: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .animation(reduceMotion ? nil : .snappy, value: surface != nil)
+            .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: surface != nil)
             .allowsHitTesting(isDocked || surface != nil)
             .overlay(alignment: alignment) {
                 if !isDocked, !isSettled {
@@ -92,6 +93,19 @@ struct InputDeck: View {
             }
             // The outgoing panel can still change size while sliding away.
             .onChange(of: reserved, initial: true) { _, insets in session.setDeckOverlap(insets) }
+            .onChange(of: !isDocked && isCompact(proxy) ? panelHeight(in: proxy, showsMap: showsMap) + proxy.safeAreaInsets.bottom : 0, initial: true) { _, height in
+                session.setUprightPanel(height: height)
+            }
+            .onChange(of: PanelReserve(height: !isDocked && isCompact(proxy) && session.uiState.hasOverlayDeck ? overlap.bottom : 0,
+                                       isForKeyboard: session.uiState.isKeyboardRequested), initial: true) { old, new in
+                if old.height > 0 || new.height > 0 {
+                    session.reservePanel(new.height, isForKeyboard: new.isForKeyboard)
+                }
+            }
+            .onChange(of: InputContext(isBook: fold.pose == .book, isDocked: isDocked || session.uiState.isDeckDocked,
+                                       accessories: accessories.attached, isDiscovering: !accessories.isSettled), initial: true) { _, new in
+                session.setInputContext(isBook: new.isBook, accessories: new.accessories, isDiscovering: new.isDiscovering, isDocked: new.isDocked)
+            }
             .onChange(of: isResizable && reserved != .zero, initial: true) { _, new in session.setSidePanelResizable(new) }
         }
         .environment(\.hasFlatKeys, true)
@@ -110,7 +124,36 @@ struct InputDeck: View {
     }
 }
 
+private struct PanelReserve: Equatable {
+    var height: Double
+    var isForKeyboard: Bool
+}
+
+private struct InputContext: Equatable {
+    var isBook: Bool
+    var isDocked: Bool
+    var accessories: InputAccessories
+    var isDiscovering: Bool
+}
+
 private extension InputDeck {
+    func isCompact(_ proxy: GeometryProxy) -> Bool {
+        UIDevice.current.userInterfaceIdiom == .phone
+            && SharedKeyLayout.isCompact(width: proxy.size.width + proxy.safeAreaInsets.leading + proxy.safeAreaInsets.trailing)
+    }
+
+    /// On a phone held upright, as tall as makes the toolbar stay where the keyboard has it.
+    func panelHeight(in proxy: GeometryProxy, showsMap: Bool) -> Double {
+        let insets = proxy.safeAreaInsets, size = proxy.size
+        let window = ViewSize(width: size.width + insets.leading + insets.trailing, height: size.height + insets.top + insets.bottom)
+        guard isCompact(proxy) else {
+            return DeckLayout.panelHeight(availableHeight: size.height, showsMap: showsMap)
+        }
+        let reach = session.uiState.keyboardReaches.reach(in: window, bottomInset: insets.bottom)
+        return DeckLayout.panelHeight(asKeyboardUpTo: reach, bottomInset: insets.bottom, availableHeight: size.height,
+                                      showsApps: showsMap && session.trackpadPage == .apps)
+    }
+
     /// The edge between the desktop and the trackpad beside it, to drag. A double tap brings back the usual
     /// width.
     func sideHandle(width: CGFloat, range: ClosedRange<Double>) -> some View {
@@ -156,6 +199,8 @@ private struct DeckPanel: View {
     let session: SessionModel
     let surface: DeckSurface
     var docked = false
+    /// On a phone held upright, no taller than its keyboard.
+    var isCompact = false
     /// Beside the desktop, the trackpad goes on under the camera to the edge of the screen.
     var reachesEdge = false
     /// Or the toolbar is there, and draws its own background.
@@ -169,7 +214,9 @@ private struct DeckPanel: View {
         GeometryReader { area in
             let trackpadOnly = surface == .trackpad
             let wantsMap = trackpadOnly && session.trackpadPage.isAboveTrackpad
-            let cardsHeight = !wantsMap ? nil
+            let compactApps = isCompact && wantsMap && session.trackpadPage == .apps && WorkspaceMapLayout.cardsHeight(inDeckOf: area.size.height) == nil
+                ? DeckLayout.compactAppsHeight(inDeckOf: area.size.height) : nil
+            let cardsHeight = !wantsMap ? nil : compactApps != nil ? compactApps
                 : session.trackpadPage == .apps ? spacesHeight(inDeckOf: area.size.height) ?? WorkspaceMapLayout.appsHeight(inDeckOf: area.size.height)
                 : WorkspaceMapLayout.cardsHeight(inDeckOf: area.size.height)
             // Where the map does not fit, the strip has its place.
@@ -183,11 +230,14 @@ private struct DeckPanel: View {
                     WorkspaceStrip(session: session)
                         .padding(.trailing, covered(0, 60))
                 }
-                touchSurface(cardsHeight: cardsHeight, hasStrip: hasStrip, tools: tools)
+                touchSurface(cardsHeight: cardsHeight, isCompactApps: compactApps != nil, hasStrip: hasStrip, tools: tools)
                     .padding(.trailing, cardsHeight == nil ? 0 : covered(0, area.size.height))
                 if hasTools {
-                    TrackpadTools(session: session, commands: tools)
-                        .padding(.trailing, coveredBelow)
+                    HStack(spacing: 6) {
+                        TrackpadTools(session: session, commands: tools)
+                        if hasStrip, isCompact, wantsMap { FullPageButton(session: session).frame(width: FullPageButton.width, height: 44) }
+                    }
+                    .padding(.trailing, coveredBelow)
                 }
             }
         }
@@ -232,25 +282,32 @@ private struct DeckPanel: View {
         return Set(commands)
     }
 
-    private func touchSurface(cardsHeight: Double?, hasStrip: Bool, tools: [SessionCommand]) -> some View {
+    private func touchSurface(cardsHeight: Double?, isCompactApps: Bool, hasStrip: Bool, tools: [SessionCommand]) -> some View {
         GeometryReader { proxy in
             let whole = ViewRect(x: 0, y: 0, width: proxy.size.width, height: proxy.size.height)
+            let hasSharedKeys = surface == .trackpad && cardsHeight == nil && whole.width >= SharedKeyLayout.minimumPadWidth && whole.height >= 120
+            let shared = hasSharedKeys ? SharedKeyLayout(width: whole.width, originX: 0, showsPaste: session.offersDevicePaste) : nil
+            let notch = shared?.notch(in: whole.width)
             // The strip takes the function row's place. fn and the digits still reach F1 to F12.
             let layout = cardsHeight.map { cards in
                 DeckLayout(in: whole.size, mapHeight: cards + WorkspaceMapLayout.rowSpacing + WorkspaceMapLayout.actionsHeight)
-            } ?? DeckLayout(in: whole.size, docked: docked, functionRow: !hasStrip, systemKeys: session.systemKeys)
+            } ?? shared.map { DeckLayout(sharedKeysIn: whole.size, row: $0) }
+                ?? DeckLayout(in: whole.size, docked: docked, functionRow: !hasStrip, systemKeys: session.systemKeys)
             let growth = session.uiState.deckTrackpadGrowth
             let showsKeys = surface == .keyboard
             let sharesSurface = showsKeys || cardsHeight != nil
             let commands = !docked ? [] : self.commands(on: layout, cardsHeight: cardsHeight, hasStrip: hasStrip).union(tools)
-            let trackpad = sharesSurface ? layout.trackpadRegions : [whole]
+                .union(hasSharedKeys ? [.modifier(.shift)] : [])
+            let trackpad = sharesSurface ? layout.trackpadRegions : hasSharedKeys ? Array(layout.trackpadRegions.prefix(1)) : [whole]
             ZStack(alignment: .topLeading) {
                 if sharesSurface {
                     ForEach(layout.trackpadRegions, id: \.self) { region in
-                        TrackpadSurface(hasHint: region.width >= 240).placed(at: region)
+                        TrackpadSurface(hasHint: region.width >= 240, notch: isCompactApps ? DeckLayout.fullPageNotch : nil).placed(at: region)
                     }
                     Group {
-                        if let cardsHeight, session.trackpadPage == .apps {
+                        if let cardsHeight, isCompactApps {
+                            CompactAppsPage(session: session, cardsHeight: cardsHeight)
+                        } else if let cardsHeight, session.trackpadPage == .apps {
                             MacAppsPage(session: session, cardsHeight: cardsHeight)
                         } else if let cardsHeight {
                             WorkspaceMap(session: session, cardsHeight: cardsHeight)
@@ -269,7 +326,9 @@ private struct DeckPanel: View {
                         TrackpadSurface().opacity(growth)
                     }
                 } else {
-                    TrackpadSurface(hasHint: proxy.size.width >= 240, isInCorner: reachesEdge && !hasStrip).transition(.opacity)
+                    TrackpadSurface(hasHint: proxy.size.width >= 240, isInCorner: reachesEdge && !hasStrip && !hasSharedKeys,
+                                    notch: notch?.size, afterNotch: notch.map { whole.width - $0.maxX } ?? 0).transition(.opacity)
+                    if hasSharedKeys { SharedPadKeys(session: session, layout: layout).transition(.opacity) }
                 }
                 InputCapture(
                     session: session,
@@ -277,27 +336,29 @@ private struct DeckPanel: View {
                     accessibilityLabel: String(localized: "Trackpad"),
                     accessibilityHint: String(localized: "Tap to click. Tap with two fingers to right-click. Slide two fingers to scroll."),
                     deckLayout: layout,
-                    deckShowsKeys: sharesSurface,
+                    deckShowsKeys: sharesSurface || hasSharedKeys,
                     trackpadFrames: trackpad.map(CGRect.init)
                 )
+                if isCompactApps, let pad = layout.trackpadRegions.first {
+                    FullPageButton(session: session) { samples in
+                        session.setDeckLayout(layout, showsKeys: true)
+                        session.pointing { session.handleTouches(samples, on: .deck, hitTested: true) }
+                    }
+                        .placed(at: DeckLayout.fullPageButton(in: pad))
+                        .opacity(1 - growth)
+                }
+                if let shared, shared.showsPaste { SharedPadPaste(session: session, layout: layout).placed(at: shared.paste) }
             }
+            .coordinateSpace(SharedPadKeys.space)
             // DeckLayout measures Mac keys and their touch targets from the same physical left edge.
             .transformEnvironment(\.layoutDirection) { direction in
-                if showsKeys { direction = .leftToRight }
+                if showsKeys || hasSharedKeys { direction = .leftToRight }
             }
             .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: growth)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: showsKeys)
             .onChange(of: commands, initial: true) { if docked { session.setDockedCommands(commands) } }
             .onChange(of: session.uiState.hasUsedDeckTrackpad, initial: true) { _, used in if used { hasUsedTrackpad = true } }
         }
-    }
-}
-
-private extension View {
-    /// Puts the view at `rect` of a top-leading `ZStack`.
-    func placed(at rect: ViewRect) -> some View {
-        frame(width: rect.width, height: rect.height)
-            .offset(x: rect.x, y: rect.y)
     }
 }
 
@@ -310,20 +371,60 @@ struct TrackpadSurface: View {
     var bottomRadius: CGFloat?
     /// It reaches the screen's own rounded corner, and follows it.
     var isInCorner = false
+    /// Shift and Paste have this much of its upper right corner.
+    var notch: ViewSize?
+    /// Usable trackpad beyond Paste when the accessory is narrower than the keyboard.
+    var afterNotch: CGFloat = 0
     @AppStorage(TrackpadHint.usedKey) private var isUsed = false
     @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         let radius = KeyTone.surfaceRadius
-        let shape = UnevenRoundedRectangle(topLeadingRadius: radius, bottomLeadingRadius: bottomRadius ?? radius, bottomTrailingRadius: bottomRadius ?? radius,
-                                           topTrailingRadius: isInCorner ? 46 : radius)
+        let shape = PadShape(radius: radius, bottomRadius: bottomRadius ?? radius, cornerRadius: isInCorner ? 46 : radius,
+                             notch: notch.map { CGSize(width: $0.width, height: $0.height) }, afterNotch: afterNotch)
         shape
             .fill(.primary.opacity(0.035))
-            .overlay { if contrast == .increased { shape.strokeBorder(.primary.opacity(0.6)) } }
+            .overlay { shape.stroke(.primary.opacity(contrast == .increased ? 0.6 : 0.09), lineWidth: 1) }
             .overlay { if hasHint, !isUsed { TrackpadHint().transition(.opacity) } }
             .animation(.easeOut(duration: 0.3), value: isUsed)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
+    }
+}
+
+/// A rounded rectangle, less a rounded step in its upper right corner.
+private struct PadShape: Shape {
+    let radius: CGFloat
+    let bottomRadius: CGFloat
+    let cornerRadius: CGFloat
+    let notch: CGSize?
+    let afterNotch: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        guard let notch, rect.width > notch.width + afterNotch + 2 * radius, rect.height > notch.height + 2 * radius else {
+            return UnevenRoundedRectangle(topLeadingRadius: radius, bottomLeadingRadius: bottomRadius, bottomTrailingRadius: bottomRadius,
+                                          topTrailingRadius: cornerRadius).path(in: rect)
+        }
+        let step = CGPoint(x: rect.maxX - afterNotch - notch.width, y: rect.minY + notch.height)
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX, y: rect.minY + radius))
+        path.addArc(tangent1End: rect.origin, tangent2End: CGPoint(x: step.x, y: rect.minY), radius: radius)
+        path.addArc(tangent1End: CGPoint(x: step.x, y: rect.minY), tangent2End: step, radius: 12)
+        path.addArc(tangent1End: step, tangent2End: CGPoint(x: rect.maxX, y: step.y), radius: 12)
+        if afterNotch > 0 {
+            let end = CGPoint(x: rect.maxX - afterNotch, y: step.y)
+            let upper = CGPoint(x: end.x, y: rect.minY)
+            let corner = CGPoint(x: rect.maxX, y: rect.minY)
+            path.addArc(tangent1End: end, tangent2End: upper, radius: 12)
+            path.addArc(tangent1End: upper, tangent2End: corner, radius: min(12, afterNotch / 2))
+            path.addArc(tangent1End: corner, tangent2End: CGPoint(x: rect.maxX, y: rect.maxY), radius: min(cornerRadius, afterNotch / 2))
+        } else {
+            path.addArc(tangent1End: CGPoint(x: rect.maxX, y: step.y), tangent2End: CGPoint(x: rect.maxX, y: rect.maxY), radius: 12)
+        }
+        path.addArc(tangent1End: CGPoint(x: rect.maxX, y: rect.maxY), tangent2End: CGPoint(x: rect.minX, y: rect.maxY), radius: bottomRadius)
+        path.addArc(tangent1End: CGPoint(x: rect.minX, y: rect.maxY), tangent2End: rect.origin, radius: bottomRadius)
+        path.closeSubpath()
+        return path
     }
 }
 
@@ -337,9 +438,9 @@ private struct TrackpadHint: View {
                 Image(systemName: "hand.draw")
                     .font(.title2)
                     .padding(.bottom, 4)
-                Text("Tap to click")
+                Text("Slide to move · Tap to click")
                     .font(.subheadline.weight(.medium))
-                Text("Slide two fingers to scroll")
+                Text("Two fingers to scroll")
                     .font(.footnote)
             }
             .padding(.vertical, 16)

@@ -5,51 +5,66 @@
 import SwiftUI
 import MiniBookKit
 
-/// Add or edit a computer. Address, name and sign-in come first; everything else is tucked into
-/// sections that open on demand, because most people never need them.
+/// Add or edit a computer. Address, name and sign-in come first. Everything else waits behind rows that
+/// open on demand and say what is set behind them, because most people never need it.
 struct ComputerEditorView: View {
     @Bindable var model: ComputerEditorModel
     /// The SSH keys a tunnel can sign in with, and the servers it trusts.
     let sshKeys: SSHKeyStore
     let hostKeys: any KnownHostsStore
+    /// The app-wide clipboard setting, which limits this computer's.
+    let clipboardMode: ClipboardMode
     /// Called with the saved configuration, or `nil` when the user cancelled.
     var onFinish: (ComputerConfiguration?) -> Void
     var onDelete: () -> Void
 
+    @State private var showsAppearance = false
     @State private var showsConnection = false
-    @State private var showsTunnel = false
+    @State private var showsWake = false
     @State private var showsDisplay = false
     @State private var showsAudio = false
     @State private var showsPasswordSecurity = false
-    @State private var showsSSHKeys = false
     @State private var ownerCheck = OwnerCheck.unavailable
     @State private var confirmsDiscard = false
     @State private var confirmsDelete = false
-    @State private var keyNames: [String] = []
     @FocusState private var focus: Field?
+    /// Someone types in the away address, also while an alert has the focus. It stays where it is as long.
+    @State private var isTypingAwayAddress = false
+    /// Counts the times the away address was to be scrolled into view.
+    @State private var awayAddressReveals = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private enum Field: Hashable {
         case address
+        case awayAddress
+        case name
+        case username
         case password
-        case tunnelPassword
+        case port
+        case wakeAddress
     }
 
     var body: some View {
+        ScrollViewReader { form in
+            editor.onChange(of: awayAddressReveals) {
+                withAnimation(reduceMotion ? nil : .default) { form.scrollTo(Field.awayAddress) }
+            }
+        }
+    }
+
+    private var editor: some View {
         NavigationStack {
             Form {
                 basics
                 signIn
-                passwordSecurity
-                connection
-                tunnel
-                display
-                audio
+                options
                 if !model.isNew {
                     Section {
                         Button("Delete Computer", role: .destructive) { confirmsDelete = true }
                     }
                 }
             }
+            .formLayout()
             .task(id: model.address) { await model.lookUpTailscaleName(of: model.address) }
             .task(id: model.awayAddress) { await model.lookUpTailscaleName(of: model.awayAddress) }
             .navigationTitle(model.title)
@@ -67,89 +82,140 @@ struct ComputerEditorView: View {
                     .disabled(!model.canSave)
                 }
             }
-            .confirmationDialog("Discard your changes?", isPresented: $confirmsDiscard, titleVisibility: .visible) {
+            // Alerts rather than confirmation dialogs, which leave out the way back where they are popovers.
+            .alert("Discard your changes?", isPresented: $confirmsDiscard) {
                 Button("Discard Changes", role: .destructive) { onFinish(nil) }
                 Button("Keep Editing", role: .cancel) {}
+            } message: {
+                Text("Your edits to this computer will be lost.")
             }
-            .confirmationDialog("Delete this computer?", isPresented: $confirmsDelete, titleVisibility: .visible) {
+            .alert("Delete “\(model.savedName)”?", isPresented: $confirmsDelete) {
                 Button("Delete Computer", role: .destructive) { onDelete() }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("MiniBook removes the saved connection and its passwords. The computer itself isn’t affected.")
             }
-            .alert("Password Security", item: $model.problem) { _ in
+            .alert("Couldn’t Save All Changes", item: $model.problem) { _ in
                 Button("OK", role: .cancel) {}
             } message: { problem in
                 Text(problem)
             }
-            .sheet(isPresented: $showsSSHKeys, onDismiss: reloadKeys) {
-                SSHKeysView(store: sshKeys, hostKeys: hostKeys, owner: model.owner)
-            }
             .onChange(of: focus) { _, field in
-                // A password only the owner can read is shown once they agree to it; both are
-                // unlocked by one agreement.
-                if field == .password && model.isPasswordLocked || field == .tunnelPassword && model.isTunnelPasswordLocked {
-                    Task { await model.unlockPasswords() }
-                }
+                // A password only the owner can read is shown once they agree to it.
+                if field == .password, model.isPasswordLocked { Task { await model.unlockPasswords() } }
+                // Not in the same update: one in which another field takes the focus shows without animation.
+                Task { placeAwayAddress() }
             }
+            .onChange(of: showsConnection) { placeAwayAddress() }
+            .restoresSelection(after: showsAlert, isEditing: focus != nil)
         }
         .interactiveDismissDisabled(model.hasChanges)
         .holdsUnsavedWork(model.hasChanges)
         .onAppear {
             ownerCheck = model.owner.check()
-            reloadKeys()
-            showsTunnel = model.isTunnelEnabled
             if model.isNew && model.address.isEmpty { focus = .address }
         }
     }
 
-    // MARK: Sections
+    private var showsAlert: Bool { confirmsDiscard || confirmsDelete || model.problem != nil }
+
+    /// Moves the away address below the address once it is left and Connection is closed, in one movement.
+    private func placeAwayAddress() {
+        // An alert only borrows the focus.
+        guard focus != nil || !showsAlert else { return }
+        withAnimation {
+            isTypingAwayAddress = focus == .awayAddress
+            guard !showsConnection, !isTypingAwayAddress, !model.showsAwayAddressBelowAddress else { return }
+            model.settleAwayAddress()
+            // A field someone went on to stays in view instead.
+            if model.showsAwayAddressBelowAddress, focus == nil { awayAddressReveals += 1 }
+        }
+    }
+
+    // MARK: Address, name and appearance
 
     private var basics: some View {
         Section {
-            FieldRow("Address") {
-                TextField("Address", text: $model.address, prompt: Text(verbatim: "studio-mac.local"))
-                    .textContentType(.URL)
-                    .keyboardType(.URL)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .focused($focus, equals: .address)
-                    .onSubmit { model.commitAddress() }
-                    .accessibilityIdentifier("address")
+            ExplainedRow(problem: model.addressProblem) {
+                FieldRow("Address") {
+                    TextField("Address", text: $model.address, prompt: Text(verbatim: "studio-mac.local"))
+                        .textContentType(.URL)
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .focused($focus, equals: .address)
+                        .onSubmit { model.commitAddress() }
+                        .foregroundStyle(model.addressProblem == nil ? .primary : Color.errorText)
+                        .accessibilityValue(model.addressProblem == nil ? model.address : String(localized: "\(model.address), Invalid"))
+                        .accessibilityIdentifier("address")
+                }
             }
             if let name = model.suggestedFullName {
                 tailscaleSuggestion("Use Full Tailscale Name", name: name) { model.useFullName() }
             } else if let name = model.suggestedAwayName {
-                tailscaleSuggestion("Use Tailscale Away from Home", name: name) { model.useAwayName() }
+                tailscaleSuggestion("Use Tailscale Away from Home", name: name) { withAnimation { model.useAwayName() } }
             }
-            if !model.isTunnelEnabled {
+            if model.showsAwayAddressBelowAddress { awayAddress }
+            FieldRow("Name") {
+                TextField("Name", text: $model.configuration.name, prompt: Text(model.namePlaceholder))
+                    .focused($focus, equals: .name)
+                    .accessibilityIdentifier("name")
+            }
+            DisclosureGroup(isExpanded: $showsAppearance) {
+                icon
+                ComputerColorRow(selection: $model.configuration.chosenColor, automatic: model.automaticColor)
+            } label: {
+                SummaryLabel("Appearance") { appearanceSummary }
+            }
+        } footer: {
+            if model.address.trimmingCharacters(in: .whitespaces).isEmpty {
+                Text("Enter a host name or IP address. On a Mac, find it in System Settings → General → Sharing.")
+            }
+        }
+    }
+
+    /// The one field for the away address, below the address or among the connection settings. A tunnel
+    /// doesn't use it, so it waits with its text until the tunnel is off.
+    @ViewBuilder private var awayAddress: some View {
+        if !model.isTunnelEnabled {
+            ExplainedRow(
+                problem: model.awayAddressProblem,
+                explanation: "MiniBook tries this address, such as a Tailscale or VPN name, if the first one doesn’t respond."
+            ) {
                 FieldRow("Away Address") {
                     TextField("Away Address", text: $model.awayAddress, prompt: Text("Optional"))
                         .textContentType(.URL)
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                        .focused($focus, equals: .awayAddress)
                         .foregroundStyle(model.isAwayAddressValid ? .primary : Color.errorText)
                         .accessibilityValue(model.isAwayAddressValid ? model.awayAddress : String(localized: "\(model.awayAddress), Invalid"))
                         .accessibilityIdentifier("away-address")
                 }
-                if let name = model.suggestedFullAwayName {
-                    tailscaleSuggestion("Use Full Tailscale Name", name: name) { model.useAwayName() }
+            }
+            .id(Field.awayAddress)
+            if let name = model.suggestedFullAwayName {
+                tailscaleSuggestion("Use Full Tailscale Name", name: name) {
+                    model.awayAddress = name
+                    awayAddressReveals += 1
                 }
             }
-            FieldRow("Name") {
-                TextField("Name", text: $model.configuration.name, prompt: Text(model.namePlaceholder))
-                    .accessibilityIdentifier("name")
-            }
-            icon
-            ComputerColorRow(selection: $model.configuration.chosenColor, automatic: model.automaticColor)
-        } footer: {
-            if let problem = model.addressProblem ?? model.awayAddressProblem {
-                Label(problem, systemImage: "exclamationmark.circle")
-                    .foregroundStyle(Color.errorText)
-            } else if model.isNew, model.isTunnelEnabled {
-                Text("Enter a host name or IP address. On a Mac, find it in System Settings → General → Sharing.")
-            } else if model.isNew {
-                Text("Enter a host name or IP address. On a Mac, find it in System Settings → General → Sharing. The away address, such as a Tailscale or VPN name, is used when the first doesn’t answer.")
-            } else if !model.isTunnelEnabled {
-                Text("The away address, such as a Tailscale or VPN name, is used when the first doesn’t answer.")
+        }
+    }
+
+    /// What was chosen instead of Automatic, if anything.
+    @ViewBuilder private var appearanceSummary: some View {
+        let color = model.configuration.chosenColor
+        if model.configuration.chosenKind != nil || color != nil {
+            HStack(spacing: 8) {
+                if let kind = model.configuration.chosenKind { Text(verbatim: kind.name) }
+                if let color {
+                    Circle()
+                        .fill(Color(color.color.block(isDark: false).top))
+                        .frame(width: 16, height: 16)
+                        .accessibilityLabel(ComputerColorRow.name(of: color))
+                }
             }
         }
     }
@@ -206,6 +272,8 @@ struct ComputerEditorView: View {
         .accessibilityIdentifier("tailscale-suggestion")
     }
 
+    // MARK: Sign-in
+
     private var signIn: some View {
         Section {
             FieldRow("User Name") {
@@ -213,180 +281,241 @@ struct ComputerEditorView: View {
                     .textContentType(.username)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
+                    .focused($focus, equals: .username)
                     .accessibilityIdentifier("username")
             }
             FieldRow("Password") {
-                SecureField("Password", text: $model.password, prompt: Text(model.isPasswordLocked ? "Saved" : "Ask Every Time"))
+                PasswordField("Password", text: $model.password, isLocked: model.isPasswordLocked)
                     .textContentType(.password)
                     .focused($focus, equals: .password)
                     .accessibilityIdentifier("password")
+            }
+            // Also for a password that is only for SSH.
+            if model.hasPassword {
+                DisclosureGroup("Password Security", isExpanded: $showsPasswordSecurity) {
+                    SecretProtectionToggles(protection: $model.configuration.passwordProtection, ownerCheck: ownerCheck, offersICloudKeychain: false)
+                    FormCaption("Applies to every password saved for this computer, including for SSH.")
+                }
             }
         } header: {
             Text("Sign In")
         }
     }
 
-    private var passwordSecurity: some View {
+    // MARK: Options
+
+    private var options: some View {
         Section {
-            DisclosureGroup("Password Security", isExpanded: $showsPasswordSecurity) {
-                SecretProtectionToggles(
-                    protection: $model.configuration.passwordProtection, ownerCheck: ownerCheck,
-                    applies: model.hasPassword, offersICloudKeychain: false
+            connection
+            wake
+            NavigationLink {
+                ComputerSSHView(model: model, sshKeys: sshKeys, hostKeys: hostKeys)
+            } label: {
+                SummaryLabel(
+                    "SSH", summary: model.isTunnelEnabled ? String(localized: "Tunnel on") : nil,
+                    problem: model.tunnelPortProblem == nil ? nil : String(localized: "Check port")
                 )
             }
+            .accessibilityIdentifier("ssh-settings")
+            display
+            audio
+        } header: {
+            Text("Options")
         }
     }
 
-    private var connection: some View {
-        Section {
-            DisclosureGroup("Connection", isExpanded: $showsConnection) {
-                // The protocol is detected on connecting, as Screen Sharing does. Modes are a Mac's:
-                // a computer found to be another VNC server has none.
-                if !model.configuration.isKnownVNCServer {
-                    Picker("Mode", selection: modeBinding) {
-                        ForEach(ComputerConfiguration.Mode.allCases, id: \.self) { mode in
-                            Text(mode.title).tag(mode)
-                        }
+    /// The rows follow the group rather than being in it, so that closing it leaves the away address, with
+    /// its focus and caret, for as long as someone types in it.
+    @ViewBuilder private var connection: some View {
+        DisclosureGroup(isExpanded: $showsConnection) {
+        } label: {
+            SummaryLabel("Connection", problem: hasConnectionProblem ? String(localized: "Check settings") : nil)
+        }
+        Group {
+            if !model.showsAwayAddressBelowAddress, showsConnection || isTypingAwayAddress { awayAddress }
+            if showsConnection { connectionSettings }
+        }
+        .padding(.leading, 20)
+    }
+
+    @ViewBuilder private var connectionSettings: some View {
+        // The protocol is detected on connecting, as Screen Sharing does. Modes are a Mac's:
+        // a computer found to be another VNC server has none.
+        if !model.configuration.isKnownVNCServer {
+            ExplainedRow(explanation: model.isTunnelEnabled ? "An SSH tunnel uses Standard mode. Your choice returns when you turn the tunnel off." : nil) {
+                Picker("Mode", selection: modeBinding) {
+                    ForEach(ComputerConfiguration.Mode.allCases, id: \.self) { mode in
+                        Text(mode.title).tag(mode)
                     }
-                    .disabled(model.isTunnelEnabled)
                 }
-                FieldRow("Port") {
-                    TextField("Port", text: $model.portText, prompt: Text("5900"))
-                        .keyboardType(.numberPad)
-                        .foregroundStyle(model.isPortValid ? .primary : Color.errorText)
-                        // Not by colour alone.
-                        .accessibilityValue(model.isPortValid ? model.portText : String(localized: "\(model.portText), Invalid"))
-                }
-                Toggle("View Only", isOn: $model.configuration.observeOnly)
+                .disabled(model.isTunnelEnabled)
+            }
+        }
+        ExplainedRow(problem: model.portProblem) {
+            FieldRow("Port") {
+                TextField("Port", text: $model.portText, prompt: Text(verbatim: "5900"))
+                    .keyboardType(.numberPad)
+                    .focused($focus, equals: .port)
+                    .foregroundStyle(model.isPortValid ? .primary : Color.errorText)
+                    // Not by colour alone.
+                    .accessibilityValue(model.isPortValid ? model.portText : String(localized: "\(model.portText), Invalid"))
+                    .accessibilityIdentifier("port")
+            }
+        }
+        Toggle("View Only", isOn: $model.configuration.observeOnly)
+    }
+
+    /// Something in the section is wrong, which it says while closed.
+    private var hasConnectionProblem: Bool {
+        !model.isPortValid || !model.showsAwayAddressBelowAddress && !model.isAwayAddressValid
+    }
+
+    private var wake: some View {
+        DisclosureGroup(isExpanded: $showsWake) {
+            ExplainedRow(
+                problem: model.wakeAddressProblem,
+                explanation: "With its MAC address, MiniBook can wake the computer on the same network. On a Mac, find it in System Settings → Network → Details → Hardware, or sign in to Files over SSH to fill it in. For now the wake goes straight to the computer’s IP address; waking it by its network name is coming."
+            ) {
                 FieldRow("MAC Address") {
                     TextField("MAC Address", text: $model.wakeAddressText, prompt: Text("Optional"))
                         .keyboardType(.asciiCapable)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                        .focused($focus, equals: .wakeAddress)
                         .foregroundStyle(model.isWakeAddressValid ? .primary : Color.errorText)
                         .accessibilityValue(model.isWakeAddressValid ? model.wakeAddressText : String(localized: "\(model.wakeAddressText), Invalid"))
                         .accessibilityIdentifier("wake-address")
                 }
             }
-        } footer: {
-            if let problem = model.wakeAddressProblem {
-                Label(problem, systemImage: "exclamationmark.circle")
-                    .foregroundStyle(Color.errorText)
-            } else if showsConnection {
-                Text("With its MAC address, MiniBook can wake the computer on the same network. On a Mac, find it in System Settings → Network → Details → Hardware, or sign in to Files over SSH to fill it in. For now the wake goes straight to the computer’s IP address; waking it by its network name is coming.")
-            }
-        }
-    }
-
-    private var tunnel: some View {
-        Section {
-            DisclosureGroup("SSH", isExpanded: $showsTunnel) {
-                Toggle("Use SSH Tunnel", isOn: $model.configuration.tunnel.isEnabled)
-                    .accessibilityIdentifier("use-ssh-tunnel")
-                FieldRow("Server") {
-                    TextField("SSH Server", text: $model.configuration.tunnel.host, prompt: Text("Same as Address"))
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .keyboardType(.URL)
-                }
-                FieldRow("Port") {
-                    TextField("SSH Port", text: $model.tunnelPortText, prompt: Text("22"))
-                        .keyboardType(.numberPad)
-                        .foregroundStyle(model.isTunnelPortValid ? .primary : Color.errorText)
-                        .accessibilityValue(model.isTunnelPortValid ? model.tunnelPortText : String(localized: "\(model.tunnelPortText), Invalid"))
-                }
-                FieldRow("User Name") {
-                    TextField("SSH User Name", text: $model.configuration.tunnel.username, prompt: Text("Same as Sign In"))
-                        .textContentType(.username)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                }
-                FieldRow("Password") {
-                    SecureField("SSH Password", text: $model.tunnelPassword, prompt: Text(model.isTunnelPasswordLocked ? "Saved" : "Ask Every Time"))
-                        .focused($focus, equals: .tunnelPassword)
-                }
-                Picker("SSH Key", selection: $model.configuration.tunnel.keyName) {
-                    Text("None").tag(String?.none)
-                    ForEach(keyNames, id: \.self) { name in
-                        Text(name).tag(Optional(name))
-                    }
-                }
-                Button("Manage SSH Keys") { showsSSHKeys = true }
-            }
-        } footer: {
-            if showsTunnel {
-                if model.isTunnelEnabled {
-                    Text("Screen sharing travels inside an encrypted SSH connection. High Performance mode and audio are turned off.")
-                } else if model.resolved().tunnelServerIsComputer {
-                    Text("Files, and windows on a Linux desktop, use this sign-in. Screen sharing connects directly.")
-                } else {
-                    Text("Only the tunnel uses this server. Files, and windows on a Linux desktop, sign in to the computer itself.")
-                }
-            }
+        } label: {
+            SummaryLabel(
+                "Wake on LAN", summary: model.isWakeConfigured ? String(localized: "Configured") : nil,
+                problem: model.isWakeAddressValid ? nil : String(localized: "Check address")
+            )
         }
     }
 
     private var display: some View {
-        Section {
-            DisclosureGroup("Display", isExpanded: $showsDisplay) {
-                Picker("Show", selection: displayBinding) {
-                    Text("Computer’s Displays").tag(ComputerConfiguration.Display.remoteDisplays)
-                    Text("Fit This Device").tag(ComputerConfiguration.Display.fitToDevice)
+        DisclosureGroup(isExpanded: $showsDisplay) {
+            if let restriction = model.configuration.highPerformanceRestriction {
+                ExplainedRow(explanation: restriction.displayExplanation) {
+                    LabeledContent("Show") { Text("Computer’s Displays") }
                 }
-                .disabled(!model.configuration.allowsFittedDisplay)
-                if displayBinding.wrappedValue == .fitToDevice {
+            } else {
+                DisplayChoiceRow(
+                    "Fit This Device", explanation: "High Performance creates a virtual display sized for this device.",
+                    picture: .device, isSelected: model.configuration.display == .fitToDevice
+                ) { model.configuration.display = .fitToDevice }
+                    .accessibilityIdentifier("display-fit-device")
+                DisplayChoiceRow(
+                    "Computer’s Displays", explanation: "Use the computer’s existing screens.",
+                    picture: .computer, isSelected: model.configuration.display == .remoteDisplays
+                ) { model.configuration.display = .remoteDisplays }
+                    .accessibilityIdentifier("display-remote")
+                if model.configuration.display == .fitToDevice {
                     Toggle("Retina", isOn: $model.configuration.prefersRetina)
                         .accessibilityIdentifier("retina-display")
                     Toggle("Secondary Display", isOn: $model.configuration.hasSecondaryDisplay)
                         .accessibilityIdentifier("secondary-display")
                 }
-                Picker("Quality", selection: $model.configuration.quality) {
-                    Text("Adaptive").tag(ComputerConfiguration.Quality.adaptive)
-                    Text("Full").tag(ComputerConfiguration.Quality.full)
-                }
             }
-        } footer: {
-            if showsDisplay { Text("Fit This Device makes a display the size of this screen in High Performance mode.") }
+            Picker("Quality", selection: $model.configuration.quality) {
+                Text("Adaptive").tag(ComputerConfiguration.Quality.adaptive)
+                Text("Full").tag(ComputerConfiguration.Quality.full)
+            }
+        } label: {
+            let fits = model.configuration.allowsFittedDisplay && model.configuration.display == .fitToDevice
+            SummaryLabel("Display", summary: fits ? String(localized: "Fit This Device") : String(localized: "Computer’s Displays"))
         }
     }
 
     private var audio: some View {
-        Section {
-            DisclosureGroup("Audio and Clipboard", isExpanded: $showsAudio) {
-                Toggle("Play Sound", isOn: audioBinding)
-                    .disabled(!model.configuration.allowsAudio)
-                Toggle("Share Clipboard", isOn: $model.configuration.clipboardEnabled)
+        DisclosureGroup(isExpanded: $showsAudio) {
+            Toggle(isOn: audioBinding) {
+                Text("Play Sound")
+                Text(model.configuration.highPerformanceRestriction?.soundExplanation ?? "Hear the computer’s audio on this device in High Performance mode.")
+                    .foregroundStyle(Color.supportingText)
             }
-        } footer: {
-            if showsAudio { Text("Plays the computer’s sound on this device in High Performance mode.") }
+            .disabled(!model.configuration.allowsAudio)
+            .accessibilityIdentifier("play-sound")
+            Toggle(isOn: clipboardBinding) {
+                Text("Share Clipboard")
+                Text(clipboardExplanation).foregroundStyle(Color.supportingText)
+            }
+            .disabled(clipboardMode == .off)
+            .accessibilityIdentifier("share-clipboard")
+        } label: {
+            Text("Audio and Clipboard")
         }
     }
 
-    private func reloadKeys() {
-        guard let keys = try? sshKeys.all() else {
-            // Unreadable for now: the choice stays as it is.
-            keyNames = model.configuration.tunnel.keyName.map { [$0] } ?? []
-            return
-        }
-        keyNames = keys.map(\.name)
-        if let chosen = model.configuration.tunnel.keyName, !keyNames.contains(chosen) { model.configuration.tunnel.keyName = nil }
+    private var clipboardExplanation: LocalizedStringKey {
+        if clipboardMode == .off { return "Clipboard Sharing is off in MiniBook’s Settings." }
+        guard model.configuration.clipboardEnabled else { return "Nothing is shared with this computer in either direction." }
+        return clipboardMode == .automatic
+            ? "Copies from the computer arrive automatically. This device sends automatically on encrypted connections. Otherwise, paste to send."
+            : "Copies from the computer arrive automatically. This device sends only when you paste."
     }
+
+    // MARK: Choices kept while they can't be had
 
     /// Shows Standard while the tunnel forces it, without overwriting the user's own choice.
     private var modeBinding: Binding<ComputerConfiguration.Mode> {
         Binding(get: { model.effectiveMode }, set: { model.configuration.mode = $0 })
     }
 
-    /// Shows the computer's own displays while there can be no fitted one, keeping the user's choice.
-    private var displayBinding: Binding<ComputerConfiguration.Display> {
-        Binding(
-            get: { model.configuration.allowsFittedDisplay ? model.configuration.display : .remoteDisplays },
-            set: { model.configuration.display = $0 }
-        )
-    }
-
     /// Off while there can be no sound, and back to the user's choice when there can.
     private var audioBinding: Binding<Bool> {
         Binding(get: { model.configuration.audioEnabled && model.configuration.allowsAudio }, set: { model.configuration.audioEnabled = $0 })
+    }
+
+    /// The same while the clipboard is shared with no computer.
+    private var clipboardBinding: Binding<Bool> {
+        Binding(get: { model.configuration.clipboardEnabled && clipboardMode != .off }, set: { model.configuration.clipboardEnabled = $0 })
+    }
+}
+
+private extension HighPerformanceRestriction {
+    var displayExplanation: LocalizedStringKey {
+        switch self {
+        case .vncServer: "Fit This Device is unavailable over VNC."
+        case .tunnel: "An SSH tunnel uses Standard mode, where Fit This Device is unavailable."
+        case .standardMode: "Fit This Device requires High Performance mode."
+        }
+    }
+
+    var soundExplanation: LocalizedStringKey {
+        switch self {
+        case .vncServer: "Sound is unavailable over VNC."
+        case .tunnel: "Sound is unavailable through an SSH tunnel."
+        case .standardMode: "Sound requires High Performance mode."
+        }
+    }
+}
+
+/// A password that may be saved where only the device's owner can read it: then a lock, and Saved, stand
+/// for it until they unlock it.
+struct PasswordField: View {
+    let title: LocalizedStringKey
+    @Binding var text: String
+    let isLocked: Bool
+
+    init(_ title: LocalizedStringKey, text: Binding<String>, isLocked: Bool) {
+        self.title = title
+        _text = text
+        self.isLocked = isLocked
+    }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            SecureField(title, text: $text, prompt: Text(isLocked ? "Saved" : "Ask Every Time"))
+                .accessibilityHint(isLocked ? Text("Protected. Asks you to unlock it.") : Text(verbatim: ""))
+            if isLocked, text.isEmpty {
+                Image(systemName: "lock.fill")
+                    .font(.footnote)
+                    .foregroundStyle(Color.supportingText)
+                    .accessibilityHidden(true)
+            }
+        }
     }
 }

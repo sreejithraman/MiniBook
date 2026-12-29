@@ -22,18 +22,6 @@ import Testing
         return zip([[]] + buttons, buttons).count { $0.isEmpty && !$1.isEmpty }
     }
 
-    /// Ends now: the pointer goes on from here by the session's own timer.
-    private func flick(_ model: SessionModel, on surface: SessionModel.TouchSurface = .stage, towards direction: Double = 1) {
-        let now = ProcessInfo.processInfo.systemUptime
-        func finger(_ phase: TouchSample.Phase, _ step: Int) {
-            model.handleTouches([TouchSample(id: 1, phase: phase, location: ViewPoint(x: 150 + direction * 8 * Double(step), y: 100),
-                                             timestamp: now + Double(step - 5) * 0.01)], on: surface)
-        }
-        finger(.began, 0)
-        for step in 1...5 { finger(.moved, step) }
-        finger(.ended, 5)
-    }
-
     private func hasStopped(_ model: SessionModel) -> Bool { model.stageTrackpad.isIdle && model.deckTrackpad.isIdle }
 
     @Test(arguments: [SessionModel.TouchSurface.stage, .deck])

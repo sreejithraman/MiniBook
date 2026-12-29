@@ -16,9 +16,9 @@ enum KeyTone {
     /// A modifier that is latched or locked.
     case active
 
-    static let cornerRadius: CGFloat = 9
+    static let cornerRadius: CGFloat = 8
     /// Of what is larger than a key: the trackpad, and the cards and panels above it.
-    static let surfaceRadius: CGFloat = 14
+    static let surfaceRadius: CGFloat = 16
     /// A key at rest on the deck: a flat tile in one faint tone, whatever it types.
     static let flatFill = Color.primary.opacity(0.075)
 
@@ -198,6 +198,9 @@ struct ModifierKeyCap: View {
     let modifier: ModifierLatch.Modifier
     var pressed: Bool?
     var deckKey: MacKeyboardLayout.Key?
+    /// Where there is room for the word beside the symbol.
+    var showsName = false
+    @Environment(\.sessionAccent) private var accent
     @ScaledMetric(relativeTo: .caption2) private var lockSize: CGFloat = 7
 
     private var side: ModifierLatch.Side { deckKey?.modifierSide ?? .left }
@@ -216,6 +219,7 @@ struct ModifierKeyCap: View {
 
     var body: some View {
         let state = session.uiState.modifiers.state(of: modifier, side: side)
+        let isReady = modifier == .shift && session.uiState.modifiers.invitesShift
         KeyCap(
             tone: state == .off ? .control : .active,
             accessibilityName: name,
@@ -228,19 +232,43 @@ struct ModifierKeyCap: View {
             onTouch: { session.touchAccessoryKey(modifier.key ?? .function, $0) }
         ) {
             VStack(spacing: 0) {
-                Text(pcLabel ?? deckKey?.label ?? modifier.symbol)
-                    .font(.system(pcLabel == nil ? .body : .footnote, design: .rounded).weight(.medium))
-                    .minimumScaleFactor(pcLabel == nil ? 0.6 : 0.4)
-                    .lineLimit(1)
-                    .padding(.horizontal, pcLabel == nil ? 0 : 3)
-                // The lock mark is what tells "locked" from "next key only" without relying on colour.
-                Image(systemName: "lock.fill")
-                    .font(.system(size: lockSize, weight: .bold))
-                    .opacity(state == .locked ? 1 : 0)
-                    .frame(height: lockSize + 1)
+                Group {
+                    if showsName {
+                        Label(modifier.symbolName, systemImage: "shift")
+                            .labelStyle(.titleAndIcon)
+                            .labelIconToTitleSpacing(3)
+                            .font(.system(.footnote, design: .rounded).weight(.medium))
+                            .minimumScaleFactor(0.6)
+                            .foregroundStyle(state != .off ? AnyShapeStyle(.foreground) : AnyShapeStyle(isReady ? accent.glyph : .primary))
+                    } else {
+                        Text(pcLabel ?? deckKey?.label ?? modifier.symbol)
+                            .font(.system(pcLabel == nil ? .body : .footnote, design: .rounded).weight(.medium))
+                            .minimumScaleFactor(pcLabel == nil ? 0.6 : 0.4)
+                    }
+                }
+                .lineLimit(1)
+                .padding(.horizontal, pcLabel == nil && !showsName ? 0 : 3)
+                // A dot for the next key only, a lock until it is tapped again. Neither relies on colour.
+                ZStack {
+                    switch state {
+                    case .off: Color.clear
+                    case .oneShot: Circle().frame(width: 4, height: 4)
+                    case .locked: Image(systemName: "lock.fill").font(.system(size: lockSize, weight: .bold))
+                    }
+                }
+                .frame(height: lockSize + 1)
+                // The key's value says it. A lock that joins the key's label also replaces its accessibility element.
+                .accessibilityHidden(true)
             }
             .padding(.top, 4)
         }
+        .overlay {
+            if isReady {
+                RoundedRectangle(cornerRadius: KeyTone.cornerRadius).strokeBorder(accent.glyph.opacity(0.6), lineWidth: 1).allowsHitTesting(false)
+            }
+        }
+        // Not as it is used up by a key. The deck's keyboard has its own, which can be turned off.
+        .sensoryFeedback(.selection, trigger: state) { old, new in (pressed == nil || showsName) && (new != .off || old == .locked) }
         .accessibilityHint("Tap for the next key, tap again to lock")
         .accessibilityIdentifier(side == .left || modifier == .function ? "modifier-\(modifier.rawValue)" : "modifier-\(modifier.rawValue)-right")
     }
@@ -253,6 +281,11 @@ struct ModifierKeyCap: View {
         if let deckKey, modifier != .control { return deckKey.accessibilityName }
         return session.title(of: .modifier(modifier))
     }
+}
+
+private extension ModifierLatch.Modifier {
+    /// Only Shift has a key with room for it.
+    var symbolName: String { self == .shift ? String(localized: "Shift") : symbol }
 }
 
 /// A key of the bar above the system keyboard that sends one key code: on a tap, or for as long as it is held.

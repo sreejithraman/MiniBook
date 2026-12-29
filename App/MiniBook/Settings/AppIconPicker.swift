@@ -1,6 +1,7 @@
 // Copyright © 2026 Turing Software, LLC
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import MiniBookKit
 import SwiftUI
 import UIKit
 
@@ -34,42 +35,28 @@ enum AppIcon: String, CaseIterable {
     }
 }
 
-/// The icon in use and what went wrong in changing it, the same in every window.
+/// The icon in use and what went wrong in changing it, the same in every window. The system answers a
+/// change only after its own alert has closed.
 @MainActor @Observable final class AppIconChoice {
     static let shared = AppIconChoice()
 
-    private(set) var icon: AppIcon
-    var problem: String?
-    @ObservationIgnored private var isChanging = false
+    private let choice = InstalledChoice(
+        installed: {
+            let name = UIApplication.shared.alternateIconName
+            return AppIcon.allCases.first { $0.alternateName == name } ?? .mac
+        },
+        install: { try await UIApplication.shared.setAlternateIconName($0.alternateName) }
+    )
 
-    private init() {
-        let name = UIApplication.shared.alternateIconName
-        icon = AppIcon.allCases.first { $0.alternateName == name } ?? .mac
+    var icon: AppIcon { choice.current }
+    var problem: String? {
+        get { choice.problem }
+        set { choice.problem = newValue }
     }
 
-    /// Shows the choice at once. The system takes one change at a time and answers only after its own
-    /// alert has closed, so a choice made before then follows, and the last one stays.
-    func choose(_ new: AppIcon) {
-        var installed = icon
-        icon = new
-        guard !isChanging else { return }
-        isChanging = true
-        Task {
-            while icon != installed {
-                let next = icon
-                do {
-                    try await UIApplication.shared.setAlternateIconName(next.alternateName)
-                    installed = next
-                } catch where icon == next {
-                    icon = installed
-                    problem = error.localizedDescription
-                } catch {
-                    // A later choice replaced the one that failed.
-                }
-            }
-            isChanging = false
-        }
-    }
+    private init() {}
+
+    func choose(_ new: AppIcon) { choice.choose(new) }
 }
 
 /// Chooses the app's icon, side by side, or one above another in the largest text sizes.
@@ -94,7 +81,7 @@ struct AppIconPicker: View {
         .alert("Couldn’t Change the App Icon", item: $choice.problem) { _ in
             Button("OK") {}
         } message: {
-            Text($0)
+            Text("MiniBook still has the \(choice.icon.title) icon. \($0)")
         }
     }
 
@@ -109,7 +96,7 @@ struct AppIconPicker: View {
                 .frame(maxWidth: stacks ? .infinity : nil, alignment: .leading)
             Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                 .font(.title3)
-                .foregroundStyle(isSelected ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
+                .foregroundStyle(isSelected ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
         }
         .frame(maxWidth: .infinity)
         .contentShape(.rect)

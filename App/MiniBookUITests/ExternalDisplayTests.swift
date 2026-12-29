@@ -24,18 +24,18 @@ final class ExternalDisplayTests: XCTestCase {
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "trackpad mode"))
         XCTAssertFalse(touchModeIsEnabled(app), "the picture is on the monitor: trackpad only")
 
-        app.openViewMenu()
-        app.buttons["Both Displays"].waitToExist().tap()
+        app.openDisplays()
+        app.displayRow("Both Displays").waitToExist().tap()
         XCTAssertTrue(app.element("external-only-trackpad").waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "touch mode"), "the user's own input mode comes back")
         XCTAssertTrue(touchModeIsEnabled(app))
 
-        app.openViewMenu()
-        app.buttons["Mirror This Device"].waitToExist().tap()
+        app.openDisplays()
+        app.displayRow("Mirror This Device").waitToExist().tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "touch mode"))
 
-        app.openViewMenu()
-        app.buttons["External Display Only"].waitToExist().tap()
+        app.openDisplays()
+        app.displayRow("External Display Only").waitToExist().tap()
         app.element("external-only-trackpad").waitToExist()
     }
 

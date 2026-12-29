@@ -6,8 +6,8 @@ public import RemoteDesktopInteraction
 /// How the cards of a Mac's Spaces share the map on the Apps page, and where on a card its windows
 /// can be tapped.
 ///
-/// All of them are in view while they are big enough to read. Beyond that they are on pages beside each
-/// other, each with whole rows and read like the first, with the edge of the next in view.
+/// All of them are in view while they are big enough to read, and on a tall map to tap their windows. Beyond that
+/// they are on pages beside each other, each with whole rows and read like the first, with the edge of the next in view.
 public struct MacMapLayout: Sendable, Hashable {
     /// Of a page.
     public var columns: Int, rows: Int
@@ -21,6 +21,8 @@ public struct MacMapLayout: Sendable, Hashable {
     public static let target = 44.0
     /// The least that shows which windows are on a Space.
     public static let minimumCard = ViewSize(width: 104, height: 66)
+    /// The least of a card with a window's target above its foot.
+    static let tappableHeight = 2 * target
     /// The least in view of the page beside this one.
     public static let peek = 20.0
 
@@ -34,11 +36,17 @@ public struct MacMapLayout: Sendable, Hashable {
             let height = max(1, (size.height - Self.rowSpacing * Double(rows - 1)) / Double(rows))
             return ViewSize(width: min(width, height * 1.8), height: min(height, width / 1.1))
         }
+        // A lower map has too few rows of them to show how the Spaces lie. Where only two cards fit beside each other,
+        // lower ones would bring no more than a row into view.
+        let isNarrow = size.width < 3 * Self.minimumCard.width + 2 * Self.spacing
+        let leastRows = isNarrow ? 2.0 : 3
+        let hasRoom = size.height >= leastRows * Self.tappableHeight + (leastRows - 1) * Self.rowSpacing
+        let least = hasRoom ? Self.tappableHeight : Self.minimumCard.height
         let whole = (1...count).map { columns in
             let rows = (count + columns - 1) / columns
             return (columns: columns, rows: rows, card: card(columns, rows, in: size.width))
         }
-        .filter { count == 1 || $0.card.width >= Self.minimumCard.width && $0.card.height >= Self.minimumCard.height }
+        .filter { count == 1 || $0.card.width >= Self.minimumCard.width && $0.card.height >= least }
         .max { min($0.card.width, $0.card.height * aspect) < min($1.card.width, $1.card.height * aspect) }
         if let whole {
             (columns, rows, self.card, pages, pageWidth) = (whole.columns, whole.rows, whole.card, 1, size.width)
@@ -46,7 +54,7 @@ public struct MacMapLayout: Sendable, Hashable {
         }
         let width = max(1, size.width - Self.peek - Self.spacing)
         columns = max(1, Int((width + Self.spacing) / (Self.minimumCard.width + Self.spacing)))
-        rows = max(1, Int((size.height + Self.rowSpacing) / (Self.minimumCard.height + Self.rowSpacing)))
+        rows = max(1, Int((size.height + Self.rowSpacing) / (least + Self.rowSpacing)))
         pages = (count + columns * rows - 1) / (columns * rows)
         self.card = card(columns, rows, in: width)
         // No wider than its cards, which would keep the next page's out of view.

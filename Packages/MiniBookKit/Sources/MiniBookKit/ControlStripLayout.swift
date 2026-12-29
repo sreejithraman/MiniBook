@@ -47,6 +47,8 @@ public struct ControlStripLayout: Sendable {
     public let frame: CGRect
     /// A finger sliding on Zoom still has the length of the edge when the handle is short.
     public let zoomTrack: CGRect
+    /// All the room there is along the edge, which an open toolbar is planned for.
+    public let available: CGFloat
     public var isSplit: Bool { !isCollapsed && !plan.isJoined }
 
     /// How far a finger takes islands off their edge before they go to another. They reach into the
@@ -102,7 +104,7 @@ public struct ControlStripLayout: Sendable {
             CGRect(x: edge == .left ? bounds.minX : bounds.maxX - ToolbarPlan.button, y: bounds.minY,
                    width: ToolbarPlan.button, height: bounds.height)
         }
-        let available = vertical ? rail.height : row.width
+        available = vertical ? rail.height : row.width
         plan = ToolbarPlan.fitting(available, contents: contents, vertical: vertical)
         let extent = handleLength ?? (plan.isJoined ? min(available, plan.length(of: contents)) : available)
         let offset = (available - extent) * (isInColumn ? 0.5 : position.fraction)

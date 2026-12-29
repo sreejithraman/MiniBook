@@ -68,7 +68,7 @@ final class StoreScreenshots: XCTestCase {
         if environment["MINIBOOK_STORE_LIBRARY_LANDSCAPE"] == "1" { XCUIDevice.shared.orientation = .landscapeLeft }
         app.launch()
         app.buttons["computer-Studio Mac"].waitToExist()
-        app.staticTexts["On This Network"].waitToExist()
+        app.staticTexts["nearby-section"].waitToExist()
         capture("library", settle: 2.0)
     }
 

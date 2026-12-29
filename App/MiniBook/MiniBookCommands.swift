@@ -145,9 +145,9 @@ struct MiniBookCommands: Commands {
         CommandGroup(replacing: .help) {
             Button(SessionCommand.gestureGuide.title) { session?.run(.gestureGuide) }
                 .disabled(!isEnabled(.gestureGuide))
-            Button("Setting Up a Mac") { library?.showHelp(.mac) }
+            Button("Set Up a Mac") { library?.showHelp(.mac) }
                 .disabled(library == nil)
-            Button("Setting Up Omarchy") { library?.showHelp(.omarchy) }
+            Button("Set Up Omarchy") { library?.showHelp(.omarchy) }
                 .disabled(library == nil)
             Button("Try Demo") { library?.tryDemo() }
                 .disabled(library == nil)
@@ -226,6 +226,10 @@ struct MiniBookCommands: Commands {
                 .disabled(session == nil || session?.uiState.zoomMode == .fit)
             Button("Actual Size") { session?.setZoomMode(.actualSize) }
                 .disabled(session == nil)
+            if let session, session.offersWindowZoom {
+                Button("Whole Window") { session.startZoom(to: .whole) { session.showWindowZoomNotice($0) } }
+                Button("Window Width") { session.startZoom(to: .width) { session.showWindowZoomNotice($0) } }
+            }
         case .view:
             if let session { displayMenus(session) }
         case .quality:

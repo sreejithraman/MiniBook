@@ -24,8 +24,11 @@ final class ScreenshotTests: XCTestCase {
 
     override func setUp() {
         continueAfterFailure = true
+        XCUIDevice.shared.orientation = .portrait
         try? FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
     }
+
+    override func tearDown() { XCUIDevice.shared.orientation = .portrait }
 
     /// Launches the app, lets `prepare` bring it to the screen, and saves what is showing.
     @MainActor
@@ -87,7 +90,7 @@ final class ScreenshotTests: XCTestCase {
     func testLibraryDiscovery() {
         capture("03-library-on-this-network") { app in
             app.buttons["computer-Studio Mac"].waitToExist()
-            app.staticTexts["On This Network"].waitToExist()
+            app.staticTexts["nearby-section"].waitToExist()
             app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Kitchen iMac")).firstMatch.waitToExist()
         }
     }
@@ -118,8 +121,9 @@ final class ScreenshotTests: XCTestCase {
             display.waitToExist().tap()
             // The options belong to Fit This Device.
             XCTAssertFalse(app.switches["retina-display"].exists)
-            app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Show")).firstMatch.waitToExist().tap()
-            app.buttons["Fit This Device"].waitToExist().tap()
+            let fit = app.buttons["display-fit-device"]
+            for _ in 0..<4 where !fit.waitForExistence(timeout: 1) || !fit.isHittable { app.swipeUp() }
+            fit.waitToExist().tap()
             let secondary = app.switches["secondary-display"]
             for _ in 0..<4 where !secondary.isHittable { app.swipeUp() }
             app.switches["retina-display"].waitToExist()
@@ -148,14 +152,22 @@ final class ScreenshotTests: XCTestCase {
     @MainActor
     func testCredentialPrompt() {
         capture("06-credential-prompt-retry", scenario: "bad-password", autoConnect: true) { app in
-            app.element("prompt-error").waitToExist()
+            // The error can be in the tree while the sheet is still growing around the keyboard.
+            let username = app.textFields["prompt-username"].waitToExist()
+            let password = app.secureTextFields["prompt-password"].waitToExist()
+            let error = app.element("prompt-error").waitToExist()
+            error.waitForFrame("below the sign-in fields") { frame in
+                !frame.isEmpty && frame.minY >= password.frame.maxY && error.isHittable
+            }
+            XCTAssertTrue(username.isHittable && password.isHittable)
         }
     }
 
     @MainActor
     func testHostKeyChanged() {
         capture("07-host-key-changed", scenario: "host-key-changed", autoConnect: true) { app in
-            app.buttons["Connect Anyway"].waitToExist()
+            app.staticTexts["This Server’s Identity Has Changed"].waitToExist()
+            XCTAssertTrue(app.buttons["Cancel Connection"].waitToExist().isHittable)
         }
     }
 
@@ -251,10 +263,14 @@ final class ScreenshotTests: XCTestCase {
             app.showInputPanel("System Keyboard")
             _ = app.keyboards.firstMatch.waitForExistence(timeout: 10)
             // One modifier on for the next key, one locked: the three states side by side.
-            app.revealAccessoryKey("modifier-shift")
-            let option = app.element("modifier-option")
+            let shared = app.element("shared-keys").exists
+            if !shared { app.revealAccessoryKey("modifier-shift") }
+            let option = app.element(shared ? "toolbar-option" : "modifier-option")
             let shift = app.element("modifier-shift")
+            XCTAssertTrue(option.isHittable)
+            XCTAssertEqual(option.value as? String, "Off")
             option.tap()
+            XCTAssertEqual(option.value as? String, "On for the next key")
             shift.tap()
             shift.tap()
             XCTAssertTrue(option.isHittable && shift.isHittable)
@@ -265,15 +281,13 @@ final class ScreenshotTests: XCTestCase {
             waitForSession(app)
             app.showInputPanel("System Keyboard")
             _ = app.keyboards.firstMatch.waitForExistence(timeout: 10)
-            app.showAccessoryPage("Function Keys")
-            app.element("key-F5").waitToExist()
+            _ = app.showKeyboardKey("F5", on: "Function Keys")
         }
         capture("19b-session-keyboard-accessory-more-keys", autoConnect: true) { app in
             waitForSession(app)
             app.showInputPanel("System Keyboard")
             _ = app.keyboards.firstMatch.waitForExistence(timeout: 10)
-            app.showAccessoryPage("More Keys")
-            app.element("key-Home").waitToExist()
+            _ = app.showKeyboardKey("Home", on: "More Keys")
         }
     }
 
@@ -282,12 +296,11 @@ final class ScreenshotTests: XCTestCase {
         capture("28b-session-paste-menu", autoConnect: true) { app in
             waitForSession(app)
             UIPasteboard.general.string = "Copied on this device"
-            app.openPasteMenu()
+            app.openPaste(.clipboard)
         }
         capture("28c-session-password-entry", autoConnect: true) { app in
             waitForSession(app)
-            app.openPasteMenu()
-            app.pasteItem(.other).tap()
+            app.openPaste(.other).tap()
             app.secureTextFields["password-entry-field"].waitToExist()
         }
     }
@@ -316,7 +329,6 @@ final class ScreenshotTests: XCTestCase {
         }
         capture("27c-ssh-key-import") { app in
             libraryAction(app, "SSH Keys")
-            app.buttons["add-ssh-key"].waitToExist().tap()
             app.buttons["Import Existing Key"].waitToExist().tap()
             app.textViews["ssh-key-text"].waitToExist()
         }
@@ -326,7 +338,8 @@ final class ScreenshotTests: XCTestCase {
     func testFiles() {
         capture("23-files", autoConnect: true) { app in
             waitForSession(app)
-            app.tapSessionControl("open-files")
+            app.buttons["title-files"].waitToExist().tap()
+            app.buttons["files-browse"].waitToExist().tap()
             app.element("file-Documents").waitToExist().tap()
             app.element("file-Readme.txt").waitToExist().tap()
             app.element("transfer-Readme.txt").waitToExist()
@@ -335,10 +348,21 @@ final class ScreenshotTests: XCTestCase {
 
     @MainActor
     func testFilesSendOnly() {
-        capture("29-files-send-only", scenario: "files-send-only", autoConnect: true) { app in
+        let downloads = NSPredicate(format: "label CONTAINS %@", "To Downloads")
+        capture("29a-files-send-menu", scenario: "files-send-only", autoConnect: true) { app in
             waitForSession(app)
-            app.tapSessionControl("open-files")
-            app.element("files-send").waitToExist()
+            app.buttons["title-files"].waitToExist().tap()
+            let send = app.buttons.matching(identifier: "files-quick-send").matching(downloads).firstMatch
+            XCTAssertTrue(send.waitToExist().isEnabled)
+            XCTAssertFalse(app.buttons["files-browse"].exists)
+        }
+        capture("29-files-send-only", scenario: "files-send-only", autoConnect: true, extra: ["-session.fullScreen", "YES"]) { app in
+            waitForSession(app)
+            XCTAssertFalse(app.buttons["title-files"].exists)
+            app.openMoreRows()
+            app.tapMoreRow(app.buttons["open-files"])
+            let send = app.buttons.matching(identifier: "files-send").matching(downloads).firstMatch
+            XCTAssertTrue(send.waitToExist().isEnabled)
         }
     }
 
@@ -433,7 +457,7 @@ final class ScreenshotTests: XCTestCase {
     @MainActor
     func testHelp() {
         capture("33-help-turn-on-screen-sharing") { app in
-            libraryAction(app, "How to Turn On Screen Sharing")
+            libraryAction(app, "Set Up a Mac")
         }
     }
 
@@ -508,10 +532,8 @@ final class ScreenshotTests: XCTestCase {
     func testSessionMenus() {
         capture("43-session-title-menu", autoConnect: true) { app in
             waitForSession(app)
-            let bar = app.navigationBars.firstMatch
-            let title = bar.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Studio Mac")).firstMatch
-            if title.exists { title.tap() } else { bar.staticTexts["Studio Mac"].firstMatch.waitToExist().tap() }
-            app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Direct Connection")).firstMatch.waitToExist()
+            app.buttons["title-connection"].waitToExist().tap()
+            app.element("connection-protection").waitToExist()
         }
         capture("44-session-more-menu", autoConnect: true) { app in
             waitForSession(app)
@@ -526,18 +548,20 @@ final class ScreenshotTests: XCTestCase {
         }
         capture("45-session-view-menu-two-displays", scenario: "two-displays", autoConnect: true) { app in
             waitForSession(app)
-            app.openViewMenu()
-            app.buttons["Built-in Display"].firstMatch.waitToExist()
+            app.openDisplays()
+            app.displayRow("Built-in Display").waitToExist()
         }
         capture("46-session-keyboard-shortcuts", autoConnect: true) { app in
             waitForSession(app)
-            app.buttons["more-menu"].waitToExist().tap()
-            app.buttons["Keyboard Shortcuts"].waitToExist().tap()
+            app.openMoreRows()
+            app.tapMoreRow(app.buttons["keyboard-shortcuts"])
+            app.navigationBars["All Keyboard Shortcuts"].waitToExist()
         }
         capture("46b-session-keyboard-shortcuts-omarchy", scenario: "omarchy", autoConnect: true) { app in
             app.element("desktop-zone").waitToExist(30)
-            app.buttons["more-menu"].waitToExist().tap()
-            app.buttons["Keyboard Shortcuts"].waitToExist().tap()
+            app.openMoreRows()
+            app.tapMoreRow(app.buttons["keyboard-shortcuts"])
+            app.navigationBars["All Keyboard Shortcuts"].waitToExist()
         }
     }
 
@@ -548,7 +572,7 @@ final class ScreenshotTests: XCTestCase {
             waitForSession(app)
             app.showInputPanel("System Keyboard")
             app.element("keyboard-accessory").buttons["more-menu"].waitToExist().tap()
-            app.buttons["Function Keys"].waitToExist()
+            app.element("more-sheet").waitToExist().buttons["disconnect"].waitToExist()
         }
         capture("71-laptop-row-more-menu-simulated-fold", autoConnect: true, extra: ["-MiniBookFoldOverride", "docked"]) { app in
             waitForSession(app)
@@ -602,7 +626,8 @@ final class ScreenshotTests: XCTestCase {
         }
         capture("87-toolbar-apps-page", scenario: "mac-apps", autoConnect: true, settle: 2) { app in
             app.element("desktop-zone").waitToExist(30).tap()
-            app.buttons["apps-show"].waitToExist().tap()
+            app.buttons["apps-show"]
+                .waitToExist(in: app, orNote: ["desktop-zone", "mac-apps", "hide-panel", "deck-trackpad", "more-menu"]).tap()
             app.buttons["Trust"].firstMatch.waitToExist().tap()
             app.buttons["app-com.apple.mail"].waitToExist()
         }
@@ -624,10 +649,12 @@ final class ScreenshotTests: XCTestCase {
             app.openToolbarEditor()
             app.element("edit-key.41").waitToExist()
             save("90-toolbar-editor\(suffix)")
-            app.scrollEditor(to: app.buttons["add-files"]).tap()
-            XCTAssertTrue(app.buttons["add-files"].waitForNonExistence(timeout: 5))
+            app.buttons["add-to-toolbar"].waitToExist().tap()
+            let files = app.scrollEditor(to: app.buttons["add-files"], in: "Add to Toolbar")
+            files.tap()
+            XCTAssertTrue(files.wait(for: \.isEnabled, toEqual: false, timeout: 5))
             save("91-toolbar-editor-tray\(suffix)")
-            app.scrollEditor(to: app.buttons["record-shortcut"], up: true).tap()
+            app.scrollEditor(to: app.buttons["record-shortcut"], up: true, in: "Add to Toolbar").tap()
             app.element("record-option").waitToExist().tap()
             app.element("record-command").tap()
             // Keys typed by a test do not reach an iPhone Duo's simulator.
@@ -757,7 +784,7 @@ final class ScreenshotTests: XCTestCase {
     @MainActor
     func testFirstLaunch() {
         capture("50-library-first-launch", scenario: "first-launch") { app in
-            app.staticTexts["On This Network"].waitToExist()
+            app.staticTexts["nearby-section"].waitToExist()
             let title = app.staticTexts["Add a Computer"].waitToExist()
             let nearby = app.buttons["discovered-Studio Mac"].waitToExist()
             XCTAssertLessThanOrEqual(title.frame.maxY, nearby.frame.minY)

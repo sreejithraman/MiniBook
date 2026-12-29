@@ -503,6 +503,7 @@ public final class MacDesk: Desk {
     func connect(_ shell: (any SSHSessionHandle)?) {
         line?.iconFetch?.cancel()
         line = shell.map { Line($0) }
+        connection = line.map { _ in UUID() }
         state = nil
         hasReplied = false
         hasMapReply = false
@@ -641,9 +642,25 @@ public final class MacDesk: Desk {
     /// not much later, when it would take away what they are at. Control-Left, Control-Right or ⌘Tab of their
     /// own takes its place.
     func personActed(goesElsewhere: Bool = false) {
-        // Also called for the keys pressed on the way.
-        guard !isPressing else { return }
+        // Also called for the keys pressed on the way, and for what a paste held up from before the tap.
+        guard !isPressing, sending.map({ !$0.isPressing && $0.taps == taps }) ?? true else { return }
         if goesElsewhere { endTrip() } else { hasActed = true }
+    }
+
+    /// When input was given. A paste may send it only later, when nothing else tells it from what came after a tap,
+    /// or from the keys pressed on the way to a Space.
+    struct Moment {
+        fileprivate let taps: Int, isPressing: Bool
+    }
+
+    var moment: Moment { Moment(taps: taps, isPressing: isPressing) }
+
+    /// Sends input that was given at `moment`.
+    func sending(from moment: Moment, _ send: () -> Void) {
+        let before = sending
+        sending = moment
+        defer { sending = before }
+        send()
     }
 
     /// The person moved the pointer, on a display of the Mac's or on one not known to be.
@@ -736,6 +753,45 @@ public final class MacDesk: Desk {
         state = nil
         // Nobody misses what is not on screen. Whoever looks next finds out again.
         if isWatched, loss == .closed || line.isSuspect { onConnectionLost?(loss, line.hasAnswered) }
+    }
+
+    // MARK: The front window
+
+    /// The app in front and the windows on screen, as the Mac tells them now.
+    struct Front: Sendable {
+        var app: MacState.App.ID
+        var map: MacMap
+    }
+
+    /// The connection there is to ask over. Another after a reconnect.
+    private(set) var connection: UUID?
+
+    /// Asks over the connection there is, whether or not a view shows the apps, and changes nothing that one would
+    /// show. Waits for what is on its way there and for windows to come to rest, but not longer than `patience` in
+    /// all, and goes on only while it `isWanted`. `nil` without a clear answer: what was known before is no answer.
+    func front(within patience: Duration, while isWanted: () -> Bool) async -> Front? {
+        guard let line else { return nil }
+        let end = clock.uptime + patience / .seconds(1)
+        var left: Duration { .seconds(end - clock.uptime) }
+        func isOn() -> Bool { line === self.line && !isPaused && !isGoingToSleep && !Task.isCancelled && isWanted() && left > .zero }
+        while isOn() {
+            if !isChangingApps {
+                let moves = line.moves
+                guard case .output(let apps) = await reply(to: .look, on: line, within: left, isExtra: true), isOn(),
+                      let app = MacCommand.state(from: apps)?.frontApp,
+                      // Documented calls tell it all, and each display's own.
+                      case .output(let windows) = await reply(to: .map(everySpace: false), on: line, within: left), isOn() else { return nil }
+                if line.moves == moves, !isChangingApps {
+                    switch MacMap.reading(from: windows) {
+                    case .map(let map): return Front(app: app, map: map)
+                    case .unusable: return nil
+                    case .moving: break
+                    }
+                }
+            }
+            try? await clock.sleep(for: min(Self.movingDelay, max(left, .zero)))
+        }
+        return nil
     }
 
     // MARK: Spaces
@@ -845,6 +901,8 @@ public final class MacDesk: Desk {
     @ObservationIgnored private var hasActed = false
     /// An arrow is being pressed on the way to the ``destination``.
     @ObservationIgnored private var isPressing = false
+    /// Of the input being sent, where a paste held it up.
+    @ObservationIgnored private var sending: Moment?
     /// The display the pointer has to be on for the arrows on the way to the ``destination``, on a Mac with several.
     @ObservationIgnored private var pointedDisplay: MacMap.Display.ID?
     /// How often the person moved the pointer while it had to be there, other than on that display.
@@ -971,7 +1029,7 @@ public final class MacDesk: Desk {
 
     private enum Pressing {
         case done
-        /// Another Space is the ``destination`` now.
+        /// Another Space is the ``destination`` now, or the Mac may be on another than the way began at.
         case overtaken
         case failed
         /// The trip has ended.
@@ -988,13 +1046,25 @@ public final class MacDesk: Desk {
         /// The value of ``strays`` with the pointer still there.
         var pointed: Int?, pointings = 0
         let began = clock.uptime
+        /// The line's `moves` with only the arrows pressed here since the way was found.
+        var moves = line.moves
         for index in 0..<abs(count) {
+            var wasHeldUp = false
             while true {
                 var isReady = true
                 if areKeysHeldUp?() == true {
                     // Behind a paste they could come after the trip has ended.
+                    wasHeldUp = true
                     try? await clock.sleep(for: Self.stepGap)
                     isReady = clock.uptime - began < Self.patience / .seconds(1)
+                } else if wasHeldUp, index == 0 || line.moves != moves {
+                    // What the paste held up from before the tap came first, and can have taken the Mac to another
+                    // Space. After an arrow of its own only if it did: a slow Mac would be given that one twice.
+                    if line.moves != moves { try? await clock.sleep(for: Self.settleDelay) }
+                    guard !Task.isCancelled else { return .ended }
+                    // Also with the page closed meanwhile.
+                    isFindingWay = true
+                    return .overtaken
                 } else if let display, pointed != strays {
                     guard pointings < Self.mostPointings else { return .failed }
                     pointings += 1
@@ -1011,6 +1081,7 @@ public final class MacDesk: Desk {
             isPressing = true
             pressArrow?(count < 0 ? .previous : .next)
             isPressing = false
+            moves = line.moves
             hasPressed = true
             try? await clock.sleep(for: Self.stepGap)
             guard !Task.isCancelled else { return .ended }
@@ -1126,14 +1197,14 @@ public final class MacDesk: Desk {
 
     /// Never waits longer than ``patience``, even for a command that ignores being cancelled. Icons,
     /// slow to draw and asked for one batch at a time, have ``iconPatience``. They and the Spaces hold
-    /// up nothing else.
-    private func reply(to command: MacCommand, on line: Line, within patience: Duration = MacDesk.patience) async -> Reply {
+    /// up nothing else, and neither does one that is `isExtra`.
+    private func reply(to command: MacCommand, on line: Line, within patience: Duration = MacDesk.patience, isExtra: Bool = false) async -> Reply {
         // Another would only wait behind it.
         guard line.overdue == 0 else { return .none(.silent) }
         let isIcons = if case .icons = command { true } else { false }
         let holdsUpNothing = switch command {
         case .icons, .map, .point, .steps, .console: true
-        default: false
+        default: isExtra
         }
         let (replies, reply) = AsyncStream<Reply>.makeStream()
         let clock = clock

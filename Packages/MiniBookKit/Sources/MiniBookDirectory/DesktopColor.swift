@@ -37,8 +37,11 @@ public struct DesktopColor: Sendable, Hashable {
     /// The green of the Omarchy app icon's screen.
     package static let omarchyGreen = DesktopColor(red: 0.224, green: 0.839, blue: 0.353)
 
-    /// A computer's colour until it has told or been given one.
-    package static func standard(for kind: ComputerKind?) -> DesktopColor { kind == .omarchy ? .omarchyGreen : .macBlue }
+    /// For a computer that is not known to be either and told of none.
+    package static let neutral = DesktopColor(red: 0.56, green: 0.56, blue: 0.56)
+
+    /// Its kind's colour, for a computer that has told of none. `nil` while its kind is not known either.
+    public static func automatic(for kind: ComputerKind?) -> DesktopColor? { kind.map { $0 == .omarchy ? .omarchyGreen : .macBlue } }
 
     /// The same hue at another lightness, from 0 to 1 as the eye sees it (Oklab's). `saturation` is what is kept
     /// of its own, which leaves a muted theme muted, up to `limit`. Themes choose their accents for text on their
@@ -60,6 +63,11 @@ public struct DesktopColor: Sendable, Hashable {
     public var accentTile: DesktopColor { toned(lightness: 0.38, saturation: 0.6, limit: 0.085) }
     public var accentGlyph: DesktopColor { toned(lightness: 0.89, saturation: 1, limit: 0.12) }
     public var accentSolid: DesktopColor { toned(lightness: 0.7, saturation: 1, limit: 0.2) }
+
+    /// The pale tile behind ``ink``, in light appearance.
+    public var wash: DesktopColor { toned(lightness: 0.94, saturation: 0.3, limit: 0.035) }
+    /// A symbol on ``wash`` or on white.
+    public var ink: DesktopColor { toned(lightness: 0.46, saturation: 1, limit: 0.13) }
 
     /// A computer's block in the Computers widget: a wash from ``top`` to ``bottom``, with its name and picture in
     /// ``text`` and what else it says in ``secondary``. Both can be read anywhere on it.

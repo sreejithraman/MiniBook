@@ -19,8 +19,22 @@ struct ScrollIfNeeded<Content: View>: View {
 }
 
 extension Color {
-    /// MiniBook's indigo stays dark enough for white labels in both appearances.
-    static let prominentFill = Color(red: 0.200, green: 0.271, blue: 0.831)
+    init(light: Color, dark: Color) {
+        self.init(uiColor: UIColor { UIColor($0.userInterfaceStyle == .dark ? dark : light).resolvedColor(with: $0) })
+    }
+
+    /// Another colour while Increase Contrast is on.
+    func highContrast(_ other: Color) -> Color {
+        Color(uiColor: UIColor { UIColor($0.accessibilityContrast == .high ? other : self).resolvedColor(with: $0) })
+    }
+
+    /// The neutral behind a primary action's own white label. One with ``ActionStyle`` has the
+    /// stronger ``actionFill``.
+    static let prominentFill = Color(light: Color(white: 0.11), dark: Color(white: 0.36))
+
+    /// A primary action, near black or near white, and the label on it.
+    static let actionFill = Color(light: Color(white: 0.09), dark: Color(white: 0.96)).highContrast(.primary)
+    static let actionLabel = Color(light: .white, dark: Color(white: 0.07))
 
     /// Secondary labels can fall below 3:1 on a light grouped background. Keep small instructions
     /// and addresses readable while preserving the hierarchy, including with Increase Contrast.

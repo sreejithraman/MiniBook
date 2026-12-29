@@ -17,65 +17,61 @@ struct SSHKeysView: View {
     @State private var problem: String?
     @State private var copiedKey: String?
     @State private var ownerCheck = OwnerCheck.unavailable
+    /// How many servers are remembered, once that has been read.
+    @State private var hostCount: Int?
+    @State private var isEditing = false
+    /// The key whose deletion is being confirmed.
+    @State private var deleting: SSHKeyInfo?
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private static let instructions = String(localized: "To sign in with a key, add its public key to ~/.ssh/authorized_keys on the computer.")
 
     var body: some View {
         NavigationStack {
             List {
+                if keys.isEmpty { noKeys } else { yourKeys }
                 Section {
                     NavigationLink {
-                        KnownHostsView(store: hostKeys)
+                        KnownHostsView(store: hostKeys) { hostCount = $0 }
                     } label: {
-                        Label("Known Hosts", systemImage: "checkmark.shield")
-                    }
-                }
-                if keys.isEmpty {
-                    Section {
-                        ContentUnavailableView {
-                            Label("No SSH Keys", systemImage: "key")
-                        } actions: {
-                            Button("New Key") { start(.new) }
-                                .buttonStyle(.borderedProminent).tint(.prominentFill)
+                        LabeledContent {
+                            if let hostCount { Text(hostCount, format: .number) }
+                        } label: {
+                            Label("Known Hosts", systemImage: "checkmark.shield")
                         }
-                        .listRowBackground(Color.clear)
                     }
-                } else {
-                    Section {
-                        ForEach(keys) { key in
-                            row(key)
-                        }
-                        .onDelete { offsets in
-                            // By name: deleting one reloads the list, and an index would then point elsewhere.
-                            let names = offsets.map { keys[$0].name }
-                            for name in names { perform { try store.delete(named: name) } }
-                        }
-                    } header: {
-                        Text("Keys")
-                    } footer: {
-                        Text(Self.instructions)
-                    }
+                    .accessibilityLabel("Known Hosts")
+                    .accessibilityValue(hostCount?.formatted() ?? "")
+                    .accessibilityIdentifier("known-hosts")
+                } footer: {
+                    Text("SSH servers you’ve chosen to remember.")
                 }
             }
+            .formLayout()
             .navigationTitle("SSH Keys")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .primaryAction) {
+                ToolbarItem(placement: .topBarLeading) {
                     Menu("Add Key", systemImage: "plus") {
                         Button("New Key", systemImage: "key") { start(.new) }
                         Button("Import Existing Key", systemImage: "square.and.arrow.down") { start(.importing) }
                     }
                     .accessibilityIdentifier("add-ssh-key")
                 }
-                ToolbarSpacer(.fixed, placement: .primaryAction)
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                 }
             }
             .sheet(item: $form, onDismiss: reload) { model in
                 SSHKeyFormView(model: model)
+            }
+            .alert(
+                "Delete “\(deleting?.name ?? "")”?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting
+            ) { key in
+                Button("Delete Key", role: .destructive) { perform { try store.delete(ifMatching: key) } }
+                Button("Cancel", role: .cancel) {}
+            } message: { _ in
+                Text("Computers that use this key may need another way to sign in. This doesn’t remove the public key from those computers.")
             }
             .alert("SSH Key", item: $problem) { _ in
                 Button("OK", role: .cancel) {}
@@ -86,35 +82,68 @@ struct SSHKeysView: View {
                 ownerCheck = owner.check()
                 reload()
             }
+            .task { hostCount = await hostKeys.all().count }
+            // The button says so for a moment, and then offers to copy again.
+            .task(id: copiedKey) {
+                guard copiedKey != nil else { return }
+                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                copiedKey = nil
+            }
+        }
+    }
+
+    private var noKeys: some View {
+        Section {
+            ContentUnavailableView {
+                Label("No SSH Keys", systemImage: "key")
+            } description: {
+                Text("Create a key or import an existing one to sign in with SSH.")
+            } actions: {
+                ActionButtons {
+                    Button("New Key") { start(.new) }.buttonStyle(.action(.primary))
+                    Button("Import Existing Key") { start(.importing) }.buttonStyle(.action(.secondary))
+                }
+                .controlSize(.large)
+            }
+            .listRowBackground(Color.clear)
+        }
+    }
+
+    private var yourKeys: some View {
+        Section {
+            ForEach(keys) { key in
+                RemovableRow("Delete Key", name: key.name, isEditing: isEditing) { deleting = key } content: { row(key) }
+            }
+        } header: {
+            HStack {
+                Text("Your Keys")
+                Spacer()
+                RemovalButton(isEditing: $isEditing).font(.subheadline)
+            }
+        } footer: {
+            Text(Self.instructions)
         }
     }
 
     private func row(_ key: SSHKeyInfo) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            let name = Text(key.name).font(.headline)
-            let type = Text(key.typeName).font(.footnote).foregroundStyle(.secondary)
+            let name = Text(verbatim: key.name).font(.headline)
+            let type = Text(verbatim: key.typeName).font(.footnote).foregroundStyle(Color.supportingText)
             ViewThatFits(in: .horizontal) {
                 HStack { name; Spacer(); type }
                 VStack(alignment: .leading, spacing: 2) { name; type }
             }
-            if let fingerprint = key.fingerprint {
-                Text(fingerprint)
-                    .font(.caption.monospaced())
-                    .foregroundStyle(.secondary)
-                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
-                    .truncationMode(.middle)
-            }
-            if let summary = key.storage.summary(ownerCheck: ownerCheck) {
-                Label(summary, systemImage: storageSymbol(key.storage))
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
+            if let fingerprint = key.fingerprint { FingerprintText(fingerprint) }
+            Label(key.storage.title(ownerCheck: ownerCheck), systemImage: storageSymbol(key.storage))
+                .font(.footnote)
+                .foregroundStyle(Color.supportingText)
             if key.isEncrypted {
                 Label("Protected by a passphrase", systemImage: "lock")
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.supportingText)
             }
-            if let line = key.authorizedKeysLine {
+            // Out of the way of the buttons that delete.
+            if !isEditing, let line = key.authorizedKeysLine {
                 let copy = Button(copiedKey == key.name ? "Copied" : "Copy Public Key", systemImage: copiedKey == key.name ? "checkmark" : "doc.on.doc") {
                     UIPasteboard.general.string = line
                     copiedKey = key.name
@@ -129,9 +158,10 @@ struct SSHKeysView: View {
                 }
                 .buttonStyle(.bordered)
                 .font(.footnote)
-                .padding(.top, 2)
+                .padding(.top, 6)
             }
         }
+        .labelStyle(.compact)
         .padding(.vertical, 2)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("ssh-key-\(key.name)")
@@ -140,7 +170,7 @@ struct SSHKeysView: View {
     private func storageSymbol(_ storage: SSHKeyStorage) -> String {
         if storage.isInSecureEnclave { return "cpu" }
         if storage.protection.synchronizes { return "icloud" }
-        return storage.protection.includedInBackups ? "externaldrive" : "lock"
+        return storage.protection.includedInBackups ? "externaldrive" : UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
     }
 
     private func start(_ kind: SSHKeyFormModel.Kind) {
@@ -160,6 +190,7 @@ struct SSHKeysView: View {
 
     private func reload() {
         keys = (try? store.all()) ?? []
+        if keys.isEmpty { isEditing = false }
     }
 }
 
@@ -168,6 +199,8 @@ struct SSHKeyFormView: View {
     @Bindable var model: SSHKeyFormModel
     @State private var showsStorage = false
     @State private var choosesFile = false
+    @State private var confirmsDiscard = false
+    @FocusState private var focus: SSHKeyFormModel.ProblemPlace?
     @ScaledMetric(relativeTo: .caption2) private var keyBoxHeight = 160
     @Environment(\.dismiss) private var dismiss
 
@@ -177,20 +210,28 @@ struct SSHKeyFormView: View {
         NavigationStack {
             Form {
                 Section {
-                    FieldRow("Name") {
-                        TextField("Name", text: $model.name, prompt: Text(model.namePlaceholder))
-                            .autocorrectionDisabled()
-                            .accessibilityIdentifier("ssh-key-name")
+                    ExplainedRow(problem: problem(at: .name)) {
+                        FieldRow("Name") {
+                            TextField("Name", text: $model.name, prompt: Text(model.namePlaceholder))
+                                .autocorrectionDisabled()
+                                .focused($focus, equals: .name)
+                                .accessibilityIdentifier("ssh-key-name")
+                        }
                     }
                 }
                 if isNew { kind } else { pasted }
                 storage
             }
+            .formLayout()
+            .disabled(model.isSaving)
             .navigationTitle(isNew ? "New SSH Key" : "Import SSH Key")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel", role: .cancel) { dismiss() }
+                    Button("Cancel", role: .cancel) {
+                        if model.hasDraft { confirmsDiscard = true } else { dismiss() }
+                    }
+                    .disabled(model.isSaving)
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     if model.isSaving {
@@ -203,9 +244,16 @@ struct SSHKeyFormView: View {
                     }
                 }
             }
+            .alert("Discard your changes?", isPresented: $confirmsDiscard) {
+                Button("Discard Changes", role: .destructive) { dismiss() }
+                Button("Keep Editing", role: .cancel) {}
+            } message: {
+                Text(isNew ? "The new key won’t be created." : "The key won’t be imported.")
+            }
+            .restoresSelection(after: confirmsDiscard, isEditing: focus != nil)
         }
-        .interactiveDismissDisabled(model.isSaving)
-        .holdsUnsavedWork(model.isSaving || !model.name.isEmpty || !model.text.isEmpty)
+        .interactiveDismissDisabled(model.isSaving || model.hasDraft)
+        .holdsUnsavedWork(model.isSaving || model.hasDraft)
     }
 
     private var kind: some View {
@@ -225,9 +273,7 @@ struct SSHKeyFormView: View {
                 .accessibilityIdentifier("ssh-key-strength")
             }
         } footer: {
-            if let problem = model.problem {
-                problemLabel(problem)
-            } else if let caution = model.algorithm.caution {
+            if let caution = model.algorithm.caution {
                 Label(caution, systemImage: "exclamationmark.triangle")
             }
         }
@@ -236,14 +282,17 @@ struct SSHKeyFormView: View {
 
     private var pasted: some View {
         Section {
-            // A fixed height: a long key scrolls inside the box instead of lengthening the form.
-            TextEditor(text: $model.text)
-                .font(.caption2.monospaced())
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-                .frame(height: keyBoxHeight)
-                .accessibilityLabel("Private Key")
-                .accessibilityIdentifier("ssh-key-text")
+            ExplainedRow(problem: problem(at: .privateKey)) {
+                // A fixed height: a long key scrolls inside the box instead of lengthening the form.
+                TextEditor(text: $model.text)
+                    .font(.caption2.monospaced())
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .focused($focus, equals: .privateKey)
+                    .frame(height: keyBoxHeight)
+                    .accessibilityLabel("Private Key")
+                    .accessibilityIdentifier("ssh-key-text")
+            }
             Button("Choose File…", systemImage: "folder") { choosesFile = true }
                 .accessibilityIdentifier("choose-ssh-key-file")
                 // Key files rarely have an extension (id_ed25519), so any file may be chosen.
@@ -253,31 +302,33 @@ struct SSHKeyFormView: View {
         } header: {
             Text("Private Key")
         } footer: {
-            if let problem = model.problem {
-                problemLabel(problem)
-            }
+            Text("Paste the whole private key, or choose its file.")
         }
     }
 
     private var storage: some View {
         Section {
-            DisclosureGroup("Storage", isExpanded: $showsStorage) {
+            DisclosureGroup(isExpanded: $showsStorage) {
                 if model.offersSecureEnclave {
                     Toggle("Store in Secure Enclave", isOn: $model.storage.isInSecureEnclave)
                         .accessibilityIdentifier("secure-enclave")
                 }
                 SecretProtectionToggles(protection: $model.storage.protection, ownerCheck: model.ownerCheck)
+            } label: {
+                SummaryLabel("Storage", summary: model.effectiveStorage.title(ownerCheck: model.ownerCheck))
             }
         } footer: {
-            if showsStorage, model.storage.isInSecureEnclave {
-                Text("The key is stored in the Secure Enclave. It can’t be backed up, moved or restored in any way: if this device is lost, erased or replaced, the key is gone.")
+            VStack(alignment: .leading, spacing: 8) {
+                if let problem = problem(at: .storage) { ProblemLabel(problem) }
+                if model.storage.isInSecureEnclave {
+                    Text("The key is stored in the Secure Enclave. It can’t be backed up, moved or restored in any way: if this device is lost, erased or replaced, the key is gone.")
+                }
             }
         }
     }
 
-    private func problemLabel(_ problem: String) -> some View {
-        Label(problem, systemImage: "exclamationmark.circle")
-            .foregroundStyle(Color.errorText)
+    private func problem(at place: SSHKeyFormModel.ProblemPlace) -> String? {
+        model.problemPlace == place ? model.problem : nil
     }
 
     /// Shows ECDSA while the Secure Enclave forces it, without losing the user's choice.
@@ -290,33 +341,39 @@ struct SSHKeyFormView: View {
     }
 }
 
+private extension SSHKeyStorage {
+    /// Where the key is kept and what unlocks it, also for one that is on this device alone.
+    func title(ownerCheck: OwnerCheck) -> String {
+        if !isInSecureEnclave, !protection.includedInBackups {
+            let place = String(localized: "This Device Only", comment: "Where an SSH key is kept: in no backup, nor in iCloud Keychain.")
+            return protection.requiresUserPresence ? "\(place) · \(ownerCheck.name)" : place
+        }
+        return summary(ownerCheck: ownerCheck) ?? ""
+    }
+}
+
 /// Who may read a secret and where copies of it go. Turning one on can turn another off: the model
 /// applies the Keychain's rules.
 struct SecretProtectionToggles: View {
     @Binding var protection: SecretProtection
     let ownerCheck: OwnerCheck
-    /// Whether there is anything to protect; without it, every toggle is disabled and off.
-    var applies = true
     /// Passwords stay out of iCloud Keychain: the computers they are for are on this device only.
     var offersICloudKeychain = true
 
     var body: some View {
-        let canRequireOwner = applies && ownerCheck != .unavailable
-        Toggle(ownerCheck.requirementTitle, isOn: option(\.requiresUserPresence, applies: canRequireOwner))
-            .disabled(!canRequireOwner)
-            .accessibilityIdentifier("require-owner")
-        Toggle("Include in Encrypted Backups", isOn: option(\.includedInBackups, applies: applies))
-            .disabled(!applies)
+        let canRequireOwner = ownerCheck != .unavailable
+        // Reads off where the device can't check, keeping the choice for when it can.
+        Toggle(
+            ownerCheck.requirementTitle,
+            isOn: Binding(get: { canRequireOwner && protection.requiresUserPresence }, set: { protection.requiresUserPresence = $0 })
+        )
+        .disabled(!canRequireOwner)
+        .accessibilityIdentifier("require-owner")
+        Toggle("Include in Encrypted Backups", isOn: $protection.includedInBackups)
             .accessibilityIdentifier("include-in-backups")
         if offersICloudKeychain {
-            Toggle("Include in iCloud Keychain", isOn: option(\.synchronizes, applies: applies))
-                .disabled(!applies)
+            Toggle("Include in iCloud Keychain", isOn: $protection.synchronizes)
                 .accessibilityIdentifier("include-in-icloud")
         }
-    }
-
-    /// An option that reads off while it does not apply, keeping the choice for when it does.
-    private func option(_ keyPath: WritableKeyPath<SecretProtection, Bool>, applies: Bool) -> Binding<Bool> {
-        Binding(get: { applies && protection[keyPath: keyPath] }, set: { protection[keyPath: keyPath] = $0 })
     }
 }

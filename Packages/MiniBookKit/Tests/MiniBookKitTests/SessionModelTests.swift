@@ -346,13 +346,15 @@ import Testing
         let model = try await fixture.connectedModel()
         #expect(model.layout.displays.count == 2)
         let second = model.layout.displays[1]
+        try await waitUntil { model.hasFirstFrame }
         model.selectDisplay(second.id)
         #expect(model.selectedDisplay?.id == second.id)
         #expect(model.uiState.viewport.contentSize == second.pixelSize)
+        #expect(!model.acceptsInput && !model.isRecovering)
+        try await waitUntil { model.acceptsInput && model.renderer.lastFramePixelSize == second.pixelSize }
         for samples in tap(at: ViewPoint(x: 200, y: 150)) { model.handleTouches(samples, on: .stage) }
         let pointer = try #require(fixture.backend.sessions[0].receivedInput.compactMap(\.pointer).last)
         #expect(pointer.display == second.id)
-        try await waitUntil { model.renderer.lastFramePixelSize == second.pixelSize }
         model.disconnect()
     }
 

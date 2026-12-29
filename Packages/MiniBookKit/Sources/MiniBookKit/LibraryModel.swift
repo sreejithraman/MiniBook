@@ -25,6 +25,8 @@ public final class LibraryModel {
         public var isOnline: Bool
         /// A session with this computer is open.
         public var isActive: Bool
+        /// What the person chose, or else what the computer told of. `nil` leaves its kind's.
+        public var color: DesktopColor?
 
         public var id: UUID { record.id }
         public var configuration: ComputerConfiguration { record.configuration }
@@ -32,6 +34,8 @@ public final class LibraryModel {
 
     public private(set) var records: [ComputerRecord] = []
     public private(set) var discoveryState: DiscoveryState = .idle
+    /// What the computers told of in their sessions.
+    private var accents: [UUID: DesktopColor] = [:]
     private var found: [DiscoveredComputer] = []
 
     private let repository: ComputerRepository
@@ -64,7 +68,10 @@ public final class LibraryModel {
     public var items: [Item] {
         let nearby = Set(found.flatMap(\.matchKeys))
         return records.map {
-            Item(record: $0, isOnline: !nearby.isDisjoint(with: $0.matchKeys), isActive: activeComputerIDs.contains($0.id))
+            Item(
+                record: $0, isOnline: !nearby.isDisjoint(with: $0.matchKeys), isActive: activeComputerIDs.contains($0.id),
+                color: $0.configuration.chosenColor?.color ?? accents[$0.id]
+            )
         }
     }
 
@@ -74,6 +81,7 @@ public final class LibraryModel {
 
     public func reload() {
         records = repository.records()
+        accents = records.reduce(into: [:]) { $0[$1.id] = repository.accent($1.id) }
         learnKinds()
     }
 

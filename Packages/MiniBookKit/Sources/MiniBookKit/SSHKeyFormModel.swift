@@ -16,19 +16,41 @@ public final class SSHKeyFormModel: Identifiable {
         case importing
     }
 
+    public enum ProblemPlace: Sendable, Hashable {
+        case name
+        case privateKey
+        case storage
+
+        init(_ error: SSHKeyError) {
+            self = switch error {
+            case .nameInUse: .name
+            case .notAPrivateKey, .unsupportedKeyType: .privateKey
+            case .secureEnclaveUnavailable, .storage: .storage
+            }
+        }
+    }
+
     public let id = UUID()
     public let kind: Kind
     /// Empty means a generic name (``namePlaceholder``).
-    public var name = ""
+    public var name = "" {
+        didSet { if name != oldValue, problemPlace == .name { problem = nil } }
+    }
     public var type: SSHKeyType = .ed25519 {
         didSet { if type != oldValue { bits = type.defaultSize } }
     }
     public var bits = SSHKeyType.ed25519.defaultSize
-    public var storage = SSHKeyStorage()
+    public var storage = SSHKeyStorage() {
+        didSet { if storage != oldValue, problemPlace == .storage { problem = nil } }
+    }
     /// The private key to import, pasted or read from a file.
-    public var text = ""
-    /// Why the last ``save()`` failed.
+    public var text = "" {
+        didSet { if text != oldValue, problemPlace == .privateKey { problem = nil } }
+    }
+    /// Why the last ``save()`` or ``loadFile(at:)`` failed. Changing the input it is about clears it.
     public private(set) var problem: String?
+    /// The input ``problem`` is about, to show it there.
+    public private(set) var problemPlace = ProblemPlace.storage
     public private(set) var isSaving = false
 
     private let store: SSHKeyStore
@@ -54,6 +76,19 @@ public final class SSHKeyFormModel: Identifiable {
         store.availableName(basedOn: kind == .new ? SSHKeyStore.defaultName(for: algorithm, storage: storage) : SSHKeyStore.defaultImportName)
     }
 
+    /// Something has been entered that closing the form would lose.
+    public var hasDraft: Bool {
+        !name.trimmingCharacters(in: .whitespaces).isEmpty || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || storage != SSHKeyStorage() || (kind == .new && (type != .ed25519 || bits != SSHKeyType.ed25519.defaultSize))
+    }
+
+    /// How the key would be kept, as far as this device can: without a passcode nothing can be required.
+    public var effectiveStorage: SSHKeyStorage {
+        var storage = storage
+        if ownerCheck == .unavailable { storage.protection.requiresUserPresence = false }
+        return storage
+    }
+
     public var canSave: Bool {
         !isSaving && (kind == .new || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
@@ -67,7 +102,7 @@ public final class SSHKeyFormModel: Identifiable {
         guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 1 << 20,
               let data = try? Data(contentsOf: url), let contents = String(data: data, encoding: .utf8)
         else {
-            problem = SSHKeyError.notAPrivateKey.message
+            show(.notAPrivateKey)
             return
         }
         do throws(SSHKeyError) {
@@ -75,8 +110,13 @@ public final class SSHKeyFormModel: Identifiable {
             text = contents
             problem = nil
         } catch {
-            problem = error.message
+            show(error)
         }
+    }
+
+    private func show(_ error: SSHKeyError) {
+        problemPlace = ProblemPlace(error)
+        problem = error.message
     }
 
     /// Makes or imports the key. Returns it, or `nil` with ``problem`` saying why not.
@@ -85,10 +125,7 @@ public final class SSHKeyFormModel: Identifiable {
         guard canSave else { return nil }
         isSaving = true
         defer { isSaving = false }
-        var storage = storage
-        // Nothing can be required on a device without a passcode.
-        if ownerCheck == .unavailable { storage.protection.requiresUserPresence = false }
-        let (store, kind, name, text, algorithm) = (store, kind, name, text, algorithm)
+        let (store, kind, name, text, algorithm, storage) = (store, kind, name, text, algorithm, effectiveStorage)
         // A large RSA key takes a moment to make; the form stays responsive meanwhile.
         let result = await Task.detached { () -> Result<SSHKeyInfo, SSHKeyError> in
             do throws(SSHKeyError) {
@@ -105,7 +142,7 @@ public final class SSHKeyFormModel: Identifiable {
             problem = nil
             return info
         case .failure(let error):
-            problem = error.message
+            show(error)
             return nil
         }
     }

@@ -11,7 +11,7 @@ import Testing
     private let bounds = CGRect(x: 18, y: 80, width: 560, height: 320)
     private let phone = CGRect(x: 8, y: 8, width: 386, height: 800)
     /// Six pinned keys, as on a Mac.
-    private let mac = ToolbarContents(computerLength: 150, desktopLength: 118, pinnedCount: 6, hasPaste: true)
+    private let mac = ToolbarContents(desktopLength: 118, pinnedCount: 6, hasPaste: true)
 
     private func layout(_ edge: DisplayEdge, in area: CGRect, fraction: Double = 0.5, collapsed: Bool = false,
                         contents: ToolbarContents? = nil) -> ControlStripLayout {
@@ -28,7 +28,8 @@ import Testing
         #expect(other.drop(at: point, translation: travel) == ControlStripPosition(edge: edge))
         #expect(bounds.contains(strip.frame))
         #expect(strip.vertical == (edge == .left || edge == .right))
-        #expect(strip.isSplit)
+        // The short sides have room for one bar.
+        #expect(strip.isSplit == !strip.vertical)
     }
 
     @Test(arguments: DisplayEdge.allCases)
@@ -52,7 +53,10 @@ import Testing
     }
 
     @Test func aBarAndTheHandleAreOnlyAsLongAsTheirButtonsAndCanBePlacedAlongTheEdge() {
-        #expect(layout(.bottom, in: phone).isSplit && layout(.bottom, in: phone).frame.width == phone.width)
+        let wide = CGRect(x: 8, y: 8, width: 760, height: 380)
+        #expect(layout(.bottom, in: wide).isSplit && layout(.bottom, in: wide).frame.width == wide.width)
+        // Upright, a phone has one bar.
+        #expect(!layout(.bottom, in: phone).isSplit && layout(.bottom, in: phone).frame.width <= phone.width)
         let bar = layout(.bottom, in: CGRect(x: 0, y: 0, width: 294, height: 294))
         #expect(!bar.isSplit && bar.frame.width == 290 && bar.frame.midX == 147)
         let handle = layout(.bottom, in: phone, collapsed: true)
@@ -110,14 +114,14 @@ import Testing
         }
     }
 
-    /// A phone with its display zoomed. A transfer's progress is one button too many even for one bar.
+    /// A phone with its display zoomed. More shows a transfer's progress, which takes no room of its own.
     @Test func onTheNarrowestPhoneTheButtonsStillFit() {
         var contents = mac
         for isTransferring in [false, true] {
             contents.isTransferring = isTransferring
             let strip = ControlStripLayout(bounds: ControlStripLayout.bounds(in: CGSize(width: 320, height: 693), safe: ViewInsets(top: 47, bottom: 34)),
                                            position: .init(edge: .bottom), collapsed: false, contents: contents, rowMargin: 4)
-            #expect(strip.edge == .bottom && strip.plan.showsTransfer != isTransferring)
+            #expect(strip.edge == .bottom && strip.plan.showsKeys)
             #expect(strip.plan.length(of: contents) <= (strip.vertical ? strip.frame.height : strip.frame.width))
         }
     }
@@ -156,7 +160,7 @@ import Testing
         contents.isTransferring = true
         #expect(layout(.bottom, in: bounds, collapsed: true, contents: contents).frame.width == 132)
         let open = layout(.bottom, in: phone, contents: contents)
-        #expect(open.edge == .bottom && !open.plan.isJoined)
+        #expect(open.edge == .bottom && open.plan == layout(.bottom, in: phone).plan)
     }
 
     @Test func aFoldLimitsTheRestingRowButIsNeverASnapEdge() {
@@ -220,8 +224,7 @@ import Testing
         #expect(DeckLayout.freeSpan(height: 344, occluded: []) != nil && DeckLayout.freeSpan(height: 343, occluded: []) == nil)
         // With the lower camera and a keyboard, the part above both.
         #expect(DeckLayout.freeSpan(height: 300, occluded: [581..<663]) == nil && DeckLayout.freeSpan(height: 400, occluded: [581..<663]) == 12..<388)
-        let full = ToolbarContents(computerLength: 400, desktopLength: 400, hasDisplays: true, pinnedCount: 12, pageCount: 3, hasDesktopPage: true,
-                                   hasPaste: true, isTransferring: true)
+        let full = ToolbarContents(desktopLength: 400, pinnedCount: 12, hasPaste: true, isTransferring: true)
         #expect(ToolbarPlan.leastLength(for: full) <= 320)
     }
 
@@ -250,7 +253,7 @@ import Testing
 
     @Test(arguments: [true, false])
     func collapseLeavesAKeyboardOnlyWhenInputIsAllowed(_ acceptsInput: Bool) {
-        let contents = ToolbarContents(computerLength: 150, pageCount: acceptsInput ? 2 : 0)
+        let contents = ToolbarContents(pageCount: acceptsInput ? 2 : 0)
         #expect(layout(.bottom, in: bounds, collapsed: true, contents: contents).frame.width == (acceptsInput ? 88 : 44))
     }
 

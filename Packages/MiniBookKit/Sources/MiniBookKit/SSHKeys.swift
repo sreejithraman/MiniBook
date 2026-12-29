@@ -661,7 +661,17 @@ public final class SSHKeyStore: Sendable {
     /// Removes a key and its remembered passphrase, here and, for a key in iCloud Keychain, on the
     /// user's other devices. Computers that name it fall back to passwords.
     public func delete(named name: String) throws(SSHKeyError) {
+        try delete(named: name, matching: nil)
+    }
+
+    /// A confirmation applies only to the key the person saw, even if its name has been reused.
+    public func delete(ifMatching key: SSHKeyInfo) throws(SSHKeyError) {
+        try delete(named: key.name, matching: key)
+    }
+
+    private func delete(named name: String, matching expected: SSHKeyInfo?) throws(SSHKeyError) {
         try lock.withLock { _ throws(SSHKeyError) in
+            if let expected, key(named: name) != expected { return }
             try storing { try secrets.removeSecret(for: Self.infoKey(name)) }
             try storing { try secrets.removeSecret(for: Self.key(name)) }
             try? secrets.removeSecret(for: Self.passphraseKey(name))

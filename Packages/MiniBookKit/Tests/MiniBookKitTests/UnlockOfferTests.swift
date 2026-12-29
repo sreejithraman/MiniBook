@@ -238,6 +238,11 @@ import Testing
         default: model.answerUnlockOffer(); model.pasteLoginPassword()
         }
         #expect(model.isWaitingToTypePassword == goesOn && model.isAnsweringUnlockOffer == goesOn)
+        if then == "switches displays" {
+            // Offered again with the chosen display's picture.
+            #expect(!model.acceptsInput && model.unlockOffer == nil)
+            try await waitUntil { model.acceptsInput }
+        }
         #expect((model.unlockOffer != nil) == !(goesOn || ["opens the password field", "disconnects"].contains(then)))
         session.simulateTakingInput(true)
         for _ in 0..<40 {

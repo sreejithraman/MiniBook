@@ -76,7 +76,7 @@ struct TransferAnnouncer: View {
     }
 }
 
-private extension TransferQueue.Activity {
+extension TransferQueue.Activity {
     var summary: String {
         switch phase {
         case .active(let remaining):

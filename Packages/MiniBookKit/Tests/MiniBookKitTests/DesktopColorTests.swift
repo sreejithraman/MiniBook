@@ -30,12 +30,31 @@ import Testing
     @Test(arguments: [false, true]) func everyColorsBlockCanBeRead(isDark: Bool) {
         let steps = stride(from: 0.0, through: 1, by: 0.125)
         let themes = steps.flatMap { red in steps.flatMap { green in steps.map { DesktopColor(red: red, green: green, blue: $0) } } }
-        for color in themes + ComputerColor.allCases.map(\.color) + [.omarchyGreen] {
+        for color in themes + ComputerColor.allCases.map(\.color) + [.omarchyGreen, .neutral] {
             let block = color.block(isDark: isDark)
             for text in [block.text, block.secondary] {
                 #expect(min(text.contrast(with: block.top), text.contrast(with: block.bottom)) >= 4.5, "\(color.hex)")
             }
         }
+    }
+
+    /// With Increase Contrast the tile is bright and the symbol dark, also on a window lit on that tile. In light
+    /// appearance a computer's symbol is on a pale tile or on white.
+    @Test(arguments: [DesktopColor(hex: "#ffd1dc"), DesktopColor(hex: "#fdf6e3"), DesktopColor(hex: "#1a1b26"), .macBlue, .omarchyGreen]
+        + ComputerColor.allCases.map(\.color))
+    func brightTilesAndPaleOnesCanBeRead(color: DesktopColor?) throws {
+        let color = try #require(color)
+        let (tile, glyph) = (color.accentGlyph, color.accentTile)
+        func mixed(_ part: KeyPath<DesktopColor, Double>) -> Double { tile[keyPath: part] * 0.82 + glyph[keyPath: part] * 0.18 }
+        let lit = DesktopColor(red: mixed(\.red), green: mixed(\.green), blue: mixed(\.blue))
+        #expect(glyph.contrast(with: tile) >= 6 && glyph.contrast(with: lit) >= 4.5)
+        #expect(color.ink.contrast(with: color.wash) >= 4.5)
+        #expect(color.ink.contrast(with: DesktopColor(red: 1, green: 1, blue: 1)) >= 4.5)
+    }
+
+    @Test func anUnknownComputerHasNoColorOfItsKind() {
+        #expect(DesktopColor.automatic(for: nil) == nil)
+        #expect(DesktopColor.automatic(for: .omarchy) == .omarchyGreen && DesktopColor.automatic(for: .macMini) == .macBlue)
     }
 
     @Test func aGrayThemeStaysGray() throws {

@@ -7,146 +7,149 @@ import RemoteDesktopInteraction
 import SwiftUI
 import UIKit
 
-/// What is pinned to the toolbar, to reorder and take off, above everything that can be added. A
-/// change is on the toolbar at once.
+/// What is pinned to the toolbar, to reorder and take off, with what stays beside the handle. A change is on the
+/// toolbar at once.
 struct ToolbarEditor: View {
     let session: SessionModel
-    @State private var isRecording = false
+    private enum Page: Hashable { case add, record, kept, preview }
+
+    @State private var path: [Page] = []
     @State private var confirmsReset = false
+    /// Recorded, so it would have to be recorded again.
+    @State private var removing: SessionCommand?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let context = session.commandContext
-        let pinned = session.pinnedCommands
-        NavigationStack {
+        NavigationStack(path: $path) {
             List {
+                pinned(in: context)
                 Section {
-                    Picker("When collapsed, keep", selection: Binding(get: { session.keptButton }, set: session.setKeptButton)) {
-                        ForEach(session.toolbarButtons) { button in
-                            Text(title(of: button)).tag(button)
+                    // A link does nothing while the list is being edited, as this one always is.
+                    Button { path.append(.kept) } label: {
+                        HStack(spacing: 8) {
+                            LabeledContent("When Collapsed") {
+                                Text(session.title(of: session.keptButton)).foregroundStyle(Color.supportingText)
+                            }
+                            Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary).accessibilityHidden(true)
                         }
+                        .contentShape(.rect)
                     }
-                    .pickerStyle(.menu)
+                    .foregroundStyle(.primary)
                     .accessibilityIdentifier("keep-when-collapsed")
                 }
                 Section {
-                    if pinned.isEmpty {
-                        Text("No keys on the toolbar. Add some from below.").foregroundStyle(Color.supportingText)
-                    }
-                    ForEach(pinned, id: \.self) { command in
-                        let index = pinned.firstIndex(of: command) ?? 0
-                        PinnedRow(session: session, command: command, isAvailable: SessionCommandCatalog.isAvailable(command, in: context))
-                            .accessibilityElement(children: .combine)
-                            .accessibilityActions {
-                                if index > 0 { Button("Move Up") { move([index], to: index - 1) } }
-                                if index < pinned.count - 1 { Button("Move Down") { move([index], to: index + 2) } }
-                                Button("Remove") { remove([index]) }
-                            }
-                            .accessibilityIdentifier("edit-\(command.id)")
-                    }
-                    .onMove(perform: move)
-                    .onDelete(perform: remove)
-                } header: {
-                    Text("On the Toolbar")
-                } footer: {
-                    if context.desktop == .omarchy {
-                        Text("Where there’s less room, the last ones move behind the Keys button first.")
-                    } else {
-                        Text("Where there’s less room, the last ones move behind the ⌘ button first.")
-                    }
-                }
-                Section {
-                    Button("Record Shortcut…", systemImage: "record.circle") { isRecording = true }
-                        .accessibilityIdentifier("record-shortcut")
-                }
-                ForEach(SessionCommandCatalog.tray(in: context)) { group in
-                    let commands = group.commands.filter { !pinned.contains($0) }
-                    if !commands.isEmpty, case .section(let title?) = group.kind {
-                        Section(title) { ForEach(commands, id: \.self, content: addRow) }
-                    }
-                }
-                Section {
-                    Button("Reset to Defaults", role: .destructive) { confirmsReset = true }
+                    Button("Reset Toolbar", role: .destructive) { confirmsReset = true }
                         .disabled(!session.hasCustomizedToolbar)
                         .accessibilityIdentifier("reset-toolbar")
-                        .confirmationDialog("Reset the toolbar?", isPresented: $confirmsReset, titleVisibility: .visible) {
-                            Button("Reset to Defaults", role: .destructive) { change { session.resetToolbar() } }
-                        } message: {
-                            if session.hasChosenPins {
-                                Text("This restores the default keys and keeps Keyboard when collapsed. Shortcuts you recorded for this kind of computer will be removed.")
-                            } else {
-                                Text("The toolbar will keep Keyboard when collapsed.")
-                            }
-                        }
-                } footer: {
-                    Text(scope)
                 }
             }
             .buttonStyle(.borderless)
             .environment(\.editMode, .constant(.active))
-            .sensoryFeedback(.selection, trigger: pinned)
+            .sensoryFeedback(.selection, trigger: session.pinnedCommands)
             .navigationTitle("Edit Toolbar")
+            .navigationSubtitle(scope)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Preview Toolbar", systemImage: "eye") { path.append(.preview) }
+                        .accessibilityIdentifier("preview-toolbar")
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { session.setPresentedTool(nil) }
                         .accessibilityIdentifier("close-toolbar-editor")
                 }
             }
-            .navigationDestination(isPresented: $isRecording) {
-                ShortcutRecorderScreen(session: session) { command in
-                    add(command)
-                    isRecording = false
+            .alert(resetTitle, isPresented: $confirmsReset) {
+                Button("Reset Toolbar", role: .destructive) { change { session.resetToolbar() } }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                let recorded = session.recordedPinCount
+                if recorded > 0 {
+                    Text("This restores the original pins and keeps Keyboard when collapsed. ^[\(recorded) recorded shortcut](inflect: true) will be removed.")
+                } else {
+                    Text("This restores the original pins and keeps Keyboard when collapsed.")
+                }
+            }
+            .alert("Remove Shortcut?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { command in
+                Button("Remove", role: .destructive) { take(command) }
+                Button("Cancel", role: .cancel) {}
+            } message: { command in
+                Text("To use \(session.title(of: command)) here again, you’ll have to record it again.")
+            }
+            .navigationDestination(for: Page.self) { page in
+                switch page {
+                case .add: AddShortcutScreen(session: session, record: { path.append(.record) }, add: add)
+                case .record:
+                    ShortcutRecorderScreen(session: session) { command in
+                        add(command)
+                        path = []
+                    }
+                case .kept: KeptButtonScreen(session: session)
+                case .preview: ToolbarPreview(session: session)
                 }
             }
         }
+        .environment(\.sessionAccent, session.accent)
+        .modifier(LowerPane(session: session))
     }
 
-    private func title(of button: ToolbarButton) -> String {
-        switch button {
-        case .nothing: String(localized: "Nothing")
-        case .page(.keyboard): String(localized: "Keyboard")
-        case .page(let page): page.title
-        case .connection: SessionCommand.connection.title
-        case .view: SessionCommand.view.title
-        case .zoom: SessionCommand.zoom.title
-        case .more: String(localized: "More")
-        case .desktop: session.showsWorkspaceStrip ? String(localized: "Workspace Switcher") : String(localized: "App Switcher")
-        case .keys: SessionCommand.pinnedKeys.title
-        case .pasteMenu: String(localized: "Paste Menu")
-        case .touchMode: SessionCommand.toggleInputMode.title
-        case .pinned(let command):
-            if case .shortcut = command { command.shortcutTitle(on: session.commandContext.desktop) }
-            else { session.title(of: command) }
-        }
-    }
-
-    private var scope: LocalizedStringKey {
-        switch session.commandContext.desktop {
-        case .mac: "This toolbar is for every Mac you connect to from this device."
-        case .omarchy: "This toolbar is for every Omarchy desktop you connect to from this device."
-        case .other: "This toolbar is for every computer you connect to from this device that isn’t a Mac or an Omarchy desktop."
-        }
-    }
-
-    private func addRow(_ command: SessionCommand) -> some View {
-        Button { add(command) } label: {
-            HStack(spacing: 12) {
-                Image(systemName: "plus.circle.fill")
-                    .foregroundStyle(.white, .green)
-                    .font(.title3)
-                PinnedRow(session: session, command: command)
+    private func pinned(in context: SessionCommandContext) -> some View {
+        let pinned = session.pinnedCommands
+        return Section {
+            if pinned.isEmpty {
+                Text("Nothing is pinned. Choose Add to pin keys and actions.").foregroundStyle(Color.supportingText)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(.rect)
+            ForEach(pinned, id: \.self) { command in
+                let index = pinned.firstIndex(of: command) ?? 0
+                PinnedRow(session: session, command: command, isAvailable: SessionCommandCatalog.isAvailable(command, in: context))
+                    .accessibilityElement(children: .combine)
+                    .accessibilityActions {
+                        if index > 0 { Button("Move Up") { move([index], to: index - 1) } }
+                        if index < pinned.count - 1 { Button("Move Down") { move([index], to: index + 2) } }
+                        Button("Remove") { remove([index]) }
+                    }
+                    .accessibilityIdentifier("edit-\(command.id)")
+            }
+            .onMove(perform: move)
+            .onDelete(perform: remove)
+        } header: {
+            HStack {
+                Text("Pinned")
+                Spacer()
+                Button { path.append(.add) } label: {
+                    Label("Add", systemImage: "plus")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(.rect)
+                }
+                .foregroundStyle(.tint)
+                .accessibilityLabel("Add to Toolbar")
+                .accessibilityIdentifier("add-to-toolbar")
+            }
+        } footer: {
+            Text("The first ones that fit are on the toolbar. The rest are in Shortcuts, in this order.")
         }
-        .foregroundStyle(.primary)
-        .accessibilityLabel("Add \(session.title(of: command))")
-        .accessibilityIdentifier("add-\(command.id)")
+    }
+
+    private var scope: Text {
+        switch session.commandContext.desktop {
+        case .mac: Text("All Macs on this device")
+        case .omarchy: Text("All Omarchy desktops on this device")
+        case .other: Text("All other computers on this device")
+        }
+    }
+
+    private var resetTitle: Text {
+        switch session.commandContext.desktop {
+        case .mac: Text("Reset Toolbar for All Macs?")
+        case .omarchy: Text("Reset Toolbar for All Omarchy Desktops?")
+        case .other: Text("Reset Toolbar for All Other Computers?")
+        }
     }
 
     private func add(_ command: SessionCommand) {
-        guard !session.pinnedCommands.contains(command) else { return }
+        guard !session.isPinned(command) else { return }
         change { session.setPinnedCommands(session.pinnedCommands + [command]) }
         AccessibilityNotification.Announcement(String(localized: "Added \(session.title(of: command))")).post()
     }
@@ -158,13 +161,133 @@ struct ToolbarEditor: View {
     }
 
     private func remove(_ offsets: IndexSet) {
-        var commands = session.pinnedCommands
-        commands.remove(atOffsets: offsets)
-        change { session.setPinnedCommands(commands) }
+        let commands = session.pinnedCommands
+        for command in offsets.map({ commands[$0] }) {
+            if SessionCommandCatalog.requiresRecording(command) { removing = command } else { take(command) }
+        }
+    }
+
+    private func take(_ command: SessionCommand) {
+        change { session.setPinnedCommands(session.pinnedCommands.filter { $0 != command }) }
     }
 
     private func change(_ body: () -> Void) {
         withAnimation(reduceMotion ? nil : .default, body)
+    }
+}
+
+/// Folded like a laptop the editor has the pane below the fold, and the desktop stays in sight above it.
+private struct LowerPane: ViewModifier {
+    let session: SessionModel
+
+    func body(content: Content) -> some View {
+        if session.uiState.isDeckDocked, let height = session.controls.deckHeight {
+            content.presentationDetents([.height(height)]).presentationDragIndicator(.hidden)
+        } else {
+            content
+        }
+    }
+}
+
+/// What can be pinned, with the way to record what is not here.
+private struct AddShortcutScreen: View {
+    let session: SessionModel
+    let record: () -> Void
+    let add: (SessionCommand) -> Void
+    @State private var query = ""
+
+    var body: some View {
+        let context = session.commandContext
+        let words = query.trimmingCharacters(in: .whitespaces)
+        let groups = SessionCommandCatalog.tray(in: context).compactMap { group in
+            var group = group
+            if !words.isEmpty { group.commands.removeAll { !matches($0, words) } }
+            return group.commands.isEmpty ? nil : group
+        }
+        List {
+            Section {
+                Button("Record Shortcut…", systemImage: "record.circle", action: record)
+                    .foregroundStyle(.primary)
+                    .accessibilityIdentifier("record-shortcut")
+            }
+            ForEach(groups) { group in
+                if case .section(let title?) = group.kind {
+                    Section(title) { ForEach(group.commands, id: \.self, content: row) }
+                }
+            }
+        }
+        .overlay { if groups.isEmpty { ContentUnavailableView.search(text: words) } }
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search keys and actions")
+        .autocorrectionDisabled()
+        .textInputAutocapitalization(.never)
+        .navigationTitle("Add to Toolbar")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func matches(_ command: SessionCommand, _ words: String) -> Bool {
+        let keys = command.combination.map { $0.text(on: session.commandContext.desktop) } ?? command.keyCap ?? ""
+        return session.title(of: command).localizedStandardContains(words) || keys.localizedStandardContains(words)
+    }
+
+    private func row(_ command: SessionCommand) -> some View {
+        let isPinned = session.isPinned(command)
+        return Button { add(command) } label: {
+            HStack(spacing: 12) {
+                PinnedRow(session: session, command: command).frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: isPinned ? "checkmark" : "plus").font(.body.weight(.medium)).foregroundStyle(Color.supportingText)
+            }
+            .contentShape(.rect)
+        }
+        .foregroundStyle(.primary)
+        .disabled(isPinned)
+        .accessibilityLabel(isPinned ? Text(session.title(of: command)) : Text("Add \(session.title(of: command))"))
+        .accessibilityValue(isPinned ? Text("Already pinned") : Text(verbatim: ""))
+        .accessibilityIdentifier("add-\(command.id)")
+    }
+}
+
+/// What stays beside the handle.
+private struct KeptButtonScreen: View {
+    let session: SessionModel
+    @ScaledMetric(relativeTo: .body) private var scaledSide: CGFloat = 36
+
+    var body: some View {
+        let kept = session.keptButton
+        let side = min(scaledSide, 56)
+        List {
+            Section {
+                ForEach(session.toolbarButtons) { button in
+                    Button { session.setKeptButton(button) } label: {
+                        HStack(spacing: 12) {
+                            ToolbarFace(session: session, button: button, size: side / 2)
+                                .frame(width: side, height: side)
+                                .background(Color(uiColor: .tertiarySystemFill), in: .rect(cornerRadius: side / 4))
+                                .accessibilityHidden(true)
+                            Text(session.title(of: button)).frame(maxWidth: .infinity, alignment: .leading)
+                            if button == kept { Image(systemName: "checkmark").fontWeight(.semibold).accessibilityHidden(true) }
+                        }
+                        .contentShape(.rect)
+                    }
+                    .foregroundStyle(.primary)
+                    .accessibilityLabel(session.title(of: button))
+                    .accessibilityAddTraits(button == kept ? .isSelected : [])
+                    .accessibilityIdentifier("keep-\(button.id)")
+                }
+            } header: {
+                VStack(spacing: 12) {
+                    HandlePreview(session: session, button: kept)
+                    Text("Choose one control to keep beside the handle when the toolbar collapses.")
+                        .font(.footnote)
+                        .multilineTextAlignment(.center)
+                }
+                .textCase(nil)
+                .frame(maxWidth: .infinity)
+                .padding(.bottom, 12)
+            }
+        }
+        .sensoryFeedback(.selection, trigger: kept)
+        .navigationTitle("When Collapsed")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -217,7 +340,7 @@ private struct ShortcutRecorderScreen: View {
     @Environment(\.dynamicTypeSize) private var textSize
 
     private var command: SessionCommand? { recorder.shortcut?.command }
-    private var isPinned: Bool { command.map(session.pinnedCommands.contains) ?? false }
+    private var isPinned: Bool { command.map(session.isPinned) ?? false }
     private var canAdd: Bool { command != nil && !isPinned }
 
     var body: some View {

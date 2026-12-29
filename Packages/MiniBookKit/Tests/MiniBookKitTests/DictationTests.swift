@@ -344,6 +344,72 @@ private func heard(_ text: String, final isFinal: Bool = true, _ start: Double, 
         #expect(model.dictation == nil)
     }
 
+    @Test(arguments: [false, true])
+    func aFoldedDictatePinRunsOnlyAfterShortcutsLetsGo(shared: Bool) async throws {
+        let engine = ManualDictation()
+        var fixture = try Fixture()
+        fixture.dictation = engine
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        model.setPinnedCommands([.key(.f1), .key(.f2), .dictate])
+        model.setShortcutsOpen(true)
+        var grid = model.shortcutsContext
+        if shared { grid.commandsBelow.formUnion(SessionCommandCatalog.sharedKeys(withTrackpad: false)) }
+        let contents = ToolbarContents(desktopLength: 118, pinnedCount: 3)
+        let plan = shared ? SharedToolbarLayout(width: 296, contents: contents, trackpadPins: 3).plan
+            : ToolbarPlan.fitting(296, contents: contents)
+        #expect(plan.showsKeys && SessionCommandCatalog.foldedCommands(plan, in: grid).contains(.dictate))
+        #expect(SessionCommandCatalog.isEnabled(.dictate, in: grid))
+        #expect(model.run(.dictate) == .disabled && engine.runs == 0)
+        model.setLocalPanelOpen(true)
+        #expect(!SessionCommandCatalog.isEnabled(.dictate, in: model.shortcutsContext))
+        model.setShortcutsOpen(false)
+        #expect(model.run(.dictate, shownOn: false) == .disabled && engine.runs == 0)
+        model.setLocalPanelOpen(false)
+        model.setShortcutsOpen(true)
+        model.setPasswordEntryPresented(true)
+        #expect(!SessionCommandCatalog.isEnabled(.dictate, in: model.shortcutsContext))
+        model.setPasswordEntryPresented(false)
+        #expect(SessionCommandCatalog.isEnabled(.dictate, in: model.shortcutsContext))
+        model.setShortcutsOpen(false)
+        #expect(model.run(.dictate, shownOn: false) == .done && engine.runs == 1)
+        engine.send(.listening)
+        try await waitUntil { model.dictation?.phase == .listening }
+        #expect(model.run(.dictate, shownOn: true) == .done && engine.finishes == 1)
+        #expect(!SessionCommandCatalog.isEnabled(.dictate, in: model.shortcutsContext))
+    }
+
+    @Test func localFocusStopsSpeechThroughThePickerAndDismissal() async throws {
+        let engine = ManualDictation()
+        var fixture = try Fixture()
+        fixture.dictation = engine
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        model.startDictation()
+        engine.send(.listening)
+        try await waitUntil { model.dictation?.phase == .listening }
+        model.tapModifier(.option)
+        let before = session.receivedInput
+        engine.send(heard("pending", 0, 1))
+        model.setLocalPanelOpen(true)
+        #expect(model.dictation == nil && !model.canStartDictation)
+        // The title panel hands focus directly to the file picker.
+        model.setLocalPanelOpen(true)
+        model.startDictation()
+        engine.send(heard("late", 1, 2))
+        try await settle()
+        #expect(engine.runs == 1 && session.receivedInput == before)
+        #expect(model.uiState.modifiers.state(of: .option) == .oneShot)
+        model.setLocalPanelOpen(false)
+        engine.send(heard("later", 2, 3))
+        try await settle()
+        #expect(model.canStartDictation && !model.isDictating && session.receivedInput == before)
+        model.pressKey(.tab)
+        model.insertText("ok")
+        #expect(session.receivedInput.last == .text("ok"))
+    }
+
     @Test func otherToolsAndReadOnlyScreensEndOrPreventDictation() async throws {
         let engine = ManualDictation()
         var fixture = try Fixture()
@@ -488,5 +554,27 @@ private func heard(_ text: String, final isFinal: Bool = true, _ start: Double, 
         model.startDictation()
         try await waitUntil(timeout: .seconds(10)) { model.dictation == nil }
         #expect(model.inputTally.typed == "Meet me at the café at noon tomorrow.")
+    }
+
+    @Test func theLongScriptIsTheSameSentenceWithItsLastWordLater() {
+        let (demo, long) = (ScriptedDictation.demo.steps, ScriptedDictation.longDemo.steps)
+        #expect(demo.reduce(.zero) { $0 + $1.delay } == .milliseconds(3_900))
+        #expect(long.reduce(.zero) { $0 + $1.delay } == .milliseconds(20_700))
+        #expect(long.prefix(demo.count - 1).map(\.event) == demo.dropLast().map(\.event))
+        #expect(long.last?.event == demo.last?.event)
+        // Stop takes effect at the next step.
+        #expect(long.allSatisfy { $0.delay <= .milliseconds(600) })
+        #expect(!long.dropLast().contains { "\($0.event)".contains("tomorrow") })
+    }
+
+    @Test func onlyAUITestCanAskForTheLongScript() {
+        func steps(_ arguments: String...) -> Int {
+            AppEnvironment.scriptedDictation(for: LaunchOptions(arguments: arguments)).steps.count
+        }
+        let (demo, long) = (ScriptedDictation.demo.steps.count, ScriptedDictation.longDemo.steps.count)
+        #expect(steps("-MiniBookUITestMode", "-MiniBookLongDictation") == long)
+        #expect(steps("-MiniBookUITestMode") == demo)
+        #expect(steps("-MiniBookScenario", "hp", "-MiniBookLongDictation") == demo)
+        #expect(!LaunchOptions(arguments: ["-MiniBookLongDictation"]).isSimulated)
     }
 }

@@ -12,7 +12,8 @@ final class DictationTests: XCTestCase {
 
     @MainActor
     func testDictationTypesEachSettledPhraseOnceWithoutReturn() {
-        let app = XCUIApplication.minibook(autoConnect: true)
+        // The long script keeps the first phrase the only one typed for 18 s, for a slow look to find.
+        let app = XCUIApplication.minibook(autoConnect: true, extra: ["-MiniBookLongDictation"])
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
         app.tapSessionControl("dictate")
         app.element("dictation-bar").waitToExist()
@@ -27,15 +28,25 @@ final class DictationTests: XCTestCase {
 
     @MainActor
     func testStopEndsDictationAndTypesNothingMore() {
-        let app = XCUIApplication.minibook(autoConnect: true)
+        let app = XCUIApplication.minibook(autoConnect: true, extra: ["-MiniBookLongDictation"])
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
-        app.tapSessionControl("dictate")
-        app.element("dictation-heard").waitToExist()
-        attach(app, "dictation-listening")
+        app.showControls()
+        app.openMoreRows()
+        let dictate = app.moreRow(app.buttons["dictate"])
+        XCTAssertTrue(dictate.isEnabled)
+        // ScriptedDictation.longDemo waits 300 ms, then plays 34 steps 600 ms apart. "tomorrow" is in the last.
+        let scriptDuration = 20.7
+        let start = ProcessInfo.processInfo.systemUptime
+        dictate.tap()
+        let heard = app.element("dictation-heard")
+        if !heard.exists { heard.waitToExist() }
         app.buttons["dictation-stop"].tap()
+        let elapsed = ProcessInfo.processInfo.systemUptime - start
+        XCTAssertLessThan(elapsed, scriptDuration,
+                          "Stop returned after \(elapsed) s. Dictation can finish on its own at \(scriptDuration) s.")
         XCTAssertTrue(app.element("dictation-bar").waitForNonExistence(timeout: 5))
-        // Long enough for the rest of the script to have been heard, had it not stopped.
-        _ = XCTWaiter.wait(for: [expectation(description: "the script's remaining time")], timeout: 3)
+        let remaining = expectation(description: "the script would have finished")
+        XCTAssertEqual(XCTWaiter.wait(for: [remaining], timeout: scriptDuration), .timedOut)
         let value = app.remoteDisplay.value as? String ?? ""
         XCTAssertFalse(value.contains("tomorrow"), value)
         XCTAssertTrue(value.contains("0 key presses"), value)

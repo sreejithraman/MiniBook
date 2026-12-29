@@ -13,14 +13,14 @@ struct ComputerColorRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             FieldRow("Widget Color") {
-                Text(verbatim: name(of: selection)).foregroundStyle(Color.supportingText)
+                Text(verbatim: Self.name(of: selection)).foregroundStyle(Color.supportingText)
             }
             .accessibilityHidden(true)
             HStack(spacing: 0) {
                 ForEach([nil] + ComputerColor.allCases, id: \.self) { choice in
                     Button { selection = choice } label: { swatch(choice) }
                         .buttonStyle(.plain)
-                        .accessibilityLabel(name(of: choice))
+                        .accessibilityLabel(Self.name(of: choice))
                         .accessibilityAddTraits(selection == choice ? .isSelected : [])
                         .accessibilityIdentifier("computer-color-\(choice?.rawValue ?? "automatic")")
                 }
@@ -54,7 +54,7 @@ struct ComputerColorRow: View {
             .contentShape(.rect)
     }
 
-    private func name(of choice: ComputerColor?) -> String {
+    static func name(of choice: ComputerColor?) -> String {
         switch choice {
         case nil: String(localized: "Automatic")
         case .blue: String(localized: "Blue", comment: "A computer's colour.")
