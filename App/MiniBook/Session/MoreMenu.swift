@@ -356,6 +356,9 @@ private struct MoreView: View {
     /// Closes More and then does this.
     let leave: (@escaping () -> Void) -> Void
     @State private var path: [MorePage] = []
+    @State private var finger = RowFinger()
+    /// Puts a switch back that a dragging finger turned.
+    @State private var refusedSwitches = 0
     @Environment(\.dynamicTypeSize) private var textSize
     @ScaledMetric(relativeTo: .footnote) private var tileSymbolSize: CGFloat = 20
 
@@ -385,7 +388,10 @@ private struct MoreView: View {
                     }
                 }
                 .navigationDestination(for: MorePage.self) { page in
-                    MorePageView(session: session, page: page, plan: plan, onKeysRow: onKeysRow, leave: leave)
+                    MorePageView(session: session, page: page, plan: plan, onKeysRow: onKeysRow) { action in
+                        // Zoom leaves by itself, to say later what could not be done.
+                        if page == .zoom || !finger.isDragging { leave(action) }
+                    }
                         .navigationTitle(page.title(on: session.commandContext.desktop))
                         .navigationBarTitleDisplayMode(.inline)
                 }
@@ -396,6 +402,8 @@ private struct MoreView: View {
         }
         .environment(\.sessionAccent, session.accent)
         .background { LocalFocus(onEscape: close) }
+        .background { RowFingerReader(finger: finger) }
+        .environment(\.rowFinger, finger)
         .accessibilityAction(.escape, close)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("more-sheet")
@@ -433,7 +441,7 @@ private struct MoreView: View {
 
     private var exit: some View {
         let command = SessionCommandCatalog.moreExit
-        return Button(role: .destructive) { leave { session.run(command) } } label: {
+        return Button(role: .destructive) { if !finger.isDragging { leave { session.run(command) } } } label: {
             Label(command.title, systemImage: command.systemImage ?? "")
                 .font(.body.weight(.medium))
                 .frame(maxWidth: .infinity, minHeight: 48)
@@ -474,7 +482,7 @@ private struct MoreView: View {
                     .background(command == .mute && isOn ? AnyShapeStyle(session.accent.tile) : AnyShapeStyle(moreFill), in: .rect(cornerRadius: 16))
                     .contentShape(.rect)
                 }
-                .buttonStyle(StripButtonStyle())
+                .buttonStyle(RowPressStyle(finger: finger, look: StripButtonStyle()))
                 .disabled(!SessionCommandCatalog.isEnabled(command, in: context))
                 .accessibilityAddTraits(command == .mute ? (isOn ? [.isToggle, .isSelected] : .isToggle) : [])
                 .accessibilityIdentifier(command == .zoom ? "zoom-presets" : command.identifier(isOn: isOn) ?? "")
@@ -525,7 +533,7 @@ private struct MoreView: View {
             Button { session.run(command) } label: {
                 MoreLabel(title: title, value: isOn ? String(localized: "Direct Input") : String(localized: "Trackpad"), symbol: symbol)
             }
-            .buttonStyle(MoreRowStyle())
+            .buttonStyle(RowPressStyle(finger: finger, look: MoreRowStyle()))
             .disabled(!isEnabled)
             .accessibilityHint("Switches between touching the screen directly and using it as a trackpad")
             .accessibilityIdentifier(identifier)
@@ -548,11 +556,11 @@ private struct MoreView: View {
             Button { leave { session.run(command) } } label: {
                 MoreLabel(title: title, symbol: symbol, isDisclosure: true) { TransferSummary(session: session) }
             }
-            .buttonStyle(MoreRowStyle())
+            .buttonStyle(RowPressStyle(finger: finger, look: MoreRowStyle()))
             .accessibilityIdentifier(identifier)
         default:
             Button { leave { session.press(command, shownOn: isOn) } } label: { MoreLabel(title: title, symbol: symbol, isOmarchy: command == .omarchy(.menu)) }
-                .buttonStyle(MoreRowStyle())
+                .buttonStyle(RowPressStyle(finger: finger, look: MoreRowStyle()))
                 .disabled(!isEnabled)
                 .accessibilityIdentifier(identifier)
         }
@@ -563,13 +571,15 @@ private struct MoreView: View {
         Button { path.append(page) } label: {
             MoreLabel(title: title, detail: detail, value: value, symbol: symbol, isWarning: isWarning, isDisclosure: true)
         }
-        .buttonStyle(MoreRowStyle())
+        .buttonStyle(RowPressStyle(finger: finger, look: MoreRowStyle()))
         .disabled(!isEnabled)
         .accessibilityIdentifier(identifier)
     }
 
     private func toggle(_ command: SessionCommand, title: String, detail: String? = nil, symbol: String?, isEnabled: Bool) -> some View {
-        Toggle(isOn: Binding(get: { session.isOn(command) }, set: { if $0 != session.isOn(command) { session.run(command) } })) {
+        Toggle(isOn: Binding(get: { session.isOn(command) }, set: {
+            if finger.isDragging { refusedSwitches += 1 } else if $0 != session.isOn(command) { session.run(command) }
+        })) {
             MoreLabel(title: title, detail: detail, symbol: symbol, isPadded: false)
         }
         .padding(.horizontal, 16)
@@ -577,6 +587,7 @@ private struct MoreView: View {
         .frame(minHeight: 48)
         .disabled(!isEnabled)
         .accessibilityIdentifier(command.identifier() ?? "")
+        .id("\(command.id) \(refusedSwitches)")
     }
 }
 

@@ -111,6 +111,7 @@ struct MenuRow<Icon: View>: View {
     @ViewBuilder let icon: Icon
     let action: () -> Void
     @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.rowFinger) private var finger
 
     init(title: String, detail: String? = nil, isChosen: Bool? = nil, @ViewBuilder icon: () -> Icon, action: @escaping () -> Void) {
         self.title = title
@@ -121,7 +122,7 @@ struct MenuRow<Icon: View>: View {
     }
 
     var body: some View {
-        Button(action: action) {
+        Button { if finger?.isDragging != true { action() } } label: {
             Group {
                 // Large text needs the whole width for its words.
                 if textSize.isAccessibilitySize {
