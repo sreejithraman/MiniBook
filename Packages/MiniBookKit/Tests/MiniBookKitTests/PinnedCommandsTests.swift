@@ -93,6 +93,21 @@ import Testing
 
     // MARK: Results
 
+    @Test func aFailedTransferOnMoreStillLeadsToFilesWithAFoldedPin() async throws {
+        let model = try await Fixture().connectedModel()
+        defer { model.disconnect() }
+        model.setPinnedCommands([.key(.escape), .files])
+        model.controls.titleOffers = [.files]
+        model.controls.hasUnreviewedTransferFailure = true
+        let plan = ToolbarPlan(pinnedCount: 1, showsKeys: true)
+        func hasFiles() -> Bool { Catalog.moreMenu(plan, in: model.commandContext).flatMap(\.commands).contains(.files) }
+        #expect(!model.marksMoreWithTransfers && !hasFiles())
+        model.controls.isTitleHidden = true
+        #expect(Catalog.foldedCommands(plan, in: model.commandContext) == [.files])
+        #expect(model.marksMoreWithTransfers && hasFiles())
+        #expect(model.run(.files) == .done)
+    }
+
     @Test func aCommandSaysWhyItDidNothing() async throws {
         let fixture = try Fixture()
         let model = fixture.makeModel()
@@ -379,6 +394,28 @@ import Testing
         #expect(model.recordedPinCount == 0)
         model.setPinnedCommands(model.pinnedCommands + [try recorded(.a, .leftCommand)])
         #expect(model.recordedPinCount == 1)
+    }
+
+    @Test func recorderOnlyKeysStillNeedConfirmationAfterRelaunch() async throws {
+        let fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        let pins = try [KeyCode.f13, .k, .escape].map { key in
+            try #require(RecordedShortcut(key, modifiers: [])).command
+        } + [recorded(.b, .leftOption)]
+        model.setPinnedCommands(pins)
+        model.setKeptButton(.pinned(.key(.f13)))
+        #expect(model.recordedPinCount == 3)
+        model.disconnect()
+
+        let again = try await fixture.connectedModel()
+        defer { again.disconnect() }
+        #expect(again.pinnedCommands == pins)
+        #expect(again.pinnedCommands.map(Catalog.requiresRecording) == [true, true, false, true])
+        #expect(again.recordedPinCount == 3 && again.keptButton == .pinned(.key(.f13)))
+        again.setPinnedCommands(Array(pins.dropFirst()))
+        #expect(again.recordedPinCount == 2 && again.keptButton == .page(.keyboard))
+        again.resetToolbar()
+        #expect(again.recordedPinCount == 0)
     }
 
     @Test func theDefaultsPutBackByHandHaveNothingToReset() async throws {

@@ -163,7 +163,7 @@ struct ToolbarEditor: View {
     private func remove(_ offsets: IndexSet) {
         let commands = session.pinnedCommands
         for command in offsets.map({ commands[$0] }) {
-            if case .recorded = command { removing = command } else { take(command) }
+            if SessionCommandCatalog.requiresRecording(command) { removing = command } else { take(command) }
         }
     }
 

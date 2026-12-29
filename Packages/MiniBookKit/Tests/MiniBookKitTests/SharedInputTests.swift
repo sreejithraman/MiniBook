@@ -40,6 +40,18 @@ import Testing
         }
     }
 
+    @Test(arguments: [0.0, 28.0])
+    func withoutPasteThePadReclaimsItsSpaceAndShiftStaysPut(inset: Double) {
+        let size = ViewSize(width: 386, height: 300)
+        let row = SharedKeyLayout(width: size.width - 2 * inset, originX: inset)
+        let practice = SharedKeyLayout(width: size.width - 2 * inset, originX: inset, showsPaste: false)
+        let pad = DeckLayout(sharedKeysIn: size, row: practice)
+        #expect(pad.keyFrames.map(\.frame) == [row.shift])
+        #expect(!practice.notch(in: size.width).contains(row.paste.center))
+        #expect(pad.trackpadRegions.contains { $0.contains(row.paste.center) })
+        #expect(!pad.trackpadRegions.contains { $0.contains(row.shift.center) })
+    }
+
     @Test(arguments: [359.0, 386.0, 424.0, 900.0])
     func shiftAndPasteStandInTheSamePlaceOnBothPanels(width: Double) {
         let row = SharedKeyLayout(width: width), pad = DeckLayout(sharedKeysIn: ViewSize(width: width, height: 300))
@@ -96,7 +108,9 @@ import Testing
             Issue.record("not the trackpad's")
             return
         }
-        #expect(samples.map(\.phase) == [.began])
+        #expect(samples.map(\.phase) == [.began, .moved])
+        #expect(samples.first?.location == paste)
+        #expect(samples.last?.location == ViewPoint(x: paste.x, y: paste.y + 12))
     }
 
     @Test func aCancelledFingerLeavesShiftAsItWas() {
@@ -398,6 +412,38 @@ import Testing
 
 @MainActor @Suite struct InputPanelContextTests {
     private func saved(_ fixture: Fixture) -> InputPanel { SessionPreferences(defaults: fixture.defaults).inputPanel }
+
+    @Test(arguments: [false, true])
+    func openingInALaptopUsesTheOriginalDevicesWhenUnfolded(hadPointer: Bool) throws {
+        let fixture = try Fixture()
+        fixture.makeModel().setInputPanel(.trackpad)
+        let model = fixture.makeModel()
+        model.setDeckDocked(true)
+        model.setInputContext(isBook: false, accessories: [], isDiscovering: true)
+        model.setInputContext(isBook: false, accessories: hadPointer ? .pointer : [])
+        let later: InputAccessories = hadPointer ? [] : .pointer
+        model.setInputContext(isBook: false, accessories: later)
+        #expect(model.uiState.inputPanel == .trackpad)
+        model.setDeckDocked(false)
+        model.setInputContext(isBook: false, accessories: later)
+        #expect(model.uiState.inputPanel == (hadPointer ? .hidden : .trackpad))
+        #expect(saved(fixture) == .trackpad)
+        let next = fixture.makeModel()
+        next.setInputContext(isBook: false, accessories: later)
+        #expect(next.uiState.inputPanel == (hadPointer ? .trackpad : .hidden))
+    }
+
+    @Test func theDockedViewCanReportItsDevicesBeforeTheFold() throws {
+        let fixture = try Fixture()
+        fixture.makeModel().setInputPanel(.trackpad)
+        let model = fixture.makeModel()
+        model.setInputContext(isBook: false, accessories: .pointer, isDocked: true)
+        #expect(model.uiState.inputPanel == .trackpad)
+        model.setDeckDocked(true)
+        model.setDeckDocked(false)
+        model.setInputContext(isBook: false, accessories: [])
+        #expect(model.uiState.inputPanel == .hidden)
+    }
 
     @Test func aBookStartsSplitAndRemembersAHiddenTrackpad() throws {
         let fixture = try Fixture(), model = fixture.makeModel()

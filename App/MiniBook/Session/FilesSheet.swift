@@ -52,8 +52,8 @@ struct FilesSheet: View {
         case .ready:
             if let browser = session.fileBrowser {
                 FileBrowser(
-                    session: session, browser: browser, entry: entry, onSend: { sender.pick(to: .folder($0)) }, onQuickSend: { sender.pick(to: $0) },
-                    onDrop: { sender.send($0, to: .folder(browser.path), with: session.transfers) }, onHelp: { showsDragHelp = true }
+                    session: session, browser: browser, entry: entry, onSend: { sender.pick(to: $0) },
+                    onDrop: { sender.send($0, to: $1, with: session.transfers) }, onHelp: { showsDragHelp = true }
                 )
             } else if !files.canBrowse {
                 SendOnlyFiles(
@@ -288,9 +288,8 @@ private struct FileBrowser: View {
     let session: SessionModel
     let browser: RemoteFileBrowserModel
     let entry: FilesSheet.Entry
-    var onSend: (String) -> Void
-    var onQuickSend: (UploadDestination) -> Void
-    var onDrop: ([URL]) -> Void
+    var onSend: (UploadDestination) -> Void
+    var onDrop: ([URL], UploadDestination) -> Void
     var onHelp: () -> Void
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -299,7 +298,7 @@ private struct FileBrowser: View {
             TransferSection(session: session)
             if entry == .command {
                 Section {
-                    QuickSendRows(session: session, onSend: onQuickSend)
+                    QuickSendRows(session: session, onSend: onSend)
                         .listRowInsets(EdgeInsets())
                 }
             }
@@ -338,8 +337,9 @@ private struct FileBrowser: View {
         }
         .refreshable { browser.reload() }
         .dropDestination(for: URL.self) { urls, _ in
-            onDrop(urls)
-            return !urls.isEmpty
+            guard !urls.isEmpty, let destination = browser.uploadDestination else { return false }
+            onDrop(urls, destination)
+            return true
         }
         .navigationTitle(browser.breadcrumbs.last?.name ?? String(localized: "Files"))
         .navigationSubtitle(session.title)
@@ -360,10 +360,12 @@ private struct FileBrowser: View {
     }
 
     private var bottomBar: some View {
-        let send = Text("Send to “\(RemoteFolder.name(of: browser.path))”…")
+        let send = browser.path.isEmpty ? Text("Send Files…") : Text("Send to “\(RemoteFolder.name(of: browser.path))”…")
         return HStack(spacing: 12) {
             // To the folder in view, this once.
-            Button { onSend(browser.path) } label: {
+            Button {
+                if let destination = browser.uploadDestination { onSend(destination) }
+            } label: {
                 Label {
                     send.lineLimit(1).truncationMode(.middle)
                 } icon: {
@@ -371,7 +373,7 @@ private struct FileBrowser: View {
                 }
                 .frame(minHeight: 30)
             }
-            .disabled(browser.path.isEmpty || browser.errorMessage != nil)
+            .disabled(browser.uploadDestination == nil)
             .accessibilityShowsLargeContentViewer { Label { send } icon: { Image(systemName: "paperplane") } }
             .accessibilityIdentifier("files-send")
             if session.files.isSignedIn {

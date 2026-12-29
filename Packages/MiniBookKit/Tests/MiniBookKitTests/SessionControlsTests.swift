@@ -42,7 +42,8 @@ import Testing
     }
 
     /// The title's panels, More and the picker take the keyboard: nothing may stay down, or repeat, on the computer.
-    @Test(arguments: [false, true]) func aHeldKeyIsLetGoOfAsAPanelOpens(opensMore: Bool) async throws {
+    @Test(arguments: ["More", "title", "shortcuts"], [false, true])
+    func aHeldKeyIsLetGoOfAsAPanelOpens(panel: String, lateUp: Bool) async throws {
         let fixture = try Fixture()
         let model = try await fixture.connectedModel()
         defer { model.disconnect() }
@@ -50,15 +51,39 @@ import Testing
         model.tapModifier(.option)
         model.keyDown(.leftShift, source: .hardware)
         model.keyDown(.a, characters: "A", charactersIgnoringModifiers: "a", source: .hardware)
-        if opensMore { model.openMore() } else { model.setLocalPanelOpen(true) }
-        #expect(model.controls.hasFocus && !model.hasHeldKeys)
-        try await waitUntil { session.receivedInput.compactMap(\.key).filter { $0.phase == .up }.map(\.key).contains(.leftShift) }
-        let count = session.receivedInput.count
-        // Their own key-ups can still come.
-        model.keyUp(.a, source: .hardware)
-        model.keyUp(.leftShift, source: .hardware)
+        switch panel {
+        case "More": model.openMore()
+        case "title": model.setLocalPanelOpen(true)
+        default: model.setShortcutsOpen(true)
+        }
+        #expect(model.controls.hasFocus && !model.hasHeldKeys && model.uiState.modifiers.isEmpty)
+        if lateUp {
+            model.keyUp(.a, source: .hardware)
+            model.keyUp(.leftShift, source: .hardware)
+        }
         try await Task.sleep(for: KeyboardState.repeatDelay * 2)
-        #expect(session.receivedInput.count == count)
+        let keys = session.receivedInput.compactMap(\.key)
+        #expect(keys.map(\.key) == [.leftOption, .leftShift, .a, .a, .leftShift, .leftOption])
+        #expect(keys.map(\.phase) == [.down, .down, .down, .up, .up, .up])
+        model.controls.closeMore()
+        model.setLocalPanelOpen(false)
+        model.setShortcutsOpen(false)
+        model.insertText("q")
+        #expect(session.receivedInput.last == .text("q"))
+    }
+
+    @Test func aForcedReleaseLeavesLockedAndLaterModifiersAlone() async throws {
+        let model = try await Fixture().connectedModel()
+        defer { model.disconnect() }
+        model.tapModifier(.option)
+        model.tapModifier(.command)
+        model.tapModifier(.command)
+        model.keyDown(.a, source: .hardware)
+        model.tapModifier(.shift)
+        model.openMore()
+        #expect(model.uiState.modifiers.state(of: .option) == .off)
+        #expect(model.uiState.modifiers.state(of: .command) == .locked)
+        #expect(model.uiState.modifiers.state(of: .shift) == .oneShot)
     }
 
     @Test func escapeClosesATitlePanelAndOpeningItSendsNothing() async throws {

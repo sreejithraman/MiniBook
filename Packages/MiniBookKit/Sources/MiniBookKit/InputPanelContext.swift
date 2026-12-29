@@ -84,13 +84,18 @@ extension SessionModel {
     ///
     /// Folded like a laptop the lower pane has choices of its own (``setDeckDocked(_:)``).
     /// - Parameter isDiscovering: iOS may not have reported all that was attached yet.
-    public func setInputContext(isBook: Bool, accessories: InputAccessories, isDiscovering: Bool = false) {
+    /// - Parameter isDocked: The deck can appear before the model has heard of the fold.
+    public func setInputContext(isBook: Bool, accessories: InputAccessories, isDiscovering: Bool = false, isDocked: Bool = false) {
         let ui = uiState
-        guard !ui.isDeckDocked, !computer.observeOnly else { return }
+        guard !computer.observeOnly else { return }
+        let docked = isDocked || ui.isDeckDocked
+        // The laptop pane needs no provisional panel. Keep the settled devices for when it unfolds.
+        if docked && isDiscovering { return }
         let isFirst = ui.openingAccessories == nil
         let opening = isFirst || ui.isOpeningUndecided ? accessories : ui.openingAccessories ?? accessories
         ui.openingAccessories = opening
         if !isDiscovering { ui.isOpeningUndecided = false }
+        guard !docked else { return }
         let context = InputPanelContext(isBook: isBook, accessories: opening)
         guard isFirst || context != ui.panelContext else { return }
         if ui.panelContext == .standard { ui.standardPanel = ui.panelStore.heldPanel ?? ui.inputPanel }

@@ -103,7 +103,7 @@ struct InputDeck: View {
             }
             .onChange(of: InputContext(isBook: fold.pose == .book, isDocked: isDocked || session.uiState.isDeckDocked,
                                        accessories: accessories.attached, isDiscovering: !accessories.isSettled), initial: true) { _, new in
-                if !new.isDocked { session.setInputContext(isBook: new.isBook, accessories: new.accessories, isDiscovering: new.isDiscovering) }
+                session.setInputContext(isBook: new.isBook, accessories: new.accessories, isDiscovering: new.isDiscovering, isDocked: new.isDocked)
             }
             .onChange(of: isResizable && reserved != .zero, initial: true) { _, new in session.setSidePanelResizable(new) }
         }
@@ -285,12 +285,13 @@ private struct DeckPanel: View {
         GeometryReader { proxy in
             let whole = ViewRect(x: 0, y: 0, width: proxy.size.width, height: proxy.size.height)
             let hasSharedKeys = surface == .trackpad && cardsHeight == nil && whole.width >= SharedKeyLayout.minimumPadWidth && whole.height >= 120
-            let shared = hasSharedKeys ? SharedKeyLayout(width: whole.width) : nil
+            let shared = hasSharedKeys ? SharedKeyLayout(width: whole.width, originX: 0, showsPaste: session.offersDevicePaste) : nil
+            let notch = shared?.notch(in: whole.width)
             // The strip takes the function row's place. fn and the digits still reach F1 to F12.
             let layout = cardsHeight.map { cards in
                 DeckLayout(in: whole.size, mapHeight: cards + WorkspaceMapLayout.rowSpacing + WorkspaceMapLayout.actionsHeight)
-            } ?? (hasSharedKeys ? DeckLayout(sharedKeysIn: whole.size)
-                : DeckLayout(in: whole.size, docked: docked, functionRow: !hasStrip, systemKeys: session.systemKeys))
+            } ?? shared.map { DeckLayout(sharedKeysIn: whole.size, row: $0) }
+                ?? DeckLayout(in: whole.size, docked: docked, functionRow: !hasStrip, systemKeys: session.systemKeys)
             let growth = session.uiState.deckTrackpadGrowth
             let showsKeys = surface == .keyboard
             let sharesSurface = showsKeys || cardsHeight != nil
@@ -324,7 +325,8 @@ private struct DeckPanel: View {
                         TrackpadSurface().opacity(growth)
                     }
                 } else {
-                    TrackpadSurface(hasHint: proxy.size.width >= 240, isInCorner: reachesEdge && !hasStrip && !hasSharedKeys, notch: shared?.notch).transition(.opacity)
+                    TrackpadSurface(hasHint: proxy.size.width >= 240, isInCorner: reachesEdge && !hasStrip && !hasSharedKeys,
+                                    notch: notch?.size, afterNotch: notch.map { whole.width - $0.maxX } ?? 0).transition(.opacity)
                     if hasSharedKeys { SharedPadKeys(session: session, layout: layout).transition(.opacity) }
                 }
                 InputCapture(
@@ -344,7 +346,7 @@ private struct DeckPanel: View {
                         .placed(at: DeckLayout.fullPageButton(in: pad))
                         .opacity(1 - growth)
                 }
-                if let shared { SharedPadPaste(session: session, layout: layout).placed(at: shared.paste) }
+                if let shared, shared.showsPaste { SharedPadPaste(session: session, layout: layout).placed(at: shared.paste) }
             }
             .coordinateSpace(SharedPadKeys.space)
             // DeckLayout measures Mac keys and their touch targets from the same physical left edge.

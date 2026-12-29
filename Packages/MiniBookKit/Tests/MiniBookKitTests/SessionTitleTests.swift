@@ -55,6 +55,25 @@ import Testing
         #expect(SessionTitleAction.allCases.map(\.identifier) == ["title-displays", "title-connection", "title-files"])
     }
 
+    @Test(arguments: [false, true], [false, true])
+    func theTitleWaitsForANewPictureAndKeepsTheWarning(encrypted: Bool, sendsFrames: Bool) async throws {
+        var first = fastScenario()
+        first.encryptsSession = encrypted
+        var next = first
+        next.sendsFrames = sendsFrames
+        let fixture = try Fixture([first, next])
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        try await waitUntil { model.hasFirstFrame }
+        #expect(model.titleStatus == (encrypted ? "Connected" : "Not Secure"))
+        fixture.backend.sessions[0].simulateDisconnect(.connectionLost(detail: ""))
+        try await waitUntil { fixture.backend.attempts == 2 && model.phase == .connected && (!sendsFrames || model.hasFirstFrame) }
+        #expect(model.isRecovering == !sendsFrames)
+        let status = sendsFrames ? "Connected" : "Reconnecting…"
+        #expect(model.spokenStatus == status)
+        #expect(model.titleStatus == (encrypted ? status : "Not Secure"))
+    }
+
     @Test func soundSaysWhyThereIsNoneApartFromMuted() async throws {
         var scenario = fastScenario()
         scenario.playsTone = true

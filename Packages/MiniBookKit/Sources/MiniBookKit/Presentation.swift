@@ -391,11 +391,12 @@ extension DisconnectReason {
     public func message(naming name: String?) -> String {
         guard let name else { return message }
         return switch self {
-        case .remoteClosed(let detail?) where !detail.isEmpty: detail
+        case .remoteClosed(let detail?) where !detail.isEmpty: String(localized: "Screen sharing with “\(name)” ended. \(detail)", bundle: #bundle)
         case .remoteClosed: String(localized: "“\(name)” stopped sharing its screen, logged out or shut down.", bundle: #bundle)
         case .connectionLost(let detail) where detail.isEmpty: String(localized: "The network connection to “\(name)” was interrupted.", bundle: #bundle)
         case .mediaStalled: String(localized: "Video from “\(name)” stopped arriving and couldn’t be restarted.", bundle: #bundle)
-        case .userInitiated, .connectionLost, .protocolViolation: message
+        case .userInitiated: String(localized: "Disconnected from “\(name)”.", bundle: #bundle)
+        case .connectionLost, .protocolViolation: String(localized: "The connection to “\(name)” ended. \(message)", bundle: #bundle)
         }
     }
 }

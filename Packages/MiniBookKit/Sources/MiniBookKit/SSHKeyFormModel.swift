@@ -79,6 +79,7 @@ public final class SSHKeyFormModel: Identifiable {
     /// Something has been entered that closing the form would lose.
     public var hasDraft: Bool {
         !name.trimmingCharacters(in: .whitespaces).isEmpty || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || storage != SSHKeyStorage() || (kind == .new && (type != .ed25519 || bits != SSHKeyType.ed25519.defaultSize))
     }
 
     /// How the key would be kept, as far as this device can: without a passcode nothing can be required.

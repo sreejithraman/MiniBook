@@ -11,6 +11,7 @@ public struct SharedKeyLayout: Sendable, Hashable {
     public var direction: ViewRect
     public var shift: ViewRect
     public var paste: ViewRect
+    public let showsPaste: Bool
 
     public static let height = 44.0
     public static let gap = 5.0
@@ -26,7 +27,8 @@ public struct SharedKeyLayout: Sendable, Hashable {
         self.init(width: width, originX: 0)
     }
 
-    public init(width: Double, originX: Double) {
+    public init(width: Double, originX: Double, showsPaste: Bool = true) {
+        self.showsPaste = showsPaste
         let row = min(max(width, 0), Self.maximumWidth)
         let weights = [1, 1, 1.45, 1.13, 1.0]
         let unit = max(1, (row - Self.gap * Double(weights.count - 1)) / weights.reduce(0, +))
@@ -38,15 +40,17 @@ public struct SharedKeyLayout: Sendable, Hashable {
         (escape, tab, direction, shift, paste) = (frames[0], frames[1], frames[2], frames[3], frames[4])
     }
 
-    /// Up to where the two keys stand in a trackpad's corner, with a gap around them.
+    private var lastKey: ViewRect { showsPaste ? paste : shift }
+
+    /// Up to where the keys stand in a trackpad's corner, with a gap around them.
     public var notch: ViewSize {
-        ViewSize(width: paste.maxX - shift.minX + Self.gap, height: Self.height + Self.gap)
+        ViewSize(width: lastKey.maxX - shift.minX + Self.gap, height: Self.height + Self.gap)
     }
 
-    /// When the pad extends past Paste there is usable surface on both sides of the keys.
+    /// When the pad extends past the keys there is usable surface on both sides of the keys.
     public func notch(in padWidth: Double) -> ViewRect {
         let left = max(0, shift.minX - Self.gap)
-        let right = min(padWidth, paste.maxX + Self.gap)
+        let right = min(padWidth, lastKey.maxX + Self.gap)
         return ViewRect(x: left, y: 0, width: max(0, right - left), height: notch.height)
     }
 

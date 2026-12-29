@@ -271,6 +271,33 @@ public struct ToolbarPlan: Sendable, Hashable {
     }
 }
 
+/// Reserve the same space on both sides of the modifiers when Escape, Tab and the arrows
+/// move between the toolbar and the keyboard. The trackpad has the larger set of eligible pins.
+public struct SharedToolbarLayout {
+    public let plan: ToolbarPlan
+    public let leadingSlots: Int
+    public let hasTrailingSlot: Bool
+
+    public init(width: CGFloat, contents: ToolbarContents, trackpadPins: Int) {
+        var maximum = contents
+        maximum.pinnedCount = trackpadPins
+        var layout = ToolbarPlan.fitting(width, contents: maximum)
+        // At the smallest widths the modifiers themselves can overflow. Keep them directly
+        // available when dropping the last pin makes room for all three.
+        if !layout.showsModifiers && contents.pinnedCount == 0 {
+            layout = ToolbarPlan.fitting(width, contents: contents)
+        }
+        leadingSlots = layout.pinnedCount
+        hasTrailingSlot = layout.showsKeys
+        let visible = min(leadingSlots, contents.pinnedCount)
+        // One remaining pin can take the place of Shortcuts without moving the modifiers.
+        let single = hasTrailingSlot && layout.showsModifiers && contents.pinnedCount == visible + 1
+        layout.pinnedCount = visible + (single ? 1 : 0)
+        layout.showsKeys = layout.pinnedCount < contents.pinnedCount || (contents.hasModifiers && !layout.showsModifiers)
+        plan = layout
+    }
+}
+
 /// A finger sliding along the Desktop zone: what it is on, `steps` along from where it began.
 public enum DesktopSlide {
     /// Points of travel from one app or workspace to the next.

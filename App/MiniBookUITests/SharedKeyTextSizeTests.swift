@@ -1,11 +1,36 @@
 // Copyright © 2026 Sree Raman
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import UIKit
 import XCTest
 
 /// Shift and Paste in the corner of an upright iPhone's trackpad look as they do above the keyboard, with large text too.
 final class SharedKeyTextSizeTests: XCTestCase {
     override func setUp() { continueAfterFailure = false }
+
+    @MainActor
+    func testPracticeOffersShiftWithoutDevicePasteOnAllThreeSurfaces() throws {
+        let app = XCUIApplication.minibook(scenario: "empty")
+        let size = app.windowFrame.size
+        try XCTSkipUnless(size.width < 492 && size.height > size.width, "only on an iPhone held upright")
+        UIPasteboard.general.string = "synthetic practice copy"
+        app.buttons["try-demo"].waitToExist().tap()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "On this device"))
+        app.showControls()
+        func checkKeys(in surface: XCUIElement) {
+            surface.descendants(matching: .any)["modifier-shift"].firstMatch.waitToExist()
+            XCTAssertFalse(app.element("shared-paste").exists)
+        }
+        app.element("deck-trackpad").waitToExist()
+        checkKeys(in: app)
+        app.buttons["show-system-keyboard"].waitToExist().tap()
+        let row = app.element("shared-keys").waitToExist()
+        checkKeys(in: row)
+        app.element("keyboard-accessory").buttons["show-trackpad"].waitToExist().tap()
+        XCTAssertTrue(row.waitForNonExistence(timeout: 5))
+        app.element("deck-trackpad").waitToExist()
+        checkKeys(in: app)
+    }
 
     private struct Look {
         var frame: CGRect

@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import MiniBookKit
+import RemoteDesktopInteraction
 import SwiftUI
+import UIKit
 
 /// How to control this computer from this device: only what the session offers now, in the words of the
 /// desktop it shows. In the demo each gesture can be tried straight away, and nothing done so far is lost.
@@ -83,7 +85,7 @@ struct GestureGuide: View {
             if session.externalDisplayMode == .externalOnly {
                 topic("display", "External Display", "Choose Mirror This Device to see the desktop on this screen too.")
             } else if session.acceptsInput {
-                topic("magnifyingglass", "Zoom", "Pinch the desktop. Where the toolbar has a magnifying glass, tap it to see the whole desktop and tap again for the zoom you had, or press and slide to zoom at the pointer. The zoom choices are in More too.", .fingers(2, .pinch), tryOn: session.uiState.inputPanel)
+                topic("magnifyingglass", "Zoom", "Pinch the desktop. Where the toolbar has a magnifying glass, tap it to see the whole desktop and tap again for the zoom you had, or press and slide to zoom at the pointer. The zoom choices are in More too.", .fingers(2, .pinch), tryOn: .desktop)
                 topic("hand.tap", "Touch Mode", "With the hand, your finger on the desktop clicks where it lands. With the pointer, the whole desktop works as a trackpad. Tap the button to change it. Where the toolbar has no room for it, look in More.")
             } else {
                 topic("magnifyingglass", "Zoom", "Pinch the desktop to zoom. The choice that fits the whole desktop is in More.", .fingers(2, .pinch))
@@ -110,15 +112,21 @@ struct GestureGuide: View {
         }
     }
 
+    private var keyboardHelp: LocalizedStringResource {
+        if isDocked { return "Use the switch at the end of the toolbar to choose the Mac keyboard or a larger trackpad." }
+        if UIDevice.current.userInterfaceIdiom == .phone && SharedKeyLayout.isCompact(width: session.uiState.viewport.viewSize.width) {
+            return "Tap Keyboard or Trackpad, or press and slide between them. Use the direction key for arrows. Look for Shortcuts when shown, or choose All Keyboard Shortcuts in More. The down arrow hides the panel."
+        }
+        return "Tap the keyboard or the trackpad at the end of the toolbar, or press and slide across them. Swipe along the row above the keyboard for more keys. The arrow pointing down hides the panel."
+    }
+
     private var typing: some View {
         Section("Typing") {
-            topic("keyboard", isDocked ? "Mac Keyboard" : "Keyboard and Trackpad", isDocked
-                ? "Use the switch at the end of the toolbar to choose the Mac keyboard or a larger trackpad."
-                : "Tap the keyboard or the trackpad at the end of the toolbar, or press and slide across them. Swipe along the row above the keyboard for more keys. The arrow pointing down hides the panel.", tryOn: .systemKeyboard)
+            topic("keyboard", isDocked ? "Mac Keyboard" : "Keyboard and Trackpad", keyboardHelp, tryOn: .keyboard)
             topic(session.callsCommandSuper ? "keyboard" : "command", "Send a Shortcut", session.callsCommandSuper
                 ? "Tap Super, then Return to open a terminal. Or hold Super while you press Return."
-                : "Tap ⌘, then C to copy. Or hold ⌘ while you press C.", .keys(session.callsCommandSuper ? ["Super", "↩"] : ["⌘", "C"]), tryOn: .systemKeyboard)
-            topic("lock", "Lock a Modifier", "Tap a modifier once for the next key or click. Tap it twice to lock it, and again to release it. A dot marks one for the next key, and a lock one that stays.", tryOn: .systemKeyboard)
+                : "Tap ⌘, then C to copy. Or hold ⌘ while you press C.", .keys(session.callsCommandSuper ? ["Super", "↩"] : ["⌘", "C"]), tryOn: .keyboard)
+            topic("lock", "Lock a Modifier", "Tap a modifier once for the next key or click. Tap it twice to lock it, and again to release it. A dot marks one for the next key, and a lock one that stays.", tryOn: .keyboard)
             if isOmarchy {
                 topic("macwindow.on.rectangle", "Windows and Workspaces", "On the Workspaces page, tap a window to go to it, or drag it to another workspace. Hold a workspace to list its windows, and tap the arrow beside one to move it.")
             }
@@ -129,9 +137,11 @@ struct GestureGuide: View {
         }
     }
 
+    private enum PracticeSurface { case desktop, trackpad, keyboard }
+
     private func topic(
         _ symbol: String, _ title: LocalizedStringResource, _ detail: LocalizedStringResource,
-        _ figure: GestureFigure.Content? = nil, tryOn panel: InputPanel? = nil
+        _ figure: GestureFigure.Content? = nil, tryOn panel: PracticeSurface? = nil
     ) -> some View {
         let id = title.key
         return DisclosureGroup(isExpanded: Binding { openTopic == id } set: { opens in
@@ -169,9 +179,13 @@ struct GestureGuide: View {
     }
 
     /// Back to the demo as it was, with the panel that takes the gesture.
-    private func tryInDemo(on panel: InputPanel) {
+    private func tryInDemo(on panel: PracticeSurface) {
         session.setPresentedTool(nil)
-        session.setInputPanel(isDocked ? panel.docked : panel)
+        switch panel {
+        case .keyboard: session.setDeckPage(.keyboard)
+        case .trackpad: session.setInputPanel(.trackpad)
+        case .desktop: break
+        }
     }
 }
 

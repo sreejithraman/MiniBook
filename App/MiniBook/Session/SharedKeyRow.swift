@@ -22,7 +22,7 @@ struct SharedKeyRow: View {
                     .placed(at: layout.tab)
                 DirectionKey(session: session).placed(at: layout.direction)
                 ModifierKeyCap(session: session, modifier: .shift, showsName: true).placed(at: layout.shift)
-                SharedPasteKey(session: session).placed(at: layout.paste)
+                if session.offersDevicePaste { SharedPasteKey(session: session).placed(at: layout.paste) }
             }
             .padding(.leading, SharedKeyLayout.sideMargin)
             .padding(.top, SharedKeyLayout.topMargin)
@@ -112,13 +112,15 @@ private struct SystemPasteKey: UIViewRepresentable {
         }
 
         override func paste(itemProviders: [NSItemProvider]) {
+            guard let session, session.offersDevicePaste else { return }
             let count = UIPasteboard.general.changeCount
-            let session = session, isOffered = count == offeredCount
-            Task {
+            session.pasteFromDevice(changeCount: count == offeredCount ? count : nil) {
                 var strings: [String] = []
-                for provider in itemProviders { if let string = await provider.text { strings.append(string) } }
-                guard !strings.isEmpty else { return }
-                session?.paste(strings.joined(separator: "\n"), changeCount: isOffered ? count : nil)
+                for provider in itemProviders {
+                    guard !Task.isCancelled else { return nil }
+                    if let string = await provider.text { strings.append(string) }
+                }
+                return strings.isEmpty ? nil : strings.joined(separator: "\n")
             }
         }
     }

@@ -35,6 +35,31 @@ import Testing
         #expect(plan(length) == expected, "\(device)")
     }
 
+    @Test func theSharedRowKeepsModifierSlotsAsPinsMoveToTheKeyboard() {
+        for width: CGFloat in [308, 332, 363, 390, 416, 470, 600] {
+            for count in [0, 1, 2, 6] {
+                func row(_ eligible: Int) -> SharedToolbarLayout {
+                    let contents = ToolbarContents(desktopLength: 118, pinnedCount: eligible)
+                    return SharedToolbarLayout(width: width, contents: contents, trackpadPins: count)
+                }
+                let pad = row(count)
+                for available in 0...count {
+                    let keyboard = row(available)
+                    let plan = keyboard.plan
+                    #expect(plan.showsKeys == (plan.pinnedCount < available || !plan.showsModifiers))
+                    #expect(plan.pinnedCount <= available && plan.pinnedCount <= keyboard.leadingSlots + (keyboard.hasTrailingSlot ? 1 : 0))
+                    if width >= 332 || count == 0 {
+                        #expect(plan.showsModifiers && pad.plan.showsModifiers)
+                        #expect(keyboard.leadingSlots == pad.leadingSlots && keyboard.hasTrailingSlot == pad.hasTrailingSlot)
+                        #expect(plan.buttonLength == pad.plan.buttonLength && plan.showsNames == pad.plan.showsNames)
+                    } else {
+                        #expect(plan.showsModifiers == (available == 0))
+                    }
+                }
+            }
+        }
+    }
+
     /// The apps, More, the panels and the way to every pin have their room before anything else.
     @Test func theEssentialsAreThereAtEveryLength() {
         for contents in [mac, omarchy, other] {

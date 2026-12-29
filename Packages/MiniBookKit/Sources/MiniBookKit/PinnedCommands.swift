@@ -233,6 +233,15 @@ extension SessionCommandCatalog {
         .leftArrow, .rightArrow, .upArrow, .downArrow, .home, .end, .pageUp, .pageDown,
     ]
 
+    /// A recording with no modifiers is saved as a plain key. Only tray keys can be added back directly.
+    public static func requiresRecording(_ command: SessionCommand) -> Bool {
+        switch command {
+        case .recorded: true
+        case .key(let key): !trayKeys.contains(key)
+        default: false
+        }
+    }
+
     /// The keys the system's keyboard has no way to type, or no name for, to record in a combination.
     public static let recordableKeys: [[KeyCode]] = [trayKeys, functionKeys, systemKeys, keypadKeys]
 
@@ -285,7 +294,7 @@ extension SessionModel {
     }
 
     /// How many of the pinned commands are recordings, which a reset or a removal would lose for good.
-    public var recordedPinCount: Int { pinnedCommands.count { if case .recorded = $0 { true } else { false } } }
+    public var recordedPinCount: Int { pinnedCommands.count(where: SessionCommandCatalog.requiresRecording) }
 
     /// Whether `command`, or another with the same keys, is pinned.
     public func isPinned(_ command: SessionCommand) -> Bool {

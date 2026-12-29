@@ -228,7 +228,7 @@ import Testing
         context.pinned = [.key(.escape)]
         #expect(flat(Catalog.moreMenu(shortest, in: context)).contains(missionControl))
         context.pinned = [.mute, .files]
-        #expect(!flat(Catalog.moreMenu(wide, in: context)).contains(.mute) && !flat(Catalog.moreMenu(wide, in: context)).contains(.files))
+        #expect(!flat(Catalog.moreMenu(wide, in: context)).contains(.mute))
         // Collapsed, the pins are out of reach but for the way to them in More.
         #expect(flat(Catalog.moreMenu(.collapsed, in: context)).contains(.mute) && flat(Catalog.moreMenu(.collapsed, in: context)).contains(.pinnedKeys))
         var desktop = omarchy
@@ -269,15 +269,44 @@ import Testing
         }
     }
 
-    /// The keys row has the system's own Paste control. The passwords are always in More, but for the demo, which
-    /// echoes what it is sent on the screen.
-    @Test func passwordsAreInMoreWhereverTheyCanBeTyped() {
-        for context in [mac, omarchy, vnc] {
-            #expect(Catalog.offersPasswords(in: context) && !flat(Catalog.moreMenu(nil, in: context)).contains(.paste))
+    @Test func onlyTitleFilesReplacesTheTransferSummaryInMore() {
+        var context = mac
+        for hasTitle in [false, true] {
+            context.titleCommands = hasTitle ? [.files] : []
+            for transferring in [false, true] {
+                context.isTransferring = transferring
+                for pinned in [false, true] {
+                    context.pinned = pinned ? [.files] : []
+                    let row = Catalog.commandsOnKeysRow(.keys, compact: true, hasShortcuts: pinned, in: context)
+                    for plan in [wide, shortest, nil] {
+                        let commands = flat(Catalog.moreMenu(plan, in: context, onKeysRow: row))
+                        #expect(commands.count { $0 == .files } == (hasTitle ? 0 : 1))
+                    }
+                }
+            }
         }
+    }
+
+    @Test func passwordsAreInMoreWhereverTheyCanBeTyped() {
         var demo = mac
         demo.capabilities.remove(.devicePaste)
         #expect(!Catalog.offersPasswords(in: demo) && !flat(Catalog.moreMenu(shortest, in: demo)).contains(.paste))
+        for var context in [mac, omarchy, vnc, demo] {
+            let supported = context.capabilities.contains(.devicePaste)
+            #expect(Catalog.offersPasswords(in: context) == supported)
+            for page in [AccessoryPage.keys, .functionKeys, .moreKeys] {
+                context.accessoryPage = page
+                for pinned in [true, false] {
+                    context.pinned = pinned ? [.paste] : []
+                    for wideRow in [false, true] {
+                        let grid = wideRow && !Catalog.pinsBesideKeysRow(page, in: context).isEmpty
+                        let row = Catalog.commandsOnKeysRow(page, compact: !wideRow, hasShortcuts: grid, in: context)
+                        let menu = flat(Catalog.moreMenu(nil, in: context, onKeysRow: row))
+                        #expect(menu.contains(.paste) == (supported && page != .keys && !(wideRow && pinned)))
+                    }
+                }
+            }
+        }
     }
 
     @Test func aWindowAndTheUpperPaneAreAlwaysFullScreen() {
@@ -388,11 +417,12 @@ import Testing
 
     // MARK: Keys row
 
-    @Test func theKeysPageFitsEscapeTabCommandAndTheArrowsFirstOnAPhone() {
+    @Test func theKeysPageKeepsModifiersAndPasteTogetherBeforePagingArrows() {
         let arrows: [SessionCommand] = [.key(.leftArrow), .key(.downArrow), .key(.upArrow), .key(.rightArrow)]
         let others: [SessionCommand] = [.modifier(.control), .modifier(.option), .modifier(.shift), .modifier(.function)]
         #expect(Catalog.keysRow(.keys, compact: true, in: mac) == [
-            [.key(.escape), .key(.tab), .modifier(.command)] + arrows + [.paste] + others + [.key(.deleteBackward), .key(.deleteForward)],
+            [.key(.escape), .key(.tab), .modifier(.control), .modifier(.option), .modifier(.command), .modifier(.shift), .paste]
+                + arrows + [.modifier(.function), .key(.deleteBackward), .key(.deleteForward)],
         ])
         #expect(Catalog.keysRow(.keys, compact: false, in: mac) == [
             [.key(.escape), .key(.tab)] + others + [.modifier(.command)] + arrows + [.paste],

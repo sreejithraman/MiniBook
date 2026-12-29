@@ -207,6 +207,7 @@ public final class SFTPClient: @unchecked Sendable {
         defer { try? input.close() }
         let sftp = sftp
         let flags = UInt(LIBSSH2_FXF_WRITE | LIBSSH2_FXF_CREAT | LIBSSH2_FXF_TRUNC)
+        try Task.checkCancellation()
         let handle = try await open { minibook_ssh2_sftp_open(sftp.raw, remotePath, flags, Int(permissions)) }
         do {
             var total: UInt64 = 0

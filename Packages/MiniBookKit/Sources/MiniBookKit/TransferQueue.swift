@@ -397,6 +397,7 @@ public final class TransferQueue {
                         if let shown, !RemoteFolder.isSame(shown, target, sameHome: sameHome) { throw SendFolderChanged(shown: shown, actual: target) }
                     }
                     self?.update(id) { $0.remoteDirectory = target }
+                    try Task.checkCancellation()
                     stream = transfer.upload(from: local, toDirectory: target)
                 case .download(let remotePath, let local):
                     received = local

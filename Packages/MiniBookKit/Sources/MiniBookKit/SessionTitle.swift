@@ -83,7 +83,7 @@ extension SessionModel {
         return switch protection {
         case .onDevice: statusLine
         case .notSecure: String(localized: "Not Secure", bundle: #bundle)
-        case .tunnelled, .encrypted: String(localized: "Connected", bundle: #bundle)
+        case .tunnelled, .encrypted: spokenStatus ?? statusLine
         }
     }
 

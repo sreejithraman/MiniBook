@@ -123,7 +123,11 @@ public final class SessionModel: Identifiable {
     public private(set) var isRemoteScreenLocked = false {
         didSet {
             noteLock(isRemoteScreenLocked)
-            if isRemoteScreenLocked { cancelDictation() }
+            if isRemoteScreenLocked {
+                cancelDictation()
+            } else if !isLockedAtItsScreen {
+                isReturnAwaited = false
+            }
         }
     }
     /// A secure text field, such as a password field or the lock screen's, has had focus on the
@@ -135,7 +139,13 @@ public final class SessionModel: Identifiable {
     /// over the connection that shows its apps or windows. Unlike ``isRemoteScreenLocked`` it can be out of
     /// date: see ``answerUnlockOffer()``.
     private(set) var isLockedAtItsScreen = false {
-        didSet { if isLockedAtItsScreen { cancelDictation() } }
+        didSet {
+            if isLockedAtItsScreen {
+                cancelDictation()
+            } else if !isRemoteScreenLocked {
+                isReturnAwaited = false
+            }
+        }
     }
     @ObservationIgnored private var lockWatch: Task<Void, Never>?
     /// The user whose Hyprland desktop is at its lock screen, when last asked.
@@ -170,16 +180,10 @@ public final class SessionModel: Identifiable {
     /// The computer's own password is typed as soon as the remote machine takes it, which can be ten seconds if
     /// its displays sleep. Whatever the person does there meanwhile calls it off.
     public private(set) var isWaitingToTypePassword = false
-    /// How often it was, for whoever can't see that it is in the field.
+    /// Completed login and lock-screen entries, including a password chosen in the local field.
     public private(set) var loginPasswordsTyped = 0
-    /// The last of those still waits for Return: nothing was pressed since, and the computer asks for what it
-    /// asked for then.
-    public var isReturnAwaited: Bool {
-        guard let passwordTyped else { return false }
-        return passwordTyped.request == nil || passwordTyped.request == passwordRequest
-    }
-    private var passwordTyped: PasswordRequest?
-    private struct PasswordRequest { let request: UnlockOffer.Reason? }
+    /// Only a password delivered for the current lock screen needs the Return reminder.
+    public private(set) var isReturnAwaited = false
     /// The check the device owner passes for protected secrets on this device; nil without one.
     private var ownerCheck: OwnerCheck?
     /// The remote screen has been black for a while, most likely asleep. ``wakeRemoteScreen()`` wakes it.
@@ -214,12 +218,11 @@ public final class SessionModel: Identifiable {
     public var isRecovering: Bool {
         guard !isResuming else { return false }
         if case .reconnecting = phase { return true }
-        return phase == .connected && pendingPicture == .returning && isShowingEarlierPicture
+        return phase == .connected && isAwaitingPicture && isShowingEarlierPicture
     }
-    private enum PendingPicture { case fresh, returning }
-    /// How the connection was made, until its first new picture where the person looks. After that, a monitor
-    /// still waiting for its own only holds up input (``isShowingEarlierPicture``).
-    private var pendingPicture: PendingPicture?
+    /// A monitor selected after the first usable picture still blocks input until it catches up,
+    /// but does not start recovery all over again.
+    private var isAwaitingPicture = false
     /// How the connection the person last asked for turned out, until it has been played. Reconnecting by
     /// itself sets nothing.
     public private(set) var connectionFeedback: ConnectionFeedback?
@@ -264,6 +267,7 @@ public final class SessionModel: Identifiable {
     @ObservationIgnored public let pictureInPictureFeed = PictureInPictureFeed()
     /// Pastes bringing this device's clipboard over, oldest first. They go one at a time.
     @ObservationIgnored private var pastesOnTheirWay: [PasteOnItsWay] = []
+    @ObservationIgnored private var pasteSender: Task<Void, Never>?
     /// An ended session's hold up nothing in the next.
     private var isPasteOnItsWay: Bool { pastesOnTheirWay.last?.attempt == attempt }
     /// The session runs on a rung that does not speak the computer's own protocol
@@ -654,7 +658,6 @@ public final class SessionModel: Identifiable {
         // Not connected as far as anyone can tell until the picture is new.
         case .connected where isResuming: String(localized: "Resuming…", bundle: #bundle)
         case .connected where isRecovering: String(localized: "Reconnecting…", bundle: #bundle)
-        case .connected where pendingPicture != nil && isShowingEarlierPicture: String(localized: "Connecting…", bundle: #bundle)
         case .connected: demoProgress ?? String(localized: "Connected", bundle: #bundle)
         case .failed(let failure): failure.title
         case .ended(let reason): reason.title
@@ -959,9 +962,9 @@ public final class SessionModel: Identifiable {
         setFeatures(SessionFeatures(session.capabilities))
         owesDisplayTouch = false
         // The renderer goes on showing the last connection's picture until this one brings its own.
-        if hasFirstFrame { isDevicePictureEarlier = true }
+        isDevicePictureEarlier = renderer.hasFrame
         isMonitorPictureEarlier = externalRenderer.hasFrame
-        pendingPicture = if case .reconnecting = phase { .returning } else { .fresh }
+        isAwaitingPicture = true
         hasFirstFrame = false
         forgetPasswordRequest()
         isRemoteScreenLocked = session.isRemoteScreenLocked
@@ -1187,8 +1190,8 @@ public final class SessionModel: Identifiable {
 
     /// Also when the picture is no longer the monitor's, which was still waiting for its own.
     private func pictureArrived() {
-        guard pendingPicture != nil, phase == .connected, hasFirstFrame, !isShowingEarlierPicture else { return }
-        pendingPicture = nil
+        guard isAwaitingPicture, phase == .connected, hasFirstFrame, !isShowingEarlierPicture else { return }
+        isAwaitingPicture = false
         settleConnectionFeedback(.ready)
         endResuming()
         showKeyNotice()
@@ -1243,6 +1246,10 @@ public final class SessionModel: Identifiable {
         sshStartup = nil
         filesReturn?.cancel()
         filesReturn = nil
+        pasteSender?.cancel()
+        pasteSender = nil
+        for paste in pastesOnTheirWay { paste.loader?.cancel() }
+        pastesOnTheirWay.removeAll()
         clipboard.disconnected()
         fileDrags.disconnected()
         // The renderer keeps the last frame on screen for the "reconnecting" state.
@@ -1981,7 +1988,11 @@ public final class SessionModel: Identifiable {
     @discardableResult
     public func perform(_ shortcut: OmarchyShortcut) -> Bool {
         guard acceptsInput else { return false }
-        if desk.state != nil, let action = shortcut.windowAction { return desk.perform(action) }
+        if desk.state != nil, let action = shortcut.windowAction {
+            guard desk.perform(action) else { return false }
+            consumeOneShotModifiers()
+            return true
+        }
         perform(shortcut.shortcut)
         desk.shortcutSent()
         return true
@@ -2303,6 +2314,7 @@ public final class SessionModel: Identifiable {
         // Picture in Picture may start from what its layer holds now.
         pictureInPictureFeed.refresh()
         isActive = false
+        cancelDevicePastes()
         if sizerTask != nil {
             // A resize asked for just now waits too; the pane is looked at again on return.
             sizerTask?.cancel()
@@ -2337,6 +2349,7 @@ public final class SessionModel: Identifiable {
 
     public func sceneDidEnterBackground() {
         isInBackground = true
+        cancelDevicePastes()
         if cancelledSwitchOffset != nil { releaseAllInput(notifyingRemote: true) }
         // The microphone is not left listening for a screen nobody sees, nor a password typed there.
         cancelDictation()
@@ -2656,6 +2669,7 @@ public final class SessionModel: Identifiable {
 
     public func selectDisplay(_ id: DisplayID) {
         guard layout[id] != nil, id != selectedDisplay?.id else { return }
+        cancelDevicePastes()
         cancelLoginPassword()
         releaseAllInput(notifyingRemote: true)
         show(display: id, zoom: .fit)
@@ -2943,7 +2957,10 @@ public final class SessionModel: Identifiable {
 
     public func setFilesPresented(_ presented: Bool) {
         guard !presented || uiState.presentedTool == nil && windowSetup == nil else { return }
-        if presented { cancelDictation() }
+        if presented {
+            cancelDevicePastes()
+            cancelDictation()
+        }
         uiState.isFilesPresented = presented
         showKeyNotice()
     }
@@ -2960,6 +2977,7 @@ public final class SessionModel: Identifiable {
         guard tool != uiState.presentedTool else { return }
         if let tool {
             guard canPresent(tool) else { return }
+            cancelDevicePastes()
             cancelDictation()
             releaseAllInput()
         }
@@ -2978,6 +2996,7 @@ public final class SessionModel: Identifiable {
     public func setPasswordEntryPresented(_ presented: Bool) {
         guard presented != uiState.isPasswordEntryPresented, (acceptsInput && uiState.presentedTool == nil) || !presented else { return }
         if presented {
+            cancelDevicePastes()
             cancelDictation()
             cancelLoginPassword()
             releaseAllInput()
@@ -3929,7 +3948,7 @@ public final class SessionModel: Identifiable {
 
     /// Nothing else has the keyboard or the screen's attention.
     public var canStartDictation: Bool {
-        offersDictation && !isDictating && !remoteAsksForPassword
+        offersDictation && !isDictating && !remoteAsksForPassword && !controls.isLocalPanelOpen
             && uiState.presentedTool == nil
             && !uiState.isPasswordEntryPresented && !uiState.isFilesPresented && prompts.pending == nil
             && windowSetup == nil
@@ -4065,6 +4084,7 @@ public final class SessionModel: Identifiable {
 
     /// A new field cannot receive an unfinished word or an edit meant for the previous one.
     private func leaveTextField() {
+        cancelDevicePastes()
         inputRevision += 1
         _ = takeMarkedText?()
     }
@@ -4365,9 +4385,16 @@ public final class SessionModel: Identifiable {
     }
 
     private func endKeyPress(_ key: KeyCode, source: KeyboardState.Source) {
-        let events = keyboard.keyUp(key, source: source)
+        sendKeyReleases(keyboard.keyUp(key, source: source))
+    }
+
+    private func sendKeyReleases(_ events: [InputEvent]) {
         sendKeyPresses(events)
-        if !events.isEmpty, key.modifier == nil, uiState.modifiers.hasOneShots { send(updateLatch { $0.consumeUsedOneShots() }) }
+        guard uiState.modifiers.hasOneShots else { return }
+        for case .key(let event) in events where event.key?.modifier == nil {
+            send(updateLatch { $0.consumeUsedOneShots() })
+            break
+        }
     }
 
     /// The hardware keyboard's caps-lock state, as last seen on a key event.
@@ -4382,11 +4409,17 @@ public final class SessionModel: Identifiable {
         sendKeyPresses(keyboard.synchronize(flags: flags))
     }
 
+    func takeLocalPanelFocus() {
+        cancelDictation()
+        letGoOfHardwareKeys()
+    }
+
     /// Something of this app takes the keyboard next, and with it the key-ups. What an input method was
-    /// composing goes first, as when the keyboard leaves. Modifiers chosen on screen stay for the next key.
+    /// composing goes first, as when the keyboard leaves. Unused modifiers chosen on screen stay for the next key.
     func letGoOfHardwareKeys() {
+        cancelDevicePastes()
         commitMarkedText()
-        sendKeyPresses(keyboard.releaseAll(from: .hardware))
+        sendKeyReleases(keyboard.releaseAll(from: .hardware))
     }
 
     /// Whether any key is held right now (on screen or hardware).
@@ -4424,24 +4457,28 @@ public final class SessionModel: Identifiable {
     /// Types a password at the remote machine as key presses. It goes on neither clipboard and is
     /// left out of ``inputTally``'s text.
     public func typePassword(_ password: String) {
+        typePassword(password, login: false)
+    }
+
+    private func typePassword(_ password: String, login: Bool) {
         guard acceptsInput, !password.isEmpty else { return }
         letGoOfModifiers()
         for event in translator.events(forInsertedText: password, modifiers: []) { deliver(event, isSecret: true) }
         // Counted when it has gone: behind a paste on its way, it waits with its events.
+        let lockRevision = passwordRequest == .lockScreen ? inputRevision : nil
         if isPasteOnItsWay {
-            pastesOnTheirWay[pastesOnTheirWay.count - 1].inputAfter.append(.passwordEnd)
+            pastesOnTheirWay[pastesOnTheirWay.count - 1].inputAfter.append(.passwordEnd(login: login, lockRevision: lockRevision))
         } else {
-            inputTally.notePassword()
+            passwordDelivered(login: login, lockRevision: lockRevision)
         }
         if remoteAsksForPassword { isPasswordRequestAnswered = true }
         isRequestInDoubt = false
     }
 
-    private func typeLoginPassword(_ password: String) {
-        guard acceptsInput, !password.isEmpty else { return }
-        typePassword(password)
-        loginPasswordsTyped += 1
-        passwordTyped = PasswordRequest(request: passwordRequest)
+    private func passwordDelivered(login: Bool, lockRevision: Int?) {
+        inputTally.notePassword()
+        isReturnAwaited = lockRevision == inputRevision && passwordRequest == .lockScreen
+        if login || isReturnAwaited { loginPasswordsTyped += 1 }
     }
 
     /// The remote machine is asking for a password and the session has the computer's own to type:
@@ -4508,7 +4545,7 @@ public final class SessionModel: Identifiable {
     /// A new connection reports the remote machine's state afresh.
     private func forgetPasswordRequest() {
         cancelLoginPassword()
-        passwordTyped = nil
+        isReturnAwaited = false
         secureInputSettling?.cancel()
         secureInputSettling = nil
         secureInputLost = nil
@@ -4749,7 +4786,7 @@ public final class SessionModel: Identifiable {
             }
             self.endLoginPassword(turn)
             if desktopUser != nil { self.clearHyprlandsField() }
-            self.typeLoginPassword(password)
+            self.typePassword(password, login: true)
             guard desktopUser != nil else { return }
             self.isLockScreenPasswordTyped = true
             // An answer still on its way may be older.
@@ -4873,7 +4910,7 @@ public final class SessionModel: Identifiable {
             // Typed whatever the answer, since the person chose to, unless it was for a lock screen that has gone.
             guard self.loginPasswordTurn == turn, self.acceptsInput, !self.isInBackground, !(wasLocked && isGone) else { return }
             self.endLoginPassword(turn)
-            self.typeLoginPassword(password)
+            self.typePassword(password, login: true)
         }
     }
 
@@ -4896,46 +4933,103 @@ public final class SessionModel: Identifiable {
         bringClipboardOver(text, changeCount: changeCount)
     }
 
-    /// Puts `text` on the remote clipboard, then presses ⌘V there. Input that comes in meanwhile
-    /// (typing straight after ⌘V, letting go of ⌘) is held and follows the paste's keys, so the remote
-    /// machine sees everything in the order it was done.
+    /// Reserve the input position before asking the system for text. Providers can reply out of order.
+    public func pasteFromDevice(changeCount: Int?, load: @escaping @MainActor () async -> String?) {
+        guard canLoadDevicePaste else { return }
+        let id = UUID()
+        let loader = Task { [weak self] in
+            guard !Task.isCancelled else { return }
+            let text = await load()
+            guard let self, let index = self.pastesOnTheirWay.firstIndex(where: { $0.id == id }) else { return }
+            self.pastesOnTheirWay[index].loader = nil
+            if !Task.isCancelled, self.pastesOnTheirWay[index].attempt == self.attempt, self.canLoadDevicePaste {
+                self.pastesOnTheirWay[index].text = text
+            }
+            self.sendReadyPastes()
+        }
+        enqueuePaste(PasteOnItsWay(id: id, loader: loader, changeCount: changeCount, attempt: attempt, fromDevice: true))
+    }
+
+    private var canLoadDevicePaste: Bool {
+        offersDevicePaste && isActive && !isInBackground && !controls.hasFocus
+            && uiState.presentedTool == nil && !uiState.isFilesPresented && !uiState.isPasswordEntryPresented
+    }
+
+    /// A provider may ignore cancellation. Release its place now, without losing the keys behind it.
+    private func cancelDevicePastes() {
+        for index in pastesOnTheirWay.indices where pastesOnTheirWay[index].fromDevice {
+            pastesOnTheirWay[index].loader?.cancel()
+            pastesOnTheirWay[index].loader = nil
+            pastesOnTheirWay[index].text = nil
+        }
+        sendReadyPastes()
+    }
+
     private func bringClipboardOver(_ text: String, changeCount: Int?) {
+        enqueuePaste(PasteOnItsWay(id: UUID(), text: text, changeCount: changeCount, attempt: attempt, fromDevice: false))
+    }
+
+    private func enqueuePaste(_ paste: PasteOnItsWay) {
         noteAction()
         cancelLoginPassword()
-        // The keys are settled now, while ⌘ is (or is not) held, not when the clipboard has arrived.
-        let keys = pasteKeys()
-        pastesOnTheirWay.append(PasteOnItsWay(text: text, changeCount: changeCount, keys: keys.press, attempt: attempt))
-        send(keys.modifiersUp)
-        guard pastesOnTheirWay.count == 1 else { return }
-        Task { [weak self] in await self?.sendPastes() }
+        // Settle the route and modifiers at activation, before any later key or pointer event.
+        var paste = paste
+        if clipboard.isAvailable {
+            let keys = pasteKeys()
+            paste.keys = keys.press
+            pastesOnTheirWay.append(paste)
+            send(keys.modifiersUp)
+        } else {
+            letGoOfModifiers()
+            beginComposingText()
+            settleTouches()
+            pastesOnTheirWay.append(paste)
+        }
+        sendReadyPastes()
+    }
+
+    private func sendReadyPastes() {
+        guard pasteSender == nil, let first = pastesOnTheirWay.first, first.loader == nil else { return }
+        pasteSender = Task { [weak self] in await self?.sendPastes() }
     }
 
     /// Each paste's keys follow its own text, and the input done after it follows those.
     private func sendPastes() async {
-        while let next = pastesOnTheirWay.first {
-            var hasArrived = false
-            if next.attempt == attempt {
-                hasArrived = (try? await clipboard.sendPasted([ClipboardItem(text: next.text)], changeCount: next.changeCount)) != nil
+        guard !Task.isCancelled else { return }
+        while let next = pastesOnTheirWay.first, next.loader == nil {
+            var arrived = false
+            if next.attempt == attempt, acceptsInput, !next.fromDevice || canLoadDevicePaste,
+               let text = next.text, !text.isEmpty, next.keys != nil {
+                arrived = (try? await clipboard.sendPasted([ClipboardItem(text: text)], changeCount: next.changeCount)) != nil
             }
+            // A disconnect drops the queue. The new session may already have a sender of its own.
+            guard pastesOnTheirWay.first?.id == next.id else { return }
             let paste = pastesOnTheirWay.removeFirst()
             guard paste.attempt == attempt, acceptsInput else { continue }
-            if hasArrived {
-                if !isPasteOnItsWay { dismissWaitingForText() }
-                for event in paste.keys { transmit(event, isSecret: false) }
-            } else {
-                show(SessionBanner(
-                    kind: .information,
-                    title: String(localized: "Couldn’t Paste", bundle: #bundle),
-                    message: String(localized: "MiniBook couldn’t send the clipboard to the computer.", bundle: #bundle), needsAttention: true
-                ))
+            if !isPasteOnItsWay { dismissWaitingForText() }
+            if let text = paste.text, !text.isEmpty, !paste.fromDevice || canLoadDevicePaste {
+                if let keys = paste.keys {
+                    if arrived {
+                        for event in keys { transmit(event, isSecret: false) }
+                    } else {
+                        show(SessionBanner(
+                            kind: .information,
+                            title: String(localized: "Couldn’t Paste", bundle: #bundle),
+                            message: String(localized: "MiniBook couldn’t send the clipboard to the computer.", bundle: #bundle), needsAttention: true
+                        ))
+                    }
+                } else {
+                    for event in translator.events(forInsertedText: text, modifiers: []) { transmit(event, isSecret: false) }
+                }
             }
             for input in paste.inputAfter {
                 switch input {
                 case .event(let event, let isSecret): transmit(event, isSecret: isSecret)
-                case .passwordEnd: inputTally.notePassword()
+                case .passwordEnd(let login, let revision): passwordDelivered(login: login, lockRevision: revision)
                 }
             }
         }
+        pasteSender = nil
     }
 
     /// ⌘V for the remote machine. If ⌘ is already down there (held, or latched on screen) only V is
@@ -5049,17 +5143,20 @@ public final class SessionModel: Identifiable {
     }
 
     private func noteAction() {
-        if passwordTyped != nil { passwordTyped = nil }
+        if isReturnAwaited { isReturnAwaited = false }
         commitMarkedText()
         inputRevision += 1
     }
 
     private struct PasteOnItsWay {
-        let text: String
+        let id: UUID
+        var loader: Task<Void, Never>?
+        var text: String?
         let changeCount: Int?
-        let keys: [InputEvent]
-        /// The session's when it was made.
+        /// Nil when clipboard sharing is off and the text will be typed.
+        var keys: [InputEvent]?
         let attempt: Int
+        let fromDevice: Bool
         /// What was done after it, and before the next paste.
         var inputAfter: [HeldInput] = []
     }
@@ -5068,7 +5165,7 @@ public final class SessionModel: Identifiable {
     private enum HeldInput {
         case event(InputEvent, isSecret: Bool)
         /// The events of one password are all before this.
-        case passwordEnd
+        case passwordEnd(login: Bool, lockRevision: Int?)
     }
 
     /// `isSecret` keeps a password out of ``inputTally``.

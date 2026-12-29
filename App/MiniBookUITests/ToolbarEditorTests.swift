@@ -124,22 +124,43 @@ final class ToolbarEditorTests: XCTestCase {
         XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses, 0 clicks"), "\(app.remoteDisplay.value ?? "")")
     }
 
+    @MainActor
+    func testPreviewUsesTheKeyboardRowThatOpenedTheEditor() {
+        let app = connect(extra: ["-toolbar.pinned.mac", "(\"key.41\", \"key.43\")"])
+        app.showInputPanel("System Keyboard")
+        let row = app.element("keyboard-accessory").waitToExist()
+        XCTAssertFalse(row.buttons["pinned-keys"].exists)
+        openEditor(app)
+        app.buttons["preview-toolbar"].tap()
+        let picture = app.element("toolbar-picture").waitToExist()
+        XCTAssertTrue(picture.label.contains("Hide Keyboard"), picture.label)
+        XCTAssertFalse(picture.label.contains("Shortcuts"), picture.label)
+        picture.tap()
+        picture.press(forDuration: 1)
+        back(from: "Preview", app)
+        app.buttons["close-toolbar-editor"].tap()
+        XCTAssertFalse(row.waitToExist().buttons["pinned-keys"].exists)
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses, 0 clicks"))
+    }
+
     /// It would have to be recorded again, so taking it off is asked about.
     @MainActor
     func testRemovingARecordingAsksFirst() {
-        let app = connect(extra: ["-toolbar.pinned.mac", "(\"key.41\", \"\(recorded)\")"])
+        let app = connect(extra: ["-toolbar.pinned.mac", "(\"key.41\", \"\(recorded)\", \"key.104\", \"key.14\")"])
         openEditor(app)
-        let row = app.element("edit-\(recorded)").waitToExist()
-        func askToRemove() {
-            row.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: 28, dy: 0)).tap()
-            app.buttons["Delete"].waitToExist().tap()
+        for id in [recorded, "key.104", "key.14"] { // A chord, F13 and K.
+            let row = app.element("edit-\(id)").waitToExist()
+            func askToRemove() {
+                row.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: 28, dy: 0)).tap()
+                app.buttons["Delete"].waitToExist().tap()
+            }
+            askToRemove()
+            app.alerts["Remove Shortcut?"].waitToExist().buttons["Cancel"].tap()
+            XCTAssertTrue(row.waitForExistence(timeout: 5))
+            askToRemove()
+            app.alerts["Remove Shortcut?"].waitToExist().buttons["Remove"].tap()
+            XCTAssertTrue(row.waitForNonExistence(timeout: 5))
         }
-        askToRemove()
-        app.alerts["Remove Shortcut?"].waitToExist().buttons["Cancel"].tap()
-        XCTAssertTrue(row.waitForExistence(timeout: 5))
-        askToRemove()
-        app.alerts["Remove Shortcut?"].waitToExist().buttons["Remove"].tap()
-        XCTAssertTrue(row.waitForNonExistence(timeout: 5))
     }
 
     /// Shown before it is added, under whichever name it has.

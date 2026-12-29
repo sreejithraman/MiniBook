@@ -88,7 +88,7 @@ public enum SessionCommand: Sendable, Hashable {
     case toggleInputMode
     /// A menu of the panels to type and point on.
     case inputPanel
-    /// This device's clipboard. More has only the passwords, and the toolbar a menu of both.
+    /// This device's clipboard. More offers it when the current controls have no route to it.
     case paste
     /// Press and slide to zoom; a tap toggles between the whole desktop and the last zoom.
     case zoom
@@ -701,9 +701,10 @@ public enum SessionCommandCatalog {
             if plan.showsTouchMode { reachable.insert(.toggleInputMode) }
             if plan.showsPaste { reachable.insert(.paste) }
         } else {
-            // The keys row has the system's own Paste control.
-            reachable.formUnion(onKeysRow.union([.paste]))
+            reachable.formUnion(onKeysRow)
         }
+        // A pinned folder opens Files but only the title and More report transfer status.
+        if !context.titleCommands.contains(.files) { reachable.remove(.files) }
         func offered(_ commands: [SessionCommand]) -> [SessionCommand] {
             commands.filter { command in
                 isAvailable(command, in: context) && !reachable.contains { $0.doesTheSame(as: command) }
@@ -782,8 +783,7 @@ public enum SessionCommandCatalog {
     // MARK: Keys row
 
     /// The keys on one page of the row above the iOS keyboard, in groups that a wide row separates.
-    /// A compact row, on a phone, has one group, ordered to fit Escape, Tab, Command and the
-    /// arrows on its first screen.
+    /// A paged row keeps the primary modifiers, Shift and device Paste ahead of secondary keys.
     public static func keysRow(_ page: AccessoryPage, compact: Bool, in context: SessionCommandContext) -> [[SessionCommand]] {
         let groups: [[SessionCommand]]
         switch page {
@@ -795,7 +795,8 @@ public enum SessionCommandCatalog {
             // Backspace too: the trackpad can be in the keyboard's place.
             let deletes: [SessionCommand] = [.key(.deleteBackward), .key(.deleteForward)]
             if compact {
-                groups = [editing + [.modifier(.command)] + arrows + paste + others + deletes]
+                let primary: [SessionCommand] = [.modifier(.control), .modifier(.option), .modifier(.command), .modifier(.shift)]
+                groups = [editing + primary + paste + arrows + [.modifier(.function)] + deletes]
             } else {
                 groups = [editing + others + [.modifier(.command)] + arrows + paste,
                           deletes + [.accessoryPage(.functionKeys)]]

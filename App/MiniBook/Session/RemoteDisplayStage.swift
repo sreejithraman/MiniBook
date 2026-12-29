@@ -300,6 +300,7 @@ struct RemoteDisplayStage: View {
                 AccessibilityNotification.Announcement(text).post()
             }
             .onChange(of: session.loginPasswordsTyped) { _, count in
+                guard session.isReturnAwaited else { return }
                 AccessibilityNotification.Announcement(String(localized: "Password typed. Press Return to send it.")).post()
                 passwordAwaitingReturn = count
             }
@@ -478,8 +479,13 @@ private struct StageStatus: View {
             dimmed {
                 ProgressView().controlSize(.large)
                 heading(String(localized: "Reconnecting…"))
-                explanation(name.map { String(localized: "The connection to “\($0)” was interrupted.") }
-                    ?? String(localized: "The network connection was interrupted."))
+                if session.phase == .connected {
+                    explanation(name.map { String(localized: "Waiting for a new picture from “\($0)”.") }
+                        ?? String(localized: "Waiting for the first picture"))
+                } else {
+                    explanation(name.map { String(localized: "The connection to “\($0)” was interrupted.") }
+                        ?? String(localized: "The network connection was interrupted."))
+                }
                 RecoveryActions {
                     Button("Disconnect") { session.disconnect() }
                         .buttonStyle(.action(.secondary))
@@ -487,15 +493,12 @@ private struct StageStatus: View {
                 .padding(.top, 8)
             }
         case .connected where !session.hasFirstFrame:
-            ZStack {
-                // What is behind is the picture of an earlier connection, or nothing.
-                Color.black.opacity(session.isShowingEarlierPicture ? 0.55 : 0).ignoresSafeArea()
-                ProgressView()
-                    .controlSize(.large)
-                    .tint(.white)
-                    .accessibilityLabel("Waiting for the first picture")
-                    .padding(.trailing, trailingClearance)
-            }
+            ProgressView()
+                .controlSize(.large)
+                .tint(.white)
+                .accessibilityLabel("Waiting for the first picture")
+                .padding(.trailing, trailingClearance)
+                .allowsHitTesting(false)
         case .connected where session.isDisplayReconfiguring:
             // A resize is in flight. The last frame stays up, slightly dimmed, until the new size
             // arrives; blanking would make every rotation flash.

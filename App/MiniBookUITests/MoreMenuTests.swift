@@ -187,11 +187,12 @@ final class MoreMenuTests: XCTestCase {
                 XCTAssertEqual(kind, .full, file: file, line: line)
             }
         } else {
-            kind = hasControls ? .shared : .narrow
+            kind = app.element("shared-keys").exists ? .shared : .narrow
         }
         let turnsToFunctionKeys = row.descendants(matching: .any)["accessory-page-functionKeys"].exists
         XCTAssertEqual(turnsToFunctionKeys, kind == .full, "\(kind)", file: file, line: line)
-        XCTAssertEqual(hasControls, kind == .shared, "\(kind)", file: file, line: line)
+        let foldedModifiers = kind == .shared && row.frame.width < 332 && row.buttons["pinned-keys"].exists
+        XCTAssertEqual(hasControls, kind == .shared && !foldedModifiers, "\(kind)", file: file, line: line)
         XCTContext.runActivity(named: "Keys row: \(kind)") { _ in }
         return kind
     }
@@ -233,10 +234,21 @@ final class MoreMenuTests: XCTestCase {
             let kind = keysRow(app), row = app.element("keyboard-accessory")
             let lacking = pins.filter { !["key.41", "key.43"].contains($0) }
             XCTAssertEqual(row.buttons["pinned-keys"].exists, kind == .shared && !lacking.isEmpty)
+            func modifierFrames() -> [CGRect] {
+                guard kind == .shared, row.frame.width >= 332 else { return [] }
+                return ["control", "option", "command"].map { row.buttons["toolbar-\($0)"].waitToExist().frame }
+            }
+            let before = modifierFrames()
             let name = "\(desktop)-\(pins.count)-\(kind)"
             checkMore(over: "\(name)-keyboard", on: kind, hasOnly: kind == .shared ? [] : lacking, of: pins, in: app)
             row.waitToExist().buttons["show-trackpad"].tap()
             XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+            let after = modifierFrames()
+            XCTAssertEqual(before.count, after.count, name)
+            for (first, second) in zip(before, after) {
+                XCTAssertEqual(first.midX, second.midX, accuracy: 1, name)
+                XCTAssertEqual(first.width, second.width, accuracy: 1, name)
+            }
             checkMore(over: "\(name)-trackpad", on: kind, hasOnly: kind == .shared ? [] : lacking, of: pins, in: app)
             app.terminate()
         }
@@ -272,7 +284,21 @@ final class MoreMenuTests: XCTestCase {
                 for id in others { XCTAssertFalse(app.buttons["pinned-\(id)"].exists, id) }
             }
             XCTAssertEqual(shortcuts.exists, !lacking.isEmpty)
+            if kind == .paged {
+                let scroll = app.element("keyboard-key-scroll").frame.insetBy(dx: -1, dy: -1)
+                for id in ["modifier-control", "modifier-option", "modifier-command", "modifier-shift", "accessory-paste", "key-Right Arrow"] {
+                    XCTAssertTrue(scroll.contains(app.element(id).waitToExist().frame), id)
+                }
+            }
             checkMore(over: "\(desktop)-\(pins.count)-\(kind)", on: kind, hasOnly: [], of: pins, in: app)
+            // Only after verifying that opening and closing More sent nothing.
+            if kind == .paged {
+                let control = app.element("modifier-control")
+                for value in ["On for the next key", "Locked", "Off"] {
+                    control.tap()
+                    XCTAssertTrue(control.waitForValue(containing: value))
+                }
+            }
             if !lacking.isEmpty {
                 row.waitToExist()
                 checkGrid(has: lacking, not: onKeys + modifiers)

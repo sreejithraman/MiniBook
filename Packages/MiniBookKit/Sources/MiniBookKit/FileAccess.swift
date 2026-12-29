@@ -121,7 +121,7 @@ public enum RemoteFolder {
 /// can have another one than "Downloads", named in its own language or chosen by its user.
 struct SSHFileTransfer: FileTransfer {
     let base: any FileTransfer
-    /// `nil` when the connection's server is not the computer itself.
+    /// Without a shell, ask SFTP alone for the folder.
     let shell: (any SSHSessionHandle)?
     /// Signed in to the computer as the account the session uses, as far as is known.
     let isSessionAccount: Bool
@@ -227,9 +227,8 @@ struct SSHFileTransfer: FileTransfer {
 
 /// Where a session's file transfer comes from, and the way to get one when it has none.
 ///
-/// A session has file transfer from the start when its back end brings its own or when it runs
-/// through an SSH tunnel (SFTP rides on the tunnel's connection). Otherwise the user can sign in to
-/// the computer over SSH, which opens a separate connection just for files.
+/// Files can come from the back end or an SSH tunnel ending at the computer itself. When the
+/// tunnel runs through another server, sign in to the computer directly to browse its files.
 ///
 /// A back end's own transfer may send and fetch without being able to list folders (Screen
 /// Sharing's). Then SFTP, where there is any, is preferred for everything, and signing in over SSH
@@ -358,7 +357,7 @@ public final class FileAccessModel {
 
     /// The session is connected. `tunnel` is the SSH connection it runs through, if any
     /// (``ConnectionLadder/Outcome/ssh``); `builtIn` is the back end's own file transfer, if it has one.
-    /// Either makes files ready at once.
+    /// A tunnel supplies files only when its server is the computer itself.
     ///
     /// `nearbyHost` is where the session found the computer on this network, if not at its own
     /// address. Signing in dials it there, as the computer it was saved as. `kind` is what it is, if known.
@@ -375,8 +374,9 @@ public final class FileAccessModel {
         isSessionConnected = true
         self.builtIn = builtIn
         tunnelShell = computer.tunnelServerIsComputer ? tunnel : nil
-        let isSessionAccount = computer.tunnelServerIsComputer && isSessionAccount(computer.tunnelUsername)
-        tunnelFiles = tunnel.map { SSHFileTransfer(base: $0.makeFileTransfer(), shell: tunnelShell, isSessionAccount: isSessionAccount) }
+        tunnelFiles = tunnelShell.map {
+            SSHFileTransfer(base: $0.makeFileTransfer(), shell: $0, isSessionAccount: isSessionAccount(computer.tunnelUsername))
+        }
         failure = nil
         refresh(transferChanged: true)
     }
@@ -635,6 +635,12 @@ public final class RemoteFileBrowserModel {
         load(startDirectory.map(Self.normalized), keepingEntries: false)
     }
 
+    /// Both Send and Drop need a folder the browser has successfully opened.
+    public var uploadDestination: UploadDestination? {
+        guard !isLoading, errorMessage == nil, !path.isEmpty else { return nil }
+        return .folder(path)
+    }
+
     public var canGoUp: Bool { !path.isEmpty && path != "/" }
 
     /// The path from the root to the folder shown, for a path bar. The root is called "/".
@@ -703,7 +709,7 @@ public final class RemoteFileBrowserModel {
             guard let self, self.generation == token else { return }
             self.loadTask = nil
             self.isLoading = false
-            self.path = directory ?? "/"
+            self.path = directory ?? ""
             switch outcome {
             case .success(let entries):
                 self.entries = entries

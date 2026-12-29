@@ -1,6 +1,7 @@
 // Copyright © 2026 Turing Software, LLC
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import Combine
 import SwiftUI
 import UIKit
 import MiniBookKit
@@ -25,6 +26,7 @@ struct SettingsView: View {
     private var keyboard = LaptopKeyboardSettings()
     @State private var preferences = SessionPreferences()
     @State private var confirmsReset = false
+    @State private var confirmsSharing = false
 
     private var version: String {
         let info = Bundle.main.infoDictionary
@@ -37,13 +39,13 @@ struct SettingsView: View {
         NavigationStack {
             List {
                 Section {
-                    Picker("Default Input", selection: $preferences.defaultInputPanel) {
+                    Picker("Default Input", selection: setting(\.defaultInputPanel)) {
                         ForEach(InputPanel.shown, id: \.self) { panel in
                             Text(panel.title).tag(panel)
                         }
                     }
                     .accessibilityIdentifier("default-input-panel")
-                    Toggle("Natural Scrolling", isOn: $preferences.naturalScrolling)
+                    Toggle("Natural Scrolling", isOn: setting(\.naturalScrolling))
                         .accessibilityIdentifier("natural-scrolling")
                     VStack(alignment: .leading) {
                         // The slider says its own name and value; these are for the eye, and one above
@@ -52,7 +54,7 @@ struct SettingsView: View {
                             Text(preferences.pointerSpeed, format: .percent.precision(.fractionLength(0))).monospacedDigit()
                         }
                         .accessibilityHidden(true)
-                        Slider(value: $preferences.pointerSpeed, in: SessionPreferences.pointerSpeedRange, step: 0.25) {
+                        Slider(value: setting(\.pointerSpeed), in: SessionPreferences.pointerSpeedRange, step: 0.25) {
                             Text("Trackpad Speed")
                         } minimumValueLabel: {
                             Image(systemName: "tortoise").accessibilityLabel("Slow")
@@ -67,13 +69,13 @@ struct SettingsView: View {
                             Text(preferences.pointerMomentum, format: .percent.precision(.fractionLength(0))).monospacedDigit()
                         }
                         .accessibilityHidden(true)
-                        Slider(value: $preferences.pointerMomentum, in: SessionPreferences.pointerMomentumRange, step: 0.1) {
+                        Slider(value: setting(\.pointerMomentum), in: SessionPreferences.pointerMomentumRange, step: 0.1) {
                             Text("Pointer Momentum")
                         }
                         .accessibilityValue(preferences.pointerMomentum.formatted(.percent.precision(.fractionLength(0))))
                         .accessibilityIdentifier("pointer-momentum")
                     }
-                    Picker("Secondary Display Position", selection: $preferences.secondaryDisplayEdge) {
+                    Picker("Secondary Display Position", selection: setting(\.secondaryDisplayEdge)) {
                         ForEach(DisplayEdge.allCases, id: \.self) { edge in
                             Text(edge.title).tag(edge)
                         }
@@ -83,7 +85,7 @@ struct SettingsView: View {
                     Text("Input")
                 }
                 Section {
-                    Picker("Clipboard Sharing", selection: $preferences.clipboardMode) {
+                    Picker("Clipboard Sharing", selection: setting(\.clipboardMode)) {
                         ForEach(ClipboardMode.allCases, id: \.self) { mode in
                             Text(mode.title).tag(mode)
                         }
@@ -98,7 +100,7 @@ struct SettingsView: View {
                 }
                 if PictureInPictureCoordinator.isSupported {
                     Section {
-                        Toggle("Start Automatically", isOn: $preferences.startsPictureInPicture)
+                        Toggle("Start Automatically", isOn: setting(\.startsPictureInPicture))
                             .accessibilityIdentifier("picture-in-picture-automatically")
                     } header: {
                         Text("Picture in Picture")
@@ -150,9 +152,15 @@ struct SettingsView: View {
                     }
                 }
                 Section {
-                    Button("Reset to Defaults") { confirmsReset = true }
-                        .disabled(isDefault)
-                        .accessibilityIdentifier("reset-settings")
+                    Button("Reset to Defaults") {
+                        if SessionPreferences(defaults: environment.defaults).clipboardMode == .off {
+                            confirmsSharing = true
+                        } else {
+                            confirmsReset = true
+                        }
+                    }
+                    .disabled(isDefault)
+                    .accessibilityIdentifier("reset-settings")
                 } footer: {
                     Text(isDefault ? "Settings are at their defaults." : Self.resetScope)
                 }
@@ -160,13 +168,15 @@ struct SettingsView: View {
             .formLayout()
             .alert("Reset MiniBook’s Settings?", isPresented: $confirmsReset) {
                 Button("Cancel", role: .cancel) {}
-                Button("Reset", role: .destructive, action: reset)
+                Button("Reset", role: .destructive) { reset(warnedAboutClipboard: false) }
             } message: {
-                if preferences.clipboardMode == .off {
-                    Text("Clipboard sharing will resume, and copies from the computer will arrive automatically. Your saved computers, passwords, SSH keys, app icon and toolbars won’t change.")
-                } else {
-                    Text(Self.resetScope)
-                }
+                Text(Self.resetScope)
+            }
+            .alert("Reset MiniBook’s Settings?", isPresented: $confirmsSharing) {
+                Button("Cancel", role: .cancel) {}
+                Button("Reset", role: .destructive) { reset(warnedAboutClipboard: true) }
+            } message: {
+                Text("Clipboard sharing will resume, and copies from the computer will arrive automatically. Your saved computers, passwords, SSH keys, app icon and toolbars won’t change.")
             }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
@@ -175,13 +185,11 @@ struct SettingsView: View {
                     Button("Done") { dismiss() }
                 }
             }
-            .onAppear { preferences = SessionPreferences(defaults: environment.defaults) }
-            .onChange(of: preferences) { _, new in
-                // Only the input settings are this screen's; the rest is written by sessions.
-                var stored = SessionPreferences(defaults: environment.defaults)
-                stored.takeSettings(from: new)
-                stored.save(to: environment.defaults)
-            }
+            .onAppear(perform: refresh)
+            .onReceive(
+                NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification, object: environment.defaults)
+                    .receive(on: RunLoop.main)
+            ) { _ in refresh() }
         }
     }
 
@@ -189,8 +197,25 @@ struct SettingsView: View {
 
     private var isDefault: Bool { preferences.hasDefaultSettings && keyboard.isDefault }
 
-    private func reset() {
-        preferences.resetSettings()
+    private func refresh() {
+        preferences = SessionPreferences(defaults: environment.defaults)
+    }
+
+    private func setting<Value>(_ field: WritableKeyPath<SessionPreferences, Value> & Sendable) -> Binding<Value> {
+        Binding(get: { preferences[keyPath: field] }) { value in
+            var edited = preferences
+            edited[keyPath: field] = value
+            edited.saveSettingsChanges(since: preferences, to: environment.defaults)
+            refresh()
+        }
+    }
+
+    private func reset(warnedAboutClipboard: Bool) {
+        guard SessionPreferences.resetSettings(in: environment.defaults, warnedAboutClipboard: warnedAboutClipboard) else {
+            confirmsSharing = true
+            return
+        }
+        refresh()
         keyboard.reset()
         AccessibilityNotification.Announcement(String(localized: "Settings are at their defaults.")).post()
     }

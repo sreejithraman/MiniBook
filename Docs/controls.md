@@ -4,7 +4,8 @@
 # Using the session controls
 
 - **Switch between typing and pointing.** Tap the keyboard or trackpad on the toolbar. With the
-  iOS keyboard open on an iPhone, the row above the toolbar has Escape, Tab, arrows, Shift and Paste.
+  iOS keyboard open on an iPhone, the row between the toolbar and the keyboard has Escape, Tab,
+  arrows and Shift. Paste is there when available.
   Slide on the arrow key to press an arrow, or tap it for all four. Tap **More** for session controls,
   or the keyboard with a down arrow to hide the panel. Tap the trackpad to put one in the keyboard's
   place, and tap again for the keyboard. Or hold it, slide to a panel and let go. On the toolbar, you can
@@ -16,8 +17,9 @@
 - **Use the trackpad.** Tap to click, tap with two fingers to right-click, or slide two fingers
   to scroll. Flick the pointer and it glides on. Touch the trackpad to stop it, and set how far it goes
   with **Pointer Momentum** in Settings. Press the magnifier on the toolbar and slide to zoom around the
-  pointer. Tap it to switch between the whole desktop and your last zoom. Where the toolbar has no room for the
-  magnifier, pinch the desktop or choose **More → Zoom Presets**. Tap ⌘C and ⌘V below the pad to copy and
+  pointer. Tap it to switch between the whole desktop and your last zoom. If the toolbar shows the
+  magnifier, choose **More → Zoom Presets** to pick a zoom level. If it’s missing, choose **More → Zoom**.
+  You can also pinch the desktop. Tap ⌘C and ⌘V below the pad to copy and
   paste on the remote computer. To paste from your iPhone or iPad, tap
   the clipboard on the toolbar, then **Paste**. On an iPhone held upright, choose **More → Paste from This Device**, or use
   **Paste** above the keyboard. **More → Paste Password** types the computer's **Login Password** or, with

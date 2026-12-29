@@ -1,5 +1,6 @@
 // Copyright © 2026 Turing Software, LLC
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
+// Changes © 2026 MiniBook contributors. Adapted clock and lifecycle helpers from HyprlandUnlockTests and SessionResilienceTests.
 
 import Foundation
 import Observation
@@ -73,14 +74,16 @@ private final class LateSession: RemoteSession {
     func disconnect() async { await base.disconnect() }
 }
 
-/// Every session after the first has late pictures.
+/// By default every session after the first has late pictures.
 private final class LateBackend: RemoteDesktopBackend {
     let base: RecordingBackend
     private let isLate: @Sendable (DisplayID) -> Bool
     private let state = Mutex<[LateSession]>([])
+    private let includingFirst: Bool
 
-    init(_ base: RecordingBackend, isLate: @escaping @Sendable (DisplayID) -> Bool = { _ in true }) {
+    init(_ base: RecordingBackend, includingFirst: Bool = false, isLate: @escaping @Sendable (DisplayID) -> Bool = { _ in true }) {
         self.base = base
+        self.includingFirst = includingFirst
         self.isLate = isLate
     }
 
@@ -89,7 +92,7 @@ private final class LateBackend: RemoteDesktopBackend {
 
     func connect(_ request: ConnectionRequest) async throws(ConnectionFailure) -> any RemoteSession {
         let session = try await base.connect(request)
-        guard base.sessions.count > 1, let simulated = session as? SimulatedSession else { return session }
+        guard includingFirst || base.sessions.count > 1, let simulated = session as? SimulatedSession else { return session }
         let late = LateSession(simulated, isLate: isLate)
         state.withLock { $0.append(late) }
         return late
@@ -301,6 +304,68 @@ private extension SimulatedSession {
         backend.late[0].sendPictures()
         try await waitUntil { model.acceptsInput }
         #expect(!model.isRecovering && model.shownDeckSurface == panel)
+    }
+
+    @Test func aFrameStoredBeforeItsObserverRunsStillShieldsTheNextSession() async throws {
+        var fixture = try Fixture()
+        let quiet = SessionModel.quietResumeTime
+        let clock = StillClock(runs: true) { $0 == quiet ? .held : .usual }
+        fixture.clock = clock
+        let backend = LateBackend(fixture.backend, includingFirst: true)
+        let model = model(fixture, backend: backend)
+        defer { model.disconnect() }
+        model.start()
+        try await waitUntil { model.phase == .connected }
+        let display = try #require(model.selectedDisplay)
+        let frames = fixture.backend.sessions[0].frames(for: display.id)
+        let first = await frames.next()
+        let frame = try #require(first)
+        toBackground(model)
+        model.renderer.submit(frame)
+        #expect(model.renderer.hasFrame && !model.hasFirstFrame)
+        // The main actor tears down the observer before it gets a turn.
+        await model.backgroundTimeExpired()
+        #expect(!model.hasFirstFrame)
+        toForeground(model)
+        try await waitUntil { backend.late.count == 2 && model.phase == .connected }
+        try await clock.runOut(quiet)
+        try await waitUntil { model.isRecovering }
+        #expect(model.isShowingEarlierPicture && !model.acceptsInput)
+        let session = fixture.backend.sessions[1]
+        let before = session.receivedInput
+        model.insertText("stale")
+        model.pressKey(.tab)
+        for samples in tap(at: ViewPoint(x: 200, y: 150)) { model.handleTouches(samples, on: .stage) }
+        try await settle()
+        #expect(session.receivedInput == before)
+        backend.late[1].sendPictures()
+        try await waitUntil { model.acceptsInput }
+        model.insertText("fresh")
+        #expect(session.receivedInput.last == .text("fresh"))
+    }
+
+    @Test(arguments: [false, true])
+    func aManualReconnectKeepsTheExitClearUntilVideoOrDisconnect(disconnect: Bool) async throws {
+        let fixture = try Fixture()
+        let backend = LateBackend(fixture.backend)
+        let model = try await started(fixture, backend)
+        defer { if !disconnect { model.disconnect() } }
+        model.setInputPanel(.trackpad)
+        let panel = try #require(model.shownDeckSurface)
+        try await end(fixture.backend.sessions[0], of: model)
+        model.reconnect()
+        try await waitUntil { backend.late.count == 1 && model.phase == .connected }
+        #expect(model.isRecovering && !model.acceptsInput && model.shownDeckSurface == nil)
+        #expect(model.uiState.deckSurface == panel)
+        if disconnect {
+            model.disconnect()
+            #expect(model.phase == .closed)
+            #expect(fixture.backend.sessions[1].receivedInput.allSatisfy { $0 == .releaseAll })
+        } else {
+            backend.late[0].sendPictures()
+            try await waitUntil { model.acceptsInput }
+            #expect(model.shownDeckSurface == panel && model.takeConnectionFeedback() == .ready)
+        }
     }
 
     @Test func aSlowReturnSaysConnectedOnceThePictureIsNew() async throws {
@@ -569,7 +634,8 @@ private extension SimulatedSession {
         #expect(typed(in: fixture.backend.sessions[1]).isEmpty)
         typeIt()
         try await waitUntil { model.loginPasswordsTyped == 1 }
-        #expect(typed(in: fixture.backend.sessions[1]).last == (omarchy ? "tux" : "demo") && model.isReturnAwaited)
+        #expect(typed(in: fixture.backend.sessions[1]).last == (omarchy ? "tux" : "demo"))
+        #expect(model.isReturnAwaited == omarchy, "only the Omarchy fixture is locked")
     }
 
     // MARK: Notices
@@ -675,12 +741,63 @@ private extension SimulatedSession {
         #expect(changed.withLock { $0 }, "the stage is told")
     }
 
-    @Test func aDroppedConnectionAsksForNoReturn() async throws {
+    @Test func aPasswordBarEntryOnlyAsksForReturnAtTheLockScreen() async throws {
         let fixture = try Fixture()
         let model = try await fixture.connectedModel()
         defer { model.disconnect() }
         model.pasteLoginPassword()
-        try await waitUntil { model.isReturnAwaited }
+        try await waitUntil { model.loginPasswordsTyped == 1 }
+        #expect(!model.isReturnAwaited)
+        model.setPasswordEntryPresented(true)
+        model.submitPasswordEntry("ordinary")
+        #expect(!model.isReturnAwaited)
+        let session = fixture.backend.sessions[0]
+        session.simulateNotice(.remoteScreenLocked(true))
+        try await waitUntil { model.isRemoteScreenLocked }
+        model.setPasswordEntryPresented(true)
+        model.setPasswordEntryPresented(false)
+        #expect(!model.isReturnAwaited)
+        model.setPasswordEntryPresented(true)
+        model.submitPasswordEntry("chosen")
+        #expect(model.isReturnAwaited && model.loginPasswordsTyped == 2)
+        #expect(session.receivedInput.last == .text("chosen"))
+        session.simulateNotice(.remoteScreenLocked(false))
+        try await waitUntil { !model.isReturnAwaited }
+        session.simulateNotice(.remoteScreenLocked(true))
+        try await waitUntil { model.isRemoteScreenLocked }
+        #expect(!model.isReturnAwaited)
+    }
+
+    @Test(arguments: [false, true])
+    func aQueuedPasswordWaitsForDeliveryBeforeAskingForReturn(pressReturn: Bool) async throws {
+        let fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        fixture.backend.sessions[0].simulateNotice(.remoteScreenLocked(true))
+        try await waitUntil { model.isRemoteScreenLocked }
+        let sync = HeldClipboard(succeeds: true)
+        model.clipboard.connected(sync, isEncrypted: true)
+        model.paste("first", changeCount: nil)
+        try await waitUntil { sync.isHoldingASend }
+        model.setPasswordEntryPresented(true)
+        model.submitPasswordEntry("chosen")
+        #expect(!model.isReturnAwaited && model.loginPasswordsTyped == 0)
+        if pressReturn { model.pressKey(.returnOrEnter) }
+        sync.finishSend()
+        try await waitUntil { model.inputTally.passwords == 1 }
+        #expect(model.isReturnAwaited == !pressReturn)
+        #expect(model.loginPasswordsTyped == (pressReturn ? 0 : 1))
+    }
+
+    @Test func aDroppedConnectionAsksForNoReturn() async throws {
+        let fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        fixture.backend.sessions[0].simulateNotice(.remoteScreenLocked(true))
+        try await waitUntil { model.isRemoteScreenLocked }
+        model.setPasswordEntryPresented(true)
+        model.submitPasswordEntry("chosen")
+        #expect(model.isReturnAwaited)
         fixture.backend.sessions[0].drop()
         try await waitUntil { fixture.backend.attempts == 2 && model.acceptsInput }
         #expect(!model.isReturnAwaited)

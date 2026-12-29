@@ -680,6 +680,104 @@ import Testing
         model.disconnect()
     }
 
+    // MARK: The system Paste control
+
+    @Test(arguments: [ClipboardMode.off, .explicit])
+    func providerPastesReserveTheirPlacesBeforeTypingAndClicking(mode: ClipboardMode) async throws {
+        let fixture = try fixture(mode: mode)
+        let model = try await connected(fixture)
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        let first = AsyncStream<String>.makeStream()
+        defer { first.continuation.finish() }
+        model.pasteFromDevice(changeCount: nil) { await first.stream.first { _ in true } }
+        model.insertText("between")
+        let point = ViewPoint(x: 200, y: 150)
+        model.pointerButtons(.primary, at: point)
+        model.pointerButtons([], at: point)
+        var secondLoaded = false
+        model.pasteFromDevice(changeCount: nil) {
+            secondLoaded = true
+            return "second"
+        }
+        model.insertText("after")
+        try await waitUntil { secondLoaded }
+        #expect(session.receivedInput.isEmpty && session.remoteClipboard.isEmpty)
+        first.continuation.yield("first")
+        try await waitUntil { session.receivedInput.last == .text("after") }
+        let events = session.receivedInput.compactMap { event -> String? in
+            switch event {
+            case .key(let key) where key.key == .v && key.phase == .down: "paste"
+            case .text(let text): text
+            case .pointer(let pointer) where pointer.buttons.contains(.primary): "click"
+            default: nil
+            }
+        }
+        if mode == .off {
+            #expect(events == ["first", "between", "click", "second", "after"])
+            #expect(session.remoteClipboard.isEmpty)
+        } else {
+            #expect(events == ["paste", "between", "click", "paste", "after"])
+            #expect(session.remoteClipboard.first?.text == "second")
+        }
+    }
+
+    @Test(arguments: [ClipboardMode.off, .explicit])
+    func anAbandonedProviderDoesNotHoldUpTheNextAttempt(mode: ClipboardMode) async throws {
+        let fixture = try fixture(mode: mode)
+        let model = try await connected(fixture)
+        defer { model.disconnect() }
+        var pending: CheckedContinuation<String?, Never>?
+        model.pasteFromDevice(changeCount: nil) { await withCheckedContinuation { pending = $0 } }
+        model.insertText("old")
+        try await waitUntil { pending != nil }
+        let reply = try #require(pending)
+        defer { pending?.resume(returning: nil) }
+        fixture.backend.sessions[0].simulateDisconnect(.connectionLost(detail: ""))
+        try await waitUntil { fixture.backend.sessions.count == 2 && model.acceptsInput }
+        let session = fixture.backend.sessions[1]
+        model.pasteFromDevice(changeCount: nil) { "fresh" }
+        model.insertText("after")
+        try await waitUntil { session.receivedInput.last == .text("after") }
+        let before = session.receivedInput
+        if mode == .off {
+            #expect(before == [.text("fresh"), .text("after")])
+        } else {
+            #expect(session.remoteClipboard.first?.text == "fresh")
+            #expect(before.compactMap(\.key?.key) == [.leftCommand, .v, .v, .leftCommand])
+        }
+        pending = nil
+        reply.resume(returning: "stale")
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(session.receivedInput == before && session.remoteClipboard.first?.text != "stale")
+    }
+
+    @Test(arguments: ["failure", "panel", "lock"])
+    func anUnusableProviderReleasesFollowingInput(_ reason: String) async throws {
+        let fixture = try fixture(mode: .explicit)
+        let model = try await connected(fixture)
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        var pending: CheckedContinuation<String?, Never>?
+        model.pasteFromDevice(changeCount: nil) { await withCheckedContinuation { pending = $0 } }
+        model.insertText("next")
+        try await waitUntil { pending != nil }
+        defer { pending?.resume(returning: nil) }
+        switch reason {
+        case "panel": model.setLocalPanelOpen(true)
+        case "lock": session.simulateNotice(.remoteScreenLocked(true))
+        default:
+            pending?.resume(returning: nil)
+            pending = nil
+        }
+        try await waitUntil { session.receivedInput.last == .text("next") }
+        model.setLocalPanelOpen(false)
+        pending?.resume(returning: "late")
+        pending = nil
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(session.receivedInput == [.text("next")] && session.remoteClipboard.isEmpty)
+    }
+
     // MARK: Hardware ⌘V
 
     @Test func hardwareCommandVPushesTheClipboardThenPressesOnlyV() async throws {

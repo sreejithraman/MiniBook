@@ -398,14 +398,16 @@ struct DeckTouchRecognizer: Sendable, Hashable {
         return modifiers.map(\.order).max().map { sendKeys(touchedBefore: $0 + 1, at: time) } ?? []
     }
 
-    /// The trackpad takes the whole deck. Fingers waiting on keys become its fingers from where
-    /// they are now, so the pointer starts from there without a jump.
+    /// The Mac keyboard gives way where the fingers are now to avoid a jump. On a trackpad key,
+    /// hand over the movement too. It may be the only move before the finger lifts.
     private mutating func grow(at time: Double, into trackpad: inout [TouchSample]) {
         hasGrown = true
         for (id, finger) in fingers.sorted(by: { $0.key < $1.key }) {
             guard case .pending = finger.role else { continue }
             fingers[id]?.role = .trackpad
-            trackpad.append(TouchSample(id: id, phase: .began, location: finger.last, timestamp: time))
+            let stroke = keyUnit == 0 && finger.hasTravelled
+            trackpad.append(TouchSample(id: id, phase: .began, location: stroke ? finger.start : finger.last, timestamp: time))
+            if stroke { trackpad.append(TouchSample(id: id, phase: .moved, location: finger.last, timestamp: time)) }
         }
     }
 

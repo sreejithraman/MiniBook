@@ -679,6 +679,41 @@ private final class HeldFiles: FileTransfer {
         watched.disconnect()
     }
 
+    @Test(arguments: [false, true], [false, true])
+    func aWindowSuggestionSpendsSuperOnce(withWindows: Bool, locked: Bool) async throws {
+        let (fixture, _) = try Self.withSSH()
+        let model = try await docked(fixture)
+        defer { model.disconnect() }
+        if withWindows {
+            model.setShowsWindows(true)
+            try await trust(model)
+            try #require(model.desk.state?.focusedWindow != nil)
+        }
+        model.tapModifier(.command)
+        if locked { model.tapModifier(.command) }
+        model.perform(try #require(model.modifierSuggestions.first { $0.omarchy == .fullScreen }))
+        #expect(model.uiState.modifiers.state(of: .command) == (locked ? .locked : .off))
+        let session = fixture.backend.sessions[0]
+        if locked { model.tapModifier(.command) }
+        model.insertText("w")
+        let events = session.receivedInput.compactMap(\.key)
+        #expect(events.filter { $0.key == .leftCommand }.map(\.phase) == [.down, .up])
+        #expect(events.contains { $0.key == .f } == !withWindows)
+        #expect(session.receivedInput.last == .text("w"))
+    }
+
+    @Test func aRejectedWindowActionLeavesSuperReady() async throws {
+        let (fixture, _) = try Self.withSSH()
+        let model = try await docked(fixture)
+        defer { model.disconnect() }
+        model.setShowsWindows(true)
+        try await trust(model)
+        model.goToWorkspace(3)
+        model.tapModifier(.command)
+        #expect(!model.perform(OmarchyShortcut.close))
+        #expect(model.uiState.modifiers.state(of: .command) == .oneShot)
+    }
+
     @Test func withoutSSHTheStripPressesShortcuts() async throws {
         let fixture = try Fixture([Self.omarchy()])
         let model = try await docked(fixture)

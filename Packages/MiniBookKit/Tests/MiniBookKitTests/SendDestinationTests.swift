@@ -20,17 +20,23 @@ private final class Folders: FileTransfer {
     }
     /// Uploads wait for this.
     let gate: Gate?
+    let lookup: (@Sendable () async throws -> Void)?
     let canBrowse: Bool
     private let sent = Mutex<[String]>([])
     var directories: [String] { sent.withLock { $0 } }
 
-    init(usual: String, canBrowse: Bool = true, gate: Gate? = nil) {
+    init(usual: String, canBrowse: Bool = true, gate: Gate? = nil, lookup: (@Sendable () async throws -> Void)? = nil) {
         folder = Mutex(usual)
         self.gate = gate
+        self.lookup = lookup
         self.canBrowse = canBrowse
     }
 
-    func defaultUploadDirectory() async throws -> String { usual }
+    func defaultUploadDirectory() async throws -> String {
+        try await lookup?()
+        return usual
+    }
+
     func list(directory: String) async throws -> [RemoteFileEntry] { [] }
     func upload(from localFile: URL, toDirectory remoteDirectory: String) -> AsyncThrowingStream<TransferProgress, any Error> {
         sent.withLock { $0.append(remoteDirectory) }
@@ -53,6 +59,8 @@ private actor Gate {
     private var isOpen = false
     private var waiting: [CheckedContinuation<Void, Never>] = []
 
+    var hasWaiter: Bool { !waiting.isEmpty }
+
     func wait() async {
         if !isOpen { await withCheckedContinuation { waiting.append($0) } }
     }
@@ -67,12 +75,12 @@ private actor Gate {
 @MainActor
 @Suite struct SendDestinationTests {
     /// Files move over a channel of their own, which goes on working when the shell does not.
-    private func connection(_ files: Folders, shell: (@Sendable () async throws -> Data)? = nil) async throws -> any SSHSessionHandle {
+    private func connection(_ files: Folders, host: String = "studio.local", shell: (@Sendable () async throws -> Data)? = nil) async throws -> any SSHSessionHandle {
         var server = ScriptedSSHConnector.Server()
         server.files = files
         if let shell { server.shell = { _ in try await shell() } }
         return try await ScriptedSSHConnector(server).connect(
-            SSHLogin(server: Endpoint(host: "studio.local", port: 22), username: "sam"),
+            SSHLogin(server: Endpoint(host: host, port: 22), username: "sam"),
             prompts: ScriptedPrompts([.trustHostKey(remember: false)]), hostKeys: InMemoryKnownHostsStore()
         )
     }
@@ -124,6 +132,39 @@ private actor Gate {
         await queue.waitUntilIdle()
         #expect(files.directories.isEmpty)
         #expect(queue.items.map(\.state) == [.failed(message: "“Downloads” isn’t available. Open Files to choose another folder.")])
+    }
+
+    @Test func aBrowserDropNeedsAnOpenFolder() async throws {
+        let lookup = Gate(), first = Atomic(true)
+        let files = Folders(usual: "/home/sam/Downloads") {
+            await lookup.wait()
+            if first.exchange(false, ordering: .relaxed) { throw SSHError.sftp(.permissionDenied) }
+        }
+        let queue = TransferQueue()
+        queue.setTransfer(files)
+        let browser = RemoteFileBrowserModel(transfer: files)
+        func drop() throws {
+            if let destination = browser.uploadDestination { queue.upload(try staged(), to: destination) }
+        }
+
+        try await waitUntil { await lookup.hasWaiter }
+        try drop()
+        await lookup.open()
+        await browser.waitUntilLoaded()
+        #expect(browser.errorMessage != nil && browser.path.isEmpty)
+        try drop()
+        browser.reload()
+        await browser.waitUntilLoaded()
+        #expect(browser.uploadDestination == .folder("/home/sam"))
+        for path in ["/", "/home/sam/Documents"] {
+            browser.go(to: path)
+            try drop()
+            await browser.waitUntilLoaded()
+            #expect(browser.uploadDestination == .folder(path))
+            try drop()
+        }
+        await queue.waitUntilIdle()
+        #expect(files.directories == ["/", "/home/sam/Documents"])
     }
 
     /// Sending to the folder in view is for that send alone.
@@ -232,6 +273,49 @@ private actor Gate {
         queue.upload(try staged(), to: files.usualDestination)
         await queue.waitUntilIdle()
         #expect(sftp.directories.count == (isSame ? 3 : 1) && queue.items.last?.remoteDirectory == there && queue.items.last?.state == .finished)
+    }
+
+    @Test(arguments: [false, true])
+    func aSeparateTunnelServerNeverReceivesFiles(hasNativeSend: Bool) async throws {
+        let gateway = Folders(usual: "/gateway/Downloads") { Issue.record("Asked the gateway for a folder") }
+        let desktop = Folders(usual: "/Users/sam/Downloads")
+        let native = Folders(usual: "~/Downloads", canBrowse: false)
+        var server = ScriptedSSHConnector.Server()
+        server.files = desktop
+        let connector = ScriptedSSHConnector(server)
+        let files = FileAccessModel(
+            ssh: SSHServices(connector: connector, hostKeys: InMemoryKnownHostsStore(), keys: SSHKeyStore(secrets: InMemorySecretStore())),
+            prompts: ScriptedPrompts([.trustHostKey(remember: false)])
+        )
+        var computer = ComputerConfiguration(name: "Studio", host: "studio.local", username: "sam")
+        computer.tunnel.isEnabled = true
+        computer.tunnel.host = "gateway.local"
+        let queue = TransferQueue()
+        files.onTransferChanged = { queue.setTransfer($0) }
+        let tunnel = try await connection(gateway, host: computer.tunnel.host)
+        files.sessionConnected(computer: computer, tunnel: tunnel, builtIn: hasNativeSend ? native : nil)
+        #expect(!files.canBrowse && files.canSignIn && files.shell == nil)
+        #expect(files.state == (hasNativeSend ? .ready : .signedOut))
+        await files.resolveSendDestination()
+        if hasNativeSend {
+            #expect(files.sendDestination == .folder("~/Downloads"))
+            queue.upload(try staged(), to: files.usualDestination)
+            queue.upload(try staged(), to: .usual(shown: nil))
+            await queue.waitUntilIdle()
+            #expect(native.directories == ["~/Downloads", "~/Downloads"])
+        } else {
+            #expect(!queue.isAvailable && files.transfer == nil)
+        }
+
+        files.signIn()
+        await files.waitUntilSettled()
+        #expect(connector.logins.map(\.server) == [Endpoint(host: "studio.local", port: 22)])
+        #expect(files.isSignedIn && files.canBrowse)
+        queue.upload(try staged(), to: .folder("/Users/sam/Documents"))
+        await queue.waitUntilIdle()
+        #expect(desktop.directories == ["/Users/sam/Documents"])
+        #expect(gateway.directories.isEmpty)
+        files.sessionEnded()
     }
 
     /// The session comes back through a tunnel while files are picked. Its server can be another computer.
@@ -408,6 +492,30 @@ private actor Gate {
         try await settle()
         #expect(try await transfer.sendFolder(shown: nil) == "/data/incoming")
         #expect(asked.withLock { $0 } == 2)
+    }
+
+    @Test(arguments: [false, true], [false, true])
+    func stoppingDuringFolderLookupNeverStartsTheUpload(interrupted: Bool, useDefault: Bool) async throws {
+        let lookup = Gate()
+        let files = Folders(usual: "/home/sam/Downloads") { await lookup.wait() }
+        let transfer = SSHFileTransfer(base: files, shell: try await connection(files))
+        let queue = TransferQueue()
+        queue.setTransfer(transfer)
+        let copy = try staged()
+        let first = queue.upload(copy, to: useDefault ? .transferDefault : .usual(shown: files.usual))
+        try await waitUntil { await lookup.hasWaiter }
+        if interrupted { queue.setTransfer(nil) } else { queue.cancel(first) }
+        await lookup.open()
+        await queue.waitUntilIdle()
+        #expect(files.directories.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: copy.file.path))
+        let stopped: TransferQueue.Item.State = interrupted ? .failed(message: TransferQueue.interruptedMessage) : .cancelled
+        #expect(queue.items.first?.state == stopped)
+
+        if interrupted { queue.setTransfer(transfer) }
+        queue.upload(try staged(), to: .usual(shown: files.usual))
+        await queue.waitUntilIdle()
+        #expect(files.directories == ["/home/sam/Downloads"] && queue.items.last?.state == .finished)
     }
 
     @Test func cancellingATransferUnderWayLeavesTheNextOnesAlone() async throws {

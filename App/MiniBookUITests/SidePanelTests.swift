@@ -67,12 +67,28 @@ final class SidePanelTests: XCTestCase {
             }
             app.buttons["Move and Click"].waitToExist()
             let row = app.buttons["Resize the Trackpad"]
-            // A swipe carries past the row on an iPhone on its side.
-            for _ in 0..<3 where !row.exists {
-                let start = app.collectionViews.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+            // In the demo, Resize ends Trackpad and Zoom starts Desktop. Reach that boundary
+            // even in book posture, where an offscreen row could otherwise pass as absent.
+            let list = app.collectionViews.firstMatch
+            let zoom = list.buttons["Zoom"]
+            var drags = 0
+            while drags < 8 && !(zoom.exists && zoom.isHittable) {
+                if !hasHandle { XCTAssertFalse(row.exists) }
+                let start = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
                 start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -120)), withVelocity: .slow, thenHoldForDuration: 0.2)
+                drags += 1
             }
-            XCTAssertEqual(row.exists, hasHandle)
+            XCTContext.runActivity(named: "Guide \(hasHandle ? "ordinary" : "book") after \(drags) drags") { _ in
+                XCTAssertTrue(zoom.exists && zoom.isHittable)
+                XCTAssertEqual(row.exists, hasHandle)
+                if hasHandle {
+                    XCTAssertTrue(row.isHittable)
+                } else {
+                    let glide = list.buttons["Glide"]
+                    let last = glide.exists ? glide : list.buttons["Spaces and Windows"]
+                    XCTAssertTrue(last.exists && last.isHittable)
+                }
+            }
             app.terminate()
         }
     }

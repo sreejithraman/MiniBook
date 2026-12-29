@@ -144,7 +144,13 @@ private struct MoreHost: ViewModifier {
                                 .presentationDetents(height.map { [.height($0)] } ?? (verticalSizeClass == .compact ? [.large] : [.medium, .large]))
                                 .presentationDragIndicator(isDocked ? .hidden : .visible)
                         }
-                        .background { KeysRowReader(session: session) { if controls.isMoreOpen { controls.keysRowWidth = $0 } } }
+                        .background {
+                            KeysRowReader(session: session) { width in
+                                if controls.isMoreOpen || (session.uiState.presentedTool == .toolbarEditor && controls.keysRowWidth > 0) {
+                                    controls.keysRowWidth = width
+                                }
+                            }
+                        }
                     if isDocked {
                         let top = origin.y
                         WindowReader { window, bottom in controls.deckHeight = max(200, window - top - bottom) }.id(top)
@@ -156,6 +162,9 @@ private struct MoreHost: ViewModifier {
             .onChange(of: titleOffers, initial: true) { _, new in controls.titleOffers = new }
             .onChange(of: session.transfers.hasUnreviewedFailure, initial: true) { _, new in controls.hasUnreviewedTransferFailure = new }
             .onChange(of: mustClose) { _, new in if new { controls.closeMore() } }
+            .onChange(of: session.uiState.isKeyboardRequested) { _, requested in
+                if !requested { controls.keysRowWidth = 0 }
+            }
             .onChange(of: isDocked) { controls.closeMore() }
             .onDisappear { controls.closeMore() }
     }

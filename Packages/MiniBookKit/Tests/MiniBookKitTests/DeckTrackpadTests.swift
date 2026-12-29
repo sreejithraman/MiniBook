@@ -912,6 +912,30 @@ private struct Seeded: RandomNumberGenerator {
 
 @MainActor
 @Suite struct DeckTrackpadSessionTests {
+    @Test(arguments: [false, true], [false, true])
+    func oneMoveFromASharedKeyPointsWithoutClicking(inKeyboard: Bool, paste: Bool) async throws {
+        let fixture = try Fixture(), model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        model.setInputPanel(inKeyboard ? .systemKeyboard : .trackpad)
+        if inKeyboard { model.setTrackpadInKeyboard(true) }
+        let size = ViewSize(width: 386, height: 300), row = SharedKeyLayout(width: size.width)
+        model.setDeckLayout(DeckLayout(sharedKeysIn: size), showsKeys: true)
+        model.pointerMoved(to: ViewPoint(x: 200, y: 150))
+        model.tapModifier(.command)
+        let session = fixture.backend.sessions[0], before = model.uiState.pointer
+        let count = session.receivedInput.count
+        let start = (paste ? row.paste : row.shift).center
+        let end = ViewPoint(x: start.x - 14, y: start.y)
+        for (phase, point, time) in [(TouchSample.Phase.began, start, 0.0), (.moved, end, 0.05), (.ended, end, 0.15)] {
+            model.handleTouches([TouchSample(id: 1, phase: phase, location: point, timestamp: time)], on: .deck, hitTested: true)
+        }
+        let sent = session.receivedInput.dropFirst(count)
+        #expect(model.uiState.pointer.x < before.x)
+        #expect(!sent.isEmpty && sent.allSatisfy { $0.pointer?.buttons.isEmpty == true })
+        #expect(model.uiState.modifiers.state(of: .command) == .oneShot)
+        #expect(model.clipboard.sendCount == 0)
+    }
+
     /// The deck as on an iPhone Duo folded like a laptop, with the Mac keyboard up.
     private func keyboardUp(_ fixture: Fixture) async throws -> (SessionModel, DeckLayout) {
         let model = try await fixture.connectedModel()

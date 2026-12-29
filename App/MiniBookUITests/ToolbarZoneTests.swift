@@ -95,8 +95,20 @@ final class ToolbarZoneTests: XCTestCase {
         // At least 12 points between two islands, and the padding of each. Within an island, a divider is 9.
         XCTAssertEqual(gaps.count { $0 >= 19.5 }, isBar ? 0 : 2, "\(gaps)")
         XCTAssertTrue(gaps.allSatisfy { $0 >= -0.5 }, "\(gaps)")
-        for id in ["desktop-zone", "more-menu", "toolbar-control", "toolbar-option", "toolbar-command", "show-system-keyboard", "show-trackpad"] {
+        for id in ["desktop-zone", "more-menu", "show-system-keyboard", "show-trackpad"] {
             XCTAssertTrue(app.element(id).exists, id)
+        }
+        // Desktop, More, three modifiers, Shortcuts, both panels and the end button, plus the ends.
+        let direct = max(strip.frame.width, strip.frame.height) >= 9 * 36 + 8
+        let modifiers = ["control", "option", "command"]
+        for modifier in modifiers {
+            XCTAssertEqual(strip.buttons["toolbar-\(modifier)"].exists, direct, modifier)
+        }
+        if !direct {
+            strip.buttons["pinned-keys"].waitToExist().tap()
+            for modifier in modifiers {
+                app.buttons["pinned-modifier.\(modifier)"].waitToExist()
+            }
         }
     }
 

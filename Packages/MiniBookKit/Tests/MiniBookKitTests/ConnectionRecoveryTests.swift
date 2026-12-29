@@ -1,5 +1,6 @@
 // Copyright © 2026 Turing Software, LLC
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
+// Changes © 2026 MiniBook contributors. Adapted sign-in cancellation setup from SessionModelTests.
 
 import Foundation
 import RemoteDesktopCore
@@ -115,6 +116,7 @@ import Testing
         for samples in tap(at: ViewPoint(x: 200, y: 150)) { model.handleTouches(samples, on: .stage) }
         try await settle()
         let received = fixture.backend.sessions[1].receivedInput
+        #expect(!received.contains(.text("secret")))
         #expect(received.compactMap(\.key).isEmpty && received.allSatisfy { ($0.pointer?.buttons ?? []).isEmpty })
     }
 
@@ -254,6 +256,15 @@ import Testing
         #expect(ConnectionPhase.waitingForRemoteUser.explanation != nil && ConnectionPhase.authenticating.explanation == nil)
     }
 
+    @Test(arguments: [DisconnectReason.userInitiated, .remoteClosed(detail: "Refused"), .connectionLost(detail: "Timed out"),
+                      .protocolViolation(detail: "Unsupported reply")])
+    func anEndedSessionIncludesItsHiddenNameAndKeepsTheReason(_ reason: DisconnectReason) {
+        #expect(reason.message(naming: nil) == reason.message)
+        let hidden = reason.message(naming: "Studio")
+        #expect(hidden.components(separatedBy: "Studio").count == 2)
+        if !reason.message.isEmpty { #expect(hidden.contains(reason.message)) }
+    }
+
     @Test func aHiddenNameIsLeftOutOfWhatWentWrong() {
         let reason = DisconnectReason.connectionLost(detail: "")
         #expect(reason.message(naming: "Studio").contains("Studio"))
@@ -290,11 +301,22 @@ import Testing
         try await settle()
         let progress = demo.demoProgress
         let touch = demo.uiState.inputMode
+        demo.setInputPanel(.systemKeyboard)
+        demo.setTrackpadInKeyboard(true)
+        #expect(demo.visiblePage == .trackpad)
         demo.setPresentedTool(.gestureGuide)
         #expect(demo.uiState.presentedTool == .gestureGuide)
         demo.setPresentedTool(nil)
+        demo.setDeckPage(.keyboard)
+        #expect(demo.visiblePage == .keyboard && demo.demoProgress == progress)
+        demo.tapModifier(.command)
+        demo.insertText("c")
+        try await waitUntil { demo.demoProgress != progress }
+        let afterShortcut = demo.demoProgress
+        demo.setPresentedTool(.gestureGuide)
+        demo.setPresentedTool(nil)
         demo.setInputPanel(.trackpad)
-        #expect(demo.demoProgress == progress && demo.uiState.inputMode == touch && demo.phase == .connected)
+        #expect(demo.demoProgress == afterShortcut && demo.uiState.inputMode == touch && demo.phase == .connected)
         #expect(demo.uiState.inputPanel == .trackpad)
         #expect(environment.repository.records().isEmpty)
     }

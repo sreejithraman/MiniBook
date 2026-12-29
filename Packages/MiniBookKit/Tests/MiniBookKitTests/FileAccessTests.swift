@@ -605,6 +605,7 @@ final class Unhurried: SSHConnecting {
         browser.open(browser.entries[0])
         await browser.waitUntilLoaded()
         #expect(browser.path == "/home/sam/private")
+        #expect(browser.uploadDestination == nil)
         #expect(browser.entries.isEmpty && browser.errorMessage == "denied" && !browser.isLoading)
         #expect(browser.canGoUp)
         browser.goUp()

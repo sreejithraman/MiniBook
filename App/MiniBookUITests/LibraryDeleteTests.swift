@@ -59,22 +59,29 @@ final class LibraryDeleteTests: XCTestCase {
         XCTAssertTrue(card.exists)
     }
 
-    /// With the last one gone there is a way to add another and to practise, but no second welcome.
+    @MainActor
+    func testDeletingTheLastComputerDoesNotRepeatWelcome() {
+        let app = XCUIApplication.minibook(scenario: "empty")
+        app.staticTexts["Welcome to MiniBook"].waitToExist()
+        app.buttons["add-by-address"].waitToExist().tap()
+        let address = app.textFields["address"].waitToExist()
+        address.tap()
+        address.typeText("attic.local")
+        XCTAssertTrue(address.waitForValue("attic.local"))
+        app.titleBarButton("Add").tap()
+        app.buttons["computer-attic.local"].waitToExist()
+
+        deleteAllComputers(in: app)
+        app.staticTexts["No Saved Computers"].waitToExist()
+        assertWaysToStart(in: app)
+    }
+
     @MainActor
     func testDeletingTheLastComputerLeavesTheWaysToStart() {
         let app = XCUIApplication.minibook(scenario: "local-network-denied")
-        let saved = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'computer-'"))
-        saved.firstMatch.waitToExist()
-        for _ in 0..<saved.count {
-            saved.firstMatch.waitToExist().press(forDuration: 1.0)
-            app.buttons["Delete"].waitToExist().tap()
-            app.buttons["Delete Computer"].waitToExist().tap()
-            XCTAssertTrue(app.buttons["Delete Computer"].waitForNonExistence(timeout: 5))
-        }
-        app.buttons["add-by-address"].waitToExist()
-        XCTAssertTrue(app.buttons["try-demo"].exists)
-        XCTAssertTrue(app.buttons["setup-guide-omarchy"].exists)
-        XCTAssertFalse(app.staticTexts["Welcome to MiniBook"].exists)
+        deleteAllComputers(in: app)
+        app.staticTexts["Local Network Access Is Off"].waitToExist()
+        assertWaysToStart(in: app)
         openDemoFromMore(in: app)
     }
 
@@ -88,6 +95,28 @@ final class LibraryDeleteTests: XCTestCase {
             openDemoFromMore(in: app)
             app.terminate()
         }
+    }
+
+    @MainActor
+    private func deleteAllComputers(in app: XCUIApplication) {
+        let saved = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'computer-'"))
+        saved.firstMatch.waitToExist()
+        for _ in 0..<saved.count {
+            saved.firstMatch.waitToExist().press(forDuration: 1.0)
+            app.buttons["Delete"].waitToExist().tap()
+            app.buttons["Delete Computer"].waitToExist().tap()
+            XCTAssertTrue(app.buttons["Delete Computer"].waitForNonExistence(timeout: 5))
+        }
+        XCTAssertTrue(saved.firstMatch.waitForNonExistence(timeout: 5))
+    }
+
+    @MainActor
+    private func assertWaysToStart(in app: XCUIApplication) {
+        app.buttons["add-by-address"].waitToExist()
+        XCTAssertTrue(app.buttons["try-demo"].exists)
+        XCTAssertTrue(app.buttons["setup-guide-mac"].exists)
+        XCTAssertTrue(app.buttons["setup-guide-omarchy"].exists)
+        XCTAssertFalse(app.staticTexts["Welcome to MiniBook"].exists)
     }
 
     @MainActor

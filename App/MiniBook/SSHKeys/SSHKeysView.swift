@@ -68,7 +68,7 @@ struct SSHKeysView: View {
             .alert(
                 "Delete “\(deleting?.name ?? "")”?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting
             ) { key in
-                Button("Delete Key", role: .destructive) { perform { try store.delete(named: key.name) } }
+                Button("Delete Key", role: .destructive) { perform { try store.delete(ifMatching: key) } }
                 Button("Cancel", role: .cancel) {}
             } message: { _ in
                 Text("Computers that use this key may need another way to sign in. This doesn’t remove the public key from those computers.")
@@ -223,6 +223,7 @@ struct SSHKeyFormView: View {
                 storage
             }
             .formLayout()
+            .disabled(model.isSaving)
             .navigationTitle(isNew ? "New SSH Key" : "Import SSH Key")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

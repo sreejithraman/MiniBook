@@ -85,7 +85,8 @@ struct KeyboardTrackpad: View {
             let size = ViewSize(width: proxy.size.width, height: proxy.size.height)
             // A wider bar has Shift and Paste itself, and stays put.
             let shared = session.uiState.hasSharedKeys
-                ? SharedKeyLayout(width: size.width - keyInsets.left - keyInsets.right, originX: keyInsets.left) : nil
+                ? SharedKeyLayout(width: size.width - keyInsets.left - keyInsets.right, originX: keyInsets.left,
+                                  showsPaste: session.offersDevicePaste) : nil
             let layout = shared.map { DeckLayout(sharedKeysIn: size, row: $0) } ?? DeckLayout(in: size)
             let notch = shared?.notch(in: size.width)
             ZStack(alignment: .topLeading) {
@@ -103,7 +104,7 @@ struct KeyboardTrackpad: View {
                     trackpadFrames: shared == nil ? [CGRect(origin: .zero, size: proxy.size)] : layout.trackpadRegions.prefix(1).map(CGRect.init),
                     isInKeyboard: true
                 )
-                if let shared { SharedPadPaste(session: session, layout: layout).placed(at: shared.paste) }
+                if let shared, shared.showsPaste { SharedPadPaste(session: session, layout: layout).placed(at: shared.paste) }
             }
             .coordinateSpace(SharedPadKeys.space)
             // Shift and Paste are where the keyboard's row has them.

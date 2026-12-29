@@ -47,7 +47,7 @@ struct KnownHostsView: View {
         ) { host in
             Button("Forget Host", role: .destructive) {
                 Task {
-                    await store.remove(host: host.host, port: host.port)
+                    await store.remove(ifMatching: host)
                     await reload()
                 }
             }

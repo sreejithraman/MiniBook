@@ -85,7 +85,7 @@ extension SessionModel {
     public var controls: SessionControls { SessionControls.of(self) }
 
     /// Nothing but More may answer keys while it is open, so a key held on a hardware keyboard is let go
-    /// of first: its key-up goes to More. Those chosen on screen stay for the next key.
+    /// of first: its key-up goes to More. Unused ones chosen on screen stay for the next key.
     public func openMore(fromKeysRow: Bool = false) {
         guard !controls.isMoreOpen, phase.showsRemoteDisplay else { return }
         letGoOfHardwareKeys()
@@ -95,7 +95,7 @@ extension SessionModel {
     /// Keys stay on this device while a panel of the title bar is open, also those of the iOS keyboard, which
     /// stays where it is.
     public func setLocalPanelOpen(_ isOpen: Bool, onEscape: @escaping () -> Void = {}) {
-        if isOpen && !controls.isLocalPanelOpen { letGoOfHardwareKeys() }
+        if isOpen && !controls.isLocalPanelOpen { takeLocalPanelFocus() }
         controls.closePanel = isOpen ? onEscape : nil
     }
 
@@ -112,7 +112,7 @@ extension SessionModel {
     /// Keys stay on this device while the grid of Shortcuts is open, as they do for More.
     /// Over the iOS keyboard it leaves that up, and `onEscape` closes it.
     public func setShortcutsOpen(_ isOpen: Bool, onEscape: @escaping () -> Void = {}) {
-        if isOpen && !controls.isLocalPanelOpen { letGoOfHardwareKeys() }
+        if isOpen && !controls.isLocalPanelOpen { takeLocalPanelFocus() }
         controls.closeShortcuts = isOpen ? onEscape : nil
     }
 

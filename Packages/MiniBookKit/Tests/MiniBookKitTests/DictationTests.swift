@@ -344,6 +344,37 @@ private func heard(_ text: String, final isFinal: Bool = true, _ start: Double, 
         #expect(model.dictation == nil)
     }
 
+    @Test func localFocusStopsSpeechThroughThePickerAndDismissal() async throws {
+        let engine = ManualDictation()
+        var fixture = try Fixture()
+        fixture.dictation = engine
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        model.startDictation()
+        engine.send(.listening)
+        try await waitUntil { model.dictation?.phase == .listening }
+        model.tapModifier(.option)
+        let before = session.receivedInput
+        engine.send(heard("pending", 0, 1))
+        model.setLocalPanelOpen(true)
+        #expect(model.dictation == nil && !model.canStartDictation)
+        // The title panel hands focus directly to the file picker.
+        model.setLocalPanelOpen(true)
+        model.startDictation()
+        engine.send(heard("late", 1, 2))
+        try await settle()
+        #expect(engine.runs == 1 && session.receivedInput == before)
+        #expect(model.uiState.modifiers.state(of: .option) == .oneShot)
+        model.setLocalPanelOpen(false)
+        engine.send(heard("later", 2, 3))
+        try await settle()
+        #expect(model.canStartDictation && !model.isDictating && session.receivedInput == before)
+        model.pressKey(.tab)
+        model.insertText("ok")
+        #expect(session.receivedInput.last == .text("ok"))
+    }
+
     @Test func otherToolsAndReadOnlyScreensEndOrPreventDictation() async throws {
         let engine = ManualDictation()
         var fixture = try Fixture()

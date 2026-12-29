@@ -84,25 +84,33 @@ private enum PreviewSurface {
 /// It is made of faces alone, so nothing here can reach the computer.
 struct ToolbarPreview: View {
     let session: SessionModel
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
+        let accessory = KeyboardAccessoryBar.preview(of: session, textSize: textSize)
         let context = session.commandContext
         let pins = SessionCommandCatalog.pinnedCommands(in: context)
         let now = session.controls.toolbar
         let plan = now.map { ToolbarPlan.fitting($0.length, contents: contents($0.contents, pins: pins), vertical: $0.isVertical) }
         List {
-            if let now, let plan {
+            if accessory != nil || now != nil {
                 Section {
-                    PlanPicture(session: session, plan: plan, contents: contents(now.contents, pins: pins), pins: pins, toolbar: now)
-                        .frame(maxWidth: .infinity)
-                        .listRowBackground(Color.black)
+                    Group {
+                        if let accessory {
+                            accessoryPicture(accessory.buttons)
+                        } else if let now, let plan {
+                            PlanPicture(session: session, plan: plan, contents: contents(now.contents, pins: pins), pins: pins, toolbar: now)
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .listRowBackground(Color.black)
                 } header: {
                     Text("Toolbar")
                 } footer: {
                     Text("As it fits this screen now. Nothing here is sent to the computer.")
                 }
-                let folded = SessionCommandCatalog.foldedCommands(plan, in: context)
-                if plan.showsKeys, !folded.isEmpty {
+                let folded = accessory?.folded ?? plan.map { SessionCommandCatalog.foldedCommands($0, in: context) } ?? []
+                if !folded.isEmpty {
                     Section(SessionCommand.pinnedKeys.title) {
                         ForEach(folded, id: \.self) { command in
                             HStack(spacing: 12) {
@@ -124,6 +132,36 @@ struct ToolbarPreview: View {
         .navigationTitle("Preview")
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("toolbar-preview")
+    }
+
+    private func accessoryPicture(_ buttons: [ToolbarButton]) -> some View {
+        let names = buttons.filter { $0 != .nothing }.map { session.title(of: $0) } + [String(localized: "Hide Keyboard")]
+        return GeometryReader { proxy in
+            let width = CGFloat(buttons.count + 1) * ToolbarPlan.button + ToolbarPlan.padding
+            HStack(spacing: 0) {
+                ForEach(buttons.indices, id: \.self) { index in
+                    Group {
+                        if case .pinned(.modifier(let modifier)) = buttons[index] {
+                            ToolbarModifierFace(session: session, modifier: modifier)
+                        } else {
+                            ToolbarFace(session: session, button: buttons[index])
+                        }
+                    }
+                    .frame(width: ToolbarPlan.button)
+                }
+                Image(systemName: "keyboard.chevron.compact.down").frame(width: ToolbarPlan.button)
+            }
+            .frame(width: width, height: ToolbarPlan.button)
+            .background(PreviewSurface.fill, in: .capsule)
+            .foregroundStyle(.white)
+            .environment(\.colorScheme, .dark)
+            .scaleEffect(min(1, proxy.size.width / width))
+            .frame(width: proxy.size.width, height: proxy.size.height)
+        }
+        .frame(height: ToolbarPlan.button)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(names.formatted(.list(type: .and))))
+        .accessibilityIdentifier("toolbar-picture")
     }
 
     private func contents(_ contents: ToolbarContents, pins: [SessionCommand]) -> ToolbarContents {

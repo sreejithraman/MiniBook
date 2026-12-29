@@ -6,16 +6,25 @@ made from the section for its version, so write entries as plain text for tester
 
 ## 1.3.0
 
+- If you tap Paste above the keyboard and start typing, your keys wait for the paste. Opening Files or
+  reconnecting cancels a paste that’s still loading. The demo hides Paste from This Device.
+- If another window turns clipboard sharing off, Reset to Defaults warns you before turning it back on.
+  If a key or server changes while you’re confirming its removal, MiniBook keeps the new one.
+- Choosing a different SSH key type or storage option now protects your draft. You can’t change the
+  details while the key is being saved.
+- If you cancel while MiniBook is looking up the destination, it won’t send the file.
+  You can send files to an open folder once its contents have loaded.
 - Computers now show their own color and symbol, and a session opens from its computer's picture. Welcome,
   the setup guides and the main buttons are clearer and stay within reach at large text sizes.
 - While a session is open, VoiceOver skips the list of computers behind it.
 - Tap the computer's name at the top of a session to see how it's connected. Switch displays and open Files
   from there too. What you type while one of these is open stays on this device. Every transfer names the
   folder it goes to, and you can choose another one. If that folder has changed since, nothing is sent and
-  MiniBook says so. If a transfer fails, a mark stays until you've looked.
+  MiniBook says so. If a transfer fails, a mark stays until you've looked. When Files is missing from
+  the title bar, Files & Transfers in More shows progress even if Files is pinned.
 - More now opens as a sheet, or beside its button on iPad, with Disconnect always in reach. It keeps your
-  place when you go back from Shortcuts or another screen. What you already have on the toolbar or at the
-  top isn't repeated there. The zoom choices are under Zoom Presets. With Show Apps on, Whole Window and
+  place when you go back from Shortcuts or another screen. If the toolbar shows the magnifier, choose
+  More → Zoom Presets. Otherwise choose More → Zoom. With Show Apps on, Whole Window and
   Window Width zoom to the window in front on your Mac. Desktop Only is now called Fit & Hide Controls.
 - The toolbar keeps Control, Option and Command, or Ctrl, Alt and Super for Omarchy. Tap one for the next
   key. Shortcuts holds the pinned keys that don't fit, F1 to F12 and more keys. Tapping the desktop to close
@@ -23,9 +32,9 @@ made from the section for its version, so write entries as plain text for tester
   above the keyboard while that's open.
 - Edit Toolbar now has a preview, a searchable list of keys to add, and a page for what stays when the
   toolbar collapses.
-- With the iOS keyboard up on an iPhone, Escape, Tab, arrows, Shift and Paste have a row of their own. Shift
-  and Paste stay where they are when you switch to the trackpad. Slide on the arrow key to press an arrow,
-  or tap it for all four.
+- With the iOS keyboard up on an iPhone, Escape, Tab, arrows, Shift and Paste sit between the toolbar
+  and the keyboard. Shift and Paste stay in place when you switch to the trackpad. Slide on the arrow
+  key to press an arrow, or tap it for all four. The toolbar preview follows the keyboard layout too.
 - MiniBook is better at remembering whether you had the keyboard or the trackpad open. If a mouse is
   connected when a session opens, the trackpad starts hidden.
 - On a small iPhone, Full View opens the whole Apps or Workspaces page.
