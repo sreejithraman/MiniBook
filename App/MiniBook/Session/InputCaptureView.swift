@@ -189,6 +189,12 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
         // The whole screen is the picture: feeling for the controls must not click on the Mac. The
         // trackpad below is a surface of its own and is touched at once, like the real thing.
         if surface == .stage { accessibilityDirectTouchOptions = .requiresActivation }
+        if surface == .deck {
+            let dismissal = PopoverDismissalView(frame: bounds)
+            dismissal.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            dismissal.isMultipleTouchEnabled = true
+            addSubview(dismissal)
+        }
         if surface == .stage {
             accessibilityIdentifier = "remote-display"
             let center = NotificationCenter.default
@@ -211,6 +217,22 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
     }
 
     // MARK: The deck's trackpad
+
+    /// The overlay deck sits above the toolbar's popover shield. UIKit can deliver a dismissal
+    /// touch after the popover has closed. Give it its own target at hit testing so it neither
+    /// falls through to the desktop nor interrupts fingers already on the trackpad.
+    private final class PopoverDismissalView: UIView {
+        override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+            guard event?.type == .touches, let deck = superview as? InputCaptureView,
+                  !deck.isInKeyboard, let session = deck.session, !session.uiState.isDeckDocked else { return false }
+            return session.controls.isMoreOpen || session.controls.isShortcutsOpen
+        }
+
+        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {}
+        override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {}
+        override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {}
+        override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {}
+    }
 
     // The deck's view lies over the whole deck, keys included, and stays where it is: a finger that
     // is down keeps its view and its coordinates when the trackpad grows over the keys, and fingers

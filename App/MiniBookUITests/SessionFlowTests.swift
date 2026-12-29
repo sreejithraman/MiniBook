@@ -1428,25 +1428,50 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 clicks"))
     }
 
+    /// On an iPhone More covers the trackpad, which then has no point beside it to tap. An iPad's popover leaves it in sight.
     @MainActor
     func testATapThatClosesAMenuDoesNotClickTheDesktopOrTheTrackpad() {
         let app = XCUIApplication.minibook(autoConnect: true)
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
         app.buttons["show-trackpad"].waitToExist().tap()
         let pad = app.element("deck-trackpad").waitToExist()
-        // More opens at the toolbar's leading end. An iPhone Duo has its clock at the other edge.
-        let picture = app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.2))
-        let trackpad = pad.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.95))
-        for outside in [picture, trackpad] {
-            app.buttons["more-menu"].waitToExist().tap()
-            let item = app.buttons["Compose Text…"].firstMatch.waitToExist()
-            outside.tap()
-            XCTAssertTrue(item.waitForNonExistence(timeout: 5))
-            XCTAssertTrue((app.remoteDisplay.value as? String ?? "").contains("0 clicks, 0 secondary clicks"))
+        let more = app.element("more-sheet"), isPad = UIDevice.current.userInterfaceIdiom == .pad
+
+        func isBeside(_ menu: CGRect, _ offset: CGVector, of element: XCUIElement) -> Bool {
+            let frame = element.frame
+            let point = CGPoint(x: frame.minX + frame.width * offset.dx, y: frame.minY + frame.height * offset.dy)
+            return app.windowFrame.contains(point) && !menu.contains(point)
         }
-        // The next one counts.
-        trackpad.tap()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 clicks"))
+        /// Where More was, which has gone without a click.
+        func closeMore(tapping offset: CGVector, of element: XCUIElement, line: UInt = #line) -> CGRect {
+            app.openMoreRows(line: line)
+            let menu = more.frame
+            XCTAssertTrue(isBeside(menu, offset, of: element), "\(offset) of \(element.frame) is not beside \(menu)", line: line)
+            element.coordinate(withNormalizedOffset: offset).tap()
+            // A row can go because More went to another page.
+            XCTAssertTrue(more.waitForNonExistence(timeout: 5), line: line)
+            let value = app.remoteDisplay.value as? String ?? ""
+            XCTAssertTrue(value.contains(", 0 clicks, 0 secondary clicks"), value, line: line)
+            return menu
+        }
+
+        // More opens at the toolbar's leading end. An iPhone Duo has its clock at the other edge.
+        let menu = closeMore(tapping: CGVector(dx: 0.75, dy: 0.2), of: app.remoteDisplay)
+        let corner = CGVector(dx: 0.95, dy: 0.95)
+        let others = [CGVector(dx: 0.05, dy: 0.95), CGVector(dx: 0.95, dy: 0.05), CGVector(dx: 0.05, dy: 0.05)]
+        if let beside = isPad ? corner : ([corner] + others).first(where: { isBeside(menu, $0, of: pad) }) {
+            _ = closeMore(tapping: beside, of: pad)
+        } else {
+            let area = pad.frame.insetBy(dx: pad.frame.width * 0.05, dy: pad.frame.height * 0.05)
+            XCTAssertTrue(menu.contains(area), "\(menu) leaves some of \(area) in sight")
+            XCTContext.runActivity(named: "More at \(menu) covers the trackpad at \(pad.frame)") { _ in }
+        }
+        // The next one counts, once.
+        pad.coordinate(withNormalizedOffset: corner).tap()
+        let once = ", 1 clicks, 0 secondary clicks"
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: once), "\(app.remoteDisplay.value ?? "")")
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertTrue((app.remoteDisplay.value as? String ?? "").contains(once), "\(app.remoteDisplay.value ?? "")")
     }
 
     @MainActor

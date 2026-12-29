@@ -173,6 +173,31 @@ final class ToolbarZoneTests: XCTestCase {
         XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses, 0 clicks"), "\(app.remoteDisplay.value ?? "")")
     }
 
+    @MainActor
+    func testDismissingShortcutsOnTheTrackpadLeavesTheNextTapToClick() {
+        // Leave pins behind Shortcuts even on the widest iPad.
+        let pins = (4..<24).map { "\"recorded.option+command.\($0)\"" }.joined(separator: ", ")
+        let app = connect(extra: ["-toolbar.pinned.mac", "(\(pins))"])
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        app.buttons["show-trackpad"].waitToExist().tap()
+        let pad = app.element("deck-trackpad").waitToExist()
+        app.buttons["pinned-keys"].waitToExist().tap()
+        let edit = app.buttons["edit-from-shortcuts"].waitToExist()
+        let pages = app.element("shortcut-pages").waitToExist()
+        let grid = edit.frame.union(pages.frame).insetBy(dx: -16, dy: -16)
+        let side: CGFloat = grid.midX < pad.frame.midX ? 0.92 : 0.08
+        let outside = pad.coordinate(withNormalizedOffset: CGVector(dx: side, dy: 0.75))
+        XCTAssertFalse(grid.contains(outside.screenPoint))
+        XCTAssertTrue((app.remoteDisplay.value as? String ?? "").contains(" 0 key presses, 0 clicks, 0 secondary clicks"))
+
+        outside.tap()
+        XCTAssertTrue(edit.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(pages.exists)
+        XCTAssertTrue((app.remoteDisplay.value as? String ?? "").contains(" 0 key presses, 0 clicks, 0 secondary clicks"))
+        outside.tap()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses, 1 clicks, 0 secondary clicks"))
+    }
+
     /// Opening the grid and turning its pages sends nothing.
     @MainActor
     func testShortcutsHasTheOtherKeysAndTheEditor() throws {
