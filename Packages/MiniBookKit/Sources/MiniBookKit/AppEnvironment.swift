@@ -46,6 +46,9 @@ public struct LaunchOptions: Sendable, Hashable {
     /// `-MiniBookHDRScreen`: the session's window is on a screen that shows HDR (UI tests; a
     /// simulator's screen may say it does not).
     public var isHDRScreenOverride = false
+    /// `-MiniBookLongDictation`: the scripted sentence takes 20.7 s, so that a test can stop it in time.
+    /// Only in UI-test mode.
+    public var wantsLongDictation = false
     /// `-MiniBookDiagnostics`: the remote display's accessibility value carries what tests read
     /// (zoom, display size, input received), also against a real computer, and the Apple back end
     /// prints its trace to the console. Implied by UI-test mode.
@@ -75,6 +78,7 @@ public struct LaunchOptions: Sendable, Hashable {
             case "-MiniBookWindowed": isWindowedOverride = true
             case "-MiniBookThumbnails": thumbnailFolder = iterator.next().map { URL(fileURLWithPath: $0, isDirectory: true) }
             case "-MiniBookHDRScreen": isHDRScreenOverride = true
+            case "-MiniBookLongDictation": wantsLongDictation = true
             case "-MiniBookDiagnostics": wantsDiagnostics = true
             default: break
             }
@@ -293,8 +297,12 @@ public final class AppEnvironment {
             network: .simulated(tailscale: setup.tailscale, isAsleep: setup.isAsleep),
             // Simulated sessions hear a scripted sentence, so dictation can be shown and tested
             // without a microphone.
-            dictation: ScriptedDictation.demo
+            dictation: scriptedDictation(for: options)
         )
+    }
+
+    static func scriptedDictation(for options: LaunchOptions) -> ScriptedDictation {
+        options.isUITestMode && options.wantsLongDictation ? .longDemo : .demo
     }
 
     /// The computer `-MiniBookAutoConnect` opens: the first saved one, else the demo.

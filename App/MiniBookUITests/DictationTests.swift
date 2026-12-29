@@ -12,7 +12,8 @@ final class DictationTests: XCTestCase {
 
     @MainActor
     func testDictationTypesEachSettledPhraseOnceWithoutReturn() {
-        let app = XCUIApplication.minibook(autoConnect: true)
+        // The long script keeps the first phrase the only one typed for 18 s, for a slow look to find.
+        let app = XCUIApplication.minibook(autoConnect: true, extra: ["-MiniBookLongDictation"])
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
         app.tapSessionControl("dictate")
         app.element("dictation-bar").waitToExist()
@@ -27,14 +28,14 @@ final class DictationTests: XCTestCase {
 
     @MainActor
     func testStopEndsDictationAndTypesNothingMore() {
-        let app = XCUIApplication.minibook(autoConnect: true)
+        let app = XCUIApplication.minibook(autoConnect: true, extra: ["-MiniBookLongDictation"])
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
         app.showControls()
         app.openMoreRows()
         let dictate = app.moreRow(app.buttons["dictate"])
         XCTAssertTrue(dictate.isEnabled)
-        // ScriptedDictation.demo waits 300 ms, then plays six steps 600 ms apart.
-        let scriptDuration = 3.9
+        // ScriptedDictation.longDemo waits 300 ms, then plays 34 steps 600 ms apart. "tomorrow" is in the last.
+        let scriptDuration = 20.7
         let start = ProcessInfo.processInfo.systemUptime
         dictate.tap()
         let heard = app.element("dictation-heard")

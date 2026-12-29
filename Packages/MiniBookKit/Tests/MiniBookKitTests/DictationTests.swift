@@ -555,4 +555,26 @@ private func heard(_ text: String, final isFinal: Bool = true, _ start: Double, 
         try await waitUntil(timeout: .seconds(10)) { model.dictation == nil }
         #expect(model.inputTally.typed == "Meet me at the café at noon tomorrow.")
     }
+
+    @Test func theLongScriptIsTheSameSentenceWithItsLastWordLater() {
+        let (demo, long) = (ScriptedDictation.demo.steps, ScriptedDictation.longDemo.steps)
+        #expect(demo.reduce(.zero) { $0 + $1.delay } == .milliseconds(3_900))
+        #expect(long.reduce(.zero) { $0 + $1.delay } == .milliseconds(20_700))
+        #expect(long.prefix(demo.count - 1).map(\.event) == demo.dropLast().map(\.event))
+        #expect(long.last?.event == demo.last?.event)
+        // Stop takes effect at the next step.
+        #expect(long.allSatisfy { $0.delay <= .milliseconds(600) })
+        #expect(!long.dropLast().contains { "\($0.event)".contains("tomorrow") })
+    }
+
+    @Test func onlyAUITestCanAskForTheLongScript() {
+        func steps(_ arguments: String...) -> Int {
+            AppEnvironment.scriptedDictation(for: LaunchOptions(arguments: arguments)).steps.count
+        }
+        let (demo, long) = (ScriptedDictation.demo.steps.count, ScriptedDictation.longDemo.steps.count)
+        #expect(steps("-MiniBookUITestMode", "-MiniBookLongDictation") == long)
+        #expect(steps("-MiniBookUITestMode") == demo)
+        #expect(steps("-MiniBookScenario", "hp", "-MiniBookLongDictation") == demo)
+        #expect(!LaunchOptions(arguments: ["-MiniBookLongDictation"]).isSimulated)
+    }
 }

@@ -200,6 +200,18 @@ public struct ScriptedDictation: DictationEngine {
         return Self(steps)
     }
 
+    /// ``demo``, with the second phrase guessed at for longer: its last word is only heard after
+    /// 20.7 s. For a test that has to stop it before then, however slow the simulator is.
+    static var longDemo: Self {
+        var script = demo
+        let last = script.steps.removeLast()
+        // At the same pace, as finishing takes effect at the next step.
+        let guesses = script.steps.suffix(2)
+        for _ in 0..<14 { script.steps += guesses }
+        script.steps.append(last)
+        return script
+    }
+
     public func start() -> DictationRun {
         let (events, continuation) = AsyncThrowingStream<DictationEvent, any Error>.makeStream()
         let finishing = FinishFlag()
