@@ -458,10 +458,13 @@ extension XCUIApplication {
     }
 
     /// Waits until the remote display reports the given text in its accessibility value. On a busy Mac an
-    /// app that has just opened can take a minute to answer at all.
+    /// app that has just opened can take a minute to answer at all. To check that a text does not come in
+    /// time, use `remoteDisplay.waitForValue`: this looks once more when the time is up.
     @discardableResult
     func waitForRemoteDisplay(containing text: String, timeout: TimeInterval = 60) -> Bool {
-        remoteDisplay.waitForValue(containing: text, timeout: timeout)
+        if remoteDisplay.waitForValue(containing: text, timeout: timeout) { return true }
+        // One look can take the whole wait, and shows what was there when it began.
+        return ((try? remoteDisplay.snapshot())?.value as? String)?.contains(text) ?? false
     }
 }
 

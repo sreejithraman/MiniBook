@@ -41,7 +41,7 @@ final class UnlockOfferTests: XCTestCase {
         picture.name = "waking"
         picture.lifetime = .keepAlways
         add(picture)
-        XCTAssertFalse(app.waitForRemoteDisplay(containing: "1 passwords", timeout: 3), "typed while the Mac wakes")
+        XCTAssertFalse(app.remoteDisplay.waitForValue(containing: "1 passwords", timeout: 3), "typed while the Mac wakes")
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 passwords"), "\(app.remoteDisplay.value ?? "")")
         XCTAssertFalse(app.element("password-wait").exists)
     }
@@ -54,7 +54,7 @@ final class UnlockOfferTests: XCTestCase {
         app.element("password-wait").waitToExist()
         app.remoteDisplay.tap()
         XCTAssertTrue(unlock.waitForExistence(timeout: 5), "offered again")
-        XCTAssertFalse(app.waitForRemoteDisplay(containing: "1 passwords", timeout: 9))
+        XCTAssertFalse(app.remoteDisplay.waitForValue(containing: "1 passwords", timeout: 9))
     }
 
     @MainActor

@@ -405,8 +405,19 @@ final class ToolbarEditorTests: XCTestCase {
             app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Reorder \(name)")).firstMatch.waitToExist()
                 .coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         }
-        handle("Files").press(forDuration: 0.6, thenDragTo: handle("Escape").withOffset(CGVector(dx: 0, dy: -12)),
+        handle("Files").press(forDuration: 1, thenDragTo: handle("Escape").withOffset(CGVector(dx: 0, dy: -12)),
                               withVelocity: .slow, thenHoldForDuration: 0.6)
+        // A drag that did not take is told apart from an order that was not kept.
+        let deadline = Date().addingTimeInterval(5)
+        var places = (files: added.frame.minY, escape: first.frame.minY)
+        var isLast = false
+        // One look can take longer than the wait, so there is always one more after it.
+        while places.files >= places.escape, !isLast {
+            isLast = Date() >= deadline
+            Thread.sleep(forTimeInterval: 0.1)
+            places = (added.frame.minY, first.frame.minY)
+        }
+        XCTAssertLessThan(places.files, places.escape, "the drag did not move Files above Escape")
         app.buttons["close-toolbar-editor"].tap()
 
         openEditor(app)

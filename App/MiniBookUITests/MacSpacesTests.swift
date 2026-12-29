@@ -56,7 +56,7 @@ final class MacSpacesTests: XCTestCase {
             XCTAssertTrue(cards[first.count].wait(for: \.isHittable, toEqual: true, timeout: 5))
             Thread.sleep(forTimeInterval: 1)
             XCTAssertTrue(isWhole(cards[first.count]) && !isWhole(cards[0]) && cards[0].isSelected)
-            XCTAssertFalse(app.waitForRemoteDisplay(containing: " 2 key presses", timeout: 1))
+            XCTAssertFalse(app.remoteDisplay.waitForValue(containing: " 2 key presses", timeout: 1))
         }
         for _ in 0..<4 where !isWhole(cards[7]) { map.swipeLeft(velocity: .slow) }
         XCTAssertTrue(cards[7].isHittable && mail.isHittable)
