@@ -54,33 +54,44 @@ final class KeyboardTrackpadView: UIInputView {
         super.layoutSubviews()
         let session = host.rootView.session
         let insets = KeyboardAccessoryView.insets(of: self, session: session)
-        var frame = CGRect(x: bounds.minX + insets.left, y: bounds.minY,
+        let frame = CGRect(x: bounds.minX + insets.left, y: bounds.minY,
                            width: max(0, bounds.width - insets.left - insets.right), height: bounds.height)
-        // UIKit can give the keyboard more room than its accessory. The hidden row still lays
-        // out under the bar. Follow its edges across windows, including the notch and touch surface.
-        if session.uiState.hasSharedKeys, let sharedRow, let screen = window?.screen, sharedRow.window?.screen === screen {
-            let row = convert(sharedRow.convert(sharedRow.bounds, to: screen.coordinateSpace), from: screen.coordinateSpace)
-            let aligned = frame.intersection(CGRect(x: row.minX, y: frame.minY, width: row.width, height: frame.height))
-            if !aligned.isEmpty { frame = aligned }
-        }
         host.view.frame = frame
+        let margins = session.uiState.hasSharedKeys ? keyInsets(in: frame) : .zero
+        if host.rootView.keyInsets != margins { host.rootView.keyInsets = margins }
+    }
+
+    /// The accessory and input view of this responder can have different UIScreen instances.
+    /// Map the hidden row through each window's own screen origin. Only the keys follow the row.
+    private func keyInsets(in frame: CGRect) -> UIEdgeInsets {
+        guard let sharedRow, let source = sharedRow.window?.screen.coordinateSpace,
+              let target = window?.screen.coordinateSpace, !sharedRow.bounds.isEmpty else { return .zero }
+        let span = sharedRow.convert(sharedRow.bounds, to: source)
+            .offsetBy(dx: target.bounds.minX - source.bounds.minX, dy: target.bounds.minY - source.bounds.minY)
+        let row = convert(span, from: target)
+        let left = max(frame.minX, row.minX), right = min(frame.maxX, row.maxX)
+        guard right - left >= SharedKeyLayout.minimumPadWidth + 2 * SharedKeyLayout.sideMargin else { return .zero }
+        return UIEdgeInsets(top: 0, left: left - frame.minX, bottom: 0, right: frame.maxX - right)
     }
 }
 
 struct KeyboardTrackpad: View {
     let session: SessionModel
+    var keyInsets: UIEdgeInsets = .zero
 
     var body: some View {
         let hasTip = session.trackpadPage.isAboveTrackpad
         GeometryReader { proxy in
             let size = ViewSize(width: proxy.size.width, height: proxy.size.height)
             // A wider bar has Shift and Paste itself, and stays put.
-            let shared = session.uiState.hasSharedKeys ? SharedKeyLayout(width: size.width) : nil
-            let layout = shared == nil ? DeckLayout(in: size) : DeckLayout(sharedKeysIn: size)
+            let shared = session.uiState.hasSharedKeys
+                ? SharedKeyLayout(width: size.width - keyInsets.left - keyInsets.right, originX: keyInsets.left) : nil
+            let layout = shared.map { DeckLayout(sharedKeysIn: size, row: $0) } ?? DeckLayout(in: size)
+            let notch = shared?.notch(in: size.width)
             ZStack(alignment: .topLeading) {
                 // The corners below follow the screen's own.
                 TrackpadSurface(hasHint: !hasTip, bottomRadius: UIDevice.current.userInterfaceIdiom == .phone ? 36 : nil,
-                                notch: shared?.notch)
+                                notch: notch?.size, afterNotch: notch.map { size.width - $0.maxX } ?? 0)
                 if shared != nil { SharedPadKeys(session: session, layout: layout) }
                 InputCapture(
                     session: session,

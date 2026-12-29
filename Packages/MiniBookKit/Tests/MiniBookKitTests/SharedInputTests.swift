@@ -9,6 +9,37 @@ import Testing
 @testable import MiniBookKit
 
 @Suite struct SharedKeyLayoutTests {
+    @Test(arguments: [0.0, 28.0, 84.0])
+    func narrowerAccessoryKeepsItsKeysAndLeavesTheRestToThePad(left: Double) {
+        let size = ViewSize(width: 450, height: 297)
+        let keyboard = SharedKeyLayout(width: 366)
+        let row = SharedKeyLayout(width: 366, originX: left)
+        let pad = DeckLayout(sharedKeysIn: size, row: row)
+        let notch = row.notch(in: size.width)
+        #expect(pad.keyFrames.map(\.frame) == [row.shift])
+        for (key, original) in [(row.shift, keyboard.shift), (row.paste, keyboard.paste)] {
+            #expect(abs(key.midX - original.midX - left) < 0.001)
+            #expect(key.size == original.size)
+            #expect(notch.contains(key.center))
+            #expect(!pad.trackpadRegions.contains { $0.contains(key.center) })
+        }
+        var deck = DeckTouchRecognizer()
+        (deck.regions, deck.keys, deck.keyFrames, deck.showsKeys) = (pad.trackpadRegions, pad.keys, pad.keyFrames, true)
+        func claims(_ point: ViewPoint) -> Bool { deck.claims(point) }
+        #expect(claims(row.shift.center))
+        #expect(!claims(row.paste.center))
+        #expect(!claims(ViewPoint(x: row.shift.maxX + 1, y: 22)))
+        #expect(!claims(ViewPoint(x: notch.minX + 1, y: 22)))
+        #expect(claims(ViewPoint(x: notch.minX - 1, y: 22)))
+        #expect(claims(ViewPoint(x: row.paste.midX, y: notch.maxY + 1)))
+        #expect(claims(ViewPoint(x: 436, y: 120)))
+        if notch.maxX < size.width {
+            #expect(!claims(ViewPoint(x: notch.maxX - 1, y: 22)))
+            #expect(claims(ViewPoint(x: notch.maxX + 1, y: 22)))
+            #expect(claims(ViewPoint(x: 436, y: 22)))
+        }
+    }
+
     @Test(arguments: [359.0, 386.0, 424.0, 900.0])
     func shiftAndPasteStandInTheSamePlaceOnBothPanels(width: Double) {
         let row = SharedKeyLayout(width: width), pad = DeckLayout(sharedKeysIn: ViewSize(width: width, height: 300))

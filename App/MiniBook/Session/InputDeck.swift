@@ -370,13 +370,15 @@ struct TrackpadSurface: View {
     var isInCorner = false
     /// Shift and Paste have this much of its upper right corner.
     var notch: ViewSize?
+    /// Usable trackpad beyond Paste when the accessory is narrower than the keyboard.
+    var afterNotch: CGFloat = 0
     @AppStorage(TrackpadHint.usedKey) private var isUsed = false
     @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         let radius = KeyTone.surfaceRadius
         let shape = PadShape(radius: radius, bottomRadius: bottomRadius ?? radius, cornerRadius: isInCorner ? 46 : radius,
-                             notch: notch.map { CGSize(width: $0.width, height: $0.height) })
+                             notch: notch.map { CGSize(width: $0.width, height: $0.height) }, afterNotch: afterNotch)
         shape
             .fill(.primary.opacity(0.035))
             .overlay { shape.stroke(.primary.opacity(contrast == .increased ? 0.6 : 0.09), lineWidth: 1) }
@@ -393,19 +395,29 @@ private struct PadShape: Shape {
     let bottomRadius: CGFloat
     let cornerRadius: CGFloat
     let notch: CGSize?
+    let afterNotch: CGFloat
 
     func path(in rect: CGRect) -> Path {
-        guard let notch, rect.width > notch.width + 2 * radius, rect.height > notch.height + 2 * radius else {
+        guard let notch, rect.width > notch.width + afterNotch + 2 * radius, rect.height > notch.height + 2 * radius else {
             return UnevenRoundedRectangle(topLeadingRadius: radius, bottomLeadingRadius: bottomRadius, bottomTrailingRadius: bottomRadius,
                                           topTrailingRadius: cornerRadius).path(in: rect)
         }
-        let step = CGPoint(x: rect.maxX - notch.width, y: rect.minY + notch.height)
+        let step = CGPoint(x: rect.maxX - afterNotch - notch.width, y: rect.minY + notch.height)
         var path = Path()
         path.move(to: CGPoint(x: rect.minX, y: rect.minY + radius))
         path.addArc(tangent1End: rect.origin, tangent2End: CGPoint(x: step.x, y: rect.minY), radius: radius)
         path.addArc(tangent1End: CGPoint(x: step.x, y: rect.minY), tangent2End: step, radius: 12)
         path.addArc(tangent1End: step, tangent2End: CGPoint(x: rect.maxX, y: step.y), radius: 12)
-        path.addArc(tangent1End: CGPoint(x: rect.maxX, y: step.y), tangent2End: CGPoint(x: rect.maxX, y: rect.maxY), radius: 12)
+        if afterNotch > 0 {
+            let end = CGPoint(x: rect.maxX - afterNotch, y: step.y)
+            let upper = CGPoint(x: end.x, y: rect.minY)
+            let corner = CGPoint(x: rect.maxX, y: rect.minY)
+            path.addArc(tangent1End: end, tangent2End: upper, radius: 12)
+            path.addArc(tangent1End: upper, tangent2End: corner, radius: min(12, afterNotch / 2))
+            path.addArc(tangent1End: corner, tangent2End: CGPoint(x: rect.maxX, y: rect.maxY), radius: min(cornerRadius, afterNotch / 2))
+        } else {
+            path.addArc(tangent1End: CGPoint(x: rect.maxX, y: step.y), tangent2End: CGPoint(x: rect.maxX, y: rect.maxY), radius: 12)
+        }
         path.addArc(tangent1End: CGPoint(x: rect.maxX, y: rect.maxY), tangent2End: CGPoint(x: rect.minX, y: rect.maxY), radius: bottomRadius)
         path.addArc(tangent1End: CGPoint(x: rect.minX, y: rect.maxY), tangent2End: rect.origin, radius: bottomRadius)
         path.closeSubpath()
