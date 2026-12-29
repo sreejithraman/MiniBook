@@ -167,10 +167,41 @@ final class SessionFlowTests: XCTestCase {
     @MainActor
     func testChangedHostKeyOffersCancelAsTheSafeChoice() {
         let app = XCUIApplication.minibook(scenario: "host-key-changed", autoConnect: true)
-        app.buttons["Connect Anyway"].waitToExist()
-        // No toolbar confirmation button on the warning; stopping is the prominent action.
+        let bar = app.navigationBars["Warning"].waitToExist()
+        let cancel = app.buttons["Cancel Connection"].waitToExist()
+        XCTAssertTrue(cancel.isHittable)
         XCTAssertFalse(app.buttons["Trust"].exists)
-        app.buttons["Cancel Connection"].tap()
+
+        // Keep the list by index even when scrolling takes Cancel out of the hierarchy.
+        guard let list = app.collectionViews.allElementsBoundByIndex.first(where: { $0.buttons["Cancel Connection"].exists }) else {
+            return XCTFail("Missing server warning list")
+        }
+        func fullyVisible(_ button: XCUIElement, record name: String? = nil) -> Bool {
+            guard button.exists, button.isHittable else { return false }
+            let frame = button.frame
+            let bounds = list.frame
+            let top = bar.frame.maxY
+            if let name {
+                XCTContext.runActivity(named: "Warning \(name) \(frame) list \(bounds) barBottom \(top)") { _ in }
+            }
+            return !frame.isEmpty && bounds.contains(frame) && frame.minY >= top
+        }
+
+        let connect = list.buttons["Connect Anyway"]
+        for _ in 0..<6 {
+            if fullyVisible(connect) { break }
+            list.swipeUp(velocity: .slow)
+        }
+        XCTAssertTrue(fullyVisible(connect, record: "connect"))
+        XCTAssertTrue(connect.isEnabled)
+        XCTAssertFalse(app.buttons["Trust"].exists)
+
+        for _ in 0..<6 {
+            if fullyVisible(cancel) { break }
+            list.swipeDown(velocity: .slow)
+        }
+        guard fullyVisible(cancel, record: "cancel"), cancel.isEnabled else { return XCTFail("Cancel Connection is out of reach") }
+        cancel.tap()
         app.element("connection-failure").waitToExist()
         XCTAssertTrue(app.staticTexts["Host Key Not Trusted"].exists)
     }

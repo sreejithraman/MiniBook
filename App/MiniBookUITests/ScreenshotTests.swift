@@ -166,7 +166,8 @@ final class ScreenshotTests: XCTestCase {
     @MainActor
     func testHostKeyChanged() {
         capture("07-host-key-changed", scenario: "host-key-changed", autoConnect: true) { app in
-            app.buttons["Connect Anyway"].waitToExist()
+            app.staticTexts["This Server’s Identity Has Changed"].waitToExist()
+            XCTAssertTrue(app.buttons["Cancel Connection"].waitToExist().isHittable)
         }
     }
 
