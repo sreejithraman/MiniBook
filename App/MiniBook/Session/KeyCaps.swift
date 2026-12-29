@@ -257,6 +257,8 @@ struct ModifierKeyCap: View {
                     }
                 }
                 .frame(height: lockSize + 1)
+                // The key's value says it. A lock that joins the key's label also replaces its accessibility element.
+                .accessibilityHidden(true)
             }
             .padding(.top, 4)
         }
