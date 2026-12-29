@@ -905,6 +905,131 @@ import Testing
         #expect(session.receivedInput == sent)
     }
 
+    @Test(arguments: ["fallback", "shared", "nil"], ["early lift", "early cancel", "late lift", "late cancel"])
+    func aRepeatCanOnlyFollowItsOwnPress(route: String, end: String) async throws {
+        var fixture = try fixture(mode: route == "shared" ? .explicit : .off)
+        let clock = StillClock(runs: true) { $0 <= .seconds(1) ? .held : .usual }
+        fixture.clock = clock
+        let model = try await connected(fixture)
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        clock.stop()
+        model.touchAccessoryKey(.tab, .began)
+        clock.advance(by: .seconds(1))
+        try await waitUntil { model.hasHeldKeys }
+
+        var reply: CheckedContinuation<String?, Never>?
+        defer { reply?.resume(returning: nil) }
+        model.pasteFromDevice(changeCount: nil) { await withCheckedContinuation { reply = $0 } }
+        let reserved = model.inputRevision
+        // Only the repeat timer is issuing input while the provider waits.
+        try await waitUntil { reply != nil && model.inputRevision > reserved }
+        let before = session.receivedInput
+        let phase: TouchSample.Phase = end.hasSuffix("cancel") ? .cancelled : .ended
+        if end.hasPrefix("early") { model.touchAccessoryKey(.tab, phase) }
+        reply?.resume(returning: route == "nil" ? nil : "plain")
+        reply = nil
+        try await waitUntil {
+            let delivered = session.receivedInput.dropFirst(before.count)
+            return route == "fallback" ? delivered.contains(.text("plain")) : delivered.contains { $0.key?.isRepeat == true }
+        }
+        if end.hasPrefix("late") { model.touchAccessoryKey(.tab, phase) }
+        let sent = session.receivedInput
+        let tabs = sent.compactMap(\.key).filter { $0.key == .tab }
+        #expect(tabs.filter { !$0.isRepeat }.map(\.phase) == [.down, .up])
+        #expect(tabs.last?.phase == .up && !model.hasHeldKeys)
+        if route == "fallback" { #expect(sent.last == .text("plain")) }
+        if route == "shared" { #expect(session.remoteClipboard.first?.text == "plain") }
+        try await Task.sleep(for: KeyboardState.repeatInterval * 2)
+        #expect(session.receivedInput == sent)
+        model.touchAccessoryKey(.tab, .began)
+        model.touchAccessoryKey(.tab, .ended)
+        let next = session.receivedInput.dropFirst(sent.count).compactMap(\.key)
+        #expect(next.map(\.phase) == [.down, .up] && next.allSatisfy { $0.key == .tab && !$0.isRepeat })
+    }
+
+    @Test func aNewHardwarePressCannotInheritAnEarlierRepeat() async throws {
+        let fixture = try fixture(mode: .explicit)
+        let model = try await connected(fixture)
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        let sync = HeldClipboard(succeeds: true)
+        model.clipboard.connected(sync, isEncrypted: true)
+        model.keyDown(.tab, source: .hardware)
+        model.paste("plain", changeCount: nil)
+        defer { sync.finishSend() }
+        try await waitUntil { sync.isHoldingASend }
+        model.letGoOfHardwareKeys()
+        model.keyDown(.tab, source: .hardware)
+        let second = model.inputRevision
+        try await waitUntil { model.inputRevision > second }
+        model.keyUp(.tab, source: .hardware)
+        sync.finishSend()
+        try await waitUntil { !model.hasHeldKeys }
+        let tabs = session.receivedInput.compactMap(\.key).filter { $0.key == .tab }
+        #expect(tabs.map(\.phase) == [.down, .up, .down, .up])
+    }
+
+    @Test(arguments: ["fallback", "shared", "nil"], ["unmark", "Tab", "hover", "release", "field"])
+    func aWordMarkedAfterReservingPasteBelongsToTheNewCursor(route: String, then: String) async throws {
+        let fixture = try fixture(mode: route == "shared" ? .explicit : .off)
+        let model = try await connected(fixture)
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        var document = PlaceholderText()
+        model.takeMarkedText = { [weak model] in
+            guard document.markedRange != nil else { return nil }
+            document.synchronize(at: model?.inputRevision)
+            return document.unmark().text
+        }
+        var reply: CheckedContinuation<String?, Never>?
+        defer { reply?.resume(returning: nil) }
+        let before = model.inputRevision
+        model.pasteFromDevice(changeCount: nil) { await withCheckedContinuation { reply = $0 } }
+        #expect(model.inputRevision > before)
+        try await waitUntil { reply != nil }
+        document.synchronize(at: model.inputRevision)
+        document.mark("かな")
+        let cursor = document.id
+        switch then {
+        case "field":
+            session.simulateNotice(.remoteScreenLocked(true))
+            try await waitUntil { model.isRemoteScreenLocked }
+        case "hover": model.pointerMoved(to: ViewPoint(x: 200, y: 150))
+        case "release":
+            model.synchronizeHardwareModifiers([])
+            model.keyUp(.tab, source: .hardware)
+        default: break
+        }
+        reply?.resume(returning: route == "nil" ? nil : "plain")
+        reply = nil
+        if then == "field" {
+            document.synchronize(at: model.inputRevision)
+            #expect(document.id != cursor && document.unmark().text.isEmpty)
+            model.insertText("fresh")
+            try await Task.sleep(for: .milliseconds(30))
+            #expect(session.receivedInput == [.releaseAll, .text("fresh")])
+            return
+        }
+        try await waitUntil {
+            switch route {
+            case "shared": session.receivedInput.contains { $0.key?.key == .v }
+            case "fallback": session.receivedInput.contains(.text("plain"))
+            default: model.banner?.needsAttention == true
+            }
+        }
+        document.synchronize(at: model.inputRevision)
+        #expect(document.id == cursor && document.markedRange != nil)
+        if then == "unmark" { model.insertText(document.unmark().text, completingComposition: true) }
+        model.touchAccessoryKey(.tab, .began)
+        model.touchAccessoryKey(.tab, .ended)
+        try await waitUntil { session.receivedInput.last?.key?.key == .tab }
+        let sent = session.receivedInput
+        #expect(sent.filter { $0 == .text("かな") }.count == 1 && sent.dropLast(2).last == .text("かな"))
+        #expect(sent.suffix(2).compactMap(\.key).map(\.phase) == [.down, .up])
+        if then == "hover" { #expect(sent.contains { $0.pointer?.buttons.isEmpty == true }) }
+    }
+
     @Test func aSilentProviderCannotHoldAKeyDown() async throws {
         var fixture = try fixture(mode: .explicit)
         let delay = SessionModel.pasteLoadLimit

@@ -269,8 +269,13 @@ public final class SessionModel: Identifiable {
     /// Pastes bringing this device's clipboard over, oldest first. They go one at a time.
     @ObservationIgnored private var pastesOnTheirWay: [PasteOnItsWay] = []
     @ObservationIgnored private var pasteSender: Task<Void, Never>?
-    /// During synchronous delivery the next paste may already be waiting behind this input.
-    @ObservationIgnored private var deliveringPaste = false
+    /// The last meaningful action during synchronous delivery, independent of the local text cursor.
+    private enum PasteDelivery {
+        case input
+        case password(login: Bool)
+    }
+    @ObservationIgnored private var pasteDelivery: PasteDelivery?
+    private var deliveringPaste: Bool { pasteDelivery != nil }
     private var isPasteOnItsWay: Bool { !deliveringPaste && !pastesOnTheirWay.isEmpty }
     /// The session runs on a rung that does not speak the computer's own protocol
     /// (``ConnectionLadder/Outcome/usesOwnProtocol``).
@@ -4447,7 +4452,15 @@ public final class SessionModel: Identifiable {
                 guard let self, self.acceptsInput else { return }
                 let events = self.keyboard.repeatedKeyDown(key, source: source)
                 guard !events.isEmpty else { return }
-                self.send(events)
+                if self.isPasteOnItsWay {
+                    // Paste can release this press, and the same key can already have a new owner.
+                    self.afterPaste { [press = self.keyRepeat] model in
+                        guard model.keyRepeat == press else { return }
+                        model.send(model.keyboard.repeatedKeyDown(key, source: source))
+                    }
+                } else {
+                    self.send(events)
+                }
                 try? await Task.sleep(for: KeyboardState.repeatInterval)
             }
         }
@@ -4462,7 +4475,7 @@ public final class SessionModel: Identifiable {
     private func endKeyPress(_ key: KeyCode, source: KeyboardState.Source) {
         if isPasteOnItsWay {
             if KeyboardState.repeats(key) { keyRepeat?.cancel() }
-            return afterPaste { $0.endKeyPress(key, source: source) }
+            return afterPaste(registeringAction: false) { $0.endKeyPress(key, source: source) }
         }
         sendKeyReleases(keyboard.keyUp(key, source: source))
     }
@@ -4485,7 +4498,7 @@ public final class SessionModel: Identifiable {
     /// went elsewhere (Stage Manager, a ⌘ chord iPadOS kept) is let go of here and on the remote
     /// machine. See ``KeyboardState/synchronize(flags:)``.
     public func synchronizeHardwareModifiers(_ flags: KeyModifiers) {
-        if isPasteOnItsWay { return afterPaste { $0.synchronizeHardwareModifiers(flags) } }
+        if isPasteOnItsWay { return afterPaste(registeringAction: false) { $0.synchronizeHardwareModifiers(flags) } }
         sendKeyPresses(keyboard.synchronize(flags: flags))
     }
 
@@ -4500,7 +4513,7 @@ public final class SessionModel: Identifiable {
         cancelDevicePastes()
         commitMarkedText()
         if isPasteOnItsWay {
-            return afterPaste { $0.sendKeyReleases($0.keyboard.releaseAll(from: .hardware)) }
+            return afterPaste(registeringAction: false) { $0.sendKeyReleases($0.keyboard.releaseAll(from: .hardware)) }
         }
         sendKeyReleases(keyboard.releaseAll(from: .hardware))
     }
@@ -4554,9 +4567,10 @@ public final class SessionModel: Identifiable {
         if remoteAsksForPassword { isPasswordRequestAnswered = true }
         isRequestInDoubt = false
         if isPasteOnItsWay {
-            noteAction()
-            pastesOnTheirWay[pastesOnTheirWay.count - 1].inputAfter.append(.password(password, login: login))
-            return
+            return afterPaste {
+                $0.sendPassword(password, login: login)
+                $0.pasteDelivery = .password(login: login)
+            }
         }
         sendPassword(password, login: login)
         offerReturn(afterLogin: login)
@@ -5105,9 +5119,9 @@ public final class SessionModel: Identifiable {
     }
 
     /// Keep subsequent strokes in their original form until it is known which modifiers they use.
-    private func afterPaste(_ action: @escaping (SessionModel) -> Void) {
-        inputRevision += 1
-        pastesOnTheirWay[pastesOnTheirWay.count - 1].inputAfter.append(.action(action))
+    private func afterPaste(registeringAction: Bool = true, _ action: @escaping (SessionModel) -> Void) {
+        if registeringAction { noteAction() }
+        pastesOnTheirWay[pastesOnTheirWay.count - 1].inputAfter.append(action)
     }
 
     private func sendReadyPastes() {
@@ -5137,7 +5151,7 @@ public final class SessionModel: Identifiable {
         pasteSender = nil
         if pastesOnTheirWay.isEmpty { dismissWaitingForText() }
         guard acceptsInput else { return discardPastes() }
-        deliveringPaste = true
+        pasteDelivery = .input
         if let text = paste.text, !paste.fromDevice || canLoadDevicePaste {
             if !paste.sharesClipboard {
                 letGoOfModifiers()
@@ -5152,21 +5166,12 @@ public final class SessionModel: Identifiable {
                 ))
             }
         }
-        // A focus handoff can release no keys, and on a Mac a hover need not change the field.
-        var entry: (revision: Int, login: Bool)?
-        for input in paste.inputAfter {
-            switch input {
-            case .password(let password, let login):
-                sendPassword(password, login: login)
-                entry = (inputRevision, login)
-            case .action(let action): action(self)
-            }
-        }
-        if let entry, entry.revision == inputRevision, pastesOnTheirWay.isEmpty {
-            offerReturn(afterLogin: entry.login)
+        for action in paste.inputAfter { action(self) }
+        if case .password(let login) = pasteDelivery, pastesOnTheirWay.isEmpty {
+            offerReturn(afterLogin: login)
         }
         if !pastesOnTheirWay.isEmpty { finishShortcut() }
-        deliveringPaste = false
+        pasteDelivery = nil
         sendReadyPastes()
     }
 
@@ -5199,7 +5204,7 @@ public final class SessionModel: Identifiable {
     }
 
     private func consumeOneShotModifiers() {
-        if isPasteOnItsWay { return afterPaste { $0.consumeOneShotModifiers() } }
+        if isPasteOnItsWay { return afterPaste(registeringAction: false) { $0.consumeOneShotModifiers() } }
         guard uiState.modifiers.hasOneShots else { return }
         send(updateLatch { $0.consumeOneShots() })
     }
@@ -5250,9 +5255,9 @@ public final class SessionModel: Identifiable {
         }
         noteForSpaces(event)
         if isPasteOnItsWay {
-            return afterPaste {
+            return afterPaste(registeringAction: false) {
                 $0.finishShortcut()
-                if acts { $0.inputRevision += 1 }
+                if acts { $0.noteAction() }
                 $0.transmit(event, isSecret: isSecret)
             }
         }
@@ -5296,6 +5301,11 @@ public final class SessionModel: Identifiable {
     }
 
     private func noteAction() {
+        // The document already moved when the action was reserved. A newer word can be marked now.
+        if deliveringPaste {
+            pasteDelivery = .input
+            return
+        }
         if isReturnAwaited { isReturnAwaited = false }
         commitMarkedText()
         inputRevision += 1
@@ -5309,11 +5319,7 @@ public final class SessionModel: Identifiable {
         var sharesClipboard = false
         var keys: (press: [InputEvent], modifiersUp: [InputEvent])?
         let fromDevice: Bool
-        enum Input {
-            case password(String, login: Bool)
-            case action((SessionModel) -> Void)
-        }
-        var inputAfter: [Input] = []
+        var inputAfter: [(SessionModel) -> Void] = []
     }
 
     /// `isSecret` keeps a password out of ``inputTally``.
@@ -5382,7 +5388,7 @@ public final class SessionModel: Identifiable {
         interact(relative: false) { pointerInterpreter.cancel(context: &$0) }
         if notifyingRemote, isPasteOnItsWay {
             keyRepeat?.cancel()
-            return afterPaste { $0.releaseKeyboard(notifyingRemote: true) }
+            return afterPaste(registeringAction: false) { $0.releaseKeyboard(notifyingRemote: true) }
         }
         releaseKeyboard(notifyingRemote: notifyingRemote)
     }
