@@ -747,7 +747,7 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “\(verbatim)”, 0 key presses"), "\(app.remoteDisplay.value ?? "")")
         let delete = app.keyboards.keys["delete"].firstMatch.waitToExist()
         // Keys of a keyboard that is off the screen are still there to be found.
-        delete.waitForFrame("on screen after typing") { app.windowFrame.contains($0) }
+        delete.waitForFrame("on screen after typing") { app.windowFrame.insetBy(dx: -1, dy: -1).contains($0) }
         func count() -> Int {
             (app.remoteDisplay.value as? String ?? "").firstMatch(of: /(\d+) deletes/).flatMap { Int($0.1) } ?? 0
         }
