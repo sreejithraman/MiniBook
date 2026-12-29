@@ -690,7 +690,7 @@ import Testing
         let session = fixture.backend.sessions[0]
         let first = AsyncStream<String>.makeStream()
         defer { first.continuation.finish() }
-        model.pasteFromDevice(changeCount: nil) { await first.stream.first { _ in true } }
+        model.pasteFromDevice(changeCount: nil) { await first.stream.first { @Sendable _ in true } }
         model.insertText("between")
         let point = ViewPoint(x: 200, y: 150)
         model.pointerButtons(.primary, at: point)
