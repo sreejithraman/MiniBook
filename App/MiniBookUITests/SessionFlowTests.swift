@@ -1870,7 +1870,12 @@ final class SessionFlowTests: XCTestCase {
                                        extra: ["-session.controlsCollapsed", "YES", "-toolbar.kept.omarchy", "more"] + extra)
         app.buttons["title-files"].waitToExist().tap()
         app.buttons["files-sign-in"].waitToExist().tap()
-        app.buttons["files-turn-on-ssh"].waitToExist().tap()
+        app.navigationBars["Files"].waitToExist()
+        // At the largest sizes the list hasn't loaded the row below the explanation yet.
+        let setup = app.buttons["files-turn-on-ssh"]
+        for _ in 0..<3 where !setup.exists || !setup.isHittable { app.swipeUp() }
+        XCTAssertTrue(setup.waitToExist().isHittable)
+        setup.tap()
         turnOnSSH(in: app, collapsed: true)
         app.navigationBars.buttons["Done"].waitToExist()
         XCTAssertFalse(app.buttons["ssh-startup-connect"].exists)
