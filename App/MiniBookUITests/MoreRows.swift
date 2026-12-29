@@ -41,7 +41,8 @@ extension XCUIApplication {
             } else {
                 -area.height
             }
-            dragMoreRows(by: travel, in: area)
+            // On a short laptop pane a flick can carry the row past both edges on alternating drags.
+            dragMoreRows(by: travel, in: area, precise: area.height < 200 && frame != nil)
         }
         XCTFail("\(row) is not between More's title and its footer: \(row.exists ? "\(row.frame)" : "it does not exist"), after drags at \(places)", file: file, line: line)
         return row
@@ -99,9 +100,9 @@ extension XCUIApplication {
     }
 
     /// Down for a positive `travel`, which goes back to the rows before. Hold at the end to avoid coasting.
-    private func dragMoreRows(by travel: CGFloat, in area: CGRect) {
+    private func dragMoreRows(by travel: CGFloat, in area: CGRect, precise: Bool = false) {
         guard area.height > 0 else { return }
-        let most = area.height * 0.7
+        let most = area.height * (precise ? 0.5 : 0.7)
         let length = min(max(abs(travel), min(48, most)), most) * (travel < 0 ? -1 : 1)
         // Measure from More itself because a sideways Duo can report an upright app frame.
         // Start in the scroll view's padding. A slow drag can activate a row as the sheet grows.
@@ -109,7 +110,8 @@ extension XCUIApplication {
         let from = CGPoint(x: area.minX + 8, y: area.midY - length / 2)
         let start = buttons["close-more"].coordinate(withNormalizedOffset: .zero)
             .withOffset(CGVector(dx: from.x - origin.x, dy: from.y - origin.y))
-        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: length)), withVelocity: .default, thenHoldForDuration: 0.1)
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: length)),
+                    withVelocity: precise ? .slow : .default, thenHoldForDuration: 0.1)
     }
 }
 
