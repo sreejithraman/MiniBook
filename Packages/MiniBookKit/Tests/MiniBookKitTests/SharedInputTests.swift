@@ -540,7 +540,7 @@ import Testing
         #expect(laptop.uiState.deckSurface != nil)
     }
 
-    /// iOS can take a phone's keyboard away by itself.
+    /// iOS can take the keyboard away by itself.
     @Test func aKeyboardThatWasTakenIsStillTheChoice() throws {
         let fixture = try Fixture(), model = fixture.makeModel()
         model.setInputContext(isBook: false, accessories: [])

@@ -37,11 +37,10 @@ final class OpeningPanelTests: XCTestCase {
         XCTAssertTrue(app.buttons["show-trackpad"].isSelected)
     }
 
-    /// The keyboard that iOS takes away by itself is still what the next session opens with. One that the person
-    /// hides is not.
+    /// The keyboard that iOS takes away is still what the next session opens with. One that the person hides with the
+    /// app's own button is not.
     @MainActor
-    func testAKeyboardThatIsTakenComesBackInTheNextSession() throws {
-        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "an iPad's keyboard has a key to hide it")
+    func testAKeyboardThatIsTakenComesBackInTheNextSession() {
         // Chosen here: a panel named at launch would hide what is remembered.
         let app = XCUIApplication.minibook(autoConnect: true, extra: ["-MiniBookKeyboardIsTaken"])
         app.remoteDisplay.waitToExist(30)

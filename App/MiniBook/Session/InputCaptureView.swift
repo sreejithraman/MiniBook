@@ -559,6 +559,10 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
             updateKeyRow()
             if trackpad { session?.setArrowPadShown(false) }
             if !visible || trackpad { leaveKeyboard() }
+            // With a hardware keyboard an iPad can show only the row of keys, and iOS may then report no keyboard.
+            if Self.takesKeyboard, visible, traitCollection.userInterfaceIdiom == .pad {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.takeKeyboardForTest() }
+            }
             if isSwap {
                 lastSwap = ProcessInfo.processInfo.systemUptime
                 if trackpad, isFirstResponder { placeTrackpad() }
@@ -614,16 +618,22 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
     }
 
     /// iOS took the keyboard away: the person tapped the iPad keyboard's own Hide key, or iOS did it by
-    /// itself, which is not a choice to keep. System Keyboard goes off to match, which also gives this view the hardware keyboard back.
+    /// itself. They look the same here, so it is not a choice to keep, and nor is the keyboard brought back over a Hide.
+    /// System Keyboard goes off to match, which also gives this view the hardware keyboard back.
     /// Only once whatever caused it has shown: a sheet over the session borrows the focus and returns it.
     private func keyboardWasTaken() {
         DispatchQueue.main.async { [weak self] in
             guard let self, let session, !isFirstResponder, wantsKeyboardFocus, showsSoftwareKeyboard, !isCovered,
                   window?.windowScene?.activationState == .foregroundActive,
                   session.phase == .connected, session.uiState.isKeyboardRequested else { return }
-            // Only an iPad's keyboard has a key to hide it.
-            if traitCollection.userInterfaceIdiom == .pad { session.setInputPanel(.hidden) } else { session.keyboardWentAway() }
+            session.keyboardWentAway()
         }
+    }
+
+    private func takeKeyboardForTest() {
+        guard Self.takesKeyboard, reportsDiagnostics, surface == .stage, isFirstResponder, showsSoftwareKeyboard, !showsTrackpad else { return }
+        Self.takesKeyboard = false
+        DispatchQueue.main.async { [weak self] in _ = self?.resignFirstResponder() }
     }
 
     /// Something is presented over the session.
@@ -824,10 +834,7 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
             session?.setKeyboardOverlap(isBarAlone ? window.safeAreaInsets.bottom + accessoryHeight : session?.uiState.panelReserve ?? 0)
             return
         }
-        if Self.takesKeyboard, reportsDiagnostics, surface == .stage, isFirstResponder, showsSoftwareKeyboard {
-            Self.takesKeyboard = false
-            DispatchQueue.main.async { [weak self] in _ = self?.resignFirstResponder() }
-        }
+        takeKeyboardForTest()
         var top = max(keyboard.minY, bounds.minY)
         // The bar comes with this view's keyboard only, not with one another field brought up.
         if accessory != nil, showsSoftwareKeyboard, isFirstResponder {

@@ -110,8 +110,9 @@ extension DeckLayout {
 }
 
 extension SessionModel {
-    /// iOS took the keyboard of a phone away, which has no key for that: nobody chose to. It is gone, and its button is
-    /// off to match, but it stays what the next session opens with until something else is chosen.
+    /// iOS took the keyboard away. Nobody has to have chosen that: iOS does it by itself, and an iPad's own Hide key looks
+    /// the same. It is gone, and its button is off to match, but it stays what the next session opens with until something
+    /// else is chosen.
     public func keyboardWentAway() {
         guard uiState.isKeyboardRequested else { return }
         if uiState.panelContext == .standard { uiState.panelStore.hold(.systemKeyboard) }
