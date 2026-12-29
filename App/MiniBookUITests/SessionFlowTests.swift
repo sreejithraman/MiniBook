@@ -1625,24 +1625,33 @@ final class SessionFlowTests: XCTestCase {
         app.element("mac-key-a").tap()
         trackpad.tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “a”"))
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 clicks"))
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: ", 1 clicks, 0 secondary clicks"))
 
         app.tapSessionControl("toggle-input-mode")
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "trackpad mode"))
         XCTAssertTrue(keyboard.exists)
-        // The native picker is shorter than the toolbar. Its top and bottom margins still take taps.
+        // Changing the mode leaves More open. Close it before testing the switch underneath.
+        let more = app.element("more-sheet")
+        if more.exists {
+            app.buttons["close-more"].waitToExist().tap()
+            XCTAssertTrue(more.waitForNonExistence(timeout: 5))
+        }
+        XCTAssertTrue(expand.isHittable)
+        // Both outer edges of the switch take the first tap.
         let centre = CGVector(dx: 0.5, dy: 0.5)
         expand.coordinate(withNormalizedOffset: centre).withOffset(CGVector(dx: 0, dy: -20)).tap()
         XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
         XCTAssertTrue(expand.isSelected)
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: ", 1 clicks, 0 secondary clicks"))
         XCTAssertFalse(keys.isSelected)
         XCTAssertGreaterThan(trackpad.frame.height, smallPad.height)
         XCTAssertLessThanOrEqual(controls.frame.maxY, trackpad.frame.minY)
+        XCTAssertTrue(keys.isHittable)
         keys.coordinate(withNormalizedOffset: centre).withOffset(CGVector(dx: 0, dy: 20)).tap()
         keyboard.waitToExist()
         XCTAssertTrue(keys.isSelected)
         XCTAssertFalse(expand.isSelected)
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 clicks"))
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: ", 1 clicks, 0 secondary clicks"))
     }
 
     /// Typing dims the row. The touch that brings it back also does its work.
