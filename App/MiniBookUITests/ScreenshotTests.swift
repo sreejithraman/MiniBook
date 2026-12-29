@@ -569,7 +569,7 @@ final class ScreenshotTests: XCTestCase {
             waitForSession(app)
             app.showInputPanel("System Keyboard")
             app.element("keyboard-accessory").buttons["more-menu"].waitToExist().tap()
-            app.buttons["Function Keys"].waitToExist()
+            app.element("more-sheet").waitToExist().buttons["disconnect"].waitToExist()
         }
         capture("71-laptop-row-more-menu-simulated-fold", autoConnect: true, extra: ["-MiniBookFoldOverride", "docked"]) { app in
             waitForSession(app)
