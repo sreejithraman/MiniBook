@@ -1029,7 +1029,7 @@ public final class MacDesk: Desk {
 
     private enum Pressing {
         case done
-        /// Another Space is the ``destination`` now.
+        /// Another Space is the ``destination`` now, or the Mac may be on another than the way began at.
         case overtaken
         case failed
         /// The trip has ended.
@@ -1046,13 +1046,25 @@ public final class MacDesk: Desk {
         /// The value of ``strays`` with the pointer still there.
         var pointed: Int?, pointings = 0
         let began = clock.uptime
+        /// The line's `moves` with only the arrows pressed here since the way was found.
+        var moves = line.moves
         for index in 0..<abs(count) {
+            var wasHeldUp = false
             while true {
                 var isReady = true
                 if areKeysHeldUp?() == true {
                     // Behind a paste they could come after the trip has ended.
+                    wasHeldUp = true
                     try? await clock.sleep(for: Self.stepGap)
                     isReady = clock.uptime - began < Self.patience / .seconds(1)
+                } else if wasHeldUp, index == 0 || line.moves != moves {
+                    // What the paste held up from before the tap came first, and can have taken the Mac to another
+                    // Space. After an arrow of its own only if it did: a slow Mac would be given that one twice.
+                    if line.moves != moves { try? await clock.sleep(for: Self.settleDelay) }
+                    guard !Task.isCancelled else { return .ended }
+                    // Also with the page closed meanwhile.
+                    isFindingWay = true
+                    return .overtaken
                 } else if let display, pointed != strays {
                     guard pointings < Self.mostPointings else { return .failed }
                     pointings += 1
@@ -1069,6 +1081,7 @@ public final class MacDesk: Desk {
             isPressing = true
             pressArrow?(count < 0 ? .previous : .next)
             isPressing = false
+            moves = line.moves
             hasPressed = true
             try? await clock.sleep(for: Self.stepGap)
             guard !Task.isCancelled else { return .ended }

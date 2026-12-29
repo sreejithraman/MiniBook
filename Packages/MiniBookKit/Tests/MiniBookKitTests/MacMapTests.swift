@@ -733,6 +733,28 @@ private let mapsEverySpace = MacSpacesScript.source != nil
         #expect(scripted.current.displays[0].current == (isEnded ? 1 : 3) && presses == (isEnded ? 0 : 2))
     }
 
+    /// One that begins between two of them, with the Mac too slow to have followed the first: it is not pressed again.
+    @Test(.enabled(if: mapsEverySpace)) func aPasteOnTheWayDoublesNoStep() async throws {
+        let scripted = ScriptedMac(Self.mac())
+        let desk = await desk(scripted)
+        await desk.lookAtMap()
+        var held = 0, presses = 0
+        desk.areKeysHeldUp = {
+            guard presses == 1, held < 2 else { return false }
+            held += 1
+            return true
+        }
+        press(on: desk) { step in
+            presses += 1
+            guard presses > 1 else { return }
+            if presses == 2 { scripted.press(step) }
+            scripted.press(step)
+        }
+        desk.go(to: 3)
+        try await waitUntil { desk.destination == nil }
+        #expect(held == 2 && presses == 2 && scripted.current.displays[0].current == 3)
+    }
+
     /// A trip that ended left the pointer on its way to the other display.
     @Test(.enabled(if: mapsEverySpace)) func anEarlierTripDoesNotTakeThePointerAway() async throws {
         let trip = try await trip(), desk = trip.desk!
