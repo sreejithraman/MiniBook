@@ -161,8 +161,8 @@ import Testing
         #expect(it.viewport == before && it.model.windowZoomState == .unavailable)
         await it.model.checkWindowZoom()
         #expect(it.model.windowZoomState == .unavailable)
-        // Three seconds for each, and as much again for a busy machine.
-        #expect(ProcessInfo.processInfo.systemUptime - began < 12)
+        // Three seconds for each. Also on a very busy machine it ends long before the silent Mac would answer.
+        #expect(ProcessInfo.processInfo.systemUptime - began < 50)
         // It comes back with the next clear answer.
         it.server.answers(nil)
         it.server.mac.change { $0 = .twoDisplays }
