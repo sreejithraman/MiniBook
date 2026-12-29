@@ -63,6 +63,7 @@ final class ComputerEditorTests: XCTestCase {
         port.typeText("70000")
         XCTAssertEqual(port.value as? String, "70000, Invalid")
         XCTAssertTrue(app.staticTexts["Enter a port from 1 to 65535."].exists)
+        closeNumberPad(in: app)
         closeSSH(in: app)
 
         XCTAssertFalse(app.titleBarButton("Save").isEnabled)
@@ -73,6 +74,7 @@ final class ComputerEditorTests: XCTestCase {
         port.coordinate(withNormalizedOffset: CGVector(dx: 0.99, dy: 0.5)).tap()
         port.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 5) + "2222")
         XCTAssertEqual(port.value as? String, "2222")
+        closeNumberPad(in: app)
         flip(app.switches["use-ssh-tunnel"])
         closeSSH(in: app)
         XCTAssertEqual(away.waitToExist().value as? String, "studio.example.ts.net")
@@ -279,6 +281,14 @@ final class ComputerEditorTests: XCTestCase {
     private func closeSSH(in app: XCUIApplication) {
         app.buttons["BackButton"].firstMatch.waitToExist().tap()
         XCTAssertTrue(app.switches["use-ssh-tunnel"].waitForNonExistence(timeout: 5))
+    }
+
+    /// An iPad's number pad floats over the page, and the first tap outside only closes it.
+    @MainActor
+    private func closeNumberPad(in app: XCUIApplication) {
+        guard UIDevice.current.userInterfaceIdiom == .pad else { return }
+        app.navigationBars["SSH"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(app.buttons["BackButton"].firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 5))
     }
 
     /// Taps a switch where its control is: tapping a form row's title does not toggle it.
