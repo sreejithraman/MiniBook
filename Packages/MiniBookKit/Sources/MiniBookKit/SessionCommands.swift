@@ -901,6 +901,13 @@ extension SessionCommand {
 extension SessionModel {
     var desktopKind: DesktopKind { DesktopKind(info) }
 
+    /// Selection dismisses Shortcuts. Dispatch still checks the actual context after dismissal.
+    public var shortcutsContext: SessionCommandContext {
+        var context = commandContext
+        if canStartDictationAfterShortcuts { context.capabilities.insert(.dictationControl) }
+        return context
+    }
+
     /// What this session's surfaces ask the catalog with.
     public var commandContext: SessionCommandContext {
         var capabilities: CommandCapabilities = []

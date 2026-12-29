@@ -468,6 +468,7 @@ struct PinnedKeysButton: View {
                     }
                     guard let (command, isOn) = chosen else { return }
                     chosen = nil
+                    session.setShortcutsOpen(false)
                     session.press(command, shownOn: isOn)
                 }
             }
@@ -521,7 +522,7 @@ struct PinnedKeysButton: View {
         let isOn = session.isOn(command)
         let title = session.title(of: command)
         let layout = isLarge ? AnyLayout(HStackLayout(spacing: 12)) : AnyLayout(VStackLayout(spacing: 4))
-        let isEnabled = SessionCommandCatalog.isEnabled(command, in: session.commandContext)
+        let isEnabled = SessionCommandCatalog.isEnabled(command, in: session.shortcutsContext)
         // A key may be wanted again, or held to repeat, so it is read from when the finger lands.
         var held: KeyCode?
         if case .key(let key) = command, key.modifier == nil, key != .capsLock { held = key }

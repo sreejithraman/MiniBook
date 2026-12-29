@@ -6,8 +6,14 @@ made from the section for its version, so write entries as plain text for tester
 
 ## 1.3.0
 
-- If you tap Paste above the keyboard and start typing, your keys wait for the paste. Opening Files or
-  reconnecting cancels a paste that’s still loading. The demo hides Paste from This Device.
+- On an upright iPhone, Shift and Paste stay in place when you switch between keyboard and trackpad.
+  If you tap that Paste button and start typing, your keys wait for the paste. Opening Files or
+  reconnecting cancels a paste that’s still loading. If the text can’t load, typing resumes.
+  The demo hides Paste from This Device.
+- When MiniBook detects a lock, unlock or switch to or from a password field, it discards input
+  still waiting to be sent and asks you to check the field.
+- When you switch displays, MiniBook waits for a picture from the display you chose before sending
+  new input. If Dictate moves into Shortcuts, you can start dictation there.
 - If another window turns clipboard sharing off, Reset to Defaults warns you before turning it back on.
   If a key or server changes while you’re confirming its removal, MiniBook keeps the new one.
 - Choosing a different SSH key type or storage option now protects your draft. You can’t change the
@@ -33,8 +39,8 @@ made from the section for its version, so write entries as plain text for tester
 - Edit Toolbar now has a preview, a searchable list of keys to add, and a page for what stays when the
   toolbar collapses.
 - With the iOS keyboard up on an iPhone, Escape, Tab, arrows, Shift and Paste sit between the toolbar
-  and the keyboard. Shift and Paste stay in place when you switch to the trackpad. Slide on the arrow
-  key to press an arrow, or tap it for all four. The toolbar preview follows the keyboard layout too.
+  and the keyboard. Slide on the arrow key to press an arrow, or tap it for all four. The toolbar
+  preview follows the keyboard layout too.
 - MiniBook is better at remembering whether you had the keyboard or the trackpad open. If a mouse is
   connected when a session opens, the trackpad starts hidden.
 - On a small iPhone, Full View opens the whole Apps or Workspaces page.

@@ -206,14 +206,15 @@ public final class SessionModel: Identifiable {
     public private(set) var externalDisplayMode: ExternalDisplayMode = .mirror
     /// True once the shown display has produced a frame in the current connection.
     public private(set) var hasFirstFrame = false
-    /// The picture on screen is from before the connection was made again. It is not the desktop as it is
-    /// now, so nothing done on it goes to the computer.
+    /// A picture retained across reconnect or manual display selection cannot take input.
     public var isShowingEarlierPicture: Bool {
         isDevicePictureEarlier || externalDisplayMode == .externalOnly && isMonitorPictureEarlier
     }
     private var isDevicePictureEarlier = false
     /// The same of an attached monitor, whose picture arrives on its own.
     private var isMonitorPictureEarlier = false
+    @ObservationIgnored private var devicePicture: Task<Void, Never>?
+    @ObservationIgnored private var monitorPicture: Task<Void, Never>?
     /// A dropped connection is coming back, until there is a new picture to use.
     public var isRecovering: Bool {
         guard !isResuming else { return false }
@@ -268,8 +269,9 @@ public final class SessionModel: Identifiable {
     /// Pastes bringing this device's clipboard over, oldest first. They go one at a time.
     @ObservationIgnored private var pastesOnTheirWay: [PasteOnItsWay] = []
     @ObservationIgnored private var pasteSender: Task<Void, Never>?
-    /// An ended session's hold up nothing in the next.
-    private var isPasteOnItsWay: Bool { pastesOnTheirWay.last?.attempt == attempt }
+    /// During synchronous delivery the next paste may already be waiting behind this input.
+    @ObservationIgnored private var deliveringPaste = false
+    private var isPasteOnItsWay: Bool { !deliveringPaste && !pastesOnTheirWay.isEmpty }
     /// The session runs on a rung that does not speak the computer's own protocol
     /// (``ConnectionLadder/Outcome/usesOwnProtocol``).
     @ObservationIgnored private var isOnFallbackRung = false
@@ -318,7 +320,10 @@ public final class SessionModel: Identifiable {
     @ObservationIgnored private var wantsHDRAtConnect = false
     /// Bumped for every connection attempt so late callbacks from an old one are ignored.
     @ObservationIgnored private var attempt = 0 {
-        didSet { leaveTextField() }
+        didSet {
+            discardPastes()
+            leaveTextField()
+        }
     }
     @ObservationIgnored private var touchInterpreter = TouchInterpreter()
     /// Touch mode, when the remote machine takes fingers as they are: it stands in for
@@ -675,7 +680,7 @@ public final class SessionModel: Identifiable {
         phase == .connected && selectedDisplay?.state == .reconfiguring
     }
 
-    /// Whether input can be sent right now: never on a picture from before a reconnect.
+    /// Input waits for the current connection and selected display.
     public var acceptsInput: Bool { phase == .connected && offersInput && !isShowingEarlierPicture }
 
     /// Not only watching. The toolbar's input controls stay in place, dimmed, while a dropped
@@ -1171,18 +1176,21 @@ public final class SessionModel: Identifiable {
             if previous?.id != display.id {
                 uiState.pointer = PixelPoint(x: Double(display.pixelSize.width) / 2, y: Double(display.pixelSize.height) / 2)
             }
+            devicePicture?.cancel()
+            // Retire the old source before sampling its final frame count.
+            renderer.stop()
             let shown = renderer.frameCount
             renderer.start(frames: session.frames(for: display.id), cursor: session.cursor())
             renderer.setLocalPointer(uiState.pointer)
             let token = attempt
-            sessionTasks.append(Task { [weak self, renderer] in
+            devicePicture = Task { [weak self, renderer] in
                 // After a reconnect the renderer still has the last connection's picture.
                 await renderer.frame(after: shown)
                 guard let self, self.attempt == token, !Task.isCancelled else { return }
                 self.hasFirstFrame = true
                 self.isDevicePictureEarlier = false
                 self.pictureArrived()
-            })
+            }
         }
         pushGeometry()
         updateExternalRenderer(restart: restart)
@@ -1246,13 +1254,12 @@ public final class SessionModel: Identifiable {
         sshStartup = nil
         filesReturn?.cancel()
         filesReturn = nil
-        pasteSender?.cancel()
-        pasteSender = nil
-        for paste in pastesOnTheirWay { paste.loader?.cancel() }
-        pastesOnTheirWay.removeAll()
+        discardPastes()
         clipboard.disconnected()
         fileDrags.disconnected()
         // The renderer keeps the last frame on screen for the "reconnecting" state.
+        devicePicture?.cancel()
+        monitorPicture?.cancel()
         renderer.stop()
         externalRenderer.stop()
         externalShownDisplay = nil
@@ -2669,10 +2676,19 @@ public final class SessionModel: Identifiable {
 
     public func selectDisplay(_ id: DisplayID) {
         guard layout[id] != nil, id != selectedDisplay?.id else { return }
-        cancelDevicePastes()
         cancelLoginPassword()
-        releaseAllInput(notifyingRemote: true)
+        prepareToChangeDisplay()
+        // Manual selection retargets the next touch. Crossing an edge continues the current drag.
+        isDevicePictureEarlier = true
+        hasFirstFrame = false
+        isMonitorPictureEarlier = externalDisplay != nil || externalRenderer.hasFrame
         show(display: id, zoom: .fit)
+    }
+
+    private func prepareToChangeDisplay() {
+        let interrupted = isPasteOnItsWay
+        leaveTextField()
+        if !interrupted { releaseAllInput() }
     }
 
     private func show(display id: DisplayID, zoom: ViewportModel.ZoomMode) {
@@ -3397,7 +3413,11 @@ public final class SessionModel: Identifiable {
         }
         let wasExternalOnly = externalDisplayMode == .externalOnly
         // Before anything changes: what the fingers down were doing is for the picture that was here, or was not.
-        if wasExternalOnly != (mode == .externalOnly) { cancelGestures() }
+        if mode == .externalOnly, isMonitorPictureEarlier, acceptsInput {
+            prepareToChangeDisplay()
+        } else if wasExternalOnly != (mode == .externalOnly) {
+            cancelGestures()
+        }
         externalDisplayMode = mode
         if mode == .externalOnly, inputModeBeforeExternal == nil {
             inputModeBeforeExternal = uiState.inputMode
@@ -3423,19 +3443,22 @@ public final class SessionModel: Identifiable {
         }
         let target = phase == .connected ? externalDisplay : nil
         if let session, let target, restart || target.id != externalShownDisplay {
+            monitorPicture?.cancel()
+            externalRenderer.stop()
             let shown = externalRenderer.frameCount
             externalRenderer.start(frames: session.frames(for: target.id), cursor: session.cursor())
             externalShownDisplay = target.id
             if isMonitorPictureEarlier {
                 let token = attempt
-                sessionTasks.append(Task { [weak self, externalRenderer] in
+                monitorPicture = Task { [weak self, externalRenderer] in
                     await externalRenderer.frame(after: shown)
                     guard let self, self.attempt == token, !Task.isCancelled else { return }
                     self.isMonitorPictureEarlier = false
                     self.pictureArrived()
-                })
+                }
             }
         } else if target == nil, externalShownDisplay != nil {
+            monitorPicture?.cancel()
             externalRenderer.stop()
             externalShownDisplay = nil
         }
@@ -3565,6 +3588,7 @@ public final class SessionModel: Identifiable {
     private func holdDeckKey(_ key: MacKeyboardLayout.Key) {
         guard case .modifier(let modifier) = key.role, !isOmarchyMenuKey(key) else { return pressDeckKey(key) }
         guard acceptsInput else { return }
+        if isPasteOnItsWay { return afterPaste { $0.holdDeckKey(key) } }
         keyDown(key.key)
         send(updateLatch { $0.setState(.off, for: modifier, side: key.modifierSide) })
         onDeckKey?(key.key)
@@ -3602,6 +3626,7 @@ public final class SessionModel: Identifiable {
     /// Before a key or modifier changes what goes out next: text still being composed and a waiting click were
     /// first, and go without it.
     private func sendWhatWaits() {
+        guard !deliveringPaste else { return }
         commitMarkedText()
         sendWaitingClick()
     }
@@ -3947,8 +3972,10 @@ public final class SessionModel: Identifiable {
     }
 
     /// Nothing else has the keyboard or the screen's attention.
-    public var canStartDictation: Bool {
-        offersDictation && !isDictating && !remoteAsksForPassword && !controls.isLocalPanelOpen
+    public var canStartDictation: Bool { !controls.isShortcutsOpen && canStartDictationAfterShortcuts }
+
+    var canStartDictationAfterShortcuts: Bool {
+        offersDictation && !isDictating && !remoteAsksForPassword && !controls.hasTitlePanel
             && uiState.presentedTool == nil
             && !uiState.isPasswordEntryPresented && !uiState.isFilesPresented && prompts.pending == nil
             && windowSetup == nil
@@ -4084,9 +4111,26 @@ public final class SessionModel: Identifiable {
 
     /// A new field cannot receive an unfinished word or an edit meant for the previous one.
     private func leaveTextField() {
-        cancelDevicePastes()
         inputRevision += 1
         _ = takeMarkedText?()
+        guard isPasteOnItsWay else { return }
+        // Cancel local gestures while their final events still belong to the abandoned queue.
+        // The backend knows which presses actually reached this session.
+        releaseAllInput(notifyingRemote: false)
+        discardPastes()
+        deliver(.releaseAll)
+        dismissWaitingForText()
+        show(SessionBanner(
+            kind: .information, title: String(localized: "Input Interrupted", bundle: #bundle),
+            message: String(localized: "Check the field and try again. Some input wasn’t sent.", bundle: #bundle), needsAttention: true
+        ))
+    }
+
+    private func discardPastes() {
+        pasteSender?.cancel()
+        pasteSender = nil
+        for paste in pastesOnTheirWay { paste.cancelLoad?() }
+        pastesOnTheirWay.removeAll()
     }
 
     /// A flick from before typing must not move the focus out from under the keyboard.
@@ -4111,13 +4155,18 @@ public final class SessionModel: Identifiable {
     /// A modifier still under a finger belongs to the next key, after this text.
     @discardableResult
     private func commitMarkedText() -> Bool {
-        guard acceptsInput, let text = takeMarkedText?(), !text.isEmpty else { return false }
+        guard !deliveringPaste, acceptsInput, let text = takeMarkedText?(), !text.isEmpty else { return false }
         type(text)
         return true
     }
 
     private func type(_ text: String) {
-        send(translator.events(forInsertedText: text, modifiers: keyboard.onScreenModifiers))
+        stroke { $0.events(forInsertedText: text, modifiers: $1) }
+    }
+
+    private func stroke(_ events: @escaping (KeyTranslator, KeyModifiers) -> [InputEvent]) {
+        if isPasteOnItsWay { return afterPaste { $0.stroke(events) } }
+        send(events(translator, keyboard.onScreenModifiers))
         consumeOneShotModifiers()
     }
 
@@ -4125,16 +4174,14 @@ public final class SessionModel: Identifiable {
         guard acceptsInput else { return }
         beginComposingText()
         settleTouches()
-        send(translator.eventsForDeleteBackward(modifiers: keyboard.onScreenModifiers))
-        consumeOneShotModifiers()
+        stroke { $0.eventsForDeleteBackward(modifiers: $1) }
     }
 
     /// One press of a non-character key (Escape, Tab, arrows), with the modifiers latched or held on screen.
     public func pressKey(_ key: KeyCode) {
         guard acceptsInput else { return }
         settleTouches()
-        send(translator.stroke(key, modifiers: keyboard.onScreenModifiers))
-        consumeOneShotModifiers()
+        stroke { $0.stroke(key, modifiers: $1) }
     }
 
     /// Sends a shortcut, holding its modifiers for ``Shortcut/holdDuration``: apps that read the
@@ -4156,6 +4203,11 @@ public final class SessionModel: Identifiable {
         sendWhatWaits()
         // The next pointer event would release the chord before the app could read its modifiers.
         stopPointerGlide()
+        if isPasteOnItsWay { return afterPaste { $0.pressChord(shortcut) } }
+        pressChord(shortcut)
+    }
+
+    private func pressChord(_ shortcut: Shortcut) {
         let chord: (press: [InputEvent], release: [InputEvent]), modifiersUp: [InputEvent]
         if let active = activeShortcut, active.keepsControl, shortcut.modifiers == .leftControl {
             active.timer?.cancel()
@@ -4355,6 +4407,10 @@ public final class SessionModel: Identifiable {
                                charactersIgnoringModifiers: String? = nil, source: KeyboardState.Source) -> Bool {
         guard acceptsInput else { return false }
         sendWhatWaits()
+        if isPasteOnItsWay {
+            afterPaste { _ = $0.beginKeyPress(key, characters: characters, charactersIgnoringModifiers: charactersIgnoringModifiers, source: source) }
+            return true
+        }
         let events = keyboard.keyDown(key, characters: characters, charactersIgnoringModifiers: charactersIgnoringModifiers, source: source)
         guard !events.isEmpty else { return false }
         sendKeyPresses(events)
@@ -4385,6 +4441,10 @@ public final class SessionModel: Identifiable {
     }
 
     private func endKeyPress(_ key: KeyCode, source: KeyboardState.Source) {
+        if isPasteOnItsWay {
+            if KeyboardState.repeats(key) { keyRepeat?.cancel() }
+            return afterPaste { $0.endKeyPress(key, source: source) }
+        }
         sendKeyReleases(keyboard.keyUp(key, source: source))
     }
 
@@ -4406,6 +4466,7 @@ public final class SessionModel: Identifiable {
     /// went elsewhere (Stage Manager, a ⌘ chord iPadOS kept) is let go of here and on the remote
     /// machine. See ``KeyboardState/synchronize(flags:)``.
     public func synchronizeHardwareModifiers(_ flags: KeyModifiers) {
+        if isPasteOnItsWay { return afterPaste { $0.synchronizeHardwareModifiers(flags) } }
         sendKeyPresses(keyboard.synchronize(flags: flags))
     }
 
@@ -4419,6 +4480,9 @@ public final class SessionModel: Identifiable {
     func letGoOfHardwareKeys() {
         cancelDevicePastes()
         commitMarkedText()
+        if isPasteOnItsWay {
+            return afterPaste { $0.sendKeyReleases($0.keyboard.releaseAll(from: .hardware)) }
+        }
         sendKeyReleases(keyboard.releaseAll(from: .hardware))
     }
 
@@ -4462,22 +4526,23 @@ public final class SessionModel: Identifiable {
 
     private func typePassword(_ password: String, login: Bool) {
         guard acceptsInput, !password.isEmpty else { return }
-        letGoOfModifiers()
-        for event in translator.events(forInsertedText: password, modifiers: []) { deliver(event, isSecret: true) }
-        // Counted when it has gone: behind a paste on its way, it waits with its events.
-        let lockRevision = passwordRequest == .lockScreen ? inputRevision : nil
-        if isPasteOnItsWay {
-            pastesOnTheirWay[pastesOnTheirWay.count - 1].inputAfter.append(.passwordEnd(login: login, lockRevision: lockRevision))
-        } else {
-            passwordDelivered(login: login, lockRevision: lockRevision)
-        }
         if remoteAsksForPassword { isPasswordRequestAnswered = true }
         isRequestInDoubt = false
+        if isPasteOnItsWay {
+            noteAction()
+            pastesOnTheirWay[pastesOnTheirWay.count - 1].inputAfter.append { model, last in
+                model.sendPassword(password, login: login, current: last)
+            }
+            return
+        }
+        sendPassword(password, login: login)
     }
 
-    private func passwordDelivered(login: Bool, lockRevision: Int?) {
+    private func sendPassword(_ password: String, login: Bool, current: Bool = true) {
+        letGoOfModifiers()
+        for event in translator.events(forInsertedText: password, modifiers: []) { deliver(event, isSecret: true) }
         inputTally.notePassword()
-        isReturnAwaited = lockRevision == inputRevision && passwordRequest == .lockScreen
+        isReturnAwaited = current && passwordRequest == .lockScreen
         if login || isReturnAwaited { loginPasswordsTyped += 1 }
     }
 
@@ -4926,8 +4991,10 @@ public final class SessionModel: Identifiable {
         guard acceptsInput else { return }
         guard let text, !text.isEmpty, clipboard.isAvailable else {
             // Nothing to bring over: the remote machine pastes what it has.
-            let keys = pasteKeys()
-            send(keys.press + keys.modifiersUp)
+            finishShortcut()
+            settleTouches()
+            if isPasteOnItsWay { return afterPaste { $0.pressPaste() } }
+            pressPaste()
             return
         }
         bringClipboardOver(text, changeCount: changeCount)
@@ -4940,14 +5007,38 @@ public final class SessionModel: Identifiable {
         let loader = Task { [weak self] in
             guard !Task.isCancelled else { return }
             let text = await load()
-            guard let self, let index = self.pastesOnTheirWay.firstIndex(where: { $0.id == id }) else { return }
-            self.pastesOnTheirWay[index].loader = nil
-            if !Task.isCancelled, self.pastesOnTheirWay[index].attempt == self.attempt, self.canLoadDevicePaste {
-                self.pastesOnTheirWay[index].text = text
-            }
-            self.sendReadyPastes()
+            guard !Task.isCancelled else { return }
+            self?.finishLoading(id, text: text)
         }
-        enqueuePaste(PasteOnItsWay(id: id, loader: loader, changeCount: changeCount, attempt: attempt, fromDevice: true))
+        let deadline = Task { [weak self, clock = dependencies.clock] in
+            try? await clock.sleep(for: Self.pasteLoadLimit)
+            guard !Task.isCancelled else { return }
+            self?.finishLoading(id, text: nil)
+        }
+        enqueuePaste(PasteOnItsWay(id: id, cancelLoad: {
+            loader.cancel()
+            deadline.cancel()
+        }, changeCount: changeCount, fromDevice: true))
+    }
+
+    /// Limit the wait for a local text provider, independent of any clipboard transfer.
+    nonisolated static let pasteLoadLimit: Duration = .seconds(3)
+
+    private func finishLoading(_ id: UUID, text: String?) {
+        guard let index = pastesOnTheirWay.firstIndex(where: { $0.id == id }) else { return }
+        pastesOnTheirWay[index].cancelLoad?()
+        pastesOnTheirWay[index].cancelLoad = nil
+        if canLoadDevicePaste {
+            if let text, !text.isEmpty {
+                pastesOnTheirWay[index].text = text
+            } else {
+                show(SessionBanner(
+                    kind: .information, title: String(localized: "Couldn’t Paste", bundle: #bundle),
+                    message: String(localized: "The text wasn’t available. Try copying it again.", bundle: #bundle), needsAttention: true
+                ))
+            }
+        }
+        sendReadyPastes()
     }
 
     private var canLoadDevicePaste: Bool {
@@ -4958,86 +5049,99 @@ public final class SessionModel: Identifiable {
     /// A provider may ignore cancellation. Release its place now, without losing the keys behind it.
     private func cancelDevicePastes() {
         for index in pastesOnTheirWay.indices where pastesOnTheirWay[index].fromDevice {
-            pastesOnTheirWay[index].loader?.cancel()
-            pastesOnTheirWay[index].loader = nil
+            pastesOnTheirWay[index].cancelLoad?()
+            pastesOnTheirWay[index].cancelLoad = nil
             pastesOnTheirWay[index].text = nil
         }
         sendReadyPastes()
     }
 
     private func bringClipboardOver(_ text: String, changeCount: Int?) {
-        enqueuePaste(PasteOnItsWay(id: UUID(), text: text, changeCount: changeCount, attempt: attempt, fromDevice: false))
+        enqueuePaste(PasteOnItsWay(id: UUID(), text: text, changeCount: changeCount, fromDevice: false))
     }
 
     private func enqueuePaste(_ paste: PasteOnItsWay) {
         noteAction()
         cancelLoginPassword()
-        // Settle the route and modifiers at activation, before any later key or pointer event.
+        finishShortcut()
+        settleTouches()
         var paste = paste
-        if clipboard.isAvailable {
-            let keys = pasteKeys()
-            paste.keys = keys.press
-            pastesOnTheirWay.append(paste)
-            send(keys.modifiersUp)
-        } else {
-            letGoOfModifiers()
-            beginComposingText()
-            settleTouches()
-            pastesOnTheirWay.append(paste)
+        paste.sharesClipboard = clipboard.isAvailable
+        if !paste.sharesClipboard { beginComposingText() }
+        // A decoded paste already owns its modifiers. A provider doesn't until it succeeds.
+        if !paste.fromDevice, !isPasteOnItsWay {
+            paste.keys = pasteKeys()
         }
+        pastesOnTheirWay.append(paste)
         sendReadyPastes()
     }
 
-    private func sendReadyPastes() {
-        guard pasteSender == nil, let first = pastesOnTheirWay.first, first.loader == nil else { return }
-        pasteSender = Task { [weak self] in await self?.sendPastes() }
+    /// Keep subsequent strokes in their original form until it is known which modifiers they use.
+    private func afterPaste(_ action: @escaping (SessionModel) -> Void) {
+        inputRevision += 1
+        pastesOnTheirWay[pastesOnTheirWay.count - 1].inputAfter.append { model, _ in action(model) }
     }
 
-    /// Each paste's keys follow its own text, and the input done after it follows those.
-    private func sendPastes() async {
-        guard !Task.isCancelled else { return }
-        while let next = pastesOnTheirWay.first, next.loader == nil {
+    private func sendReadyPastes() {
+        guard pasteSender == nil, let first = pastesOnTheirWay.first, first.cancelLoad == nil else { return }
+        // Don't retain the following input (which can include a password) across a suspended send.
+        let id = first.id
+        pasteSender = Task { [weak self, clipboard, count = first.changeCount] in
+            guard !Task.isCancelled else { return }
             var arrived = false
-            if next.attempt == attempt, acceptsInput, !next.fromDevice || canLoadDevicePaste,
-               let text = next.text, !text.isEmpty, next.keys != nil {
-                arrived = (try? await clipboard.sendPasted([ClipboardItem(text: text)], changeCount: next.changeCount)) != nil
+            if let text = self?.clipboardText(for: id) {
+                arrived = (try? await clipboard.sendPasted([ClipboardItem(text: text)], changeCount: count)) != nil
             }
-            // A disconnect drops the queue. The new session may already have a sender of its own.
-            guard pastesOnTheirWay.first?.id == next.id else { return }
-            let paste = pastesOnTheirWay.removeFirst()
-            guard paste.attempt == attempt, acceptsInput else { continue }
-            if !isPasteOnItsWay { dismissWaitingForText() }
-            if let text = paste.text, !text.isEmpty, !paste.fromDevice || canLoadDevicePaste {
-                if let keys = paste.keys {
-                    if arrived {
-                        for event in keys { transmit(event, isSecret: false) }
-                    } else {
-                        show(SessionBanner(
-                            kind: .information,
-                            title: String(localized: "Couldn’t Paste", bundle: #bundle),
-                            message: String(localized: "MiniBook couldn’t send the clipboard to the computer.", bundle: #bundle), needsAttention: true
-                        ))
-                    }
-                } else {
-                    for event in translator.events(forInsertedText: text, modifiers: []) { transmit(event, isSecret: false) }
-                }
-            }
-            for input in paste.inputAfter {
-                switch input {
-                case .event(let event, let isSecret): transmit(event, isSecret: isSecret)
-                case .passwordEnd(let login, let revision): passwordDelivered(login: login, lockRevision: revision)
-                }
+            self?.finishPaste(id, arrived: arrived)
+        }
+    }
+
+    private func clipboardText(for id: UUID) -> String? {
+        guard let paste = pastesOnTheirWay.first, paste.id == id, acceptsInput, paste.sharesClipboard,
+              !paste.fromDevice || canLoadDevicePaste else { return nil }
+        return paste.text
+    }
+
+    private func finishPaste(_ id: UUID, arrived: Bool) {
+        // Another field or connection can already have a sender of its own.
+        guard pastesOnTheirWay.first?.id == id else { return }
+        let paste = pastesOnTheirWay.removeFirst()
+        pasteSender = nil
+        if pastesOnTheirWay.isEmpty { dismissWaitingForText() }
+        guard acceptsInput else { return discardPastes() }
+        deliveringPaste = true
+        if let text = paste.text, !paste.fromDevice || canLoadDevicePaste {
+            if !paste.sharesClipboard {
+                letGoOfModifiers()
+                type(text)
+            } else if arrived {
+                pressPaste(paste.keys)
+            } else {
+                if let keys = paste.keys { send(keys.modifiersUp) }
+                show(SessionBanner(
+                    kind: .information, title: String(localized: "Couldn’t Paste", bundle: #bundle),
+                    message: String(localized: "MiniBook couldn’t send the clipboard to the computer.", bundle: #bundle), needsAttention: true
+                ))
             }
         }
-        pasteSender = nil
+        for (index, action) in paste.inputAfter.enumerated() {
+            action(self, pastesOnTheirWay.isEmpty && index == paste.inputAfter.count - 1)
+        }
+        if !pastesOnTheirWay.isEmpty { finishShortcut() }
+        deliveringPaste = false
+        sendReadyPastes()
+    }
+
+    private func pressPaste(_ reserved: (press: [InputEvent], modifiersUp: [InputEvent])? = nil) {
+        finishShortcut()
+        let keys = reserved ?? pasteKeys()
+        send(keys.press + keys.modifiersUp)
     }
 
     /// ⌘V for the remote machine. If ⌘ is already down there (held, or latched on screen) only V is
     /// pressed, so ⌘ is not let go of under the user's finger. The one-shot modifiers are this paste's from
     /// now on, and come up after it.
     private func pasteKeys() -> (press: [InputEvent], modifiersUp: [InputEvent]) {
-        finishShortcut()
-        settleTouches()
         let held = keyboard.modifiers
         let press: [InputEvent] = if held.hasCommand {
             [.down, .up].map { .key(KeyEvent(key: .v, charactersIgnoringModifiers: "v", modifiers: held, phase: $0)) }
@@ -5052,10 +5156,12 @@ public final class SessionModel: Identifiable {
     public func tapModifier(_ modifier: ModifierLatch.Modifier, side: ModifierLatch.Side = .left) {
         guard acceptsInput else { return }
         sendWhatWaits()
+        if isPasteOnItsWay { return afterPaste { $0.tapModifier(modifier, side: side) } }
         send(updateLatch { $0.tap(modifier, side: side) })
     }
 
     private func consumeOneShotModifiers() {
+        if isPasteOnItsWay { return afterPaste { $0.consumeOneShotModifiers() } }
         guard uiState.modifiers.hasOneShots else { return }
         send(updateLatch { $0.consumeOneShots() })
     }
@@ -5105,8 +5211,10 @@ public final class SessionModel: Identifiable {
         }
         noteForSpaces(event)
         if isPasteOnItsWay {
-            pastesOnTheirWay[pastesOnTheirWay.count - 1].inputAfter.append(.event(event, isSecret: isSecret))
-            return
+            return afterPaste {
+                $0.finishShortcut()
+                $0.transmit(event, isSecret: isSecret)
+            }
         }
         transmit(event, isSecret: isSecret)
     }
@@ -5150,22 +5258,14 @@ public final class SessionModel: Identifiable {
 
     private struct PasteOnItsWay {
         let id: UUID
-        var loader: Task<Void, Never>?
+        var cancelLoad: (() -> Void)?
         var text: String?
         let changeCount: Int?
-        /// Nil when clipboard sharing is off and the text will be typed.
-        var keys: [InputEvent]?
-        let attempt: Int
+        var sharesClipboard = false
+        var keys: (press: [InputEvent], modifiersUp: [InputEvent])?
         let fromDevice: Bool
-        /// What was done after it, and before the next paste.
-        var inputAfter: [HeldInput] = []
-    }
-
-    /// What waits for a paste on its way.
-    private enum HeldInput {
-        case event(InputEvent, isSecret: Bool)
-        /// The events of one password are all before this.
-        case passwordEnd(login: Bool, lockRevision: Int?)
+        /// Password guidance applies only if that entry was the last action.
+        var inputAfter: [(SessionModel, _ last: Bool) -> Void] = []
     }
 
     /// `isSecret` keeps a password out of ``inputTally``.
@@ -5232,6 +5332,12 @@ public final class SessionModel: Identifiable {
         fileDrags.inputWillBeReleased(everything: notifyingRemote)
         cancelGestures()
         interact(relative: false) { pointerInterpreter.cancel(context: &$0) }
+        keyRepeat?.cancel()
+        if notifyingRemote, isPasteOnItsWay { return afterPaste { $0.releaseKeyboard(notifyingRemote: true) } }
+        releaseKeyboard(notifyingRemote: notifyingRemote)
+    }
+
+    private func releaseKeyboard(notifyingRemote: Bool) {
         let keyUps = keyboard.releaseAll()
         if notifyingRemote { sendKeyPresses(keyUps) }
         if !uiState.modifiers.isEmpty {

@@ -344,6 +344,41 @@ private func heard(_ text: String, final isFinal: Bool = true, _ start: Double, 
         #expect(model.dictation == nil)
     }
 
+    @Test(arguments: [false, true])
+    func aFoldedDictatePinRunsOnlyAfterShortcutsLetsGo(shared: Bool) async throws {
+        let engine = ManualDictation()
+        var fixture = try Fixture()
+        fixture.dictation = engine
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        model.setPinnedCommands([.key(.f1), .key(.f2), .dictate])
+        model.setShortcutsOpen(true)
+        var grid = model.shortcutsContext
+        if shared { grid.commandsBelow.formUnion(SessionCommandCatalog.sharedKeys(withTrackpad: false)) }
+        let contents = ToolbarContents(desktopLength: 118, pinnedCount: 3)
+        let plan = shared ? SharedToolbarLayout(width: 296, contents: contents, trackpadPins: 3).plan
+            : ToolbarPlan.fitting(296, contents: contents)
+        #expect(plan.showsKeys && SessionCommandCatalog.foldedCommands(plan, in: grid).contains(.dictate))
+        #expect(SessionCommandCatalog.isEnabled(.dictate, in: grid))
+        #expect(model.run(.dictate) == .disabled && engine.runs == 0)
+        model.setLocalPanelOpen(true)
+        #expect(!SessionCommandCatalog.isEnabled(.dictate, in: model.shortcutsContext))
+        model.setShortcutsOpen(false)
+        #expect(model.run(.dictate, shownOn: false) == .disabled && engine.runs == 0)
+        model.setLocalPanelOpen(false)
+        model.setShortcutsOpen(true)
+        model.setPasswordEntryPresented(true)
+        #expect(!SessionCommandCatalog.isEnabled(.dictate, in: model.shortcutsContext))
+        model.setPasswordEntryPresented(false)
+        #expect(SessionCommandCatalog.isEnabled(.dictate, in: model.shortcutsContext))
+        model.setShortcutsOpen(false)
+        #expect(model.run(.dictate, shownOn: false) == .done && engine.runs == 1)
+        engine.send(.listening)
+        try await waitUntil { model.dictation?.phase == .listening }
+        #expect(model.run(.dictate, shownOn: true) == .done && engine.finishes == 1)
+        #expect(!SessionCommandCatalog.isEnabled(.dictate, in: model.shortcutsContext))
+    }
+
     @Test func localFocusStopsSpeechThroughThePickerAndDismissal() async throws {
         let engine = ManualDictation()
         var fixture = try Fixture()

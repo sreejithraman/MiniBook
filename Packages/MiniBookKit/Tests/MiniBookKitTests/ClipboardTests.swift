@@ -752,7 +752,7 @@ import Testing
         #expect(session.receivedInput == before && session.remoteClipboard.first?.text != "stale")
     }
 
-    @Test(arguments: ["failure", "panel", "lock"])
+    @Test(arguments: ["failure", "panel"])
     func anUnusableProviderReleasesFollowingInput(_ reason: String) async throws {
         let fixture = try fixture(mode: .explicit)
         let model = try await connected(fixture)
@@ -763,10 +763,9 @@ import Testing
         model.insertText("next")
         try await waitUntil { pending != nil }
         defer { pending?.resume(returning: nil) }
-        switch reason {
-        case "panel": model.setLocalPanelOpen(true)
-        case "lock": session.simulateNotice(.remoteScreenLocked(true))
-        default:
+        if reason == "panel" {
+            model.setLocalPanelOpen(true)
+        } else {
             pending?.resume(returning: nil)
             pending = nil
         }
@@ -776,6 +775,196 @@ import Testing
         pending = nil
         try await Task.sleep(for: .milliseconds(30))
         #expect(session.receivedInput == [.text("next")] && session.remoteClipboard.isEmpty)
+    }
+
+    @Test(arguments: [ClipboardMode.off, .explicit], [false, true])
+    func aProviderSpendsModifiersOnlyWhenItPastes(mode: ClipboardMode, locked: Bool) async throws {
+        let fixture = try fixture(mode: mode)
+        let model = try await connected(fixture)
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        for text: String? in [nil, "", "plain"] {
+            model.tapModifier(.shift)
+            if locked { model.tapModifier(.shift) }
+            let before = session.receivedInput.count
+            model.pasteFromDevice(changeCount: nil) { text }
+            model.pressKey(.tab)
+            try await waitUntil { session.receivedInput.dropFirst(before).contains { $0.key?.key == .tab } }
+            let sent = session.receivedInput.dropFirst(before)
+            let tab = try #require(sent.compactMap(\.key).first { $0.key == .tab })
+            let pasted = text == "plain"
+            let stays = locked && (!pasted || mode == .explicit)
+            #expect(tab.modifiers.hasShift == (!pasted || stays))
+            #expect(model.uiState.modifiers.state(of: .shift) == (stays ? .locked : .off))
+            if pasted && mode == .off {
+                #expect(sent.first?.key?.phase == .up && sent.contains(.text("plain")))
+            }
+            model.releaseAllInput()
+        }
+        model.tapModifier(.option)
+        model.pasteFromDevice(changeCount: nil) { nil }
+        model.tapModifier(.option)
+        model.insertText("x")
+        try await waitUntil { model.uiState.modifiers.state(of: .option) == .locked }
+        model.pasteFromDevice(changeCount: nil) { nil }
+        model.releaseAllInput()
+        model.insertText("after")
+        try await waitUntil { session.receivedInput.last == .text("after") }
+        #expect(model.uiState.modifiers.isEmpty)
+    }
+
+    @Test(arguments: [ClipboardMode.off, .explicit])
+    func aQueuedShortcutStartsItsHoldAtDelivery(mode: ClipboardMode) async throws {
+        var fixture = try fixture(mode: mode)
+        let clock = StillClock(runs: true) { $0 == Shortcut.holdDuration ? .held : .usual }
+        fixture.clock = clock
+        let model = try await connected(fixture)
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        let copy = try #require(ShortcutCatalog.shortcut(withID: "editing.copy"))
+        var pending: CheckedContinuation<String?, Never>?
+        defer { pending?.resume(returning: nil) }
+        model.pasteFromDevice(changeCount: nil) { await withCheckedContinuation { pending = $0 } }
+        #expect(model.perform(copy))
+        try await waitUntil { pending != nil }
+        clock.advance(by: .seconds(1))
+        #expect(session.receivedInput.isEmpty && !clock.hasBegun(Shortcut.holdDuration))
+        pending?.resume(returning: "paste")
+        pending = nil
+        try await waitUntil { clock.waits(for: Shortcut.holdDuration) == 1 }
+        #expect(session.receivedInput.suffix(copy.pressEvents.count).elementsEqual(copy.pressEvents))
+        try await clock.runOut(Shortcut.holdDuration)
+        try await waitUntil { session.receivedInput.suffix(copy.events.count).elementsEqual(copy.events) }
+    }
+
+    @Test(arguments: [false, true]) func fallbackTextFollowsControlUp(delayed: Bool) async throws {
+        var fixture = try fixture(mode: .off)
+        let tail = SessionModel.controlHold - Shortcut.holdDuration
+        let clock = StillClock(runs: true) { $0 == Shortcut.holdDuration || $0 == tail ? .held : .usual }
+        fixture.clock = clock
+        let model = try await connected(fixture)
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        let control = Shortcut(id: "select", title: "Select", category: .editing, modifiers: .leftControl, key: .a)
+        #expect(model.perform(control))
+        if delayed {
+            try await clock.runOut(Shortcut.holdDuration)
+            try await waitUntil { clock.waits(for: tail) == 1 }
+        }
+        model.pasteFromDevice(changeCount: nil) {
+            if delayed {
+                clock.advance(by: .seconds(1))
+                await Task.yield()
+            }
+            return "c"
+        }
+        try await waitUntil { session.receivedInput.contains(.text("c")) }
+        #expect(session.receivedInput == control.events + [.text("c")])
+    }
+
+    @Test func aSilentProviderCannotHoldAKeyDown() async throws {
+        var fixture = try fixture(mode: .explicit)
+        let delay = SessionModel.pasteLoadLimit
+        let clock = StillClock(runs: true) { $0 == delay ? .held : .usual }
+        fixture.clock = clock
+        let model = try await connected(fixture)
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        var pending: CheckedContinuation<String?, Never>?
+        defer { pending?.resume(returning: nil) }
+        model.keyDown(.leftShift, source: .hardware)
+        model.pasteFromDevice(changeCount: nil) { await withCheckedContinuation { pending = $0 } }
+        model.keyUp(.leftShift, source: .hardware)
+        model.insertText("following")
+        try await waitUntil { pending != nil }
+        #expect(session.receivedInput.compactMap(\.key).map(\.phase) == [.down])
+        try await clock.runOut(delay)
+        try await waitUntil { session.receivedInput.last == .text("following") }
+        let sent = session.receivedInput
+        #expect(sent.compactMap(\.key).map(\.phase) == [.down, .up])
+        #expect(model.banner?.needsAttention == true)
+        pending?.resume(returning: "late")
+        pending = nil
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(session.receivedInput == sent && session.remoteClipboard.isEmpty)
+    }
+
+    @Test(arguments: [false, true], [ClipboardMode.off, .explicit])
+    func changingFieldsRetiresTheEntireQueue(lock: Bool, mode: ClipboardMode) async throws {
+        let fixture = try fixture(mode: mode)
+        let model = try await connected(fixture)
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        let point = ViewPoint(x: 200, y: 150)
+        for active in [true, false] {
+            var pending: CheckedContinuation<String?, Never>?
+            defer { pending?.resume(returning: nil) }
+            model.pointerButtons(.primary, at: point)
+            model.pasteFromDevice(changeCount: nil) { await withCheckedContinuation { pending = $0 } }
+            try await waitUntil { pending != nil }
+            let before = session.receivedInput
+            let clicks = model.inputTally.clicks
+            model.pointerButtons([], at: point)
+            model.insertText("old")
+            model.pressKey(.returnOrEnter)
+            model.paste("another", changeCount: nil)
+            model.pointerButtons(.primary, at: point)
+            model.keyDown(.leftShift, source: .hardware)
+            session.simulateNotice(lock ? .remoteScreenLocked(active) : .remoteSecureInput(active))
+            try await waitUntil { (lock ? model.isRemoteScreenLocked : model.isRemoteSecureInputActive) == active }
+            #expect(!model.hasHeldKeys && model.inputTally.clicks == clicks)
+            #expect(model.banner?.needsAttention == true)
+            model.insertText("fresh")
+            let expected = before + [.releaseAll, .text("fresh")]
+            #expect(session.receivedInput == expected)
+            pending?.resume(returning: "late")
+            pending = nil
+            try await Task.sleep(for: .milliseconds(30))
+            #expect(session.receivedInput == expected && session.remoteClipboard.isEmpty)
+        }
+    }
+
+    @Test(arguments: ["unlock", "relock", "secure"], [false, true])
+    func changingFieldsDuringClipboardSendDiscardsThePasswordAndItsReceipt(_ change: String, provider: Bool) async throws {
+        let fixture = try fixture(mode: .explicit)
+        let model = try await connected(fixture)
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        let secure = change == "secure"
+        session.simulateNotice(secure ? .remoteSecureInput(true) : .remoteScreenLocked(true))
+        try await waitUntil { secure ? model.isRemoteSecureInputActive : model.isRemoteScreenLocked }
+        let sync = HeldClipboard(succeeds: true)
+        model.clipboard.connected(sync, isEncrypted: true)
+        model.tapModifier(.command)
+        let before = session.receivedInput
+        if provider {
+            model.pasteFromDevice(changeCount: nil) { "first" }
+        } else {
+            model.paste("first", changeCount: nil)
+        }
+        try await waitUntil { sync.isHoldingASend }
+        defer { sync.finishSend() }
+        model.setPasswordEntryPresented(true)
+        model.submitPasswordEntry("chosen")
+        model.pressKey(.returnOrEnter)
+        session.simulateNotice(secure ? .remoteSecureInput(false) : .remoteScreenLocked(false))
+        try await waitUntil { !model.isRemoteScreenLocked && !model.isRemoteSecureInputActive }
+        if change == "relock" {
+            session.simulateNotice(.remoteScreenLocked(true))
+            try await waitUntil { model.isRemoteScreenLocked }
+        }
+        #expect(session.receivedInput == before + [.releaseAll])
+        model.paste("fresh", changeCount: nil)
+        model.insertText("after")
+        try await waitUntil { session.receivedInput.last == .text("after") }
+        let delivered = Array(session.receivedInput.dropFirst(before.count + 1))
+        #expect(delivered.compactMap(\.key?.key) == [.leftCommand, .v, .v, .leftCommand])
+        #expect(delivered.count == 5)
+        sync.finishSend()
+        try await waitUntil { model.clipboard.sendCount == 2 }
+        #expect(session.receivedInput == before + [.releaseAll] + delivered)
+        #expect(!model.isReturnAwaited && model.loginPasswordsTyped == 0 && model.inputTally.passwords == 0)
+        #expect(!model.uiState.isPasswordEntryPresented && model.prompts.pending == nil)
     }
 
     // MARK: Hardware ⌘V

@@ -493,6 +493,67 @@ private extension SimulatedSession {
         #expect(!model.isRecovering)
     }
 
+    @Test func changingDisplaysWaitsForTheSelectedSourceEvenWhenReturningToTheFirst() async throws {
+        let fixture = try Fixture([fastScenario(.twoDisplays)])
+        let backend = LateBackend(fixture.backend, includingFirst: true)
+        let model = model(fixture, backend: backend)
+        defer { model.disconnect() }
+        model.start()
+        try await waitUntil { model.phase == .connected && model.layout.displays.count == 2 }
+        let session = fixture.backend.sessions[0]
+        let first = model.layout.displays[0], second = model.layout.displays[1]
+        let frame = await session.frames(for: first.id).next()
+        model.renderer.submit(try #require(frame))
+        try await waitUntil { model.hasFirstFrame }
+        #expect(model.takeConnectionFeedback() == .ready)
+        let spoken = SpokenRecorder(model)
+        model.selectDisplay(second.id)
+        let before = session.receivedInput
+        model.insertText("early")
+        model.pointerButtons(.primary, at: ViewPoint(x: 200, y: 150))
+        #expect(!model.acceptsInput && session.receivedInput == before)
+        let next = await session.frames(for: second.id).next()
+        // B wakes its observer. A is selected again before the main actor runs that observer.
+        model.renderer.submit(try #require(next))
+        model.selectDisplay(first.id)
+        try await settle()
+        #expect(!model.acceptsInput && !model.isRecovering && model.isShowingEarlierPicture)
+        model.renderer.submit(try #require(frame))
+        try await waitUntil { model.acceptsInput }
+        model.insertText("current")
+        #expect(session.receivedInput.last == .text("current"))
+        #expect(spoken.said == ["Connected"] && model.connectionFeedback == nil)
+    }
+
+    @Test func selectingAWaitingMonitorReleasesKeysBeforeTheClipboardReplies() async throws {
+        let fixture = try Fixture()
+        let backend = lateMonitor(fixture)
+        let model = try await startedOnMonitor(fixture, backend)
+        defer { model.disconnect() }
+        model.setExternalDisplayMode(.mirror)
+        fixture.backend.sessions[0].drop()
+        try await waitUntil { fixture.backend.sessions.count == 2 && model.hasFirstFrame && model.acceptsInput }
+        let session = fixture.backend.sessions[1]
+        let sync = HeldClipboard(succeeds: true)
+        model.clipboard.connected(sync, isEncrypted: true)
+        model.keyDown(.leftShift, source: .hardware)
+        model.tapModifier(.option)
+        let before = session.receivedInput
+        model.paste("first", changeCount: nil)
+        try await waitUntil { sync.isHoldingASend }
+        defer { sync.finishSend() }
+        model.keyUp(.leftShift, source: .hardware)
+        model.setExternalDisplayMode(.externalOnly)
+        #expect(!model.acceptsInput && !model.hasHeldKeys && model.uiState.modifiers.isEmpty)
+        #expect(session.receivedInput == before + [.releaseAll])
+        sync.finishSend()
+        try await waitUntil { model.clipboard.sendCount == 1 }
+        backend.late[0].sendPictures()
+        try await waitUntil { model.acceptsInput }
+        model.insertText("fresh")
+        #expect(session.receivedInput == before + [.releaseAll, .text("fresh")])
+    }
+
     /// The monitor still has its picture from before the connection was lost, and nothing is wrong now.
     @Test func goingBackToTheMonitorLaterIsNoLostConnection() async throws {
         let fixture = try Fixture()

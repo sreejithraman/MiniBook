@@ -50,7 +50,8 @@ public final class SessionControls {
 
     /// A title panel, its sheet or picker, and Shortcuts can close in either order. Each keeps the keys
     /// here until its own dismissal, even if the other one's dismissal arrives late.
-    public var isLocalPanelOpen: Bool { isShortcutsOpen || closePanel != nil }
+    public var isLocalPanelOpen: Bool { isShortcutsOpen || hasTitlePanel }
+    var hasTitlePanel: Bool { closePanel != nil }
     fileprivate var closePanel: (() -> Void)?
 
     /// A control of this app has the keyboard: keys must not reach the computer.
