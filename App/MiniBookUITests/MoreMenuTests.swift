@@ -131,7 +131,8 @@ final class MoreMenuTests: XCTestCase {
         XCTAssertEqual(exit.frame.minY, frame.minY, accuracy: 1)
         let place = app.moreRow(shortcuts).frame.minY
         app.tapMoreRow(shortcuts)
-        app.navigationBars["All Keyboard Shortcuts"].waitToExist().buttons.firstMatch.tap()
+        app.navigationBars["All Keyboard Shortcuts"].waitToExist()
+        app.buttons["BackButton"].firstMatch.waitToExist().tap()
         shortcuts.waitToExist()
         shortcuts.waitForFrame("where it was") { abs($0.minY - place) < 2 }
         exit.tap()
