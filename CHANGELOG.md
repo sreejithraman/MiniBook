@@ -35,9 +35,9 @@ made from the section for its version, so write entries as plain text for tester
   More → Zoom Presets. Otherwise choose More → Zoom. With Show Apps on, Whole Window and
   Window Width zoom to the window in front on your Mac. Desktop Only is now called Fit & Hide Controls.
 - The toolbar keeps Control, Option and Command, or Ctrl, Alt and Super for Omarchy. Tap one for the next
-  key. Shortcuts holds the pinned keys that don't fit, F1 to F12 and more keys. Tapping the desktop or
-  trackpad to close it no longer clicks on the computer. On an iPhone held upright, Paste has moved to
-  More, and to the row above the keyboard while that's open.
+  key. Shortcuts holds the pinned keys that don't fit, F1 to F12 and more keys. Tapping the desktop,
+  trackpad, Spaces or apps to close it no longer acts on the computer. On an iPhone held upright, Paste
+  has moved to More, and to the row above the keyboard while that's open.
 - Edit Toolbar now has a preview, a searchable list of keys to add, and a page for what stays when the
   toolbar collapses.
 - With the iOS keyboard up on an iPhone, Escape, Tab, arrows, Shift and Paste sit between the toolbar

@@ -36,6 +36,33 @@ final class MacSpacesTests: XCTestCase {
         XCTAssertTrue(app.waitForRemoteDisplay(containing: " 3 key presses"), "\(app.remoteDisplay.value ?? "")")
     }
 
+    /// On an iPad the page stays beside Shortcuts, and iOS gives its cards the tap that closes the popover.
+    @MainActor
+    func testTheTapThatClosesShortcutsLeavesTheSpacesAlone() throws {
+        try XCTSkipUnless(Self.hasSpaces)
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Shortcuts is a popover beside the page on an iPad")
+        // Leave pins behind Shortcuts even on the widest iPad.
+        let pins = (4..<24).map { "\"recorded.option+command.\($0)\"" }.joined(separator: ", ")
+        let app = openSpaces("mac-apps", extra: ["-toolbar.pinned.mac", "(\(pins))"])
+        let first = app.buttons["space-1"], cards = [4, 3, 2].map { (presses: $0, card: app.buttons["space-\($0)"]) }
+        XCTAssertTrue(first.isSelected)
+        app.buttons["pinned-keys"].waitToExist().tap()
+        let edit = app.buttons["edit-from-shortcuts"].waitToExist()
+        let grid = edit.frame.union(app.element("shortcut-pages").waitToExist().frame).insetBy(dx: -16, dy: -16)
+        let (presses, card) = try XCTUnwrap(cards.first { !grid.intersects($0.card.frame) }, "Shortcuts covers the Spaces: \(grid)")
+
+        tapFoot(of: card)
+        XCTAssertTrue(edit.waitForNonExistence(timeout: 5))
+        // As long as the Mac takes to follow a card.
+        Thread.sleep(forTimeInterval: 2)
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses, 0 clicks", timeout: 5), "\(app.remoteDisplay.value ?? "")")
+        XCTAssertTrue(first.isSelected && !card.isSelected)
+
+        tapFoot(of: card)
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " \(presses) key presses, 0 clicks", timeout: 10), "\(app.remoteDisplay.value ?? "")")
+        XCTAssertTrue(card.wait(for: \.isSelected, toEqual: true, timeout: 5))
+    }
+
     /// On an iPad they may all fit.
     @MainActor
     func testManySpacesAreTurnedByThePageAboveTheApps() throws {
@@ -166,8 +193,8 @@ final class MacSpacesTests: XCTestCase {
     // MARK: Steps
 
     @MainActor
-    private func openSpaces(_ scenario: String) -> XCUIApplication {
-        let app = XCUIApplication.minibook(scenario: scenario, autoConnect: true)
+    private func openSpaces(_ scenario: String, extra: [String] = []) -> XCUIApplication {
+        let app = XCUIApplication.minibook(scenario: scenario, autoConnect: true, extra: extra)
         app.element("desktop-zone").waitToExist(30).tap()
         app.buttons["apps-show"].waitToExist().tap()
         app.buttons["Trust"].firstMatch.waitToExist().tap()

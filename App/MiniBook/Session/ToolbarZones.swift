@@ -675,15 +675,22 @@ struct ToolbarModifierFace: View {
 /// reaches the computer with it.
 struct PopoverShield: ViewModifier {
     let session: SessionModel
+    /// Over the content and no larger, for controls that would take the tap themselves.
+    var isInFront = false
     @State private var isUp = false
 
     func body(content: Content) -> some View {
         let isOpen = session.controls.isShortcutsOpen || session.controls.isMoreOpen
         content
             .background {
-                if isOpen || isUp {
+                if !isInFront, isOpen || isUp {
                     // The laptop row is small, and what is open over it is beside the desktop and the deck.
                     Color.clear.contentShape(.rect).frame(width: 4000, height: 4000).onTapGesture {}.accessibilityHidden(true)
+                }
+            }
+            .overlay {
+                if isInFront, isOpen || isUp {
+                    Color.clear.contentShape(.rect).onTapGesture {}.accessibilityHidden(true)
                 }
             }
             .task(id: isOpen) {

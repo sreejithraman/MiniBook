@@ -72,6 +72,7 @@ struct InputDeck: View {
                         .opacity(session.uiState.isToolbarDraggedPastTrackpad ? 0.3 : 1)
                         .animation(.easeOut(duration: 0.15), value: session.uiState.isToolbarDraggedPastTrackpad)
                         .frame(width: width.map { $0 + extra.width }, height: height)
+                        .modifier(PopoverShield(session: session, isInFront: true))
                         .overlay(alignment: .leading) {
                             if let width, isResizable { sideHandle(width: width, range: DeckLayout.sidePanelRange(in: size, showsMap: session.deckPage?.isAboveTrackpad == true)) }
                         }
