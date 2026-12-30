@@ -1,0 +1,111 @@
+// Copyright © 2026 MiniBook contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import AVFoundation
+import Foundation
+import RemoteDesktopCore
+import Testing
+@preconcurrency import WebRTC
+@testable import TailRemoteBackend
+
+@Suite struct TailRemoteSessionTests {
+    @Test(arguments: [true, false]) func codecChangeRequestsRecoveryOnlyOnce(hevc: Bool) async throws {
+        let host = try TailRemoteHost(endpoint: .init(host: "desk.example.ts.net", port: 7443)) { _ in (200, Data()) }
+        let session = try TailRemoteSession(host: host, platform: .linux, audio: false, control: false, hevc: hevc)
+        session.receive(RTCDataBuffer(data: Data("display-configuration-changed".utf8), isBinary: false))
+        let stopped = session.state
+        await session.disconnect()
+        guard case .disconnected(let reason) = stopped else {
+            Issue.record("The old codec is no longer sending pictures")
+            return
+        }
+        if hevc { #expect(reason == .mediaStalled(.codecChanged)) }
+        #expect(reason.isRecoverable == hevc)
+    }
+
+    @Test(arguments: ["session-locked", "session-replaced", "direction-switched"])
+    func hostStopsDoNotRedial(message: String) async throws {
+        let host = try TailRemoteHost(endpoint: .init(host: "desk.example.ts.net", port: 7443)) { _ in (200, Data()) }
+        let session = try TailRemoteSession(host: host, platform: .linux, audio: false, control: false)
+        let data = Data(message.utf8)
+        session.receive(RTCDataBuffer(data: data, isBinary: true))
+        session.receive(RTCDataBuffer(data: Data("unknown".utf8), isBinary: false))
+        #expect(session.state == .connected)
+        session.receive(RTCDataBuffer(data: data, isBinary: false))
+        let stopped = session.state
+        await session.disconnect()
+        guard case .disconnected(let reason) = stopped else {
+            Issue.record("The host ended the session but MiniBook stayed connected")
+            return
+        }
+        let expected: HostInterruption = switch message {
+        case "session-locked": .locked
+        case "session-replaced": .replaced
+        default: .directionSwitched
+        }
+        #expect(reason == .hostInterruption(expected))
+        #expect(!reason.isRecoverable)
+        #expect(session.state == stopped)
+    }
+
+    @Test func fallbackOffersOnlyH264OfTheTwoCodecs() async throws {
+        let host = try TailRemoteHost(endpoint: .init(host: "desk.example.ts.net", port: 7443)) { _ in (200, Data()) }
+        let session = try TailRemoteSession(host: host, platform: .linux, audio: false, control: true, hevc: false)
+        let sdp = try await session.localOffer()
+        await session.disconnect()
+        #expect(sdp.contains("H264/90000"))
+        #expect(!sdp.contains("H265/90000"))
+    }
+
+    @Test(arguments: [true, false]) func clipboardRequiresControl(enabled: Bool) async throws {
+        let host = try TailRemoteHost(endpoint: .init(host: "desk.example.ts.net", port: 7443)) { _ in (200, Data()) }
+        for control in [true, false] {
+            let session = try TailRemoteSession(host: host, platform: .linux, audio: false, control: control, clipboard: enabled)
+            #expect(session.capabilities.clipboard.isAvailable == (enabled && control))
+            await session.disconnect()
+        }
+    }
+
+    @Test func nativeOfferCoversPhoneAndHiDPIDesktopsWhenSupported() async throws {
+        let host = try TailRemoteHost(endpoint: .init(host: "desk.example.ts.net", port: 7443)) { _ in (200, Data()) }
+        let session = try TailRemoteSession(host: host, platform: .linux, audio: false, control: false)
+        let sdp = try await session.localOffer()
+        await session.disconnect()
+
+        // 1080p60 needs Level 4.2, and 2624 × 1208 at 60 fps needs Level 5.1.
+        for profile in ["640c", "42e0"] {
+            let levels = sdp.components(separatedBy: "profile-level-id=" + profile).dropFirst()
+                .compactMap { Int($0.prefix(2), radix: 16) }
+            for level in [42, 51] {
+                let id = profile + String(level, radix: 16)
+                if AVURLAsset.isPlayableExtendedMIMEType("video/mp4; codecs=\"avc1.\(id)\"") {
+                    #expect(levels.contains { $0 >= level })
+                }
+            }
+        }
+    }
+
+    @Test(arguments: [true, false], [TailRemoteBackend.Platform.macos, .linux])
+    func nativeOfferIsReceiveOnlyAndCloses(audio: Bool, platform: TailRemoteBackend.Platform) async throws {
+        let host = try TailRemoteHost(endpoint: .init(host: "desk.example.ts.net", port: 7443)) { _ in (200, Data()) }
+        let session = try TailRemoteSession(host: host, platform: platform, audio: audio, control: true)
+        #expect((session.info.desktopEnvironment == .hyprland) == (platform == .linux))
+        let sdp = try await session.localOffer()
+        #expect(sdp.contains("m=video"))
+        #expect(sdp.contains("H264/90000"))
+        #expect(sdp.contains("H265/90000"))
+        #if os(iOS)
+        #expect(sdp.contains("m=audio") == audio)
+        #expect(session.capabilities.audio.isAvailable == audio)
+        #else
+        #expect(!sdp.contains("m=audio"))
+        #expect(!session.capabilities.audio.isAvailable)
+        #endif
+        #expect(!session.capabilities.displayConfiguration.isAvailable)
+        #expect(sdp.contains("m=application"))
+        #expect(!sdp.contains("a=sendrecv"))
+        #expect(sdp.contains("a=recvonly"))
+        await session.disconnect()
+        #expect(session.state.isDisconnected)
+    }
+}

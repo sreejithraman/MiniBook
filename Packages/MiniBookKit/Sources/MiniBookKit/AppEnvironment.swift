@@ -6,6 +6,7 @@ public import Foundation
 import RemoteDesktopCore
 import AppleScreenSharing
 import VNCBackend
+import TailRemoteBackend
 import RemoteDesktopSimulated
 
 /// How the two panes of a session are laid out when a test stands in for the hinge.
@@ -231,9 +232,7 @@ public final class AppEnvironment {
         )
     }
 
-    /// The back ends of the live environment: Screen Sharing for Macs, VNC for everything else (and
-    /// as a Mac's last resort), plus explicitly simulated configurations. A missing back end fails
-    /// with an explanation instead of connecting to something else.
+    /// Screen Sharing and VNC are detected. TailRemote and the demo are selected explicitly.
     /// `printsTrace`: the Apple back end prints what it does and what the Mac says, as
     /// `minibookctl --trace` does, for reading from a device's console.
     public static func liveRegistry(printsTrace: Bool = false) -> BackendRegistry {
@@ -243,6 +242,7 @@ public final class AppEnvironment {
         if printsTrace { apple.diagnostics = { print("minibook: " + $0) } }
         registry.register(apple)
         registry.register(VNCBackend())
+        registry.register(TailRemoteBackend())
         return registry
     }
 
@@ -294,7 +294,7 @@ public final class AppEnvironment {
             clock: clock,
             defaults: defaults,
             repository: repository,
-            network: .simulated(tailscale: setup.tailscale, isAsleep: setup.isAsleep),
+            network: .simulated(tailscale: setup.tailscale, isAsleep: setup.isAsleep, tailRemoteMac: setup.tailRemoteMac),
             // Simulated sessions hear a scripted sentence, so dictation can be shown and tested
             // without a microphone.
             dictation: scriptedDictation(for: options)

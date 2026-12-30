@@ -125,6 +125,22 @@ let package = Package(
             resources: [.process("Resources")]
         ),
 
+        .binaryTarget(
+            name: "WebRTC",
+            url: "https://github.com/stasel/WebRTC/releases/download/159.0.0/WebRTC-M159.xcframework.zip",
+            checksum: "34c3be7fbb40818e1f56215d58998811771692c8324d4583a1237ecc6fbaffa7"
+        ),
+        .target(
+            name: "TailRemoteBackend",
+            dependencies: ["RemoteDesktopCore", "RemoteDesktopDecode", "WebRTC"],
+            path: "Packages/TailRemote/Sources/TailRemoteBackend"
+        ),
+        .testTarget(
+            name: "TailRemoteBackendTests",
+            dependencies: ["TailRemoteBackend", "RemoteDesktopCore", "WebRTC"],
+            path: "Packages/TailRemote/Tests/TailRemoteBackendTests"
+        ),
+
         // MARK: Apple Screen Sharing
 
         // Unoptimised decoding takes seconds per update and unoptimised login takes about 3 s.
@@ -157,7 +173,7 @@ let package = Package(
             name: "MiniBookKit",
             dependencies: [
                 "MiniBookDirectory", "RemoteDesktopCore", "RemoteDesktopSimulated", "RemoteDesktopTransport", "SwiftSSH2",
-                "AppleScreenSharing", "VNCBackend", "RemoteDesktopInteraction", "RemoteDesktopRender",
+                "AppleScreenSharing", "VNCBackend", "TailRemoteBackend", "RemoteDesktopInteraction", "RemoteDesktopRender",
             ],
             path: "Packages/MiniBookKit/Sources/MiniBookKit",
             resources: [.process("Resources")],

@@ -359,6 +359,47 @@ final class SessionFlowTests: XCTestCase {
     }
 
     @MainActor
+    func testAddingAnOmarchyComputerOffersAnOverrideOnlyForTailRemote() {
+        let app = XCUIApplication.minibook(scenario: "tailremote")
+        app.buttons["add-computer"].waitToExist().tap()
+        let address = app.textFields["address"].waitToExist()
+        address.tap()
+        address.typeText("omarchy")
+        let toggle = app.switches["use-tailremote"].firstMatch.waitToExist()
+        XCTAssertTrue(app.staticTexts["TailRemote for Omarchy"].waitForExistence(timeout: 5))
+        toggle.tap()
+        XCTAssertTrue(app.staticTexts["Sign In"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["TailRemote for Omarchy"].exists)
+    }
+
+    @MainActor
+    func testSavedMacRemembersTailRemote() {
+        let app = XCUIApplication.minibook(scenario: "tailremote-mac")
+        let computer = app.buttons["computer-Studio Mac"]
+        computer.waitToExist().tap()
+        XCTAssertTrue(app.buttons["Keep Using Screen Sharing"].waitForExistence(timeout: 5))
+        app.buttons["Use TailRemote"].tap()
+        app.remoteDisplay.waitToExist()
+        app.disconnectSession()
+        computer.waitToExist().tap()
+        app.remoteDisplay.waitToExist()
+        XCTAssertFalse(app.buttons["Use TailRemote"].exists)
+    }
+
+    @MainActor
+    func testSavedOmarchyRemembersTheConnectionChoice() {
+        let app = XCUIApplication.minibook(scenario: "tailremote")
+        let computer = app.buttons["computer-Omarchy"]
+        computer.waitToExist().tap()
+        app.buttons["Keep Using WayShare"].waitToExist().tap()
+        app.remoteDisplay.waitToExist()
+        app.disconnectSession()
+        computer.waitToExist().tap()
+        app.remoteDisplay.waitToExist()
+        XCTAssertFalse(app.buttons["Keep Using WayShare"].exists)
+    }
+
+    @MainActor
     func testAddingAComputerFromTheEmptyLibrary() {
         let app = XCUIApplication.minibook(scenario: "empty")
         app.buttons["add-by-address"].waitToExist().tap()
@@ -1845,8 +1886,15 @@ final class SessionFlowTests: XCTestCase {
     func testSettingUpOmarchyIsExplainedBesideAMac() {
         let app = XCUIApplication.minibook(scenario: "empty")
         app.buttons["Set Up Omarchy"].waitToExist().tap()
-        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'omarchy pkg add wayshare'")).firstMatch.waitForExistence(timeout: 10))
+        let wayShare = app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'omarchy pkg add wayshare'")).firstMatch
+        XCTAssertTrue(wayShare.waitForExistence(timeout: 10))
         keepPicture(of: app, "omarchy-help")
+        app.buttons["TailRemote"].waitToExist().tap()
+        let address = app.staticTexts.containing(NSPredicate(format: "label CONTAINS '.ts.net:7443'")).firstMatch
+        XCTAssertTrue(address.waitForExistence(timeout: 5))
+        XCTAssertFalse(wayShare.exists)
+        app.buttons["WayShare"].tap()
+        XCTAssertTrue(wayShare.waitForExistence(timeout: 5))
         app.buttons["Done"].tap()
         XCTAssertTrue(app.buttons["Set Up a Mac"].waitForExistence(timeout: 5))
     }

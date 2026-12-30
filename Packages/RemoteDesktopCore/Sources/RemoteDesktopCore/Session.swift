@@ -177,6 +177,10 @@ public struct SessionOptions: Sendable, Hashable {
 
     public var mode: ModePreference
     public var displays: DisplayPreference
+    /// A redial may resume its own host session, but must yield to a newer viewer.
+    public var reconnectingSessionID: String?
+    public var allowsHEVC = true
+    public var maximumFramesPerSecond: Int
     public var quality: QualityPreset
     public var controlMode: ControlMode
     public var wantsAudio: Bool
@@ -199,6 +203,7 @@ public struct SessionOptions: Sendable, Hashable {
         mode: ModePreference = .automatic,
         displays: DisplayPreference = .physical(.all),
         quality: QualityPreset = .adaptive,
+        maximumFramesPerSecond: Int = 60,
         controlMode: ControlMode = .control,
         wantsAudio: Bool = true,
         wantsClipboard: Bool = true,
@@ -210,6 +215,7 @@ public struct SessionOptions: Sendable, Hashable {
         self.wantsHDR = wantsHDR
         self.mode = mode
         self.displays = displays
+        self.maximumFramesPerSecond = maximumFramesPerSecond
         self.quality = quality
         self.controlMode = controlMode
         self.wantsAudio = wantsAudio

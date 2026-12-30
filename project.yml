@@ -57,6 +57,7 @@ targets:
         CFBundleDisplayName: MiniBook
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CADisableMinimumFrameDurationOnPhone: true
         ITSAppUsesNonExemptEncryption: false
         NSHumanReadableCopyright: "MiniBook © 2026 MiniBook contributors. Marionette © 2026 Turing Software, LLC."
         NSLocalNetworkUsageDescription: "MiniBook uses the local network to find computers near you and to connect to them."

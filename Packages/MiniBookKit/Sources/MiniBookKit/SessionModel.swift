@@ -6,6 +6,7 @@
 public import CoreGraphics
 public import Foundation
 import Observation
+import TailRemoteBackend
 public import RemoteDesktopCore
 public import RemoteDesktopInteraction
 public import RemoteDesktopRender
@@ -116,6 +117,8 @@ public final class SessionModel: Identifiable {
     public private(set) var info: SessionInfo?
     /// What the computer is, as saved and as the session shows it.
     public private(set) var kind: ComputerKind?
+    public private(set) var tailRemoteOffer: String?
+    @ObservationIgnored private var screenSharingRoute: String?
     public private(set) var layout: DesktopLayout = .empty
     public private(set) var features = SessionFeatures()
     public private(set) var banner: SessionBanner?
@@ -199,6 +202,11 @@ public final class SessionModel: Identifiable {
     public private(set) var windowScreenShowsHDR = false
     /// The window's screen has said whether it can show HDR at all.
     @ObservationIgnored private var isWindowScreenKnown = false
+    @ObservationIgnored private var screenFPS = 60
+    @ObservationIgnored private var reconnectingSessionID: String?
+    @ObservationIgnored private var allowsHEVC = true
+    @ObservationIgnored private var streamUpdate: Task<Void, Never>?
+    @ObservationIgnored private var appliedQuality: QualityPreset = .adaptive
     public private(set) var quality: QualityPreset
     /// The furthest step (``ConnectionPhase/order``) the current attempt has reached; -1 before any.
     public private(set) var connectionProgress = -1
@@ -472,7 +480,11 @@ public final class SessionModel: Identifiable {
         self.dependencies = dependencies
         self.kind = dependencies.repository?.record(id: computer.id)?.kind ?? kind ?? (computer.isDemo ? .mac : nil)
         audio = dependencies.makeAudioPlayer()
-        quality = computer.quality == .full ? .full : .adaptive
+        switch computer.quality {
+        case .dataSaver: quality = .dataSaver
+        case .full: quality = .full
+        case .adaptive: quality = .adaptive
+        }
         let settings = SessionPreferences(defaults: dependencies.defaults)
         let preferences = computer.isDemo ? settings.practice : settings
         isAudioMuted = dependencies.mutesAudio || preferences.isAudioMuted
@@ -653,7 +665,7 @@ public final class SessionModel: Identifiable {
         case .connected:
             if computer.isDemo { return String(localized: "On this device", bundle: #bundle) }
             guard let info else { return String(localized: "Connected", bundle: #bundle) }
-            var parts = [info.mode.title]
+            var parts = [info.backendID == BackendID.tailRemote ? "TailRemote" : info.mode.title]
             // Apple's Standard mode and plain VNC look alike; say which one this is.
             if info.backendID == BackendID.vnc { parts.append("VNC") }
             if info.isTunnelled { parts.append(String(localized: "SSH Tunnel", bundle: #bundle)) }
@@ -708,16 +720,63 @@ public final class SessionModel: Identifiable {
 
     /// Starts connecting. Called once by the session store when the session is opened.
     public func start() {
-        guard connectTask == nil, session == nil else { return }
+        guard connectTask == nil, session == nil, tailRemoteOffer == nil else { return }
         owesConnectionFeedback = true
+        let network = dependencies.network
+        guard let kind, let candidate = computer.tailRemoteCandidate,
+              let saved = savedComputer, saved.tailRemoteCandidate == candidate,
+              saved.prefersTailRemote != false, network.hasTailscaleAddress() else {
+            return beginConnecting(reconnectAttempt: nil)
+        }
+        let control = !computer.observeOnly
+        connectTask = Task { [weak self] in
+            let result = await network.checkTailRemote(candidate, control: control)
+            guard let self, !Task.isCancelled else { return }
+            connectTask = nil
+            guard let result, result.kind?.isMac == kind.isMac, let current = savedComputer,
+                  current.tailRemoteCandidate == candidate, current.prefersTailRemote != false else {
+                return beginConnecting(reconnectAttempt: nil)
+            }
+            if current.prefersTailRemote == true {
+                connectWithTailRemote(on: result.name)
+            } else {
+                tailRemoteOffer = result.name
+            }
+        }
+    }
+
+    public func chooseTailRemote(_ useTailRemote: Bool) {
+        guard let host = tailRemoteOffer else { return }
+        tailRemoteOffer = nil
+        guard var saved = savedComputer, saved.tailRemoteCandidate == computer.tailRemoteCandidate else {
+            return disconnect()
+        }
+        saved.prefersTailRemote = useTailRemote
+        dependencies.repository?.save(saved, now: dependencies.clock.now)
+        if useTailRemote { return connectWithTailRemote(on: host) }
+        beginConnecting(reconnectAttempt: nil)
+    }
+
+    private func connectWithTailRemote(on host: String) {
+        screenSharingRoute = computer.remoteDesktopRoute
+        let name = computer.displayName
+        computer = computer.usingTailRemote(on: host)
+        computer.name = name
+        if quality == .full { quality = .adaptive }
+        prompts.computer = computer
         beginConnecting(reconnectAttempt: nil)
     }
 
     /// `withoutTunnel`: the user has just agreed to that, for this attempt alone.
     private func beginConnecting(reconnectAttempt: Int?, withoutTunnel: Bool = false) {
         setSkipsTunnel(withoutTunnel)
-        // An automatic attempt stays quiet, also after one asked for that never came to anything.
-        if reconnectAttempt != nil { owesConnectionFeedback = false }
+        if reconnectAttempt == nil {
+            reconnectingSessionID = nil
+            allowsHEVC = true
+        } else {
+            // An automatic attempt stays quiet, also after one asked for that never came to anything.
+            owesConnectionFeedback = false
+        }
         attempt += 1
         let token = attempt
         wantsEditor = false
@@ -770,7 +829,7 @@ public final class SessionModel: Identifiable {
             )
         }
         let needsPane = configuration.display == .fitToDevice
-        let needsScreen = isHDREnabled && configuration.mode != .standard
+        let needsScreen = configuration.backendID == BackendID.tailRemote || (isHDREnabled && configuration.mode != .standard)
         connectTask = Task { [weak self] in
             defer {
                 progress.finish()
@@ -836,9 +895,10 @@ public final class SessionModel: Identifiable {
             requestedDisplay = proposal
             requestedHDR = requests.map(\.wantsHDR)
         }
-        return SessionOptions(
+        var options = SessionOptions(
             displays: displays,
             quality: quality,
+            maximumFramesPerSecond: screenFPS,
             controlMode: configuration.observeOnly ? .observe : .control,
             wantsAudio: configuration.audioEnabled && configuration.allowsAudio,
             wantsClipboard: configuration.clipboardEnabled && clipboard.mode != .off,
@@ -846,6 +906,9 @@ public final class SessionModel: Identifiable {
             requiresEncryption: requiresEncryption,
             wantsHDR: wantsHDRAtConnect
         )
+        options.reconnectingSessionID = reconnectingSessionID
+        options.allowsHEVC = allowsHEVC
+        return options
     }
 
     /// A saved computer whose sessions at this address were encrypted before is never connected to
@@ -968,6 +1031,7 @@ public final class SessionModel: Identifiable {
     private func attach(_ outcome: ConnectionLadder.Outcome) {
         let session = outcome.session
         self.session = session
+        appliedQuality = quality
         isOnFallbackRung = !outcome.usesOwnProtocol
         tunnel = outcome.ssh
         // Subscribe before reading the current values so that nothing can slip between the two.
@@ -1006,7 +1070,9 @@ public final class SessionModel: Identifiable {
             hasConnected = true
             heldMarks.formUnion(marks)
         }
-        if let saved = savedComputer {
+        if let screenSharingRoute, dependencies.repository?.record(id: computer.id)?.configuration.remoteDesktopRoute == screenSharingRoute {
+            dependencies.repository?.recordConnection(id: computer.id, mode: session.info.mode, at: dependencies.clock.now)
+        } else if let saved = savedComputer {
             dependencies.repository?.recordConnection(
                 id: computer.id, mode: session.info.mode,
                 remoteName: outcome.step.backendID == BackendID.vnc ? nil : session.info.remoteName,
@@ -1218,7 +1284,9 @@ public final class SessionModel: Identifiable {
     }
 
     private func sessionEnded(_ reason: DisconnectReason) {
-        guard session != nil else { return }
+        guard let session else { return }
+        reconnectingSessionID = (session as? any TailRemoteStreamControl)?.sessionID
+        if reason == .mediaStalled(.codecChanged) { allowsHEVC = false }
         releaseAllInput(notifyingRemote: false)
         captureThumbnail()
         tearDownSession()
@@ -1254,6 +1322,8 @@ public final class SessionModel: Identifiable {
         sizerTask?.cancel()
         sizerTask = nil
         // A request still waiting must not hold up the next session's.
+        streamUpdate?.cancel()
+        streamUpdate = nil
         displayRequestTask?.cancel()
         displayRequestTask = nil
         displayOnItsWay = nil
@@ -2204,6 +2274,7 @@ public final class SessionModel: Identifiable {
 
     /// Stops a connection attempt, or disconnects, and closes the session.
     public func disconnect() {
+        tailRemoteOffer = nil
         prompts.cancelPending()
         connectTask?.cancel()
         connectTask = nil
@@ -2626,9 +2697,9 @@ public final class SessionModel: Identifiable {
         savePreferences()
     }
 
-    /// Whether the session offers High Dynamic Range: High Performance, whose displays can be HDR.
+    /// TailRemote uses the High Performance session mode with an SDR stream.
     public var offersHDR: Bool {
-        phase == .connected && info?.mode == .highPerformance
+        phase == .connected && info?.mode == .highPerformance && computer.backendID != BackendID.tailRemote
     }
 
     /// Whether a screen that shows the session can show HDR: the window's, or an attached
@@ -2654,9 +2725,28 @@ public final class SessionModel: Identifiable {
     }
 
     public func setQuality(_ preset: QualityPreset) {
-        guard let control = session?.capabilities.quality.value else { return }
+        guard let control = session?.capabilities.quality.value, control.supportedPresets.contains(preset) else { return }
         quality = preset
-        Task { try? await control.setPreset(preset) }
+        guard let stream = control as? any TailRemoteStreamControl else {
+            Task { try? await control.setPreset(preset) }
+            return
+        }
+        // Finish any request already sent before applying the newest screen or menu selection.
+        let previous = streamUpdate
+        let token = attempt
+        streamUpdate = Task { [weak self] in
+            await previous?.value
+            guard let self, !Task.isCancelled, attempt == token, quality == preset else { return }
+            do {
+                try await stream.setPreset(preset, viewerFPS: screenFPS)
+                if attempt == token { appliedQuality = preset }
+            } catch {
+                guard !Task.isCancelled, attempt == token, quality == preset else { return }
+                quality = appliedQuality
+                show(SessionBanner(kind: .information,
+                                   title: String(localized: "Couldn’t Change Video Quality", bundle: #bundle), message: ""))
+            }
+        }
     }
 
     @discardableResult
@@ -3128,7 +3218,8 @@ public final class SessionModel: Identifiable {
     }
 
     private var displayLimits: DisplayConfigurationLimits {
-        session?.capabilities.displayConfiguration.value?.limits
+        if computer.backendID == BackendID.tailRemote { return TailRemoteBackend.displayLimits }
+        return session?.capabilities.displayConfiguration.value?.limits
             ?? DisplayConfigurationLimits(
                 maximumVirtualDisplays: 1,
                 minimumPointSize: PixelSize(width: 800, height: 600),
@@ -3173,7 +3264,7 @@ public final class SessionModel: Identifiable {
 
     /// Whether the display at this position should be HDR; see ``withHDR(_:)``.
     private func wantsHDR(display index: Int) -> Bool {
-        isHDREnabled && screenShowsHDR(display: index)
+        computer.backendID != BackendID.tailRemote && isHDREnabled && screenShowsHDR(display: index)
     }
 
     /// Whether the screen that shows the display at this position can show HDR; see ``withHDR(_:)``.
@@ -3210,6 +3301,14 @@ public final class SessionModel: Identifiable {
                 if !Task.isCancelled { answeredDisplay = requests.first }
                 return requests
             } catch {
+                if computer.backendID == BackendID.tailRemote, phase == .connected,
+                   serial == displayRequestSerial, !Task.isCancelled {
+                    show(SessionBanner(
+                        kind: .information,
+                        title: String(localized: "Couldn’t Resize the Display", bundle: #bundle),
+                        message: String(localized: "TailRemote is still showing the same desktop.", bundle: #bundle)
+                    ))
+                }
                 return nil
             }
         }
@@ -3254,7 +3353,11 @@ public final class SessionModel: Identifiable {
     /// appears and whenever it may have moved to another screen (Stage Manager on an extended
     /// display, an iPhone Duo opened or closed). `screen` identifies the screen for as long as the
     /// window is on it, when the caller can tell.
-    public func windowScreenChanged(showsHDR: Bool, screen: ObjectIdentifier? = nil) {
+    public func windowScreenChanged(showsHDR: Bool, screen: ObjectIdentifier? = nil, maximumFPS: Int = 60) {
+        if screenFPS != maximumFPS {
+            screenFPS = maximumFPS
+            if computer.backendID == BackendID.tailRemote, phase == .connected { setQuality(quality) }
+        }
         if let screen {
             if let windowScreen, windowScreen != screen { windowMovedToAnotherScreen() }
             windowScreen = screen
@@ -3495,7 +3598,8 @@ public final class SessionModel: Identifiable {
     /// and start it anew. A request that failed says nothing about the monitor. A Mac makes the display,
     /// and may only have bounded its size.
     private var keepsItsOwnSize: Bool {
-        guard desktopKind != .mac, displayOnItsWay == nil, !isDisplayReconfiguring,
+        // TailRemote's video can be downscaled or still showing frames from the previous mode.
+        guard computer.backendID != BackendID.tailRemote, desktopKind != .mac, displayOnItsWay == nil, !isDisplayReconfiguring,
               let answeredDisplay, let display = layout.displays.first
         else { return false }
         return !Self.isClose(answeredDisplay, to: display.pixelSize)
@@ -5003,6 +5107,13 @@ public final class SessionModel: Identifiable {
     /// pressed, so ⌘ is not let go of under the user's finger. The one-shot modifiers are this paste's from
     /// now on, and come up after it.
     private func pasteKeys() -> (press: [InputEvent], modifiersUp: [InputEvent]) {
+        if computer.backendID == BackendID.tailRemote, callsCommandSuper {
+            // On Omarchy the Command key is Super. Release it before sending Linux paste.
+            letGoOfModifiers()
+            let chord = Shortcut(id: "paste", title: String(localized: "Paste", bundle: #bundle),
+                                 category: .editing, modifiers: .leftControl, key: .v).chord(holding: [])
+            return (chord.press + chord.release, [])
+        }
         let held = keyboard.modifiers
         let press: [InputEvent] = if held.hasCommand {
             [.down, .up].map { .key(KeyEvent(key: .v, charactersIgnoringModifiers: "v", modifiers: held, phase: $0)) }
@@ -5230,6 +5341,13 @@ public final class SessionModel: Identifiable {
                     kind: .fallback,
                     title: String(localized: "Not Secure", bundle: #bundle),
                     message: SessionBanner.notEncryptedMessage
+                ))
+            } else if computer.backendID == BackendID.tailRemote, computer.display == .fitToDevice,
+                      layout.displays.first?.kind == .physical {
+                show(SessionBanner(
+                    kind: .information,
+                    title: String(localized: "Using the Primary Display", bundle: #bundle),
+                    message: String(localized: "TailRemote couldn’t fit a virtual display to this device.", bundle: #bundle)
                 ))
             }
             return

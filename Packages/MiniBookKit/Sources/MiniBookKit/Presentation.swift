@@ -93,6 +93,24 @@ extension UnavailableReason {
     }
 }
 
+private extension HostInterruption {
+    var title: String {
+        switch self {
+        case .locked: String(localized: "Computer Locked", bundle: #bundle)
+        case .replaced: String(localized: "Another Viewer Connected", bundle: #bundle)
+        case .directionSwitched: String(localized: "Control Switched", bundle: #bundle)
+        }
+    }
+
+    var message: String {
+        switch self {
+        case .locked: String(localized: "Unlock the remote computer, then try again.", bundle: #bundle)
+        case .replaced: String(localized: "Another viewer took over this desktop. Reconnect to take it back.", bundle: #bundle)
+        case .directionSwitched: String(localized: "The remote computer is controlling the other desktop. Switch back before reconnecting.", bundle: #bundle)
+        }
+    }
+}
+
 extension ConnectionFailure {
     public var title: String {
         switch self {
@@ -108,6 +126,7 @@ extension ConnectionFailure {
         case .unsupportedServer, .otherProtocol: String(localized: "Unsupported Computer", bundle: #bundle)
         case .modeUnavailable(let mode, _): String(localized: "\(mode.title) Isn’t Available", bundle: #bundle)
         case .busy: String(localized: "Computer Is Busy", bundle: #bundle)
+        case .hostInterruption(let reason): reason.title
         case .protocolViolation: String(localized: "Unexpected Response", bundle: #bundle)
         case .serverNotAuthenticated: String(localized: "Computer’s Identity Not Verified", bundle: #bundle)
         case .identityUnverifiable: String(localized: "Computer’s Identity Can’t Be Checked", bundle: #bundle)
@@ -152,6 +171,7 @@ extension ConnectionFailure {
             reason.explanation
         case .busy(let detail):
             detail
+        case .hostInterruption(let reason): reason.message
         case .protocolViolation(let detail):
             Self.unexpectedMessage(detail)
         case .serverNotAuthenticated(let detail), .identityUnverifiable(let detail):
@@ -235,7 +255,8 @@ extension ConnectionFailure {
         case .serverNotAuthenticated, .identityUnverifiable: "exclamationmark.shield"
         case .notEncrypted: "lock.trianglebadge.exclamationmark"
         case .modeUnavailable: "bolt.slash"
-        case .busy: "person.2.slash"
+        case .hostInterruption(.locked): "lock"
+        case .hostInterruption, .busy: "person.2.slash"
         case .cancelled: "xmark"
         }
     }
@@ -314,8 +335,22 @@ extension HelpTopic {
     }
 
     /// Short steps, one per element.
-    public func steps(on kind: ComputerKind?) -> [String] {
+    public func steps(on kind: ComputerKind?, usingTailRemote: Bool = false) -> [String] {
         switch self {
+        case .enableScreenSharing where kind == .omarchy && usingTailRemote:
+            [
+                String(localized: "Connect both devices to the same Tailscale network. Check that HTTPS Certificates are enabled in the Tailscale admin console.", bundle: #bundle),
+                String(localized: "On Omarchy, install TailRemote’s Arch Linux package. Open a terminal with Super-Return and run “systemctl --user enable --now tailremote-host.service”.", bundle: #bundle),
+                String(localized: "In Computers, tap + and enter the computer’s Tailscale name or IP address. Leave Use TailRemote on and tap Add. For a saved Omarchy computer, open it and choose Use TailRemote when asked.", bundle: #bundle),
+                String(localized: "If MiniBook can’t find TailRemote, run “tailremote status” and paste the full address starting with https:// and ending in .ts.net:7443 into a new computer’s Address field.", bundle: #bundle),
+            ]
+        case .enableScreenSharing where usingTailRemote:
+            [
+                String(localized: "Connect both devices to the same Tailscale network. Check that HTTPS Certificates are enabled in the Tailscale admin console.", bundle: #bundle),
+                String(localized: "On your Mac, move TailRemote to Applications and open it. In System Settings, go to Privacy & Security and allow Screen Recording and Accessibility for TailRemote.", bundle: #bundle),
+                String(localized: "In Computers, tap + and enter your Mac’s Tailscale name or IP address. Leave Use TailRemote on and tap Add. For a saved Mac, open it and choose Use TailRemote when asked.", bundle: #bundle),
+                String(localized: "If MiniBook can’t find TailRemote, copy the HTTPS address ending in .ts.net:7443 from TailRemote on your Mac and paste it into a new computer’s Address field.", bundle: #bundle),
+            ]
         case .enableScreenSharing where kind == .omarchy:
             [
                 String(localized: "On the computer, open a terminal with Super-Return and run “omarchy pkg add wayshare”. If it isn’t found, update Omarchy first.", bundle: #bundle),
@@ -372,6 +407,7 @@ extension DisconnectReason {
         case .remoteClosed: String(localized: "Session Ended", bundle: #bundle)
         case .connectionLost: String(localized: "Connection Lost", bundle: #bundle)
         case .mediaStalled: String(localized: "Video Stopped", bundle: #bundle)
+        case .hostInterruption(let reason): reason.title
         case .protocolViolation: String(localized: "Unexpected Response", bundle: #bundle)
         }
     }
@@ -383,6 +419,7 @@ extension DisconnectReason {
         case .remoteClosed: String(localized: "Someone at the computer ended screen sharing, or it logged out or shut down.", bundle: #bundle)
         case .connectionLost(let detail): detail.isEmpty ? String(localized: "The network connection to the computer was interrupted.", bundle: #bundle) : detail
         case .mediaStalled: String(localized: "Video from the computer stopped arriving and couldn’t be restarted.", bundle: #bundle)
+        case .hostInterruption(let reason): reason.message
         case .protocolViolation(let detail): ConnectionFailure.unexpectedMessage(detail)
         }
     }
@@ -396,7 +433,7 @@ extension DisconnectReason {
         case .connectionLost(let detail) where detail.isEmpty: String(localized: "The network connection to “\(name)” was interrupted.", bundle: #bundle)
         case .mediaStalled: String(localized: "Video from “\(name)” stopped arriving and couldn’t be restarted.", bundle: #bundle)
         case .userInitiated: String(localized: "Disconnected from “\(name)”.", bundle: #bundle)
-        case .connectionLost, .protocolViolation: String(localized: "The connection to “\(name)” ended. \(message)", bundle: #bundle)
+        case .connectionLost, .hostInterruption, .protocolViolation: String(localized: "The connection to “\(name)” ended. \(message)", bundle: #bundle)
         }
     }
 }

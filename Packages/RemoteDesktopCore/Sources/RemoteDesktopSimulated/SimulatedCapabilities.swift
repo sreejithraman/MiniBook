@@ -151,7 +151,7 @@ struct SimulatedDisplayConfiguration: DisplayConfiguration {
 }
 
 struct SimulatedQuality: QualityControl {
-    var supportedPresets: [QualityPreset] { QualityPreset.allCases }
+    var supportedPresets: [QualityPreset] { [.adaptive, .full] }
     func setPreset(_ preset: QualityPreset) async throws {}
 }
 

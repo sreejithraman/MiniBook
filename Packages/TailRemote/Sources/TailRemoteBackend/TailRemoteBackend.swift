@@ -1,0 +1,101 @@
+// Copyright © 2026 MiniBook contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import Foundation
+public import RemoteDesktopCore
+
+public struct TailRemoteBackend: RemoteDesktopBackend {
+    public static let id = "tailremote"
+    public let descriptor = BackendDescriptor(
+        id: Self.id, displayName: "TailRemote", defaultPort: 7443, bonjourServiceType: nil, supportedModes: [.highPerformance]
+    )
+
+    public static let displayLimits = DisplayConfigurationLimits(
+        maximumVirtualDisplays: 1,
+        minimumPointSize: PixelSize(width: 640, height: 480),
+        maximumPixelSize: PixelSize(width: 3840, height: 2160),
+        canSelectPhysicalDisplays: false
+    )
+
+    public init() {}
+
+    public static func host(from address: String) -> String? {
+        let text = address.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard let match = text.wholeMatch(of: /https:\/\/([a-z0-9-]+\.[a-z0-9-]+\.ts\.net):7443\/?/) else { return nil }
+        return String(match.1)
+    }
+
+    static func origin(for endpoint: Endpoint) -> URL? {
+        guard let host = host(from: "https://\(endpoint)") else { return nil }
+        return URL(string: "https://\(host):7443")
+    }
+
+    package enum Platform: String, Sendable { case linux, macos }
+
+    package static func availablePlatform(on name: String, control: Bool) async -> Platform? {
+        guard let host = try? TailRemoteHost(endpoint: Endpoint(host: name, port: 7443)) else { return nil }
+        return await host.availablePlatform(control: control)
+    }
+
+    public func connect(_ request: ConnectionRequest) async throws(ConnectionFailure) -> any RemoteSession {
+        guard !request.transport.isTunnelled else {
+            throw .tunnelFailed(detail: "TailRemote needs a direct Tailscale connection.")
+        }
+        guard !request.options.requiresServerAuthentication else {
+            throw .identityUnverifiable(detail: "TailRemote uses Tailscale access instead of a computer password.")
+        }
+        guard request.options.mode != .require(.standard) else {
+            throw .modeUnavailable(mode: .standard, reason: .notSupportedByBackend)
+        }
+        let endpoint = request.transport.peer
+        var session: TailRemoteSession?
+        do {
+            request.progress(.reachingHost)
+            let host = try TailRemoteHost(endpoint: endpoint)
+            let options = request.options
+            func open(hevc: Bool) async throws -> TailRemoteSession {
+                try Task.checkCancellation()
+                let intent: TailRemoteHost.Intent
+                if let session {
+                    intent = .retry(previousID: session.sessionID)
+                } else if let previousID = options.reconnectingSessionID {
+                    intent = .retry(previousID: previousID)
+                } else {
+                    intent = .userInitiated
+                }
+                let control = options.controlMode == .control
+                let (platform, display) = try await host.select(
+                    options.displays, refreshRate: options.maximumFramesPerSecond, intent: intent, control: control
+                )
+                try Task.checkCancellation()
+                request.progress(.negotiating)
+                let viewer = try TailRemoteSession(host: host, platform: platform, audio: options.wantsAudio,
+                                                   control: control, hevc: hevc,
+                                                   clipboard: options.wantsClipboard)
+                session = viewer
+                request.progress(.startingMedia)
+                try await viewer.start(display: display, options: options)
+                return viewer
+            }
+            guard options.allowsHEVC else { return try await open(hevc: false) }
+            do {
+                return try await open(hevc: true)
+            } catch {
+                // An older peer can accept HEVC and then fail to produce a decodable first frame.
+                guard let first = session, !Task.isCancelled, !(error is URLError) else { throw error }
+                if case ConnectionFailure.hostInterruption = error { throw error }
+                if case ConnectionFailure.permissionDenied = error { throw error }
+                await first.disconnect()
+                return try await open(hevc: false)
+            }
+        } catch {
+            await session?.disconnect()
+            if Task.isCancelled || error is CancellationError { throw .cancelled }
+            if let failure = error as? ConnectionFailure { throw failure }
+            if error is URLError {
+                throw .unreachable(host: endpoint.host, detail: "Check TailRemote and Tailscale on both devices.")
+            }
+            throw .protocolViolation(detail: "Couldn’t negotiate a TailRemote session.")
+        }
+    }
+}

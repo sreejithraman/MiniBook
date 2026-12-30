@@ -16,6 +16,7 @@ public struct ComputerConfiguration: Sendable, Hashable, Codable, Identifiable {
 
     public enum Quality: String, Sendable, Hashable, Codable, CaseIterable {
         case adaptive
+        case dataSaver
         case full
     }
 
@@ -46,6 +47,8 @@ public struct ComputerConfiguration: Sendable, Hashable, Codable, Identifiable {
     /// `nil` means the back end's default port.
     public var port: UInt16?
     public var backendID: String
+    /// For a saved Screen Sharing or WayShare computer, nil until the user has chosen between it and TailRemote.
+    public var prefersTailRemote: Bool?
     public var username: String
     public var mode: Mode
     public var quality: Quality
@@ -148,6 +151,11 @@ public struct ComputerConfiguration: Sendable, Hashable, Codable, Identifiable {
         take(\.passwordProtection.requiresUserPresence)
         take(\.passwordProtection.includedInBackups)
         take(\.awayAddress)
+        if edited.remoteDesktopRoute != opened.remoteDesktopRoute || edited.awayHost != opened.awayHost {
+            prefersTailRemote = nil
+        } else if remoteDesktopRoute == opened.remoteDesktopRoute, awayHost == opened.awayHost {
+            take(\.prefersTailRemote)
+        }
         take(\.wakeOnLAN)
         take(\.icon)
         take(\.color)
@@ -214,6 +222,30 @@ public struct ComputerConfiguration: Sendable, Hashable, Codable, Identifiable {
 
     /// Last found to be a VNC server that is not a Mac: Screen Sharing's modes mean nothing to it.
     public var isKnownVNCServer: Bool { backendID == BackendID.vnc }
+
+    var tailRemoteCandidate: String? {
+        guard backendID == BackendID.appleScreenSharing, !isDemo, !tunnel.isEnabled,
+              port == nil || port == 5900 else { return nil }
+        if TailscaleAddress.matches(host) { return host }
+        if TailscaleAddress.matches(awayHost) { return awayHost }
+        return NetworkSurroundings.canCheckTailRemote(host) ? host : nil
+    }
+
+    /// A separate connection for this session. Keep the login, tunnel and other addresses
+    /// on the saved computer where they belong.
+    func usingTailRemote(on name: String) -> Self {
+        var result = self
+        result.backendID = BackendID.tailRemote
+        result.host = name
+        result.port = 7443
+        result.tunnel = .init()
+        result.awayHost = ""
+        result.username = ""
+        result.mode = .automatic
+        result.hasSecondaryDisplay = false
+        if result.quality == .full { result.quality = .adaptive }
+        return result
+    }
 
     /// High Performance needs a direct path for its UDP media, which an SSH tunnel cannot carry,
     /// and a Mac.

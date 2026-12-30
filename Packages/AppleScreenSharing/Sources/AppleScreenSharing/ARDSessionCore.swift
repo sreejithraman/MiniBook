@@ -1470,6 +1470,7 @@ final class ARDSessionCore: Sendable, InputSink {
     /// What a session that ended before it was ready means for the connection attempt.
     static func connectionFailure(for reason: DisconnectReason) -> ConnectionFailure {
         switch reason {
+        case .hostInterruption(let interruption): .hostInterruption(interruption)
         case .userInitiated: .cancelled
         case .remoteClosed(let detail?): .unreachable(host: "", detail: detail)
         case .remoteClosed(nil): .closed(host: "")

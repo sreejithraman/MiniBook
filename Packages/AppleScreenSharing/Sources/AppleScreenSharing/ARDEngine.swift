@@ -83,7 +83,7 @@ actor ARDEngine {
         switch mode {
         case .standard:
             await connection.setPixelFormat(.bgrx)
-            sendEncodings(quality == .adaptive ? Encoding.standardAdaptive : Encoding.standardFull)
+            sendEncodings(quality != .full ? Encoding.standardAdaptive : Encoding.standardFull)
             // Which displays the session shows, said even when it is all of them, as Screen
             // Sharing.app does.
             if case .physical(.single(let id)) = core.options.displays {
@@ -1037,7 +1037,7 @@ actor ARDEngine {
         guard mode == .standard, preset != quality else { return }
         quality = preset
         switch preset {
-        case .adaptive:
+        case .adaptive, .dataSaver:
             sendEncodings(Encoding.standardAdaptive)
         case .full:
             sendEncodings(Encoding.standardFull)
