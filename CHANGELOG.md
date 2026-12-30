@@ -14,8 +14,9 @@ made from the section for its version, so write entries as plain text for tester
   you switch. Where the toolbar is short, one button stands for all the panels: tap it to open or close the last one,
   or hold it, slide to another and let go. Where the toolbar beside the desktop is too short for your keys while the
   iOS keyboard is up, as on an iPhone Duo on its side, they have a row in the middle above the keyboard.
-- Your Mac's running apps, or your Omarchy workspaces, are now in a row at the top of the trackpad and the apps page,
-  and above the iOS keyboard where there's room. Tap one to switch. This replaces sliding on the apps button.
+- Your Mac's running apps are now in a row at the top of the trackpad and the apps page, and above the iOS keyboard where
+  there's room. Your Omarchy workspaces are too, except on the Workspaces page, whose map shows them all. Tap one to
+  switch. This replaces sliding on the apps button.
 - There's one Paste button. Tap it to paste from this device. Hold it for Login Password and Password…. If iOS asks
   each time, a tip shows the setting that stops it. If pasting is off in Settings, MiniBook says so.
 - More is now a panel of large buttons, in the same place as the keyboard and the trackpad. Tap More again to go back to
@@ -24,7 +25,10 @@ made from the section for its version, so write entries as plain text for tester
   when you tap it. To try it: with the iOS keyboard open, tap More, scroll, then tap More again.
 - Paste's choices and the extra keys open over the desktop, and the iOS keyboard stays up.
 - The handle at the end of the toolbar shrinks it to a small pill when you tap it, and brings it back when you tap it again.
-  Drag it to move the toolbar. An outline shows where it will land. To try it: drag it to each edge of the screen.
+  Hold it until the toolbar lifts, then drag to move the toolbar. An outline shows where it will land. To try it: hold
+  the handle, then drag to each edge of the screen.
+- Fixed: moving the toolbar up from the bottom of an iPhone could swipe you out of MiniBook. The toolbar is now clear of
+  the area iOS uses for that swipe.
 - The toolbar starts where it leaves the most room for the desktop: at the bottom on an upright iPhone, iPad or open
   iPhone Duo, at the side on a sideways iPhone, and beside the camera on a shut or sideways iPhone Duo. It keeps clear of
   the camera and the clock, and gives way when the Dynamic Island grows. A place you choose is remembered, for a shut
@@ -33,6 +37,7 @@ made from the section for its version, so write entries as plain text for tester
   Mode on.
 - In More → Edit Toolbar, choose which keys to pin and what stays beside the handle when the toolbar is small. It has a
   preview and a searchable list of keys to add.
+- Fixed: a tap on ⌘ in the toolbar could press Escape instead, most often on an iPad or near the right side of ⌘.
 - Fixed: on an open iPhone Duo held upright, the toolbar could float high above the trackpad with an empty gap below it.
 - If you paste and start typing, your keys wait for the paste. Finishing the paste no longer clears a word you’re
   composing or repeats Tab after you lift your finger. The demo has no Paste button.
@@ -58,7 +63,10 @@ made from the section for its version, so write entries as plain text for tester
   Desktop Only is now called Fit & Hide Controls.
 - MiniBook is better at remembering whether you had the keyboard or the trackpad open. If a mouse is
   connected when a session opens, the trackpad starts hidden.
-- On a small iPhone, Full View opens the whole Apps or Workspaces page.
+- On an upright iPhone, Full View opens the whole Apps page. The Workspaces page has its map and buttons right in the panel,
+  with a trackpad below them where there's room.
+- On the map of workspaces, those with windows have the most room, and an empty one is a small tile to tap or to drop a
+  window on. To try it: drag a window to an empty workspace, and the map makes room for it.
 - Signing in now shows which computer or server is asking, and keeps the user name you typed if the password
   was wrong. If the SSH tunnel fails, you can agree to connect once without it. After a dropped connection,
   nothing you type or tap reaches the computer until its new picture is there.

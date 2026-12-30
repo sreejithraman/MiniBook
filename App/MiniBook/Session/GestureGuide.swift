@@ -97,7 +97,7 @@ struct GestureGuide: View {
             }
             if !isDocked {
                 topic("arrow.up.and.down.and.arrow.left.and.right", "Move the Toolbar",
-                      "Drag the handle at the end of the toolbar to any edge of the screen. Tap the handle to make the toolbar small, and tap it again to bring it all back.")
+                      "Touch and hold the handle at the end of the toolbar until it lifts, then drag it to any edge of the screen. Tap the handle to make the toolbar small, and tap it again to bring it all back.")
             }
             if session.acceptsInput {
                 // Held at the largest text sizes, a key shows its name.

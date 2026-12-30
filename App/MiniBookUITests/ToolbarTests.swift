@@ -66,7 +66,6 @@ final class ToolbarTests: XCTestCase {
         for (scenario, panel) in [(nil, "mac-apps"), ("omarchy", "workspace-map"), ("vnc", "mac-apps")] {
             let app = XCUIApplication.minibook(scenario: scenario, autoConnect: true)
             app.press(.desktop)
-            let panel = scenario == "omarchy" && !app.element(panel).waitForExistence(timeout: 3) ? "workspace-strip" : panel
             XCTAssertTrue(app.element(panel).waitForExistence(timeout: 5), panel)
             settle()
             app.showInputPanel("Hidden")
@@ -88,10 +87,14 @@ final class ToolbarTests: XCTestCase {
     @MainActor
     func testOmarchysWorkspacesAreOnTopOfEveryPanel() throws {
         let app = connect(scenario: "omarchy")
-        app.press(.desktop)
+        app.press(.trackpad)
         app.buttons["strip-show-windows"].waitToExist().tap()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
         XCTAssertTrue(app.buttons["strip-show-windows"].waitForNonExistence(timeout: 10))
+        // The map of them has the row's place.
+        app.press(.desktop)
+        app.element("workspace-map").waitToExist()
+        XCTAssertFalse(app.element("workspace-strip").exists)
         try checkRow(app, first: app.element("workspace-2"), second: app.element("workspace-3"))
     }
 
@@ -110,7 +113,8 @@ final class ToolbarTests: XCTestCase {
             XCTAssertTrue(button.wait(for: \.isSelected, toEqual: true, timeout: 10), "\(panel)")
             XCTAssertTrue(app.isOpen(panel) && app.element("control-strip").frame == strip, "\(panel)")
             app.openMoreRows()
-            XCTAssertFalse(button.exists, "\(panel)")
+            // Hidden from VoiceOver, it can still be found by its name.
+            XCTAssertFalse(button.exists && button.isHittable, "\(panel)")
             app.closeMore()
         }
     }
@@ -464,6 +468,24 @@ final class ToolbarTests: XCTestCase {
             XCTAssertTrue(app.buttons["more-menu"].isHittable && app.buttons["collapse-controls"].isHittable)
         }
         XCTAssertEqual(app.toolbarKey("toolbar-command").value as? String, "On for the next key")
+    }
+
+    /// SwiftUI gives a button the touches just outside it: Escape beside Command took those on Command's last quarter,
+    /// and under a wide fingertip those in its middle.
+    @MainActor
+    func testAModifierKeepsATapNearTheKeyBesideIt() {
+        let app = connect()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        app.showInputPanel("Trackpad")
+        // Both in sight, where the keys scroll.
+        _ = app.toolbarKey("pinned-key.41")
+        let command = app.toolbarKey("toolbar-command")
+        for state in ["On for the next key", "Locked", "Off"] {
+            command.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5)).tap()
+            XCTAssertTrue(app.wait(5) { command.value as? String == state }, "\(command.value ?? "") in place of \(state)")
+        }
+        // One press of Command, and no Escape.
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 1 key presses"), "\(app.remoteDisplay.value ?? "")")
     }
 
     @MainActor

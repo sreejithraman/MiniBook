@@ -5,10 +5,10 @@ public import RemoteDesktopInteraction
 
 /// Where each workspace's card is on the laptop deck's map, and the windows on it.
 ///
-/// All the cards are always in view, so that a window can be dragged to any of them: up to six in a
-/// row where there is width for them, otherwise in two. The current workspace has the widest card,
-/// with its windows side by side, and everyone else's are stacked. Where that leaves the others too
-/// narrow, empty workspaces give up width to those with windows first.
+/// All the cards are always in view, in the order of their numbers, so that a window can be dragged to any
+/// of them: up to six in a row where there is width for them, otherwise in two. The workspaces with windows
+/// have the room, the current one the most with its windows side by side, and an empty one is only as large
+/// as a finger needs it.
 public struct WorkspaceMapLayout: Sendable, Hashable {
     public struct Card: Sendable, Hashable, Identifiable {
         public var workspace: Int
@@ -36,7 +36,11 @@ public struct WorkspaceMapLayout: Sendable, Hashable {
     static let minimumTrackpad = 96.0
     /// Two rows of cards, each with room for one window above another.
     static let mostHeight = 214.0
-    /// The least height worth showing the map at.
+    /// Two rows of cards whose windows can each be tapped, one in each.
+    static let leastWorkspaces = 2 * (headerHeight + 44 + padding) + spacing
+    /// Under the workspaces the trackpad has this much, or down to ``DeckLayout/minimumPadHeight`` where the cards need it.
+    static let workspacesTrackpad = 80.0
+    /// The least height worth showing a Mac's apps at.
     public static let minimumHeight = 150.0
     /// The row of a card with its number.
     public static let headerHeight = 30.0
@@ -47,8 +51,13 @@ public struct WorkspaceMapLayout: Sendable, Hashable {
     static let currentWidth = 1.9
     /// The least size that can be tapped and dragged, and still show a name.
     static let minimumTile = ViewSize(width: 64, height: 32)
-    /// The least width of an empty card: enough to tap, and to drop a window on.
-    static let emptyWidth = 44.0
+    /// The size of an empty card, except beside those with windows and with other empty ones, whose height or width it
+    /// has: enough to tap, and to drop a window on.
+    public static let emptySide = 44.0
+    /// How wide a card can use its room: the current one with two windows beside each other, and another's name.
+    private static let usefulWidth = (current: 240.0, other: 120.0)
+    /// The rows are as long as each other unless the workspaces with windows get this much more room from others.
+    private static let worthMoving = 1.3
     /// The room a card's header keeps for its number.
     public static let numberWidth = 36.0
     /// The least width of the button for more windows in the header.
@@ -56,7 +65,17 @@ public struct WorkspaceMapLayout: Sendable, Hashable {
     /// The room for the sign of a workspace's layout after its number.
     public static let layoutWidth = 14.0
 
-    /// The height of the cards on a deck this tall, or `nil` where there is no room for them with
+    /// The height of an Omarchy desktop's workspaces on a deck this tall. On a short one they and their buttons have all of
+    /// it, without a trackpad. `nil` where not even those fit.
+    public static func workspacesHeight(inDeckOf height: Double) -> Double? {
+        let room = height - actionsHeight - rowSpacing
+        guard room >= leastWorkspaces else { return nil }
+        let beside = room - rowSpacing
+        guard beside - DeckLayout.minimumPadHeight >= leastWorkspaces else { return room }
+        return min(mostHeight, max(leastWorkspaces, beside - workspacesTrackpad))
+    }
+
+    /// The height of a Mac's apps on a deck this tall, or `nil` where there is no room for them with
     /// their buttons and a trackpad.
     public static func cardsHeight(inDeckOf height: Double) -> Double? {
         height >= minimumDeckHeight ? min(mostHeight, height - belowCards) : nil
@@ -65,46 +84,83 @@ public struct WorkspaceMapLayout: Sendable, Hashable {
     static let minimumDeckHeight = minimumHeight + belowCards
     private static let belowCards = actionsHeight + minimumTrackpad + 2 * rowSpacing
 
+    /// - Parameter empty: Those without windows. The current one is as large as if it had some: it is lit, and may have the
+    ///   button for the windows put away.
     public init(workspaces: [Int], current: Int?, empty: Set<Int> = [], in size: ViewSize) {
         guard !workspaces.isEmpty, size.width > 0, size.height > 0 else { return }
-        func unit(of count: Int, widest: Double) -> Double {
-            (size.width - Self.spacing * Double(count - 1)) / (Double(count - 1) + widest)
-        }
         // Room for a window's name in every card.
         let least = Self.minimumTile.width + 2 * Self.padding
-        let fitsInARow = workspaces.count <= Self.longestRow && unit(of: workspaces.count, widest: Self.currentWidth) >= least
-        let rowCount = fitsInARow || workspaces.count == 1 ? 1 : 2
-        let perRow = (workspaces.count + rowCount - 1) / rowCount
-        let isNarrow = unit(of: perRow, widest: Self.currentWidth) < least
-        let height = (size.height - Self.spacing * Double(rowCount - 1)) / Double(rowCount)
-        for row in 0..<rowCount {
-            let numbers = workspaces.dropFirst(row * perRow).prefix(perRow)
-            let gap = min(Self.spacing, size.width / (2 * Double(numbers.count)))
-            let width = size.width - gap * Double(numbers.count - 1)
-            var x = 0.0
-            for (number, width) in zip(numbers, Self.widths(of: numbers, current: current, empty: isNarrow ? empty : [], isNarrow: isNarrow, in: width)) {
-                let frame = ViewRect(x: x, y: Double(row) * (height + Self.spacing), width: width, height: height)
-                cards.append(Card(workspace: number, frame: frame))
-                x += width + gap
+        let equal = (size.width - Self.spacing * Double(workspaces.count - 1)) / (Double(workspaces.count - 1) + Self.currentWidth)
+        let widest = current.flatMap { empty.contains($0) ? nil : $0 }
+        // Alone with their like they share the room.
+        let small = workspaces.allSatisfy(empty.contains) ? [] : empty.subtracting([current].compactMap(\.self))
+        func arranged(_ first: Int) -> [Card] {
+            Self.cards(in: [workspaces.prefix(first), workspaces.dropFirst(first)].filter { !$0.isEmpty }, widest: widest, small: small, of: size)
+        }
+        if workspaces.count == 1 || workspaces.count <= Self.longestRow && equal >= least {
+            cards = arranged(workspaces.count)
+            return
+        }
+        let half = (workspaces.count + 1) / 2
+        cards = arranged(half)
+        guard !small.isEmpty else { return }
+        func room(_ cards: [Card]) -> Double {
+            cards.filter { !small.contains($0.workspace) }.reduce(0) {
+                $0 + min($1.frame.width, $1.workspace == widest ? Self.usefulWidth.current : Self.usefulWidth.other) * $1.frame.height
             }
+        }
+        var most = room(cards) * Self.worthMoving
+        // From the middle outwards: of two as good, the one that moves less.
+        for first in (1..<workspaces.count).sorted(by: { abs($0 - half) < abs($1 - half) }) {
+            let longest = Double(max(first, workspaces.count - first))
+            guard longest * (Self.emptySide + Self.spacing) - Self.spacing <= size.width else { continue }
+            let other = arranged(first)
+            if room(other) > most + 0.01 { (cards, most) = (other, room(other)) }
         }
     }
 
-    private static func widths(of numbers: ArraySlice<Int>, current: Int?, empty: Set<Int>, isNarrow: Bool, in width: Double) -> [Double] {
-        let full = numbers.filter { $0 == current || !empty.contains($0) }
-        // Alone with their like, empty cards share the row.
-        let equal = width / Double(numbers.count)
-        guard !full.isEmpty, equal > emptyWidth else { return numbers.map { _ in equal } }
-        let rest = width - emptyWidth * Double(numbers.count - full.count)
-        let others = Double(full.filter { $0 != current }.count)
-        // Where it is narrow, only what the others can spare.
-        let spare = (rest - minimumTile.width * others) / minimumTile.width
-        let currentWidth = isNarrow ? min(max(spare, 1), currentWidth) : currentWidth
-        let each = rest / (others + (full.contains { $0 == current } ? currentWidth : 0))
-        return numbers.map { $0 == current ? each * currentWidth : empty.contains($0) ? emptyWidth : each }
+    private static func cards(in rows: [ArraySlice<Int>], widest: Int?, small: Set<Int>, of size: ViewSize) -> [Card] {
+        let height = size.height - spacing * Double(rows.count - 1)
+        let areSmall = rows.map { $0.allSatisfy(small.contains) }
+        let low = min(emptySide, height / Double(rows.count)), rest = height - low * Double(areSmall.count { $0 })
+        var cards: [Card] = [], y = 0.0
+        for (numbers, isSmall) in zip(rows, areSmall) {
+            let height = isSmall ? low : rest / Double(areSmall.count { !$0 })
+            let gap = min(spacing, size.width / (2 * Double(numbers.count)))
+            var x = 0.0
+            for (number, width) in zip(numbers, widths(of: numbers, widest: widest, small: small, in: size.width - gap * Double(numbers.count - 1))) {
+                cards.append(Card(workspace: number, frame: ViewRect(x: x, y: y, width: width, height: height)))
+                x += width + gap
+            }
+            y += height + spacing
+        }
+        return cards
     }
 
-    /// The workspace a window let go of here goes to: the gaps between cards belong to nobody.
+    private static func widths(of numbers: ArraySlice<Int>, widest: Int?, small: Set<Int>, in width: Double) -> [Double] {
+        let full = numbers.filter { !small.contains($0) }
+        // Alone with their like, empty cards share the row.
+        let equal = width / Double(numbers.count)
+        guard !full.isEmpty, equal > emptySide else { return numbers.map { _ in equal } }
+        let rest = width - emptySide * Double(numbers.count - full.count)
+        let others = Double(full.filter { $0 != widest }.count)
+        // Where it is narrow, only what the others can spare.
+        let currentWidth = min(max((rest - minimumTile.width * others) / minimumTile.width, 1), currentWidth)
+        let each = rest / (others + (full.contains { $0 == widest } ? currentWidth : 0))
+        return numbers.map { small.contains($0) ? emptySide : $0 == widest ? each * currentWidth : each }
+    }
+
+    /// The workspace a window on its way over the map goes to. A small card is reached from the gaps around it too, which
+    /// otherwise belong to nobody.
+    public func dropTarget(at point: ViewPoint) -> Int? {
+        workspace(at: point) ?? cards.first {
+            let frame = $0.frame, reach = Self.spacing / 2
+            return min(frame.width, frame.height) <= Self.emptySide && point.x >= frame.minX - reach && point.x <= frame.maxX + reach
+                && point.y >= frame.minY - reach && point.y <= frame.maxY + reach
+        }?.workspace
+    }
+
+    /// The workspace whose card is here.
     public func workspace(at point: ViewPoint) -> Int? {
         cards.first { $0.frame.contains(point) }?.workspace
     }
