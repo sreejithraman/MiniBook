@@ -82,18 +82,25 @@ extension DeckLayout {
     /// The button that opens the whole page, where only a short one fits.
     public static let fullPageButton = ViewSize(width: 112, height: MacMapLayout.target)
 
-    /// In the upper right corner of the trackpad under the page, which goes around it.
+    /// In the upper right corner of the trackpad under the page, which goes around it. Beside a low one it is as high.
     public static func fullPageButton(in trackpad: ViewRect) -> ViewRect {
-        ViewRect(x: trackpad.maxX - fullPageButton.width, y: trackpad.y, width: fullPageButton.width, height: fullPageButton.height)
+        let height = trackpad.height < leastAroundButton ? trackpad.height : fullPageButton.height
+        return ViewRect(x: trackpad.maxX - fullPageButton.width, y: trackpad.y, width: fullPageButton.width, height: height)
     }
+
+    /// Lower, a trackpad has too little under the button to be worth going around it.
+    public static let leastAroundButton = 90.0
 
     public static var fullPageNotch: ViewSize {
         ViewSize(width: fullPageButton.width + WorkspaceMapLayout.rowSpacing, height: fullPageButton.height + WorkspaceMapLayout.rowSpacing)
     }
 
     /// What is left for a Mac's Spaces above the page's keys and the least trackpad: big enough to tap. `nil` where it is not.
+    /// The trackpad gives way where that makes room for a second row of them.
     public static func compactAppsHeight(inDeckOf height: Double) -> Double? {
-        let cards = height - WorkspaceMapLayout.actionsHeight - WorkspaceMapLayout.minimumTrackpad - 2 * WorkspaceMapLayout.rowSpacing
+        let room = height - WorkspaceMapLayout.actionsHeight - 2 * WorkspaceMapLayout.rowSpacing, cards = room - WorkspaceMapLayout.minimumTrackpad
+        let twoRows = 2 * MacMapLayout.minimumCard.height + MacMapLayout.rowSpacing
+        if cards < twoRows, room - minimumPadHeight >= twoRows { return twoRows }
         return cards >= MacMapLayout.target ? cards : nil
     }
 }
