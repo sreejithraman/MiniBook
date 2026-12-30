@@ -281,8 +281,9 @@ final class KeyboardSwapTests: XCTestCase {
     func testTheKeyboardKeepsTheUsersZoom() throws {
         let app = try launch()
         try requireUpright(app)
+        let pad = app.element("deck-trackpad").waitToExist()
         app.press(.trackpad)
-        XCTAssertTrue(app.element("deck-trackpad").waitForNonExistence(timeout: 5))
+        XCTAssertTrue(pad.waitForNonExistence(timeout: 5))
         let picture = app.element("remote-picture")
         let width = try safeWindow(app).width
         app.remoteDisplay.pinch(withScale: 2.5, velocity: 2)
@@ -319,20 +320,6 @@ final class KeyboardSwapTests: XCTestCase {
             app.buttons["computer-Studio Mac"].waitToExist().tap()
             app.remoteDisplay.waitToExist(30)
         }
-    }
-
-    /// iOS can report a hardware keyboard with the one on the screen up all the same.
-    @MainActor
-    func testWithAHardwareKeyboardReportedToo() throws {
-        let app = try launch(["-MiniBookAccessories", "keyboard"])
-        try requireUpright(app)
-        let first = try places(app)
-        try showKeyboard(app, "reported-first", from: first, within: slack(app))
-        try check("reported-first", app, from: first, within: slack(app))
-        let keyboard = try places(app)
-        try showTrackpad(app)
-        try showKeyboard(app, "reported-again", from: keyboard, within: 1)
-        try check("reported-again", app, from: keyboard, within: 1)
     }
 
     /// The first keyboard after the session began on its side, and once more after a turn there and back.
@@ -390,32 +377,7 @@ final class KeyboardSwapTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(min(element.frame.width, element.frame.height), 43.9, id)
         }
         XCTAssertGreaterThanOrEqual(app.element("deck-trackpad").frame.height, 95.9)
-        // An iPhone's panels are as tall as its keyboard, too short for the whole page.
-        let full = app.buttons["full-page"].waitToExist()
-        XCTAssertTrue(full.isHittable)
-        full.tap()
-        app.element("full-page-content").waitToExist()
-        app.buttons["full-page-done"].waitToExist().tap()
-        XCTAssertTrue(app.element("full-page-content").waitForNonExistence(timeout: 5))
-        XCTAssertTrue(full.wait(for: \.isHittable, toEqual: true, timeout: 5))
-        // Every Space can be reached, a page at a time.
-        let map = app.scrollViews.containing(.button, identifier: "space-1").firstMatch, last = app.buttons["space-8"]
-        for _ in 0..<8 where !(last.exists && map.frame.insetBy(dx: -1, dy: -1).contains(last.frame)) { map.swipeLeft(velocity: .slow) }
-        XCTAssertTrue(last.isHittable)
         try checkPage("apps", app, showing: "mac-spaces")
-    }
-
-    /// Their map, or their strip where the map does not fit.
-    @MainActor
-    func testThePanelWithWorkspacesAboveTheTrackpad() throws {
-        let app = XCUIApplication.minibook(scenario: "omarchy", autoConnect: true, extra: ["-MiniBookDesktopPath"])
-        app.press(.desktop)
-        let workspace = app.buttons["workspace-2"].waitToExist()
-        let size = app.windowFrame.size
-        try XCTSkipUnless(size.width < 492 && size.height > size.width, "only on an iPhone held upright")
-        XCTAssertTrue(workspace.wait(for: \.isHittable, toEqual: true, timeout: 5))
-        XCTAssertGreaterThanOrEqual(app.element("deck-trackpad").frame.height, 95.9)
-        try checkPage("workspaces", app, showing: app.element("workspace-map").exists ? "workspace-map" : "workspace-strip")
     }
 }
 

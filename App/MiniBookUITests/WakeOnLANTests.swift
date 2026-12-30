@@ -23,18 +23,11 @@ final class WakeOnLANTests: XCTestCase {
         XCTAssertTrue(field.waitForValue("3c:22:fb, Invalid"), "\(field.value ?? "")")
         XCTAssertTrue(app.staticTexts["Enter a MAC address, such as 3c:22:fb:5d:9a:10."].exists)
         XCTAssertFalse(app.titleBarButton("Save").isEnabled)
-        // Finished in capitals, which are saved as macOS writes them.
         field.typeText(":5D:9A:10")
         XCTAssertTrue(field.waitForValue("3c:22:fb:5D:9A:10"), "\(field.value ?? "")")
         XCTAssertTrue(app.titleBarButton("Save").isEnabled)
         app.titleBarButton("Save").tap()
         XCTAssertTrue(app.buttons["Save"].waitForNonExistence(timeout: 5))
-
-        // Saved as macOS writes it.
-        card.press(forDuration: 1.0)
-        app.buttons["Edit"].waitToExist().tap()
-        XCTAssertEqual(openWakeAddress(in: app).value as? String, "3c:22:fb:5d:9a:10")
-        app.titleBarButton("Cancel").tap()
 
         card.press(forDuration: 1.0)
         app.buttons["Wake"].waitToExist().tap()

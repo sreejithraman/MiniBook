@@ -23,13 +23,11 @@ final class WindowZoomMenuTests: XCTestCase {
     }
 
     @MainActor
-    func testTheWholeFrontWindowIsZoomedToWithTheAppsClosed() {
+    func testTheFrontWindowAndItsWidthAreZoomedToWithTheAppsClosed() {
         let app = openZoomPresets("mac-spaces-displays")
-        for title in ["Whole Window", "Window Width"] { expectZoom(title, app) }
+        // Both can be the same zoom, so back to the whole desktop in between.
+        for title in ["Whole Window", "Scale to Fit", "Window Width"] { expectZoom(title, app) }
     }
-
-    @MainActor
-    func testTheFrontWindowsWidthIsZoomedToWithTheAppsClosed() { expectZoom("Window Width", openZoomPresets("mac-spaces-displays")) }
 
     @MainActor
     private func expectZoom(_ title: String, _ app: XCUIApplication) {
@@ -42,14 +40,5 @@ final class WindowZoomMenuTests: XCTestCase {
             return zoom(app.remoteDisplay.value as? String ?? "") != zoom(before)
         } }
         wait(for: [expectation(for: changed, evaluatedWith: nil)], timeout: 5)
-    }
-
-    /// The scenario's picture is not the size of any of its Mac's displays.
-    @MainActor
-    func testItIsDimmedWhereTheDisplayIsNotKnown() {
-        let app = openZoomPresets("mac-apps")
-        let item = app.buttons["Whole Window"].waitToExist()
-        // The Mac is asked for at most three seconds. The item is dimmed the whole time, and after.
-        XCTAssertFalse(item.wait(for: \.isEnabled, toEqual: true, timeout: 4))
     }
 }

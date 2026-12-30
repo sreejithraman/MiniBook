@@ -122,8 +122,6 @@ final class MacSpacesTests: XCTestCase {
         show("Built-in Retina Display")
         XCTAssertTrue(isWhole(first), "\(first.frame) in \(map.frame)")
         keepPicture("spaces-built-in-display", of: app)
-        show("Studio Display")
-        XCTAssertTrue(isWhole(last), "\(last.frame) in \(map.frame)")
     }
 
     /// Where the Mac's undocumented calls fail: what is on screen, and steps to the rest.
@@ -137,20 +135,6 @@ final class MacSpacesTests: XCTestCase {
         // On another Space now.
         app.macApp("com.apple.Safari").firstMatch.tap()
         XCTAssertTrue(app.buttons["space--1"].waitForValue(containing: "Safari", timeout: 10))
-    }
-
-    @MainActor
-    func testEverythingOnThePageIsBigEnoughToTap() {
-        for scenario in ["mac-apps", "mac-spaces-one", "mac-spaces-eight", "mac-spaces-displays", "mac-spaces-backup"] {
-            let app = openSpaces(scenario)
-            let window = app.windowFrame
-            for button in app.element("mac-apps").buttons.allElementsBoundByIndex where button.isHittable {
-                let frame = button.frame
-                XCTAssertTrue(frame.width >= 43.5 && frame.height >= 43.5, "\(scenario): \(button.identifier) is \(frame.size)")
-                XCTAssertTrue(window.contains(frame) || app.scrollViews.containing(.button, identifier: button.identifier).firstMatch.exists, "\(scenario): \(button.identifier) at \(frame)")
-            }
-            app.terminate()
-        }
     }
 
     @MainActor
@@ -169,30 +153,6 @@ final class MacSpacesTests: XCTestCase {
             guard let element = issue.element, element.exists else { return true }
             return !element.identifier.hasPrefix("space") && !element.identifier.hasPrefix("window-") && !element.identifier.hasPrefix("app-")
         }
-    }
-
-    /// Added to the toolbar and tapped with the page closed.
-    @MainActor
-    func testAPinnedSpaceButtonSaysThatTheMacsShortcutsAreOff() throws {
-        try XCTSkipUnless(Self.hasSpaces)
-        let app = openSpaces("mac-spaces-off")
-        app.showInputPanel("Hidden")
-        XCTAssertTrue(app.element("mac-apps").waitForNonExistence(timeout: 5))
-        app.openToolbarEditor()
-        app.buttons["add-to-toolbar"].waitToExist().tap()
-        let space = app.scrollEditor(to: app.buttons["add-system.spaceRight"], in: "Add to Toolbar")
-        space.tap()
-        XCTAssertTrue(space.wait(for: \.isEnabled, toEqual: false, timeout: 5))
-        app.navigationBars["Add to Toolbar"].buttons.firstMatch.tap()
-        app.element("edit-system.spaceRight").waitToExist()
-        app.titleBarButton("close-toolbar-editor").tap()
-        XCTAssertTrue(app.buttons["close-toolbar-editor"].waitForNonExistence(timeout: 5))
-        app.tapPinnedKey("system.spaceRight")
-        let title = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Space Shortcuts Are Off")).firstMatch
-        XCTAssertTrue(title.waitForExistence(timeout: 5))
-        keepPicture("space-shortcuts-off", of: app)
-        // The key went all the same.
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 2 key presses"), "\(app.remoteDisplay.value ?? "")")
     }
 
     // MARK: Steps

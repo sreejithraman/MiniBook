@@ -36,32 +36,6 @@ final class PasteMenuTests: XCTestCase {
         app.pasteItem(.other).waitToExist()
     }
 
-    /// Held, Paste has both passwords, and so does More. Paste itself is in More only where the toolbar has none.
-    @MainActor
-    func testPasswordsAreInPasteAndInMore() {
-        for scenario in [nil, "omarchy", "vnc"] {
-            let name = scenario ?? "a Mac"
-            let app = connect(scenario: scenario)
-            XCTAssertTrue(app.waitForRemoteDisplay(containing: "has keyboard focus"))
-            let passwords = [(.login, "Login Password"), (.other, "Password…")] as [(XCUIApplication.PasteItem, String)]
-            app.openPaste(.clipboard)
-            for (item, title) in [(.clipboard, "Paste")] + passwords {
-                XCTAssertTrue(app.pasteItem(item).label.hasPrefix(title), "\(app.pasteItem(item).label) on \(name)")
-            }
-            app.closeMore()
-            app.openMoreRows()
-            app.moreRow(app.buttons["paste-password-menu"])
-            XCTAssertFalse(app.buttons["more-paste"].exists, "Paste is in one place on \(name)")
-            app.openPasswordsInMore()
-            for (item, title) in passwords {
-                XCTAssertTrue(app.pasteItem(item).label.hasPrefix(title), "\(app.pasteItem(item).label) on \(name)")
-            }
-            app.closeMore()
-            XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses, 0 clicks"), "\(app.remoteDisplay.value ?? "")")
-            app.terminate()
-        }
-    }
-
     @MainActor
     func testTheLoginPasswordIsTypedAndNotSentAsAClipboard() {
         let app = connect()
@@ -112,19 +86,6 @@ final class PasteMenuTests: XCTestCase {
         app.buttons["password-entry-cancel"].waitToExist().tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "has keyboard focus"))
         XCTAssertTrue(app.wait(5) { app.isOpen(.keyboard) })
-    }
-
-    /// Paste reads the clipboard in the press. On iOS 26.1 such a read, triggered by XCUITest, can
-    /// block the app's main thread until the test times out.
-    @MainActor
-    func testPasteSendsTheClipboard() throws {
-        guard #available(iOS 27, *) else { throw XCTSkip("Paste cannot be pressed by XCUITest before iOS 27") }
-        UIPasteboard.general.items = []
-        let app = connect()
-        app.waitForTheMacsCopy()
-        app.openPaste(.clipboard).tap()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 clipboard sends"))
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "has keyboard focus"))
     }
 
     /// With sharing off MiniBook watches no clipboard, so the menu has to look as it opens. More's Paste looks

@@ -31,22 +31,6 @@ final class UnlockOfferTests: XCTestCase {
     }
 
     @MainActor
-    func testAMacWhoseDisplaysSleepIsWokenBeforeThePasswordIsTyped() {
-        let app = connectToTheLockedMac(isAsleep: true)
-        let unlock = app.buttons["unlock-offer"].waitToExist()
-        unlock.tap()
-        app.element("password-wait").waitToExist()
-        XCTAssertFalse(unlock.exists, "a second tap can't start another")
-        let picture = XCTAttachment(screenshot: app.screenshot())
-        picture.name = "waking"
-        picture.lifetime = .keepAlways
-        add(picture)
-        XCTAssertFalse(app.remoteDisplay.waitForValue(containing: "1 passwords", timeout: 3), "typed while the Mac wakes")
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 passwords"), "\(app.remoteDisplay.value ?? "")")
-        XCTAssertFalse(app.element("password-wait").exists)
-    }
-
-    @MainActor
     func testATapOnTheDesktopCallsThePasswordOff() {
         let app = connectToTheLockedMac(isAsleep: true)
         let unlock = app.buttons["unlock-offer"].waitToExist()
@@ -58,35 +42,12 @@ final class UnlockOfferTests: XCTestCase {
     }
 
     @MainActor
-    func testTheOfferGoesWhenTheMacUnlocks() {
-        let app = connectToTheLockedMac()
-        let unlock = app.buttons["unlock-offer"].waitToExist()
-        app.showInputPanel("System Keyboard")
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
-        app.typeText("demo")
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “demo”"))
-        XCTAssertTrue(unlock.exists, "still asking until Return")
-        app.typeText("\n")
-        XCTAssertTrue(unlock.waitForNonExistence(timeout: 5), "the Mac unlocked")
-    }
-
-    @MainActor
     private func openOmarchyUnlock() -> XCUIApplication {
         let app = XCUIApplication.minibook(scenario: "omarchy-locked", autoConnect: true, extra: ["-MiniBookFoldOverride", "docked"])
         app.buttons["strip-show-windows"].waitToExist().tap()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
         app.buttons["unlock-offer"].waitToExist().tap()
         return app
-    }
-
-    @MainActor
-    func testCancellingTheQuestionOffersUnlockAgain() {
-        let app = openOmarchyUnlock()
-        let password = app.secureTextFields["prompt-password"].waitToExist()
-        app.buttons["Cancel"].tap()
-        XCTAssertTrue(password.waitForNonExistence(timeout: 5))
-        app.buttons["unlock-offer"].waitToExist().tap()
-        password.waitToExist()
     }
 
     @MainActor

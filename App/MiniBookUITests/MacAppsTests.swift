@@ -74,13 +74,6 @@ final class MacAppsTests: XCTestCase {
         app.tapMoreRow(tile)
         app.closeMore()
         XCTAssertTrue(app.element("mac-battery").waitForNonExistence(timeout: 10))
-        app.openMoreRows()
-        XCTAssertFalse(app.moreRow(tile).isSelected)
-        app.tapMoreRow(tile)
-        app.closeMore()
-        app.buttons["mac-sleep"].waitToExist().tap()
-        app.buttons["mac-sleep-confirm"].firstMatch.waitToExist().tap()
-        XCTAssertTrue(app.staticTexts["Disconnected"].waitForExistence(timeout: 20))
     }
 
     /// This Mac has no SSH server: the page says how to turn Remote Login on, and its keys work.

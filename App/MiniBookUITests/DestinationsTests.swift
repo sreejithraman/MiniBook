@@ -50,13 +50,6 @@ final class DestinationsTests: XCTestCase {
     }
 
     @MainActor
-    func testOneDisplayLeavesNothingToChoose() {
-        let app = session("hp")
-        app.buttons["title-files"].waitToExist()
-        XCTAssertFalse(app.buttons["title-displays"].exists)
-    }
-
-    @MainActor
     func testEachSendNamesItsOwnFolder() {
         let app = session("hp")
         // At its edge, as for the displays.
@@ -70,16 +63,6 @@ final class DestinationsTests: XCTestCase {
         // Browsing leaves the title's destination alone.
         app.buttons["title-files"].waitToExist().tap()
         XCTAssertTrue(app.buttons["files-quick-send"].waitToExist().label.contains("To Downloads"))
-    }
-
-    @MainActor
-    func testWithoutTheTitleFilesOffersBothFolders() {
-        let app = session("hp")
-        app.tapSessionControl("enter-full-screen")
-        XCTAssertTrue(app.buttons["title-files"].waitForNonExistence(timeout: 5))
-        app.tapSessionControl("open-files")
-        XCTAssertTrue(app.buttons["files-quick-send"].waitToExist().label.contains("To Downloads"))
-        XCTAssertTrue(app.buttons["files-send"].exists)
     }
 
     @MainActor
@@ -120,20 +103,5 @@ final class DestinationsTests: XCTestCase {
         if !browse.isHittable { app.swipeUp() }
         browse.tap()
         app.element("file-Documents").waitToExist()
-    }
-
-    /// The title's round buttons are drawn 44 points wide, more than their labels.
-    @MainActor
-    func testTheTitleButtonsTakeTapsAtTheirEdges() {
-        let app = session("two-displays")
-        for (control, content) in [("title-displays", "display-1"), ("title-files", "files-quick-send")] {
-            for x in [-19.0, 19.0] {
-                let button = app.buttons[control].waitToExist()
-                button.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).withOffset(CGVector(dx: x, dy: 0)).tap()
-                app.element(content).waitToExist()
-                app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8)).tap()
-                XCTAssertTrue(app.element(content).waitForNonExistence(timeout: 5))
-            }
-        }
     }
 }

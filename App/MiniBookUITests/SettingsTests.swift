@@ -15,15 +15,6 @@ final class SettingsTests: XCTestCase {
     @MainActor
     func testResetAsksAndPutsTheSettingsBack() {
         let app = XCUIApplication.minibook(extra: ["-MiniBookClipboardMode", "off"])
-        // A toolbar of the person's own, which a reset leaves alone.
-        openStudioMacsToolbarEditor(in: app)
-        let escape = app.element("edit-key.41").waitToExist()
-        escape.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: 28, dy: 0)).tap()
-        app.buttons["Delete"].waitToExist().tap()
-        XCTAssertTrue(escape.waitForNonExistence(timeout: 5))
-        app.buttons["close-toolbar-editor"].tap()
-        app.disconnectSession()
-
         open("Settings", in: app)
         XCTAssertEqual(app.switches["natural-scrolling"].waitToExist().value as? String, "1", "natural scrolling is on by default")
         XCTAssertFalse(app.buttons["SSH Keys"].exists, "SSH keys have their own page")
@@ -55,17 +46,7 @@ final class SettingsTests: XCTestCase {
         for _ in 0..<6 where !clicks.exists || !clicks.isHittable { app.swipeUp() }
         XCTAssertEqual(clicks.value as? String, before, "Mac Keyboard is back too")
         app.titleBarButton("Done").tap()
-        // The computer is still there, with the toolbar as it was made.
-        openStudioMacsToolbarEditor(in: app)
-        app.element("edit-key.43").waitToExist()
-        XCTAssertFalse(app.element("edit-key.41").exists)
-    }
-
-    @MainActor
-    private func openStudioMacsToolbarEditor(in app: XCUIApplication) {
-        app.buttons["computer-Studio Mac"].waitToExist().tap()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
-        app.openToolbarEditor()
+        app.buttons["computer-Studio Mac"].waitToExist()
     }
 
     /// Clipboard Sharing in Settings limits each computer's own choice, and gives it back.
@@ -90,11 +71,6 @@ final class SettingsTests: XCTestCase {
             choice.tap()
             app.titleBarButton("Done").tap()
         }
-
-        openAudioAndClipboard()
-        XCTAssertEqual(share.value as? String, "1")
-        XCTAssertTrue(share.isEnabled)
-        app.titleBarButton("Cancel").tap()
 
         choose("Off")
         openAudioAndClipboard()

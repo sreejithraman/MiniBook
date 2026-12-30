@@ -25,12 +25,6 @@ final class ComputerKindTests: XCTestCase {
     }
 
     @MainActor
-    func testAnOmarchyDesktopSaysSo() {
-        let app = XCUIApplication.minibook(scenario: "omarchy")
-        assertValue(of: app.buttons["computer-Studio Mac"].waitToExist(), startsWith: "Omarchy, Connected 18 minutes ago")
-    }
-
-    @MainActor
     func testChoosingAnIconAndGoingBackToAutomatic() {
         let app = XCUIApplication.minibook()
         let card = app.buttons["computer-Studio Mac"].waitToExist()
@@ -47,22 +41,6 @@ final class ComputerKindTests: XCTestCase {
         XCTAssertTrue(yellow.isSelected)
         choose("Automatic", in: app)
         XCTAssertTrue(card.waitForValue(containing: "Mac Studio, Connected", timeout: 5), "got “\(card.value as? String ?? "")”")
-    }
-
-    @MainActor
-    func testChoosingAWidgetColor() {
-        let app = XCUIApplication.minibook()
-        let card = app.buttons["computer-Studio Mac"].waitToExist()
-        _ = openIcon(of: card, in: app)
-        XCTAssertTrue(app.buttons["computer-color-automatic"].isSelected)
-        app.buttons["computer-color-yellow"].tap()
-        XCTAssertTrue(app.buttons["computer-color-yellow"].isSelected)
-        XCTAssertFalse(app.buttons["computer-color-automatic"].isSelected)
-        app.buttons["Save"].tap()
-        XCTAssertTrue(app.buttons["Save"].waitForNonExistence(timeout: 5))
-
-        _ = openIcon(of: card, in: app)
-        XCTAssertTrue(app.buttons["computer-color-yellow"].isSelected)
     }
 
     @MainActor

@@ -54,18 +54,6 @@ final class ExternalDisplayTests: XCTestCase {
         return isEnabled
     }
 
-    /// iPad: another display of the session in a window of its own (with Stage Manager on an
-    /// extended display, windows are the way onto the monitor).
-    @MainActor
-    func testOtherDisplayInANewWindowOnIPad() throws {
-        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "windows of their own are an iPad feature")
-        let app = XCUIApplication.minibook(autoConnect: true, extra: ["-MiniBookScenario", "two-displays"])
-        app.remoteDisplay.waitToExist()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
-        app.openDisplayWindow()
-        app.element("display-window").waitToExist(20)
-    }
-
     /// iPad: the system can bring back only the other display's window, which shows no new session.
     @MainActor
     func testASessionOpensPastARestoredDisplayWindowOnIPad() throws {

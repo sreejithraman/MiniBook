@@ -45,6 +45,7 @@ final class FileDragTests: XCTestCase {
     func testATopHandleLeavesTheDropWellClear() {
         XCUIDevice.shared.orientation = .landscapeLeft
         let app = copyFiles(extra: ["-session.controlsCollapsed", "YES", "-session.controlsEdge", "top", "-session.fullScreen", "YES"])
+        XCTAssertGreaterThan(app.windowFrame.width, app.windowFrame.height, "the interface did not turn")
         app.buttons["expand-controls"].waitToExist()
         app.buttons["transfer-indicator"].waitToExist()
     }

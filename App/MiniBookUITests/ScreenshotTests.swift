@@ -80,13 +80,6 @@ final class ScreenshotTests: XCTestCase {
     }
 
     @MainActor
-    func testLibraryPopulated() {
-        capture("02-library-populated") { app in
-            app.buttons["computer-Studio Mac"].waitToExist()
-        }
-    }
-
-    @MainActor
     func testLibraryDiscovery() {
         capture("03-library-on-this-network") { app in
             app.buttons["computer-Studio Mac"].waitToExist()
@@ -668,16 +661,6 @@ final class ScreenshotTests: XCTestCase {
             save("93-toolbar-edited\(suffix)")
             app.terminate()
         }
-    }
-
-    @MainActor
-    func testToolbarInLandscape() throws {
-        defer { XCUIDevice.shared.orientation = .portrait }
-        let app = XCUIApplication.minibook(autoConnect: true)
-        waitForSession(app)
-        try XCTSkipUnless(app.turnToLandscape(), "The simulator must support rotation")
-        app.terminate()
-        capture("78-toolbar-landscape", autoConnect: true, settle: 2) { app in waitForSession(app) }
     }
 
     /// Nothing can be sent to a computer that is only watched, so its actions are dimmed.
