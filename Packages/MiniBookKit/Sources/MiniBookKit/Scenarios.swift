@@ -116,7 +116,7 @@ public enum ScenarioCatalog {
         "host-key", "host-key-changed", "session-select", "keyboard-interactive", "unreachable", "refused", "display-off", "waking",
         "unreachable-tailscale", "hp-unavailable",
         "fallback", "unreliable-network", "fit-to-device", "busy", "tunnel-failed", "local-network-denied", "drop",
-        "drop-files", "reconnect-fails",
+        "drop-files", "drop-displays", "slow-files", "reconnect-fails",
         "remote-closed", "files-send-only", "file-drag", "remote-drag", "omarchy", "omarchy-crowded", "omarchy-hidden", "omarchy-new", "omarchy-no-ssh", "omarchy-asleep", "omarchy-theme",
         "omarchy-locked", "showcase", "saved-nearby",
         "mac-apps", "mac-spaces-one", "mac-spaces-eight", "mac-spaces-displays", "mac-spaces-backup", "mac-spaces-off", "mac-accent",
@@ -317,17 +317,19 @@ public enum ScenarioCatalog {
             var setup = ScenarioSetup(first)
             setup.scenarios = [first, later]
             return setup
-        case "drop-files", "reconnect-fails":
+        case "drop-files", "drop-displays", "slow-files", "reconnect-fails":
             // Two displays and slow files, so that a panel can be open and a transfer under way when the session
             // drops. It then reconnects for as long as anyone looks, or fails once and works when tried again.
+            // "slow-files" stays connected.
             scenario.displays = SimulationScenario.twoDisplays.displays
             scenario.transferRate = 1
             scenario.files = scenario.files.map { SimulationScenario.RemoteFile(path: $0.path, contents: Array(repeating: 32, count: 3000)) }
             var first = scenario
-            first.disconnect = (.seconds(name == "drop-files" ? 120 : 40), .connectionLost(detail: ""))
+            let time = ["drop-files": 60, "drop-displays": 20, "reconnect-fails": 15][name]
+            first.disconnect = time.map { (.seconds($0), .connectionLost(detail: "")) }
             var later = scenario
             var setup = ScenarioSetup(first)
-            if name == "drop-files" {
+            if name != "reconnect-fails" {
                 later.phaseDelay = .seconds(600)
                 setup.scenarios = [first, later]
             } else {

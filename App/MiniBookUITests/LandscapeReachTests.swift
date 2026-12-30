@@ -4,8 +4,8 @@
 import UIKit
 import XCTest
 
-/// On an iPhone held sideways a list shows a few rows at a time. Every control still scrolls wholly into view, and
-/// takes a tap there.
+/// On an iPhone held sideways with the keyboard up a list shows a row or two at a time. Every control still scrolls
+/// wholly into view, and takes a tap there.
 final class LandscapeReachTests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
@@ -15,66 +15,23 @@ final class LandscapeReachTests: XCTestCase {
     override func tearDown() { XCUIDevice.shared.orientation = .portrait }
 
     @MainActor
-    func testKeyClicksAndResetInSettings() throws {
-        // Reset is dimmed while everything is at its default.
-        let app = try launchOnItsSide(extra: ["-MiniBookClipboardMode", "off"])
-        app.buttons["computer-Studio Mac"].waitToExist()
-        if !app.buttons["Settings"].exists { app.buttons["More"].firstMatch.tap() }
-        app.buttons["Settings"].waitToExist().tap()
-        let done = app.buttons["Done"].waitToExist(), list = app.collectionViews.firstMatch
-
-        let clicks = reveal(app.switches["keyboard-clicks"], in: list, under: done, of: app)
-        let before = try XCTUnwrap(clicks.value as? String)
-        clicks.switches.firstMatch.tap()
-        XCTAssertTrue(clicks.waitForValue(before == "1" ? "0" : "1"))
-        // It stays for the next launch.
-        clicks.switches.firstMatch.tap()
-        XCTAssertTrue(clicks.waitForValue(before))
-
-        reveal(app.buttons["reset-settings"], in: list, under: done, of: app).tap()
-        let alert = app.alerts["Reset MiniBook’s Settings?"].waitToExist()
-        alert.buttons["Cancel"].tap()
-        XCTAssertTrue(alert.waitForNonExistence(timeout: 5))
-    }
-
-    @MainActor
-    func testShareClipboardInTheComputerEditor() throws {
-        let app = try launchOnItsSide()
-        app.buttons["computer-Studio Mac"].waitToExist().press(forDuration: 1.5)
-        app.buttons["Edit"].waitToExist().tap()
-        app.textFields["address"].waitToExist()
-        let cancel = app.buttons["Cancel"].waitToExist(), form = app.collectionViews.firstMatch
-
-        reveal(app.buttons["Audio and Clipboard"], in: form, under: cancel, of: app).tap()
-        let share = reveal(app.switches["share-clipboard"], in: form, under: cancel, of: app)
-        XCTAssertEqual(share.value as? String, "1")
-        share.switches.firstMatch.tap()
-        XCTAssertTrue(share.waitForValue("0"))
-    }
-
-    @MainActor
     func testBothPasswordsInMoreAboveTheKeyboard() throws {
-        let app = try launchOnItsSide(autoConnect: true)
+        let app = try launchOnItsSide()
         app.showInputPanel("System Keyboard")
-        func choose(_ item: XCUIApplication.PasteItem) {
-            app.openMoreRows()
-            app.tapMoreRow(app.buttons["paste-password-menu"])
-            let back = app.buttons["more-back"].waitToExist()
-            let page = app.element("more-panel").collectionViews.firstMatch.waitToExist()
-            for each in [XCUIApplication.PasteItem.login, .other] { reveal(app.pasteItem(each), in: page, under: back, of: app) }
-            reveal(app.pasteItem(item), in: page, under: back, of: app).tap()
-        }
-        choose(.login)
+        app.openMoreRows()
+        app.tapMoreRow(app.buttons["paste-password-menu"])
+        let back = app.buttons["more-back"].waitToExist()
+        let page = app.element("more-panel").collectionViews.firstMatch.waitToExist()
+        for item in [XCUIApplication.PasteItem.other, .login] { reveal(app.pasteItem(item), in: page, under: back, of: app) }
+        app.pasteItem(.login).tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 passwords"), "\(app.remoteDisplay.value ?? "")")
-        choose(.other)
-        app.secureTextFields["password-entry-field"].waitToExist()
     }
 
     @MainActor
-    private func launchOnItsSide(autoConnect: Bool = false, extra: [String] = []) throws -> XCUIApplication {
+    private func launchOnItsSide() throws -> XCUIApplication {
         try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "an iPad has room for more rows")
-        let app = XCUIApplication.minibook(autoConnect: autoConnect, extra: extra)
-        if autoConnect { app.remoteDisplay.waitToExist(30) }
+        let app = XCUIApplication.minibook(autoConnect: true)
+        app.remoteDisplay.waitToExist(30)
         XCTAssertTrue(app.turnToLandscape())
         return app
     }

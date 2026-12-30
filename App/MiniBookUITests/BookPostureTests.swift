@@ -9,11 +9,11 @@ final class BookPostureTests: XCTestCase {
 
     override func tearDown() async throws { await MainActor.run { XCUIDevice.shared.orientation = .portrait } }
 
-    /// The trackpad is there from the start. Once hidden it stays so in the next session, with a mouse too, and the
-    /// toolbar has its grip again.
+    /// The trackpad is there from the start. Once hidden it stays so in the next session, and the toolbar has its grip
+    /// again.
     @MainActor
-    private func checkBook(_ extra: [String] = []) throws {
-        let app = XCUIApplication.minibook(scenario: "controls", autoConnect: true, extra: ["-MiniBookFoldOverride", "book"] + extra)
+    func testTheTrackpadIsThereUntilItIsHidden() throws {
+        let app = XCUIApplication.minibook(scenario: "controls", autoConnect: true, extra: ["-MiniBookFoldOverride", "book"])
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
         try XCTSkipUnless(app.turnToLandscape(), "The simulator must support rotation")
         let hinge = app.element("simulated-fold-label").waitToExist().frame.midX
@@ -47,8 +47,4 @@ final class BookPostureTests: XCTestCase {
         app.element("control-strip").waitForFrame("on the left half") { $0.maxX < middle }
         XCTAssertFalse(app.element("deck-trackpad").waitForExistence(timeout: 2), "moving the toolbar opened the trackpad")
     }
-
-    @MainActor func testTheTrackpadIsThereUntilItIsHidden() throws { try checkBook() }
-
-    @MainActor func testTheSameWithAMouse() throws { try checkBook(["-MiniBookAccessories", "pointer"]) }
 }

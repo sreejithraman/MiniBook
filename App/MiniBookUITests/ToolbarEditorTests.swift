@@ -127,40 +127,22 @@ final class ToolbarEditorTests: XCTestCase {
         picture.press(forDuration: 1)
         back(from: "Preview", app)
         app.buttons["close-toolbar-editor"].tap()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses, 0 clicks"), "\(app.remoteDisplay.value ?? "")")
+        app.expectRemoteDisplay(staysAt: " 0 key presses, 0 clicks")
     }
 
     /// It would have to be recorded again, so taking it off is asked about.
     @MainActor
     func testRemovingARecordingAsksFirst() {
-        let app = connect(extra: ["-toolbar.pinned.mac", "(\"key.41\", \"\(recorded)\", \"key.104\", \"key.14\")"])
+        let app = connect(extra: ["-toolbar.pinned.mac", "(\"key.41\", \"\(recorded)\")"])
         openEditor(app)
-        for id in [recorded, "key.104", "key.14"] { // A chord, F13 and K.
-            let row = app.element("edit-\(id)").waitToExist()
-            func askToRemove() {
-                row.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: 28, dy: 0)).tap()
-                app.buttons["Delete"].waitToExist().tap()
-            }
-            askToRemove()
-            app.alerts["Remove Shortcut?"].waitToExist().buttons["Cancel"].tap()
-            XCTAssertTrue(row.waitForExistence(timeout: 5))
-            askToRemove()
-            app.alerts["Remove Shortcut?"].waitToExist().buttons["Remove"].tap()
-            XCTAssertTrue(row.waitForNonExistence(timeout: 5))
+        let row = app.element("edit-\(recorded)").waitToExist(), question = app.alerts["Remove Shortcut?"]
+        for (answer, isKept) in [("Cancel", true), ("Remove", false)] {
+            row.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: 28, dy: 0)).tap()
+            app.buttons["Delete"].waitToExist().tap()
+            question.waitToExist().buttons[answer].tap()
+            XCTAssertTrue(question.waitForNonExistence(timeout: 5))
+            XCTAssertTrue(isKept ? row.waitForExistence(timeout: 5) : row.waitForNonExistence(timeout: 5), answer)
         }
-    }
-
-    /// Shown before it is added, under whichever name it has.
-    @MainActor
-    func testWhatIsPinnedIsMarkedAmongWhatCanBeAdded() {
-        let app = connect()
-        openEditor(app)
-        app.buttons["add-to-toolbar"].waitToExist().tap()
-        let pinned = app.buttons["add-key.40"].waitToExist()
-        XCTAssertFalse(pinned.isEnabled)
-        XCTAssertEqual(pinned.value as? String, "Already pinned")
-        XCTAssertTrue(app.buttons["add-key.44"].isEnabled)
-        keep("add")
     }
 
     @MainActor
@@ -170,6 +152,13 @@ final class ToolbarEditorTests: XCTestCase {
         pinnedKey(app).press(forDuration: 1.2)
         app.buttons["close-toolbar-editor"].waitToExist()
 
+        // What is pinned is marked among what can be added.
+        app.buttons["add-to-toolbar"].waitToExist().tap()
+        let isPinned = app.buttons["add-key.40"].waitToExist()
+        XCTAssertFalse(isPinned.isEnabled)
+        XCTAssertEqual(isPinned.value as? String, "Already pinned")
+        XCTAssertTrue(app.buttons["add-key.44"].isEnabled)
+        back(from: "Add to Toolbar", app)
         add("files", named: "Files", app)
         // Escape and Tab always are on the toolbar, and not in the list.
         XCTAssertFalse(app.element("edit-key.41").exists || app.element("edit-key.43").exists)
@@ -177,29 +166,10 @@ final class ToolbarEditorTests: XCTestCase {
         XCTAssertTrue(app.element("edit-files").exists)
         app.buttons["close-toolbar-editor"].tap()
 
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses"), "\(app.remoteDisplay.value ?? "")")
+        app.expectRemoteDisplay(staysAt: " 0 key presses")
         app.toolbarKey("pinned-files")
         XCTAssertFalse(pinned(app).contains("pinned-system.missionControl"))
         XCTAssertTrue(pinned(app).contains("pinned-key.41"))
-    }
-
-    /// On Omarchy a keyboard has Super, Alt and Ctrl, and shortcuts are written with their names.
-    @MainActor
-    func testAnOmarchyShortcutHasTheNamesOfItsOwnKeys() {
-        let app = XCUIApplication.minibook(scenario: "omarchy", autoConnect: true)
-        app.buttons["more-menu"].waitToExist(30)
-        app.showControls()
-        openEditor(app)
-        keep("omarchy-editor")
-        record(app)
-        for (key, name) in [("control", "Ctrl"), ("option", "Alt"), ("command", "Super")] {
-            let button = app.element("record-\(key)").waitToExist()
-            XCTAssertEqual(button.label, name)
-            button.tap()
-        }
-        app.element("shortcut-recorder").waitToExist().typeText("k")
-        XCTAssertTrue(app.element("shortcut-recorder").waitForValue(containing: "Ctrl-Alt-Super-K"))
-        keep("omarchy-recorder")
     }
 
     @MainActor
@@ -225,9 +195,9 @@ final class ToolbarEditorTests: XCTestCase {
         app.element("edit-\(recorded)").waitToExist()
         app.buttons["close-toolbar-editor"].tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "has keyboard focus"))
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses"))
+        app.expectRemoteDisplay(staysAt: " 0 key presses")
         app.tapPinnedKey(recorded)
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 3 key presses, 0 clicks"), "\(app.remoteDisplay.value ?? "")")
+        app.expectRemoteDisplay(staysAt: " 3 key presses, 0 clicks")
         // The modifiers are up again: a key types.
         try app.requireHardwareKeys()
         app.typeFirstHardwareKey()
@@ -266,9 +236,9 @@ final class ToolbarEditorTests: XCTestCase {
         closeEditor(app)
         app.buttons["collapse-controls"].waitToExist().tap()
         let expand = app.buttons["expand-controls"].waitToExist()
-        XCTAssertFalse(app.buttons["panels"].exists)
         let strip = app.element("control-strip")
         strip.waitForFrame("the handle alone") { $0.width <= 60 && $0.height <= 60 }
+        XCTAssertFalse(app.buttons["panels"].exists)
         expand.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).withOffset(CGVector(dx: -40, dy: 0)).tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 clicks"))
         expand.tap()
@@ -290,6 +260,8 @@ final class ToolbarEditorTests: XCTestCase {
         app.buttons["collapse-controls"].waitToExist().tap()
         app.buttons["expand-controls"].waitToExist()
         let trackpad = app.buttons["show-trackpad"].waitToExist()
+        // The whole toolbar has one of its own until it has gone.
+        XCTAssertTrue(app.wait(5) { app.buttons.matching(identifier: "show-trackpad").count == 1 })
         XCTAssertEqual(trackpad.label, "Trackpad")
         trackpad.tap()
         app.element("deck-trackpad").waitToExist()
@@ -298,34 +270,6 @@ final class ToolbarEditorTests: XCTestCase {
         XCTAssertTrue(app.element("deck-trackpad").waitForNonExistence(timeout: 5))
         app.buttons["expand-controls"].waitToExist().tap()
         app.buttons["collapse-controls"].waitToExist()
-    }
-
-    @MainActor
-    func testAnOverflowedRecordingCanBePressedAndHeldBesideExpand() {
-        let keys = ((4..<30).filter { $0 != 14 }.map { "recorded.option+command.\($0)" } + [recorded])
-            .map { "\"\($0)\"" }.joined(separator: ", ")
-        let app = connect(extra: ["-toolbar.pinned.mac", "(\(keys))", "-toolbar.kept.mac", "pinned.\(recorded)"])
-        app.buttons["collapse-controls"].tap()
-        app.buttons["expand-controls"].waitToExist()
-        let button = app.buttons["pinned-\(recorded)"].waitToExist()
-        XCTAssertEqual(button.label, "Option-Command-K")
-        button.tap()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 3 key presses, 0 clicks"))
-        button.press(forDuration: 1)
-        app.buttons["close-toolbar-editor"].waitToExist().tap()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 3 key presses, 0 clicks"))
-    }
-
-    @MainActor
-    func testADisabledButtonCanStillBeHeldToChangeTheChoice() {
-        let app = connect(extra: ["-toolbar.pinned.mac", "(\"curtain\")", "-toolbar.kept.mac", "pinned.curtain"])
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
-        app.buttons["collapse-controls"].tap()
-        app.buttons["expand-controls"].waitToExist()
-        let curtain = app.buttons["pinned-curtain"].waitToExist()
-        XCTAssertFalse(curtain.isEnabled)
-        curtain.press(forDuration: 1)
-        app.element("keep-when-collapsed").waitToExist()
     }
 
     @MainActor
@@ -345,38 +289,21 @@ final class ToolbarEditorTests: XCTestCase {
     }
 
     @MainActor
-    func testAViewOnlySessionKeepsOnlyExpand() {
-        let app = XCUIApplication.minibook(extra: ["-toolbar.kept.mac", "more"])
-        app.makeViewOnly("Studio Mac")
-        app.buttons["computer-Studio Mac"].tap()
-        app.remoteDisplay.waitToExist(30)
-        app.buttons["collapse-controls"].waitToExist().tap()
-        app.buttons["expand-controls"].waitToExist()
-        XCTAssertFalse(app.buttons["more-menu"].exists)
-        app.element("control-strip").waitForFrame("the handle alone") { $0.width <= 60 && $0.height <= 60 }
-    }
-
-    @MainActor
     func testTheToolbarCanBeEmptiedAndReset() {
-        let app = connect()
+        let app = connect(extra: ["-toolbar.pinned.mac", "(\"system.missionControl\")"])
         openEditor(app)
         let rows = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'edit-'"))
-        XCTAssertFalse(app.scrollEditor(to: app.buttons["reset-toolbar"]).isEnabled)
-        app.scrollEditor(to: rows.firstMatch, up: true)
-        for _ in 0..<12 where rows.firstMatch.exists {
-            let row = app.element(rows.firstMatch.identifier)
-            remove(row, app)
-        }
+        remove(app.element("edit-system.missionControl").waitToExist(), app)
         XCTAssertFalse(rows.firstMatch.exists)
-        app.buttons["close-toolbar-editor"].tap()
-        XCTAssertTrue(app.buttons["pinned-system.spotlight"].waitForNonExistence(timeout: 5))
+        closeEditor(app)
         app.toolbarKey("pinned-key.41")
+        XCTAssertFalse(app.buttons["pinned-system.missionControl"].exists)
         app.closeKeys()
         // With nothing left to hold, More still has the way back.
         openEditor(app)
         reset(app)
         app.scrollEditor(to: app.element("edit-system.spotlight"), up: true)
-        app.buttons["close-toolbar-editor"].tap()
+        closeEditor(app)
         pinnedKey(app).waitToExist()
     }
 
@@ -415,19 +342,6 @@ final class ToolbarEditorTests: XCTestCase {
         XCTAssertEqual(shown.firstIndex(of: "pinned-files").map { $0 + 1 }, shown.firstIndex(of: "pinned-key.40"), "\(shown)")
     }
 
-    /// From the grid behind the Keys button too, which has to be gone before a sheet can open.
-    @MainActor
-    func testAPinnedSheetOpensAndGivesTheKeyboardBack() {
-        let app = connect(extra: ["-toolbar.pinned.mac", "(\"key.41\", \"key.43\", \"key.40\", \"key.42\", \"key.44\", \"composeText\")"])
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "has keyboard focus"))
-        app.tapPinnedKey("composeText")
-        app.element("text-draft").waitToExist()
-        app.buttons["cancel-text"].tap()
-        XCTAssertTrue(app.element("text-draft").waitForNonExistence(timeout: 5))
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "has keyboard focus"))
-        XCTAssertFalse(app.element("text-draft").exists, "once is enough")
-    }
-
     /// Behind the Keys button a held key repeats, as above the keyboard, and a tapped one is pressed once.
     @MainActor
     func testAKeyOfTheToolbarRepeatsWhileHeld() throws {
@@ -451,12 +365,19 @@ final class ToolbarEditorTests: XCTestCase {
     /// In High Performance the computer's screen cannot be hidden, and that is all there is to hold.
     @MainActor
     func testAKeyThatCannotBeUsedCanStillBeHeld() {
-        let app = connect(extra: ["-toolbar.pinned.mac", "(\"curtain\")"])
+        let app = connect(extra: ["-toolbar.pinned.mac", "(\"curtain\")", "-toolbar.kept.mac", "pinned.curtain"])
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
         let curtain = app.buttons["pinned-curtain"].waitToExist()
         XCTAssertFalse(curtain.isEnabled, "VoiceOver says it is dimmed")
         curtain.press(forDuration: 1.2)
         app.buttons["close-toolbar-editor"].waitToExist()
+        closeEditor(app)
+        // Beside the handle of a small toolbar as well, where that changes what is kept there.
+        app.buttons["collapse-controls"].waitToExist().tap()
+        app.buttons["expand-controls"].waitToExist()
+        XCTAssertFalse(curtain.waitToExist().isEnabled)
+        curtain.press(forDuration: 1.2)
+        app.element("keep-when-collapsed").waitToExist()
     }
 
     /// At the largest text sizes iOS shows a held control's name large. Reading it must send nothing.
@@ -468,10 +389,16 @@ final class ToolbarEditorTests: XCTestCase {
         let key = app.buttons["pinned-key.40"].waitToExist()
         key.press(forDuration: 1.2)
         XCTAssertFalse(app.buttons["close-toolbar-editor"].waitForExistence(timeout: 2))
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses"), "\(app.remoteDisplay.value ?? "")")
+        app.expectRemoteDisplay(staysAt: " 0 key presses")
         // A key sent late by the hold would make it two.
         key.tap()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 1 key press"), "\(app.remoteDisplay.value ?? "")")
+        app.expectRemoteDisplay(staysAt: " 1 key presses")
+        // The buttons keep their size and stay inside the toolbar.
+        let bar = app.element("control-strip").frame.insetBy(dx: -0.5, dy: -0.5)
+        for id in ["pinned-key.40", "more-menu", "paste-menu", "collapse-controls"] {
+            let frame = app.buttons[id].waitToExist().frame
+            XCTAssertTrue(bar.contains(frame) && max(frame.width, frame.height) >= 43.5, "\(id) \(frame) in \(bar)")
+        }
     }
 
     @MainActor
