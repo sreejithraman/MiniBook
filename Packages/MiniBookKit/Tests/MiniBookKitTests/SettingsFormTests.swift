@@ -43,7 +43,7 @@ import Testing
         #expect(preferences.hasDefaultSettings)
         preferences.isFullScreen = true
         preferences.areControlsCollapsed = true
-        preferences.controlStripPosition = ControlStripPosition(edge: .left, fraction: 0.25)
+        preferences.toolbarPlace.position = ControlStripPosition(edge: .left, fraction: 0.25)
         preferences.sidePanelWidth = 320
         preferences.isAudioMuted = true
         preferences.isHDREnabled = false

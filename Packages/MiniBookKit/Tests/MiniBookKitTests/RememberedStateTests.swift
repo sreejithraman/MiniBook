@@ -50,61 +50,19 @@ import Testing
         #expect(next.uiState.deckSurface == nil)
     }
 
-    @Test func onlyTheAttachedAccessoryTakesOverAndPreservesTheSavedCollapseState() throws {
-        let fixture = try Fixture()
-        let model = fixture.makeModel()
-        model.setControlsCollapsed(true)
-        model.setInputPanel(.systemKeyboard)
-        #expect(!model.uiState.usesKeyboardToolbar)
-        model.setKeyboardOverlap(316)
-        #expect(!model.uiState.usesKeyboardToolbar)
-        model.setKeyboardAccessoryVisible(true)
-        #expect(model.uiState.usesKeyboardToolbar)
-        model.setKeyboardOverlap(0)
-        #expect(model.uiState.usesKeyboardToolbar)
-        model.setControlsCollapsed(false)
-        #expect(model.uiState.areControlsCollapsed)
-        model.setKeyboardAccessoryVisible(false)
-        #expect(model.uiState.canCollapseControls)
-        model.setKeyboardAccessoryVisible(true)
-        model.setInputPanel(.hidden)
-        #expect(!model.uiState.usesKeyboardToolbar)
-    }
-
-    @Test func aTrackpadStandsInForTheKeyboardWithoutClosingIt() throws {
-        let model = try Fixture().makeModel()
-        model.setTrackpadInKeyboard(true)
-        #expect(!model.uiState.isTrackpadInKeyboard)
-        model.setInputPanel(.systemKeyboard)
-        model.setKeyboardAccessoryVisible(true)
-        model.setKeyboardOverlap(316)
-        model.setTrackpadInKeyboard(true)
-        #expect(model.uiState.isTrackpadInKeyboard && model.uiState.usesKeyboardToolbar && model.uiState.deckSurface == nil)
-        #expect(model.uiState.bottomObstruction == 316 && model.deckPage == .keyboard && model.visiblePage == .trackpad)
-        // Choosing the keyboard in the switch brings it back, and so does opening it anew.
-        model.setDeckPage(.keyboard)
-        #expect(!model.uiState.isTrackpadInKeyboard && model.uiState.isKeyboardRequested)
-        model.setTrackpadInKeyboard(true)
-        model.setInputPanel(.hidden)
-        model.setInputPanel(.systemKeyboard)
-        #expect(!model.uiState.isTrackpadInKeyboard)
-    }
-
     @Test func passwordEntryProtectsTheHiddenStripFromCommands() async throws {
         let fixture = try Fixture()
         let model = try await fixture.connectedModel()
         defer { model.disconnect() }
         model.setInputPanel(.systemKeyboard)
-        model.setKeyboardAccessoryVisible(true)
         model.setPasswordEntryPresented(true)
-        model.setKeyboardAccessoryVisible(false)
-        #expect(!model.uiState.canCollapseControls)
+        #expect(!model.uiState.canShowDesktopOnly)
         model.setControlsCollapsed(true)
         model.showDesktopOnly()
         #expect(!model.uiState.areControlsCollapsed)
         #expect(model.uiState.isKeyboardRequested)
         model.setPasswordEntryPresented(false)
-        #expect(model.uiState.canCollapseControls)
+        #expect(model.uiState.canShowDesktopOnly)
     }
 
     @Test func onlyTheLaptopPaneUsesTheMacKeyboard() throws {
@@ -132,7 +90,6 @@ import Testing
         first.setInputPanel(.systemKeyboard)
         first.setFullScreen(true)
         first.setControlsCollapsed(true)
-        first.setAccessoryPage(.functionKeys)
         first.setScaleToFit(false)
         first.setInputMode(.trackpad)
 
@@ -140,7 +97,6 @@ import Testing
         #expect(next.uiState.inputPanel == .systemKeyboard)
         #expect(next.uiState.isFullScreen)
         #expect(next.uiState.areControlsCollapsed)
-        #expect(next.uiState.accessoryPage == .functionKeys)
         #expect(next.uiState.zoomMode == .actualSize)
         #expect(next.uiState.inputMode == .trackpad)
     }
@@ -171,14 +127,10 @@ import Testing
         let safe = ViewInsets(top: 24, left: 50, bottom: 110, right: 140)
         func stage(collapsed: Bool) -> ViewportModel {
             model.setControlsCollapsed(collapsed)
-            let strip = ControlStripLayout(bounds: ControlStripLayout.bounds(in: size, safe: safe), position: .init(edge: edge),
-                                           collapsed: model.uiState.areControlsCollapsed, contents: ToolbarContents())
-            let insets = strip.fittedInsets(in: size, preserving: safe)
-            let clear = CGRect(x: insets.controls.left, y: insets.controls.top,
-                               width: size.width - insets.controls.left - insets.controls.right,
-                               height: size.height - insets.controls.top - insets.controls.bottom)
-            #expect(!clear.intersects(strip.frame))
-            model.stageLayoutChanged(size: size, safeArea: insets.picture, deviceScale: 3)
+            let layout = SessionLayout(.init(size: size, safe: safe), panel: nil, position: .init(edge: edge),
+                                       collapsed: model.uiState.areControlsCollapsed, contents: ToolbarContents())
+            #expect(collapsed || !layout.desktop.intersects(layout.bar))
+            model.stageLayoutChanged(size: size, safeArea: layout.insets(in: size), deviceScale: 3)
             return model.uiState.viewport
         }
         let before = stage(collapsed: false)
@@ -202,9 +154,8 @@ import Testing
         defer { model.disconnect() }
         let size = CGSize(width: 390, height: 844)
         func stage(_ edge: DisplayEdge, collapsed: Bool) -> ViewportModel {
-            let strip = ControlStripLayout(bounds: ControlStripLayout.bounds(in: size, safe: .zero), position: .init(edge: edge),
-                                           collapsed: collapsed, contents: ToolbarContents())
-            model.stageLayoutChanged(size: size, safeArea: strip.fittedInsets(in: size, preserving: .zero).picture, deviceScale: 3)
+            let layout = SessionLayout(.init(size: size), panel: nil, position: .init(edge: edge), collapsed: collapsed, contents: ToolbarContents())
+            model.stageLayoutChanged(size: size, safeArea: layout.insets(in: size), deviceScale: 3)
             return model.uiState.viewport
         }
         let before = stage(.left, collapsed: false)
@@ -255,27 +206,17 @@ import Testing
         #expect(model.uiState.viewport.scale == collapsed.fitScale * 1.2)
     }
 
+    /// There is nothing to shrink in a laptop's row, and the choice is kept for afterwards.
     @Test(arguments: [true, false])
-    func theDuoColumnLeavesTheFloatingPreferenceAlone(_ collapsed: Bool) throws {
+    func theLaptopRowLeavesTheCollapsedChoiceAlone(_ collapsed: Bool) throws {
         let fixture = try Fixture()
         let model = fixture.makeModel()
         model.setControlsCollapsed(collapsed)
-        model.setFullScreen(true)
-        let size = CGSize(width: 951, height: 669)
-        model.stageLayoutChanged(size: size, safeArea: .zero, deviceScale: 3, toolbarInColumn: true)
-        model.setInputPanel(.trackpad)
-        #expect(!model.uiState.canCollapseControls)
-        #expect(!SessionCommandCatalog.isAvailable(.collapseControls, in: model.commandContext))
-        model.setControlsCollapsed(!collapsed)
-        model.showDesktopOnly()
-        #expect(model.uiState.inputPanel == .hidden)
-        #expect(model.uiState.areControlsCollapsed == collapsed)
         model.setDeckDocked(true)
-        model.stageLayoutChanged(size: size, safeArea: .zero, deviceScale: 3)
-        #expect(!model.uiState.canCollapseControls)
+        #expect(!model.uiState.canShowDesktopOnly && !SessionCommandCatalog.isAvailable(.collapseControls, in: model.commandContext))
+        model.setControlsCollapsed(!collapsed)
         model.setDeckDocked(false)
-        #expect(model.uiState.canCollapseControls)
-        #expect(model.uiState.areControlsCollapsed == collapsed)
+        #expect(model.uiState.canShowDesktopOnly && model.uiState.areControlsCollapsed == collapsed)
         #expect(SessionPreferences(defaults: fixture.defaults).areControlsCollapsed == collapsed)
     }
 
@@ -318,10 +259,7 @@ import Testing
         let fixture = try Fixture()
         let model = fixture.makeModel()
         model.setInputPanel(.systemKeyboard)
-        model.setKeyboardOverlap(328)
         model.setDeckDocked(true)
-        #expect(model.uiState.bottomObstruction == 0)
-        #expect(model.uiState.viewport.obstructionInsets == .zero)
         // The pane below the fold is always in use: the system keyboard becomes the Mac keyboard.
         #expect(!model.uiState.isKeyboardRequested)
         #expect(model.uiState.inputPanel == .deckKeyboard)
@@ -483,22 +421,22 @@ import Testing
     @Test func anEdgeWithoutAFractionCentresTheToolbar() throws {
         let fixture = try Fixture()
         fixture.defaults.set(DisplayEdge.top.rawValue, forKey: "session.controlsEdge")
-        #expect(fixture.makeModel().uiState.controlStripPosition == ControlStripPosition(edge: .top))
+        #expect(fixture.makeModel().uiState.toolbarPlace.position == ControlStripPosition(edge: .top))
     }
 
     @Test func movingTheHandleSurvivesFoldingAndReconnecting() throws {
         let fixture = try Fixture()
         let model = fixture.makeModel()
-        #expect(model.uiState.controlStripPosition == nil)
+        #expect(model.uiState.toolbarPlace.position == nil)
         model.setControlsCollapsed(true)
         let position = ControlStripPosition(edge: .left, fraction: 0.7)
         model.moveControls(to: position)
         model.setDeckDocked(true)
         model.moveControls(to: ControlStripPosition(edge: .top))
         model.setDeckDocked(false)
-        #expect(model.uiState.controlStripPosition == position)
+        #expect(model.uiState.toolbarPlace.position == position)
         let next = fixture.makeModel()
-        #expect(next.uiState.controlStripPosition == position)
+        #expect(next.uiState.toolbarPlace.position == position)
         #expect(next.uiState.areControlsCollapsed)
     }
 
@@ -529,17 +467,40 @@ import Testing
     @Test func theToolbarsColumnIsRemembered() throws {
         let fixture = try Fixture()
         let model = fixture.makeModel()
-        #expect(model.uiState.isToolbarInColumn)
+        var next: ToolbarPlace { fixture.makeModel().uiState.toolbarPlace }
+        #expect(model.uiState.toolbarPlace == ToolbarPlace())
 
         // Out of the column, back in, and moved while there is none.
         let left = ControlStripPosition(edge: .left)
         model.moveControls(to: left, columnEdge: .right)
-        #expect(!fixture.makeModel().uiState.isToolbarInColumn)
+        #expect(next == ToolbarPlace(position: left, isInColumn: false))
         model.moveControls(to: ControlStripPosition(edge: .right), columnEdge: .right)
-        #expect(fixture.makeModel().uiState.isToolbarInColumn)
-        #expect(fixture.makeModel().uiState.controlStripPosition == left, "its place without the column is kept")
+        #expect(next == ToolbarPlace(position: left), "its place without the column is kept")
         model.moveControls(to: ControlStripPosition(edge: .top))
-        #expect(fixture.makeModel().uiState.isToolbarInColumn)
+        #expect(next.isInColumn && next.position?.edge == .top)
+    }
+
+    /// An iPhone Duo is held in another way while it is shut.
+    @Test func aShutDuoHasAPlaceOfItsOwn() throws {
+        let fixture = try Fixture()
+        let model = fixture.makeModel()
+        let left = ControlStripPosition(edge: .left, fraction: 0.2), top = ControlStripPosition(edge: .top)
+        model.moveControls(to: left, columnEdge: .right, isShut: true)
+        #expect(model.uiState.shutToolbarPlace == ToolbarPlace(position: left, isInColumn: false) && model.uiState.toolbarPlace == ToolbarPlace())
+        model.moveControls(to: top)
+        let next = fixture.makeModel().uiState
+        #expect(next.shutToolbarPlace == ToolbarPlace(position: left, isInColumn: false) && next.toolbarPlace == ToolbarPlace(position: top))
+    }
+
+    /// Before there were two the one place was for both.
+    @Test func anEarlierPlaceIsForTheShutDuoToo() throws {
+        let fixture = try Fixture()
+        #expect(fixture.makeModel().uiState.shutToolbarPlace == ToolbarPlace())
+        fixture.defaults.set(DisplayEdge.left.rawValue, forKey: "session.controlsEdge")
+        fixture.defaults.set(0.25, forKey: "session.controlsFraction")
+        let model = fixture.makeModel()
+        #expect(model.uiState.toolbarPlace.position == ControlStripPosition(edge: .left, fraction: 0.25))
+        #expect(model.uiState.shutToolbarPlace.position == ControlStripPosition(edge: .left, fraction: 0.25))
     }
 
     @Test func muteIsRemembered() throws {

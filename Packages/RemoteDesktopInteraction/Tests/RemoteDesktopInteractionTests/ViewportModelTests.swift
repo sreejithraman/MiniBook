@@ -303,64 +303,6 @@ private func isFinite(_ model: ViewportModel) -> Bool {
     }
 }
 
-@Suite struct ViewportObstructionTests {
-    @Test func keyboardSlidesALetterboxedDesktopUpWithoutRescaling() {
-        var model = viewport(400, 800)
-        model.safeAreaInsets = ViewInsets(top: 100, bottom: 50)
-        #expect(model.contentFrame.minY == 275)
-
-        model.obstructionInsets = ViewInsets(bottom: 300)
-        #expect(model.scale == 0.5)
-        #expect(model.availableRect == ViewRect(x: 0, y: 100, width: 400, height: 400))
-        #expect(model.contentFrame.minY == 150)
-        #expect(!model.isPannable)
-
-        // An obstruction smaller than the safe-area inset changes nothing.
-        model.obstructionInsets = ViewInsets(bottom: 20)
-        #expect(model.contentFrame.minY == 275)
-
-        model.obstructionInsets = .zero
-        #expect(model.contentFrame.minY == 275)
-    }
-
-    @Test func tallKeyboardMakesFitPannableSoTheDockStaysReachable() {
-        var model = viewport(400, 800)
-        model.safeAreaInsets = ViewInsets(top: 100, bottom: 50)
-        model.obstructionInsets = ViewInsets(bottom: 500)   // 200 points left for a 300-point desktop
-        #expect(model.mode == .fit)
-        #expect(model.scale == 0.5)
-        #expect(model.isPannable)
-        #expect(model.contentFrame.minY == 100)   // top of the desktop (menu bar) under the bar's edge
-
-        model.pan(by: ViewVector(dx: 0, dy: -10_000))
-        #expect(model.contentFrame.maxY == 300)   // bottom of the desktop (Dock) just above the keyboard
-        model.pan(by: ViewVector(dx: 0, dy: 10_000))
-        #expect(model.contentFrame.minY == 100)
-
-        // The pointer can be followed under the keyboard.
-        model.reveal(PixelPoint(x: 400, y: 560), margin: 10)
-        #expect(model.viewPoint(for: PixelPoint(x: 400, y: 560)).y == 290)
-
-        model.obstructionInsets = .zero
-        #expect(!model.isPannable)
-        #expect(model.contentFrame.minY == 275)
-    }
-
-    @Test func zoomedContentEdgesReachTheUnobstructedArea() {
-        var model = viewport(400, 800)
-        model.safeAreaInsets = ViewInsets(top: 100, left: 10, bottom: 50, right: 20)
-        model.obstructionInsets = ViewInsets(bottom: 300)
-        model.setScale(2, around: ViewPoint(x: 200, y: 300))
-        let available = model.availableRect
-        #expect(available == ViewRect(x: 10, y: 100, width: 370, height: 400))
-
-        model.pan(by: ViewVector(dx: 1e6, dy: 1e6))
-        #expect(model.contentFrame.minX == available.minX && model.contentFrame.minY == available.minY)
-        model.pan(by: ViewVector(dx: -1e6, dy: -1e6))
-        #expect(approximately(model.contentFrame.maxX, available.maxX) && approximately(model.contentFrame.maxY, available.maxY))
-    }
-}
-
 @Suite struct ViewportResizeTests {
     @Test func resizingTheViewKeepsWhatWasInTheMiddle() {
         var model = viewport(400, 300)
@@ -389,11 +331,11 @@ private func isFinite(_ model: ViewportModel) -> Bool {
         var model = viewport(400, 300)
         model.setScale(1, around: ViewPoint(x: 200, y: 150))
         let origin = model.origin
-        model.obstructionInsets = ViewInsets(bottom: 100)
+        model.safeAreaInsets = ViewInsets(bottom: 100)
         #expect(model.origin == origin)
         model.pan(by: ViewVector(dx: 0, dy: -1e6))
         #expect(model.contentFrame.maxY == 200)
-        model.obstructionInsets = .zero
+        model.safeAreaInsets = .zero
         // The desktop's bottom edge may not float above the view's bottom edge once the keyboard is gone.
         #expect(model.contentFrame.maxY == 300)
     }
@@ -413,9 +355,6 @@ private func isFinite(_ model: ViewportModel) -> Bool {
         var squeezed = viewport(400, 300)
         squeezed.safeAreaInsets = ViewInsets(top: 500, left: 500, bottom: 500, right: 500)
         models.append(squeezed)
-        var covered = viewport(400, 300)
-        covered.obstructionInsets = ViewInsets(bottom: 5000)
-        models.append(covered)
 
         for var model in models {
             #expect(isFinite(model))

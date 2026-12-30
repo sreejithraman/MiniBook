@@ -6,7 +6,7 @@ import RemoteDesktopCore
 import RemoteDesktopInteraction
 import SwiftUI
 
-/// What the input controls show over the desktop for a moment: the four arrows or the next keys for a modifier,
+/// What the input controls show over the desktop for a moment: the next keys for a modifier,
 /// where a zoomed picture is, and that something is being dragged. In the stage's own coordinates.
 struct StageInputOverlay: View {
     let session: SessionModel
@@ -14,18 +14,16 @@ struct StageInputOverlay: View {
 
     var body: some View {
         let suggestions = session.modifierSuggestions
-        let hasPad = session.uiState.isArrowPadShown
         ZStack {
             DragMark(session: session)
             ViewportOverview(session: session).id(ObjectIdentifier(session))
-            if hasPad || !suggestions.isEmpty {
+            if !suggestions.isEmpty {
                 AboveControls(session: session) {
-                    if hasPad { ArrowPad(session: session) } else { SuggestionBar(session: session, suggestions: suggestions) }
+                    SuggestionBar(session: session, suggestions: suggestions)
                 }
                 .transition(.opacity)
             }
         }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: hasPad)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: suggestions)
         .environment(\.sessionAccent, session.accent)
     }

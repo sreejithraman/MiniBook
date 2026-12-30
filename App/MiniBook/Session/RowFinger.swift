@@ -4,7 +4,7 @@
 import SwiftUI
 import UIKit
 
-/// Whether a finger on a sheet's rows drags them. In a phone's sheet a slow drag scrolls a SwiftUI scroll view
+/// Whether a finger on a panel's tiles or rows drags them. A slow drag scrolls a SwiftUI scroll view
 /// without letting go of the button or switch under the finger, which then acts when the finger lifts.
 @MainActor final class RowFinger {
     private var isDown = false
@@ -22,11 +22,11 @@ import UIKit
 }
 
 extension EnvironmentValues {
-    /// Of the sheet that the rows are in, if it watches it.
+    /// Of the panel that the rows are in, if it watches it.
     @Entry var rowFinger: RowFinger?
 }
 
-/// Tells ``RowFinger`` of every touch in the sheet or popover that this is in the background of.
+/// Tells ``RowFinger`` of every touch on what this is in the background of.
 struct RowFingerReader: UIViewRepresentable {
     let finger: RowFinger
 
@@ -40,6 +40,7 @@ struct RowFingerReader: UIViewRepresentable {
         init(finger: RowFinger) {
             watcher = Watcher(finger: finger)
             super.init(frame: .zero)
+            watcher.area = self
             isUserInteractionEnabled = false
         }
 
@@ -63,6 +64,7 @@ struct RowFingerReader: UIViewRepresentable {
     /// It never recognizes anything, so it takes the finger from nobody.
     final class Watcher: UIGestureRecognizer {
         let finger: RowFinger
+        weak var area: UIView?
         /// Where each finger that is down landed. One can rest while another drags.
         private var starts: [UITouch: CGPoint] = [:]
 
@@ -74,8 +76,10 @@ struct RowFingerReader: UIViewRepresentable {
         }
 
         override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-            if starts.isEmpty { finger.land() }
-            for touch in touches { starts[touch] = touch.location(in: nil) }
+            // The view it is on is all of the session.
+            let own = touches.filter { touch in area.map { $0.bounds.contains(touch.location(in: $0)) } ?? false }
+            if starts.isEmpty { if own.isEmpty { return } else { finger.land() } }
+            for touch in own { starts[touch] = touch.location(in: nil) }
         }
 
         // On the screen: the row can go along with the finger.

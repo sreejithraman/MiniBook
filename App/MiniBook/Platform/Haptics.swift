@@ -25,18 +25,6 @@ final class GestureHaptics {
     }
 }
 
-/// The four-way direction key: a tick as an arrow goes down, a lighter one back in the middle. Repeats, and the
-/// finger landing and lifting, are silent.
-@MainActor
-final class DirectionHaptics {
-    private let tick = UISelectionFeedbackGenerator()
-    private let release = UIImpactFeedbackGenerator(style: .light)
-
-    func changed(to direction: DirectionSlide.Direction?) {
-        if direction != nil { tick.selectionChanged() } else { release.impactOccurred(intensity: 0.35) }
-    }
-}
-
 /// One brief local response to a confirmed laptop key. System sounds leave the
 /// session's audio route alone. They are loaded only if the user opts in.
 @MainActor

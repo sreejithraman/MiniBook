@@ -72,16 +72,7 @@ extension EnvironmentValues {
     @Entry var sessionAccent = SessionAccent.neutral
 }
 
-/// Marks a control on the toolbar with a tile like the deck's keys.
-struct ToolbarTile: View {
-    let fill: Color
-
-    var body: some View {
-        RoundedRectangle(cornerRadius: KeyTone.cornerRadius).fill(fill).flatOutline().padding(4)
-    }
-}
-
-/// Under the symbol of a control that is on, beside one that a ``ToolbarTile`` marks as chosen.
+/// Under the symbol of a control that is on.
 struct ToolbarDot: View {
     @Environment(\.sessionAccent) private var accent
 

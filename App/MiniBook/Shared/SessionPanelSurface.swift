@@ -23,3 +23,23 @@ extension View {
         presentationBackground { SessionPanelSurface().environment(\.colorScheme, .dark) }
     }
 }
+
+/// Dark glass over the desktop, or an opaque panel for those who asked for less transparency.
+struct FloatingPanel: ViewModifier {
+    var cornerRadius: CGFloat = 20
+    @Environment(\.accessibilityReduceTransparency) private var isOpaque
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius)
+        Group {
+            if isOpaque {
+                content.background(Color(white: 0.13), in: shape)
+            } else {
+                content.glassEffect(.regular.tint(.black.opacity(0.35)), in: shape)
+            }
+        }
+        .overlay { if isOpaque || contrast == .increased { shape.strokeBorder(.white.opacity(contrast == .increased ? 0.7 : 0.18)).allowsHitTesting(false) } }
+        .environment(\.colorScheme, .dark)
+    }
+}

@@ -20,12 +20,145 @@ import Testing
         try await settle()
         let count = session.receivedInput.count
         model.openMore()
-        #expect(model.controls.isMoreOpen && model.controls.hasFocus && !model.controls.isMoreFromKeysRow)
+        #expect(model.controls.isMoreOpen && model.controls.hasFocus)
         model.controls.closeMore()
         #expect(!model.controls.isMoreOpen && !model.controls.hasFocus)
         try await settle()
         #expect(session.receivedInput.count == count)
         #expect(model.uiState.modifiers.state(of: .option, side: .left) == .oneShot, "it stays for the next key")
+    }
+
+    // MARK: More in the panels' place
+
+    /// What was there is there again: the keyboard, the trackpad or nothing.
+    @Test(arguments: [InputPanel.systemKeyboard, .trackpad, .hidden])
+    func closingMoreBringsBackThePanelItWasIn(_ panel: InputPanel) async throws {
+        let fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        model.setInputPanel(panel)
+        let page = model.deckPage
+        model.setKeyboardHeight(300, in: ViewSize(width: 400, height: 800))
+        model.openMore()
+        #expect(model.shownPage == nil && model.deckPage == page && model.uiState.inputPanel == panel)
+        #expect(!model.uiState.isKeyboardRequested, "the system keyboard makes room")
+        #expect(model.uiState.keyboardHeight == nil)
+        model.controls.escapeLocalPanel()
+        #expect(model.shownPage == page && model.uiState.inputPanel == panel)
+        #expect(model.uiState.isKeyboardRequested == (panel == .systemKeyboard))
+        // It is what the next session opens with, not More.
+        #expect(SessionPreferences(defaults: fixture.defaults).inputPanel == panel)
+    }
+
+    /// Only the system keyboard comes up over it.
+    @Test func moreStaysInSightUntilTheKeyboardCoversIt() async throws {
+        let model = try await Fixture().connectedModel()
+        defer { model.disconnect() }
+        model.setInputPanel(.trackpad)
+        model.openMore()
+        model.controls.closeMore()
+        #expect(!model.uiState.isMoreGivingWay)
+        model.setInputPanel(.systemKeyboard)
+        model.openMore()
+        #expect(!model.uiState.isMoreGivingWay)
+        model.controls.closeMore()
+        #expect(model.uiState.isMoreGivingWay && !model.controls.hasFocus)
+        model.controls.moreGaveWay()
+        #expect(!model.uiState.isMoreGivingWay)
+        // Straight to another panel there is nothing to wait for, unless that is the keyboard.
+        model.openMore()
+        model.setDeckPage(.trackpad)
+        #expect(!model.controls.isMoreOpen && !model.uiState.isMoreGivingWay && model.shownPage == .trackpad)
+        model.openMore()
+        model.setDeckPage(.keyboard)
+        #expect(model.uiState.isMoreGivingWay && model.shownPage == .keyboard)
+        model.setInputPanel(.hidden)
+        #expect(!model.uiState.isMoreGivingWay)
+        model.openMore()
+        model.setInputPanel(.systemKeyboard)
+        #expect(model.uiState.isMoreGivingWay && model.shownPage == .keyboard)
+    }
+
+    /// The button of the panel that took More's place has VoiceOver's focus, also if More came from that panel.
+    @Test func voiceOverGoesBackToMoreOnlyWhereNothingTookItsPlace() async throws {
+        let model = try await Fixture().connectedModel()
+        defer { model.disconnect() }
+        model.setInputPanel(.systemKeyboard)
+        for leave in [{ model.setDeckPage(.keyboard) }, { model.setDeckPage(.trackpad) }, { model.setInputPanel(.hidden) }] {
+            model.openMore()
+            leave()
+            #expect(!model.controls.isMoreOpen && model.controls.moreReturns == 0)
+        }
+        model.openMore()
+        model.controls.escapeLocalPanel()
+        #expect(model.controls.moreReturns == 1)
+        model.controls.closeMore()
+        #expect(model.controls.moreReturns == 1)
+    }
+
+    /// Its field is where More is, and takes the keyboard.
+    @Test func thePasswordFieldTakesMoresPlace() async throws {
+        let model = try await Fixture().connectedModel()
+        defer { model.disconnect() }
+        model.setInputPanel(.systemKeyboard)
+        model.openMore()
+        model.setPasswordEntryPresented(true)
+        #expect(model.uiState.isPasswordEntryPresented && !model.controls.hasFocus && !model.uiState.isMoreGivingWay)
+    }
+
+    @Test func moreIsNotThereAgainAfterReconnecting() async throws {
+        let fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        model.setInputPanel(.systemKeyboard)
+        model.openMore()
+        model.disconnect()
+        try await waitUntil { !model.phase.showsRemoteDisplay }
+        #expect(!model.controls.isMoreOpen && !model.controls.hasFocus && !model.uiState.isMoreGivingWay)
+        model.reconnect()
+        try await waitUntil { model.phase.showsRemoteDisplay }
+        #expect(!model.controls.isMoreOpen && model.shownPage == .keyboard)
+    }
+
+    /// Escape is for what is in front.
+    @Test func escapeLeavesMoreForLast() async throws {
+        let model = try await Fixture().connectedModel()
+        defer { model.disconnect() }
+        model.openMore()
+        model.setShortcutsOpen(true) { model.setShortcutsOpen(false) }
+        model.controls.escapeLocalPanel()
+        #expect(!model.controls.isShortcutsOpen && model.controls.isMoreOpen)
+        model.controls.escapeLocalPanel()
+        #expect(!model.controls.isMoreOpen)
+    }
+
+    /// Also the one that More is in the place of.
+    @Test func choosingAPanelLeavesMoreForIt() async throws {
+        let model = try await Fixture().connectedModel()
+        defer { model.disconnect() }
+        for from in [DeckPage.keyboard, .trackpad] {
+            for to in [DeckPage.keyboard, .trackpad] {
+                model.setDeckPage(from)
+                model.openMore()
+                model.setDeckPage(to)
+                #expect(model.shownPage == to && !model.controls.isMoreOpen, "\(from) \(to)")
+            }
+        }
+    }
+
+    /// Folded or shut, the app may put another panel under it.
+    @Test func moreStaysOpenThroughAFold() async throws {
+        let model = try await Fixture().connectedModel()
+        defer { model.disconnect() }
+        model.setInputPanel(.systemKeyboard)
+        model.openMore()
+        for (isBook, isDocked) in [(true, false), (false, true), (false, false)] {
+            model.setDeckDocked(isDocked)
+            model.setInputContext(isBook: isBook, accessories: [], isDiscovering: false, isDocked: isDocked)
+            #expect(model.controls.isMoreOpen && !model.uiState.isKeyboardRequested)
+        }
+        model.controls.closeMore()
+        #expect(model.shownPage == .keyboard)
     }
 
     /// Its key-up goes to More, so the computer would have it held.
@@ -35,8 +168,8 @@ import Testing
         defer { model.disconnect() }
         let session = try #require(fixture.backend.sessions.first)
         model.keyDown(.leftCommand, source: .hardware)
-        model.openMore(fromKeysRow: true)
-        #expect(model.controls.isMoreFromKeysRow && !model.hasHeldKeys)
+        model.openMore()
+        #expect(!model.hasHeldKeys)
         try await waitUntil { session.receivedInput.compactMap(\.key).last?.phase == .up }
         #expect(session.receivedInput.compactMap(\.key).map(\.key) == [.leftCommand, .leftCommand])
     }
@@ -142,15 +275,15 @@ import Testing
         #expect(keys.map(\.phase) == [.down, .up, .down, .up])
     }
 
-    @Test func moreHasTheConnectionOnlyWhileTheTitleIsHidden() async throws {
+    @Test func moreHasFilesOnlyWhileTheTitleDoesNot() async throws {
         let model = try await Fixture().connectedModel()
         defer { model.disconnect() }
-        func more() -> [SessionCommand] { SessionCommandCatalog.moreMenu(ToolbarPlan(), in: model.commandContext).flatMap(\.commands) }
-        #expect(!more().contains(.connection) && more().contains(.files))
+        func more() -> [SessionCommand] { SessionCommandCatalog.more(ToolbarPlan(), in: model.commandContext) }
+        #expect(more().contains(.files))
         model.controls.titleOffers = [.connection, .files, .view]
         #expect(!more().contains(.files))
         model.controls.isTitleHidden = true
-        #expect(more().contains(.connection) && more().contains(.files))
+        #expect(more().contains(.files) && more().contains(.view) == model.commandContext.capabilities.contains(.displayChoice))
     }
 
     /// One place shows it: Files in the title, or the way to Files that is in reach.
@@ -200,9 +333,4 @@ import Testing
         #expect(one.controls === one.controls && one.controls.isMoreOpen && !other.controls.isMoreOpen)
     }
 
-    @Test func theDesktopsPageLeadsThePanelsAFingerSlidesAlong() async throws {
-        let model = try await Fixture().connectedModel()
-        defer { model.disconnect() }
-        #expect(Set(model.slidePages) == Set(model.deckPages) && Array(model.slidePages.suffix(2)) == [.keyboard, .trackpad])
-    }
 }

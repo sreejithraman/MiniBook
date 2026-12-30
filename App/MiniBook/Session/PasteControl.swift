@@ -2,26 +2,82 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import SwiftUI
+import TipKit
 import UIKit
 import MiniBookKit
 
-/// The toolbar's ways to paste: this device's clipboard, the password the computer was signed in to with,
-/// or another from the system's password picker (``PasswordEntryBar``).
-struct PasteMenu: View {
+/// The toolbar's one Paste. A tap pastes this device's clipboard. Held, it offers the password the computer was signed in to
+/// with too, and another from the system's password picker (``PasswordEntryBar``).
+struct PasteKey: View {
     let session: SessionModel
+    /// Where it is, for its tip.
+    var onMove: (CGRect) -> Void = { _ in }
+    @Environment(\.hasPasteButton) private var hasButton
 
     var body: some View {
         let command = SessionCommand.paste
-        PasteMenuButton(session: session)
+        Color.clear
+            .overlay {
+                if !hasButton {
+                    Image(systemName: command.systemImage ?? "").font(.system(size: PasteButton.symbolSize, weight: .medium))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .overlay(alignment: .bottomTrailing) { HoldMark().environment(\.layoutDirection, .leftToRight) }
+                }
+            }
             .controlStripTarget()
+            .anchorPreference(key: PastePlace.self, value: .bounds) { $0 }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: ControlStrip.stage) } action: { onMove($0) }
+            .accessibilityElement()
+            .accessibilityAddTraits(.isButton)
+            .accessibilityLabel(command.title)
+            .accessibilityHint("Pastes this device’s clipboard. Hold for passwords.")
+            .accessibilityAction { session.pasteDeviceClipboard() }
+            .accessibilityActions {
+                if session.hasLoginPassword { Button("Login Password") { session.pasteLoginPassword() } }
+                Button("Password…") { session.setPasswordEntryPresented(true) }
+            }
             .accessibilityShowsLargeContentViewer { Label(command.title, systemImage: command.systemImage ?? "") }
+            .accessibilityIdentifier("paste-menu")
+    }
+}
+
+private struct PastePlace: PreferenceKey {
+    static var defaultValue: Anchor<CGRect>? { nil }
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) { value = value ?? nextValue() }
+}
+
+extension EnvironmentValues {
+    /// ``PasteKey`` only has a picture of the button otherwise.
+    @Entry fileprivate var hasPasteButton = true
+}
+
+extension View {
+    /// What is pressed at ``PasteKey``. A menu grows out of the glass around its button, which would be all of the toolbar,
+    /// so the button is over the glass and not in it.
+    /// - Parameter isShown: Not while the toolbar is dragged, as it would not fade and turn with the rest.
+    func pasteButton(of session: SessionModel, isShown: Bool = true) -> some View {
+        environment(\.hasPasteButton, isShown).overlayPreferenceValue(PastePlace.self) { place in
+            GeometryReader { proxy in
+                if let place, isShown {
+                    let frame = proxy[place]
+                    PasteButton(session: session)
+                        .frame(width: frame.width, height: frame.height)
+                        .takesInput(of: session)
+                        .position(x: frame.midX, y: frame.midY)
+                }
+            }
+            // The place is from the left, and `position` would count from the right.
+            .environment(\.layoutDirection, .leftToRight)
+            .accessibilityHidden(true)
+        }
     }
 }
 
 /// UIKit's button, which asks what is in its menu each time it opens. SwiftUI's `Menu` keeps what it first
 /// showed, and with clipboard sharing off nothing says that there is something else on the clipboard.
-private struct PasteMenuButton: UIViewRepresentable {
+private struct PasteButton: UIViewRepresentable {
     let session: SessionModel
+    static let symbolSize: CGFloat = 17
 
     /// The button outlives a change of session, which must not leave the other one's password in its menu.
     @MainActor final class Coordinator {
@@ -34,20 +90,25 @@ private struct PasteMenuButton: UIViewRepresentable {
         let command = SessionCommand.paste
         var configuration = UIButton.Configuration.plain()
         configuration.contentInsets = .zero
-        // A tall symbol: at the 19 points of ``ControlStripGlyph`` it stands out from the others.
-        configuration.image = UIImage(systemName: command.systemImage ?? "",
-                                      withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .medium))
+        // A tall symbol: at the 19 points of ``ControlStripGlyph`` it stands out from the others. A fixed size, which the
+        // button does not scale.
+        let size = UIImage.SymbolConfiguration(pointSize: Self.symbolSize, weight: .medium, scale: .medium)
+        configuration.image = UIImage(systemName: command.systemImage ?? "", withConfiguration: size)
+        configuration.preferredSymbolConfigurationForImage = size
         // The toolbar dims it itself.
         configuration.imageColorTransformer = UIConfigurationColorTransformer { _ in .label }
-        let button = UIButton(configuration: configuration)
+        let button = UIButton(configuration: configuration, primaryAction: UIAction { [coordinator = context.coordinator] _ in
+            coordinator.session?.pasteDeviceClipboard()
+        })
+        // In the button, so that it goes with it as the menu opens.
+        let mark = CAShapeLayer()
+        mark.path = HoldMark.path.applying(CGAffineTransform(translationX: ToolbarPlan.button - 14, y: ToolbarPlan.button - 14)).cgPath
+        mark.fillColor = UIColor.white.cgColor
+        button.layer.addSublayer(mark)
         button.configurationUpdateHandler = { $0.alpha = $0.isHighlighted ? 0.6 : 1 }
-        button.showsMenuAsPrimaryAction = true
         button.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [coordinator = context.coordinator] completion in
             completion(coordinator.session.map(Self.choices) ?? [])
         }])
-        button.accessibilityLabel = command.title
-        button.accessibilityHint = String(localized: "Pastes this device’s clipboard or a password")
-        button.accessibilityIdentifier = "paste-menu"
         return button
     }
 
@@ -57,7 +118,7 @@ private struct PasteMenuButton: UIViewRepresentable {
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: UIButton, context: Context) -> CGSize? {
-        proposal.replacingUnspecifiedDimensions(by: CGSize(width: ToolbarPlan.button, height: ToolbarPlan.button))
+        CGSize(width: ToolbarPlan.button, height: ToolbarPlan.button)
     }
 
     /// One that cannot be used says why.
@@ -83,48 +144,27 @@ private struct PasteMenuButton: UIViewRepresentable {
     }
 }
 
-/// Passwords are typed, and go on no clipboard, so they can be pasted in every clipboard mode. In More
-/// above the keyboard, which has the clipboard beside it.
-struct PastePasswordActions: View {
-    let session: SessionModel
+/// iOS asks about each new copy until its setting for the app says otherwise, which it has only once it has asked.
+struct PasteSettingTip: Tip {
+    @Parameter static var hasBeenAsked: Bool = false
 
-    var body: some View {
-        let hasLogin = session.hasLoginPassword
-        Button { session.pasteLoginPassword() } label: {
-            // A menu shows the second text as a subtitle, though not one inside a `Label`.
-            Text("Login Password")
-            if !hasLogin { Text("Not available in this session") }
-            Image(systemName: "person.badge.key")
+    var title: Text { Text("Paste without being asked") }
+    var message: Text? { Text("In Settings, set Paste from Other Apps to Allow.") }
+    var actions: [Action] {
+        Action(title: String(localized: "Open Settings")) {
+            invalidate(reason: .actionPerformed)
+            UIApplication.shared.openAppSettings()
         }
-        .disabled(!hasLogin)
-        .accessibilityIdentifier("paste-login-password")
-        Button("Password…", systemImage: "key") { session.setPasswordEntryPresented(true) }
-            .accessibilityIdentifier("paste-password")
+    }
+
+    var rules: [Rule] {
+        #Rule(Self.$hasBeenAsked) { $0 }
     }
 }
 
-/// Sends this device's clipboard to the remote computer and pastes it there, in one press, from the
-/// bar above the keyboard. It is the system's control, which gets the clipboard without iOS asking
-/// "Allow Paste?". With clipboard sharing off it types the text instead.
-struct SessionPasteControl: View {
-    let session: SessionModel
-
-    var body: some View {
-        // Give each copy its own button. Its callback can arrive after the next copy has
-        // appeared, so capture the count here and never acknowledge a newer one on delivery.
-        let offeredCount = UIPasteboard.general.changeCount
-        // Read for the view to follow it: nothing else here says that there is a new copy.
-        let _ = session.clipboard.hasUnsentChange
-        PasteButton(payloadType: String.self) { strings in
-            let count = UIPasteboard.general.changeCount
-            session.paste(strings.joined(separator: "\n"), changeCount: count == offeredCount ? count : nil)
-        }
-        .id(offeredCount)
-        .labelStyle(.iconOnly)
-        .buttonBorderShape(.roundedRectangle(radius: 6))
-        .tint(Color(uiColor: .systemGray))
-        .frame(height: 36)
-        .accessibilityIdentifier("accessory-paste")
+extension UIApplication {
+    func openAppSettings() {
+        if let url = URL(string: Self.openSettingsURLString) { open(url) }
     }
 }
 
@@ -134,9 +174,15 @@ extension SessionModel {
     @discardableResult
     func pasteDeviceClipboard() -> CommandResult {
         paste {
-            let count = UIPasteboard.general.changeCount
-            guard UIPasteboard.general.hasStrings, let text = UIPasteboard.general.string else { return nil }
-            return (text, UIPasteboard.general.changeCount == count ? count : nil)
+            let pasteboard = UIPasteboard.general, count = pasteboard.changeCount
+            guard pasteboard.hasStrings else { return nil }
+            // Nothing says what the setting is, but only a person takes this long to answer.
+            let start = ContinuousClock.now
+            let text = pasteboard.string
+            let wasAsked = start.duration(to: .now) > .milliseconds(400)
+            if text == nil, !wasAsked { reportPasteIsOff() }
+            if text != nil, wasAsked { PasteSettingTip.hasBeenAsked = true }
+            return text.map { ($0, pasteboard.changeCount == count ? count : nil) }
         }
     }
 }

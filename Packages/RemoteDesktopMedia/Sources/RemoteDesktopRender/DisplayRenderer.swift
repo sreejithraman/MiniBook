@@ -48,6 +48,7 @@ public final class DisplayRenderer: Sendable {
         var frameTap: (@Sendable (DisplayFrame) -> Void)?
         /// Set by ``suspendDrawing()``: nothing reaches the GPU until ``resumeDrawing()``.
         var isDrawingSuspended = false
+        var isAmbientRefreshScheduled = false
     }
 
     /// `@unchecked Sendable`: the layer is handed out on the main actor only, and besides that the
@@ -157,6 +158,16 @@ public final class DisplayRenderer: Sendable {
         if changed { setNeedsRender() }
     }
 
+    /// Fills the area the display does not cover with a blurred, darkened copy of it, made again at most once a second. Off by default.
+    public func setAmbientFill(_ isOn: Bool) {
+        let changed = state.withLock { state in
+            guard state.inputs.hasAmbientFill != isOn else { return false }
+            state.inputs.hasAmbientFill = isOn
+            return true
+        }
+        if changed { setNeedsRender() }
+    }
+
     /// Draws again with the current state. Needed only when something outside the renderer's
     /// knowledge changed, such as the layer returning to the screen.
     public func setNeedsRender() {
@@ -178,7 +189,18 @@ public final class DisplayRenderer: Sendable {
             guard let inputs else { return }
             coreBox.core.render(inputs, to: layerBox.layer)
             let path = coreBox.core.texturePath
-            self.state.withLock { $0.texturePath = path }
+            let refreshesAmbient = coreBox.core.isAmbientStale
+            let isScheduled = self.state.withLock { state in
+                state.texturePath = path
+                defer { if refreshesAmbient { state.isAmbientRefreshScheduled = true } }
+                return state.isAmbientRefreshScheduled
+            }
+            // The picture may have come to rest before the fill caught up with it.
+            guard refreshesAmbient, !isScheduled else { return }
+            self.queue.asyncAfter(deadline: .now() + RenderCore.ambientInterval) { [weak self] in
+                self?.state.withLock { $0.isAmbientRefreshScheduled = false }
+                self?.setNeedsRender()
+            }
         }
     }
 

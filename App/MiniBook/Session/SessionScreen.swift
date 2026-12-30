@@ -36,6 +36,9 @@ struct SessionScreen: View {
     /// In landscape on a phone, showing the title and an input panel at once leaves very
     /// little height for the Mac. The title returns as soon as the panel closes.
     private var hidesTitleBar: Bool { session.hidesTitleBar(isCompactHeight: verticalSizeClass == .compact) }
+    /// Beside an iPhone Duo's column the title is all there is, and a navigation bar would lie over the column
+    /// and take the touches meant for the toolbar there.
+    private var showsTitleAlone: Bool { showsRemoteDisplay && session.controls.isTitleInColumn && !hidesTitleBar }
     private var showsPanelsAsSheets: Bool {
         textSize.isAccessibilitySize && (horizontalSizeClass == .compact || verticalSizeClass == .compact)
     }
@@ -47,6 +50,9 @@ struct SessionScreen: View {
     var body: some View {
         NavigationStack {
             content
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    if showsTitleAlone { title.frame(maxWidth: .infinity).frame(height: 54) }
+                }
                 .overlay {
                     if titlePanels.isPresented, showsRemoteDisplay {
                         TitlePanelShield { titlePanels.dismiss() }.ignoresSafeArea()
@@ -55,7 +61,7 @@ struct SessionScreen: View {
                 .navigationTitle(session.title)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { toolbar }
-                .toolbarVisibility(hidesTitleBar ? .hidden : .automatic, for: .navigationBar)
+                .toolbarVisibility(hidesTitleBar || showsTitleAlone ? .hidden : .automatic, for: .navigationBar)
                 // The remote display's letterbox is black in either appearance; bars must read on it.
                 .toolbarColorScheme(showsRemoteDisplay ? .dark : nil, for: .navigationBar)
         }
@@ -135,6 +141,7 @@ struct SessionScreen: View {
         .onDisappear {
             UIApplication.shared.isIdleTimerDisabled = false
             session.setLocalPanelOpen(false)
+            session.controls.dropMore()
             // The session stays open behind the library: nothing may stay pressed meanwhile. (App
             // lifecycle events reach every session from `SessionLifecycle`.)
             session.releaseAllInput()
@@ -154,7 +161,7 @@ struct SessionScreen: View {
         case .failed(let failure):
             FailureView(session: session, failure: failure)
         case .connected, .reconnecting, .ended:
-            SessionArrangement(foldOverride: launchOptions.foldOverride, onPoseChange: { session.setDeckDocked($0 == .docked) }) {
+            SessionArrangement(foldOverride: launchOptions.foldOverride, onPoseChange: { session.setDeckDocked($0 == .docked) }, isFullScreen: ownsTheScreen) {
                 RemoteDisplayStage(session: session)
             } deck: {
                 InputDeck(session: session)
@@ -166,21 +173,28 @@ struct SessionScreen: View {
 
     // MARK: Title bar
 
+    private var title: some View {
+        SessionTitle(session: session) { openPanel(.connection) }
+            .titlePanel(.connection, in: $titlePanels, isSheet: showsPanelsAsSheets, taps: titlePanelTaps, onSwitch: openPanel, onClose: panelClosed) { panel(.connection) }
+    }
+
     @ToolbarContentBuilder
     private var titleBar: some ToolbarContent {
-        if session.offersDisplays {
+        let hasButtons = !session.controls.isTitleInColumn
+        if session.offersDisplays, hasButtons {
             ToolbarItem(placement: .topBarLeading) {
                 DisplaysTitleButton(session: session) { openPanel(.displays) }
                     .titlePanel(.displays, in: $titlePanels, isSheet: showsPanelsAsSheets, taps: titlePanelTaps, onSwitch: openPanel, onClose: panelClosed) { panel(.displays) }
             }
         }
-        ToolbarItem(placement: .principal) {
-            SessionTitle(session: session) { openPanel(.connection) }
-                .titlePanel(.connection, in: $titlePanels, isSheet: showsPanelsAsSheets, taps: titlePanelTaps, onSwitch: openPanel, onClose: panelClosed) { panel(.connection) }
+        if hasButtons {
+            ToolbarItem(placement: .principal) { title }
         }
-        ToolbarItem(placement: .topBarTrailing) {
-            FilesTitleButton(session: session) { openPanel(.files) }
-                .titlePanel(.files, in: $titlePanels, isSheet: showsPanelsAsSheets, taps: titlePanelTaps, onSwitch: openPanel, onClose: panelClosed) { panel(.files) }
+        if hasButtons {
+            ToolbarItem(placement: .topBarTrailing) {
+                FilesTitleButton(session: session) { openPanel(.files) }
+                    .titlePanel(.files, in: $titlePanels, isSheet: showsPanelsAsSheets, taps: titlePanelTaps, onSwitch: openPanel, onClose: panelClosed) { panel(.files) }
+            }
         }
     }
 
@@ -246,7 +260,8 @@ struct SessionScreen: View {
     private var toolbar: some ToolbarContent {
         if showsRemoteDisplay { titleBar }
         if session.phase == .connected {
-            if session.computer.isDemo {
+            // More has both too.
+            if session.computer.isDemo, !session.controls.isTitleInColumn {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("Done") { session.disconnect() }
                         .accessibilityHint("Returns to Computers")

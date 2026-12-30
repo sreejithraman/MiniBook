@@ -36,11 +36,10 @@ public struct ViewportModel: Sendable, Hashable, Codable {
         var contentSize: PixelSize
         var deviceScale: Double
         var safeAreaInsets = ViewInsets.zero
-        var obstructionInsets = ViewInsets.zero
 
         var bounds: ViewRect { ViewRect(size: viewSize.isEmpty ? .zero : viewSize) }
         var safeRect: ViewRect { bounds.inset(by: safeAreaInsets) }
-        var availableRect: ViewRect { bounds.inset(by: safeAreaInsets.union(obstructionInsets)) }
+        var availableRect: ViewRect { safeRect }
 
         var contentWidth: Double { Double(max(contentSize.width, 0)) }
         var contentHeight: Double { Double(max(contentSize.height, 0)) }
@@ -85,13 +84,6 @@ public struct ViewportModel: Sendable, Hashable, Codable {
     public var safeAreaInsets: ViewInsets {
         get { inputs.safeAreaInsets }
         set { update(recentres: false) { $0.safeAreaInsets = newValue } }
-    }
-
-    /// Things that cover the view temporarily, such as the software keyboard. Never changes the
-    /// scale; only where the content may sit.
-    public var obstructionInsets: ViewInsets {
-        get { inputs.obstructionInsets }
-        set { update(recentres: false) { $0.obstructionInsets = newValue } }
     }
 
     // MARK: State
@@ -252,6 +244,20 @@ public struct ViewportModel: Sendable, Hashable, Codable {
             delta.dy = available.maxY - insetY - position.y
         }
         return pan(by: delta)
+    }
+
+    /// What to show on the way here from `start`, with this share of the way left. Only the ends are clamped.
+    public func approached(from start: ViewportModel, left: Double) -> ViewportModel {
+        func between(_ end: Double, _ start: Double) -> Double { end + (start - end) * left }
+        let (end, begin) = (safeAreaInsets, start.safeAreaInsets)
+        var model = self
+        model.inputs.safeAreaInsets = ViewInsets(
+            top: between(end.top, begin.top), left: between(end.left, begin.left),
+            bottom: between(end.bottom, begin.bottom), right: between(end.right, begin.right)
+        )
+        model.scale = between(scale, start.scale)
+        model.origin = ViewPoint(x: between(origin.x, start.origin.x), y: between(origin.y, start.origin.y))
+        return model
     }
 
     /// How fast the content should move, in points per second, while something is being dragged at

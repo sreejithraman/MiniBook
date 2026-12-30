@@ -257,7 +257,7 @@ extension SessionCommandCatalog {
 
     private static func tray(for desktop: DesktopKind, remoteActions: [RemoteAction]) -> [SessionCommandGroup] {
         func group(_ id: SessionCommandGroup.ID, _ title: String, _ commands: [SessionCommand]) -> SessionCommandGroup {
-            SessionCommandGroup(id: id, kind: .section(title), commands: commands)
+            SessionCommandGroup(id: id, title: title, commands: commands)
         }
         var groups = [group(.keys, String(localized: "Keys", bundle: #bundle), trayKeys.map(SessionCommand.key))]
         if desktop == .omarchy {

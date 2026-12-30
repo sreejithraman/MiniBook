@@ -9,11 +9,18 @@ import SwiftUI
 /// count theirs in dots.
 struct WorkspaceStrip: View {
     let session: SessionModel
+    /// With Escape, where it has the place of the keyboard's own top row.
+    var hasKeys = true
     private var settings = LaptopKeyboardSettings()
     @State private var presses = 0
     @Namespace private var places
     @Environment(\.sessionAccent) private var accent
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(session: SessionModel, hasKeys: Bool = true) {
+        self.session = session
+        self.hasKeys = hasKeys
+    }
 
     static let height: CGFloat = 44
     private static let spacing: CGFloat = 4
@@ -24,7 +31,7 @@ struct WorkspaceStrip: View {
     var body: some View {
         let context = session.commandContext
         HStack(spacing: Self.spacing) {
-            ForEach(SessionCommandCatalog.workspaceStripLeading(in: context), id: \.self) { command in
+            ForEach(hasKeys ? SessionCommandCatalog.workspaceStripLeading(in: context) : [], id: \.self) { command in
                 Button { act { session.run(command) } } label: {
                     Text(command.keyCap ?? command.title).font(.system(.footnote, design: .rounded))
                 }

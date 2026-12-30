@@ -139,15 +139,12 @@ final class SessionFlowTests: XCTestCase {
 
         // Turned off in More, the display goes back to SDR, and the details say so.
         closeDetails()
-        app.buttons["more-menu"].waitToExist().tap()
-        let toggle = app.switches["high-dynamic-range"].waitToExist()
-        let exit = app.buttons["disconnect"].waitToExist()
-        app.moreRow(toggle)
-        XCTAssertEqual(toggle.value as? String, "1")
-        flip(toggle)
-        XCTAssertTrue(toggle.waitForValue("0"), "\(toggle.value ?? "")")
-        app.buttons["close-more"].tap()
-        XCTAssertTrue(exit.waitForNonExistence(timeout: 5))
+        app.openMoreRows()
+        let toggle = app.element("high-dynamic-range")
+        XCTAssertTrue(app.moreRow(toggle).isSelected)
+        app.tapMoreRow(toggle)
+        XCTAssertTrue(toggle.wait(for: \.isSelected, toEqual: false, timeout: 5))
+        app.closeMore()
         assertDisplay(isHDR: false, "turned off")
     }
 
@@ -323,48 +320,39 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertFalse(app.secureTextFields["prompt-password"].exists)
     }
 
+    /// What was on screen as one session ended is there in the next.
     @MainActor
     func testKeyboardControlFullScreenAndStripCarryOverToTheNextSession() {
         let app = XCUIApplication.minibook(autoConnect: true)
         app.remoteDisplay.waitToExist()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
-
-        let control = app.buttons["show-system-keyboard"].waitToExist()
-        XCTAssertFalse(control.isSelected)
-        XCTAssertFalse(app.buttons["show-trackpad"].isSelected)
-        control.press(forDuration: 0.4, thenDragTo: app.buttons["show-trackpad"])
-        app.element("deck-trackpad").waitToExist()
-        XCTAssertTrue(app.buttons["show-trackpad"].isSelected)
-        control.tap()
+        XCTAssertFalse(app.isOpen(.keyboard) || app.isOpen(.trackpad))
+        app.showInputPanel("Trackpad")
+        app.showInputPanel("System Keyboard")
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
-        app.element("keyboard-accessory").waitToExist()
-        XCTAssertFalse(app.element("mac-keyboard").exists)
-        XCTAssertTrue(app.element("control-strip").waitForNonExistence(timeout: 5))
+        XCTAssertFalse(app.element("mac-keyboard").exists || app.element("deck-trackpad").exists)
         XCTAssertTrue(app.buttons["more-menu"].isHittable)
         app.showInputPanel("Hidden")
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 10))
 
         app.enterFullScreen()
-        app.floatToolbarIfInColumn()
         app.buttons["collapse-controls"].tap()
         let handle = app.buttons["expand-controls"].waitToExist()
-        XCTAssertTrue(control.isHittable)
-        XCTAssertFalse(app.buttons["show-trackpad"].exists)
-        control.tap()
-        app.element("keyboard-accessory").waitToExist()
-        XCTAssertTrue(handle.waitForNonExistence(timeout: 5))
-        app.showInputPanel("Hidden")
+        // Small, it has the panels' button, and stays small under an open panel.
+        app.showInputPanel("System Keyboard")
+        XCTAssertTrue(handle.exists)
+        // More opens from the whole toolbar, and stays open as it is made small again.
+        app.openMoreRows()
+        app.buttons["collapse-controls"].tap()
         handle.waitToExist()
-        control.tap()
-        app.buttons["accessory-dismiss"].waitToExist()
-        app.disconnectSession()
+        app.buttons["disconnect"].tap()
 
         app.buttons["computer-Studio Mac"].waitToExist().tap()
         app.remoteDisplay.waitToExist()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+        handle.waitToExist()
         app.showInputPanel("Hidden")
-        app.showControls()
         XCTAssertFalse(app.sessionTitle.exists, "still in full screen")
         app.exitFullScreen()
         app.sessionTitle.waitToExist()
@@ -397,15 +385,15 @@ final class SessionFlowTests: XCTestCase {
         app.closeMore()
         app.buttons["gesture-guide"].waitToExist().tap()
         app.buttons["close-guide"].waitToExist().tap()
-        app.buttons["quick-compose"].waitToExist()
         app.element("deck-trackpad").waitToExist().tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 clicks"))
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 of 4 complete"))
-        app.buttons["quick-editing.copy"].waitToExist().tap()
+        app.tapPinnedKey("editing.copy")
+        app.closeKeys()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "2 key presses"))
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "2 of 4 complete"))
-        app.buttons["show-system-keyboard"].waitToExist().tap()
-        app.element("keyboard-accessory").waitToExist()
+        app.press(.keyboard)
+        XCTAssertTrue(app.wait(5) { app.isOpen(.keyboard) })
         app.typeText("hello")
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “hello”"))
         app.buttons["finish-demo"].waitToExist().tap()
@@ -430,7 +418,7 @@ final class SessionFlowTests: XCTestCase {
     func testTheZoomControlSlidesAndATapGoesThereAndBackWithoutClicking() throws {
         let app = XCUIApplication.minibook(autoConnect: true)
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
-        app.buttons["show-trackpad"].waitToExist().tap()
+        app.press(.trackpad)
         app.element("deck-trackpad").waitToExist()
         let zoom = app.element("zoom")
         guard zoom.waitForExistence(timeout: 5) else {
@@ -470,162 +458,75 @@ final class SessionFlowTests: XCTestCase {
     }
 
     @MainActor
-    func testTheKeyboardRowSwapsTheKeyboardForATrackpadInItsPlace() {
+    func testSwitchingPanelsLeavesTheToolbarWhereItIs() {
         let app = XCUIApplication.minibook(autoConnect: true)
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
         app.showInputPanel("System Keyboard")
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
-        let row = app.element("keyboard-accessory").waitToExist()
-        let place = row.frame
-        let button = row.buttons["show-trackpad"].waitToExist()
-        button.tap()
+        XCTAssertTrue(app.keyboards.keys["q"].waitForExistence(timeout: 10))
+        let strip = app.element("control-strip"), place = strip.frame
+        app.showInputPanel("Trackpad")
         let trackpad = app.element("deck-trackpad").waitToExist()
-        XCTAssertFalse(app.keyboards.keys["q"].exists)
-        XCTAssertEqual(row.frame.minY, place.minY, accuracy: 1, "The row stays where it is")
-        XCTAssertGreaterThanOrEqual(trackpad.frame.minY, row.frame.maxY - 1)
+        XCTAssertTrue(app.keyboards.keys["q"].waitForNonExistence(timeout: 5))
+        XCTAssertEqual(strip.frame, place)
         // Both the trackpad and the desktop take a tap as always.
         trackpad.tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 clicks"))
-        app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.42)).tap()
+        app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.3)).tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "2 clicks"))
         XCTAssertTrue(trackpad.exists)
-        // A phone's own row of keys goes with the keyboard, but for Shift and Paste. A bar that has the keys itself keeps them.
-        let escape = app.element("key-Escape"), hasRowOfKeys = app.element("shared-paste").exists
-        if hasRowOfKeys {
-            XCTAssertTrue(app.element("modifier-shift").exists)
-            XCTAssertFalse(escape.exists)
-        } else {
-            escape.waitToExist().tap()
-            XCTAssertTrue(app.waitForRemoteDisplay(containing: " 1 key presses"))
-        }
-        // The keyboard comes back to type on.
-        row.buttons["show-system-keyboard"].tap()
-        XCTAssertTrue(app.keyboards.keys["q"].waitForExistence(timeout: 5))
-        if hasRowOfKeys {
-            XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses"))
-            escape.waitToExist().tap()
-        }
+        app.toolbarKey("pinned-key.41").tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: " 1 key presses"))
-        XCTAssertEqual(row.frame.minY, place.minY, accuracy: 1)
+        app.closeKeys()
+        app.showInputPanel("Desktop")
+        XCTAssertEqual(strip.frame, place)
+        app.showInputPanel("System Keyboard")
+        XCTAssertTrue(app.keyboards.keys["q"].waitForExistence(timeout: 5))
+        XCTAssertEqual(strip.frame, place)
         app.typeText("ok")
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “ok”"))
-        // Slid to, the keyboard and the trackpad are swapped as by a tap.
-        app.slideKeyboardRow(to: .trackpad)
-        trackpad.waitToExist()
-        XCTAssertEqual(row.frame.minY, place.minY, accuracy: 1)
-        app.slideKeyboardRow(to: .keyboard)
-        XCTAssertTrue(app.keyboards.keys["q"].waitForExistence(timeout: 5))
-        app.slideKeyboardRow(to: .trackpad)
-        trackpad.waitToExist()
-        app.buttons["accessory-dismiss"].tap()
-        XCTAssertTrue(row.waitForNonExistence(timeout: 5))
+        app.showInputPanel("Hidden")
         XCTAssertFalse(trackpad.exists)
     }
 
+    /// Paste and the grid of keys open over the keyboard without closing it, so the toolbar does not move. More has
+    /// the keyboard's place, and closing it brings back both.
     @MainActor
-    func testHoldingTheKeyboardRowsButtonGoesToTheMap() {
-        let app = XCUIApplication.minibook(scenario: "omarchy", autoConnect: true)
-        let keyboard = app.buttons["show-system-keyboard"].waitToExist(30)
-        // Held, the switch goes on to the desktop's page. The finger takes the panel it lifts from.
-        let start = keyboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        start.press(forDuration: 0.6, thenDragTo: start.withOffset(CGVector(dx: -keyboard.frame.width, dy: 0)), withVelocity: .slow,
-                    thenHoldForDuration: 0.2)
-        let map = app.element("workspace-map").waitToExist()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses, 0 clicks"), "\(app.remoteDisplay.value ?? "")")
-        app.buttons["hide-panel"].waitToExist().tap()
-        XCTAssertTrue(map.waitForNonExistence(timeout: 5))
-        keyboard.tap()
-        let row = app.element("keyboard-accessory").waitToExist()
-        let button = row.buttons["show-trackpad"].waitToExist()
-        button.tap()
-        // Whoever used the map last is told of the way back to it.
-        // The slide on the toolbar did not count as having found the row's.
-        app.staticTexts["Slide to Workspaces"].waitToExist()
-        checkTheRowsSlide(app)
-        checkTheTipIsGone("Slide to Workspaces", app)
-    }
-
-    @MainActor
-    func testSlidingToTheAppsFromTheKeyboardRowIsTaughtOnce() {
+    func testMenusOverTheKeyboardLeaveTheToolbarAndMoreBringsItBack() {
         let app = XCUIApplication.minibook(autoConnect: true)
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
-        app.element("desktop-zone").waitToExist().tap()
-        let apps = app.element("mac-apps").waitToExist()
-        app.buttons["hide-panel"].waitToExist().tap()
-        XCTAssertTrue(apps.waitForNonExistence(timeout: 5))
-        app.buttons["show-system-keyboard"].tap()
-        app.element("keyboard-accessory").buttons["show-trackpad"].waitToExist().tap()
-        let tip = app.staticTexts["Slide to Apps"]
-            .waitToExist(in: app, orNote: ["keyboard-accessory", "show-system-keyboard", "show-trackpad", "deck-trackpad", "mac-apps", "accessory-dismiss"])
-        app.slideKeyboardRow(to: .desktop, isCancelled: true)
-        XCTAssertFalse(apps.waitForExistence(timeout: 2), "called off")
-        XCTAssertTrue(tip.exists, "a slide that was called off teaches nothing")
-        app.slideKeyboardRow(to: .desktop)
-        apps.waitToExist()
-        app.buttons["hide-panel"].waitToExist().tap()
-        XCTAssertTrue(apps.waitForNonExistence(timeout: 5))
-        app.buttons["show-system-keyboard"].tap()
-        checkTheTipIsGone("Slide to Apps", app)
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses, 0 clicks"), "\(app.remoteDisplay.value ?? "")")
-    }
-
-    /// Back on the trackpad in the keyboard's place, in the same session.
-    @MainActor
-    private func checkTheTipIsGone(_ title: String, _ app: XCUIApplication) {
-        let row = app.element("keyboard-accessory")
-        if !row.exists {
-            app.buttons["hide-panel"].waitToExist().tap()
-            app.buttons["show-system-keyboard"].waitToExist().tap()
+        app.showInputPanel("System Keyboard")
+        let key = app.keyboards.keys["q"]
+        XCTAssertTrue(key.waitForExistence(timeout: 10))
+        let strip = app.element("control-strip"), place = strip.frame
+        func check(_ name: String) {
+            // Longer than the keyboard takes to leave.
+            for _ in 0..<5 {
+                XCTAssertEqual(strip.frame, place, name)
+                XCTAssertTrue(key.exists && app.isOpen(.keyboard), name)
+                Thread.sleep(forTimeInterval: 0.15)
+            }
         }
-        row.waitToExist().buttons["show-trackpad"].waitToExist().tap()
-        app.element("deck-trackpad").waitToExist()
-        XCTAssertFalse(app.staticTexts[title].waitForExistence(timeout: 3), "the slide has been found")
-    }
-
-    /// Mirrored, the desktop's page is at the other end.
-    @MainActor
-    func testTheKeyboardRowSlidesToTheMapFromRightToLeft() {
-        let app = XCUIApplication.minibook(scenario: "omarchy", autoConnect: true, extra: [
-            "-AppleTextDirection", "YES", "-NSForceRightToLeftWritingDirection", "YES"
-        ])
-        app.buttons["show-system-keyboard"].waitToExist(30).tap()
-        app.element("keyboard-accessory").buttons["show-trackpad"].waitToExist().tap()
-        checkTheRowsSlide(app, isRightToLeft: true)
-    }
-
-    /// From the trackpad in the keyboard's place: a hold that ends where it began, one that is called off, the slide,
-    /// and the desktop's own button where the row has it. None of them reaches the computer.
-    @MainActor
-    private func checkTheRowsSlide(_ app: XCUIApplication, isRightToLeft: Bool = false) {
-        let row = app.element("keyboard-accessory"), map = app.element("workspace-map"), trackpad = app.element("deck-trackpad")
-        trackpad.waitToExist()
-        let tip = app.staticTexts["Slide to Workspaces"], hadTip = tip.exists
-        app.slideKeyboardRow(to: .desktop, isRightToLeft: isRightToLeft, isCancelled: true)
-        XCTAssertFalse(map.waitForExistence(timeout: 2), "called off")
-        XCTAssertTrue(trackpad.exists && row.exists)
-        XCTAssertEqual(tip.exists, hadTip, "a slide that was called off teaches nothing")
-        app.slideKeyboardRow(to: .trackpad, isRightToLeft: isRightToLeft)
-        XCTAssertFalse(map.waitForExistence(timeout: 2))
-        XCTAssertTrue(trackpad.exists && row.exists)
-        app.slideKeyboardRow(to: .desktop, isRightToLeft: isRightToLeft)
-        map.waitToExist()
-        XCTAssertTrue(row.waitForNonExistence(timeout: 5))
-        // The desktop's own button goes there with a tap.
-        app.buttons["hide-panel"].waitToExist().tap()
-        XCTAssertTrue(map.waitForNonExistence(timeout: 5))
-        app.buttons["show-system-keyboard"].tap()
-        row.waitToExist()
-        if row.buttons["desktop-zone"].exists {
-            row.buttons["desktop-zone"].tap()
-            map.waitToExist()
-        }
+        app.openMoreRows()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        app.closeMore()
+        XCTAssertTrue(key.waitForExistence(timeout: 10))
+        XCTAssertTrue(strip.wait(for: \.frame, toEqual: place, timeout: 5))
+        check("More closed")
+        app.buttons["paste-menu"].press(forDuration: 0.8)
+        app.pasteItem(.other).waitToExist()
+        check("Paste")
+        app.closeMore()
+        app.toolbarKey("pinned-keys").tap()
+        app.element("shortcut-pages").waitToExist()
+        check("the keys")
+        app.closeKeys()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses, 0 clicks"), "\(app.remoteDisplay.value ?? "")")
     }
 
     @MainActor
     func testTheTrackpadUnderTheMapGrowsOverItWhileAFingerCrossesIt() {
         let app = XCUIApplication.minibook(scenario: "omarchy", autoConnect: true)
-        app.element("desktop-zone").waitToExist(30).tap()
+        app.press(.desktop)
         let workspace = app.buttons["workspace-2"].waitToExist()
         let start = app.element("deck-trackpad").waitToExist().coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
         start.press(forDuration: 0.05, thenDragTo: workspace.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
@@ -640,23 +541,21 @@ final class SessionFlowTests: XCTestCase {
     func testComposeTextKeepsEditsLocalUntilSendAndReturnsTheKeyboard() {
         let app = XCUIApplication.minibook(autoConnect: true)
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
-        app.buttons["show-trackpad"].waitToExist().tap()
-        app.buttons["quick-compose"].waitToExist().tap()
+        app.press(.trackpad)
+        app.tapPinnedKey("composeText")
         let draft = app.element("text-draft").waitToExist()
         XCTAssertFalse(app.buttons["send-text"].isEnabled)
         draft.typeText("cancelled")
         app.buttons["cancel-text"].tap()
         app.buttons["Discard Draft"].waitToExist().tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “”, 0 key presses, 0 clicks"))
-        app.buttons["show-system-keyboard"].waitToExist().tap()
-        app.element("keyboard-accessory").waitToExist()
-        XCTAssertTrue(app.element("control-strip").waitForNonExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["more-menu"].isHittable)
-        app.tapSessionControl("compose-text")
+        app.press(.keyboard)
+        XCTAssertTrue(app.wait(5) { app.isOpen(.keyboard) })
+        app.tapPinnedKey("composeText")
         draft.waitToExist().typeText("a draft")
         app.buttons["send-text"].waitToExist().tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “a draft”"))
-        app.element("keyboard-accessory").waitToExist()
+        XCTAssertTrue(app.wait(5) { app.isOpen(.keyboard) })
         app.typeText("!")
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “a draft!”"))
     }
@@ -684,14 +583,14 @@ final class SessionFlowTests: XCTestCase {
         app.buttons["more-menu"].waitToExist().tap()
         app.menuItem("Controls and Gestures").tap()
         app.buttons["close-guide"].waitToExist().tap()
-        app.buttons["show-trackpad"].waitToExist().tap()
+        app.press(.trackpad)
         app.element("deck-trackpad").waitToExist()
         try XCTSkipUnless(app.turnToLandscape(), "The simulator must support rotation")
         let pad = app.element("deck-trackpad")
         let picture = app.element("remote-picture").waitToExist()
         let strip = app.element("control-strip").waitToExist()
         XCTAssertLessThanOrEqual(picture.frame.maxX, pad.frame.minX)
-        XCTAssertLessThanOrEqual(strip.frame.maxX, pad.frame.minX)
+        XCTAssertFalse(strip.frame.intersects(pad.frame))
         pad.tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 clicks, 0 secondary clicks"))
     }
@@ -707,29 +606,27 @@ final class SessionFlowTests: XCTestCase {
             app = XCUIApplication.minibook(autoConnect: true)
             XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
             app.showInputPanel("System Keyboard")
-            let bar = app.buttons["accessory-dismiss"].waitToExist(), hide = app.keyboards.buttons["Hide keyboard"]
+            let hide = app.keyboards.buttons["Hide keyboard"]
             try XCTSkipUnless(hide.waitForExistence(timeout: 5), "Only an iPad's keyboard has the key")
             XCUIDevice.shared.press(.home)
             Thread.sleep(forTimeInterval: 3)
             app.activate()
-            XCTAssertTrue(bar.waitForExistence(timeout: 10), "leaving the app keeps System Keyboard on")
+            XCTAssertTrue(app.wait(10) { app.isOpen(.keyboard) }, "leaving the app keeps the keyboard on")
             if types { app.typeKey("a", modifierFlags: []) }
             // iOS may minimize the keyboard for that, a moment later.
             Thread.sleep(forTimeInterval: 1.5)
             guard hide.isHittable else { continue }
             hide.tap()
-            isHidden = bar.waitForNonExistence(timeout: 5)
+            isHidden = app.wait(5) { !app.isOpen(.keyboard) }
             if isHidden { break }
             XCTAssertFalse(hide.isHittable, "the keyboard came back by itself")
         }
         try XCTSkipUnless(isHidden, "iOS only minimized the keyboard")
 
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "has keyboard focus"), "a hardware keyboard goes on working")
-        let button = app.buttons["show-system-keyboard"].waitToExist()
-        XCTAssertFalse(button.isSelected)
         app.typeKey("b", modifierFlags: [])
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "b”"))
-        button.tap()
+        app.press(.keyboard)
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "one tap brings it back")
     }
 
@@ -741,7 +638,7 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
         app.showInputPanel("System Keyboard")
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
-        app.noteWhatShows(["delete", "accessory-dismiss"])
+        app.noteWhatShows(["delete", "control-strip"])
         let verbatim = "Teh  cafe's -- \"é\" 😀日本"
         app.typeText(verbatim)
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “\(verbatim)”, 0 key presses"), "\(app.remoteDisplay.value ?? "")")
@@ -770,32 +667,31 @@ final class SessionFlowTests: XCTestCase {
     }
 
     @MainActor
-    func testKeyboardAccessory() {
+    func testTheToolbarsKeysGoWithTheSystemKeyboard() {
         let app = XCUIApplication.minibook(autoConnect: true)
         app.remoteDisplay.waitToExist()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
         app.showInputPanel("System Keyboard")
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
 
-        // ⌘ latched on the bar applies to the next key typed on the system keyboard, then lets go.
-        let shared = app.element("shared-keys").exists
-        let command = app.element(shared ? "toolbar-command" : "modifier-command").waitToExist()
-        XCTAssertTrue(command.isHittable)
+        // ⌘ on for the next key applies to one typed on the system keyboard, then lets go.
+        let command = app.toolbarKey("toolbar-command")
         XCTAssertEqual(command.value as? String, "Off")
         command.tap()
         XCTAssertEqual(command.value as? String, "On for the next key")
+        app.closeKeys()
         app.typeText("c")
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "2 key presses"))
-        XCTAssertEqual(command.value as? String, "Off")
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “”"), "⌘C types nothing")
+        XCTAssertEqual(app.toolbarKey("toolbar-command").value as? String, "Off")
 
-        app.element("key-Escape").tap()
+        app.tapPinnedKey("key.41")
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "3 key presses"))
-
         // Held and lifted, it is a press of its own and is not left on.
-        command.press(forDuration: 0.8)
+        app.toolbarKey("toolbar-command").press(forDuration: 0.8)
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "4 key presses"))
         XCTAssertEqual(command.value as? String, "Off")
+        app.closeKeys()
         app.typeText("d")
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “d”"))
 
@@ -803,95 +699,31 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "5 key presses"))
         app.showKeyboardKey("Page Down", on: "More Keys").tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "6 key presses"))
-        if shared {
-            app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.2)).tap()
-            XCTAssertTrue(app.element("shortcut-pages").waitForNonExistence(timeout: 5))
-            XCTAssertTrue(app.waitForRemoteDisplay(containing: "6 key presses, 0 clicks"))
-        } else {
-            app.element("accessory-page-keys").tap()
-        }
-        app.element("key-Escape").waitToExist()
-
-        app.element("accessory-dismiss").tap()
+        app.closeKeys()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "6 key presses, 0 clicks"))
+        app.showInputPanel("Hidden")
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 10))
     }
 
     @MainActor
-    func testSwipingTheKeyboardBarKeepsControlsInPlaceAndSendsNoKeys() throws {
+    func testScrollingTheKeysPressesNoneAndMovesNothingElse() throws {
         let app = XCUIApplication.minibook(autoConnect: true)
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
-        let width = app.windowFrame.width
-        try XCTSkipUnless(width < 540, "Start with a compact keyboard")
+        let keys = app.element("toolbar-key-strip")
+        try XCTSkipUnless(keys.waitForExistence(timeout: 5), "This toolbar has its keys in one button")
         app.showInputPanel("System Keyboard")
-        if app.element("shared-keys").exists {
-            app.element("direction-key").waitToExist().tap()
-            XCTAssertTrue(app.element("arrow-right").waitToExist().isHittable)
-            app.buttons["close-arrow-pad"].tap()
-            let command = app.element("toolbar-command").waitToExist()
-            command.press(forDuration: 0.05, thenDragTo: app.element("key-Escape"))
-            XCTAssertEqual(command.value as? String, "Off")
-            XCTAssertTrue(app.element("shared-paste").waitToExist().isHittable)
-            XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses, 0 clicks"))
-            // The shared row is fixed. The sideways keyboard has the scrolling row.
-            XCTAssertTrue(app.turnToLandscape())
-            app.element("keyboard-key-scroll").waitToExist()
-        }
-        let command = app.element("modifier-command").waitToExist()
-        if width >= 375 {
-            XCTAssertTrue(app.element("key-Right Arrow").waitToExist().isHittable)
-        }
-        command.press(forDuration: 0.05, thenDragTo: app.element("key-Escape"))
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses, 0 clicks"))
-        XCTAssertEqual(command.value as? String, "Off")
-        // The drag can have turned the row to its next page, with Paste on the one before.
-        let paste = app.element("accessory-paste").waitToExist()
-        app.revealAccessoryKey("accessory-paste", scrollingBack: paste.frame.midX < app.element("keyboard-key-scroll").frame.midX)
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses, 0 clicks"))
-        if app.element("accessory-page-functionKeys").exists {
-            app.revealAccessoryKey("accessory-page-functionKeys")
-        }
-        app.showAccessoryPage("Function Keys")
-        let row = app.element("keyboard-key-scroll").waitToExist()
-        let more = app.buttons["more-menu"]
-        let dismiss = app.buttons["accessory-dismiss"]
-        let moreFrame = more.frame
-        let dismissFrame = dismiss.frame
-        if moreFrame.minX < row.frame.minX {
-            XCTAssertLessThanOrEqual(moreFrame.maxX, row.frame.minX)
-            XCTAssertLessThanOrEqual(row.frame.maxX, dismissFrame.minX)
-        } else {
-            XCTAssertLessThanOrEqual(row.frame.maxX, moreFrame.minX)
-        }
-        XCTAssertLessThanOrEqual(moreFrame.maxX, dismissFrame.minX)
-        app.element("accessory-page-keys").waitToExist().press(forDuration: 0.6, thenDragTo: app.element("key-F4"))
-        XCTAssertTrue(app.element("key-F1").waitToExist().isHittable)
-        app.revealAccessoryKey("key-F12")
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses, 0 clicks"))
-        XCTAssertEqual(more.frame, moreFrame)
-        XCTAssertEqual(dismiss.frame, dismissFrame)
-        app.revealAccessoryKey("key-F1", scrollingBack: true)
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses, 0 clicks"))
-        if row.frame.contains(app.element("key-F12").frame) {
-            // When all twelve fit, use the longer page to exercise both ends of the scroll view.
-            app.openMoreRows()
-            app.tapMoreRow(app.buttons["More Keys"])
-            let home = app.element("key-Home").waitToExist()
-            let end = app.element("key-Keypad Enter")
-            XCTAssertFalse(row.frame.contains(end.frame))
-            app.revealAccessoryKey("key-Keypad Enter")
-            XCTAssertFalse(row.frame.contains(home.frame))
-            XCTAssertEqual(more.frame, moreFrame)
-            XCTAssertEqual(dismiss.frame, dismissFrame)
-            app.revealAccessoryKey("key-Home", scrollingBack: true)
-            XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses, 0 clicks"))
-            app.element("accessory-page-keys").tap()
-            app.revealAccessoryKey("accessory-page-functionKeys")
-            app.showAccessoryPage("Function Keys")
-        }
-        app.element("key-F1").tap()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 1 key presses, 0 clicks"))
-        dismiss.tap()
-        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 10))
+        let fixed = ["more-menu", "paste-menu", "collapse-controls", "control-strip"].map { app.element($0) }, before = fixed.map(\.frame)
+        let area = keys.frame, last = app.element("pinned-keys")
+        app.toolbarKey("pinned-keys")
+        XCTAssertTrue(area.insetBy(dx: -1, dy: -1).contains(last.frame))
+        app.toolbarKey("toolbar-control")
+        // A slow stroke that begins on a key is a scroll too.
+        let control = app.element("toolbar-control"), start = control.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let isAcross = area.width > area.height
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: isAcross ? -30 : 0, dy: isAcross ? 0 : -30)), withVelocity: .slow, thenHoldForDuration: 0.2)
+        XCTAssertEqual(app.toolbarKey("toolbar-control").value as? String, "Off")
+        XCTAssertEqual(fixed.map(\.frame), before)
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses, 0 clicks"), "\(app.remoteDisplay.value ?? "")")
     }
 
     @MainActor
@@ -924,9 +756,9 @@ final class SessionFlowTests: XCTestCase {
         try XCTSkipUnless(app.turnToLandscape(), "The simulator must support rotation")
         let hinge = app.element("simulated-fold-label").waitToExist().frame.midX
         pad.waitForFrame("beyond the hinge") { $0.minX > hinge }
-        XCTAssertGreaterThan(app.buttons["quick-compose"].waitToExist().frame.minX, hinge)
         XCTAssertLessThan(app.element("remote-picture").waitToExist().frame.maxX, hinge)
-        XCTAssertLessThan(app.element("control-strip").waitToExist().frame.maxX, hinge)
+        let strip = app.element("control-strip").waitToExist().frame
+        XCTAssertFalse(strip.minX < hinge && strip.maxX > hinge, "\(strip) lies across the hinge")
     }
 
     /// A trackpad hidden in book posture is still hidden on return there. Flat has a choice of its own.
@@ -1160,38 +992,28 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “b”"))
     }
 
-    /// This device's clipboard goes to the remote computer when the user pastes: with the system
-    /// paste control on the keyboard bar, then with ⌘V on a hardware keyboard.
+    /// This device's clipboard goes to the remote computer when the user pastes: with the toolbar's Paste, then with
+    /// ⌘V on a hardware keyboard.
     ///
-    /// The clipboard is set by this runner, so to the app it is another app's. The system paste
-    /// control hands it over without iOS asking. ⌘V and the toolbar's Paste menu read it in the
-    /// press; on iOS 26.1 such a read, triggered by XCUITest, can block the app's main thread until
-    /// the test times out, so the ⌘V half runs on iOS 27 and later.
+    /// It has the simulated Mac's copy, which is the app's own: iOS asks about another app's. On iOS 26.1 such a read,
+    /// triggered by XCUITest, can block the app's main thread until the test times out.
     @MainActor
     func testClipboardHardwarePasteAndPasteControl() throws {
+        guard #available(iOS 27, *) else { throw XCTSkip("Paste cannot be pressed by XCUITest before iOS 27") }
+        UIPasteboard.general.items = []
         let app = XCUIApplication.minibook(autoConnect: true)
         app.remoteDisplay.waitToExist()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
-        // The simulated Mac puts something on the clipboard as it connects; let that land first.
-        Thread.sleep(forTimeInterval: 2)
-
-        // A copy can arrive while the paste key is already on screen.
+        app.waitForTheMacsCopy()
         app.showInputPanel("System Keyboard")
-        let shared = app.element("shared-keys").exists
-        if !shared { app.revealAccessoryKey("accessory-paste") }
-        let paste = app.element(shared ? "shared-paste" : "accessory-paste")
-        XCTAssertTrue(paste.waitToExist().isHittable)
-        UIPasteboard.general.string = "from the phone"
-        // The key is made again for the copy, which is noticed within a second.
-        Thread.sleep(forTimeInterval: 2)
-        paste.waitToExist().tap()
+        let paste = app.buttons["paste-menu"].waitToExist()
+        XCTAssertTrue(paste.isHittable)
+        paste.tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 clipboard sends"))
         // ⌘ down, then V down: the paste reached the Mac as ⌘V.
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "2 key presses"))
-        app.element("accessory-dismiss").tap()
+        app.showInputPanel("Hidden")
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 10))
-
-        guard #available(iOS 27, *) else { return }
         // The remote display takes the hardware keyboard back from the system keyboard's field a
         // moment after that has gone; a key pressed before then is lost.
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "has keyboard focus"))
@@ -1266,9 +1088,9 @@ final class SessionFlowTests: XCTestCase {
         app.sessionTitle.waitToExist()
         // ⌃⌥⌘K presses the keyboard control: the on-screen input from Settings comes, then goes.
         app.typeKey("k", modifierFlags: chord)
-        XCTAssertTrue(app.buttons["accessory-dismiss"].waitForExistence(timeout: 3) || app.buttons["show-system-keyboard"].isSelected)
+        XCTAssertTrue(app.wait(5) { app.isOpen(.keyboard) || app.isOpen(.trackpad) })
         app.typeKey("k", modifierFlags: chord)
-        XCTAssertFalse(app.buttons["show-system-keyboard"].waitToExist().isSelected)
+        XCTAssertTrue(app.wait(5) { !app.isOpen(.keyboard) && !app.isOpen(.trackpad) })
         XCTAssertTrue((app.remoteDisplay.value as? String ?? "").contains("typed “b”,"), "only the b was typed at the Mac: \(app.remoteDisplay.value ?? "")")
 
         // Any other combination is the Mac's, ⌘ ones included: ⌘W closes a window there, not this session.
@@ -1308,14 +1130,11 @@ final class SessionFlowTests: XCTestCase {
         // No title bar, and nothing that leaves full screen: the session is the window.
         app.buttons["more-menu"].waitToExist()
         XCTAssertFalse(app.sessionTitle.exists)
-        let top = app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08))
+        app.moveToolbar(to: .top)
         let grip = app.buttons["collapse-controls"].waitToExist()
-        grip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.15, thenDragTo: top)
-        let middle = app.remoteDisplay.frame.midY
-        app.element("control-strip").waitForFrame("at the top") { $0.midY < middle }
         XCTAssertGreaterThanOrEqual(grip.frame.minY.rounded(), 44)
         app.buttons["more-menu"].waitToExist().tap()
-        app.buttons["Fit & Hide Controls"].waitToExist()
+        app.menuItem("Fit & Hide Controls")
         XCTAssertFalse(app.buttons["Full Screen"].exists || app.buttons["Exit Full Screen"].exists)
         app.buttons["disconnect"].tap()
         app.buttons["computer-Studio Mac"].waitToExist()
@@ -1325,71 +1144,40 @@ final class SessionFlowTests: XCTestCase {
     func testMovingTheToolbarAndItsHandleDoesNotClickTheDesktop() throws {
         let app = XCUIApplication.minibook(autoConnect: true)
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
-        let centre = CGVector(dx: 0.5, dy: 0.5)
-        let strip = app.element("control-strip")
-        let grip = app.buttons["collapse-controls"].waitToExist()
-        let more = app.buttons["more-menu"].waitToExist()
-        let left = app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.5))
-        grip.coordinate(withNormalizedOffset: centre).press(forDuration: 0.15, thenDragTo: left)
-        let middle = app.remoteDisplay.frame
-        strip.waitForFrame("down the left side") { $0.width < $0.height && $0.midX < middle.midX }
-        // The closed iPhone Duo's side has room for the Keys button only, and for no Touch Mode.
-        let mode = app.buttons["toggle-input-mode"]
-        if mode.exists { XCTAssertLessThanOrEqual(mode.frame.maxY, grip.frame.minY) }
-        let keys = app.buttons["pinned-key.41"].exists ? app.buttons["pinned-key.41"] : app.buttons["pinned-keys"].waitToExist()
-        XCTAssertFalse(keys.frame.intersects(app.buttons["show-trackpad"].frame))
+        let handle = app.buttons["collapse-controls"].waitToExist()
         let value = try XCTUnwrap(app.remoteDisplay.value as? String)
         let display = try XCTUnwrap(value.components(separatedBy: ", ").first { $0.hasPrefix("display ") })
-        grip.tap()
-        let handle = app.buttons["expand-controls"].waitToExist()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: display), "Fit must not resize the remote desktop")
-        let top = app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.18))
-        handle.coordinate(withNormalizedOffset: centre).press(forDuration: 0.15, thenDragTo: top)
+        for edge in [XCUIApplication.ScreenEdge.left, .top, .right] {
+            app.moveToolbar(to: edge)
+            // The handle is at the end, after everything else.
+            let more = app.buttons["more-menu"].frame
+            XCTAssertTrue(edge == .top ? more.maxX <= handle.frame.minX + 1 : more.maxY <= handle.frame.minY + 1, "\(edge)")
+        }
         handle.tap()
-        grip.waitToExist()
-        strip.waitForFrame("along the top") { $0.width > $0.height && $0.midY < middle.midY }
-        XCTAssertFalse(grip.frame.intersects(more.frame))
+        let small = app.buttons["expand-controls"].waitToExist()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: display), "the toolbar must not resize the remote desktop")
+        // Small, it is dragged as well.
+        app.moveToolbar(to: .top)
+        small.tap()
+        handle.waitToExist()
         XCTAssertTrue((app.remoteDisplay.value as? String ?? "").contains("0 clicks"))
         app.disconnectSession()
         app.buttons["computer-Studio Mac"].waitToExist().tap()
-        grip.waitToExist()
-        strip.waitForFrame("still at the top") { $0.midY < middle.midY }
+        handle.waitToExist()
+        let middle = app.remoteDisplay.frame.midY
+        app.element("control-strip").waitForFrame("still at the top") { $0.width > $0.height && $0.midY < middle }
     }
 
+    /// A drag that starts on a button is the button's, not the toolbar's.
     @MainActor
-    func testSlidingDownThePanelSwitchDoesNotMoveTheToolbar() {
+    func testOnlyTheHandleMovesTheToolbar() {
         let app = XCUIApplication.minibook(autoConnect: true)
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
-        // A vertical toolbar has room to follow the finger down, even on a narrow phone.
-        let grip = app.buttons["collapse-controls"].waitToExist()
-        let left = app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.5))
-        grip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.15, thenDragTo: left)
-        app.element("control-strip").waitForFrame("down a side") { $0.width < $0.height }
-        let keyboard = app.buttons["show-system-keyboard"].waitToExist()
-        let trackpad = app.buttons["show-trackpad"].waitToExist()
-        XCTAssertGreaterThan(trackpad.frame.midY, keyboard.frame.midY)
-        let before = grip.frame.midY
-        keyboard.press(forDuration: 0.4, thenDragTo: trackpad)
-        app.element("deck-trackpad").waitToExist()
-        XCTAssertTrue(trackpad.isSelected)
-        // Opening the panel can temporarily displace the strip.
-        app.buttons["hide-panel"].waitToExist().tap()
-        grip.waitForFrame("back at \(before)") { abs($0.midY - before) <= 1 }
-    }
-
-    @MainActor
-    func testDraggingAButtonToTheTopKeepsNoticesClear() {
-        let app = XCUIApplication.minibook(scenario: "fallback", autoConnect: true)
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "Standard"))
-        let notice = app.element("session-banner").waitToExist()
-        // A key on a wide toolbar, and the button that has them all on a narrow one.
-        let keys = app.buttons["pinned-keys"].waitForExistence(timeout: 5) ? app.buttons["pinned-keys"] : app.buttons["pinned-key.41"]
-        let top = app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15))
-        keys.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.15, thenDragTo: top)
+        let strip = app.element("control-strip"), place = strip.frame, more = app.buttons["more-menu"].waitToExist()
+        more.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.15, thenDragTo: app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)))
+        Thread.sleep(forTimeInterval: 0.8)
+        XCTAssertEqual(strip.frame, place)
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "0 key presses, 0 clicks"))
-        app.element("control-strip").waitForFrame("above the notice") { $0.maxY < notice.frame.minY }
-        app.buttons["collapse-controls"].tap()
-        XCTAssertLessThan(app.buttons["expand-controls"].waitToExist().frame.maxY, notice.frame.minY)
     }
 
     @MainActor
@@ -1408,107 +1196,55 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
         app.showInputPanel("System Keyboard")
         app.keyboards.firstMatch.waitToExist()
-        let bar = app.element("keyboard-accessory").waitToExist()
-        let shared = app.element("shared-keys").exists
-        let command = bar.buttons[shared ? "toolbar-command" : "modifier-command"].waitToExist()
-        let option = bar.buttons[shared ? "toolbar-option" : "modifier-option"]
-        let shift = app.element("modifier-shift")
 
         func expect(_ presses: Int, clicks: Int = 0, line: UInt = #line) {
             let counts = "typed “”, \(presses) key presses, \(clicks) clicks, 0 secondary clicks"
             XCTAssertTrue(app.waitForRemoteDisplay(containing: counts, timeout: 5), "\(app.remoteDisplay.value ?? "")", line: line)
         }
+        func value(_ modifier: String) -> String? { app.toolbarKey("toolbar-\(modifier)").value as? String }
         expect(0)
-        command.tap()
+        app.toolbarKey("toolbar-command").tap()
         expect(1)
-        XCTAssertEqual(command.value as? String, "On for the next key")
+        XCTAssertEqual(value("command"), "On for the next key")
+        app.closeKeys()
         app.typeText("c")
         expect(2)
-        XCTAssertEqual(command.value as? String, "Off")
+        XCTAssertEqual(value("command"), "Off")
 
-        if !shared { app.revealAccessoryKey("modifier-option") }
-        option.waitToExist().tap()
+        app.toolbarKey("toolbar-option").tap()
         expect(3)
-        XCTAssertEqual(option.value as? String, "On for the next key")
-        if !shared { app.revealAccessoryKey("modifier-shift") }
-        shift.waitToExist().tap()
+        let shift = app.toolbarKey("toolbar-shift")
+        shift.tap()
         shift.tap()
         expect(4)
-        XCTAssertEqual(option.value as? String, "On for the next key")
-        XCTAssertEqual(shift.value as? String, "Locked")
-        if !shared { app.revealAccessoryKey("key-Escape", scrollingBack: true) }
-        app.element("key-Escape").tap()
+        XCTAssertEqual(value("option"), "On for the next key")
+        XCTAssertEqual(value("shift"), "Locked")
+        app.tapPinnedKey("key.41")
         expect(5)
-        XCTAssertEqual(option.value as? String, "Off")
-        XCTAssertEqual(shift.value as? String, "Locked")
-        if !shared { app.revealAccessoryKey("modifier-shift") }
-        shift.tap()
-        XCTAssertEqual(shift.value as? String, "Off")
+        XCTAssertEqual(value("option"), "Off")
+        XCTAssertEqual(value("shift"), "Locked")
+        app.toolbarKey("toolbar-shift").tap()
+        XCTAssertEqual(value("shift"), "Off")
         expect(5)
+        app.closeKeys()
 
         app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap()
         expect(5, clicks: 1)
     }
 
+    /// As beside any other panel, a tap on the desktop is a click there.
     @MainActor
-    func testClosingMoreAboveTheKeyboardDoesNotClickTheDesktop() {
+    func testTheDesktopBesideMoreTakesItsOwnTaps() {
         let app = XCUIApplication.minibook(autoConnect: true)
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
-        app.showInputPanel("System Keyboard")
-        app.buttons["more-menu"].waitToExist().tap()
-        let item = app.buttons["Compose Text…"].firstMatch.waitToExist()
-        let picture = app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.2))
-        picture.tap()
-        XCTAssertTrue(item.waitForNonExistence(timeout: 5))
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "0 clicks, 0 secondary clicks"))
-        picture.tap()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 clicks"))
-    }
-
-    /// On an iPhone More covers the trackpad, which then has no point beside it to tap. An iPad's popover leaves it in sight.
-    @MainActor
-    func testATapThatClosesAMenuDoesNotClickTheDesktopOrTheTrackpad() {
-        let app = XCUIApplication.minibook(autoConnect: true)
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
-        app.buttons["show-trackpad"].waitToExist().tap()
-        let pad = app.element("deck-trackpad").waitToExist()
-        let more = app.element("more-sheet"), isPad = UIDevice.current.userInterfaceIdiom == .pad
-
-        func isBeside(_ menu: CGRect, _ offset: CGVector, of element: XCUIElement) -> Bool {
-            let frame = element.frame
-            let point = CGPoint(x: frame.minX + frame.width * offset.dx, y: frame.minY + frame.height * offset.dy)
-            return app.windowFrame.contains(point) && !menu.contains(point)
+        for (panel, clicks) in [("System Keyboard", 1), ("Trackpad", 2)] {
+            app.showInputPanel(panel)
+            app.openMoreRows()
+            app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.3)).tap()
+            XCTAssertTrue(app.waitForRemoteDisplay(containing: ", \(clicks) clicks, 0 secondary clicks"), "\(app.remoteDisplay.value ?? "")")
+            XCTAssertTrue(app.element("more-panel").exists)
+            app.closeMore()
         }
-        /// Where More was, which has gone without a click.
-        func closeMore(tapping offset: CGVector, of element: XCUIElement, line: UInt = #line) -> CGRect {
-            app.openMoreRows(line: line)
-            let menu = more.frame
-            XCTAssertTrue(isBeside(menu, offset, of: element), "\(offset) of \(element.frame) is not beside \(menu)", line: line)
-            element.coordinate(withNormalizedOffset: offset).tap()
-            // A row can go because More went to another page.
-            XCTAssertTrue(more.waitForNonExistence(timeout: 5), line: line)
-            let value = app.remoteDisplay.value as? String ?? ""
-            XCTAssertTrue(value.contains(", 0 clicks, 0 secondary clicks"), value, line: line)
-            return menu
-        }
-
-        // More opens at the toolbar's leading end. An iPhone Duo has its clock at the other edge.
-        let menu = closeMore(tapping: CGVector(dx: 0.75, dy: 0.2), of: app.remoteDisplay)
-        let corner = CGVector(dx: 0.95, dy: 0.95)
-        let others = [CGVector(dx: 0.05, dy: 0.95), CGVector(dx: 0.95, dy: 0.05), CGVector(dx: 0.05, dy: 0.05)]
-        if let beside = isPad ? corner : ([corner] + others).first(where: { isBeside(menu, $0, of: pad) }) {
-            _ = closeMore(tapping: beside, of: pad)
-        } else {
-            let area = pad.frame.insetBy(dx: pad.frame.width * 0.05, dy: pad.frame.height * 0.05)
-            XCTAssertTrue(menu.contains(area), "\(menu) leaves some of \(area) in sight")
-            XCTContext.runActivity(named: "More at \(menu) covers the trackpad at \(pad.frame)") { _ in }
-        }
-        // The next one counts, once.
-        pad.coordinate(withNormalizedOffset: corner).tap()
-        let once = ", 1 clicks, 0 secondary clicks"
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: once), "\(app.remoteDisplay.value ?? "")")
-        Thread.sleep(forTimeInterval: 1)
-        XCTAssertTrue((app.remoteDisplay.value as? String ?? "").contains(once), "\(app.remoteDisplay.value ?? "")")
     }
 
     @MainActor
@@ -1537,35 +1273,27 @@ final class SessionFlowTests: XCTestCase {
         app.showInputPanel("Trackpad")
         // Until the panel has settled, the app takes another tap for the second of a double tap.
         app.element("deck-trackpad").waitToExist().waitForFrame("open") { !$0.isEmpty }
-        let control = app.buttons["show-trackpad"]
-        control.tap()
+        app.showInputPanel("Hidden")
         XCTAssertTrue(app.element("deck-trackpad").waitForNonExistence(timeout: 5))
-        control.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).doubleTap()
+        (app.ownButton(of: .trackpad) ?? app.buttons["panels"]).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).doubleTap()
         app.element("deck-trackpad").waitToExist()
         XCTAssertFalse(app.buttons["paste-clipboard"].exists)
         XCTAssertTrue((app.remoteDisplay.value as? String ?? "").contains("0 clipboard sends"))
     }
 
-    /// At the top the toolbar stays where it is as the iOS keyboard comes up, and its keys row takes the
-    /// toolbar's place.
     @MainActor
-    func testAtTheTopADoubleTapOnTheKeyboardDoesNotClickTheDesktop() {
+    func testAtTheTopADoubleTapOnAPanelsButtonDoesNotClickTheDesktop() {
         let app = XCUIApplication.minibook(autoConnect: true)
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
-        let centre = CGVector(dx: 0.5, dy: 0.5)
         app.enterFullScreen()
-        app.floatToolbarIfInColumn()
-        app.buttons["collapse-controls"].waitToExist().coordinate(withNormalizedOffset: centre)
-            .press(forDuration: 0.15, thenDragTo: app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)))
-        let middle = app.remoteDisplay.frame.midY
-        app.element("control-strip").waitForFrame("at the top") { $0.midY < middle }
-        // The toolbar has not moved, so another page's button takes the next touch.
-        app.buttons["show-trackpad"].waitToExist().tap()
-        app.element("deck-trackpad").waitToExist()
-        app.buttons["show-trackpad"].tap()
+        app.moveToolbar(to: .top)
+        app.showInputPanel("Trackpad")
+        app.showInputPanel("Hidden")
         XCTAssertTrue(app.element("deck-trackpad").waitForNonExistence(timeout: 5))
-        app.buttons["show-system-keyboard"].coordinate(withNormalizedOffset: centre).doubleTap()
-        app.buttons["accessory-dismiss"].waitToExist()
+        // The second tap can land before the toolbar has moved, and must not undo the first.
+        let button = app.ownButton(of: .trackpad) ?? app.buttons["panels"]
+        button.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).doubleTap()
+        app.element("deck-trackpad").waitToExist()
         XCTAssertTrue((app.remoteDisplay.value as? String ?? "").contains("0 clicks, 0 secondary clicks"))
     }
 
@@ -1574,8 +1302,11 @@ final class SessionFlowTests: XCTestCase {
         let app = XCUIApplication.minibook(autoConnect: true)
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
         app.showInputPanel("Trackpad")
-        let button = app.buttons["show-system-keyboard"].waitToExist()
-        button.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).doubleTap()
+        if let button = app.ownButton(of: .keyboard) {
+            button.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).doubleTap()
+        } else {
+            app.press(.keyboard)
+        }
         XCTAssertTrue(app.element("deck-trackpad").waitForNonExistence(timeout: 5))
         XCTAssertTrue((app.remoteDisplay.value as? String ?? "").contains("0 clicks, 0 secondary clicks"))
     }
@@ -1605,7 +1336,7 @@ final class SessionFlowTests: XCTestCase {
         ])
         app.remoteDisplay.waitToExist()
         // The row starts at the right, and the keys do not turn with it.
-        XCTAssertGreaterThan(app.buttons["more-menu"].waitToExist().frame.midX, app.buttons["expand-trackpad"].waitToExist().frame.midX)
+        XCTAssertLessThan(app.buttons["more-menu"].waitToExist().frame.midX, app.buttons["expand-trackpad"].waitToExist().frame.midX)
         XCTAssertLessThan(app.element("mac-key-s").waitToExist().frame.midX, app.element("mac-key-f").frame.midX)
         app.element("mac-key-s").waitToExist().tap()
         app.element("mac-key-f").tap()
@@ -1693,11 +1424,7 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "trackpad mode"))
         XCTAssertTrue(keyboard.exists)
         // Changing the mode leaves More open. Close it before testing the switch underneath.
-        let more = app.element("more-sheet")
-        if more.exists {
-            app.buttons["close-more"].waitToExist().tap()
-            XCTAssertTrue(more.waitForNonExistence(timeout: 5))
-        }
+        if app.element("more-panel").exists { app.closeMore() }
         XCTAssertTrue(expand.isHittable)
         // Both outer edges of the switch take the first tap.
         let centre = CGVector(dx: 0.5, dy: 0.5)
@@ -1746,7 +1473,7 @@ final class SessionFlowTests: XCTestCase {
             title.tap()
         } else {
             app.openMoreRows()
-            app.tapMoreRow(app.buttons["connection-details"])
+            app.buttons["connection-menu"].tap()
         }
         let protection = app.element("connection-protection").waitToExist()
         XCTAssertTrue(protection.label.contains("Not Secure"), protection.label)
@@ -1783,18 +1510,14 @@ final class SessionFlowTests: XCTestCase {
     /// Use the Duo’s own posture. Dividing even its open screen in half can leave room for only the strip.
     @MainActor
     private func showWindowsOnTheMap() throws -> XCUIApplication {
-        let extra = XCUIApplication.isOnDuo ? [] : ["-MiniBookFoldOverride", "docked"]
-        let app = XCUIApplication.minibook(scenario: "omarchy", autoConnect: true, extra: extra)
+        let app = XCUIApplication.minibook(scenario: "omarchy", autoConnect: true)
         // The toolbar slides to its place as the session starts, and a tap meanwhile misses.
-        let zone = app.element("desktop-zone").waitToExist()
-        zone.waitForFrame("at rest") { !$0.isEmpty }
-        zone.tap()
-        let show = app.buttons["map-show-windows"]
-        if app.windowFrame.height < 700, !show.waitForExistence(timeout: 5), app.element("workspace-strip").exists {
-            throw XCTSkip("this screen has no room for the Workspaces page")
-        }
-        show.waitToExist().tap()
+        app.buttons["more-menu"].waitToExist().waitForFrame("at rest") { !$0.isEmpty }
+        app.openWorkspaceMap()
+        app.buttons["map-show-windows"].waitToExist().tap()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
+        XCTAssertTrue(app.buttons["Trust"].firstMatch.waitForNonExistence(timeout: 5))
+        app.showWorkspaceMap()
         return app
     }
 
@@ -1802,9 +1525,9 @@ final class SessionFlowTests: XCTestCase {
     func testAWindowIsDraggedToAnotherWorkspaceOnTheMap() throws {
         let app = try showWindowsOnTheMap()
         // Alone on its workspace, so that it has a tile on the smallest phone too.
-        let window = app.buttons["window-0xc1"].waitToExist()
-        let source = app.buttons["workspace-3"].waitToExist()
-        let destination = app.buttons["workspace-4"].waitToExist()
+        let window = app.workspaceMap.buttons["window-0xc1"].waitToExist()
+        let source = app.workspaceMap.buttons["workspace-3"].waitToExist()
+        let destination = app.workspaceMap.buttons["workspace-4"].waitToExist()
         // Empty cards shrink on narrow maps, so the cards change width after the drop.
         XCTAssertTrue(source.frame.contains(window.frame))
         window.press(forDuration: 0.1, thenDragTo: destination)
@@ -1817,7 +1540,7 @@ final class SessionFlowTests: XCTestCase {
     @MainActor
     func testAWindowIsMovedToAnEmptyWorkspaceThatHasNoCard() throws {
         let app = try showWindowsOnTheMap()
-        let window = app.buttons["window-0xc1"].waitToExist(), card = app.buttons["workspace-9"]
+        let window = app.workspaceMap.buttons["window-0xc1"].waitToExist(), card = app.workspaceMap.buttons["workspace-9"]
         XCTAssertFalse(card.exists)
         window.press(forDuration: 1.2)
         let move = app.buttons["move-window-0xc1"].waitToExist()
@@ -1832,14 +1555,14 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertTrue(move.waitForNonExistence(timeout: 5), "the list closes")
         card.waitToExist()
         wait(for: [expectation(for: NSPredicate { _, _ in window.exists && card.frame.contains(window.frame) }, evaluatedWith: nil)], timeout: 10)
-        XCTAssertFalse(app.buttons["workspace-8"].exists)
+        XCTAssertFalse(app.workspaceMap.buttons["workspace-8"].exists)
         // Its last window closes: on screen it stays, and then it goes.
         window.tap()
         XCTAssertTrue(card.wait(for: \.isSelected, toEqual: true, timeout: 10))
         app.buttons["map-close"].waitToExist().tap()
         XCTAssertTrue(window.waitForNonExistence(timeout: 10))
         XCTAssertTrue(card.exists && card.isSelected)
-        app.buttons["workspace-1"].tap()
+        app.workspaceMap.buttons["workspace-1"].tap()
         XCTAssertTrue(card.waitForNonExistence(timeout: 10))
     }
 
@@ -1847,15 +1570,17 @@ final class SessionFlowTests: XCTestCase {
     @MainActor
     func testHiddenWindowsComeBackToTheWorkspaceOnScreen() {
         let app = XCUIApplication.minibook(scenario: "omarchy-hidden", autoConnect: true)
-        app.element("desktop-zone").waitToExist(30).tap()
+        app.openWorkspaceMap()
         app.buttons["map-show-windows"].waitToExist().tap()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
-        app.buttons["workspace-3"].waitToExist().tap()
-        XCTAssertTrue(app.buttons["workspace-3"].wait(for: \.isSelected, toEqual: true, timeout: 10))
+        XCTAssertTrue(app.buttons["Trust"].firstMatch.waitForNonExistence(timeout: 5))
+        app.showWorkspaceMap()
+        app.workspaceMap.buttons["workspace-3"].waitToExist().tap()
+        XCTAssertTrue(app.workspaceMap.buttons["workspace-3"].wait(for: \.isSelected, toEqual: true, timeout: 10))
         // How the workspaces arrange their windows, here and on the button that changes it.
         XCTAssertEqual(app.buttons["map-layout"].value as? String, "Scrolling")
-        XCTAssertEqual(app.buttons["workspace-2"].value as? String, "2 windows, Floating")
-        XCTAssertEqual(app.buttons["workspace-4"].value as? String, "0 windows, Tiling")
+        XCTAssertEqual(app.workspaceMap.buttons["workspace-2"].value as? String, "2 windows, Floating")
+        XCTAssertEqual(app.workspaceMap.buttons["workspace-4"].value as? String, "0 windows, Tiling")
         let hidden = app.buttons["hidden-windows"].waitToExist()
         XCTAssertEqual(hidden.label, "3 hidden")
         hidden.tap()
@@ -1867,8 +1592,8 @@ final class SessionFlowTests: XCTestCase {
         shot.lifetime = .keepAlways
         add(shot)
         app.buttons["Reading list, Obsidian"].tap()
-        let window = app.buttons["window-0xe1"].waitToExist()
-        XCTAssertTrue(window.isSelected && app.buttons["workspace-3"].isSelected)
+        let window = app.workspaceMap.buttons["window-0xe1"].waitToExist()
+        XCTAssertTrue(window.isSelected && app.workspaceMap.buttons["workspace-3"].isSelected)
         XCTAssertEqual(hidden.label, "2 hidden")
     }
 
@@ -1886,10 +1611,12 @@ final class SessionFlowTests: XCTestCase {
     @MainActor
     func testAHeldWorkspaceListsItsWindows() {
         let app = XCUIApplication.minibook(scenario: "omarchy-crowded", autoConnect: true)
-        app.element("desktop-zone").waitToExist(30).tap()
+        app.openWorkspaceMap()
         app.buttons["map-show-windows"].waitToExist().tap()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
-        let tile = app.buttons["window-0xc1"].waitToExist()
+        XCTAssertTrue(app.buttons["Trust"].firstMatch.waitForNonExistence(timeout: 5))
+        app.showWorkspaceMap()
+        let tile = app.workspaceMap.buttons["window-0xc1"].waitToExist()
         let listed = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'listed-window-'"))
         func dismiss() {
             tapOutsideWindowList(in: app)
@@ -1899,7 +1626,7 @@ final class SessionFlowTests: XCTestCase {
             element.coordinate(withNormalizedOffset: offset).press(forDuration: 1.2)
         }
         // By its number: all of them, by their titles, with the focused one marked.
-        hold(app.buttons["workspace-1"], at: CGVector(dx: 0.1, dy: 0.1))
+        hold(app.workspaceMap.buttons["workspace-1"], at: CGVector(dx: 0.1, dy: 0.1))
         let focused = app.buttons["listed-window-0xa1"].waitToExist()
         XCTAssertEqual(listed.count, 7)
         XCTAssertTrue(app.buttons["listed-window-0xa5"].label.hasPrefix("~/notes — nvim Ideas for the spring release.md"))
@@ -1917,46 +1644,48 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertEqual(listed.count, 1)
         dismiss()
         // One with nothing on it has no list: held, it is only tapped slowly.
-        hold(app.buttons["workspace-4"])
+        hold(app.workspaceMap.buttons["workspace-4"])
         XCTAssertFalse(listed.firstMatch.waitForExistence(timeout: 1))
         // Choosing one goes to it.
-        hold(app.buttons["workspace-2"], at: CGVector(dx: 0.1, dy: 0.1))
+        hold(app.workspaceMap.buttons["workspace-2"], at: CGVector(dx: 0.1, dy: 0.1))
         app.buttons["listed-window-0xb3"].waitToExist().tap()
-        XCTAssertTrue(app.buttons["workspace-2"].wait(for: \.isSelected, toEqual: true, timeout: 10))
+        XCTAssertTrue(app.workspaceMap.buttons["workspace-2"].wait(for: \.isSelected, toEqual: true, timeout: 10))
         // To it, and not only to its workspace, which would be to another.
-        hold(app.buttons["workspace-2"], at: CGVector(dx: 0.1, dy: 0.1))
+        hold(app.workspaceMap.buttons["workspace-2"], at: CGVector(dx: 0.1, dy: 0.1))
         XCTAssertTrue(app.buttons["listed-window-0xb3"].waitToExist().isSelected && !app.buttons["listed-window-0xb1"].isSelected)
         dismiss()
         // Tapped, a card is gone to, and a tile's window too.
-        app.buttons["workspace-4"].tap()
-        XCTAssertTrue(app.buttons["workspace-4"].wait(for: \.isSelected, toEqual: true, timeout: 10))
+        app.workspaceMap.buttons["workspace-4"].tap()
+        XCTAssertTrue(app.workspaceMap.buttons["workspace-4"].wait(for: \.isSelected, toEqual: true, timeout: 10))
         tile.tap()
-        XCTAssertTrue(app.buttons["workspace-3"].wait(for: \.isSelected, toEqual: true, timeout: 10))
+        XCTAssertTrue(app.workspaceMap.buttons["workspace-3"].wait(for: \.isSelected, toEqual: true, timeout: 10))
         // Dragged after a pause that has begun to lift the card, a window still moves. Nothing is listed or
         // gone to.
-        app.buttons["workspace-2"].coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.1)).tap()
-        XCTAssertTrue(app.buttons["workspace-2"].wait(for: \.isSelected, toEqual: true, timeout: 10))
-        let destination = app.buttons["workspace-4"]
+        app.workspaceMap.buttons["workspace-2"].coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.1)).tap()
+        XCTAssertTrue(app.workspaceMap.buttons["workspace-2"].wait(for: \.isSelected, toEqual: true, timeout: 10))
+        let destination = app.workspaceMap.buttons["workspace-4"]
         tile.press(forDuration: 0.45, thenDragTo: destination)
         XCTAssertFalse(listed.firstMatch.exists)
         wait(for: [expectation(for: NSPredicate { _, _ in tile.exists && destination.frame.contains(tile.frame) }, evaluatedWith: nil)], timeout: 10)
-        XCTAssertTrue(app.buttons["workspace-2"].isSelected)
+        XCTAssertTrue(app.workspaceMap.buttons["workspace-2"].isSelected)
     }
 
     /// As in a system menu, the finger that holds the card open slides to a window and is let go of on it.
     @MainActor
     func testAFingerHoldsAWorkspaceAndSlidesToAWindow() throws {
         let app = XCUIApplication.minibook(scenario: "omarchy-crowded", autoConnect: true)
-        app.element("desktop-zone").waitToExist(30).tap()
+        app.openWorkspaceMap()
         app.buttons["map-show-windows"].waitToExist().tap()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
-        let card = app.buttons["workspace-1"].waitToExist(), start = card.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.1))
+        XCTAssertTrue(app.buttons["Trust"].firstMatch.waitForNonExistence(timeout: 5))
+        app.showWorkspaceMap()
+        let card = app.workspaceMap.buttons["workspace-1"].waitToExist(), start = card.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.1))
         // Aim at a fully visible row. The closed Duo clips the sixth row above its map.
         start.press(forDuration: 1.2)
-        let row = app.buttons["listed-window-0xa3"].waitToExist(), frame = row.frame, origin = app.remoteDisplay.frame.origin
+        let row = app.buttons["listed-window-0xa3"].waitToExist(), frame = row.frame, map = app.workspaceMap, origin = map.frame.origin
         tapOutsideWindowList(in: app)
         XCTAssertTrue(row.waitForNonExistence(timeout: 5))
-        let end = app.remoteDisplay.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX - origin.x, dy: frame.midY - origin.y))
+        let end = map.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX - origin.x, dy: frame.midY - origin.y))
         start.press(forDuration: 1.2, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.3)
         XCTAssertTrue(row.waitForNonExistence(timeout: 5), "letting go chooses the window")
         start.press(forDuration: 1.2)
@@ -1985,7 +1714,7 @@ final class SessionFlowTests: XCTestCase {
             .withOffset(CGVector(dx: 0, dy: -18)).tap()
         wait(for: [expectation(for: NSPredicate(format: "label BEGINSWITH '1 '"), evaluatedWith: offScreen)], timeout: 10)
         // To an empty workspace, so that it has a tile on the smallest phone too.
-        let card = app.buttons["workspace-4"].waitToExist()
+        let card = app.workspaceMap.buttons["workspace-4"].waitToExist()
         card.tap()
         wait(for: [expectation(for: NSPredicate { _, _ in offScreen.exists && card.frame.contains(offScreen.frame) }, evaluatedWith: nil)], timeout: 10)
         offScreen.tap()
@@ -1995,7 +1724,7 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertTrue(app.buttons["Close"].waitForExistence(timeout: 5))
         app.buttons["Bring Here"].tap()
         XCTAssertTrue(offScreen.waitForNonExistence(timeout: 10))
-        app.buttons["window-0xd3"].waitToExist()
+        app.workspaceMap.buttons["window-0xd3"].waitToExist()
     }
 
     @MainActor
@@ -2112,23 +1841,17 @@ final class SessionFlowTests: XCTestCase {
     @MainActor
     func testDesktopOnlyClearsTheInputDeckAndRestoresControlsOnDemand() {
         let app = openSessionForControls()
-        app.buttons["show-system-keyboard"].waitToExist().tap()
+        app.press(.keyboard)
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
         app.buttons["more-menu"].tap()
         app.menuItem("Fit & Hide Controls").tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
-        if app.buttons["move-toolbar"].exists {
-            XCTAssertTrue(app.buttons["more-menu"].isHittable)
-            XCTAssertFalse(app.buttons["collapse-controls"].exists || app.buttons["expand-controls"].exists)
-        } else {
-            app.buttons["expand-controls"].waitToExist()
-            XCTAssertTrue(app.buttons["more-menu"].waitForNonExistence(timeout: 5))
-        }
+        app.buttons["expand-controls"].waitToExist()
+        XCTAssertTrue(app.buttons["more-menu"].waitForNonExistence(timeout: 5))
         XCTAssertFalse(app.buttons["enter-full-screen"].exists)
         XCTAssertTrue(app.remoteDisplay.exists)
         app.showControls()
-        XCTAssertFalse(app.buttons["show-system-keyboard"].waitToExist().isSelected)
-        XCTAssertFalse(app.buttons["show-trackpad"].isSelected)
+        XCTAssertFalse(app.isOpen(.keyboard) || app.isOpen(.trackpad))
         app.exitFullScreen()
     }
 

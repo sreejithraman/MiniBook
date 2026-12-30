@@ -55,6 +55,7 @@ extension XCUIApplication {
 
     /// A session command can be on the toolbar or inside More, depending on the available space.
     func tapSessionControl(_ identifier: String) {
+        if identifier == "compose-text" { return tapPinnedKey("composeText") }
         showControls()
         if identifier == "open-files", buttons["transfer-indicator"].exists {
             buttons["transfer-indicator"].tap()
@@ -86,103 +87,223 @@ extension XCUIApplication {
         buttons["open-display-window"].waitToExist().tap()
     }
 
-    /// Opens the control strip if it is folded into its handle.
+    /// Shows the whole toolbar if it is small. Folded like a laptop it always is whole.
     func showControls() {
-        // With a panel up its Hide button is where the handle is otherwise.
-        if element("laptop-controls").exists || buttons["accessory-dismiss"].exists || buttons["hide-panel"].exists { return }
-        if buttons["move-toolbar"].exists || buttons["collapse-controls"].waitForExistence(timeout: 2) { return }
+        if element("laptop-controls").exists || buttons["collapse-controls"].waitForExistence(timeout: 2) { return }
         buttons["expand-controls"].waitToExist().tap()
         buttons["collapse-controls"].waitToExist()
     }
 
-    /// A toolbar in the Duo column can fold into a handle only after it leaves the column.
-    func floatToolbarIfInColumn() {
-        let move = buttons["move-toolbar"]
-        if move.exists {
-            move.tap()
-            buttons["Move Down"].firstMatch.waitToExist().tap()
-            buttons["collapse-controls"].waitToExist()
+    /// Drags the toolbar by its handle to the middle of `edge`, and waits until it is there.
+    func moveToolbar(to edge: ScreenEdge, file: StaticString = #filePath, line: UInt = #line) {
+        let handle = buttons["collapse-controls"].exists ? buttons["collapse-controls"] : buttons["expand-controls"].waitToExist(file: file, line: line)
+        let screen = remoteDisplay.frame
+        let (x, y): (CGFloat, CGFloat) = switch edge {
+        case .left: (0.04, 0.5)
+        case .right: (0.96, 0.5)
+        case .top: (0.5, 0.06)
+        case .bottom: (0.5, 0.95)
+        }
+        handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.15, thenDragTo: remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)), withVelocity: .default, thenHoldForDuration: 0.2)
+        element("control-strip").waitForFrame("at the \(edge)", file: file, line: line) {
+            switch edge {
+            case .left: $0.height > $0.width && $0.midX < screen.midX
+            case .right: $0.height > $0.width && $0.midX > screen.midX
+            case .top: $0.width > $0.height && $0.midY < screen.midY
+            case .bottom: $0.width > $0.height && $0.midY > screen.midY
+            }
         }
     }
 
+    enum ScreenEdge { case left, right, top, bottom }
+
+    /// The panels in the toolbar's order, which is that of the list too.
+    enum Panel: Int {
+        case desktop, keyboard, trackpad
+
+        fileprivate var identifiers: [String] {
+            switch self {
+            case .desktop: ["show-apps", "show-workspaces"]
+            case .keyboard: ["show-system-keyboard", "show-mac-keyboard"]
+            case .trackpad: ["show-trackpad", "expand-trackpad"]
+            }
+        }
+        fileprivate var titles: [String] {
+            switch self {
+            case .desktop: ["Apps", "Workspaces"]
+            case .keyboard: ["System Keyboard", "Keyboard"]
+            case .trackpad: ["Trackpad"]
+            }
+        }
+    }
+
+    /// The panel's own button, on a toolbar long enough for one each.
+    func ownButton(of panel: Panel) -> XCUIElement? {
+        panel.identifiers.map { buttons[$0] }.first { $0.exists }
+    }
+
+    func isOpen(_ panel: Panel) -> Bool {
+        if let own = ownButton(of: panel) { return own.isSelected }
+        let folded = buttons["panels"]
+        return folded.exists && folded.isSelected && panel.titles.contains(folded.label)
+    }
+
+    /// Presses a panel's button, or takes the panel from the list of the one button for all of them. An open one closes.
+    func press(_ panel: Panel, isCancelled: Bool = false, file: StaticString = #filePath, line: UInt = #line) {
+        // They can be folding as the session starts.
+        _ = wait(30) { self.buttons["panels"].exists || self.ownButton(of: panel) != nil }
+        if let own = ownButton(of: panel), !isCancelled { return own.tap() }
+        let folded = buttons["panels"].waitToExist(file: file, line: line)
+        if panel.titles.contains(folded.label), !isCancelled { return folded.tap() }
+        slideOverPanels(to: panel, isCancelled: isCancelled)
+    }
+
+    /// An app of the Mac's, on the Apps page or in the row on top of every panel.
+    func macApp(_ id: String) -> XCUIElement {
+        buttons.matching(NSPredicate(format: "identifier IN %@", ["app-\(id)", "row-app-\(id)"])).firstMatch
+    }
+
+    /// In the panel, or in Full View where the panel is too short for it.
+    var workspaceMap: XCUIElement {
+        descendants(matching: .any).matching(NSPredicate(format: "identifier IN {'workspace-map', 'full-page-content'}")).firstMatch
+    }
+
+    func openWorkspaceMap(file: StaticString = #filePath, line: UInt = #line) {
+        press(.desktop, file: file, line: line)
+        showWorkspaceMap(file: file, line: line)
+    }
+
+    /// From its panel: a question closes Full View.
+    func showWorkspaceMap(file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(wait(10) { self.workspaceMap.exists || self.buttons["full-page"].exists }, file: file, line: line)
+        if !workspaceMap.exists {
+            // The panel may still be on its way up.
+            let full = buttons["full-page"], screen = windowFrame
+            full.waitForFrame("at rest") { screen.contains($0) }
+            full.tap()
+        }
+        workspaceMap.waitToExist(file: file, line: line)
+    }
+
+    /// Holds the one button for all of the panels, slides to `panel` in its list and lets go, or lets go far from it.
+    func slideOverPanels(to panel: Panel, isCancelled: Bool = false) {
+        let button = buttons["panels"].waitToExist(), at = button.frame, bar = element("control-strip").frame, screen = remoteDisplay.frame
+        // The list keeps out from under the title.
+        let title = buttons["title-connection"], start = (title.exists ? title.frame.maxY : screen.minY) + 8
+        let row: CGFloat = 46, size = CGSize(width: 190, height: 3 * row + 12), below = 6 + row * (CGFloat(panel.rawValue) + 0.5)
+        let end: CGPoint
+        if bar.height > bar.width {
+            let top = min(max(at.midY - size.height / 2, start), screen.maxY - size.height)
+            end = CGPoint(x: bar.midX > screen.midX ? bar.minX - size.width / 2 : bar.maxX + size.width / 2, y: top + below)
+        } else {
+            let top = bar.midY > screen.midY ? bar.minY - 8 - size.height : bar.maxY + 8
+            end = CGPoint(x: min(max(at.midX, screen.minX + size.width / 2), screen.maxX - size.width / 2), y: top + below)
+        }
+        let finger = button.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let away = CGVector(dx: screen.midX - at.midX, dy: (bar.midY > screen.midY ? -1 : 1) * 320)
+        finger.press(forDuration: 0.6, thenDragTo: finger.withOffset(isCancelled ? away : CGVector(dx: end.x - at.midX, dy: end.y - at.midY)),
+                    withVelocity: .slow, thenHoldForDuration: 0.3)
+    }
+
     func disconnectSession() {
-        showControls()
         openMoreRows()
         buttons["disconnect"].tap()
     }
 
-    /// A row of the open More, scrolled between its title and its footer.
+    /// A tile of the open More, scrolled into view.
     func menuItem(_ title: String, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
         // A key pinned to the toolbar can have the same name. What stands under an item is in its label too.
         let row = buttons.matching(NSPredicate(format: "(label == %@ OR label BEGINSWITH %@) AND NOT identifier BEGINSWITH 'pinned-'", title, title + ", ")).firstMatch
         return moreRow(row, file: file, line: line)
     }
 
-    /// The selected button switches its panel off. Its neighbour switches directly to the other one.
+    /// Opens a panel, or with "Hidden" closes the open one.
     func showInputPanel(_ title: String, file: StaticString = #filePath, line: UInt = #line) {
-        let dismiss = buttons["accessory-dismiss"]
-        if dismiss.exists {
-            if title == "System Keyboard" { return }
-            dismiss.tap()
-            XCTAssertTrue(dismiss.waitForNonExistence(timeout: 5), file: file, line: line)
-            if title == "Hidden" { return }
-        }
-        showControls()
-        let keyboard = buttons["show-system-keyboard"].waitToExist()
-        let trackpad = buttons["show-trackpad"].waitToExist()
-        switch title {
-        case "System Keyboard":
-            if !keyboard.isSelected { keyboard.tap() }
-            dismiss.waitToExist()
+        // One that is small has the panels' button by default.
+        if !buttons["panels"].exists { showControls() }
+        let panels: [Panel] = [.desktop, .keyboard, .trackpad]
+        guard title != "Hidden" else {
+            if let open = panels.first(where: isOpen) { press(open, file: file, line: line) }
+            XCTAssertTrue(wait(5) { panels.allSatisfy { !self.isOpen($0) } }, "a panel is still open", file: file, line: line)
             return
-        case "Trackpad": if !trackpad.isSelected { trackpad.tap() }
-        case "Hidden":
-            if keyboard.isSelected { keyboard.tap() }
-            if trackpad.isSelected { trackpad.tap() }
-        default: XCTFail("Unknown panel \(title)", file: file, line: line)
         }
-        XCTAssertFalse(keyboard.isSelected, file: file, line: line)
-        XCTAssertEqual(trackpad.isSelected, title == "Trackpad", file: file, line: line)
+        let panel: Panel
+        switch title {
+        case "System Keyboard": panel = .keyboard
+        case "Trackpad": panel = .trackpad
+        case "Desktop": panel = .desktop
+        default: return XCTFail("Unknown panel \(title)", file: file, line: line)
+        }
+        if !isOpen(panel) { press(panel, file: file, line: line) }
+        XCTAssertTrue(wait(5) { self.isOpen(panel) }, "\(title) did not open", file: file, line: line)
+        if panel == .trackpad { element("deck-trackpad").waitToExist(file: file, line: line) }
     }
 
-    /// The phone's shared row keeps the keyboard in place and puts the other keys in Shortcuts.
-    func showKeyboardKey(_ name: String, on page: String, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
-        let key: XCUIElement
-        if element("shared-keys").exists || element("shortcut-pages").exists {
-            if !element("shortcut-pages").exists {
-                element("keyboard-accessory").buttons["pinned-keys"].waitToExist(file: file, line: line).tap()
-            }
-            buttons[page == "Function Keys" ? "F1–F12" : page].waitToExist(file: file, line: line).tap()
-            key = buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'pinned-key.' AND label == %@", name)).firstMatch
-            // A partially visible key can be hittable even with its center behind the picker.
-            let pages = element("shortcut-pages").waitToExist(file: file, line: line)
-            let top = buttons["edit-from-shortcuts"].frame.maxY
-            let bottom = pages.frame.minY
-            if key.waitToExist(file: file, line: line).frame.maxY > bottom {
-                let origin = pages.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0))
-                let start = origin.withOffset(CGVector(dx: 0, dy: (top - bottom) * 0.35))
-                let end = origin.withOffset(CGVector(dx: 0, dy: (top - bottom) * 0.75))
-                start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
-            }
-            key.waitForFrame("between the Shortcuts header and page picker", file: file, line: line) {
-                $0.minY >= top && $0.maxY <= bottom
-            }
-        } else {
-            showAccessoryPage(page)
-            key = element("key-\(name)")
+    func wait(_ timeout: TimeInterval, until isTrue: () -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !isTrue() {
+            if Date() > deadline { return false }
+            Thread.sleep(forTimeInterval: 0.2)
         }
-        XCTAssertTrue(key.waitToExist(file: file, line: line).isHittable, file: file, line: line)
+        return true
+    }
+
+    /// One of the toolbar's keys by its identifier, scrolled into view, or in the grid of a toolbar that has them in one button.
+    @discardableResult
+    func toolbarKey(_ identifier: String, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+        let strip = element("toolbar-key-strip"), key = element(identifier)
+        guard strip.exists else {
+            // In the grid a modifier has the identifier of a pinned one.
+            let inGrid = element(identifier.hasPrefix("toolbar-") ? identifier.replacing("toolbar-", with: "pinned-modifier.") : identifier)
+            if !element("shortcut-pages").exists { buttons["pinned-keys"].waitToExist(file: file, line: line).tap() }
+            element("shortcut-pages").waitToExist(file: file, line: line)
+            return inGrid.waitToExist(file: file, line: line)
+        }
+        key.waitToExist(file: file, line: line)
+        for _ in 0..<30 {
+            let area = strip.frame, now = key.frame
+            if area.insetBy(dx: -1, dy: -1).contains(now) { return key }
+            let isVertical = area.height > area.width
+            let away = isVertical ? area.midY - now.midY : area.midX - now.midX
+            let most = (isVertical ? area.height : area.width) * 0.35, step = min(max(away, -most), most)
+            let middle = strip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            func at(_ part: CGFloat) -> XCUICoordinate { middle.withOffset(isVertical ? CGVector(dx: 0, dy: step * part) : CGVector(dx: step * part, dy: 0)) }
+            at(-1).press(forDuration: 0.05, thenDragTo: at(1), withVelocity: .slow, thenHoldForDuration: 0.2)
+        }
+        noteWhatShows(["toolbar-key-strip", identifier, "control-strip"])
+        XCTFail("Could not scroll the whole \(identifier) key into view", file: file, line: line)
         return key
     }
 
-    func showAccessoryPage(_ title: String) {
-        let functions = buttons["accessory-page-functionKeys"]
-        if title == "Function Keys", functions.exists, functions.isHittable {
-            functions.tap()
-            return
+    /// A key of the grid's other pages.
+    func showKeyboardKey(_ name: String, on page: String, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+        if !element("shortcut-pages").exists { toolbarKey("pinned-keys", file: file, line: line).tap() }
+        buttons[page == "Function Keys" ? "F1–F12" : page].waitToExist(file: file, line: line).tap()
+        let key = buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'pinned-key.' AND label == %@", name)).firstMatch
+        // A partially visible key can be hittable even with its center behind the picker.
+        let pages = element("shortcut-pages").waitToExist(file: file, line: line)
+        let top = buttons["edit-from-shortcuts"].frame.maxY
+        let bottom = pages.frame.minY
+        if key.waitToExist(file: file, line: line).frame.maxY > bottom {
+            let origin = pages.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0))
+            let start = origin.withOffset(CGVector(dx: 0, dy: (top - bottom) * 0.35))
+            let end = origin.withOffset(CGVector(dx: 0, dy: (top - bottom) * 0.75))
+            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
         }
-        buttons["more-menu"].waitToExist().tap()
-        buttons[title].waitToExist().tap()
+        key.waitForFrame("between the grid's header and its pages", file: file, line: line) {
+            $0.minY >= top && $0.maxY <= bottom
+        }
+        XCTAssertTrue(key.isHittable, file: file, line: line)
+        return key
+    }
+
+    /// Closes the grid of keys with a tap on the desktop.
+    func closeKeys(file: StaticString = #filePath, line: UInt = #line) {
+        guard element("shortcut-pages").exists else { return }
+        let isBarAtBottom = element("control-strip").frame.midY > remoteDisplay.frame.midY
+        remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: isBarAtBottom ? 0.08 : 0.6)).tap()
+        XCTAssertTrue(element("shortcut-pages").waitForNonExistence(timeout: 5), file: file, line: line)
     }
 
     /// For a failure whose cause is not known: which of these are on screen, where, and what the session says of itself.
@@ -203,19 +324,6 @@ extension XCUIApplication {
         XCTContext.runActivity(named: "On screen in \(root.frame): \(notes.joined(separator: ", "))") { _ in }
     }
 
-    func revealAccessoryKey(_ identifier: String, scrollingBack: Bool = false,
-                            file: StaticString = #filePath, line: UInt = #line) {
-        let key = element(identifier)
-        let row = element("keyboard-key-scroll").waitToExist()
-        for attempt in 0...4 {
-            if key.exists, row.frame.insetBy(dx: -1, dy: -1).contains(key.frame), key.isHittable { return }
-            guard attempt < 4 else { break }
-            if scrollingBack { row.swipeRight() } else { row.swipeLeft() }
-        }
-        noteWhatShows(["keyboard-key-scroll", identifier, "modifier-command", "key-Escape", "key-Right Arrow", "accessory-page-functionKeys"])
-        XCTFail("Could not scroll the whole \(identifier) key into view", file: file, line: line)
-    }
-
     /// Waits for what the simulated Mac copies as it connects to reach this device's clipboard. To
     /// the app that is its own clipboard, which it pastes without iOS asking.
     func waitForTheMacsCopy(file: StaticString = #filePath, line: UInt = #line) {
@@ -223,20 +331,11 @@ extension XCUIApplication {
         XCTAssertEqual(XCTWaiter().wait(for: [landed], timeout: 15), .completed, "nothing reached the clipboard", file: file, line: line)
     }
 
-    /// Opens where `item` is and gives it back, ready to be tapped: Paste's menu on a toolbar with room for one,
-    /// and otherwise More, where the passwords have a page of their own.
+    /// Opens where `item` is and gives it back, ready to be tapped: Paste's own list, which a hold opens.
     @discardableResult
     func openPaste(_ item: PasteItem, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
         showControls()
-        if buttons["paste-menu"].exists {
-            buttons["paste-menu"].tap()
-            return pasteItem(item).waitToExist(file: file, line: line)
-        }
-        guard item != .clipboard else {
-            openMoreRows(file: file, line: line)
-            return moreRow(buttons["more-paste"], file: file, line: line)
-        }
-        openPasswordsInMore(file: file, line: line)
+        buttons["paste-menu"].waitToExist(file: file, line: line).press(forDuration: 0.8)
         return pasteItem(item).waitToExist(file: file, line: line)
     }
 
@@ -254,22 +353,6 @@ extension XCUIApplication {
     /// An item of Paste's menu, or a password on More's page. One that cannot be used has the reason in its label.
     func pasteItem(_ item: PasteItem) -> XCUIElement {
         buttons[item.rawValue].firstMatch
-    }
-
-    enum RowPanel: Int { case desktop, keyboard, trackpad }
-
-    /// Holds the panels' button on the row above the keyboard, slides to `panel` and lets go. A row with a button for
-    /// each starts from the keyboard's. One button for both opens as the last of the three, and the others are before it.
-    /// `isCancelled`: goes on well above the row before letting go.
-    func slideKeyboardRow(to panel: RowPanel, isRightToLeft: Bool = false, isCancelled: Bool = false, file: StaticString = #filePath, line: UInt = #line) {
-        let row = element("keyboard-accessory").waitToExist(file: file, line: line)
-        let (keyboard, trackpad) = (row.buttons["show-system-keyboard"], row.buttons["show-trackpad"])
-        let hasBoth = keyboard.exists && trackpad.exists
-        let button = keyboard.exists ? keyboard : trackpad.waitToExist(file: file, line: line)
-        let steps = panel.rawValue - (hasBoth ? RowPanel.keyboard : .trackpad).rawValue
-        let start = button.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        let end = start.withOffset(CGVector(dx: CGFloat(steps) * (hasBoth ? button.frame.width : 44) * (isRightToLeft ? -1 : 1), dy: isCancelled ? -140 : 0))
-        start.press(forDuration: 0.6, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
     }
 
     static var isOnDuo: Bool { ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] == "iPhone19,4" }
@@ -348,22 +431,16 @@ extension XCUIApplication {
         return true
     }
 
-    /// A tap on the picture beside More's menu or Paste's closes it, and does nothing else. iOS gives
-    /// one on a button to the button too. The app's own frame is upright on an open iPhone Duo held
-    /// sideways, so the tap is placed on the picture. There a toolbar down the right side has its menu
-    /// open where the tap would be, so it goes to the left. A sheet at its full height, or on another page, has
-    /// its own way out.
+    /// Closes More with its button, and Paste's menu with a tap beside it, which does nothing else.
     func closeMore() {
-        let sheet = element("more-sheet")
-        if sheet.exists, !buttons["close-more"].exists || sheet.frame.height > windowFrame.height * 0.75 {
-            if !buttons["close-more"].exists { buttons["BackButton"].firstMatch.tap() }
-            buttons["close-more"].waitToExist().tap()
-            XCTAssertTrue(sheet.waitForNonExistence(timeout: 5))
+        let more = element("more-panel")
+        if more.exists {
+            buttons["more-menu"].waitToExist().tap()
+            XCTAssertTrue(more.waitForNonExistence(timeout: 5))
             return
         }
-        let more = buttons["more-menu"], isAtRight = more.exists && more.frame.midX > remoteDisplay.frame.midX
-        remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: isAtRight ? 0.03 : 0.97, dy: isAtRight ? 0.5 : 0.2)).tap()
-        XCTAssertTrue(buttons["Compose Text…"].firstMatch.waitForNonExistence(timeout: 5))
+        let isBarAtBottom = element("control-strip").frame.midY > windowFrame.midY
+        coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: isBarAtBottom ? 0.2 : 0.9)).tap()
         XCTAssertTrue(pasteItem(.other).waitForNonExistence(timeout: 5))
     }
 
@@ -378,12 +455,8 @@ extension XCUIApplication {
         navigationBars.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Studio Mac")).firstMatch
     }
 
-    /// Presses one of the toolbar's pinned keys, on the toolbar itself or behind Keys.
-    func tapPinnedKey(_ id: String) {
-        let key = buttons["pinned-\(id)"]
-        if !key.exists { buttons["pinned-keys"].waitToExist().tap() }
-        key.waitToExist().tap()
-    }
+    /// Presses one of the toolbar's pinned keys, on the toolbar itself or in the grid.
+    func tapPinnedKey(_ id: String) { toolbarKey("pinned-\(id)").tap() }
 
     /// Sets a computer in the library to be only watched.
     func makeViewOnly(_ name: String) {
@@ -430,7 +503,7 @@ extension XCUIApplication {
             let bottom = keyboards.firstMatch.exists ? min(list.maxY, keyboards.firstMatch.frame.minY) : list.maxY
             return CGRect(x: list.minX, y: title.maxY, width: list.width, height: bottom - title.maxY)
         }
-        for _ in 0..<12 {
+        for _ in 0..<30 {
             guard let area = sheet(), area.height > 0 else { break }
             if row.exists, area.insetBy(dx: -1, dy: -1).contains(row.frame), row.isHittable { return row }
             let isAbove = row.exists && row.frame.minY < area.minY

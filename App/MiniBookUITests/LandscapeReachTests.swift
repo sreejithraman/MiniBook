@@ -58,10 +58,9 @@ final class LandscapeReachTests: XCTestCase {
         app.showInputPanel("System Keyboard")
         func choose(_ item: XCUIApplication.PasteItem) {
             app.openMoreRows()
-            reveal(app.buttons["paste-password-menu"], in: app.scrollViews["more-commands"], under: app.buttons["close-more"],
-                   above: app.buttons["disconnect"], of: app).tap()
-            let back = app.buttons["BackButton"].firstMatch.waitToExist()
-            let page = app.element("more-sheet").collectionViews.firstMatch.waitToExist()
+            app.tapMoreRow(app.buttons["paste-password-menu"])
+            let back = app.buttons["more-back"].waitToExist()
+            let page = app.element("more-panel").collectionViews.firstMatch.waitToExist()
             for each in [XCUIApplication.PasteItem.login, .other] { reveal(app.pasteItem(each), in: page, under: back, of: app) }
             reveal(app.pasteItem(item), in: page, under: back, of: app).tap()
         }
@@ -80,17 +79,17 @@ final class LandscapeReachTests: XCTestCase {
         return app
     }
 
-    /// Drags slowly, by less than what is in view, until all of the control is between the title bar and the footer or
+    /// Drags slowly, by less than what is in view, until all of the control is between the title bar and
     /// the home indicator. A row out of sight may not exist: it is looked for further down.
     @MainActor @discardableResult
-    private func reveal(_ control: XCUIElement, in list: XCUIElement, under title: XCUIElement, above footer: XCUIElement? = nil,
+    private func reveal(_ control: XCUIElement, in list: XCUIElement, under title: XCUIElement,
                         of app: XCUIApplication, line: UInt = #line) -> XCUIElement {
         var places: [Int] = []
         for _ in 0..<40 {
             let window = app.windowFrame, frame = list.waitToExist(line: line).frame.intersection(window)
             // The title bar can go while a list scrolls down.
             let top = title.exists ? max(frame.minY, title.frame.maxY) : frame.minY
-            let bottom = min(frame.maxY, footer?.frame.minY ?? window.maxY - 21)
+            let bottom = min(frame.maxY, window.maxY - 21)
             let place = control.exists ? control.frame : .zero
             if !place.isEmpty, place.minY >= top - 1, place.maxY <= bottom + 1, place.minX >= frame.minX - 1, place.maxX <= frame.maxX + 1 {
                 XCTAssertTrue(control.isEnabled && control.isHittable, "\(control) is in view at \(place) but takes no tap", line: line)

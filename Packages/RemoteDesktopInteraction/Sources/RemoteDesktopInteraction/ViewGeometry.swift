@@ -98,6 +98,11 @@ public struct ViewInsets: Sendable, Hashable, Codable {
             right: max(right, other.right)
         )
     }
+
+    /// How far the edges are from `other`'s, all four together.
+    public func distance(to other: ViewInsets) -> Double {
+        abs(top - other.top) + abs(left - other.left) + abs(bottom - other.bottom) + abs(right - other.right)
+    }
 }
 
 public struct ViewRect: Sendable, Hashable, Codable {

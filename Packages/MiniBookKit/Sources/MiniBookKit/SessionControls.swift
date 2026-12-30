@@ -13,31 +13,33 @@ public final class SessionControls {
     public struct Toolbar: Hashable, Sendable {
         public var length: CGFloat
         public var isVertical: Bool
+        public var plan: ToolbarPlan
         public var contents: ToolbarContents
 
-        public init(length: CGFloat, isVertical: Bool, contents: ToolbarContents) {
+        public init(length: CGFloat, isVertical: Bool, plan: ToolbarPlan, contents: ToolbarContents) {
             self.length = length
             self.isVertical = isVertical
+            self.plan = plan
             self.contents = contents
         }
     }
 
-    /// More is open, and has the keyboard.
-    public private(set) var isMoreOpen = false
-    /// It was opened from the row above the iOS keyboard, which goes while More is open.
-    public private(set) var isMoreFromKeysRow = false
+    private let ui: SessionUIState
+
+    fileprivate init(_ ui: SessionUIState) { self.ui = ui }
+
+    /// More has the panels' place, and the keyboard.
+    public var isMoreOpen: Bool { ui.isMoreOpen }
+    /// What there is on the toolbar and not in More.
+    public var morePlan = ToolbarPlan()
     /// The grid of Shortcuts is over the session.
     public var isShortcutsOpen: Bool { closeShortcuts != nil }
     fileprivate var closeShortcuts: (() -> Void)?
-    /// The row above the iOS keyboard can turn to other pages of keys.
-    public var hasKeyPages = true
-    /// The width of that row, for More to know what it has in reach. The row itself goes while More is open.
-    public var keysRowWidth: CGFloat = 0
-    /// Of the button that opened it, on screen.
-    public var moreFrame = CGRect.zero
 
     /// What the title bar offers while it shows.
     public var titleOffers: Set<SessionCommand> = [.connection]
+    /// The title bar's buttons would be in the column beside the camera, which is the toolbar's: a shut iPhone Duo.
+    public var isTitleInColumn = false
     /// The title bar is hidden in the session's own layout. A sheet over it can have another size class.
     public var isTitleHidden = false
 
@@ -57,26 +59,38 @@ public final class SessionControls {
     /// A control of this app has the keyboard: keys must not reach the computer.
     public var hasFocus: Bool { isMoreOpen || isLocalPanelOpen }
 
-    /// Escape, where the iOS keyboard stays up and the panel does not get it.
-    public func escapeLocalPanel() { (closeShortcuts ?? closePanel)?() }
+    /// Escape, where the panel does not get it itself. What is in front goes first.
+    public func escapeLocalPanel() { (closeShortcuts ?? closePanel ?? { self.closeMore() })() }
 
     /// What the title bar offers now.
     public var titleCommands: Set<SessionCommand> { isTitleHidden ? [] : titleOffers }
 
-    fileprivate func openMore(fromKeysRow: Bool) {
-        isMoreFromKeysRow = fromKeysRow
-        isMoreOpen = true
+    /// Changes when VoiceOver goes back to More's button: not when something else took More's place.
+    public private(set) var moreReturns = 0
+
+    /// The panel that was open before is there again.
+    public func closeMore() {
+        guard ui.isMoreOpen else { return }
+        ui.isMoreOpen = false
+        moreReturns += 1
     }
 
-    public func closeMore() {
-        if isMoreOpen { isMoreOpen = false }
+    /// The system keyboard covers it, or does not come.
+    public func moreGaveWay() {
+        if ui.isMoreGivingWay { ui.isMoreGivingWay = false }
+    }
+
+    /// Closes it at once, where nothing comes up over it.
+    public func dropMore() {
+        if ui.isMoreOpen { ui.isMoreOpen = false }
+        moreGaveWay()
     }
 
     private static let all = NSMapTable<SessionModel, SessionControls>.weakToStrongObjects()
 
     fileprivate static func of(_ session: SessionModel) -> SessionControls {
         if let controls = all.object(forKey: session) { return controls }
-        let controls = SessionControls()
+        let controls = SessionControls(session.uiState)
         all.setObject(controls, forKey: session)
         return controls
     }
@@ -87,10 +101,11 @@ extension SessionModel {
 
     /// Nothing but More may answer keys while it is open, so a key held on a hardware keyboard is let go
     /// of first: its key-up goes to More. Unused ones chosen on screen stay for the next key.
-    public func openMore(fromKeysRow: Bool = false) {
+    public func openMore() {
         guard !controls.isMoreOpen, phase.showsRemoteDisplay else { return }
         letGoOfHardwareKeys()
-        controls.openMore(fromKeysRow: fromKeysRow)
+        cancelGestures()
+        uiState.isMoreOpen = true
     }
 
     /// Keys stay on this device while a panel of the title bar is open, also those of the iOS keyboard, which
@@ -117,6 +132,9 @@ extension SessionModel {
         controls.closeShortcuts = isOpen ? onEscape : nil
     }
 
-    /// The panels a finger held on the switch slides along: the desktop's own page leads.
-    public var slidePages: [DeckPage] { (desktopPage.map { [$0] } ?? []) + [.keyboard, .trackpad] }
+    /// The panel on screen, which More is in the place of while it is open.
+    public var shownPage: DeckPage? { uiState.isMoreOpen ? nil : deckPage }
+
+    /// The panels in the toolbar's order: the desktop's own page leads.
+    public var panelPages: [DeckPage] { (desktopPage.map { [$0] } ?? []) + [.keyboard, .trackpad] }
 }

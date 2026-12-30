@@ -45,10 +45,12 @@ final class ExternalDisplayTests: XCTestCase {
         app.showControls()
         let mode = app.buttons["toggle-input-mode"]
         if mode.exists { return mode.isEnabled }
-        app.buttons["more-menu"].waitToExist().tap()
-        let isEnabled = mode.waitToExist().isEnabled
-        app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.2)).tap()
-        XCTAssertTrue(mode.waitForNonExistence(timeout: 5))
+        app.openMoreRows()
+        app.tapMoreRow(mode)
+        let isEnabled = !app.element("more-reason").waitForExistence(timeout: 1)
+        app.closeMore()
+        // The tap changed it, so back.
+        if isEnabled { app.tapSessionControl("toggle-input-mode") }
         return isEnabled
     }
 

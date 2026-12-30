@@ -63,7 +63,7 @@ from a second shell, starting with `cue launch` and ending with `cue end`. Captu
 the host's supported tools. Save each image under `captures/studio/` using the name expected
 by the scene. Fill the screen without black edges.
 
-- Turn on Full Screen and fold the toolbar. A drag can move the toolbar, so launch with
+- Turn on Full Screen and shrink the toolbar. A drag can move the toolbar, so launch with
   `-session.controlsEdge bottom -session.controlsFraction 0.5`.
 - A Mac's desktop seldom has the screen's shape. Tap Actual Size in the Zoom menu or `slide` the Zoom
   control until it just covers the screen, then `drag` it into place. `pinch` doesn't zoom a session.
@@ -111,8 +111,7 @@ folder afterwards.
 
 - Inspect the foreground window and Dock before capture. A tap on the desktop sends TextEdit
   behind Finder and a pointer near the bottom edge brings back the Dock.
-- Check the expanded and collapsed toolbar states. The keyboard set uses the accessory row
-  and retains the `session-keyboard-chevron` filename expected by the template.
+- Check the expanded and collapsed toolbar states. The keyboard set retains the `session-keyboard-chevron` filename expected by the template.
 - On [Duo](testing.md#the-iphone-duo-simulator), use the open inner display sideways for
   the library and landscape session, upright for the keyboard, and half open for the laptop.
   The laptop cutout needs the device silhouette. Keep the full desktop capture private.

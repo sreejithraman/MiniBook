@@ -10,6 +10,7 @@ enum Shaders {
     static let vertexFunction = "minibook_quad_vertex"
     static let frameFragmentFunction = "minibook_frame_fragment"
     static let cursorFragmentFunction = "minibook_cursor_fragment"
+    static let ambientFragmentFunction = "minibook_ambient_fragment"
 
     static let source = """
     #include <metal_stdlib>
@@ -99,6 +100,22 @@ enum Shaders {
             colour = image.sample(imageSampler, in.uv);
         }
         return float4(to_target(colour.rgb, uniforms.options), 1.0);
+    }
+
+    // What surrounds the remote display: a few pixels of it, spread smoothly over all of the view and darkened.
+    fragment float4 minibook_ambient_fragment(QuadVaryings in [[stage_in]],
+                                         constant QuadUniforms &uniforms [[buffer(0)]],
+                                         texture2d<float> image [[texture(0)]],
+                                         sampler imageSampler [[sampler(0)]]) {
+        float2 step = 1.1 / float2(image.get_width(), image.get_height());
+        float3 colour = 0.0;
+        for (int y = -1; y <= 1; y++) {
+            for (int x = -1; x <= 1; x++) {
+                float weight = (x == 0 ? 2.0 : 1.0) * (y == 0 ? 2.0 : 1.0) / 16.0;
+                colour += weight * image.sample(imageSampler, in.uv + float2(x, y) * step).rgb;
+            }
+        }
+        return float4(to_target(colour * uniforms.options.x, uniforms.options), 1.0);
     }
 
     // The pointer, sRGB-encoded. Premultiplied alpha in, premultiplied alpha out.

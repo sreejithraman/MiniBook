@@ -27,6 +27,10 @@ struct FoldContext: Hashable {
     /// What the camera and the clock cover, in the coordinates of the whole screen. `nil` where the system
     /// does not say.
     var occlusions: [CGRect]?
+    /// The least of it since the screen last changed. See ``CoveredArea``.
+    var leastOcclusions: [CGRect]?
+    /// The system has yet to say what is covered, a moment after the first layout.
+    var isAwaitingOcclusions = false
     /// True when a test argument, not the system, produced this context.
     var isSimulated = false
 
@@ -50,34 +54,23 @@ struct FoldContext: Hashable {
         return proxy.reservedRegions(kind: .occlusion).filter(\.isActive).map(\.frame)
     }
 
-    /// The width of the column that an open iPhone Duo on its side keeps for its camera and clock. `nil` on
-    /// every other screen: a phone's margins are the same at both sides, and a closed iPhone Duo is too small
-    /// to be `size`, the whole screen.
-    func columnWidth(of size: CGSize, insets: EdgeInsets) -> CGFloat? {
-        guard occlusions != nil, min(size.width, size.height) >= 600,
-              insets.trailing > insets.leading, insets.trailing >= ToolbarPlan.button + 12 else { return nil }
-        return insets.trailing
-    }
-
-    /// The part of that column, `inset` wide, where a toolbar fits, in the coordinates of the whole screen,
-    /// `size`. It is as wide as the column. `bottom` is what a panel or a keyboard covers of it.
-    func freeColumn(in size: CGSize, inset: CGFloat, isTrailing: Bool, bottom: CGFloat = 0) -> CGRect? {
-        let column = CGRect(x: isTrailing ? size.width - inset : 0, y: 0, width: inset, height: size.height)
-        let toolbar = column.insetBy(dx: (inset - ToolbarPlan.button) / 2 - 2, dy: 0)
-        let covered = (occlusions ?? []).filter { $0.intersects(toolbar) }.map { Double($0.minY)..<Double($0.maxY) }
-        return DeckLayout.freeSpan(height: size.height - bottom, occluded: covered).map {
-            CGRect(x: column.minX, y: $0.lowerBound, width: inset, height: $0.upperBound - $0.lowerBound)
-        }
-    }
-
-    /// The room at each side of a toolbar in a column this wide. The trackpad has the inner one, so that the
-    /// margins at its two sides are the same.
-    static func toolbarMargin(inset: CGFloat) -> CGFloat { (inset - ToolbarPlan.button) / 2 }
-
-    /// How far the camera and the clock reach in from the screen's edge between two heights.
-    func coveredWidth(in size: CGSize, inset: CGFloat, isTrailing: Bool, from top: CGFloat, to bottom: CGFloat) -> CGFloat {
-        let band = CGRect(x: isTrailing ? size.width - inset : 0, y: top, width: inset, height: max(0, bottom - top))
-        return (occlusions ?? []).filter { $0.intersects(band) }.map { isTrailing ? size.width - $0.minX : $0.maxX }.max().map { min($0, inset) } ?? 0
+    /// The column an iPhone Duo keeps beside its camera and clock: on its side or shut, and at either side of the screen.
+    /// `nil` on every other screen, whose margins are the same at both sides. `insets` without the open panel's.
+    func column(of size: CGSize, insets: ViewInsets, isFullScreen: Bool) -> SessionLayout.Column? {
+        guard let occlusions, pose != .docked else { return nil }
+        let isRight = insets.right > insets.left, width = isRight ? insets.right : insets.left
+        guard width >= SessionLayout.thickness + 4, width - min(insets.left, insets.right) > SessionLayout.thickness / 2 else { return nil }
+        let column = CGRect(x: isRight ? size.width - width : 0, y: 0, width: width, height: size.height)
+        guard let free = DeckLayout.freeSpan(height: size.height, occluded: occlusions.filter { $0.intersects(column.insetBy(dx: 12, dy: 0)) }.map { Double($0.minY)..<Double($0.maxY) })
+        else { return nil }
+        // The desktop does not move for what comes and goes.
+        let inColumn = (leastOcclusions ?? []).filter { $0.intersects(column) }
+        let covered = inColumn.map { isRight ? size.width - $0.minX : $0.maxX }.max() ?? 0
+        return SessionLayout.Column(edge: isRight ? .right : .left, width: width, free: free.lowerBound..<free.upperBound,
+                                    covered: isFullScreen ? min(covered, width) : nil,
+                                    // A camera is round and clear of the column's sides. What goes on to them is for the clock and the signal.
+                                    centre: inColumn.first { abs($0.width - $0.height) < 2 && column.insetBy(dx: 1, dy: 1).contains($0) }
+                                        .map { isRight ? size.width - $0.midX : $0.midX })
     }
 
     /// The context a `-MiniBookFoldOverride` argument stands for, in a container of the given size.
@@ -95,9 +88,63 @@ struct FoldContext: Hashable {
     }
 }
 
+/// Where everything goes on this screen. The stage and the deck each work it out, from the same facts.
+@MainActor
+struct ScreenArrangement {
+    let screen: SessionLayout.Screen
+    let contents: ToolbarContents
+    let layout: SessionLayout
+    /// The outer screen of an iPhone Duo, where the toolbar has a place of its own.
+    let isShut: Bool
+    private let panel: SessionLayout.Panel?
+    private let hasAppRow: Bool
+    private let panelWidth: CGFloat?
+    private let isCollapsed: Bool
+
+    /// `size` is the whole screen, or the app's window. `safe`: what is unsafe of it, with the title bar.
+    init(of session: SessionModel, size: CGSize, safe: ViewInsets, fold: FoldContext, isLeftToRight: Bool) {
+        let ui = session.uiState
+        let isFullScreen = ui.showsFullScreen && !ui.isWindowed
+        let window = ViewSize(width: size.width, height: size.height), picture = ui.viewport.contentSize
+        let column = fold.column(of: size, insets: safe, isFullScreen: isFullScreen)
+        // The fold is told in the coordinates of the safe area.
+        let division = fold.pose == .book ? fold.division?.offsetBy(dx: safe.left, dy: 0) : nil
+        screen = SessionLayout.Screen(
+            size: size, safe: safe, isFullScreen: isFullScreen, isWindowed: ui.isWindowed, fold: division.map { $0.minX..<$0.maxX }, column: column,
+            keyboard: ui.keyboardReaches.reach(in: window, bottomInset: safe.bottom), risen: ui.keyboardHeight(in: window).map { CGFloat($0) },
+            aspect: picture.height > 0 ? CGFloat(picture.width) / CGFloat(picture.height) : 1.6, isLeftToRight: isLeftToRight,
+            grip: UIDevice.current.userInterfaceIdiom == .pad ? SessionLayout.grip : 0
+        )
+        contents = session.toolbarContents()
+        isShut = column != nil && min(size.width, size.height) < 600
+        let place = isShut ? ui.shutToolbarPlace : ui.toolbarPlace
+        panel = ui.isMoreOpen ? .more : ui.isPasswordEntryPresented ? nil : ui.isKeyboardRequested ? .keyboard
+            : !ui.hasOverlayDeck ? nil : session.trackpadPage.isAboveTrackpad ? .page : .trackpad
+        hasAppRow = session.hasAppRow
+        panelWidth = ui.sidePanelWidth.map { CGFloat($0) }
+        isCollapsed = ui.areControlsCollapsed
+        layout = SessionLayout(
+            screen, panel: panel, position: column.flatMap { place.isInColumn ? ControlStripPosition(edge: $0.edge) : nil } ?? place.position,
+            collapsed: isCollapsed, contents: contents, hasAppRow: hasAppRow, panelWidth: panelWidth
+        )
+    }
+
+    /// With the toolbar somewhere else.
+    func layout(at position: ControlStripPosition) -> SessionLayout {
+        SessionLayout(screen, panel: panel, position: position, collapsed: isCollapsed, contents: contents, hasAppRow: hasAppRow, panelWidth: panelWidth)
+    }
+}
+
 extension SessionModel {
-    /// The column at the screen's edge is free: only in full screen has the system put its clock away.
-    var hasFreeColumn: Bool { uiState.showsFullScreen && !uiState.isWindowed }
+    /// What the toolbar has to show of this session.
+    func toolbarContents(isLaptopRow: Bool = false) -> ToolbarContents {
+        ToolbarContents(
+            panelCount: offersInput ? panelPages.count : 0, keyCount: SessionCommandCatalog.toolbarKeys(in: commandContext).count,
+            hasTouchMode: offersInput, hasPaste: hasPasteMenu, keptButton: keptButton,
+            // More shows it itself.
+            isTransferring: marksMoreWithTransfers && keptButton != .more, isLaptopRow: isLaptopRow
+        )
+    }
 }
 
 extension EnvironmentValues {

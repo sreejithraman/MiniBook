@@ -302,13 +302,12 @@ import Testing
         let progress = demo.demoProgress
         let touch = demo.uiState.inputMode
         demo.setInputPanel(.systemKeyboard)
-        demo.setTrackpadInKeyboard(true)
-        #expect(demo.visiblePage == .trackpad)
+        demo.setInputPanel(.trackpad)
         demo.setPresentedTool(.gestureGuide)
         #expect(demo.uiState.presentedTool == .gestureGuide)
         demo.setPresentedTool(nil)
         demo.setDeckPage(.keyboard)
-        #expect(demo.visiblePage == .keyboard && demo.demoProgress == progress)
+        #expect(demo.deckPage == .keyboard && demo.demoProgress == progress)
         demo.tapModifier(.command)
         demo.insertText("c")
         try await waitUntil { demo.demoProgress != progress }

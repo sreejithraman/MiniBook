@@ -8,178 +8,7 @@ import RemoteDesktopInteraction
 import Testing
 @testable import MiniBookKit
 
-@Suite struct SharedKeyLayoutTests {
-    @Test(arguments: [0.0, 28.0, 84.0])
-    func narrowerAccessoryKeepsItsKeysAndLeavesTheRestToThePad(left: Double) {
-        let size = ViewSize(width: 450, height: 297)
-        let keyboard = SharedKeyLayout(width: 366)
-        let row = SharedKeyLayout(width: 366, originX: left)
-        let pad = DeckLayout(sharedKeysIn: size, row: row)
-        let notch = row.notch(in: size.width)
-        #expect(pad.keyFrames.map(\.frame) == [row.shift])
-        for (key, original) in [(row.shift, keyboard.shift), (row.paste, keyboard.paste)] {
-            #expect(abs(key.midX - original.midX - left) < 0.001)
-            #expect(key.size == original.size)
-            #expect(notch.contains(key.center))
-            #expect(!pad.trackpadRegions.contains { $0.contains(key.center) })
-        }
-        var deck = DeckTouchRecognizer()
-        (deck.regions, deck.keys, deck.keyFrames, deck.showsKeys) = (pad.trackpadRegions, pad.keys, pad.keyFrames, true)
-        func claims(_ point: ViewPoint) -> Bool { deck.claims(point) }
-        #expect(claims(row.shift.center))
-        #expect(!claims(row.paste.center))
-        #expect(!claims(ViewPoint(x: row.shift.maxX + 1, y: 22)))
-        #expect(!claims(ViewPoint(x: notch.minX + 1, y: 22)))
-        #expect(claims(ViewPoint(x: notch.minX - 1, y: 22)))
-        #expect(claims(ViewPoint(x: row.paste.midX, y: notch.maxY + 1)))
-        #expect(claims(ViewPoint(x: 436, y: 120)))
-        if notch.maxX < size.width {
-            #expect(!claims(ViewPoint(x: notch.maxX - 1, y: 22)))
-            #expect(claims(ViewPoint(x: notch.maxX + 1, y: 22)))
-            #expect(claims(ViewPoint(x: 436, y: 22)))
-        }
-    }
-
-    @Test(arguments: [0.0, 28.0])
-    func withoutPasteThePadReclaimsItsSpaceAndShiftStaysPut(inset: Double) {
-        let size = ViewSize(width: 386, height: 300)
-        let row = SharedKeyLayout(width: size.width - 2 * inset, originX: inset)
-        let practice = SharedKeyLayout(width: size.width - 2 * inset, originX: inset, showsPaste: false)
-        let pad = DeckLayout(sharedKeysIn: size, row: practice)
-        #expect(pad.keyFrames.map(\.frame) == [row.shift])
-        #expect(!practice.notch(in: size.width).contains(row.paste.center))
-        #expect(pad.trackpadRegions.contains { $0.contains(row.paste.center) })
-        #expect(!pad.trackpadRegions.contains { $0.contains(row.shift.center) })
-    }
-
-    @Test(arguments: [359.0, 386.0, 424.0, 900.0])
-    func shiftAndPasteStandInTheSamePlaceOnBothPanels(width: Double) {
-        let row = SharedKeyLayout(width: width), pad = DeckLayout(sharedKeysIn: ViewSize(width: width, height: 300))
-        #expect(pad.keyFrames.map(\.frame) == [row.shift])
-        #expect(abs(row.paste.maxX - width) < 0.001)
-        #expect(row.escape.minX >= 0 && row.escape.maxX < row.tab.minX && row.tab.maxX < row.direction.minX && row.direction.maxX < row.shift.minX)
-        #expect([row.escape, row.tab, row.direction, row.shift, row.paste].allSatisfy { $0.width >= 44 && $0.height >= 44 })
-        // Everything else on the pad is trackpad, up to the two keys, and neither key is.
-        for key in [row.shift, row.paste] { #expect(!pad.trackpadRegions.contains { $0.contains(key.center) }) }
-        for key in [row.escape, row.tab, row.direction] { #expect(pad.trackpadRegions.contains { $0.contains(key.center) }) }
-    }
-}
-
-@Suite struct SharedKeyTouchTests {
-    private let layout = DeckLayout(sharedKeysIn: ViewSize(width: 386, height: 300))
-
-    private func recognizer() -> DeckTouchRecognizer {
-        var deck = DeckTouchRecognizer()
-        (deck.regions, deck.keys, deck.keyFrames, deck.keyUnit, deck.showsKeys) = (layout.trackpadRegions, layout.keys, layout.keyFrames, layout.keyUnit, true)
-        return deck
-    }
-
-    private func touch(_ deck: inout DeckTouchRecognizer, _ phase: TouchSample.Phase, _ point: ViewPoint, at time: Double, id: Int = 1) -> [DeckTouchRecognizer.Effect] {
-        deck.admit([TouchSample(id: id, phase: phase, location: point, timestamp: time)], tapSlop: 10, hitTested: true)
-    }
-
-    private var shift: ViewPoint { layout.keys.center }
-
-    @Test func aTapOnShiftLatchesIt() {
-        var deck = recognizer()
-        #expect(touch(&deck, .began, shift, at: 0).isEmpty)
-        #expect(touch(&deck, .ended, shift, at: 0.1) == [.modifierTapped(SharedKeyLayout.shiftKey)])
-    }
-
-    @Test(arguments: [0.05, 0.25]) func aStrokeAcrossShiftOnlyMovesThePointer(time: Double) {
-        var deck = recognizer()
-        _ = touch(&deck, .began, shift, at: 0)
-        let moved = ViewPoint(x: shift.x - 14, y: shift.y)
-        var effects = touch(&deck, .moved, moved, at: time)
-        effects += touch(&deck, .ended, moved, at: time + 0.1)
-        #expect(effects.count == 2)
-        for effect in effects { if case .trackpad = effect {} else { Issue.record("sent \(effect)") } }
-        #expect(!deck.isTracking && deck.growth == 0)
-    }
-
-    /// The control hands its finger over from where it came down.
-    @Test func aStrokeFromPasteIsTheTrackpads() {
-        var deck = recognizer()
-        let paste = SharedKeyLayout(width: 386).paste.center
-        let isClaimed = deck.claims(paste)
-        #expect(!isClaimed)
-        #expect(touch(&deck, .began, paste, at: 0).isEmpty)
-        guard case .trackpad(let samples)? = touch(&deck, .moved, ViewPoint(x: paste.x, y: paste.y + 12), at: 0.05).first else {
-            Issue.record("not the trackpad's")
-            return
-        }
-        #expect(samples.map(\.phase) == [.began, .moved])
-        #expect(samples.first?.location == paste)
-        #expect(samples.last?.location == ViewPoint(x: paste.x, y: paste.y + 12))
-    }
-
-    @Test func aCancelledFingerLeavesShiftAsItWas() {
-        var deck = recognizer()
-        _ = touch(&deck, .began, shift, at: 0)
-        #expect(touch(&deck, .cancelled, shift, at: 0.1).isEmpty)
-        #expect(deck.pressedKeys.isEmpty)
-    }
-
-    @Test func shiftHeldByOneFingerAppliesToWhatAnotherPoints() {
-        var deck = recognizer()
-        let pad = ViewPoint(x: 100, y: 200)
-        _ = touch(&deck, .began, shift, at: 0)
-        _ = touch(&deck, .began, pad, at: 0.05, id: 2)
-        #expect(touch(&deck, .moved, ViewPoint(x: 150, y: 200), at: 0.1, id: 2).first == .keyDown(SharedKeyLayout.shiftKey))
-        _ = touch(&deck, .ended, ViewPoint(x: 150, y: 200), at: 0.2, id: 2)
-        #expect(touch(&deck, .ended, shift, at: 0.3) == [.keyUp(SharedKeyLayout.shiftKey)])
-    }
-}
-
-@Suite struct DirectionSlideTests {
-    private func slide(_ offsets: [(Double, Double)]) -> [DirectionSlide.Direction?] {
-        var slide = DirectionSlide()
-        return offsets.compactMap { slide.move(to: ViewVector(dx: $0.0, dy: $0.1)) ? .some(slide.direction) : nil }
-    }
-
-    @Test func itPressesAtOnceTurnsAndStopsInTheMiddle() {
-        #expect(slide([(3, 2), (-14, 1), (-30, 4), (0, -30), (1, 1), (0, 20), (25, 5)]) == [.left, .up, nil, .down, .right])
-    }
-
-    @Test func aFingerAtTheEdgeDoesNotPressAgainAndAgain() {
-        #expect(slide([(13, 0), (11, 0), (13, 0), (10, 0), (12.5, 0)]) == [.right])
-        #expect(slide([(20, 18), (18, 20), (20, 19), (19, 20)]) == [.right], "nor on the diagonal")
-    }
-
-    @Test func onlyAFingerThatStayedIsATap() {
-        var slide = DirectionSlide()
-        _ = slide.move(to: ViewVector(dx: 5, dy: 5))
-        #expect(!slide.hasSlid)
-        _ = slide.move(to: ViewVector(dx: 15, dy: 0))
-        _ = slide.move(to: .zero)
-        #expect(slide.hasSlid && slide.direction == nil)
-    }
-}
-
 @MainActor @Suite struct SharedInputTests {
-    @Test func aHeldDirectionRepeatsUntilItIsLetGo() async throws {
-        let model = try await Fixture().connectedModel()
-        model.holdArrow(.left, after: nil)
-        #expect(model.hasHeldKeys && model.inputTally.keyPresses == 1)
-        try await waitUntil { model.inputTally.keyPresses >= 3 }
-        model.holdArrow(.up, after: .left)
-        let turned = model.inputTally.keyPresses
-        model.holdArrow(nil, after: .up)
-        #expect(!model.hasHeldKeys)
-        try await Task.sleep(for: KeyboardState.repeatDelay + .milliseconds(200))
-        #expect(model.inputTally.keyPresses == turned)
-    }
-
-    @Test func aDirectionUsesUpAModifierForOneKeyAndKeepsALockedOne() async throws {
-        let model = try await Fixture().connectedModel()
-        model.tapModifier(.shift)
-        model.tapModifier(.command)
-        model.tapModifier(.command)
-        model.holdArrow(.right, after: nil)
-        model.holdArrow(nil, after: .right)
-        #expect(model.uiState.modifiers.state(of: .shift) == .off)
-        #expect(model.uiState.modifiers.state(of: .command) == .locked)
-    }
 
     @Test func suggestionsFollowTheModifiersUntilThePersonPoints() async throws {
         let model = try await Fixture().connectedModel()
@@ -206,9 +35,9 @@ import Testing
         let model = try await Fixture().connectedModel()
         model.setInputPanel(.systemKeyboard)
         model.tapModifier(.shift)
-        model.setTrackpadInKeyboard(true)
+        model.setInputPanel(.trackpad)
         #expect(model.uiState.modifiers.state(of: .shift) == .oneShot)
-        model.setTrackpadInKeyboard(false)
+        model.setInputPanel(.systemKeyboard)
         #expect(model.uiState.modifiers.state(of: .shift) == .oneShot)
     }
 
@@ -520,11 +349,10 @@ import Testing
         let fixture = try Fixture()
         fixture.makeModel().setInputPanel(.trackpad)
         let model = fixture.makeModel()
-        model.setUprightPanel(height: 319)
-        let isCollapsed = model.uiState.areControlsCollapsed, place = model.uiState.controlStripPosition, isFull = model.uiState.isFullScreen
+        let isCollapsed = model.uiState.areControlsCollapsed, place = model.uiState.toolbarPlace, isFull = model.uiState.isFullScreen
         model.setInputContext(isBook: false, accessories: [.keyboard, .pointer])
-        #expect(model.uiState.inputPanel == .hidden && model.uiState.inputInsets == .zero && model.uiState.viewport.obstructionInsets == .zero)
-        #expect(model.uiState.areControlsCollapsed == isCollapsed && model.uiState.controlStripPosition == place && model.uiState.isFullScreen == isFull)
+        #expect(model.uiState.inputPanel == .hidden)
+        #expect(model.uiState.areControlsCollapsed == isCollapsed && model.uiState.toolbarPlace == place && model.uiState.isFullScreen == isFull)
         // One tap away, and remembered for both together only.
         model.toggleInputPanel()
         #expect(model.uiState.inputPanel == .trackpad)

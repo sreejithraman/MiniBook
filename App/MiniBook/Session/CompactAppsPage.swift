@@ -162,3 +162,78 @@ private struct FullPage: View {
         .presentationDetents([.large])
     }
 }
+
+/// Hands a stroke that began on a control to the trackpad under it.
+struct PadStroke: UIGestureRecognizerRepresentable {
+    /// A SwiftUI button never lets go of a finger, so a stroke from one goes on beside it.
+    var isBesideButton = false
+    let send: ([TouchSample]) -> Void
+
+    func makeUIGestureRecognizer(context: Context) -> Recognizer {
+        let recognizer = Recognizer()
+        recognizer.isBesideButton = isBesideButton
+        return recognizer
+    }
+
+    func handleUIGestureRecognizerAction(_ recognizer: Recognizer, context: Context) {
+        let point = ViewPoint(context.converter.location(in: InputDeck.surface))
+        func sample(_ phase: TouchSample.Phase, _ point: ViewPoint) -> TouchSample {
+            TouchSample(id: recognizer.finger, phase: phase, location: point, timestamp: recognizer.time)
+        }
+        switch recognizer.state {
+        case .began:
+            let start = ViewPoint(x: point.x - recognizer.travel.width, y: point.y - recognizer.travel.height)
+            send([sample(.began, start)])
+            send([sample(.moved, point)])
+        case .changed: send([sample(.moved, point)])
+        case .ended: send([sample(.ended, point)])
+        case .cancelled: send([sample(.cancelled, point)])
+        default: break
+        }
+    }
+
+    final class Recognizer: UIGestureRecognizer {
+        /// Apart from the capture view's own fingers, which count up from 1.
+        private(set) var finger = 1_000_000
+        var isBesideButton = false
+        private(set) var time: TimeInterval = 0
+        private(set) var travel = CGSize.zero
+        private var touch: UITouch?
+        private var start = CGPoint.zero
+
+        override func canBePrevented(by recognizer: UIGestureRecognizer) -> Bool { !isBesideButton }
+
+        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+            for new in touches {
+                guard touch == nil else { ignore(new, for: event); continue }
+                touch = new
+                finger += 1
+                (start, time) = (new.location(in: nil), new.timestamp)
+            }
+        }
+
+        override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+            guard let touch, touches.contains(touch) else { return }
+            let point = touch.location(in: nil)
+            time = touch.timestamp
+            travel = CGSize(width: point.x - start.x, height: point.y - start.y)
+            if state != .possible { state = .changed } else if hypot(travel.width, travel.height) > GestureConfiguration().tapSlop { state = .began }
+        }
+
+        override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+            guard let touch, touches.contains(touch) else { return }
+            time = touch.timestamp
+            state = state == .possible ? .failed : .ended
+        }
+
+        override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+            state = state == .possible ? .failed : .cancelled
+        }
+
+        override func reset() {
+            super.reset()
+            touch = nil
+            travel = .zero
+        }
+    }
+}

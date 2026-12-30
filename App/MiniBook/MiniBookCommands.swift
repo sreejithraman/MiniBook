@@ -131,11 +131,9 @@ struct MiniBookCommands: Commands {
                 Divider()
             }
             ForEach(SessionCommandCatalog.keyboardShortcuts(for: desktop)) { group in
-                if case .section(let title?) = group.kind {
-                    Menu(title) {
-                        ForEach(group.commands, id: \.self) { shortcut in
-                            Button(shortcut.shortcutTitle(on: desktop)) { session?.run(shortcut) }
-                        }
+                Menu(group.title) {
+                    ForEach(group.commands, id: \.self) { shortcut in
+                        Button(shortcut.shortcutTitle(on: desktop)) { session?.run(shortcut) }
                     }
                 }
             }
@@ -173,16 +171,16 @@ struct MiniBookCommands: Commands {
                 .keyboardShortcut(KeyEquivalent(AppShortcut.fullScreen), modifiers: AppShortcut.modifiers)
                 .disabled(session == nil || session?.uiState.isWindowed == true || session?.uiState.isDeckDocked == true)
         case .collapseControls:
-            if session?.uiState.toolbarOccupiesColumn != true {
+            if session?.uiState.isDeckDocked != true {
                 Toggle("Show Controls", isOn: Binding(
                     get: {
                         guard let ui = session?.uiState, !ui.isPasswordEntryPresented else { return false }
-                        return !ui.canCollapseControls || !ui.areControlsCollapsed
+                        return !ui.canShowDesktopOnly || !ui.areControlsCollapsed
                     },
                     set: { session?.setControlsCollapsed(!$0) }
                 ))
                     .keyboardShortcut(KeyEquivalent(AppShortcut.controls), modifiers: AppShortcut.modifiers)
-                    .disabled(session?.uiState.canCollapseControls != true)
+                    .disabled(session?.uiState.canShowDesktopOnly != true)
             }
         case .toggleInputMode:
             // A checkmark on the current choice; the switching shortcut sits beside the choice it
@@ -199,12 +197,12 @@ struct MiniBookCommands: Commands {
                 let isDocked = session?.uiState.isDeckDocked == true
                 ForEach(session?.deckPages ?? [.keyboard, .trackpad], id: \.self) { page in
                     Toggle(page.title(isDocked: isDocked),
-                           isOn: Binding(get: { session?.visiblePage == page }, set: { if $0 { session?.setDeckPage(page) } }))
+                           isOn: Binding(get: { session?.shownPage == page }, set: { if $0 { session?.setDeckPage(page) } }))
                         .keyboardShortcut(inputShortcut(for: page))
                 }
                 if !isDocked {
                     Divider()
-                    Toggle(InputPanel.hidden.title, isOn: Binding(get: { session?.uiState.inputPanel == .hidden }, set: { if $0 { session?.setInputPanel(.hidden) } }))
+                    Toggle(InputPanel.hidden.title, isOn: Binding(get: { session.map { $0.uiState.inputPanel == .hidden && !$0.controls.isMoreOpen } == true }, set: { if $0 { session?.setInputPanel(.hidden) } }))
                         .keyboardShortcut(inputShortcut(for: nil))
                 }
             }
@@ -255,7 +253,7 @@ struct MiniBookCommands: Commands {
         case .disconnect:
             Button(command.title) { session?.run(command) }
                 .keyboardShortcut(KeyEquivalent(AppShortcut.disconnect), modifiers: AppShortcut.modifiers)
-        case .showWindows, .showApps, .remoteAction, .curtain, .keyboardShortcuts, .gestureGuide, .accessoryPage, .key, .modifier,
+        case .showWindows, .showApps, .remoteAction, .curtain, .keyboardShortcuts, .gestureGuide, .key, .modifier,
              .omarchy, .shortcut, .recorded, .pinnedKeys, .connection, .desktopPage:
             EmptyView()
         }

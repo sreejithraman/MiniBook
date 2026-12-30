@@ -13,14 +13,31 @@ struct SessionArrangement<Stage: View, Deck: View>: View {
     var foldOverride: FoldOverride?
     /// Told the pose whenever it changes, so that bars outside the arrangement can follow it.
     var onPoseChange: (FoldContext.Pose) -> Void = { _ in }
+    /// Full screen puts the clock away.
+    var isFullScreen = false
     @ViewBuilder var stage: Stage
     @ViewBuilder var deck: Deck
-    @State private var occlusions: [CGRect]?
+    @State private var covered = CoveredArea()
+    @Environment(\.scenePhase) private var scenePhase
+    /// The one report to wait for.
+    @State private var wait: Wait?
+
+    private struct Wait: Equatable {
+        let area: CoveredArea
+        let delay: Duration
+    }
+
+    private struct Report: Equatable {
+        let regions: [CGRect]?
+        let screen: CoveredArea.Screen
+        let isInFront: Bool
+    }
 
     private func context(_ proxy: GeometryProxy) -> FoldContext {
         if let foldOverride { return FoldContext.simulated(foldOverride, in: proxy.size) }
         var context = FoldContext.resolve(proxy)
-        context.occlusions = occlusions
+        (context.occlusions, context.leastOcclusions) = (covered.regions, covered.least)
+        if #available(iOS 27.1, *) { context.isAwaitingOcclusions = covered.regions == nil }
         return context
     }
 
@@ -48,8 +65,17 @@ struct SessionArrangement<Stage: View, Deck: View>: View {
         }
         .background {
             GeometryReader { screen in
-                let covered = FoldContext.occlusions(in: screen)
-                Color.clear.onChange(of: covered, initial: true) { _, new in occlusions = new }
+                let report = Report(regions: FoldContext.occlusions(in: screen), screen: .init(size: screen.size, isFullScreen: isFullScreen), isInFront: scenePhase == .active)
+                Color.clear
+                    .onChange(of: report, initial: true) { _, new in
+                        let delay = covered.report(new.regions, on: new.screen, isInFront: new.isInFront)
+                        wait = delay.map { Wait(area: covered, delay: $0) }
+                    }
+                    .task(id: wait) {
+                        guard let wait, (try? await Task.sleep(for: wait.delay)) != nil else { return }
+                        covered.settle()
+                        self.wait = nil
+                    }
             }
             .ignoresSafeArea()
         }

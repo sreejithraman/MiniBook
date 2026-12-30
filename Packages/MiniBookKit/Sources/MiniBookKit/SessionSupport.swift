@@ -76,13 +76,16 @@ public struct SessionBanner: Sendable, Hashable, Identifiable {
     /// Something the person asked for didn't happen, or they can do something about it. Such a notice
     /// takes the place of one that only informs, and never the other way round.
     public var needsAttention: Bool
+    /// What it is about is changed on the app's page in iOS's Settings.
+    public var offersSettings: Bool
 
-    public init(kind: Kind, title: String, message: String, needsAttention: Bool = false) {
+    public init(kind: Kind, title: String, message: String, needsAttention: Bool = false, offersSettings: Bool = false) {
         id = UUID()
         self.kind = kind
         self.title = title
         self.message = message
         self.needsAttention = needsAttention
+        self.offersSettings = offersSettings
     }
 
     var comesFirst: Bool { needsAttention || kind == .fallback }

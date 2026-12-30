@@ -287,39 +287,3 @@ private extension ModifierLatch.Modifier {
     /// Only Shift has a key with room for it.
     var symbolName: String { self == .shift ? String(localized: "Shift") : symbol }
 }
-
-/// A key of the bar above the system keyboard that sends one key code: on a tap, or for as long as it is held.
-struct SessionKeyCap: View {
-    let session: SessionModel
-    let key: KeyCode
-    let title: String
-    let name: String
-    var systemImage: String?
-    var tone: KeyCap<AnyView>.Tone = .control
-
-    var body: some View {
-        KeyCap(
-            tone: tone,
-            accessibilityName: name,
-            press: {
-                session.keyDown(key)
-                session.keyUp(key)
-            },
-            onTouch: { session.touchAccessoryKey(key, $0) }
-        ) {
-            AnyView(
-                Group {
-                    if let systemImage {
-                        Image(systemName: systemImage)
-                    } else {
-                        Text(title)
-                    }
-                }
-                .font(.system(.callout, design: .rounded).weight(.medium))
-                .minimumScaleFactor(0.5)
-                .lineLimit(1)
-            )
-        }
-        .accessibilityIdentifier("key-\(name)")
-    }
-}
