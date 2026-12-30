@@ -172,7 +172,11 @@ import Testing
         #expect(report(687, 1032, 345, on: upright) == .outdated)
         #expect(report(1032, 774, 0, isHide: true, on: side) == .outdated)
         #expect(report(498.75, 774, 275.25, on: side) == .outdated)
+        // The new one as it starts to come up. The rest is not always told.
+        #expect(report(1353, 1032, 23, on: upright) == .outdated)
         #expect(report(1376, 1032, 0, isHide: true, on: upright) == .gone)
+        // The bar iOS can show at the bottom with a hardware keyboard.
+        #expect(report(1321, 1032, 55, on: upright) == .up(55))
         // Small and over the desktop, or undocked.
         #expect(report(800, 320, 260, x: 600, on: upright) == .floating)
         #expect(report(600, 1032, 367, on: upright) == .floating)

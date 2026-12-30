@@ -139,9 +139,6 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
     private let emptyInputView = UIView(frame: .zero)
     /// Takes back that there is no keyboard, which iOS also says while one is on its way.
     private var absence: Task<Void, Never>?
-    /// Where iOS last said the keyboard is on the screen. `nil`: away.
-    private var lastKeyboard: CGRect?
-    private var measuredSize = CGSize.zero
     /// A fingerprint of the last hardware key and when it went down, to recognise the same text
     /// arriving a second time through the text-input path.
     private var lastHardwareText: (hash: Int, time: TimeInterval)?
@@ -182,6 +179,16 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
             center.addObserver(self, selector: #selector(keyboardFrameChanged(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
             center.addObserver(self, selector: #selector(keyboardFrameChanged(_:)), name: UIResponder.keyboardWillHideNotification, object: nil)
             center.addObserver(self, selector: #selector(keyboardFrameChanged(_:)), name: UIResponder.keyboardDidChangeFrameNotification, object: nil)
+            // UIKit keeps the guide up to date, and lays this view out for it, only where something is attached to it.
+            let follower = UIView()
+            follower.isHidden = true
+            follower.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(follower)
+            keyboardLayoutGuide.usesBottomSafeArea = false
+            NSLayoutConstraint.activate([
+                follower.topAnchor.constraint(equalTo: keyboardLayoutGuide.topAnchor), follower.leadingAnchor.constraint(equalTo: leadingAnchor),
+                follower.widthAnchor.constraint(equalToConstant: 1), follower.heightAnchor.constraint(equalToConstant: 1),
+            ])
             installPointerSupport()
             // The toolbar has its own paste, and undo is the computer's.
             inputAssistantItem.leadingBarButtonGroups = []
@@ -660,7 +667,6 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
     @objc private func keyboardFrameChanged(_ notification: Notification) {
         guard let window, let end = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
         let isHide = notification.name == UIResponder.keyboardWillHideNotification
-        lastKeyboard = isHide || end.height <= 0 ? nil : end
         guard let reach = measureKeyboard(end, isHide: isHide), showsSoftwareKeyboard, isFirstResponder else { return }
         takeKeyboardForTest()
         // Not one still turning with the device.
@@ -686,17 +692,30 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
             return reach
         case .floating: expectAbsence(after: .zero)
         case .gone: expectAbsence(after: .milliseconds(400))
-        case .outdated: break
+        // Only the guide can tell, once the turn is over.
+        case .outdated: expectAbsence(after: .seconds(1))
         }
         return nil
     }
 
-    /// An iPad tells where the keyboard is before this view has turned with it.
+    /// How far up a docked keyboard goes by UIKit's own guide, which is right in the end whatever was reported on the way.
+    /// While turning it can still have the old keyboard, of another width.
+    private var guidedReach: Double? {
+        guard let screen = window?.screen, bounds.width <= screen.bounds.width + 1, bounds.height <= screen.bounds.height + 1 else { return nil }
+        let guide = keyboardLayoutGuide.layoutFrame, reach = bounds.maxY - guide.minY
+        return reach >= KeyboardReport.least && abs(guide.width - bounds.width) <= 1 ? reach : nil
+    }
+
+    /// Also when the guide changes.
     override func layoutSubviews() {
         super.layoutSubviews()
-        guard surface == .stage, bounds.size != measuredSize else { return }
-        measuredSize = bounds.size
-        if let lastKeyboard { measureKeyboard(lastKeyboard) }
+        guard surface == .stage, guidedReach != nil else { return }
+        // After this update, not inside it, as in `updateUIView`.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let reach = guidedReach else { return }
+            absence?.cancel()
+            session?.setKeyboardHeight(reach, in: ViewSize(width: bounds.width, height: bounds.height))
+        }
     }
 
     /// Unless a keyboard is reported before then. One that a question or a sheet took away for now keeps its place.
@@ -705,9 +724,11 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
         absence = Task { [weak self] in
             if delay > .zero { try? await Task.sleep(for: delay) }
             guard !Task.isCancelled, let self, let session else { return }
+            let size = ViewSize(width: bounds.width, height: bounds.height)
+            if let guidedReach { return session.setKeyboardHeight(guidedReach, in: size) }
             if session.uiState.isKeyboardRequested, !session.uiState.isPasswordEntryPresented, !isFirstResponder { return }
             if unlessReported, session.uiState.keyboardHeight != nil { return }
-            session.setKeyboardHeight(0, in: ViewSize(width: bounds.width, height: bounds.height))
+            session.setKeyboardHeight(0, in: size)
         }
     }
 }
