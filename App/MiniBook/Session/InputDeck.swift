@@ -255,8 +255,9 @@ private struct DeckPanel: View {
                 touchSurface(cardsHeight: cardsHeight, isCompactApps: compactApps != nil, isShort: wantsMap && cardsHeight == nil && !docked, showsRow: showsRow)
             }
             .animation(reduceMotion ? nil : .controls(), value: workspacesHeight != nil)
-            // As the device turns, the map's buttons would stop on their way for some seconds.
+            // As the device turns, the panel moves as one. Moving by themselves, the map's buttons would stop on their way.
             .animation(nil, value: area.size)
+            .geometryGroup()
         }
         .panelCard(docked: docked, isFlush: isFlush, margins: margins)
         .background {
