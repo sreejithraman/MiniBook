@@ -53,6 +53,8 @@ struct ControlStrip: View {
     @State private var isZoomPressed = false
     @State private var zoomFrame: CGRect?
     @State private var pasteFrame: CGRect?
+    /// How far down the middle of the tip is.
+    @State private var tipMiddle = -CGFloat.infinity
     /// Open while a finger is on the panels' one button.
     @State private var panelList: PanelList?
     @State private var panelFrame: CGRect?
@@ -401,10 +403,12 @@ struct ControlStrip: View {
 
     private func tip(_ tip: some Tip, beside frame: CGRect) -> some View {
         Placed(centre: { layout.centre(beside: frame, size: $0) }) {
-            // Across the screen the control is near the edge, too near for a tip with its arrow in the middle.
-            TipView(tip, arrowEdge: layout.edge.isVertical ? tipEdge : nil)
+            // The arrow is in the middle of its side. Near a corner the tip can't have its middle beside the control, nor
+            // ever across the screen, and an arrow would point past it.
+            TipView(tip, arrowEdge: layout.edge.isVertical && abs(tipMiddle - frame.midY) < 6 ? tipEdge : nil)
                 .frame(width: 230)
                 .fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGFloat.self) { $0.frame(in: Self.stage).midY } action: { tipMiddle = $0 }
                 // TipKit fills a tip's button with this and writes on it in white, whatever the colour. The app's own is nearly
                 // white or nearly black. This one stands out from the dark tip, and the white from it.
                 .tint(Color(white: 0.41))
