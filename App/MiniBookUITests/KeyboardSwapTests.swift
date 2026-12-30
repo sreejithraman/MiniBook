@@ -159,6 +159,7 @@ final class KeyboardSwapTests: XCTestCase {
         // The default simulated display is 2560 × 1600. Its width is limited by whichever edge fits first.
         let width = try safeWindow(app).width
         XCTAssertEqual(dismissing ? end.width : start.width, width, accuracy: 1, name)
+        for place in [start, end] { XCTAssertEqual(place.width, min(width, place.room * 2560 / 1600), accuracy: 1, "\(name): Fit at both ends") }
         for place in way {
             XCTAssertLessThanOrEqual(place.width, min(width, place.room * 2560 / 1600) + 1, "\(name): inside its room on the way")
             if abs(start.width - end.width) <= 1 {

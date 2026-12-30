@@ -145,7 +145,9 @@ struct ControlStrip: View {
             }
             .frame(width: frame.width, height: frame.height)
             .clipShape(.capsule)
-            handle(vertical: vertical)
+            ZStack { handle(vertical: vertical) }
+                // By itself in the toolbar's, its element would become the toolbar's and stay as large as that.
+                .accessibilityElement(children: .contain)
         }
         .frame(width: frame.width, height: frame.height)
         .toolbarGlass()
