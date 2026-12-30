@@ -14,8 +14,6 @@ struct SessionMoreMenu: View {
     /// What the toolbar it is on shows.
     let plan: ToolbarPlan
     @AccessibilityFocusState private var isFocused: Bool
-    /// What was open as More opened.
-    @State private var pageBefore: DeckPage?
 
     var body: some View {
         let warns = session.marksMoreAsNotSecure
@@ -36,10 +34,7 @@ struct SessionMoreMenu: View {
         }
         .buttonStyle(StripButtonStyle())
         .accessibilityFocused($isFocused)
-        .onChange(of: isOpen) { _, isOpen in
-            // Not when another panel took its place, whose button has VoiceOver's focus.
-            if isOpen { pageBefore = session.deckPage } else if session.shownPage == pageBefore { isFocused = true }
-        }
+        .onChange(of: session.controls.moreReturns) { isFocused = true }
         .accessibilityLabel("More")
         .accessibilityAddTraits(isOpen ? .isSelected : [])
         .accessibilityHint(isOpen ? Text("Hides this panel") : Text("Shows this panel"))
@@ -137,7 +132,7 @@ private struct MoreContext: ViewModifier {
             .onChange(of: session.hidesTitleBar(isCompactHeight: verticalSizeClass == .compact), initial: true) { _, new in controls.isTitleHidden = new }
             .onChange(of: titleOffers, initial: true) { _, new in controls.titleOffers = new }
             .onChange(of: session.transfers.hasUnreviewedFailure, initial: true) { _, new in controls.hasUnreviewedTransferFailure = new }
-            .onChange(of: mustClose) { _, new in if new { controls.closeMore() } }
+            .onChange(of: mustClose) { _, new in if new { controls.dropMore() } }
     }
 }
 

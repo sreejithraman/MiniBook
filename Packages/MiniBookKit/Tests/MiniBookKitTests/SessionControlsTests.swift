@@ -79,6 +79,23 @@ import Testing
         #expect(model.uiState.isMoreGivingWay && model.shownPage == .keyboard)
     }
 
+    /// The button of the panel that took More's place has VoiceOver's focus, also if More came from that panel.
+    @Test func voiceOverGoesBackToMoreOnlyWhereNothingTookItsPlace() async throws {
+        let model = try await Fixture().connectedModel()
+        defer { model.disconnect() }
+        model.setInputPanel(.systemKeyboard)
+        for leave in [{ model.setDeckPage(.keyboard) }, { model.setDeckPage(.trackpad) }, { model.setInputPanel(.hidden) }] {
+            model.openMore()
+            leave()
+            #expect(!model.controls.isMoreOpen && model.controls.moreReturns == 0)
+        }
+        model.openMore()
+        model.controls.escapeLocalPanel()
+        #expect(model.controls.moreReturns == 1)
+        model.controls.closeMore()
+        #expect(model.controls.moreReturns == 1)
+    }
+
     /// Its field is where More is, and takes the keyboard.
     @Test func thePasswordFieldTakesMoresPlace() async throws {
         let model = try await Fixture().connectedModel()
@@ -98,6 +115,9 @@ import Testing
         model.disconnect()
         try await waitUntil { !model.phase.showsRemoteDisplay }
         #expect(!model.controls.isMoreOpen && !model.controls.hasFocus && !model.uiState.isMoreGivingWay)
+        model.reconnect()
+        try await waitUntil { model.phase.showsRemoteDisplay }
+        #expect(!model.controls.isMoreOpen && model.shownPage == .keyboard)
     }
 
     /// Escape is for what is in front.

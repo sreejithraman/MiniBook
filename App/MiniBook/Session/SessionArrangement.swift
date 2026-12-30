@@ -18,6 +18,7 @@ struct SessionArrangement<Stage: View, Deck: View>: View {
     @ViewBuilder var stage: Stage
     @ViewBuilder var deck: Deck
     @State private var covered = CoveredArea()
+    @Environment(\.scenePhase) private var scenePhase
     /// The one report to wait for.
     @State private var wait: Wait?
 
@@ -29,6 +30,7 @@ struct SessionArrangement<Stage: View, Deck: View>: View {
     private struct Report: Equatable {
         let regions: [CGRect]?
         let screen: CoveredArea.Screen
+        let isInFront: Bool
     }
 
     private func context(_ proxy: GeometryProxy) -> FoldContext {
@@ -63,10 +65,10 @@ struct SessionArrangement<Stage: View, Deck: View>: View {
         }
         .background {
             GeometryReader { screen in
-                let report = Report(regions: FoldContext.occlusions(in: screen), screen: .init(size: screen.size, isFullScreen: isFullScreen))
+                let report = Report(regions: FoldContext.occlusions(in: screen), screen: .init(size: screen.size, isFullScreen: isFullScreen), isInFront: scenePhase == .active)
                 Color.clear
                     .onChange(of: report, initial: true) { _, new in
-                        let delay = covered.report(new.regions, on: new.screen)
+                        let delay = covered.report(new.regions, on: new.screen, isInFront: new.isInFront)
                         wait = delay.map { Wait(area: covered, delay: $0) }
                     }
                     .task(id: wait) {

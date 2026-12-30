@@ -32,7 +32,13 @@ public struct CoveredArea: Sendable, Hashable {
     public init() {}
 
     /// After how long to call ``settle()``, unless there is another report first. `nil`: there is nothing to wait for.
-    public mutating func report(_ new: [CGRect]?, on screen: Screen) -> Duration? {
+    /// - Parameter isInFront: Behind another app the system also tells of its pictures for the app switcher, turned and without
+    ///   the island. None of that is on the screen. What it says as the app is in front again counts.
+    public mutating func report(_ new: [CGRect]?, on screen: Screen, isInFront: Bool = true) -> Duration? {
+        guard isInFront || regions == nil else {
+            pending = nil
+            return nil
+        }
         guard let new, let regions, screen.size == self.screen?.size, !Self.hasTurned(from: regions, to: new) else {
             self = CoveredArea()
             (self.regions, least, self.screen) = (new, new, screen)

@@ -1440,7 +1440,7 @@ public final class SessionModel: Identifiable {
     public func setDeckPage(_ page: DeckPage) {
         guard deckPages.contains(page), page != shownPage else { return }
         let isFromMore = uiState.isMoreOpen
-        controls.closeMore()
+        controls.dropMore()
         defer { if isFromMore { uiState.letMoreGiveWay() } }
         guard page != deckPage else { return }
         // The trackpad moves down to make room for the map, and back.
@@ -2843,7 +2843,7 @@ public final class SessionModel: Identifiable {
     /// What the keyboard control shows at the bottom of the screen. Kept for the next session.
     public func setInputPanel(_ panel: InputPanel) {
         let isFromMore = uiState.isMoreOpen && !uiState.isApplyingPanel
-        if isFromMore { controls.closeMore() }
+        if isFromMore { controls.dropMore() }
         defer { if isFromMore { uiState.letMoreGiveWay() } }
         guard !computer.observeOnly, panel != uiState.inputPanel else { return }
         // Folded like a laptop the lower pane holds the trackpad or the Mac keyboard, nothing else.

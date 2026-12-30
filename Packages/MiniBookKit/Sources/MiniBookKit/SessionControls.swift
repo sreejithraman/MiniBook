@@ -65,9 +65,14 @@ public final class SessionControls {
     /// What the title bar offers now.
     public var titleCommands: Set<SessionCommand> { isTitleHidden ? [] : titleOffers }
 
+    /// Changes when VoiceOver goes back to More's button: not when something else took More's place.
+    public private(set) var moreReturns = 0
+
     /// The panel that was open before is there again.
     public func closeMore() {
-        if ui.isMoreOpen { ui.isMoreOpen = false }
+        guard ui.isMoreOpen else { return }
+        ui.isMoreOpen = false
+        moreReturns += 1
     }
 
     /// The system keyboard covers it, or does not come.
@@ -77,7 +82,7 @@ public final class SessionControls {
 
     /// Closes it at once, where nothing comes up over it.
     public func dropMore() {
-        closeMore()
+        if ui.isMoreOpen { ui.isMoreOpen = false }
         moreGaveWay()
     }
 

@@ -40,6 +40,8 @@ struct ControlStrip: View {
     /// Gone with the finger, also when the system takes it.
     @GestureState private var isDragging = false
     @State private var collapses = 0
+    /// Only the last of several quick moves ends them.
+    @State private var settles = 0
     /// Of the keys, whatever else becomes of the toolbar.
     @State private var firstKey: SessionCommand?
     /// Open while a finger is on the zoom control.
@@ -258,20 +260,23 @@ struct ControlStrip: View {
         if drag == nil { session.cancelToolbarKeys() }
         let target = SessionLayout.target(of: point, on: arrangement.screen, in: layout.bounds)
         var toolbar = drag?.toolbar ?? ToolbarDrag(from: layout.edge, at: point)
+        let now = ProcessInfo.processInfo.systemUptime
         // With Reduce Motion it stays small, and the outline alone says where it goes.
-        let now = Date.timeIntervalSinceReferenceDate
         let turns = toolbar.follow(point, to: target, at: now, mayGrow: !reduceMotion) || drag == nil
         let goal = arrangement.layout(at: layout.position(at: target.edge, point: point, travel: travel, arrange: arrangement.layout))
         if turns { leaveFace() }
         let turned = turns ? now : drag?.turned ?? now
-        // It catches up with the finger as it becomes small, and then stays with it. A change without an animation would end the one before.
+        // It catches up with the finger as it becomes small, and then stays with it. A change without an animation would end the
+        // one before, which may have begun a few frames late.
         let left = toolbar.isGrown ? Self.motionTime : turned + Self.motionTime - now
-        withAnimation(left > 0.01 ? motion(for: left) : nil) { drag = Drag(toolbar: toolbar, layout: goal, turned: turned) }
+        withAnimation(left > -0.05 ? motion(for: max(left, 0.03)) : nil) { drag = Drag(toolbar: toolbar, layout: goal, turned: turned) }
     }
 
     private func settle(_ changes: () -> Void) {
+        settles += 1
+        let settle = settles
         withAnimation(motion) { changes() } completion: {
-            guard drag == nil else { return }
+            guard drag == nil, settle == settles else { return }
             isMoving = false
             formerFaces = []
         }
@@ -301,7 +306,7 @@ struct ControlStrip: View {
             .allowsHitTesting(false)
             .accessibilityHidden(true)
             .id(drag.layout.edge)
-            .transition(.opacity)
+            .transition(.opacity.animation(motion))
     }
 
     // MARK: Panels

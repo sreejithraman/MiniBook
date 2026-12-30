@@ -350,7 +350,7 @@ private extension CGRect {
         #expect(!drag.follow(CGPoint(x: 590, y: 890), to: (.bottom, 1), at: 0) && !drag.isGrown)
         #expect(drag.start == CGPoint(x: 600, y: 900) && drag.travel == CGSize(width: -10, height: -10))
         #expect(!drag.follow(CGPoint(x: 400, y: 600), to: (.bottom, 0), at: 0.1) && !drag.isGrown)
-        #expect(drag.follow(CGPoint(x: 100, y: 500), to: (.left, 0.3), at: 0.2) && !drag.isGrown)
+        #expect(!drag.follow(CGPoint(x: 100, y: 500), to: (.left, 0.3), at: 0.2) && !drag.isGrown)
         #expect(drag.follow(CGPoint(x: 60, y: 480), to: (.left, 0.7), at: 0.3) && drag.isGrown && drag.travel == .zero)
         // Not back and forth on the line between the two.
         #expect(!drag.follow(CGPoint(x: 80, y: 480), to: (.left, 0.25), at: 0.4) && drag.isGrown)
@@ -360,7 +360,7 @@ private extension CGRect {
         #expect(drag.follow(CGPoint(x: 90, y: 60), to: (.top, 0.9), at: 0.8) && drag.isGrown && drag.edge == .top)
         #expect(drag.follow(CGPoint(x: 300, y: 300), to: (.top, 0), at: 0.9) && !drag.isGrown && drag.start == CGPoint(x: 300, y: 300))
         // And back to where it was.
-        #expect(drag.follow(CGPoint(x: 600, y: 900), to: (.bottom, 1), at: 1) && !drag.isGrown)
+        #expect(!drag.follow(CGPoint(x: 600, y: 900), to: (.bottom, 1), at: 1) && !drag.isGrown)
         #expect(drag.follow(CGPoint(x: 600, y: 901), to: (.bottom, 1), at: 1.1) && drag.isGrown)
     }
 
@@ -456,6 +456,27 @@ private extension CGRect {
         #expect(after == CoveredArea.shrinkage && area.regions == grown)
         area.settle()
         #expect(area.regions == camera)
+    }
+
+    /// Behind another app the system tells of its pictures for the app switcher: turned, and without the island.
+    @Test func whatIsReportedBehindAnotherAppMovesNothing() {
+        var area = CoveredArea()
+        _ = area.report(grown, on: shut)
+        let turned = CoveredArea.Screen(size: CGSize(width: 678, height: 466), isFullScreen: false)
+        for (regions, screen) in [(camera, shut), ([CGRect(x: 29, y: 400, width: 37, height: 37)], turned)] {
+            let wait = area.report(regions, on: screen, isInFront: false)
+            area.settle()
+            #expect(wait == nil && area.regions == grown && area.least == grown)
+        }
+        // In front again, with the island as it was, and then shut in another way.
+        let same = area.report(grown, on: shut)
+        #expect(same == nil && area.regions == grown)
+        let after = area.report(camera, on: turned)
+        #expect(after == nil && area.regions == camera)
+        // One that starts there has nothing else to go by.
+        var new = CoveredArea()
+        _ = new.report(camera, on: shut, isInFront: false)
+        #expect(new.regions == camera)
     }
 
     @Test func whatLastsAMomentMovesNothing() {

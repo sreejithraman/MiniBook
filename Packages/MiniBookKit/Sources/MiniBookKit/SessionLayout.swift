@@ -390,7 +390,7 @@ public struct ToolbarDrag: Sendable, Hashable {
     }
 
     /// `target`: of ``SessionLayout/target(of:on:in:)``. `mayGrow` is false with Reduce Motion.
-    /// - Returns: Whether it changes its shape or its edge, which takes time. It follows the finger at once.
+    /// - Returns: Whether it changes its shape, which takes time. It follows the finger at once.
     public mutating func follow(_ point: CGPoint, to target: (edge: DisplayEdge, nearness: CGFloat), at time: TimeInterval, mayGrow: Bool = true) -> Bool {
         let old = self
         if target.edge != edge {
@@ -407,7 +407,7 @@ public struct ToolbarDrag: Sendable, Hashable {
         edge = target.edge
         if old.isGrown, !isGrown { start = point }
         travel = isGrown ? .zero : CGSize(width: point.x - start.x, height: point.y - start.y)
-        return edge != old.edge || isGrown != old.isGrown
+        return isGrown != old.isGrown
     }
 
     /// What there is to see of a toolbar whose frame is changing from a row to a column or back. It is as thick as ever, and
