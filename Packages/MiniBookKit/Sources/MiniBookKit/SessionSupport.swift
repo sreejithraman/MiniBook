@@ -61,6 +61,19 @@ public struct ReconnectionPolicy: Sendable, Hashable {
     }
 }
 
+/// What there was on this device's clipboard when someone asked to paste it.
+public enum DeviceClipboardRead: Sendable {
+    /// With the clipboard's change count, or `nil` where it moved meanwhile.
+    case text(String, changeCount: Int?)
+    case nothing
+    /// iOS said that the app may not read it.
+    case refused
+    /// There should be text, and it didn't come. Nobody knows why.
+    case failed
+    /// It is asked for in a way that takes longer, such as from another device. Cancelled, the task ends at once.
+    case waiting(Task<DeviceClipboardRead, Never>)
+}
+
 /// A message shown over the session without interrupting it.
 public struct SessionBanner: Sendable, Hashable, Identifiable {
     public enum Kind: Sendable, Hashable {

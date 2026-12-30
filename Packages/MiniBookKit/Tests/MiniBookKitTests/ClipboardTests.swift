@@ -776,6 +776,116 @@ import Testing
         #expect(!model.uiState.isPasswordEntryPresented && model.prompts.pending == nil)
     }
 
+    // MARK: A copy that takes its time
+
+    /// Ends when it is told to, or when it is cancelled.
+    private func reading() -> (read: DeviceClipboardRead, answer: (DeviceClipboardRead) -> Void) {
+        let (answers, answer) = AsyncStream<DeviceClipboardRead>.makeStream()
+        return (.waiting(Task {
+            for await answer in answers { return answer }
+            return .failed
+        }), { answer.yield($0) })
+    }
+
+    /// Pressed twice, it is pasted once, and before what was typed meanwhile. With sharing off it is typed.
+    @Test(arguments: [ClipboardMode.explicit, .off], [false, true])
+    func aSlowCopyIsPastedOnceBeforeWhatWasTypedAfterIt(mode: ClipboardMode, hardware: Bool) async throws {
+        guard mode != .off || !hardware else { return }
+        let fixture = try fixture(mode: mode), model = try await connected(fixture)
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0], (read, answer) = reading()
+        for read in [read, .text("again", changeCount: nil)] {
+            if hardware { model.pasteFromHardwareKeyboard(read) } else { model.paste { read } }
+        }
+        model.insertText("after")
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(session.receivedInput.isEmpty && model.banner == nil)
+        answer(.text("slow", changeCount: nil))
+        try await waitUntil { session.receivedInput.last == .text("after") }
+        let keys = session.receivedInput.compactMap(\.key?.key)
+        if mode == .off {
+            #expect(keys.isEmpty && session.receivedInput == [.text("slow"), .text("after")])
+        } else {
+            #expect(keys == [.leftCommand, .v, .v, .leftCommand] && session.remoteClipboard.first?.text == "slow")
+        }
+        #expect(model.banner == nil)
+    }
+
+    @Test(arguments: ["field", "background", "disconnect"])
+    func aSlowCopyGoesNowhereOnceThePersonMovedOn(_ change: String) async throws {
+        let fixture = try fixture(mode: .explicit), model = try await connected(fixture)
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0], (read, answer) = reading()
+        model.paste { read }
+        switch change {
+        case "field":
+            session.simulateNotice(.remoteSecureInput(true))
+            try await waitUntil { model.isRemoteSecureInputActive }
+        case "background": model.sceneDidEnterBackground()
+        default: model.disconnect()
+        }
+        answer(.text("slow", changeCount: nil))
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(session.receivedInput.compactMap(\.key).isEmpty && session.remoteClipboard.first?.text != "slow")
+    }
+
+    @Test func aCopyThatNeverComesHoldsUpWhatIsTypedForOnlySoLong() async throws {
+        let clock = StillClock(runs: true) { $0 == SessionModel.clipboardPatience ? .held : .usual }
+        var fixture = try fixture(mode: .explicit)
+        fixture.clock = clock
+        let model = try await connected(fixture)
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        model.paste { reading().read }
+        model.insertText("after")
+        try await settle(model)
+        #expect(session.receivedInput.isEmpty)
+        try await clock.runOut(SessionModel.clipboardPatience)
+        try await waitUntil { session.receivedInput == [.text("after")] }
+        #expect(model.banner?.title == "Couldn’t Paste")
+    }
+
+    /// The notice names the setting first only where iOS said no. One-shot modifiers come up all the same.
+    @Test func aPasteWithoutTextSaysWhatIsKnown() async throws {
+        let fixture = try fixture(mode: .explicit), model = try await connected(fixture)
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        for (outcome, title, offersSettings) in [(DeviceClipboardRead.nothing, "Nothing to Paste", false), (.refused, "Pasting Is Off", true), (.failed, "Couldn’t Paste", true)] {
+            for isSlow in [false, true] {
+                let (read, answer) = reading()
+                model.tapModifier(.shift)
+                model.paste { isSlow ? read : outcome }
+                if isSlow { answer(outcome) }
+                try await waitUntil { model.banner?.title == title }
+                #expect(model.banner?.offersSettings == offersSettings && model.banner?.needsAttention == true)
+                model.dismissBanner()
+                model.releaseAllInput()
+            }
+        }
+        let keys = session.receivedInput.compactMap(\.key)
+        #expect(!keys.contains { $0.key == .v } && keys.last { $0.key == .leftShift }?.phase == .up)
+    }
+
+    /// With nothing here ⌘V pastes what the remote machine has, but not in place of text that couldn't be read.
+    @Test func hardwarePasteOfASlowReadFallsBackOnlyWhereThereIsNothing() async throws {
+        let fixture = try fixture(mode: .explicit, remoteText: "already there"), model = try await connected(fixture)
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        for outcome in [DeviceClipboardRead.refused, .failed] {
+            let (read, answer) = reading()
+            model.pasteFromHardwareKeyboard(read)
+            answer(outcome)
+            try await waitUntil { model.banner != nil }
+            model.dismissBanner()
+        }
+        #expect(session.receivedInput.compactMap(\.key).isEmpty)
+        let (read, answer) = reading()
+        model.pasteFromHardwareKeyboard(read)
+        answer(.nothing)
+        try await waitUntil { session.receivedInput.compactMap(\.key).count == 4 }
+        #expect(session.remoteClipboard.first?.text == "already there" && model.banner == nil)
+    }
+
     // MARK: Hardware ⌘V
 
     @Test func hardwareCommandVPushesTheClipboardThenPressesOnlyV() async throws {

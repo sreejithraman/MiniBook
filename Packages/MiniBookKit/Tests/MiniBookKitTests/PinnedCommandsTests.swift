@@ -142,10 +142,15 @@ import Testing
         let model = try await fixture.connectedModel()
         var reads = 0
         func paste(_ text: String?) -> CommandResult {
-            model.paste { reads += 1; return text.map { ($0, nil) } }
+            model.paste { reads += 1; return text.map { .text($0, changeCount: nil) } ?? .nothing }
         }
         #expect(paste("hello") == .done && reads == 1)
-        #expect(paste(nil) == .disabled && paste("") == .disabled && reads == 3, "nothing to paste")
+        #expect(model.banner == nil)
+        for text in [nil, ""] {
+            #expect(paste(text) == .done && model.banner?.title == "Nothing to Paste" && model.banner?.offersSettings == false)
+            model.dismissBanner()
+        }
+        #expect(reads == 3)
         model.disconnect()
         #expect(paste("hello") == .disabled && reads == 3)
     }

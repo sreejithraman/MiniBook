@@ -520,9 +520,7 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
             return
         }
         // Read inside the action: that is when the system allows it without a prompt.
-        let count = UIPasteboard.general.changeCount
-        let text = UIPasteboard.general.hasStrings ? UIPasteboard.general.string : nil
-        session.pasteFromHardwareKeyboard(text, changeCount: UIPasteboard.general.changeCount == count ? count : nil)
+        session.pasteFromHardwareKeyboard(DeviceClipboard.read())
     }
 
     // MARK: Software keyboard

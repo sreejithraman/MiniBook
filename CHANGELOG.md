@@ -44,6 +44,8 @@ made from the section for its version, so write entries as plain text for tester
 - Fixed: after turning the device, the "Hold to switch panels" tip could cover the button it's about, so taps on it did
   nothing. To try it: on an iPhone, tap that button until the tip shows, turn the phone sideways, then tap it again.
 - Fixed: Open Settings on the tip beside Paste was hard to read.
+- Paste now says Nothing to Paste when you haven’t copied any text. It names the setting first only when iOS really refused.
+  A copy that takes a moment to arrive, such as one from your Mac or iPad, gets up to three seconds, also with ⌘V.
 - If you paste and start typing, your keys wait for the paste. Finishing the paste no longer clears a word you’re
   composing or repeats Tab after you lift your finger. The demo has no Paste button.
 - When MiniBook detects a lock, unlock or switch to or from a password field, it discards input
