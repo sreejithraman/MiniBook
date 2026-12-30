@@ -120,7 +120,7 @@ struct TailRemoteHost: Sendable {
         return URLSession(configuration: configuration, delegate: NoRedirects(), delegateQueue: nil)
     }()
 
-    private static func perform(_ request: URLRequest) async throws -> (status: Int, data: Data) {
+    static func perform(_ request: URLRequest) async throws -> (status: Int, data: Data) {
         let (data, response) = try await session.data(for: request)
         return ((response as? HTTPURLResponse)?.statusCode ?? 0, data)
     }
@@ -138,19 +138,18 @@ struct TailRemoteHost: Sendable {
             request.timeoutInterval = 3
         }
         let (status, data) = try await send(request)
+        struct Interruption: Decodable { let code: String }
         switch status {
         case 200..<300:
             return data
         case 401, 403:
             throw ConnectionFailure.permissionDenied(detail: "Check TailRemote’s Tailscale access settings.")
-        case 500 where path == "displays", 422 where path == "displays":
-            throw VirtualDisplayUnavailable()
         default:
-            struct Rejection: Decodable { let code: String }
-            if let rejection = try? JSONDecoder().decode(Rejection.self, from: data),
+            if let rejection = try? JSONDecoder().decode(Interruption.self, from: data),
                let reason = HostInterruption(tailRemoteCode: rejection.code) {
                 throw ConnectionFailure.hostInterruption(reason)
             }
+            if path == "displays", [400, 409, 422, 500].contains(status) { throw VirtualDisplayUnavailable() }
             throw ConnectionFailure.protocolViolation(detail: "TailRemote could not complete the request.")
         }
     }
@@ -183,10 +182,16 @@ struct TailRemoteHost: Sendable {
         case retry(previousID: String?)
     }
 
+    struct Selection: Sendable {
+        let platform: Platform
+        let display: Display
+        let createdDisplayID: String?
+    }
+
     func select(
         _ preference: SessionOptions.DisplayPreference, refreshRate: Int = 60, intent: Intent = .userInitiated,
         control: Bool = true
-    ) async throws -> (platform: Platform, display: Display) {
+    ) async throws -> Selection {
         let (platform, status) = try await supportedStatus(control: control)
         if status.sessionLocked == true { throw ConnectionFailure.hostInterruption(.locked) }
         // A transport close can arrive before the session-replaced message.
@@ -197,9 +202,18 @@ struct TailRemoteHost: Sendable {
         if case .virtual(let requests) = preference, let first = requests.first, status.virtualDisplays ?? (platform == .macos) {
             let target = DisplayRequest(first, refreshRate: refreshRate, platform: platform)
             do {
-                let data = try await request("displays", body: target)
+                // A cancelled HTTP request can leave a persistent Mac display without its ID.
+                // Finish the mutation, then let the caller tear down the selection on cancellation.
+                try Task.checkCancellation()
+                let data = try await Task { try await request("displays", body: target) }.value
                 let display = try JSONDecoder().decode(Display.self, from: data)
-                if target.matches(display) { return (platform, display) }
+                let created = platform == .macos && display.isVirtual == true
+                    && !status.displays.contains { $0.isVirtual == true || $0.id == display.id }
+                let ownedID = created ? display.id : nil
+                if target.matches(display) {
+                    return Selection(platform: platform, display: display, createdDisplayID: ownedID)
+                }
+                if let ownedID { await removeCreatedDisplay(ownedID) }
             } catch is VirtualDisplayUnavailable {
                 // Hyprland can advertise virtual displays but reject the requested mode.
             }
@@ -208,7 +222,7 @@ struct TailRemoteHost: Sendable {
         guard let display = physical.first(where: { $0.primary == true }) ?? physical.first else {
             throw ConnectionFailure.unsupportedServer(detail: "TailRemote found no physical display.")
         }
-        return (platform, display)
+        return Selection(platform: platform, display: display, createdDisplayID: nil)
     }
 
     func offer(sdp: String, display: Display, audio: Bool, stream: TailRemoteStream, hevc: Bool) async throws -> Answer {
@@ -246,6 +260,19 @@ struct TailRemoteHost: Sendable {
         try Task.checkCancellation()
         // The mode changes the output. Rebind capture so the encoder follows it on the same peer.
         _ = try await self.request("sessions/\(sessionID)/display", body: ["displayId": displayID])
+    }
+
+    func removeCreatedDisplay(_ id: String) async {
+        guard id.wholeMatch(of: /[a-zA-Z0-9_-]{1,128}/) != nil else { return }
+        await Task {
+            // A replacement viewer may already be using the Mac's single virtual display.
+            guard let data = try? await request("status", timeout: 3),
+                  let status = try? JSONDecoder().decode(Status.self, from: data),
+                  status.platform == "macos", status.sessions?.isEmpty == true,
+                  status.displays.contains(where: { $0.id == id && $0.isVirtual == true })
+            else { return }
+            _ = try? await request("displays/\(id)", delete: true)
+        }.value
     }
 
     func close(_ id: String) async {

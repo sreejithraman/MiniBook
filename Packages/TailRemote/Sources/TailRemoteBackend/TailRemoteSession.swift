@@ -54,6 +54,7 @@ final class TailRemoteSession: NSObject, RemoteSession, InputSink, RTCDataChanne
     private let sink = VideoSink()
     private let host: TailRemoteHost
     private let platform: TailRemoteHost.Platform
+    private let createdDisplayID: String?
     private let control: Bool
     private let hevc: Bool
     private let clipboard: TailRemoteClipboard?
@@ -86,7 +87,8 @@ final class TailRemoteSession: NSObject, RemoteSession, InputSink, RTCDataChanne
     private static let initializeSSL = RTCInitializeSSL()
 
     init(host: TailRemoteHost, platform: TailRemoteHost.Platform, audio: Bool, control: Bool,
-         hevc: Bool = true, clipboard: Bool = false) throws {
+         hevc: Bool = true, clipboard: Bool = false, createdDisplayID: String? = nil) throws {
+        self.createdDisplayID = createdDisplayID
         self.platform = platform
         self.clipboard = clipboard && control ? TailRemoteClipboard(host: host) : nil
         self.hevc = hevc
@@ -298,6 +300,7 @@ final class TailRemoteSession: NSObject, RemoteSession, InputSink, RTCDataChanne
         if let id = shared.withLock({ $0.id }) {
             await host.close(id)
         }
+        if let createdDisplayID { await host.removeCreatedDisplay(createdDisplayID) }
     }
 }
 

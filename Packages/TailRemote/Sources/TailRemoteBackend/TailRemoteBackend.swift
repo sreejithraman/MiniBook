@@ -17,7 +17,10 @@ public struct TailRemoteBackend: RemoteDesktopBackend {
         canSelectPhysicalDisplays: false
     )
 
-    public init() {}
+    private let send: TailRemoteHost.Send
+
+    public init() { send = TailRemoteHost.perform }
+    init(send: @escaping TailRemoteHost.Send) { self.send = send }
 
     public static func host(from address: String) -> String? {
         let text = address.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -51,7 +54,7 @@ public struct TailRemoteBackend: RemoteDesktopBackend {
         var session: TailRemoteSession?
         do {
             request.progress(.reachingHost)
-            let host = try TailRemoteHost(endpoint: endpoint)
+            let host = try TailRemoteHost(endpoint: endpoint, send: send)
             let options = request.options
             func open(hevc: Bool) async throws -> TailRemoteSession {
                 try Task.checkCancellation()
@@ -64,17 +67,24 @@ public struct TailRemoteBackend: RemoteDesktopBackend {
                     intent = .userInitiated
                 }
                 let control = options.controlMode == .control
-                let (platform, display) = try await host.select(
+                let selection = try await host.select(
                     options.displays, refreshRate: options.maximumFramesPerSecond, intent: intent, control: control
                 )
-                try Task.checkCancellation()
-                request.progress(.negotiating)
-                let viewer = try TailRemoteSession(host: host, platform: platform, audio: options.wantsAudio,
-                                                   control: control, hevc: hevc,
-                                                   clipboard: options.wantsClipboard)
+                let viewer: TailRemoteSession
+                do {
+                    try Task.checkCancellation()
+                    request.progress(.negotiating)
+                    try Task.checkCancellation()
+                    viewer = try TailRemoteSession(host: host, platform: selection.platform, audio: options.wantsAudio,
+                                                   control: control, hevc: hevc, clipboard: options.wantsClipboard,
+                                                   createdDisplayID: selection.createdDisplayID)
+                } catch {
+                    if let id = selection.createdDisplayID { await host.removeCreatedDisplay(id) }
+                    throw error
+                }
                 session = viewer
                 request.progress(.startingMedia)
-                try await viewer.start(display: display, options: options)
+                try await viewer.start(display: selection.display, options: options)
                 return viewer
             }
             guard options.allowsHEVC else { return try await open(hevc: false) }

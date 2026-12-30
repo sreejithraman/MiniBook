@@ -111,9 +111,15 @@ import Testing
         }
     }
 
+    @Test(arguments: [400, 409, 422, 500])
+    func unavailableDisplayKeepsTheDesktop(code: Int) async throws {
+        let host = try displayHost(code: code)
+        #expect(try await host.select(phone).display.id == "main")
+    }
+
     @Test func fittedDisplayUsesTheRequestedVirtualOutput() async throws {
         let host = try displayHost(reply: #"{"id":"TAILREMOTE","isVirtual":true,"width":804,"height":1748,"pixelWidth":804,"pixelHeight":1748}"#)
-        let (_, display) = try await host.select(phone)
+        let display = try await host.select(phone).display
         #expect(display.id == "TAILREMOTE")
     }
 
@@ -123,19 +129,19 @@ import Testing
     ])
     func wrongDisplayFallsBackToPrimary(reply: String) async throws {
         let host = try displayHost(reply: reply)
-        let (_, display) = try await host.select(phone)
+        let display = try await host.select(phone).display
         #expect(display.id == "main")
     }
 
     @Test func validHiDPIAndEvenPixelRoundingKeepTheVirtualDisplay() async throws {
         let hidpi = try displayHost(reply: #"{"id":"retina","isVirtual":true,"width":1312,"height":604,"pixelWidth":2624,"pixelHeight":1208}"#)
         let wide = VirtualDisplayRequest(pointSize: .init(width: 1312, height: 604), scale: 2)
-        let (_, landscape) = try await hidpi.select(.virtual([wide]))
+        let landscape = try await hidpi.select(.virtual([wide])).display
         #expect(landscape.id == "retina")
 
         let rounded = try displayHost(reply: #"{"id":"even","isVirtual":true,"width":804,"height":1748,"pixelWidth":804,"pixelHeight":1748}"#)
         let odd = VirtualDisplayRequest(pointSize: .init(width: 805, height: 1749), scale: 1)
-        let (_, portrait) = try await rounded.select(.virtual([odd]))
+        let portrait = try await rounded.select(.virtual([odd])).display
         #expect(portrait.id == "even")
     }
 
@@ -178,13 +184,13 @@ import Testing
 
     @Test func stockHyprlandFailureUsesPrimary() async throws {
         let host = try displayHost(code: 500, reply: #"{"error":"Could not create headless virtual display."}"#)
-        let (_, display) = try await host.select(phone)
+        let display = try await host.select(phone).display
         #expect(display.id == "main")
     }
 
     @Test func unsupportedFitSkipsCreationAndIgnoresVirtualOutputs() async throws {
         let host = try displayHost(status: #"{"platform":"linux","virtualDisplays":false,"displays":[{"id":"existing","isVirtual":true,"primary":true},{"id":"desk"}]}"#, code: 403)
-        let (_, display) = try await host.select(phone)
+        let display = try await host.select(phone).display
         #expect(display.id == "desk")
     }
 
@@ -233,7 +239,7 @@ import Testing
                 throw URLError(.badURL)
             }
         }
-        let (_, display) = try await host.select(.physical(.all))
+        let display = try await host.select(.physical(.all)).display
         let answer = try await host.offer(sdp: "offer", display: display, audio: true,
                                           stream: .init(quality: .adaptive, viewerFPS: 60, hostFPS: 60), hevc: false)
         #expect(answer.sessionID == "demo")

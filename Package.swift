@@ -137,7 +137,7 @@ let package = Package(
         ),
         .testTarget(
             name: "TailRemoteBackendTests",
-            dependencies: ["TailRemoteBackend", "RemoteDesktopCore", "WebRTC"],
+            dependencies: ["TailRemoteBackend", "RemoteDesktopCore", "RemoteDesktopSimulated", "WebRTC"],
             path: "Packages/TailRemote/Tests/TailRemoteBackendTests"
         ),
 
