@@ -147,7 +147,7 @@ final class UnlockOfferTests: XCTestCase {
         XCTAssertFalse(app.buttons["unlock-offer"].exists || app.buttons["other-password"].exists)
         let enter = app.buttons["enter-password"]
         XCTAssertEqual(enter.label, "Enter Password…")
-        enter.tap()
+        enter.tapAtRest()
         app.secureTextFields["password-entry-field"].waitToExist()
     }
 
