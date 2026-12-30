@@ -52,20 +52,24 @@ final class HEVCDecoder: NSObject, RTCVideoDecoder {
 
         func set(_ value: RTCVideoDecoderCallback?) { callback.withLock { $0 = value.map(Callback.init) } }
 
-        private let failed = Mutex(false)
+        private let failure = Mutex<VideoDecoderError?>(nil)
 
-        func takeFailure() -> Bool {
-            failed.withLock { pending in
-                defer { pending = false }
+        func takeFailure() -> VideoDecoderError? {
+            failure.withLock { pending in
+                defer { pending = nil }
                 return pending
             }
         }
 
         func deliver(_ result: Result<DecodedPicture, VideoDecoderError>) {
-            guard case .success(let picture) = result else {
-                failed.withLock { $0 = true }
-                return
+            if case .failure(let error) = result, error != .noImage {
+                failure.withLock { pending in
+                    // A later skipped picture must not hide a decoder failure.
+                    if case .pictureSkipped = error, pending != nil { return }
+                    pending = error
+                }
             }
+            guard case .success(let picture) = result else { return }
             guard let target = callback.withLock({ $0 }) else { return }
             picture.surface.withUnsafeBuffer { buffer in
                 let frame = RTCVideoFrame(buffer: RTCCVPixelBuffer(pixelBuffer: buffer), rotation: ._0,
@@ -76,8 +80,19 @@ final class HEVCDecoder: NSObject, RTCVideoDecoder {
         }
     }
 
-    private let receiver = Receiver()
-    private lazy var decoder = VideoDecoder { [receiver] in receiver.deliver($0) }
+    protocol Decoding: AnyObject {
+        func decode(_ picture: EncodedPicture) throws(VideoDecoderError)
+        func invalidate()
+    }
+
+    private let receiver: Receiver
+    private let decoder: any Decoding
+
+    init(receiver: Receiver = Receiver(), decoder: (any Decoding)? = nil) {
+        self.receiver = receiver
+        self.decoder = decoder ?? VideoDecoder { result in receiver.deliver(result) }
+        super.init()
+    }
 
     func implementationName() -> String { "VideoToolbox HEVC" }
     func setCallback(_ callback: @escaping RTCVideoDecoderCallback) { receiver.set(callback) }
@@ -93,10 +108,7 @@ final class HEVCDecoder: NSObject, RTCVideoDecoder {
                 renderTimeMs: Int64) -> Int {
         // An asynchronous VideoToolbox error arrives after WebRTC accepted the last frame.
         // Report it on the decode queue so WebRTC requests a keyframe.
-        if receiver.takeFailure() {
-            decoder.invalidate()
-            return -1
-        }
+        if let error = receiver.takeFailure() { return recover(from: error) }
         let units = AnnexB.nalUnits(in: image.buffer)
         guard !units.isEmpty else { return -1 }
         let picture = EncodedPicture(codec: .hevc, nalUnits: units, isKeyframe: image.frameType == .videoFrameKey,
@@ -105,8 +117,19 @@ final class HEVCDecoder: NSObject, RTCVideoDecoder {
             try decoder.decode(picture)
             return 0
         } catch {
+            return recover(from: error)
+        }
+    }
+
+    private func recover(from error: VideoDecoderError) -> Int {
+        switch error {
+        case .noImage: return 0
+        case .pictureSkipped: return -1
+        default:
             decoder.invalidate()
             return -1
         }
     }
 }
+
+extension VideoDecoder: HEVCDecoder.Decoding {}

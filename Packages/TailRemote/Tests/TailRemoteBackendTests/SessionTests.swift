@@ -4,6 +4,7 @@
 import AVFoundation
 import Foundation
 import RemoteDesktopCore
+import RemoteDesktopDecode
 import Testing
 @preconcurrency import WebRTC
 @testable import TailRemoteBackend
@@ -25,11 +26,34 @@ import Testing
         await session.disconnect()
     }
 
-    @Test func asynchronousDecodeFailureRequestsOneReset() {
+    @Test(arguments: [true, false])
+    func decodeSignalsMissingPicturesWithoutDiscardingGoodReferences(asynchronous: Bool) {
+        final class Stub: HEVCDecoder.Decoding {
+            var failure: VideoDecoderError?
+            var resets = 0
+            func decode(_ picture: EncodedPicture) throws(VideoDecoderError) {
+                if let failure { throw failure }
+            }
+            func invalidate() { resets += 1 }
+        }
+        let stub = Stub()
         let receiver = HEVCDecoder.Receiver()
-        receiver.deliver(.failure(.decodeFailed(status: -1)))
-        #expect(receiver.takeFailure())
-        #expect(!receiver.takeFailure())
+        let decoder = HEVCDecoder(receiver: receiver, decoder: stub)
+        func decode(_ error: VideoDecoderError?) -> Int {
+            if asynchronous, let error { receiver.deliver(.failure(error)) }
+            stub.failure = asynchronous ? nil : error
+            let image = RTCEncodedImage()
+            image.buffer = Data([0, 0, 0, 1, 2, 1, 2, 3])
+            return decoder.decode(image, missingFrames: false, codecSpecificInfo: nil, renderTimeMs: 0)
+        }
+        #expect(decode(.noImage) == 0)
+        #expect(decode(.pictureSkipped(status: -12909)) == -1)
+        #expect(stub.resets == 0)
+        if asynchronous { receiver.deliver(.failure(.decodeFailed(status: -1))) }
+        #expect(decode(asynchronous ? .pictureSkipped(status: -12909) : .decodeFailed(status: -1)) == -1)
+        #expect(stub.resets == 1)
+        #expect(decode(nil) == 0)
+        #expect(stub.resets == 1)
     }
 
     @Test(arguments: [true, false]) func codecChangeRequestsRecoveryOnlyOnce(hevc: Bool) async throws {
