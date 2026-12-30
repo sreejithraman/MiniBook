@@ -48,12 +48,14 @@ struct PressAndSlide: UIGestureRecognizerRepresentable {
 }
 
 extension View {
-    /// Adds the gesture, over a button that does nothing. SwiftUI gives a `Button` the touches just
-    /// outside it, as far as 14 points into a neighbour that is not one, and the control has to keep its own.
-    func pressAndSlide(_ gesture: PressAndSlide) -> some View {
+    func pressAndSlide(_ gesture: PressAndSlide) -> some View { keepsItsTouches().gesture(gesture) }
+
+    /// For a control with a gesture of its own, over a button that does nothing. SwiftUI gives a `Button` the touches just
+    /// outside it, as far as 14 points into a neighbour that is not one and further under a wide fingertip, and the control
+    /// has to keep its own.
+    func keepsItsTouches() -> some View {
         background { Button {} label: { Color.clear.contentShape(.rect) }.buttonStyle(.plain)
                 .accessibilityElement(children: .ignore).accessibilityHidden(true) }
-            .gesture(gesture)
     }
 }
 

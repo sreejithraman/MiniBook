@@ -33,6 +33,7 @@ made from the section for its version, so write entries as plain text for tester
   Mode on.
 - In More → Edit Toolbar, choose which keys to pin and what stays beside the handle when the toolbar is small. It has a
   preview and a searchable list of keys to add.
+- Fixed: a tap on ⌘ in the toolbar could press Escape instead, most often on an iPad or near the right side of ⌘.
 - Fixed: on an open iPhone Duo held upright, the toolbar could float high above the trackpad with an empty gap below it.
 - If you paste and start typing, your keys wait for the paste. Finishing the paste no longer clears a word you’re
   composing or repeats Tab after you lift your finger. The demo has no Paste button.

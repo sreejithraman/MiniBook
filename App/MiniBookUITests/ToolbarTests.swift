@@ -466,6 +466,24 @@ final class ToolbarTests: XCTestCase {
         XCTAssertEqual(app.toolbarKey("toolbar-command").value as? String, "On for the next key")
     }
 
+    /// SwiftUI gives a button the touches just outside it: Escape beside Command took those on Command's last quarter,
+    /// and under a wide fingertip those in its middle.
+    @MainActor
+    func testAModifierKeepsATapNearTheKeyBesideIt() {
+        let app = connect()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        app.showInputPanel("Trackpad")
+        // Both in sight, where the keys scroll.
+        _ = app.toolbarKey("pinned-key.41")
+        let command = app.toolbarKey("toolbar-command")
+        for state in ["On for the next key", "Locked", "Off"] {
+            command.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5)).tap()
+            XCTAssertTrue(app.wait(5) { command.value as? String == state }, "\(command.value ?? "") in place of \(state)")
+        }
+        // One press of Command, and no Escape.
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 1 key presses"), "\(app.remoteDisplay.value ?? "")")
+    }
+
     @MainActor
     func testTheZoomTipIsBesideTheToolbarAtEveryEdgeAndCloses() throws {
         let app = connect()
