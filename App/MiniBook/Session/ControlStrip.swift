@@ -235,7 +235,7 @@ struct ControlStrip: View {
         return Color.clear
             .frame(width: vertical ? SessionLayout.thickness : length, height: vertical ? length : SessionLayout.thickness)
             .contentShape(.rect)
-            .pressAndSlide(PressAndSlide(space: Self.stage, opensOnSlide: false, isPressed: $isHandlePressed, onChange: handle))
+            .pressAndSlide(PressAndSlide(space: Self.stage, opensOnSlide: false, hidesLargeContent: true, isPressed: $isHandlePressed, onChange: handle))
             .accessibilityElement()
             .accessibilityAddTraits(.isButton)
             .accessibilityLabel("Toolbar")
@@ -247,7 +247,6 @@ struct ControlStrip: View {
                     if edge != layout.edge { Button(edge.moveTitle) { move(to: ControlStripPosition(edge: edge)) } }
                 }
             }
-            .accessibilityShowsLargeContentViewer { Label("Toolbar", systemImage: "arrow.up.and.down.and.arrow.left.and.right") }
             .accessibilityIdentifier(isCollapsed ? "expand-controls" : "collapse-controls")
     }
 

@@ -48,6 +48,7 @@ made from the section for its version, so write entries as plain text for tester
   A copy that takes a moment to arrive, such as one from your Mac or iPad, gets up to three seconds, also with ⌘V.
 - The Apps page on an upright iPhone shows six Spaces at a time, not three. The trackpad below them is a little lower.
 - Fixed: on the Workspaces map, a wide card could show “+1” though it had room for the window.
+- Fixed: with the largest text sizes, a large label covered the desktop while you moved the toolbar.
 - If you paste and start typing, your keys wait for the paste. Finishing the paste no longer clears a word you’re
   composing or repeats Tab after you lift your finger. The demo has no Paste button.
 - When MiniBook detects a lock, unlock or switch to or from a password field, it discards input

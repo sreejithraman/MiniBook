@@ -19,6 +19,8 @@ struct PressAndSlide: UIGestureRecognizerRepresentable {
     /// Off, a finger that moves before it opens is left to what is around the control. The toolbar's handle
     /// is held before it moves anything, so that a swipe that begins there stays the system's.
     var opensOnSlide = true
+    /// At the largest text sizes, iOS shows the name of what a finger is held on, and of all it passes. Not while this has the finger.
+    var hidesLargeContent = false
     @Binding var isPressed: Bool
     let onChange: (Phase, CGPoint) -> Void
 
@@ -30,6 +32,7 @@ struct PressAndSlide: UIGestureRecognizerRepresentable {
         recognizer.onPress = { isPressed = $0 }
         recognizer.opensOnHold = opensOnHold
         recognizer.opensOnSlide = opensOnSlide
+        recognizer.hidesLargeContent = hidesLargeContent
     }
 
     func handleUIGestureRecognizerAction(_ recognizer: PressAndSlideRecognizer, context: Context) {
@@ -68,6 +71,8 @@ final class PressAndSlideRecognizer: UIGestureRecognizer {
     var onPress: (Bool) -> Void = { _ in }
     var opensOnHold = true
     var opensOnSlide = true
+    var hidesLargeContent = false
+    private weak var largeContent: UIGestureRecognizer?
     private(set) var isTap = false
     /// From where the finger came down.
     private(set) var travel = CGSize.zero
@@ -80,6 +85,11 @@ final class PressAndSlideRecognizer: UIGestureRecognizer {
             return
         }
         start = touch.location(in: nil)
+        if hidesLargeContent {
+            let views = sequence(first: view ?? touch.view, next: { $0?.superview }).compactMap(\.self)
+            largeContent = views.lazy.flatMap(\.interactions).compactMap { $0 as? UILargeContentViewerInteraction }.first?.gestureRecognizerForExclusionRelationship
+            largeContent?.isEnabled = false
+        }
         onPress(true)
         timer = Task { [weak self] in
             try? await Task.sleep(for: Self.hold)
@@ -110,6 +120,8 @@ final class PressAndSlideRecognizer: UIGestureRecognizer {
 
     override func reset() {
         super.reset()
+        largeContent?.isEnabled = true
+        largeContent = nil
         timer?.cancel()
         timer = nil
         isTap = false
