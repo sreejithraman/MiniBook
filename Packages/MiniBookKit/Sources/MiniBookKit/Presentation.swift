@@ -350,6 +350,7 @@ extension HelpTopic {
                 String(localized: "On your Mac, move TailRemote to Applications and open it. In System Settings, go to Privacy & Security and allow Screen Recording and Accessibility for TailRemote.", bundle: #bundle),
                 String(localized: "In Computers, tap + and enter your Mac’s Tailscale name or IP address. Leave Use TailRemote on and tap Add. For a saved Mac using a Tailscale address, MiniBook checks while connecting and can offer TailRemote the next time you open it.", bundle: #bundle),
                 String(localized: "If MiniBook can’t find TailRemote, copy the HTTPS address ending in .ts.net:7443 from TailRemote on your Mac and paste it into a new computer’s Address field.", bundle: #bundle),
+                String(localized: "If “TailRemote Display” remains after MiniBook closes, wait until everyone disconnects. In Terminal on your Mac, run “/Applications/TailRemote.app/Contents/MacOS/TailRemote display remove”.", bundle: #bundle),
             ]
         case .enableScreenSharing where kind == .omarchy:
             [

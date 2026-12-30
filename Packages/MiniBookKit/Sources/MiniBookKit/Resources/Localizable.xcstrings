@@ -157,6 +157,7 @@
     "If MiniBook can’t find TailRemote, copy the HTTPS address ending in .ts.net:7443 from TailRemote on your Mac and paste it into a new computer’s Address field." : {},
     "If MiniBook can’t find TailRemote, run “tailremote status” and paste the full address starting with https:// and ending in .ts.net:7443 into a new computer’s Address field." : {},
     "If you connect through Tailscale, check that it’s connected on both devices." : {},
+    "If “TailRemote Display” remains after MiniBook closes, wait until everyone disconnects. In Terminal on your Mac, run “/Applications/TailRemote.app/Contents/MacOS/TailRemote display remove”." : {},
     "Imported Key" : {},
     "In Computers in MiniBook, tap + and enter the address and user name that it shows, with the password you chose." : {},
     "In Computers, tap + and enter the computer’s Tailscale name or IP address. Leave Use TailRemote on and tap Add. For a saved Omarchy computer using a Tailscale address, MiniBook checks while connecting and can offer TailRemote the next time you open it." : {},
