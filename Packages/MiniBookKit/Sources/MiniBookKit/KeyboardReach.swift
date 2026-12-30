@@ -98,6 +98,15 @@ extension DeckLayout {
     }
 }
 
+extension SessionUIState {
+    /// `nil` too where the last report is from before the device was turned, opened or shut: that one says nothing here.
+    public func keyboardHeight(in window: ViewSize) -> Double? {
+        guard let keyboardHeight, keyboardHeight > 0 else { return keyboardHeight }
+        let isSame = abs(window.width - keyboardWindow.width) < 1 && abs(window.height - keyboardWindow.height) < 1
+        return isSame ? keyboardHeight : nil
+    }
+}
+
 extension SessionModel {
     /// iOS took the keyboard away. Nobody has to have chosen that: iOS does it by itself, and an iPad's own Hide key looks
     /// the same. It is gone, and its button is off to match, but it stays what the next session opens with until something
@@ -117,8 +126,9 @@ extension SessionModel {
     }
 
     /// How far up the system keyboard goes now. None with a hardware keyboard, or while it floats.
-    public func setKeyboardHeight(_ height: Double) {
-        if uiState.keyboardHeight != height { uiState.keyboardHeight = max(0, height) }
+    public func setKeyboardHeight(_ height: Double, in window: ViewSize) {
+        if uiState.keyboardWindow != window { uiState.keyboardWindow = window }
+        if uiState.keyboardHeight != max(0, height) { uiState.keyboardHeight = max(0, height) }
     }
 
     /// The computer tells which workspaces or apps it has, for the row of them at the top of every panel. It keeps its

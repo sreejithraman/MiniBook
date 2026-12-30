@@ -702,6 +702,80 @@ import Testing
         #expect(tabs.map(\.phase) == [.down, .up, .down, .up])
     }
 
+    @Test(arguments: [false, true])
+    func changingFieldsRetiresTheEntireQueue(lock: Bool) async throws {
+        let fixture = try fixture(mode: .explicit)
+        let model = try await connected(fixture)
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        let point = ViewPoint(x: 200, y: 150)
+        for active in [true, false] {
+            let sync = HeldClipboard(succeeds: true)
+            model.clipboard.connected(sync, isEncrypted: true)
+            defer { sync.finishSend() }
+            model.pointerButtons(.primary, at: point)
+            model.paste("first", changeCount: nil)
+            try await waitUntil { sync.isHoldingASend }
+            let before = session.receivedInput
+            let clicks = model.inputTally.clicks
+            model.pointerButtons([], at: point)
+            model.insertText("old")
+            model.pressKey(.returnOrEnter)
+            model.paste("another", changeCount: nil)
+            model.pointerButtons(.primary, at: point)
+            model.keyDown(.leftShift, source: .hardware)
+            session.simulateNotice(lock ? .remoteScreenLocked(active) : .remoteSecureInput(active))
+            try await waitUntil { (lock ? model.isRemoteScreenLocked : model.isRemoteSecureInputActive) == active }
+            #expect(!model.hasHeldKeys && model.inputTally.clicks == clicks)
+            #expect(model.banner?.needsAttention == true)
+            model.insertText("fresh")
+            let expected = before + [.releaseAll, .text("fresh")]
+            #expect(session.receivedInput == expected)
+            sync.finishSend()
+            try await Task.sleep(for: .milliseconds(30))
+            #expect(session.receivedInput == expected && session.remoteClipboard.isEmpty)
+        }
+    }
+
+    @Test(arguments: ["unlock", "relock", "secure"])
+    func changingFieldsDuringClipboardSendDiscardsThePasswordAndItsReceipt(_ change: String) async throws {
+        let fixture = try fixture(mode: .explicit)
+        let model = try await connected(fixture)
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        let secure = change == "secure"
+        session.simulateNotice(secure ? .remoteSecureInput(true) : .remoteScreenLocked(true))
+        try await waitUntil { secure ? model.isRemoteSecureInputActive : model.isRemoteScreenLocked }
+        let sync = HeldClipboard(succeeds: true)
+        model.clipboard.connected(sync, isEncrypted: true)
+        model.tapModifier(.command)
+        let before = session.receivedInput
+        model.paste("first", changeCount: nil)
+        try await waitUntil { sync.isHoldingASend }
+        defer { sync.finishSend() }
+        model.setPasswordEntryPresented(true)
+        model.submitPasswordEntry("chosen")
+        model.pressKey(.returnOrEnter)
+        session.simulateNotice(secure ? .remoteSecureInput(false) : .remoteScreenLocked(false))
+        try await waitUntil { !model.isRemoteScreenLocked && !model.isRemoteSecureInputActive }
+        if change == "relock" {
+            session.simulateNotice(.remoteScreenLocked(true))
+            try await waitUntil { model.isRemoteScreenLocked }
+        }
+        #expect(session.receivedInput == before + [.releaseAll])
+        model.paste("fresh", changeCount: nil)
+        model.insertText("after")
+        try await waitUntil { session.receivedInput.last == .text("after") }
+        let delivered = Array(session.receivedInput.dropFirst(before.count + 1))
+        #expect(delivered.compactMap(\.key?.key) == [.leftCommand, .v, .v, .leftCommand])
+        #expect(delivered.count == 5)
+        sync.finishSend()
+        try await waitUntil { model.clipboard.sendCount == 2 }
+        #expect(session.receivedInput == before + [.releaseAll] + delivered)
+        #expect(!model.isReturnAwaited && model.loginPasswordsTyped == 0 && model.inputTally.passwords == 0)
+        #expect(!model.uiState.isPasswordEntryPresented && model.prompts.pending == nil)
+    }
+
     // MARK: Hardware ⌘V
 
     @Test func hardwareCommandVPushesTheClipboardThenPressesOnlyV() async throws {

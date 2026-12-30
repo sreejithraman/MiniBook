@@ -43,8 +43,8 @@ struct ControlStrip: View {
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    static let space = NamedCoordinateSpace.named("toolbar")
-    static let stage = NamedCoordinateSpace.named("session-stage")
+    nonisolated static var space: NamedCoordinateSpace { .named("toolbar") }
+    nonisolated static var stage: NamedCoordinateSpace { .named("session-stage") }
 
     private var layout: SessionLayout { arrangement.layout }
 
@@ -194,7 +194,7 @@ struct ControlStrip: View {
             .gesture(
                 DragGesture(minimumDistance: 6, coordinateSpace: Self.stage)
                     .updating($isDragging) { _, isDragging, _ in isDragging = true }
-                    .onChanged { follow($0.location) }
+                    .onChanged { follow($0.location, travel: $0.translation) }
                     .onEnded { drop(at: $0.location, travel: $0.translation) }
             )
             .accessibilityElement()
@@ -218,12 +218,12 @@ struct ControlStrip: View {
         collapses += 1
     }
 
-    private func follow(_ point: CGPoint) {
+    private func follow(_ point: CGPoint, travel: CGSize) {
         if drag == nil { session.cancelToolbarKeys() }
         let (edge, near) = SessionLayout.target(of: point, on: arrangement.screen, in: layout.bounds)
         // With Reduce Motion it stays small, and the outline alone says where it goes.
         let nearness = reduceMotion ? 0 : near
-        let goal = edge == drag?.layout.edge ? drag?.layout ?? layout : edge == layout.edge ? layout : arrangement.layout(at: ControlStripPosition(edge: edge))
+        let goal = arrangement.layout(at: layout.position(at: edge, point: point, travel: travel, arrange: arrangement.layout))
         let new = Drag(layout: goal, frame: SessionLayout.dragged(at: point, nearness: nearness, slot: goal.bar, contents: arrangement.contents), nearness: nearness)
         // It follows the finger at once, and takes time only for a new shape.
         let turns = drag == nil || drag?.layout.edge != new.layout.edge || drag?.isGrown != new.isGrown
@@ -514,7 +514,8 @@ private struct FadesWhileTyping: ViewModifier {
             // Beside the controls' own gestures: the touch that brings the row back also does its work.
             .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in wake() }, including: isFaded ? .all : .subviews)
             .onChange(of: pressed) { old, new in
-                guard !new.subtracting(old).isEmpty else { return }
+                // The toolbar's own keys are no typing.
+                guard new.subtracting(old).contains(where: { !$0.hasPrefix(SessionModel.toolbarKeyPrefix) }) else { return }
                 presses += 1
                 if presses >= Self.typing { isFaded = true }
             }

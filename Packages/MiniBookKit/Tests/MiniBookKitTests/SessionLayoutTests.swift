@@ -174,15 +174,28 @@ private extension CGRect {
 
     // MARK: The keys above the keyboard
 
-    @Test func besideAKeyboardTheKeysHaveARowOfTheirOwnWhereTooFewFit() throws {
-        let split = layout(.sidewaysDuo, .keyboard)
-        let keys = try #require(split.keys), panel = try #require(split.panel)
-        #expect(split.plan.keys == .absent && split.plan.panels == .folded && split.plan.showsPaste)
-        #expect(keys.maxY + 8 == panel.minY && keys.maxX <= split.slot.minX)
-        // As a book, on the desktop's page.
-        #expect(try #require(layout(.book, .keyboard).keys).maxX <= 455.5 - 8)
-        // With room for three keys there is no second row, and never one without a keyboard.
+    /// Its keys have one button then, and the desktop the height of a row of them.
+    @Test func besideAKeyboardTheToolbarStaysWholeWhereItFits() throws {
+        for (device, hasPaste) in [(Device.sidewaysDuo, true), (.book, true), (.shutDuo, false)] {
+            let layout = layout(device, .keyboard), panel = try #require(layout.panel)
+            #expect(layout.isInColumn && layout.keys == nil && layout.slot.maxY <= panel.minY - 8, "\(device.name)")
+            #expect(layout.plan.keys == .folded && layout.plan.panels == .folded && layout.plan.showsPaste == hasPaste, "\(device.name)")
+            #expect(layout.desktop.maxY == panel.minY - 8, "\(device.name)")
+        }
         #expect(layout(.openDuo, .keyboard, at: .init(edge: .left)).keys == nil)
+    }
+
+    /// Rather than move the toolbar to the bottom.
+    @Test func withoutTheRoomForThatTheKeysHaveARowAboveTheKeyboard() throws {
+        var screen = Device.sidewaysDuo.screen
+        let end = try #require(screen.column).free.upperBound
+        screen.column?.free = 250..<end
+        for (layout, isDuo) in [(SessionLayout(screen, panel: .keyboard, contents: mac), true), (layout(.shutSideways, .keyboard), true), (layout(try #require(Device.all.first { $0.name == "iPhone on its side" }), .keyboard), false)] {
+            let keys = try #require(layout.keys), panel = try #require(layout.panel)
+            #expect(layout.isInColumn == isDuo && layout.edge.isVertical && layout.plan.keys == .absent && layout.plan.panels == .folded)
+            #expect(keys.maxY + 8 == panel.minY && !keys.intersects(layout.slot))
+            #expect(keys.midX == panel.midX)
+        }
         for device in Device.all {
             for panel in [nil, SessionLayout.Panel.page, .trackpad] {
                 for position in positions { #expect(layout(device, panel, at: position).keys == nil) }
@@ -390,6 +403,16 @@ private extension CGRect {
         _ = area.report(clock, on: shut)
         let wait = area.report([], on: .init(size: CGSize(width: 669, height: 951), isFullScreen: false))
         #expect(wait == nil && area.regions == [] && area.least == [])
+    }
+
+    /// From one side to the other: the size is the same, and the camera is at the other end of the other side.
+    @Test func halfATurnHasItsOwnFromTheStart() {
+        let side = CoveredArea.Screen(size: CGSize(width: 678, height: 466), isFullScreen: true)
+        let left = [CGRect(x: 29, y: 29, width: 37, height: 37)], right = [CGRect(x: 612, y: 400, width: 37, height: 37)]
+        var area = CoveredArea()
+        _ = area.report(left, on: side)
+        let wait = area.report(right, on: side)
+        #expect(wait == nil && area.pending == nil && area.regions == right && area.least == right)
     }
 
     /// Full screen puts the clock away: the same screen, with less in its column.

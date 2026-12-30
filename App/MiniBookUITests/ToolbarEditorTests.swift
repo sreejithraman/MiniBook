@@ -156,9 +156,9 @@ final class ToolbarEditorTests: XCTestCase {
         let app = connect()
         openEditor(app)
         app.buttons["add-to-toolbar"].waitToExist().tap()
-        let escape = app.buttons["add-key.41"].waitToExist()
-        XCTAssertFalse(escape.isEnabled)
-        XCTAssertEqual(escape.value as? String, "Already pinned")
+        let pinned = app.buttons["add-key.40"].waitToExist()
+        XCTAssertFalse(pinned.isEnabled)
+        XCTAssertEqual(pinned.value as? String, "Already pinned")
         XCTAssertTrue(app.buttons["add-key.44"].isEnabled)
         keep("add")
     }

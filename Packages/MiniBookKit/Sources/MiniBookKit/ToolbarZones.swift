@@ -136,20 +136,8 @@ public struct ToolbarPlan: Sendable, Hashable {
 
     public var visibleKeys: CGFloat { keys == .shown ? keysLength / Self.button : 0 }
 
-    /// Where a button that has folded away is now, to move from or back to.
-    public func origin(of button: ToolbarButton) -> ToolbarButton {
-        switch button {
-        case .page where panels != .shown: panels == .folded ? .panels : .more
-        case .panels where panels == .absent: .more
-        case .pinned where keys != .shown: keys == .folded ? .keys : .more
-        case .connection, .view: .more
-        case .zoom where !showsZoom, .touchMode where !showsTouchMode, .pasteMenu where !showsPaste: .more
-        default: button
-        }
-    }
-
     /// The first of these that fits: everything; Touch Mode and Zoom in More; the panels in one button; and
-    /// the keys in one too, with Paste in More. Where even that is too long, the keys are in More as well.
+    /// the keys in one too, with Paste in More. Where even that is too long, it has no keys, and Shortcuts in More does.
     public static func fitting(_ length: CGFloat, contents: ToolbarContents) -> ToolbarPlan {
         let hasKeys = contents.keyCount > 0, hasPanels = contents.panelCount > 0
         let everything = ToolbarPlan(panels: hasPanels ? .shown : .absent, keys: hasKeys ? .shown : .absent, showsTouchMode: contents.hasTouchMode,

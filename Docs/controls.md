@@ -38,7 +38,8 @@
 - **Reach the keys you use most.** Swipe along the toolbar's keys. Control, Option, Shift and Command, or Ctrl, Alt,
   Shift and Super for Omarchy, come first. Tap one and it goes with the next key, tap it twice to keep it on, or hold it while
   you tap other keys. Then come Escape, Tab, your pinned keys, arrows and shortcuts. The last button has F1 to F12
-  and more keys. **More → All Keyboard Shortcuts** has the rest, and lists Omarchy's own on an Omarchy desktop.
+  and more keys. Where the toolbar is short, such as beside the iOS keyboard on an iPhone Duo, one button opens them all
+  over the desktop, and they stay open while you type. **More → All Keyboard Shortcuts** has the rest, and lists Omarchy's own on an Omarchy desktop.
 - **Choose your own keys.** Touch and hold a pinned key, or choose **More → Edit Toolbar**. Remove and reorder
   them, or tap **Add** for more keys and **Record Shortcut**, which makes a button of any key combination. The eye shows a
   preview. Macs,

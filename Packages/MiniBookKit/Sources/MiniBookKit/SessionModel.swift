@@ -3557,7 +3557,7 @@ public final class SessionModel: Identifiable {
             guard acceptsInput else { return }
             let modifier = ModifierLatch.Modifier.allCases.first { ($0.key ?? .function) == key }
             deckTouches.press(
-                MacKeyboardLayout.Key(id: "bar-\(key.rawValue)", key: key, role: modifier.map { .modifier($0) } ?? .editing, label: "", accessibilityName: ""),
+                MacKeyboardLayout.Key(id: "\(Self.toolbarKeyPrefix)\(key.rawValue)", key: key, role: modifier.map { .modifier($0) } ?? .editing, label: "", accessibilityName: ""),
                 finger: finger, at: now
             )
             apply([])
@@ -4213,17 +4213,15 @@ public final class SessionModel: Identifiable {
         var timer: Task<Void, Never>?
     }
 
+    /// Of the toolbar's own keys in ``SessionUIState/deckPressedKeys``.
+    public static let toolbarKeyPrefix = "bar-"
+
     // MARK: Switching apps
 
     /// Which ⌘ keys are down on the remote computer, whatever pressed them.
     @ObservationIgnored private var commandsDown: KeyModifiers = []
     /// ⌘Tab was pressed there, and a ⌘ is still down.
     @ObservationIgnored private var isSwitchingApps = false
-
-    /// One quick ⌘Tab.
-    public func switchToPreviousApp() {
-        perform(MacShortcut.appSwitcher)
-    }
 
     /// The page about the desktop itself, which a tap on the Desktop zone shows and hides.
     public var desktopPage: DeckPage? { deckPages.first(where: \.isAboveTrackpad) }

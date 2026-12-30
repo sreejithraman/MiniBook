@@ -33,7 +33,7 @@ public struct CoveredArea: Sendable, Hashable {
 
     /// After how long to call ``settle()``, unless there is another report first. `nil`: there is nothing to wait for.
     public mutating func report(_ new: [CGRect]?, on screen: Screen) -> Duration? {
-        guard let new, let regions, screen.size == self.screen?.size else {
+        guard let new, let regions, screen.size == self.screen?.size, !Self.hasTurned(from: regions, to: new) else {
             self = CoveredArea()
             (self.regions, least, self.screen) = (new, new, screen)
             return nil
@@ -55,6 +55,11 @@ public struct CoveredArea: Sendable, Hashable {
         regions = pending
         if Self.area(of: pending) < Self.area(of: least ?? []) || least == nil { least = pending }
         self.pending = nil
+    }
+
+    /// Half a turn keeps the size of the screen. What grows or shrinks stays around the camera.
+    private static func hasTurned(from old: [CGRect], to new: [CGRect]) -> Bool {
+        !old.isEmpty && !new.isEmpty && !old.contains { region in new.contains(where: region.intersects) }
     }
 
     private static func area(of regions: [CGRect]) -> CGFloat { regions.reduce(0) { $0 + $1.width * $1.height } }

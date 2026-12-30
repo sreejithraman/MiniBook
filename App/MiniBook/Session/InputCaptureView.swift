@@ -648,6 +648,8 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
     var smartInsertDeleteType: UITextSmartInsertDeleteType = .no
     var inlinePredictionType: UITextInlinePredictionType = .no
     var keyboardType: UIKeyboardType = .asciiCapable
+    /// The session is dark in either appearance, also before its window knows.
+    var keyboardAppearance: UIKeyboardAppearance = .dark
     var returnKeyType: UIReturnKeyType = .default
 
     /// The toolbar stands on the keyboard, so it has to know how far up that goes. It is there before the keyboard is, where the
@@ -661,7 +663,7 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
         guard !isHidden, !isFloating else { return expectAbsence(after: isHidden ? .milliseconds(400) : .zero) }
         absence?.cancel()
         let reach = bounds.maxY - max(keyboard.minY, bounds.minY)
-        session?.setKeyboardHeight(reach)
+        session?.setKeyboardHeight(reach, in: ViewSize(width: bounds.width, height: bounds.height))
         guard showsSoftwareKeyboard, isFirstResponder else { return }
         takeKeyboardForTest()
         // Not one still turning with the device.
@@ -678,7 +680,7 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
             guard !Task.isCancelled, let self, let session else { return }
             if session.uiState.isKeyboardRequested, !session.uiState.isPasswordEntryPresented, !isFirstResponder { return }
             if unlessReported, session.uiState.keyboardHeight != nil { return }
-            session.setKeyboardHeight(0)
+            session.setKeyboardHeight(0, in: ViewSize(width: bounds.width, height: bounds.height))
         }
     }
 }

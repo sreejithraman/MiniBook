@@ -111,7 +111,7 @@ struct ScreenArrangement {
         let division = fold.pose == .book ? fold.division?.offsetBy(dx: safe.left, dy: 0) : nil
         screen = SessionLayout.Screen(
             size: size, safe: safe, isFullScreen: isFullScreen, isWindowed: ui.isWindowed, fold: division.map { $0.minX..<$0.maxX }, column: column,
-            keyboard: ui.keyboardReaches.reach(in: window, bottomInset: safe.bottom), risen: ui.keyboardHeight.map { CGFloat($0) },
+            keyboard: ui.keyboardReaches.reach(in: window, bottomInset: safe.bottom), risen: ui.keyboardHeight(in: window).map { CGFloat($0) },
             aspect: picture.height > 0 ? CGFloat(picture.width) / CGFloat(picture.height) : 1.6, isLeftToRight: isLeftToRight
         )
         contents = session.toolbarContents()

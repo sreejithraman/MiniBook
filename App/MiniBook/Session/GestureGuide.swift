@@ -92,8 +92,8 @@ struct GestureGuide: View {
             }
             if session.acceptsInput, session.hasAppRow {
                 topic(isOmarchy ? "number.square" : "macwindow", isOmarchy ? "Switch Workspaces" : "Switch Apps", isOmarchy
-                    ? "The workspaces are at the top of every panel. Tap one to go there."
-                    : "The Mac’s apps are at the top of every panel. Tap one to bring it to the front, or hold it to hide or quit it.")
+                    ? "The workspaces are at the top of the trackpad, and above the keyboard where there’s room. Tap one to go there."
+                    : "The Mac’s apps are at the top of the trackpad, and above the keyboard where there’s room. Tap one to bring it to the front, or hold it to hide or quit it.")
             }
             if !isDocked {
                 topic("arrow.up.and.down.and.arrow.left.and.right", "Move the Toolbar",
@@ -123,7 +123,7 @@ struct GestureGuide: View {
             if isOmarchy {
                 topic("macwindow.on.rectangle", "Windows and Workspaces", "On the Workspaces page, tap a window to go to it, or drag it to another workspace. Hold a workspace to list its windows, and tap the arrow beside one to move it.")
             }
-            topic("square.and.pencil", "Compose Text", "Choose Compose Text in More. Type or dictate on this device, then tap Send to type the finished text on the computer.")
+            topic("square.and.pencil", "Compose Text", "Swipe along the toolbar’s keys to the pencil and tap it. Type or dictate on this device, then tap Send to type the finished text on the computer.")
             if !session.computer.isDemo {
                 topic("list.clipboard", "Paste", "Tap the clipboard to paste from this device, or hold it for a password. To paste what you copied on the computer, use the computer’s own shortcut.")
             }

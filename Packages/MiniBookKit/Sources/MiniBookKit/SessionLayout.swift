@@ -104,8 +104,6 @@ public struct SessionLayout: Sendable, Hashable {
     static let depth = thickness + gap
     /// The row of apps with the room around it.
     public static let appRow: CGFloat = 50
-    /// A toolbar at a side gives its keys away once fewer than this many fit.
-    private static let fewestKeys: CGFloat = 3
     public static let minimumDesktop: CGFloat = 200
 
     /// `position`: where the person put the toolbar. `nil`: where it costs the desktop least.
@@ -177,7 +175,9 @@ public struct SessionLayout: Sendable, Hashable {
                 ?? max(free.top, Self.gap) + (isWide ? 0 : Self.gap)
             return start..<max(start, min(bottom, column.map { $0.free.upperBound } ?? bottom))
         }
-        if edge.isVertical, sideSpan(to: bottom).length < ToolbarPlan.leastLength(for: contents, withoutKeys: isAcross) {
+        // Beside a keyboard too the toolbar stays whole as long as it fits: a row for its keys takes room from the desktop.
+        let splits = isAcross && sideSpan(to: bottom).length < ToolbarPlan.leastLength(for: contents)
+        if edge.isVertical, sideSpan(to: bottom).length < ToolbarPlan.leastLength(for: contents, withoutKeys: splits) {
             edge = .bottom
             column = nil
         }
@@ -205,8 +205,13 @@ public struct SessionLayout: Sendable, Hashable {
         if edge.isVertical {
             let span = sideSpan(to: free.bottom)
             plan = .fitting(span.length, contents: contents)
-            let isSplit = isAcross && contents.keyCount > 0 && plan.visibleKeys < min(Self.fewestKeys, CGFloat(contents.keyCount))
+            let isSplit = splits && contents.keyCount > 0
             if isSplit { plan = .withoutKeys(span.length, contents: contents) }
+            if isAcross, !splits, plan.keys == .folded, contents.hasPaste {
+                var withPaste = plan
+                withPaste.showsPaste = true
+                if withPaste.length(of: contents) <= span.length { plan = withPaste }
+            }
             let length = min(span.length, plan.length(of: contents))
             // The keyboard only takes from its lower end, and in the column the camera only from its upper one: what is at
             // the other end stays where it is.
@@ -227,8 +232,11 @@ public struct SessionLayout: Sendable, Hashable {
             }
             if isSplit, !collapsed {
                 let room = Self.offHinge(free.left..<max(free.left, free.right), of: screen)
-                let length = min(max(0, room.length - 20), CGFloat(contents.keyCount) * ToolbarPlan.button + ToolbarPlan.padding)
-                keysFrame = CGRect(x: room.lowerBound + (room.length - length) / 2, y: free.bottom - Self.thickness, width: length, height: Self.thickness)
+                // In the middle of the keyboard, unless a fold leaves it only one side.
+                let middle = screen.fold == nil ? width / 2 : room.lowerBound + room.length / 2
+                let most = 2 * (min(middle - room.lowerBound, room.upperBound - middle) - 10)
+                let length = min(max(0, most), CGFloat(contents.keyCount) * ToolbarPlan.button + ToolbarPlan.padding)
+                keysFrame = CGRect(x: middle - length / 2, y: free.bottom - Self.thickness, width: length, height: Self.thickness)
                 free.bottom -= Self.depth
                 picture.bottom = min(picture.bottom, free.bottom)
             }

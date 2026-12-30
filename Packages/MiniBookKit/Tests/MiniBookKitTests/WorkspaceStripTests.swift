@@ -1070,7 +1070,7 @@ private final class HeldFiles: FileTransfer {
         next.disconnect()
     }
 
-    /// Unfolded, the keyboard, the trackpad and the map are panels, and the map offers the windows.
+    /// Unfolded, the keyboard, the trackpad and the map are panels, and each offers the windows for the row at its top.
     @Test func theMapIsAPanelUnfoldedAndTheWayBackFromTheKeyboard() async throws {
         let (fixture, _) = try Self.withSSH(sessions: 2)
         let model = try await fixture.connectedModel()
@@ -1078,7 +1078,7 @@ private final class HeldFiles: FileTransfer {
         model.setDeckPage(.workspaces)
         #expect(model.deckPage == .workspaces && model.uiState.hasOverlayDeck && model.offersWindows)
         model.setDeckPage(.keyboard)
-        #expect(model.uiState.isKeyboardRequested && !model.offersWindows)
+        #expect(model.uiState.isKeyboardRequested && model.offersWindows)
         #expect(model.deckPage == .keyboard && model.trackpadPage == .workspaces)
         model.setInputPanel(.hidden)
         #expect(model.deckPage == nil)
@@ -1091,7 +1091,7 @@ private final class HeldFiles: FileTransfer {
         defer { next.disconnect() }
         #expect(next.deckPage == .workspaces)
         next.setDeckPage(.trackpad)
-        #expect(next.deckPage == .trackpad && next.uiState.inputPanel == .trackpad && !next.offersWindows)
+        #expect(next.deckPage == .trackpad && next.uiState.inputPanel == .trackpad && next.offersWindows)
     }
 
     /// The choice of the map unfolded is kept for this computer, and does not bring it up in a fold
@@ -1270,14 +1270,13 @@ private final class HeldFiles: FileTransfer {
         #expect(connector.logins.count == 1 && connector.handles[0].isClosed == false)
     }
 
-    @Test func savedWindowsComeWithTheMapUnfolded() async throws {
+    @Test func savedWindowsComeWithTheFirstPanelUnfolded() async throws {
         let (fixture, _) = try Self.withSSH()
         fixture.defaults.set(true, forKey: "session.windows.\(fixture.computer.id.uuidString)")
         let model = try await fixture.connectedModel()
         defer { model.disconnect() }
+        #expect(model.deckPage == nil && !model.showsWindows)
         model.setDeckPage(.trackpad)
-        #expect(!model.showsWindows)
-        model.setDeckPage(.workspaces)
         try await trust(model)
         #expect(model.showsWindows)
     }

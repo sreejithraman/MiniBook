@@ -1109,6 +1109,7 @@ import Testing
         // Nothing is quit on the strength of what was in front before.
         #expect(!model.canPerform(.quit))
         model.perform(MacShortcut.quit)
+        _ = scripted.run(#"open -b "com.apple.Music""#)
         try await waitUntil { model.frontApp?.name == "Music" }
         #expect(!scripted.current.asked.contains { $0.contains("terminate") })
 
@@ -2038,15 +2039,14 @@ import Testing
         #expect(model.phase == .ended(.userInitiated) && fixture.backend.attempts == 1)
     }
 
-    /// Folded like a laptop, the Apps page brings back the apps shown in an earlier session.
-    @Test func savedAppsComeBackWithThePageFolded() async throws {
+    /// Every panel has the apps at its top, so the first one brings back those shown in an earlier session.
+    @Test func savedAppsComeBackWithTheFirstPanel() async throws {
         let fixture = try Self.fixture()
         fixture.defaults.set(true, forKey: "session.windows.\(fixture.computer.id.uuidString)")
         let model = try await fixture.connectedModel()
         defer { model.disconnect() }
+        #expect(model.deckPage == nil && !model.showsWindows)
         model.setDeckDocked(true)
-        #expect(!model.showsWindows)
-        model.setDeckPage(.apps)
         try await waitUntil { model.prompts.pending != nil }
         model.prompts.reply(.trustHostKey(remember: true))
         try await waitUntil { model.macDesk.state != nil }

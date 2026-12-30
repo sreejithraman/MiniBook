@@ -445,6 +445,8 @@ public final class SessionUIState {
     /// How far up from the bottom of the screen the system keyboard goes, whoever has it. `nil` until the system
     /// has said so since the panel changed.
     public internal(set) var keyboardHeight: Double?
+    /// The window it was reported for.
+    var keyboardWindow = ViewSize(width: 0, height: 0)
     public internal(set) var modifiers = ModifierLatch() {
         didSet { if areSuggestionsDismissed, modifiers.activeModifiers != oldValue.activeModifiers { areSuggestionsDismissed = false } }
     }

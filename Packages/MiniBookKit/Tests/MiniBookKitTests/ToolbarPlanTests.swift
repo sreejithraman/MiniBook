@@ -39,8 +39,8 @@ import Testing
         }
     }
 
-    /// Half of an iPhone in a book, where the panels, More and the handle still have to be reachable.
-    @Test func aToolbarTooShortForItsKeysHasThemInMore() {
+    /// Half of a small screen in a book, where the panels, More and the handle still have to be reachable.
+    @Test func aToolbarTooShortForItsKeysLeavesThemOut() {
         let least = ToolbarPlan.leastLength(for: mac)
         #expect(plan(least).keys == .folded)
         let narrow = plan(least - 1)
@@ -91,15 +91,5 @@ import Testing
         #expect(ToolbarContents(keptButton: .nothing).pillLength == handle)
         #expect(ToolbarContents().pillLength == handle + 44 && ToolbarContents(isTransferring: true).pillLength == handle + 88)
         #expect(ToolbarContents(panelCount: 0, isTransferring: true).pillLength == handle + 44)
-    }
-
-    @Test func aKeptButtonMovesFromWhereItCanBeReached() {
-        let pin = ToolbarButton.pinned(.key(.f5))
-        let (wide, narrow, least) = (plan(1352), plan(378), plan(230))
-        #expect(wide.origin(of: pin) == pin && narrow.origin(of: pin) == pin && least.origin(of: pin) == .keys)
-        #expect(wide.origin(of: .zoom) == .zoom && narrow.origin(of: .zoom) == .more && narrow.origin(of: .touchMode) == .more)
-        #expect(narrow.origin(of: .pasteMenu) == .pasteMenu && least.origin(of: .pasteMenu) == .more)
-        #expect(wide.origin(of: .page(.apps)) == .page(.apps) && narrow.origin(of: .page(.apps)) == .panels)
-        #expect(wide.origin(of: .connection) == .more && plan(500, watching).origin(of: .panels) == .more)
     }
 }

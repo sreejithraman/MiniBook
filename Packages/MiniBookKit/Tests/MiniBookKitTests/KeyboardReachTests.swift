@@ -95,6 +95,16 @@ import Testing
         }
     }
 
+    /// Until iOS has said how far up it goes on the other screen, what the last one had moves nothing there.
+    @MainActor @Test func aHeightFromBeforeTheFoldIsNotUsedAfterIt() throws {
+        let model = try Fixture().makeModel()
+        model.setKeyboardHeight(311, in: wide)
+        #expect(model.uiState.keyboardHeight(in: wide) == 311 && model.uiState.keyboardHeight(in: phone) == nil)
+        // A hardware keyboard leaves none on either.
+        model.setKeyboardHeight(0, in: wide)
+        #expect(model.uiState.keyboardHeight(in: phone) == 0)
+    }
+
     @MainActor @Test func theNextSessionStartsWithTheMeasuredHeight() throws {
         var fixture = try Fixture()
         let suite = "MiniBookKitTests.reach.\(UUID().uuidString)"

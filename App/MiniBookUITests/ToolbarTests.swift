@@ -222,7 +222,10 @@ final class ToolbarTests: XCTestCase {
         // What the grid itself presses goes to the computer.
         button.tap()
         app.buttons["More Keys"].waitToExist().tap()
-        app.buttons["pinned-key.80"].waitToExist().tap()
+        // The toolbar has it too, behind the grid.
+        let arrows = app.buttons.matching(identifier: "pinned-key.80")
+        XCTAssertTrue(arrows.firstMatch.waitForExistence(timeout: 5))
+        try XCTUnwrap(arrows.allElementsBoundByIndex.last { $0.isHittable }).tap()
         close()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: " 2 key presses"), "\(app.remoteDisplay.value ?? "")")
     }
