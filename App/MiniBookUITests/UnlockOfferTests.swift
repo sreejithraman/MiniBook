@@ -41,7 +41,7 @@ final class UnlockOfferTests: XCTestCase {
         app.buttons["Trust"].firstMatch.waitToExist().tap()
         let unlock = app.buttons["unlock-offer"].waitToExist()
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier == 'unlock-offer' AND label == 'Unlock'")).firstMatch.waitForExistence(timeout: 10))
-        unlock.tap()
+        unlock.tapAtRest()
         app.element("owner-check-offer").waitToExist()
         let value = app.remoteDisplay.value as? String ?? ""
         XCTAssertTrue(value.contains("1 passwords") && value.contains("typed “”"), value)
