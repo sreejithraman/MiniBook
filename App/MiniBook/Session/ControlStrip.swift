@@ -406,6 +406,9 @@ struct ControlStrip: View {
             TipView(tip, arrowEdge: layout.edge.isVertical ? tipEdge : nil)
                 .frame(width: 230)
                 .fixedSize(horizontal: false, vertical: true)
+                // TipKit fills a tip's button with this and writes on it in white, whatever the colour. The app's own is nearly
+                // white or nearly black. This one stands out from the dark tip, and the white from it.
+                .tint(Color(white: 0.41))
                 .environment(\.layoutDirection, layoutDirection)
         }
     }
