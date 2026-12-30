@@ -57,8 +57,8 @@ final class MacAppsTests: XCTestCase {
         let app = XCUIApplication.minibook(scenario: "mac-apps", autoConnect: true, extra: ["-MiniBookFoldOverride", "docked"])
         app.press(.desktop)
         app.buttons["mac-apps-hide"].waitToExist()
-        app.buttons["more-menu"].waitToExist().tap()
-        app.element("show-windows").waitToExist().tap()
+        app.openMoreRows()
+        app.tapMoreRow(app.element("show-windows"))
         app.buttons["Trust"].firstMatch.waitToExist().tap()
         XCTAssertTrue(app.element("mac-battery").waitForExistence(timeout: 10))
         let page = app.element("mac-apps").frame

@@ -8,7 +8,7 @@ import SwiftUI
 import MiniBookKit
 
 /// The lower pane of a session: a trackpad, with or without the Mac keyboard, a map of an Omarchy
-/// desktop's workspaces or a Mac's apps on it.
+/// desktop's workspaces or a Mac's apps on it. The toolbar is over it.
 ///
 /// Folded like a laptop, the deck always fills the pane below the fold. Otherwise it is a panel over
 /// the bottom of the remote display, or beside it in a wide window.
@@ -24,6 +24,8 @@ struct InputDeck: View {
     /// The trackpad's width as a finger began to drag its edge. Gone with the finger, also when the system takes
     /// the drag away.
     @GestureState private var widthBeforeDrag: Double?
+    /// The system keyboard was up until now. What comes in its place is there at once, for it to uncover.
+    @State private var isUnderKeyboard = false
 
     private var isDocked: Bool { fold.pose == .docked }
     private var accessories: AccessoryDiscovery { .shared }
@@ -34,22 +36,42 @@ struct InputDeck: View {
             let insets = proxy.safeAreaInsets, isLeftToRight = layoutDirection == .leftToRight
             let safe = ViewInsets(insets, layoutDirection: layoutDirection)
             let screen = CGSize(width: proxy.size.width + insets.leading + insets.trailing, height: proxy.size.height + insets.top + insets.bottom)
-            let layout = ScreenArrangement(of: session, size: screen, safe: safe, fold: fold, isLeftToRight: isLeftToRight).layout
+            let arrangement = ScreenArrangement(of: session, size: screen, safe: safe, fold: fold, isLeftToRight: isLeftToRight), layout = arrangement.layout
             // The new arrangement can mount before the session has finished undocking.
-            let frame = !isDocked && session.uiState.hasOverlayDeck && !fold.isAwaitingOcclusions ? layout.panel : nil
+            let isMore = session.controls.isMoreOpen, isGivingWay = session.uiState.isMoreGivingWay
+            let showsMore = isMore || isGivingWay
+            let frame = !isDocked && (session.uiState.hasOverlayDeck || showsMore) && !fold.isAwaitingOcclusions ? layout.panel : nil
             let isBeside = layout.panelWidths != nil || fold.pose == .book
             ZStack {
                 if isDocked {
                     VStack(spacing: 0) {
                         LaptopStrip(session: session)
-                        DeckPanel(session: session, surface: surface ?? .keyboard, docked: true, showsRow: session.hasAppRow)
-                            .disabled(!session.acceptsInput)
+                        ZStack {
+                            DeckPanel(session: session, surface: surface ?? .keyboard, docked: true, showsRow: session.hasAppRow)
+                                .disabled(!session.acceptsInput)
+                                .accessibilityHidden(isMore)
+                                .allowsHitTesting(!isMore)
+                            if isMore { MoreCard(session: session, docked: true).transition(.opacity) }
+                        }
                     }
                     .background(Color(uiColor: .secondarySystemBackground))
-                } else if let surface, let frame {
+                } else if let frame, surface != nil || showsMore {
                     let isFlush = frame.maxY >= screen.height - 1
-                    DeckPanel(session: session, surface: surface, showsRow: layout.showsAppRow, isFlush: isFlush,
-                              margins: isFlush ? ViewInsets(left: safe.left, bottom: max(0, safe.bottom - 14), right: safe.right) : .zero)
+                    let margins = isFlush ? ViewInsets(left: safe.left, bottom: max(0, safe.bottom - 14), right: safe.right) : .zero
+                    ZStack {
+                        if let surface {
+                            DeckPanel(session: session, surface: surface, showsRow: session.hasAppRow, isFlush: isFlush, margins: margins)
+                                .accessibilityHidden(isMore)
+                                .allowsHitTesting(!isMore)
+                        }
+                        // Over the panel that is there again after it.
+                        if showsMore {
+                            MoreCard(session: session, isFlush: isFlush, margins: margins)
+                                .allowsHitTesting(isMore)
+                                .accessibilityHidden(!isMore)
+                                .transition(.opacity)
+                        }
+                    }
                         .allowsHitTesting(isSettled)
                         .modifier(PopoverShield(session: session, isInFront: true))
                         .overlay(alignment: isLeading(frame, in: screen) ? .trailing : .leading) {
@@ -58,13 +80,15 @@ struct InputDeck: View {
                         .environment(\.layoutDirection, layoutDirection)
                         .frame(width: frame.width, height: frame.height)
                         .position(x: frame.midX - safe.left, y: frame.midY - safe.top)
-                        .transition(isBeside ? .opacity.combined(with: .offset(x: frame.midX < screen.width / 2 ? -60 : 60)) : .move(edge: .bottom))
+                        .transition(isUnderKeyboard || isGivingWay ? .identity
+                            : isBeside ? .opacity.combined(with: .offset(x: frame.midX < screen.width / 2 ? -60 : 60)) : .move(edge: .bottom))
                         .environment(\.layoutDirection, .leftToRight)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: surface != nil)
-            .allowsHitTesting(isDocked || surface != nil)
+            .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: surface != nil || showsMore)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: isMore)
+            .allowsHitTesting(isDocked || surface != nil || isMore)
             .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: frame)
             .overlay {
                 if !isSettled, let frame {
@@ -73,18 +97,32 @@ struct InputDeck: View {
                         .environment(\.layoutDirection, .leftToRight)
                 }
             }
+            .overlay {
+                // Over the panels, for a finger to drag it across them.
+                if !isDocked, !session.uiState.isPasswordEntryPresented, !fold.isAwaitingOcclusions {
+                    ControlStrip(session: session, arrangement: arrangement).environment(\.hasFlatKeys, false).ignoresSafeArea()
+                }
+            }
             .onChange(of: InputContext(isBook: fold.pose == .book, isDocked: isDocked || session.uiState.isDeckDocked,
                                        accessories: accessories.attached, isDiscovering: !accessories.isSettled), initial: true) { _, new in
                 session.setInputContext(isBook: new.isBook, accessories: new.accessories, isDiscovering: new.isDiscovering, isDocked: new.isDocked)
             }
+            .onChange(of: session.uiState.isKeyboardRequested, initial: true) { _, new in isUnderKeyboard = new }
             .onChange(of: frame != nil && layout.panelWidths != nil, initial: true) { _, new in session.setSidePanelResizable(new) }
         }
         .environment(\.hasFlatKeys, true)
         // Keep the touch guard where the trackpad was while the keyboard slides in.
         .ignoresSafeArea(.keyboard)
-        .task(id: surface) {
+        .task(id: GivingWay(isMore: session.uiState.isMoreGivingWay, keyboard: session.uiState.keyboardHeight)) {
+            guard session.uiState.isMoreGivingWay else { return }
+            let height = session.uiState.keyboardHeight
+            // As long as the keyboard takes to come up, once it has started.
+            if height != 0 { try? await Task.sleep(for: .milliseconds(height == nil ? 900 : 450)) }
+            if !Task.isCancelled { session.controls.moreGaveWay() }
+        }
+        .task(id: Shown(surface: surface, isMore: session.controls.isMoreOpen)) {
             // Docked, the switches never move under the finger.
-            guard !isDocked, surface != nil || session.uiState.isKeyboardRequested else {
+            guard !isDocked, surface != nil || session.controls.isMoreOpen || session.uiState.isKeyboardRequested else {
                 isSettled = true
                 return
             }
@@ -92,6 +130,47 @@ struct InputDeck: View {
             try? await Task.sleep(for: .milliseconds(600))
             if !Task.isCancelled { isSettled = true }
         }
+    }
+}
+
+private struct GivingWay: Equatable {
+    var isMore: Bool
+    var keyboard: Double?
+}
+
+private struct Shown: Equatable {
+    var surface: DeckSurface?
+    var isMore: Bool
+}
+
+/// More on the same card as the other panels.
+private struct MoreCard: View {
+    let session: SessionModel
+    var docked = false
+    var isFlush = true
+    var margins = ViewInsets.zero
+
+    var body: some View {
+        MorePanel(session: session).panelCard(docked: docked, isFlush: isFlush, margins: margins)
+    }
+}
+
+private extension View {
+    /// The room around a panel's contents and what is behind them. `margins`: what nothing to press may be in.
+    func panelCard(docked: Bool, isFlush: Bool, margins: ViewInsets) -> some View {
+        padding(.leading, 8 + margins.left)
+            .padding(.trailing, 8 + margins.right)
+            .padding(.top, 8)
+            .padding(.bottom, (docked ? 6 : 8) + margins.bottom)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // Only the background extends under the camera. The keys and their hit regions stay clear.
+            .background {
+                if docked {
+                    Color(uiColor: .secondarySystemBackground).ignoresSafeArea()
+                } else {
+                    PanelShape(isFlush: isFlush).fill(Color(uiColor: .secondarySystemBackground))
+                }
+            }
     }
 }
 
@@ -173,23 +252,12 @@ private struct DeckPanel: View {
                 touchSurface(cardsHeight: cardsHeight, isCompactApps: compactApps != nil, isShort: wantsMap && cardsHeight == nil && !docked)
             }
         }
-        .padding(.leading, 8 + margins.left)
-        .padding(.trailing, 8 + margins.right)
-        .padding(.top, 8)
-        .padding(.bottom, (docked ? 6 : 8) + margins.bottom)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        // Only the background extends under the camera. The keys and their hit regions stay clear.
+        .panelCard(docked: docked, isFlush: isFlush, margins: margins)
         .background {
-            Group {
-                if docked {
-                    Color(uiColor: .secondarySystemBackground).ignoresSafeArea()
-                } else {
-                    PanelShape(isFlush: isFlush).fill(Color(uiColor: .secondarySystemBackground))
-                }
-            }
-            .accessibilityElement()
-            .accessibilityIdentifier("input-deck")
-            .accessibilityHidden(false)
+            Color.clear
+                .accessibilityElement()
+                .accessibilityIdentifier("input-deck")
+                .accessibilityHidden(false)
         }
     }
 

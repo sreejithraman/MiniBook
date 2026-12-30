@@ -1436,7 +1436,9 @@ public final class SessionModel: Identifiable {
     private var showsPageAboveTrackpad: Bool { deckPage?.isAboveTrackpad == true }
 
     public func setDeckPage(_ page: DeckPage) {
-        guard deckPages.contains(page), page != deckPage else { return }
+        guard deckPages.contains(page), page != shownPage else { return }
+        controls.closeMore()
+        guard page != deckPage else { return }
         // The trackpad moves down to make room for the map, and back.
         cancelGestures()
         // Leaving for the keyboard, the trackpad's page stays as it was for the way back.
@@ -2836,6 +2838,7 @@ public final class SessionModel: Identifiable {
 
     /// What the keyboard control shows at the bottom of the screen. Kept for the next session.
     public func setInputPanel(_ panel: InputPanel) {
+        if !uiState.isApplyingPanel { controls.closeMore() }
         guard !computer.observeOnly, panel != uiState.inputPanel else { return }
         // Folded like a laptop the lower pane holds the trackpad or the Mac keyboard, nothing else.
         // Switching between those two is about that pane only: unfolded, what was there before
@@ -4106,7 +4109,7 @@ public final class SessionModel: Identifiable {
 
     /// A modifier still under a finger belongs to the next key, after this text.
     @discardableResult
-    private func commitMarkedText() -> Bool {
+    func commitMarkedText() -> Bool {
         guard !deliveringPaste, acceptsInput, let text = takeMarkedText?(), !text.isEmpty else { return false }
         type(text)
         return true

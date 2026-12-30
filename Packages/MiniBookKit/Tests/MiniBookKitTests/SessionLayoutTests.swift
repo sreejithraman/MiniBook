@@ -43,7 +43,7 @@ private struct Device: Sendable, CustomTestStringConvertible {
     ]
 }
 
-private let panels: [SessionLayout.Panel?] = [nil, .page, .keyboard, .trackpad]
+private let panels: [SessionLayout.Panel?] = [nil, .page, .keyboard, .trackpad, .more]
 private let positions: [ControlStripPosition?] = [nil] + DisplayEdge.allCases.flatMap { edge in [0, 0.5, 1].map { ControlStripPosition(edge: edge, fraction: $0) } }
 private let mac = ToolbarContents()
 
@@ -149,6 +149,22 @@ private extension CGRect {
         }
     }
 
+    /// Where the panel stands under the toolbar More is just as high as the rest, and beside the desktop as wide as a page.
+    @Test func moreHasThePlaceOfTheOtherPanels() throws {
+        for device in Device.all {
+            for position in positions {
+                for apps in [false, true] {
+                    let more = layout(device, .more, at: position, apps: apps), page = layout(device, .page, at: position, apps: apps)
+                    #expect(more.panel == page.panel && more.slot == page.slot && more.keys == nil && !more.showsAppRow, "\(device.name) \(String(describing: position))")
+                    #expect(more.panelWidths == page.panelWidths)
+                }
+            }
+        }
+        // Without the keyboard a toolbar at the side has its whole length again, from the same place.
+        let phone = try #require(Device.all.first { $0.name == "iPhone on its side" })
+        #expect(layout(phone, .more).slot == layout(phone).slot && layout(phone, .keyboard).slot.minY == layout(phone, .more).slot.minY)
+    }
+
     /// The system says what its keyboard covers only once it is up.
     @Test func theToolbarGoesStraightToWhereTheKeyboardWillBe() {
         for device in Device.all {
@@ -226,7 +242,9 @@ private extension CGRect {
                 #expect(end - lower - 8 < ToolbarPlan.leastLength(for: mac) && layout.edge == .bottom && layout.plan.length(of: mac) <= layout.slot.width)
                 continue
             }
-            #expect(layout.slot.minY >= lower + 8 && layout.slot.maxY == usual.slot.maxY && layout.slot.midX == usual.slot.midX, "\(lower)")
+            #expect(layout.slot.minY >= lower + 8 && layout.slot.midX == usual.slot.midX, "\(lower)")
+            // Beside the keyboard it can be without keys, and has none to give way.
+            #expect(layout.slot.maxY == usual.slot.maxY || panel == .keyboard, "\(lower)")
             #expect(layout.plan.length(of: mac) <= layout.slot.height + 0.01)
             if layout.keys == usual.keys { #expect(layout.desktop == usual.desktop && layout.panel == usual.panel, "\(lower)") }
         }
@@ -323,9 +341,61 @@ private extension CGRect {
             }
         }
         #expect(last == 1)
-        let slot = layout(device, at: .init(edge: .top)).slot, pill = SessionLayout.dragged(at: middle, nearness: 0, slot: slot, contents: mac)
-        #expect(pill.midX == middle.x && pill.midY == middle.y && pill.width == mac.pillLength)
-        #expect(SessionLayout.dragged(at: middle, nearness: 1, slot: slot, contents: mac) == slot)
+    }
+
+    /// It changes its shape as seldom as possible, and never from a row to a column at once.
+    @Test func aDraggedToolbarIsAPillUntilItIsNearAnotherEdge() {
+        var drag = ToolbarDrag(from: .bottom, at: CGPoint(x: 600, y: 900))
+        // Still near the edge it comes from.
+        #expect(!drag.follow(CGPoint(x: 590, y: 890), to: (.bottom, 1), at: 0) && !drag.isGrown)
+        #expect(drag.start == CGPoint(x: 600, y: 900) && drag.travel == CGSize(width: -10, height: -10))
+        #expect(!drag.follow(CGPoint(x: 400, y: 600), to: (.bottom, 0), at: 0.1) && !drag.isGrown)
+        #expect(drag.follow(CGPoint(x: 100, y: 500), to: (.left, 0.3), at: 0.2) && !drag.isGrown)
+        #expect(drag.follow(CGPoint(x: 60, y: 480), to: (.left, 0.7), at: 0.3) && drag.isGrown && drag.travel == .zero)
+        // Not back and forth on the line between the two.
+        #expect(!drag.follow(CGPoint(x: 80, y: 480), to: (.left, 0.25), at: 0.4) && drag.isGrown)
+        // In a corner.
+        #expect(drag.follow(CGPoint(x: 60, y: 60), to: (.top, 0.9), at: 0.5) && !drag.isGrown && drag.start == CGPoint(x: 60, y: 60))
+        #expect(!drag.follow(CGPoint(x: 62, y: 60), to: (.top, 0.9), at: 0.6) && !drag.isGrown)
+        #expect(drag.follow(CGPoint(x: 90, y: 60), to: (.top, 0.9), at: 0.8) && drag.isGrown && drag.edge == .top)
+        #expect(drag.follow(CGPoint(x: 300, y: 300), to: (.top, 0), at: 0.9) && !drag.isGrown && drag.start == CGPoint(x: 300, y: 300))
+        // And back to where it was.
+        #expect(drag.follow(CGPoint(x: 600, y: 900), to: (.bottom, 1), at: 1) && !drag.isGrown)
+        #expect(drag.follow(CGPoint(x: 600, y: 901), to: (.bottom, 1), at: 1.1) && drag.isGrown)
+    }
+
+    /// Half way from a row to a column it was a blob as wide as it was high.
+    @Test func itIsNeverThickerThanAToolbar() {
+        let row = CGRect(x: 12, y: 60, width: 645, height: SessionLayout.thickness), column = CGRect(x: 605, y: 90, width: SessionLayout.thickness, height: 760)
+        #expect(ToolbarDrag.capsule(in: row) == row && ToolbarDrag.capsule(in: column) == column)
+        var last = row
+        for step in 0...100 {
+            let part = CGFloat(step) / 100
+            func mix(_ from: CGFloat, _ to: CGFloat) -> CGFloat { from + (to - from) * part }
+            let shown = ToolbarDrag.capsule(in: CGRect(x: mix(row.minX, column.minX), y: mix(row.minY, column.minY), width: mix(row.width, column.width), height: mix(row.height, column.height)))
+            #expect(abs(min(shown.width, shown.height) - SessionLayout.thickness) < 0.01)
+            // The handle's end goes from one place to the other without a jump.
+            #expect(abs(shown.maxX - last.maxX) < 12 && abs(shown.maxY - last.maxY) < 12)
+            #expect(abs(shown.width - last.width) < 20 && abs(shown.height - last.height) < 20)
+            last = shown
+        }
+    }
+
+    @Test func withReduceMotionItStaysAPill() {
+        var drag = ToolbarDrag(from: .bottom, at: .zero)
+        _ = drag.follow(CGPoint(x: 5, y: 5), to: (.top, 0), at: 0, mayGrow: false)
+        #expect(!drag.follow(CGPoint(x: 5, y: 0), to: (.top, 1), at: 1, mayGrow: false) && !drag.isGrown)
+    }
+
+    /// The button that opened the keyboard is still under the finger.
+    @Test func aToolbarAtASideStaysWhereItStartsAsTheKeyboardOpens() {
+        for device in Device.all {
+            for edge in [DisplayEdge.left, .right] {
+                let closed = layout(device, at: .init(edge: edge)), open = layout(device, .keyboard, at: .init(edge: edge))
+                guard open.edge == edge else { continue }
+                #expect(open.slot.minY == closed.slot.minY && open.slot.midX == closed.slot.midX, "\(device.name) \(edge) \(open.slot) \(closed.slot)")
+            }
+        }
     }
 
     @Test func aToolbarWithSlackIsPutDownWhereItWasLetGoOf() {

@@ -35,7 +35,7 @@ public struct SessionLayout: Sendable, Hashable {
         }
     }
 
-    public enum Panel: Sendable, Hashable, CaseIterable { case page, keyboard, trackpad }
+    public enum Panel: Sendable, Hashable, CaseIterable { case page, keyboard, trackpad, more }
 
     public struct Screen: Sendable, Hashable {
         public var size: CGSize
@@ -203,16 +203,19 @@ public struct SessionLayout: Sendable, Hashable {
         var slot = CGRect.zero
         var keysFrame: CGRect?
         if edge.isVertical {
-            let span = sideSpan(to: free.bottom)
+            // The keyboard only takes from its lower end, and in the column the camera only from its upper one: what is at
+            // the other end stays where it is.
+            let whole = sideSpan(to: height - screen.barMargin), share = isInColumn ? 1 : place.fraction
+            var span = sideSpan(to: free.bottom)
+            if isAcross {
+                let start = whole.lowerBound + max(0, whole.length - ToolbarPlan.fitting(whole.length, contents: contents).length(of: contents)) * share
+                if span.upperBound - start >= ToolbarPlan.leastLength(for: contents, withoutKeys: true) { span = start..<span.upperBound }
+            }
             plan = .fitting(span.length, contents: contents)
             let isSplit = isAcross && contents.keyCount > 0 && plan.visibleKeys < min(Self.fewestKeys, CGFloat(contents.keyCount))
             if isSplit { plan = .withoutKeys(span.length, contents: contents) }
             let length = min(span.length, plan.length(of: contents))
-            // The keyboard only takes from its lower end, and in the column the camera only from its upper one: what is at
-            // the other end stays where it is.
-            let whole = sideSpan(to: height - screen.barMargin)
-            let slack = max(0, whole.length - length)
-            let start = min(whole.lowerBound + slack * (isInColumn ? 1 : place.fraction), span.upperBound - length)
+            let start = isAcross ? span.lowerBound : min(whole.lowerBound + max(0, whole.length - length) * share, span.upperBound - length)
             let x = if let column {
                 (column.edge == .right ? width - column.middle : column.middle) - Self.thickness / 2
             } else {
@@ -269,7 +272,7 @@ public struct SessionLayout: Sendable, Hashable {
                 panelFrame = CGRect(x: start, y: top, width: max(0, end - start), height: max(0, free.bottom - top))
                 if isLeft { picture.left = fold.upperBound + Self.gap } else { picture.right = fold.lowerBound - Self.gap }
             } else {
-                let range = Self.panelWidths(in: free.right - free.left, showsPage: kind == .page)
+                let range = Self.panelWidths(in: free.right - free.left, showsPage: kind == .page || kind == .more)
                 let usual = min(max(width * 0.31, Self.pageWidth), 360)
                 let length = min(max(panelWidth.flatMap { $0.isFinite ? $0 : nil } ?? usual, range.lowerBound), range.upperBound)
                 widths = range
@@ -291,7 +294,7 @@ public struct SessionLayout: Sendable, Hashable {
         keys = keysFrame
         panel = panelFrame
         panelWidths = widths
-        showsAppRow = hasAppRow && panelFrame != nil && (kind != .keyboard || raisesPanels)
+        showsAppRow = hasAppRow && panelFrame != nil && kind != .more && (kind != .keyboard || raisesPanels)
         desktop = CGRect(x: picture.left, y: picture.top, width: max(0, picture.right - picture.left), height: max(0, picture.bottom - picture.top))
         bar = collapsed ? Self.pill(in: slot, edge: edge, contents: contents, isLeftToRight: screen.isLeftToRight) : slot
     }
@@ -345,14 +348,6 @@ public struct SessionLayout: Sendable, Hashable {
         return ControlStripPosition(edge: edge, fraction: (wanted - start(first)) / room)
     }
 
-    /// The toolbar under a finger: a pill away from the edges, and on its way to `slot` near one.
-    public static func dragged(at point: CGPoint, nearness: CGFloat, slot: CGRect, contents: ToolbarContents) -> CGRect {
-        let pill = CGRect(x: point.x - contents.pillLength / 2, y: point.y - thickness / 2, width: contents.pillLength, height: thickness)
-        func between(_ start: CGFloat, _ end: CGFloat) -> CGFloat { start + (end - start) * nearness }
-        return CGRect(x: between(pill.minX, slot.minX), y: between(pill.minY, slot.minY),
-                      width: between(pill.width, slot.width), height: between(pill.height, slot.height))
-    }
-
     // MARK: Beside the toolbar
 
     /// Where the middle of something of `size` goes to stand beside `anchor`, on the desktop's side of the toolbar. A panel
@@ -373,6 +368,56 @@ public struct SessionLayout: Sendable, Hashable {
     /// What the desktop keeps free of at each side of a screen of `size`.
     public func insets(in size: CGSize) -> ViewInsets {
         ViewInsets(top: desktop.minY, left: desktop.minX, bottom: size.height - desktop.maxY, right: size.width - desktop.maxX)
+    }
+}
+
+/// The toolbar while a finger drags it: a pill under the finger, and all of it in its place once the finger is near an
+/// edge. Nothing is in between, so that it changes its shape in one move and not with each move of the finger.
+public struct ToolbarDrag: Sendable, Hashable {
+    public private(set) var edge: DisplayEdge
+    /// In its place on ``edge``, with all it has there.
+    public private(set) var isGrown = false
+    /// Where the finger was as the toolbar last became a pill, and how far it has gone since.
+    public private(set) var start: CGPoint
+    public private(set) var travel = CGSize.zero
+    /// It has yet to leave the edge it was on.
+    private var isLeaving = true
+    private var mayGrowAt: TimeInterval = 0
+
+    public init(from edge: DisplayEdge, at point: CGPoint) {
+        self.edge = edge
+        start = point
+    }
+
+    /// `target`: of ``SessionLayout/target(of:on:in:)``. `mayGrow` is false with Reduce Motion.
+    /// - Returns: Whether it changes its shape or its edge, which takes time. It follows the finger at once.
+    public mutating func follow(_ point: CGPoint, to target: (edge: DisplayEdge, nearness: CGFloat), at time: TimeInterval, mayGrow: Bool = true) -> Bool {
+        let old = self
+        if target.edge != edge {
+            // Between a column and a row it is a pill for a moment.
+            if isGrown { mayGrowAt = time + 0.25 }
+            isLeaving = false
+            isGrown = false
+        } else if target.nearness < 0.15 {
+            isLeaving = false
+            isGrown = false
+        } else if mayGrow, !isLeaving, target.nearness > 0.35, time >= mayGrowAt {
+            isGrown = true
+        }
+        edge = target.edge
+        if old.isGrown, !isGrown { start = point }
+        travel = isGrown ? .zero : CGSize(width: point.x - start.x, height: point.y - start.y)
+        return edge != old.edge || isGrown != old.isGrown
+    }
+
+    /// What there is to see of a toolbar whose frame is changing from a row to a column or back. It is as thick as ever, and
+    /// goes in to the handle's end and out again.
+    public static func capsule(in frame: CGRect) -> CGRect {
+        let thickness = SessionLayout.thickness, extra = min(frame.width, frame.height) - thickness
+        guard extra > 0 else { return frame }
+        let length = max(frame.width, frame.height) - extra
+        let (width, height) = frame.width > frame.height ? (length, thickness) : (thickness, length)
+        return CGRect(x: frame.maxX - width, y: frame.maxY - height, width: width, height: height)
     }
 }
 

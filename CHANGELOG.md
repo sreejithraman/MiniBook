@@ -18,7 +18,11 @@ made from the section for its version, so write entries as plain text for tester
   and above the iOS keyboard where there's room. Tap one to switch. This replaces sliding on the apps button.
 - There's one Paste button. Tap it to paste from this device. Hold it for Login Password and Password…. If iOS asks
   each time, a tip shows the setting that stops it. If pasting is off in Settings, MiniBook says so.
-- More, Paste's choices and the extra keys open over the desktop, and the iOS keyboard stays up.
+- More is now a panel of large buttons, in the same place as the keyboard and the trackpad. Tap More again to go back to
+  what you had open. Your computer's name is at the top and shows how it's connected, with Disconnect always beside it.
+  Zoom, Displays and All Shortcuts open in the same panel, and it keeps your place when you go back. A dimmed button says why
+  when you tap it. To try it: with the iOS keyboard open, tap More, scroll, then tap More again.
+- Paste's choices and the extra keys open over the desktop, and the iOS keyboard stays up.
 - The handle at the end of the toolbar shrinks it to a small pill when you tap it, and brings it back when you tap it again.
   Drag it to move the toolbar. An outline shows where it will land. To try it: drag it to each edge of the screen.
 - The toolbar starts where it leaves the most room for the desktop: at the bottom on an upright iPhone, iPad or open
@@ -49,11 +53,9 @@ made from the section for its version, so write entries as plain text for tester
   from there too. What you type while one of these is open stays on this device. Every transfer names the
   folder it goes to, and you can choose another one. If that folder has changed since, nothing is sent and
   MiniBook says so. If a transfer fails, a mark stays until you've looked. When Files is missing from
-  the title bar, Files & Transfers in More shows progress even if Files is pinned.
-- More now opens beside its button, with Disconnect always in reach. It keeps your
-  place when you go back from Shortcuts or another screen. If the toolbar shows the magnifier, choose
-  More → Zoom Presets. Otherwise choose More → Zoom. With Show Apps on, Whole Window and
-  Window Width zoom to the window in front on your Mac. Desktop Only is now called Fit & Hide Controls.
+  the title bar, Files in More shows progress even if Files is pinned.
+- With Show Apps on, More → Zoom has Whole Window and Window Width, which zoom to the window in front on your Mac.
+  Desktop Only is now called Fit & Hide Controls.
 - MiniBook is better at remembering whether you had the keyboard or the trackpad open. If a mouse is
   connected when a session opens, the trackpad starts hidden.
 - On a small iPhone, Full View opens the whole Apps or Workspaces page.

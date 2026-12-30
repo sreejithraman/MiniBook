@@ -449,7 +449,7 @@ struct PopoverShield: ViewModifier {
     @State private var isUp = false
 
     func body(content: Content) -> some View {
-        let isOpen = session.controls.isShortcutsOpen || session.controls.isMoreOpen
+        let isOpen = session.controls.isShortcutsOpen
         content
             .background {
                 if !isInFront, isOpen || isUp {

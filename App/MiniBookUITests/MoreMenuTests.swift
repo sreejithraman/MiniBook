@@ -3,7 +3,7 @@
 
 import XCTest
 
-/// More's rows: what is under them, what is dimmed, and that nothing done there reaches the computer but what is chosen.
+/// More's tiles: what is behind them, what is dimmed, and that nothing done there reaches the computer but what is chosen.
 final class MoreMenuTests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
@@ -28,15 +28,14 @@ final class MoreMenuTests: XCTestCase {
         app.press(.desktop)
         app.buttons["apps-show"].waitToExist()
         app.openMoreRows()
-        let item = app.switches["show-windows"]
-        XCTAssertTrue(app.moreRow(item).label.contains("Uses SSH"), item.label)
-        XCTAssertEqual(item.value as? String, "0")
-        app.tapMoreRow(item, control: item.switches.firstMatch)
+        let item = app.element("show-windows")
+        XCTAssertFalse(app.moreRow(item).isSelected)
+        app.tapMoreRow(item)
         let tapped = Date()
         // The switch is on from the tap until the sign-in ends, so its value says how far a failed run got.
         func note(_ moment: String) {
             let seconds = Date().timeIntervalSince(tapped)
-            let value = (try? item.snapshot()).map { "\($0.value ?? "none")" } ?? "not on screen"
+            let value = (try? item.snapshot()).map { $0.isSelected ? "on" : "off" } ?? "not on screen"
             XCTContext.runActivity(named: "Show Apps \(moment), \(seconds) s after the tap returned: switch \(value)") { _ in }
         }
         note("tapped")
@@ -48,95 +47,89 @@ final class MoreMenuTests: XCTestCase {
         trust.tap()
         let mail = app.macApp("com.apple.mail").waitToExist()
         app.openMoreRows()
-        XCTAssertEqual(app.moreRow(item).value as? String, "1")
+        XCTAssertTrue(app.moreRow(item).isSelected)
         keep("show-apps")
-        app.tapMoreRow(item, control: item.switches.firstMatch)
-        app.buttons["close-more"].tap()
+        app.tapMoreRow(item)
+        app.closeMore()
         XCTAssertTrue(mail.waitForNonExistence(timeout: 10))
         app.buttons["apps-show"].waitToExist()
     }
 
-    /// A finger that drags the rows, or Disconnect, chooses nothing. Slowly: a fast drag never did.
+    /// A finger that drags the tiles, or Disconnect, chooses nothing. Slowly: a fast drag never did.
     @MainActor
-    func testADragThatStartsOnARowChoosesNothing() throws {
-        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "an iPad's popover has no such drags")
+    func testADragThatStartsOnATileChoosesNothing() {
         let app = connect()
-        let rows = ["paste-password-menu", "enter-full-screen", "more-remote.lockScreen", "disconnect"]
-        XCTAssertEqual(dragRows(app, rows, by: -208, .slowDrag) + dragRows(app, ["paste-password-menu"], by: 208, .slowDrag), [])
+        app.showInputPanel("Trackpad")
+        app.openMoreRows()
+        for (id, travel) in [("paste-password-menu", -60), ("enter-full-screen", -120), ("curtain-mode", 60), ("keyboard-shortcuts", 90), ("connection-menu", 60), ("disconnect", 60)] {
+            let tile = app.element(id)
+            if !["connection-menu", "disconnect"].contains(id) { app.moreRow(tile) }
+            drag(tile, by: CGFloat(travel))
+            settle()
+            XCTAssertTrue(app.element("more-panel").exists && !app.buttons["more-back"].exists && !app.element("more-reason").exists, id)
+            XCTAssertTrue(app.sessionTitle.exists && app.remoteDisplay.exists, id)
+        }
+        XCTAssertTrue((app.remoteDisplay.value as? String ?? "").contains(" 0 key presses, 0 clicks"), "\(app.remoteDisplay.value ?? "")")
     }
 
-    /// A row can be tapped while the list still counts the finger that dragged it.
+    /// A tile can be tapped while the list still counts the finger that dragged it.
     @MainActor
     func testATapStraightAfterADragChooses() {
         let app = connect()
-        let row = app.buttons["paste-password-menu"]
+        let tile = app.buttons["paste-password-menu"]
         for count in 1...2 {
             app.openMoreRows()
-            app.moreRow(row)
-            if count == 2 { drag(row, by: -120, .slowDrag) }
-            row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            app.moreRow(tile)
+            if count == 2 { drag(tile, by: -30) }
+            app.moreRow(tile).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
             app.buttons["paste-login-password"].waitToExist()
         }
     }
 
-    /// A finger that drags a switch leaves it as it is, and a tap still turns it.
     @MainActor
-    func testADragThatStartsOnASwitchDoesNotTurnIt() {
-        let app = connect(scenario: "mac-apps")
-        app.press(.desktop)
-        app.buttons["apps-show"].waitToExist()
-        app.openMoreRows()
-        let item = app.switches["show-windows"]
-        for _ in 1...3 {
-            app.moreRow(item)
-            drag(item.switches.firstMatch, by: -120, .slowDrag)
-            XCTAssertFalse(app.buttons["Trust"].firstMatch.waitForExistence(timeout: 2))
-            XCTAssertEqual(item.value as? String, "0")
-        }
-        app.tapMoreRow(item, control: item.switches.firstMatch)
-        app.buttons["Trust"].firstMatch.waitToExist()
-        app.buttons["Cancel"].firstMatch.tap()
-    }
-
-    @MainActor
-    private func drag(_ element: XCUIElement, by travel: CGFloat, _ velocity: XCUIGestureVelocity) {
+    private func drag(_ element: XCUIElement, by travel: CGFloat) {
         let start = element.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
-        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: travel)), withVelocity: velocity, thenHoldForDuration: 0)
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: travel)), withVelocity: .slowDrag, thenHoldForDuration: 0)
     }
 
-    /// Drags from each row in turn, from More's smaller size. Those that chose something.
+    private func settle() { Thread.sleep(forTimeInterval: 0.8) }
+
+    // MARK: In the panels' place
+
+    /// More is where the trackpad and the keyboard are, the toolbar stays, and what was open is open again.
     @MainActor
-    private func dragRows(_ app: XCUIApplication, _ rows: [String], by travel: CGFloat, _ velocity: XCUIGestureVelocity) -> [String] {
-        UIPasteboard.general.string = "Copied on this device"
-        var chosen: [String] = []
-        for (index, id) in rows.enumerated() {
+    func testMoreHasThePlaceOfThePanelItCameFrom() {
+        let app = connect()
+        app.showInputPanel("Trackpad")
+        settle()
+        let strip = app.element("control-strip"), more = app.element("more-panel"), pad = app.element("deck-trackpad")
+        let place = strip.frame, panel = app.element("input-deck").frame
+        for (title, page) in [("Trackpad", XCUIApplication.Panel.trackpad), ("System Keyboard", .keyboard)] {
+            app.showInputPanel(title)
+            settle()
+            let before = strip.frame
             app.openMoreRows()
-            let row = app.buttons[id].waitToExist()
-            if id != "disconnect" { app.moreRow(row) }
-            drag(row, by: travel, velocity)
-            // Pulled down, More can close. Pushed up, it stays, on its first page.
-            let isOpen = app.buttons["disconnect"].waitForExistence(timeout: 2)
-            if !isOpen, travel > 0 { app.allowPasteIfAsked() }
-            let value = app.element("remote-display").exists ? app.remoteDisplay.value as? String ?? "" : "disconnected"
-            let isUntouched = isOpen || travel > 0 && !app.element("more-sheet").exists && value.contains(" 0 key presses") && value.contains(" 0 clipboard sends")
-            XCTContext.runActivity(named: "Drag \(index + 1) by \(travel) from \(id): \(isUntouched ? "nothing chosen" : "CHOSEN"), More \(isOpen ? "open" : "closed"), \(value)") { activity in
-                if !isUntouched { activity.add(XCTAttachment(screenshot: XCUIScreen.main.screenshot())) }
-            }
-            if isUntouched {
-                if isOpen { app.buttons["close-more"].tap() }
-                XCTAssertTrue(app.element("more-sheet").waitForNonExistence(timeout: 5))
-            } else {
-                chosen.append(id)
-                app.allowPasteIfAsked()
-                app.launch()
-                app.remoteDisplay.waitToExist(30)
-                app.showControls()
-            }
+            XCTAssertTrue(panel.insetBy(dx: -1, dy: -1).contains(more.frame), "\(more.frame) is not in \(panel), \(title)")
+            XCTAssertGreaterThan(more.frame.height, panel.height * 0.8)
+            XCTAssertEqual(strip.frame, place, title)
+            XCTAssertFalse(app.isOpen(page) || app.keyboards.firstMatch.exists, title)
+            XCTAssertTrue(app.buttons["more-menu"].isSelected)
+            keep("more-from-\(page)")
+            app.closeMore()
+            settle()
+            XCTAssertTrue(app.isOpen(page), title)
+            XCTAssertEqual(strip.frame, before, title)
+            XCTAssertEqual(app.keyboards.firstMatch.exists, page == .keyboard)
         }
-        // Time for iOS to ask about the paste, and for what was sent to arrive.
-        app.allowPasteIfAsked()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses") && app.waitForRemoteDisplay(containing: " 0 clipboard sends"))
-        return chosen
+        // Another panel goes straight to its place, and with none open nothing comes back.
+        app.openMoreRows()
+        app.press(.trackpad)
+        XCTAssertTrue(more.waitForNonExistence(timeout: 5) && app.isOpen(.trackpad) && pad.exists)
+        app.showInputPanel("Hidden")
+        app.openMoreRows()
+        app.closeMore()
+        XCTAssertFalse(app.isOpen(.trackpad) || app.isOpen(.keyboard) || pad.exists)
+        XCTAssertTrue((app.remoteDisplay.value as? String ?? "").contains(" 0 key presses, 0 clicks"), "\(app.remoteDisplay.value ?? "")")
     }
 
     @MainActor
@@ -144,7 +137,8 @@ final class MoreMenuTests: XCTestCase {
         let app = connect(scenario: "hp")
         app.openMoreRows()
         let curtain = app.descendants(matching: .any)["curtain-mode"].firstMatch
-        XCTAssertTrue(app.moreRow(curtain).label.contains("Only available in Standard mode."), curtain.label)
+        XCTAssertTrue(app.whyUnavailable(curtain).contains("Only available in Standard mode."))
+        XCTAssertTrue(app.element("more-panel").exists)
     }
 
     /// Nothing can be sent to a computer that is only watched. Its files can be had: from the title, or from More where
@@ -162,13 +156,14 @@ final class MoreMenuTests: XCTestCase {
             if isTitleHidden { XCTAssertFalse(isInTitle) }
             if isInTitle { XCTAssertTrue(titleFiles.isEnabled) }
             app.openMoreRows()
-            let files = app.element("more-sheet").buttons["open-files"]
+            let files = app.element("more-panel").buttons["open-files"]
             XCTAssertEqual(files.exists, !isInTitle, "Files is in one place")
             if !isInTitle { XCTAssertTrue(files.isEnabled) }
             XCTAssertFalse(app.buttons["compose-text"].exists || app.buttons["edit-toolbar"].exists || app.buttons["paste-password-menu"].exists)
             keep("view-only-files-in-\(isInTitle ? "title" : "more")")
-            XCTAssertFalse(app.moreRow(app.buttons["keyboard-shortcuts"]).isEnabled)
-            app.buttons["close-more"].tap()
+            XCTAssertTrue(app.whyUnavailable(app.buttons["keyboard-shortcuts"]).contains("Not available"))
+            XCTAssertFalse(app.buttons["more-back"].exists)
+            app.closeMore()
             XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses, 0 clicks"), "\(app.remoteDisplay.value ?? "")")
             app.terminate()
         }
@@ -205,9 +200,8 @@ final class MoreMenuTests: XCTestCase {
         app.buttons["zoom-presets"].firstMatch.waitToExist().tap()
         app.buttons["actual-size"].waitToExist().tap()
         app.typeKey("b", modifierFlags: [])
-        app.buttons["BackButton"].firstMatch.tap()
-        app.buttons["close-more"].waitToExist().tap()
-        XCTAssertTrue(app.buttons["disconnect"].waitForNonExistence(timeout: 5))
+        // Escape closes it too, but the simulators often lose the one a test presses.
+        app.closeMore()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses, 0 clicks"), "\(app.remoteDisplay.value ?? "")")
         // The desktop has the keyboard back.
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "has keyboard focus"))
@@ -220,18 +214,13 @@ final class MoreMenuTests: XCTestCase {
     func testDisconnectStaysInPlaceAndMoreKeepsItsPlace() {
         let app = connect()
         app.openMoreRows()
-        let exit = app.buttons["disconnect"]
-        // The first drag opens a phone's sheet to its full height.
-        let shortcuts = app.moreRow(app.buttons["keyboard-shortcuts"])
-        let (frame, scrolled) = (exit.frame, shortcuts.frame)
-        XCTAssertTrue(exit.isHittable)
-        app.scrollMoreRows(back: true)
-        XCTAssertGreaterThan(shortcuts.frame.minY, scrolled.minY + 20, "the rows did not scroll")
-        XCTAssertEqual(exit.frame.minY, frame.minY, accuracy: 1)
+        let exit = app.buttons["disconnect"], shortcuts = app.buttons["keyboard-shortcuts"], frame = exit.frame
+        app.scrollMoreRows(back: false)
         let place = app.moreRow(shortcuts).frame.minY
+        XCTAssertTrue(exit.isHittable && abs(exit.frame.minY - frame.minY) < 1)
         app.tapMoreRow(shortcuts)
-        app.navigationBars["All Keyboard Shortcuts"].waitToExist()
-        app.buttons["BackButton"].firstMatch.waitToExist().tap()
+        XCTAssertEqual(app.buttons["more-back"].waitToExist().label, "All Keyboard Shortcuts")
+        app.buttons["more-back"].tap()
         shortcuts.waitToExist()
         shortcuts.waitForFrame("where it was") { abs($0.minY - place) < 2 }
         exit.tap()
@@ -260,7 +249,13 @@ final class MoreMenuTests: XCTestCase {
         let app = connect()
         app.openMoreRows()
         keep("more")
-        try app.performAccessibilityAudit(for: [.sufficientElementDescription, .trait, .hitRegion])
+        let more = app.element("more-panel").frame.insetBy(dx: -1, dy: -1)
+        try app.performAccessibilityAudit(for: [.sufficientElementDescription, .trait, .hitRegion]) { issue in
+            // The desktop and the toolbar beside it are not this test's.
+            guard let element = issue.element, more.contains(element.frame) else { return true }
+            XCTContext.runActivity(named: "\(issue.compactDescription): \(element)") { _ in }
+            return false
+        }
     }
 
     @MainActor

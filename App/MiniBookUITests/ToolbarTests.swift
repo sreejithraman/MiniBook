@@ -75,6 +75,46 @@ final class ToolbarTests: XCTestCase {
         }
     }
 
+    /// The Mac's apps are on top of the apps page and the trackpad, and above the iOS keyboard. More has the computer there.
+    @MainActor
+    func testTheMacsAppsAreOnTopOfEveryPanel() throws {
+        let app = connect(scenario: "mac-apps")
+        app.press(.desktop)
+        app.buttons["apps-show"].waitToExist().tap()
+        app.buttons["Trust"].firstMatch.waitToExist().tap()
+        try checkRow(app, first: app.element("row-app-com.apple.mail"), second: app.element("row-app-com.apple.Safari"))
+    }
+
+    @MainActor
+    func testOmarchysWorkspacesAreOnTopOfEveryPanel() throws {
+        let app = connect(scenario: "omarchy")
+        app.press(.desktop)
+        app.buttons["strip-show-windows"].waitToExist().tap()
+        app.buttons["Trust"].firstMatch.waitToExist().tap()
+        XCTAssertTrue(app.buttons["strip-show-windows"].waitForNonExistence(timeout: 10))
+        try checkRow(app, first: app.element("workspace-2"), second: app.element("workspace-3"))
+    }
+
+    /// Each panel's row switches from one to the other.
+    @MainActor
+    private func checkRow(_ app: XCUIApplication, first: XCUIElement, second: XCUIElement) throws {
+        for (index, panel) in [XCUIApplication.Panel.desktop, .trackpad, .keyboard].enumerated() {
+            if !app.isOpen(panel) { app.press(panel) }
+            settle()
+            // Above the keyboard only where it takes nothing from the desktop.
+            if panel == .keyboard, !first.exists { continue }
+            let button = index % 2 == 0 ? first : second
+            let strip = app.element("control-strip").frame
+            XCTAssertFalse(button.waitToExist().isSelected || strip.intersects(button.frame), "\(panel)")
+            button.tap()
+            XCTAssertTrue(button.wait(for: \.isSelected, toEqual: true, timeout: 10), "\(panel)")
+            XCTAssertTrue(app.isOpen(panel) && app.element("control-strip").frame == strip, "\(panel)")
+            app.openMoreRows()
+            XCTAssertFalse(button.exists, "\(panel)")
+            app.closeMore()
+        }
+    }
+
     @MainActor
     func testAModifierStaysOnTheToolbarAndGoesWithTheNextKey() {
         let app = connect()
@@ -377,33 +417,29 @@ final class ToolbarTests: XCTestCase {
         app.element("mac-apps").waitToExist()
         XCTAssertEqual(app.element("laptop-controls").frame, row)
         app.buttons["more-menu"].tap()
-        let close = app.buttons["close-more"].waitToExist()
-        XCTAssertGreaterThanOrEqual(close.frame.minY, row.minY - 1, "the desktop stays in sight")
+        let more = app.element("more-panel").waitToExist()
+        XCTAssertGreaterThanOrEqual(more.frame.minY, row.maxY - 1, "the row stays in sight")
+        XCTAssertEqual(app.element("laptop-controls").frame, row)
         // The title is hidden, so More has what it would.
-        app.buttons["connection-details"].waitToExist()
         app.buttons["open-files"].waitToExist()
-        XCTAssertTrue(app.buttons["disconnect"].isHittable)
-        close.tap()
-        XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["connection-menu"].isHittable && app.buttons["disconnect"].isHittable)
+        app.closeMore()
+        app.element("mac-apps").waitToExist()
     }
 
-    /// While the title is hidden, More says how the session is connected.
+    /// The computer's name on top of More leads to it.
     @MainActor
-    func testMoreHasTheConnectionWhileTheTitleIsHidden() {
+    func testTheNameOnTopOfMoreOpensTheConnection() {
         let app = connect()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
-        app.buttons["more-menu"].tap()
-        app.buttons["disconnect"].waitToExist()
-        let connection = app.buttons["connection-details"]
-        if app.sessionTitle.exists { XCTAssertFalse(connection.exists) }
-        app.closeMore()
-        app.enterFullScreen()
-        app.buttons["more-menu"].tap()
-        // On screen as More opens, although a phone has no room for all of it.
-        XCTAssertTrue(app.buttons["disconnect"].waitToExist().isHittable)
-        connection.waitToExist().tap()
+        app.openMoreRows()
+        let name = app.buttons["connection-menu"]
+        XCTAssertTrue((name.value as? String ?? "").contains("Studio Mac"), "\(name.value ?? "")")
+        name.tap()
         let mode = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "High Performance"))
         XCTAssertTrue(mode.firstMatch.waitForExistence(timeout: 5))
+        app.buttons["more-back"].tap()
+        XCTAssertTrue(app.buttons["disconnect"].waitToExist().isHittable)
     }
 
     /// Every size that the toolbar's screen goes through as an iPhone turns: what is open stays, and the toolbar is in the

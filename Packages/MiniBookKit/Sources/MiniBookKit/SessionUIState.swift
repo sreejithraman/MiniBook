@@ -378,6 +378,7 @@ public final class SessionUIState {
             }
             // What the last one covered says nothing of the next.
             keyboardHeight = nil
+            isMoreGivingWay = false
         }
     }
     @ObservationIgnored var panelStore: InputPanelStore
@@ -388,7 +389,17 @@ public final class SessionUIState {
     @ObservationIgnored var openingAccessories: InputAccessories?
     /// It is not yet certain what was attached then, and the person has neither pointed nor chosen a panel.
     @ObservationIgnored var isOpeningUndecided = true
-    @ObservationIgnored private var isApplyingPanel = false
+    /// More is in the panels' place. ``inputPanel`` is what comes back once it closes.
+    public internal(set) var isMoreOpen = false {
+        didSet {
+            guard isMoreOpen != oldValue else { return }
+            keyboardHeight = nil
+            isMoreGivingWay = oldValue && isKeyboardRequested
+        }
+    }
+    /// More is closed and still shown, for the system keyboard to come up over.
+    public internal(set) var isMoreGivingWay = false
+    @ObservationIgnored private(set) var isApplyingPanel = false
 
     /// Shows a panel that the person did not choose just now.
     func applyPanel(_ change: () -> Void) {
@@ -501,5 +512,5 @@ public final class SessionUIState {
     public var canShowDesktopOnly: Bool { !isDeckDocked && !isPasswordEntryPresented }
 
     /// Whether the system keyboard should be up. Never while the deck has a pane of its own.
-    public var isKeyboardRequested: Bool { !isDeckDocked && inputPanel == .systemKeyboard }
+    public var isKeyboardRequested: Bool { !isDeckDocked && inputPanel == .systemKeyboard && !isMoreOpen }
 }

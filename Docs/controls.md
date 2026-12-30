@@ -17,10 +17,10 @@
   to scroll. Flick the pointer and it glides on. Touch the trackpad to stop it, and set how far it goes
   with **Pointer Momentum** in Settings.
 - **Zoom.** Press the magnifier on the toolbar and slide to zoom around the pointer. Tap it to switch between the
-  whole desktop and your last zoom. Choose **More → Zoom Presets** to pick a level, or **More → Zoom** if the
-  magnifier isn't on the toolbar. You can also pinch the desktop.
+  whole desktop and your last zoom. Choose **More → Zoom** to pick a level or to zoom to a window.
+  You can also pinch the desktop.
 - **Paste.** Tap **Paste** on the toolbar to paste from your iPhone or iPad. Hold it for the computer's
-  **Login Password** or, with **Password…**, one from your password manager. **More → Paste Password** has both too.
+  **Login Password** or, with **Password…**, one from your password manager. **More → Password** has both too.
   If iOS asks each time, open **Settings → Apps → MiniBook** and set **Paste from Other Apps** to **Allow**.
   To copy and paste on the remote computer, swipe along the toolbar's keys to ⌘C and ⌘V.
 - **Swipe with three fingers on the trackpad.** On a Mac, left and right move between Spaces, up opens
@@ -39,7 +39,7 @@
   Shift and Super for Omarchy, come first. Tap one and it goes with the next key, tap it twice to keep it on, or hold it while
   you tap other keys. Then come Escape, Tab, your pinned keys, arrows and shortcuts. The last button has F1 to F12
   and more keys. While the iOS keyboard is up and the toolbar beside the desktop is too short for them, the keys have
-  a row above the keyboard. Anywhere else that's too short, one button opens them all over the desktop. **More → All Keyboard Shortcuts** has the rest, and lists Omarchy's own on an Omarchy desktop.
+  a row above the keyboard. Anywhere else that's too short, one button opens them all over the desktop. **More → All Shortcuts** has the rest, and lists Omarchy's own on an Omarchy desktop.
 - **Choose your own keys.** Touch and hold a pinned key, or choose **More → Edit Toolbar**. Remove and reorder
   them, or tap **Add** for more keys and **Record Shortcut**, which makes a button of any key combination. The eye shows a
   preview. Macs,
@@ -60,16 +60,18 @@
   connected. The displays and Files are beside it. On a shut iPhone Duo they're in More. During a transfer, a ring around the folder shows the
   progress. If one fails, a mark stays until you've looked. When the top is hidden, More has all three
   and shows the ring.
-- **Find other controls.** Mute Sound, Full Screen and Disconnect are in More. What is already on the
-  toolbar or at the top isn't repeated there.
+- **Find other controls.** **More** opens in the same place as the keyboard and the trackpad. Tap it again to go back
+  to the panel you had open. The computer's name is at its top and opens the connection's details, with Disconnect beside it.
+  Below are Zoom, Full Screen, Mute and the rest. Swipe up for more. What is already on the
+  toolbar or at the top isn't repeated there. A dimmed button says why when you tap it.
 - **Fold like a laptop.** Type on the Mac keyboard and use the trackpad below the space bar.
-  The toolbar is at the top of the lower half. Its first buttons switch between the keys, a larger trackpad and your apps. **More** has Disconnect, and
-  Connection while the computer's name isn't at the top. In **Settings → Mac Keyboard**, choose
+  The toolbar is at the top of the lower half. Its first buttons switch between the keys, a larger trackpad and your apps. **More** has the lower
+  half too, with Disconnect at its top. In **Settings → Mac Keyboard**, choose
   whether to preview characters, feel a tap or hear a click as you type.
 - **Unfold for the desktop.** Choose **More → Fit & Hide Controls** to fit the whole Mac, hide the
   keyboard and shrink the toolbar. Tap its handle to bring it back.
   Folding and unfolding restore the last layout for each position.
-- **Check a gesture.** Choose **More → Controls and Gestures**. In the demo you can also tap **?**
+- **Check a gesture.** Choose **More → Gestures**. In the demo you can also tap **?**
   by the computer name.
 
 In builds from `main`, the toolbar also hides keys already on the folded keyboard and dims

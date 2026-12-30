@@ -539,7 +539,7 @@ final class ScreenshotTests: XCTestCase {
         capture("44b-session-more-menu-hdr-screen", autoConnect: true, extra: ["-MiniBookHDRScreen"]) { app in
             waitForSession(app)
             app.buttons["more-menu"].waitToExist().tap()
-            app.descendants(matching: .any)["high-dynamic-range"].waitToExist()
+            app.moreRow(app.element("high-dynamic-range"))
         }
         capture("45-session-view-menu-two-displays", scenario: "two-displays", autoConnect: true) { app in
             waitForSession(app)
@@ -550,13 +550,13 @@ final class ScreenshotTests: XCTestCase {
             waitForSession(app)
             app.openMoreRows()
             app.tapMoreRow(app.buttons["keyboard-shortcuts"])
-            app.navigationBars["All Keyboard Shortcuts"].waitToExist()
+            app.buttons["more-back"].waitToExist()
         }
         capture("46b-session-keyboard-shortcuts-omarchy", scenario: "omarchy", autoConnect: true) { app in
             app.buttons["more-menu"].waitToExist(30)
             app.openMoreRows()
             app.tapMoreRow(app.buttons["keyboard-shortcuts"])
-            app.navigationBars["All Keyboard Shortcuts"].waitToExist()
+            app.buttons["more-back"].waitToExist()
         }
     }
 
@@ -567,7 +567,7 @@ final class ScreenshotTests: XCTestCase {
             waitForSession(app)
             app.showInputPanel("System Keyboard")
             app.buttons["more-menu"].waitToExist().tap()
-            app.element("more-sheet").waitToExist().buttons["disconnect"].waitToExist()
+            app.element("more-panel").waitToExist().buttons["disconnect"].waitToExist()
         }
         capture("71-laptop-row-more-menu-simulated-fold", autoConnect: true, extra: ["-MiniBookFoldOverride", "docked"]) { app in
             waitForSession(app)
@@ -689,7 +689,7 @@ final class ScreenshotTests: XCTestCase {
             waitForSession(app)
             app.showControls()
             app.buttons["more-menu"].waitToExist().tap()
-            XCTAssertFalse(app.buttons["Lock Screen"].waitToExist().isEnabled)
+            app.moreRow(app.buttons["more-remote.lockScreen"])
             XCTAssertTrue(app.buttons["Disconnect"].exists)
         }
     }
@@ -814,7 +814,7 @@ final class ScreenshotTests: XCTestCase {
             app.buttons["apps-show"].waitToExist()
             app.showControls()
             app.buttons["more-menu"].waitToExist().tap()
-            XCTAssertTrue(app.element("show-windows").waitToExist().label.hasPrefix("Show Apps"))
+            XCTAssertTrue(app.moreRow(app.element("show-windows")).label.hasPrefix("Show Apps"))
         }
     }
 
@@ -824,8 +824,8 @@ final class ScreenshotTests: XCTestCase {
         capture("60c-session-mac-apps-short-deck", scenario: "mac-apps", autoConnect: true, extra: ["-MiniBookFoldOverride", "docked"]) { app in
             app.press(.desktop)
             app.buttons["mac-apps-hide"].waitToExist()
-            app.buttons["more-menu"].waitToExist().tap()
-            app.element("show-windows").waitToExist().tap()
+            app.openMoreRows()
+            app.tapMoreRow(app.element("show-windows"))
             app.buttons["Trust"].firstMatch.waitToExist().tap()
             app.element("mac-battery").waitToExist()
         }

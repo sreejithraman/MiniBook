@@ -24,13 +24,17 @@ public final class SessionControls {
         }
     }
 
-    /// More is open, and has the keyboard.
-    public private(set) var isMoreOpen = false
+    private let ui: SessionUIState
+
+    fileprivate init(_ ui: SessionUIState) { self.ui = ui }
+
+    /// More has the panels' place, and the keyboard.
+    public var isMoreOpen: Bool { ui.isMoreOpen }
+    /// What there is on the toolbar and not in More.
+    public var morePlan = ToolbarPlan()
     /// The grid of Shortcuts is over the session.
     public var isShortcutsOpen: Bool { closeShortcuts != nil }
     fileprivate var closeShortcuts: (() -> Void)?
-    /// Of the button that opened it, on screen.
-    public var moreFrame = CGRect.zero
 
     /// What the title bar offers while it shows.
     public var titleOffers: Set<SessionCommand> = [.connection]
@@ -61,17 +65,21 @@ public final class SessionControls {
     /// What the title bar offers now.
     public var titleCommands: Set<SessionCommand> { isTitleHidden ? [] : titleOffers }
 
-    fileprivate func openMore() { isMoreOpen = true }
-
+    /// The panel that was open before is there again.
     public func closeMore() {
-        if isMoreOpen { isMoreOpen = false }
+        if ui.isMoreOpen { ui.isMoreOpen = false }
+    }
+
+    /// The system keyboard covers it, or does not come.
+    public func moreGaveWay() {
+        if ui.isMoreGivingWay { ui.isMoreGivingWay = false }
     }
 
     private static let all = NSMapTable<SessionModel, SessionControls>.weakToStrongObjects()
 
     fileprivate static func of(_ session: SessionModel) -> SessionControls {
         if let controls = all.object(forKey: session) { return controls }
-        let controls = SessionControls()
+        let controls = SessionControls(session.uiState)
         all.setObject(controls, forKey: session)
         return controls
     }
@@ -85,7 +93,9 @@ extension SessionModel {
     public func openMore() {
         guard !controls.isMoreOpen, phase.showsRemoteDisplay else { return }
         letGoOfHardwareKeys()
-        controls.openMore()
+        cancelGestures()
+        commitMarkedText()
+        uiState.isMoreOpen = true
     }
 
     /// Keys stay on this device while a panel of the title bar is open, also those of the iOS keyboard, which
@@ -111,6 +121,9 @@ extension SessionModel {
         if isOpen && !controls.isLocalPanelOpen { takeLocalPanelFocus() }
         controls.closeShortcuts = isOpen ? onEscape : nil
     }
+
+    /// The panel on screen, which More is in the place of while it is open.
+    public var shownPage: DeckPage? { uiState.isMoreOpen ? nil : deckPage }
 
     /// The panels in the toolbar's order: the desktop's own page leads.
     public var panelPages: [DeckPage] { (desktopPage.map { [$0] } ?? []) + [.keyboard, .trackpad] }

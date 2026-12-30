@@ -139,15 +139,12 @@ final class SessionFlowTests: XCTestCase {
 
         // Turned off in More, the display goes back to SDR, and the details say so.
         closeDetails()
-        app.buttons["more-menu"].waitToExist().tap()
-        let toggle = app.switches["high-dynamic-range"].waitToExist()
-        let exit = app.buttons["disconnect"].waitToExist()
-        app.moreRow(toggle)
-        XCTAssertEqual(toggle.value as? String, "1")
-        flip(toggle)
-        XCTAssertTrue(toggle.waitForValue("0"), "\(toggle.value ?? "")")
-        app.buttons["close-more"].tap()
-        XCTAssertTrue(exit.waitForNonExistence(timeout: 5))
+        app.openMoreRows()
+        let toggle = app.element("high-dynamic-range")
+        XCTAssertTrue(app.moreRow(toggle).isSelected)
+        app.tapMoreRow(toggle)
+        XCTAssertTrue(toggle.wait(for: \.isSelected, toEqual: false, timeout: 5))
+        app.closeMore()
         assertDisplay(isHDR: false, "turned off")
     }
 
@@ -1130,7 +1127,7 @@ final class SessionFlowTests: XCTestCase {
         let grip = app.buttons["collapse-controls"].waitToExist()
         XCTAssertGreaterThanOrEqual(grip.frame.minY.rounded(), 44)
         app.buttons["more-menu"].waitToExist().tap()
-        app.buttons["Fit & Hide Controls"].waitToExist()
+        app.menuItem("Fit & Hide Controls")
         XCTAssertFalse(app.buttons["Full Screen"].exists || app.buttons["Exit Full Screen"].exists)
         app.buttons["disconnect"].tap()
         app.buttons["computer-Studio Mac"].waitToExist()
@@ -1228,67 +1225,19 @@ final class SessionFlowTests: XCTestCase {
         expect(5, clicks: 1)
     }
 
+    /// As beside any other panel, a tap on the desktop is a click there.
     @MainActor
-    func testClosingMoreAboveTheKeyboardDoesNotClickTheDesktop() {
-        let app = XCUIApplication.minibook(autoConnect: true, extra: ["-session.fullScreen", "YES"])
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
-        app.showInputPanel("System Keyboard")
-        app.buttons["more-menu"].waitToExist().tap()
-        let item = app.buttons["disconnect"].waitToExist()
-        // Over a phone's keyboard More leaves only the top of the desktop free.
-        let picture = app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.1))
-        let top = app.buttons["close-more"].waitToExist().frame.minY - 12
-        app.remoteDisplay.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 60, dy: min(top / 2, 80))).tap()
-        XCTAssertTrue(item.waitForNonExistence(timeout: 5))
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "0 clicks, 0 secondary clicks"))
-        picture.tap()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 clicks"))
-    }
-
-    /// On an iPhone More covers the trackpad, which then has no point beside it to tap. An iPad's popover leaves it in sight.
-    @MainActor
-    func testATapThatClosesAMenuDoesNotClickTheDesktopOrTheTrackpad() {
+    func testTheDesktopBesideMoreTakesItsOwnTaps() {
         let app = XCUIApplication.minibook(autoConnect: true)
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
-        app.press(.trackpad)
-        let pad = app.element("deck-trackpad").waitToExist()
-        let more = app.element("more-sheet"), isPad = UIDevice.current.userInterfaceIdiom == .pad
-
-        func isBeside(_ menu: CGRect, _ offset: CGVector, of element: XCUIElement) -> Bool {
-            let frame = element.frame
-            let point = CGPoint(x: frame.minX + frame.width * offset.dx, y: frame.minY + frame.height * offset.dy)
-            return app.windowFrame.contains(point) && !menu.contains(point)
+        for (panel, clicks) in [("System Keyboard", 1), ("Trackpad", 2)] {
+            app.showInputPanel(panel)
+            app.openMoreRows()
+            app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.3)).tap()
+            XCTAssertTrue(app.waitForRemoteDisplay(containing: ", \(clicks) clicks, 0 secondary clicks"), "\(app.remoteDisplay.value ?? "")")
+            XCTAssertTrue(app.element("more-panel").exists)
+            app.closeMore()
         }
-        /// Where More was, which has gone without a click.
-        func closeMore(tapping offset: CGVector, of element: XCUIElement, line: UInt = #line) -> CGRect {
-            app.openMoreRows(line: line)
-            let menu = more.frame
-            XCTAssertTrue(isBeside(menu, offset, of: element), "\(offset) of \(element.frame) is not beside \(menu)", line: line)
-            element.coordinate(withNormalizedOffset: offset).tap()
-            // A row can go because More went to another page.
-            XCTAssertTrue(more.waitForNonExistence(timeout: 5), line: line)
-            let value = app.remoteDisplay.value as? String ?? ""
-            XCTAssertTrue(value.contains(", 0 clicks, 0 secondary clicks"), value, line: line)
-            return menu
-        }
-
-        // More opens at the toolbar's leading end. An iPhone Duo has its clock at the other edge.
-        let menu = closeMore(tapping: CGVector(dx: 0.75, dy: 0.2), of: app.remoteDisplay)
-        let corner = CGVector(dx: 0.95, dy: 0.95)
-        let others = [CGVector(dx: 0.05, dy: 0.95), CGVector(dx: 0.95, dy: 0.05), CGVector(dx: 0.05, dy: 0.05)]
-        if let beside = isPad ? corner : ([corner] + others).first(where: { isBeside(menu, $0, of: pad) }) {
-            _ = closeMore(tapping: beside, of: pad)
-        } else {
-            let area = pad.frame.insetBy(dx: pad.frame.width * 0.05, dy: pad.frame.height * 0.05)
-            XCTAssertTrue(menu.contains(area), "\(menu) leaves some of \(area) in sight")
-            XCTContext.runActivity(named: "More at \(menu) covers the trackpad at \(pad.frame)") { _ in }
-        }
-        // The next one counts, once.
-        pad.coordinate(withNormalizedOffset: corner).tap()
-        let once = ", 1 clicks, 0 secondary clicks"
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: once), "\(app.remoteDisplay.value ?? "")")
-        Thread.sleep(forTimeInterval: 1)
-        XCTAssertTrue((app.remoteDisplay.value as? String ?? "").contains(once), "\(app.remoteDisplay.value ?? "")")
     }
 
     @MainActor
@@ -1468,11 +1417,7 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "trackpad mode"))
         XCTAssertTrue(keyboard.exists)
         // Changing the mode leaves More open. Close it before testing the switch underneath.
-        let more = app.element("more-sheet")
-        if more.exists {
-            app.buttons["close-more"].waitToExist().tap()
-            XCTAssertTrue(more.waitForNonExistence(timeout: 5))
-        }
+        if app.element("more-panel").exists { app.closeMore() }
         XCTAssertTrue(expand.isHittable)
         // Both outer edges of the switch take the first tap.
         let centre = CGVector(dx: 0.5, dy: 0.5)
@@ -1521,7 +1466,7 @@ final class SessionFlowTests: XCTestCase {
             title.tap()
         } else {
             app.openMoreRows()
-            app.tapMoreRow(app.buttons["connection-details"])
+            app.buttons["connection-menu"].tap()
         }
         let protection = app.element("connection-protection").waitToExist()
         XCTAssertTrue(protection.label.contains("Not Secure"), protection.label)

@@ -117,7 +117,7 @@ struct ScreenArrangement {
         contents = session.toolbarContents()
         isShut = column != nil && min(size.width, size.height) < 600
         let place = isShut ? ui.shutToolbarPlace : ui.toolbarPlace
-        panel = ui.isPasswordEntryPresented ? nil : ui.isKeyboardRequested ? .keyboard
+        panel = ui.isMoreOpen ? .more : ui.isPasswordEntryPresented ? nil : ui.isKeyboardRequested ? .keyboard
             : !ui.hasOverlayDeck ? nil : session.trackpadPage.isAboveTrackpad ? .page : .trackpad
         hasAppRow = session.hasAppRow
         panelWidth = ui.sidePanelWidth.map { CGFloat($0) }

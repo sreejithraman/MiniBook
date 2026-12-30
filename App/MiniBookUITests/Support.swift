@@ -211,7 +211,7 @@ extension XCUIApplication {
         buttons["disconnect"].tap()
     }
 
-    /// A row of the open More, scrolled between its title and its footer.
+    /// A tile of the open More, scrolled into view.
     func menuItem(_ title: String, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
         // A key pinned to the toolbar can have the same name. What stands under an item is in its label too.
         let row = buttons.matching(NSPredicate(format: "(label == %@ OR label BEGINSWITH %@) AND NOT identifier BEGINSWITH 'pinned-'", title, title + ", ")).firstMatch
@@ -433,11 +433,10 @@ extension XCUIApplication {
 
     /// Closes More with its button, and Paste's menu with a tap beside it, which does nothing else.
     func closeMore() {
-        let sheet = element("more-sheet")
-        if sheet.exists {
-            if !buttons["close-more"].exists { buttons["BackButton"].firstMatch.tap() }
-            buttons["close-more"].waitToExist().tap()
-            XCTAssertTrue(sheet.waitForNonExistence(timeout: 5))
+        let more = element("more-panel")
+        if more.exists {
+            buttons["more-menu"].waitToExist().tap()
+            XCTAssertTrue(more.waitForNonExistence(timeout: 5))
             return
         }
         let isBarAtBottom = element("control-strip").frame.midY > windowFrame.midY

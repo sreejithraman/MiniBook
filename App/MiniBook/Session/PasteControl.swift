@@ -12,10 +12,18 @@ struct PasteKey: View {
     let session: SessionModel
     /// Where it is, for its tip.
     var onMove: (CGRect) -> Void = { _ in }
+    @Environment(\.hasPasteButton) private var hasButton
 
     var body: some View {
         let command = SessionCommand.paste
         Color.clear
+            .overlay {
+                if !hasButton {
+                    Image(systemName: command.systemImage ?? "").font(.system(size: PasteButton.symbolSize, weight: .medium))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .overlay(alignment: .bottomTrailing) { HoldMark().environment(\.layoutDirection, .leftToRight) }
+                }
+            }
             .controlStripTarget()
             .anchorPreference(key: PastePlace.self, value: .bounds) { $0 }
             .onGeometryChange(for: CGRect.self) { $0.frame(in: ControlStrip.stage) } action: { onMove($0) }
@@ -38,13 +46,19 @@ private struct PastePlace: PreferenceKey {
     static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) { value = value ?? nextValue() }
 }
 
+extension EnvironmentValues {
+    /// ``PasteKey`` only has a picture of the button otherwise.
+    @Entry fileprivate var hasPasteButton = true
+}
+
 extension View {
     /// What is pressed at ``PasteKey``. A menu grows out of the glass around its button, which would be all of the toolbar,
     /// so the button is over the glass and not in it.
-    func pasteButton(of session: SessionModel) -> some View {
-        overlayPreferenceValue(PastePlace.self) { place in
+    /// - Parameter isShown: Not while the toolbar is dragged, as it would not fade and turn with the rest.
+    func pasteButton(of session: SessionModel, isShown: Bool = true) -> some View {
+        environment(\.hasPasteButton, isShown).overlayPreferenceValue(PastePlace.self) { place in
             GeometryReader { proxy in
-                if let place {
+                if let place, isShown {
                     let frame = proxy[place]
                     PasteButton(session: session)
                         .frame(width: frame.width, height: frame.height)
@@ -61,6 +75,7 @@ extension View {
 /// showed, and with clipboard sharing off nothing says that there is something else on the clipboard.
 private struct PasteButton: UIViewRepresentable {
     let session: SessionModel
+    static let symbolSize: CGFloat = 17
 
     /// The button outlives a change of session, which must not leave the other one's password in its menu.
     @MainActor final class Coordinator {
@@ -75,7 +90,7 @@ private struct PasteButton: UIViewRepresentable {
         configuration.contentInsets = .zero
         // A tall symbol: at the 19 points of ``ControlStripGlyph`` it stands out from the others. A fixed size, which the
         // button does not scale.
-        let size = UIImage.SymbolConfiguration(pointSize: 17, weight: .medium, scale: .medium)
+        let size = UIImage.SymbolConfiguration(pointSize: Self.symbolSize, weight: .medium, scale: .medium)
         configuration.image = UIImage(systemName: command.systemImage ?? "", withConfiguration: size)
         configuration.preferredSymbolConfigurationForImage = size
         // The toolbar dims it itself.

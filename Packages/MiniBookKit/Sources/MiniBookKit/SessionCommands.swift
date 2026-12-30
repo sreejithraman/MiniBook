@@ -349,6 +349,23 @@ public enum SessionCommand: Sendable, Hashable {
         systemImage(isOn: isOn)
     }
 
+    /// Under its symbol in More, where two short lines fit. ``moreTitle(isOn:on:)`` is what it is called.
+    public func tileTitle(isOn: Bool = false, on desktop: DesktopKind) -> String {
+        switch self {
+        case .toggleInputMode: String(localized: "Touch Mode", bundle: #bundle)
+        case .composeText: String(localized: "Compose", bundle: #bundle)
+        case .files: String(localized: "Files", bundle: #bundle)
+        case .paste: String(localized: "Paste", bundle: #bundle)
+        case .highDynamicRange: String(localized: "HDR", bundle: #bundle)
+        case .curtain: String(localized: "Curtain", bundle: #bundle)
+        case .desktopOnly: String(localized: "Fit & Hide", bundle: #bundle)
+        case .editToolbar: String(localized: "Edit Toolbar", bundle: #bundle)
+        case .keyboardShortcuts: String(localized: "All Shortcuts", bundle: #bundle)
+        case .gestureGuide: String(localized: "Gestures", bundle: #bundle)
+        default: moreTitle(isOn: isOn, on: desktop)
+        }
+    }
+
     /// The name in More, where this app's own actions stand beside the computer's.
     public func moreTitle(isOn: Bool = false, on desktop: DesktopKind) -> String {
         switch self {
@@ -476,37 +493,27 @@ public enum SessionCommand: Sendable, Hashable {
     }()
 }
 
+/// One of More's tiles.
+public enum MoreTile: Sendable, Hashable {
+    case command(SessionCommand)
+    /// The passwords to type, on a page of their own.
+    case passwords
+}
+
 /// The commands of one part of a menu.
 public struct SessionCommandGroup: Sendable, Hashable, Identifiable {
     /// The part it is, whatever commands it has at the moment, so that one coming or going does not
     /// replace the others in an open menu.
     public enum ID: Sendable, Hashable {
-        /// The quick actions at the top of More.
-        case main
-        /// What the title bar has while it is there.
-        case session
-        /// What is typed or pasted.
-        case text
-        case computer
-        /// What of the session is on screen, and how well.
-        case shown
-        /// The controls themselves, and how to use them.
-        case tools
-        // In the tray the toolbar is edited from.
         case keys
+        case session
+        case computer
         case omarchy
         case shortcuts(ShortcutCatalog.Category)
     }
 
-    public enum Kind: Sendable, Hashable {
-        /// In the menu itself.
-        case inline
-        /// In a section of its own, with a heading if it has a title.
-        case section(String?)
-    }
-
     public var id: ID
-    public var kind: Kind
+    public var title: String
     public var commands: [SessionCommand]
 }
 
@@ -655,50 +662,34 @@ public enum SessionCommandCatalog {
 
     // MARK: More
 
-    /// What More always ends with, apart from its groups: in a footer that does not scroll.
+    /// Beside the computer's name on top of More, which does not scroll.
     public static let moreExit = SessionCommand.disconnect
 
-    /// More's commands. `plan` is what the toolbar or laptop row shows.
+    /// More's tiles, in order: what a session is adjusted with, what the computer does, how it is shown and this app's own
+    /// controls. The connection is not one of them: the name on top of More opens it. `plan` is what the toolbar or laptop
+    /// row shows.
     ///
     /// A command that is on the toolbar or in the title bar is left out, and is back as soon as that way to it goes.
-    public static func moreMenu(_ plan: ToolbarPlan, in context: SessionCommandContext) -> [SessionCommandGroup] {
+    public static func moreTiles(_ plan: ToolbarPlan, in context: SessionCommandContext) -> [MoreTile] {
         var reachable = context.titleCommands.union(context.commandsBelow.filter { $0 == .paste })
         if plan.keys != .absent { reachable.formUnion(toolbarKeys(in: context)) }
         if plan.showsTouchMode { reachable.insert(.toggleInputMode) }
         if plan.showsPaste { reachable.insert(.paste) }
         // A pinned folder opens Files but only the title and More report transfer status.
         if !context.titleCommands.contains(.files) { reachable.remove(.files) }
-        func offered(_ commands: [SessionCommand]) -> [SessionCommand] {
+        func offered(_ commands: [SessionCommand]) -> [MoreTile] {
             commands.filter { command in
                 isAvailable(command, in: context) && !reachable.contains { $0.doesTheSame(as: command) }
-            }
+            }.map(MoreTile.command)
         }
-        func section(_ title: String, _ id: SessionCommandGroup.ID, _ commands: [SessionCommand]) -> SessionCommandGroup {
-            SessionCommandGroup(id: id, kind: .section(title), commands: offered(commands))
-        }
-        // The presets are for every toolbar: its own Zoom goes between the whole desktop and the last zoom.
-        let zoom: [SessionCommand] = [.zoom]
         let displays: [SessionCommand] = context.capabilities.contains(.displayChoice) ? [.view] : []
-        let hidesZoom = !plan.showsZoom
-        let tools: [SessionCommand] = [.toggleInputMode, .editToolbar, .showWindows, .showApps, .keyboardShortcuts, .gestureGuide]
-        let computer = switch context.desktop {
-        case .mac: String(localized: "On the Mac", bundle: #bundle)
-        case .omarchy: String(localized: "On Omarchy", bundle: #bundle)
-        case .other: String(localized: "On the Computer", bundle: #bundle)
-        }
-        return [
-            SessionCommandGroup(id: .main, kind: .inline, commands: offered((hidesZoom ? zoom : []) + [.fullScreen, .mute])),
-            SessionCommandGroup(id: .session, kind: .inline, commands: offered([.connection] + displays + [.files])),
-            SessionCommandGroup(id: .text, kind: .inline, commands: offered([.paste, .composeText, .dictate])),
-            section(computer, .computer, moreComputerCommands(in: context)),
-            section(String(localized: "View", bundle: #bundle), .shown,
-                    (hidesZoom ? [] : zoom) + [.quality, .highDynamicRange, .desktopOnly, .pictureInPicture]),
-            section(String(localized: "Controls", bundle: #bundle), .tools, tools),
-        ].filter { !$0.commands.isEmpty || $0.id == .text && offersPasswords(in: context) }
+        // The presets are for every toolbar: its own Zoom goes between the whole desktop and the last zoom.
+        return offered([.zoom, .fullScreen, .mute, .toggleInputMode, .paste, .composeText, .dictate])
+            // Whatever else pastes this device's clipboard.
+            + (context.capabilities.contains(.devicePaste) ? [.passwords] : [])
+            + offered([.files] + displays + moreComputerCommands(in: context) + [.quality, .highDynamicRange, .desktopOnly, .pictureInPicture]
+                + [.showWindows, .showApps, .keyboardShortcuts, .editToolbar, .gestureGuide])
     }
-
-    /// More has the passwords to type, whatever else pastes this device's clipboard.
-    public static func offersPasswords(in context: SessionCommandContext) -> Bool { context.capabilities.contains(.devicePaste) }
 
     private static func computerCommands(in context: SessionCommandContext) -> [SessionCommand] {
         context.remoteActions.map(SessionCommand.remoteAction) + (isAvailable(.curtain, in: context) ? [.curtain] : [])
@@ -775,7 +766,7 @@ public enum SessionCommandCatalog {
                 OmarchyShortcut.allCases.filter { $0.shortcut.category == category }.map(SessionCommand.omarchy)
                     + OmarchyShortcut.more.filter { $0.category == category }.map(SessionCommand.shortcut)
             }
-            return SessionCommandGroup(id: .shortcuts(category), kind: .section(category.title), commands: commands)
+            return SessionCommandGroup(id: .shortcuts(category), title: category.title, commands: commands)
         }
     }
 

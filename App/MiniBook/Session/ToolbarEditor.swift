@@ -215,9 +215,7 @@ private struct AddShortcutScreen: View {
                     .accessibilityIdentifier("record-shortcut")
             }
             ForEach(groups) { group in
-                if case .section(let title?) = group.kind {
-                    Section(title) { ForEach(group.commands, id: \.self, content: row) }
-                }
+                Section(group.title) { ForEach(group.commands, id: \.self, content: row) }
             }
         }
         .overlay { if groups.isEmpty { ContentUnavailableView.search(text: words) } }

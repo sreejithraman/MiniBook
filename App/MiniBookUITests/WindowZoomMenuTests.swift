@@ -3,7 +3,7 @@
 
 import XCTest
 
-/// Whole Window and Window Width in More › Zoom Presets, with the Mac's apps closed.
+/// Whole Window and Window Width in More › Zoom, with the Mac's apps closed.
 final class WindowZoomMenuTests: XCTestCase {
     override func setUp() { continueAfterFailure = false }
 
@@ -17,8 +17,8 @@ final class WindowZoomMenuTests: XCTestCase {
         app.showInputPanel("Trackpad")
         XCTAssertTrue(app.element("mac-apps").waitForNonExistence(timeout: 5))
         app.showControls()
-        app.buttons["more-menu"].waitToExist().tap()
-        app.buttons["zoom-presets"].waitToExist().tap()
+        app.openMoreRows()
+        app.tapMoreRow(app.buttons["zoom-presets"])
         return app
     }
 

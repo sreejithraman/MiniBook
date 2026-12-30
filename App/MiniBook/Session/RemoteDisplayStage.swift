@@ -116,8 +116,7 @@ struct RemoteDisplayStage: View {
             )
             let isLeftToRight = layoutDirection == .leftToRight
             let safe = ViewInsets(insets, layoutDirection: layoutDirection)
-            let arrangement = ScreenArrangement(of: session, size: size, safe: safe, fold: fold, isLeftToRight: isLeftToRight)
-            let layout = arrangement.layout
+            let layout = ScreenArrangement(of: session, size: size, safe: safe, fold: fold, isLeftToRight: isLeftToRight).layout
             let picture = pictureInsets(size: size, safe: safe, layout: layout)
             let metrics = Metrics(size: size, insets: picture, scale: displayScale)
             // Words and buttons keep to the desktop's part of the screen, clear of the fold, the panel and the pill.
@@ -170,8 +169,7 @@ struct RemoteDisplayStage: View {
                         .transition(.opacity)
                 }
             }
-            // Laid out against the whole screen, so the strip can sit just above whatever is at the
-            // bottom: the keyboard, the deck, or nothing.
+            // Laid out against the whole screen, to sit just above the keyboard.
             .overlay(alignment: .bottom) {
                 Group {
                     if session.uiState.isPasswordEntryPresented {
@@ -182,13 +180,10 @@ struct RemoteDisplayStage: View {
                             trailingInset: insets.trailing,
                             barEdge: barEdge
                         )
-                    } else if !isDocked {
-                        if session.uiState.isKeyboardRequested, layout.showsAppRow, let panel = layout.panel {
-                            KeyboardAppRow(session: session, insets: safe).position(x: panel.midX, y: panel.minY + KeyboardAppRow.height / 2)
-                                .environment(\.layoutDirection, .leftToRight)
-                                .transition(.opacity)
-                        }
-                        if !fold.isAwaitingOcclusions { ControlStrip(session: session, arrangement: arrangement) }
+                    } else if !isDocked, session.uiState.isKeyboardRequested, layout.showsAppRow, let panel = layout.panel {
+                        KeyboardAppRow(session: session, insets: safe).position(x: panel.midX, y: panel.minY + KeyboardAppRow.height / 2)
+                            .environment(\.layoutDirection, .leftToRight)
+                            .transition(.opacity)
                     }
                 }
                 // A row with an intrinsic height otherwise stops at the safe-area edge, even

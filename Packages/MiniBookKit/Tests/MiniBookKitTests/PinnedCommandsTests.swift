@@ -100,7 +100,7 @@ import Testing
         model.controls.titleOffers = [.files]
         model.controls.hasUnreviewedTransferFailure = true
         let plan = ToolbarPlan()
-        func hasFiles() -> Bool { Catalog.moreMenu(plan, in: model.commandContext).flatMap(\.commands).contains(.files) }
+        func hasFiles() -> Bool { Catalog.more(plan, in: model.commandContext).contains(.files) }
         #expect(!model.marksMoreWithTransfers && !hasFiles())
         model.controls.isTitleHidden = true
         #expect(Catalog.toolbarKeys(in: model.commandContext).contains(.files))
@@ -197,7 +197,7 @@ import Testing
     /// Whatever folds out of the toolbar is in More, and back out of it when it returns.
     @Test func moreHasWhatTheToolbarHasNoRoomFor() {
         for context in [mac, omarchy] {
-            func more(_ plan: ToolbarPlan) -> [SessionCommand] { Catalog.moreMenu(plan, in: context).flatMap(\.commands) }
+            func more(_ plan: ToolbarPlan) -> [SessionCommand] { Catalog.more(plan, in: context) }
             let everything = more(ToolbarPlan())
             #expect(!everything.contains(.toggleInputMode) && !everything.contains(.paste))
             let fewer = more(ToolbarPlan(showsTouchMode: false, showsZoom: false))
@@ -226,7 +226,7 @@ import Testing
         #expect(applications.title == "Applications" && applications.id == "remote.launchpad")
         var context = mac
         context.remoteActions = [.missionControl, .appExpose, .launchpad, .showDesktop]
-        #expect(Catalog.moreMenu(ToolbarPlan(), in: context).flatMap(\.commands).contains(applications))
+        #expect(Catalog.more(ToolbarPlan(), in: context).contains(applications))
         #expect(Catalog.tray(in: context).first { $0.id == .computer }?.commands.contains(applications) == true)
         context.pinned = [applications]
         #expect(Catalog.pinnedCommands(in: context) == [applications])
@@ -335,11 +335,11 @@ import Testing
     }
 
     @Test func editToolbarIsInMoreWhereThereIsAToolbarToEdit() {
-        #expect(Catalog.moreMenu(ToolbarPlan(), in: mac).flatMap(\.commands).contains(.editToolbar))
+        #expect(Catalog.more(ToolbarPlan(), in: mac).contains(.editToolbar))
         #expect(Catalog.isEnabled(.editToolbar, in: mac))
         var watching = mac
         watching.capabilities.subtract([.input, .controls])
-        #expect(!Catalog.moreMenu(ToolbarPlan(), in: watching).flatMap(\.commands).contains(.editToolbar))
+        #expect(!Catalog.more(ToolbarPlan(), in: watching).contains(.editToolbar))
     }
 
     // MARK: Saving

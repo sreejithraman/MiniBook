@@ -131,11 +131,9 @@ struct MiniBookCommands: Commands {
                 Divider()
             }
             ForEach(SessionCommandCatalog.keyboardShortcuts(for: desktop)) { group in
-                if case .section(let title?) = group.kind {
-                    Menu(title) {
-                        ForEach(group.commands, id: \.self) { shortcut in
-                            Button(shortcut.shortcutTitle(on: desktop)) { session?.run(shortcut) }
-                        }
+                Menu(group.title) {
+                    ForEach(group.commands, id: \.self) { shortcut in
+                        Button(shortcut.shortcutTitle(on: desktop)) { session?.run(shortcut) }
                     }
                 }
             }
@@ -199,7 +197,7 @@ struct MiniBookCommands: Commands {
                 let isDocked = session?.uiState.isDeckDocked == true
                 ForEach(session?.deckPages ?? [.keyboard, .trackpad], id: \.self) { page in
                     Toggle(page.title(isDocked: isDocked),
-                           isOn: Binding(get: { session?.deckPage == page }, set: { if $0 { session?.setDeckPage(page) } }))
+                           isOn: Binding(get: { session?.shownPage == page }, set: { if $0 { session?.setDeckPage(page) } }))
                         .keyboardShortcut(inputShortcut(for: page))
                 }
                 if !isDocked {

@@ -38,7 +38,7 @@ struct PanelButton: View {
     @State private var frame = CGRect.zero
 
     var body: some View {
-        let isShown = page == session.deckPage
+        let isShown = page == session.shownPage
         // Folded like a laptop one of them always shows.
         let isDocked = session.uiState.isDeckDocked
         Button { choose(page, frame) } label: { PanelGlyph(page: page, isShown: isShown) }
@@ -64,7 +64,7 @@ private struct FoldedPanels: View {
     @State private var isPressed = false
 
     var body: some View {
-        let page = session.panelsButtonPage, isShown = session.deckPage != nil
+        let page = session.panelsButtonPage, isShown = session.shownPage != nil
         PanelGlyph(page: page, isShown: isShown, isFolded: true)
             .opacity(!session.acceptsInput ? 0.35 : isPressed && list == nil ? 0.6 : 1)
             .pressAndSlide(PressAndSlide(space: ControlStrip.stage, isPressed: $isPressed, onChange: follow))
@@ -103,7 +103,7 @@ private struct FoldedPanels: View {
             let page = list?.target
             list = nil
             PanelHoldTip().invalidate(reason: .actionPerformed)
-            if let page, page != session.deckPage { choose(page, frame) }
+            if let page, page != session.shownPage { choose(page, frame) }
         case .cancelled:
             list = nil
         }

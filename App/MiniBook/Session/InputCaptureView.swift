@@ -203,7 +203,7 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
         override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
             guard event?.type == .touches, let deck = superview as? InputCaptureView,
                   let session = deck.session, !session.uiState.isDeckDocked else { return false }
-            return session.controls.isMoreOpen || session.controls.isShortcutsOpen
+            return session.controls.isShortcutsOpen
         }
 
         override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {}
