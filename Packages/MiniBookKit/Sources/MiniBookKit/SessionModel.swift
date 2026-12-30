@@ -179,6 +179,9 @@ public final class SessionModel: Identifiable {
     @ObservationIgnored private var secureInputNotices = 0
     /// How often the Mac said something that may mean that somebody unlocked it.
     @ObservationIgnored private var lockedScreenChanges = 0
+    /// How many times a computer that is asked all the time gave another answer than that its lock screen asks for
+    /// a password.
+    @ObservationIgnored private var otherLockAnswers = 0
     /// The one attempt to type the computer's own password that may be under way.
     private var loginPasswordTurn: PasswordTurn?
     private struct PasswordTurn: Equatable {
@@ -4593,6 +4596,7 @@ public final class SessionModel: Identifiable {
                 if !self.isInBackground {
                     let lock = await self.macDesk.screenLock(for: user)
                     guard !Task.isCancelled, self.attempt == token else { return }
+                    if lock != .asking { self.otherLockAnswers += 1 }
                     if let lock { self.noteLock(lock.isLocked) }
                     let isLocked = lock?.isLocked == true
                     if isLocked {
@@ -4744,8 +4748,9 @@ public final class SessionModel: Identifiable {
     /// says by itself comes some tenths of a second late. Without a clear answer the offer goes. If the Mac just
     /// doesn't wake up, the offer stays.
     ///
-    /// At this user's own lock screen Return follows, once, if the computer says over SSH that it still asks. In
-    /// any other password field, and wherever that isn't certain, Return is left to the person.
+    /// At this user's own lock screen Return follows, once, if that is what was offered and the computer says over
+    /// SSH that it still asks. In any other password field, and wherever that isn't certain, Return is left to the
+    /// person.
     ///
     /// The user of a Hyprland desktop is asked for the password the first time.
     public func answerUnlockOffer() {
@@ -4753,7 +4758,9 @@ public final class SessionModel: Identifiable {
     }
 
     private func fillPassword(from source: PasswordTurn.Source) {
-        guard unlockOffer != nil, let turn = beginLoginPassword(from: source) else { return }
+        // What it says when it is tapped is what the person agreed to, whatever happens while the owner is asked.
+        guard let offered = unlockOffer?.reason, let turn = beginLoginPassword(from: source) else { return }
+        if offered == .lockScreen { discardMarkedText() }
         // Of a Hyprland desktop, whose password isn't the remote desktop's.
         let desktopUser = lockedUser, user = desktopUser ?? prompts.loginUsername
         unlockAnswer = Task { [weak self] in
@@ -4792,9 +4799,11 @@ public final class SessionModel: Identifiable {
                 }
                 return
             }
+            // One begun since the tap is something typed in between.
+            if self.passwordRequest == .lockScreen, self.discardMarkedText() { isAtLockScreen = false }
             self.endLoginPassword(turn)
-            let changes = self.lockedScreenChanges
-            let pressesReturn = source == .unlockOffer && isAtLockScreen && !password.isEmpty && !password.contains(where: \.isNewline)
+            let changes = self.changesSinceAsking
+            let pressesReturn = source == .unlockOffer && offered == .lockScreen && isAtLockScreen && !password.isEmpty && !password.contains(where: \.isNewline)
             if desktopUser != nil { self.clearHyprlandsField() }
             self.typePassword(password, login: true, holdsReturn: pressesReturn)
             if source == .unlockOffer, self.passwordRequest == .lockScreen {
@@ -4812,15 +4821,18 @@ public final class SessionModel: Identifiable {
     /// Sends the password just typed at the lock screen, if the computer says that this is still up and still
     /// asks `user` for one. Pressed at most once. Whatever the person does meanwhile ends the turn, and Return is
     /// theirs then, as it is without a clear answer.
-    /// - Parameter changes: ``lockedScreenChanges`` as the password was typed.
+    /// - Parameter changes: ``changesSinceAsking`` as the password was typed.
     private func pressReturn(as user: String, onHyprland: Bool, after changes: Int, for turn: PasswordTurn) async {
         // Typing ended it, as any input does.
         loginPasswordTurn = turn
         isWaitingToTypePassword = true
+        let asked = dependencies.clock.uptime
         let lock = await lockNow(as: user, onHyprland: onHyprland)
+        // It says how things were when it was given. One that comes late still tells whether to ask for Return.
+        let isRecent = dependencies.clock.uptime - asked <= Self.returnPatience
         let isCalledOff = loginPasswordTurn != turn
         endLoginPassword(turn)
-        guard !isCalledOff, lock == .asking, lockedScreenChanges == changes, acceptsInput, !isInBackground, !isPasteOnItsWay,
+        guard !isCalledOff, lock == .asking, isRecent, changesSinceAsking == changes, acceptsInput, !isInBackground, !isPasteOnItsWay,
               session?.isTakingInput != false, uiState.modifiers.isEmpty, !hasHeldKeys
         else {
             loginPasswordsTyped += 1
@@ -4835,12 +4847,26 @@ public final class SessionModel: Identifiable {
         watchUnlock(as: user, onHyprland: onHyprland)
     }
 
-    /// What the computer says now of `user`'s lock screen. `nil` without a clear answer.
+    /// Whatever may mean that the lock screen doesn't ask for this password any more, from any side.
+    private var changesSinceAsking: Int { lockedScreenChanges + otherLockAnswers }
+
+    /// How old, in seconds, the word may be that Return is pressed on.
+    static let returnPatience = 0.5
+
+    /// A lock screen has no use for an unfinished word. Returns whether there was one.
+    @discardableResult
+    private func discardMarkedText() -> Bool { takeMarkedText?()?.isEmpty == false }
+
+    /// What the computer says now of `user`'s lock screen, where nothing else could be meant. `nil` without a clear
+    /// answer.
     private func lockNow(as user: String, onHyprland: Bool) async -> ScreenLock? {
-        guard onHyprland else { return canAskWhetherLocked ? await macDesk.screenLock(for: user, within: Self.lockPatience) : nil }
+        guard onHyprland else {
+            return canAskWhetherLocked ? await macDesk.screenLock(for: user, byAccountName: true, within: Self.lockPatience) : nil
+        }
         guard canAskHyprland else { return nil }
         let lock = await desk.lock(thoroughly: true, within: HyprlandDesk.lockPatience)
-        return lock?.user == user ? lock?.screen : nil
+        guard let lock, lock.user == user, lock.screen != .asking || lock.tellsOfChecks else { return nil }
+        return lock.screen
     }
 
     /// Looks what became of the password that was sent, and says so if the computer is still locked. Nothing is
@@ -4945,6 +4971,7 @@ public final class SessionModel: Identifiable {
     }
 
     private func hyprlandAnswered(_ lock: HyprlandLock?) {
+        if lock?.screen != .asking || lock?.user != lockedUser { otherLockAnswers += 1 }
         if let lock { noteLock(lock.screen.isLocked) }
         let user = lock?.screen.isLocked == true ? lock?.user : nil
         lockedUser = user

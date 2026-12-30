@@ -38,6 +38,15 @@ import Testing
         #expect(try Self.lock([away, locked]) == .locked)
     }
 
+    /// Another account's full name can be this one's name, or its full name.
+    @Test func aFullNameIsNotEnoughWhereTheAccountCounts() throws {
+        func lock(_ user: String) throws -> ScreenLock? {
+            let session = Self.session(["CGSSessionScreenIsLocked": true, "kCGSSessionSecureInputPID": 168, "kCGSSessionUserNameKey": "someone", "kCGSessionLongUserNameKey": "demo"])
+            return MacConsole.lock(for: user, byAccountName: true, from: try PropertyListSerialization.data(fromPropertyList: [session], format: .xml, options: 0))
+        }
+        #expect(try lock("demo") == nil && lock("Someone") == .asking && lock("other") == .elsewhere)
+    }
+
     @Test func anotherSessionOnTheScreenIsElsewhere() throws {
         let locked = Self.session(["CGSSessionScreenIsLocked": true])
         #expect(try Self.lock([locked], for: "someone") == .elsewhere)

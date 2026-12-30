@@ -40,7 +40,8 @@ import Testing
     /// Asks a computer as often as in the app, but in less time.
     private struct HurriedClock: AppClock {
         var now: Date { Date() }
-        var uptime: Double { ProcessInfo.processInfo.systemUptime }
+        /// No answer takes long, on a busy Mac either.
+        var uptime: Double { 100 }
         func sleep(for duration: Duration) async throws {
             try await Task.sleep(for: [2, 5, 8].contains(duration / .seconds(1)) ? duration / 40 : duration)
         }

@@ -8,10 +8,11 @@ made from the section for its version, so write entries as plain text for tester
 
 - Unlock now unlocks your computer in one step: tap it, pass Face ID or Touch ID if you require it, and MiniBook types
   the password and presses Return. It does that only while your computer confirms over SSH that your own lock screen is
-  asking, so turn on Show Apps for a Mac or Show Windows for Omarchy. Otherwise you press Return yourself, as before. A
-  password is sent once for each tap, and MiniBook tells you if the computer is still locked. After the first Unlock that
-  works, it offers once to require Face ID for that computer's passwords. To try it: with Show Apps on, lock your Mac
-  with Control-Command-Q, then tap Unlock.
+  asking, so turn on Show Apps for a Mac or Show Windows for Omarchy. Otherwise you press Return yourself, as before, and
+  also if the answer takes over half a second or Omarchy has a fingerprint reader. A password is sent once for each tap,
+  and MiniBook tells you if the computer is still locked. After the first Unlock that works, it offers once to require
+  Face ID for that computer's passwords. To try it: with Show Apps on, lock your Mac with Control-Command-Q, then tap
+  Unlock.
 - The toolbar is new. It's one bar of glass that stays the same whether the keyboard, the trackpad, your apps or
   nothing is open. The panels come first, then your keys, then Touch Mode, Zoom, Paste and More. Swipe along the
   keys to see them all: Control, Option, Shift and Command, Escape, Tab, the ones you pinned, arrows and shortcuts

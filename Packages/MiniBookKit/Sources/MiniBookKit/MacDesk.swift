@@ -601,11 +601,12 @@ public final class MacDesk: Desk {
 
     /// Whether the Mac's screen is locked, with `user`'s session on it, asked just now. `nil` without a clear
     /// answer within `patience`. Waits for nothing else that was asked.
-    func screenLock(for user: String, within patience: Duration = MacDesk.patience) async -> ScreenLock? {
+    /// - Parameter byAccountName: See ``MacConsole/lock(for:byAccountName:from:)``.
+    func screenLock(for user: String, byAccountName: Bool = false, within patience: Duration = MacDesk.patience) async -> ScreenLock? {
         guard let line, !isGoingToSleep, case .output(let output) = await reply(to: .console, on: line, within: patience),
               line === self.line
         else { return nil }
-        return MacConsole.lock(for: user, from: output)
+        return MacConsole.lock(for: user, byAccountName: byAccountName, from: output)
     }
 
     /// Waits for the changes on their way, and says whether another request would still be sent.
@@ -1310,7 +1311,7 @@ final class ScriptedMac: Sendable {
         var accent: Int?
         var isAsleep = false
         /// Whose session is on the Mac's screen, and whether it is locked.
-        var user = "demo", isLocked = false
+        var user = "demo", fullName: String?, isLocked = false
         /// Whether a password field is open: the lock screen's, or an app's.
         /// The lock screen's opens by itself unless this says otherwise.
         var asksForPassword: Bool?
@@ -1373,6 +1374,7 @@ final class ScriptedMac: Sendable {
             }
             if command == MacCommand.console.commandLine {
                 var session: [String: Any] = ["kCGSSessionOnConsoleKey": true, "kCGSessionLoginDoneKey": true, "kCGSSessionUserNameKey": mac.user]
+                session["kCGSessionLongUserNameKey"] = mac.fullName
                 if mac.isLocked { session["CGSSessionScreenIsLocked"] = true }
                 if mac.asksForPassword ?? mac.isLocked { session["kCGSSessionSecureInputPID"] = 168 }
                 return (try? PropertyListSerialization.data(fromPropertyList: [session], format: .xml, options: 0)) ?? Data()

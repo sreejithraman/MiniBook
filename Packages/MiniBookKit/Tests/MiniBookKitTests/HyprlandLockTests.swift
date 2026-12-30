@@ -15,7 +15,7 @@ import Testing
     }
 
     @Test func theDesktopsOwnAnswerDecides() {
-        #expect(lock() == lock(shell: #"{"authenticating":false,"fingerprint":false,"locked":true}"#))
+        #expect(lock()?.screen == lock(shell: #"{"authenticating":false,"fingerprint":false,"locked":true}"#)?.screen)
         #expect(lock()?.screen == .asking && lock()?.user == "demo")
         #expect(lock(desktop: "\n{\n    \"locked\": false\n}")?.screen == .unlocked)
         // Omarchy's shell knows of its own lock screen only.
@@ -24,6 +24,13 @@ import Testing
         #expect(lock(shell: #"{"authenticating":true,"fingerprint":true}"#)?.screen == .asking)
         // What the viewer sees is another desktop.
         #expect(lock(viewers: "0")?.screen == .elsewhere)
+    }
+
+    /// Only a shell without a fingerprint reader tells that nobody else's password is being checked.
+    @Test(arguments: [("null", false), (#"{"authenticating":false,"fingerprint":false}"#, true), (#"{"authenticating":false,"fingerprint":true}"#, false),
+                      (#"{"authenticating":true,"fingerprint":true}"#, false)])
+    func notEveryDesktopTellsOfAnotherPassword(shell: String, tells: Bool) {
+        #expect(lock(shell: shell)?.screen == .asking && lock(shell: shell)?.tellsOfChecks == tells)
     }
 
     @Test func anythingUnclearIsNoAnswer() {
