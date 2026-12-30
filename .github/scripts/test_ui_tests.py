@@ -49,8 +49,22 @@ class Choosing(unittest.TestCase):
         dictation = self.chosen(SESSION + "DictationBar.swift")
         self.assertEqual(sorted(dictation), sorted(everyday + [test for test in self.normal if test.startswith("DictationTests/")]))
 
+    def test_a_change_to_input_gets_the_tests_for_stray_input(self):
+        kit, everyday = "Packages/MiniBookKit/Sources/MiniBookKit/", set(ui_tests.EVERYDAY)
+        for path in [kit + "DeckTouchRecognizer.swift", kit + "TitlePanelState.swift", "Packages/RemoteDesktopInteraction/Sources/RemoteDesktopInteraction/ModifierLatch.swift"]:
+            chosen = set(self.chosen(path))
+            self.assertLess(everyday, chosen)
+            self.assertLess(chosen, set(self.normal), path)
+            for test in ["SessionFlowTests/testOnlyTheHandleMovesTheToolbar", "MoreMenuTests/testKeysPressedInMoreStayThere",
+                         "TitlePanelInputTests/testPanelsKeepAHardwareKeyboardsKeys", "ToolbarTests/testKeysPressedInShortcutsStayThere"]:
+                self.assertIn(test, chosen, path)
+        self.assertNotIn("SessionFlowTests/testChoosesAnAppIcon", chosen)
+        self.assertFalse([test for test in ui_tests.stray_checks() if test.startswith("XCUI")])
+
     def test_a_file_without_an_area_gets_the_normal_suite(self):
-        for path in [SESSION + "SessionScreen.swift", SESSION + "New.swift", "Package.swift", "App/MiniBookUITests/Support.swift", "project.yml", "New/Thing"]:
+        for path in [SESSION + "SessionScreen.swift", SESSION + "New.swift", "Package.swift", "App/MiniBookUITests/Support.swift", "project.yml", "New/Thing",
+                     "App/MiniBook/SSHKeys/SSHKeysView.swift", "App/MiniBook/Settings/SettingsView.swift", SESSION + "FileDropHandler.swift",
+                     "Packages/RemoteDesktopCore/Sources/RemoteDesktopSimulated/SimulatedSession.swift"]:
             self.assertEqual(self.chosen("README.md", SESSION + "DictationBar.swift", path), self.normal, path)
 
     def test_a_changed_test_runs_unless_it_is_on_request(self):

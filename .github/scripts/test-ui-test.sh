@@ -22,7 +22,16 @@ for tool in xcrun xcodegen xcodebuild defaults osascript open; do
 here="$(dirname "$0")"
 echo "$(basename "$0") $*" >> "$here/asked"
 case "$(basename "$0") $*" in
-    "xcodebuild test-without-building "*) echo "** TEST EXECUTE FINISHED **"; exit "$(cat "$here/ends")" ;;
+    "xcodebuild test-without-building "*)
+        # Every test it is asked for ends, but for those in `left-out`. They pass, are skipped and fail in turn.
+        ends=(passed skipped failed)
+        for argument in "$@"; do
+            [[ "$argument" == -only-testing:* ]] || continue
+            IFS=/ read -r target class test <<<"${argument#*:}"
+            ! grep -qx "$class/${test:-testOne}" "$here/left-out" || continue
+            echo "Test Case '-[$target.$class ${test:-testOne}]' ${ends[count++ % 3]} (1.0 seconds)."
+        done
+        echo "** TEST EXECUTE FINISHED **"; exit "$(cat "$here/ends")" ;;
 esac
 FAKE
 done
@@ -44,6 +53,7 @@ run() {
 tested() { grep '^xcodebuild test-without-building ' "$work/bin/asked"; }
 
 echo 0 > "$work/bin/ends"
+: > "$work/bin/left-out"
 run 0 --device GIVEN --set /devices -only-testing:MiniBookUITests/SessionFlowTests
 if grep -vE '^(xcodegen|xcodebuild) ' "$work/bin/asked"; then fail "It did more than build and test."; fi
 grep -q '^xcodebuild build-for-testing ' "$work/bin/asked" || fail "It didn't build."
@@ -99,6 +109,36 @@ echo 65 > "$work/bin/ends"; run 1 --no-build --device ONE --device TWO; echo 0 >
 mkdir "$work/tmp/minibook-ui-test-TWO.lock"
 run 1 --no-build --device ONE --device TWO
 [[ "$(ls "$work/tmp")" == minibook-ui-test-TWO.lock ]] || fail "It took another run's lock or left its own."
+
+rmdir "$work/tmp/minibook-ui-test-TWO.lock"
+
+# Xcode ends well, and one test never ran, or none did: with one simulator, several, and tests named by hand.
+sed -n 2p "$work/normal" > "$work/bin/left-out"
+for arguments in "--device ONE" "--device ONE --device TWO"; do
+    # shellcheck disable=SC2086
+    run 1 --no-build $arguments
+    grep -q "error: 1 of the tests asked for did not finish" "$work/log" || fail "It didn't say that one is missing."
+    grep -qF "MiniBookUITests/$(cat "$work/bin/left-out")" "$work/log" || fail "It didn't name it."
+done
+cat "$work/normal" - > "$work/bin/left-out" <<<"SessionFlowTests/testOne"
+for arguments in "--device ONE" "--device ONE --device TWO" "--device ONE -only-testing:MiniBookUITests/SessionFlowTests"; do
+    # shellcheck disable=SC2086
+    run 1 --no-build $arguments
+    grep -q "error: no test ran" "$work/log" || fail "It didn't say that none ran."
+done
+: > "$work/bin/left-out"
+
+# Choosing goes wrong altogether, for the second share only, or leaves that one empty: nothing is tested.
+mv Scripts/ui-tests.py "$work/chooser"
+for wrong in 'exit 1' '[[ "$*" != *2/2* ]] || exit 1' '[[ "$*" != *2/2* ]] || exit 0'; do
+    printf '#!/bin/bash\n%s\nexec python3 "%s" "$@"\n' "$wrong" "$PWD/Scripts/chooser.py" > Scripts/ui-tests.py
+    cp "$work/chooser" Scripts/chooser.py
+    chmod +x Scripts/ui-tests.py
+    run 1 --device ONE --device TWO
+    [[ ! -s "$work/bin/asked" ]] || fail "It went on without its tests."
+    [[ -z "$(ls "$work/tmp")" ]] || fail "It left a lock."
+done
+mv "$work/chooser" Scripts/ui-tests.py
 
 cd "$root"
 .github/scripts/test_ui_tests.py

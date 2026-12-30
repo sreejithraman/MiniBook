@@ -88,13 +88,17 @@ Scripts/ui-test.sh --device <udid> --device <udid> --device <udid>
 
 [ui-tests.py](../Scripts/ui-tests.py) holds the everyday tests, the areas and the tests that only run
 on request. It prints the names, with `--share 1/3` those of one simulator of three, for other
-test runners. When you add a view that only one area uses, name the area there. Each further `--device`
+test runners. When you add a view that only one area uses, name the area there. The
+script fails when a test that it asked for didn't finish. Each further `--device`
 takes a share of the tests, by the times in [ui-test-times.tsv](../Scripts/ui-test-times.tsv). After a full run,
 `Scripts/ui-tests.py --record-times Artifacts/ui-tests/*/*.log` brings those up to date. Use as many
 simulators as the host runs without swapping, and repeat a failure on one alone before you trust it.
 
 In a test, make sure that something was there before checking that it has gone. The waits in
-[Support.swift](../App/MiniBookUITests/Support.swift) look first and then every tenth of a second.
+[Support.swift](../App/MiniBookUITests/Support.swift) look first and then every tenth of a second, so
+they pass at once for what is already so. To check that no click or key reached the computer, use
+`expectRemoteDisplay(staysAt:)`, which goes on looking for a second. Changes to touch, keyboard and
+panel code run every test that uses it.
 
 The assigned simulator retains earlier state. Without `--device`, the script manages its own
 iPhone and iPad clones, quits DeviceHub and changes clipboard sync. Quitting DeviceHub can shut

@@ -7,6 +7,7 @@
   Scripts/ui-tests.py --everyday           the few that cover what every session needs
   Scripts/ui-tests.py --changed main       those for what this checkout changed since it left main
   Scripts/ui-tests.py --share 2/3          the second of three shares that take about as long
+  Scripts/ui-tests.py --share 2/3 --of     the same, of the tests it reads
   Scripts/ui-tests.py --record-times LOG…  keeps the times in these test logs for later shares
 """
 import argparse
@@ -46,6 +47,10 @@ EVERYDAY = [
 ]
 
 NOTHING, NORMAL = None, "the normal suite"
+# The tests that check that no stray click or key reaches the computer, by how they check it. A change to how
+# touches and keys are read, or to which panel is open, can break any of them.
+STRAY = "the tests for stray input"
+STRAY_CHECK = re.compile(r"expectRemoteDisplay\(staysAt:|expectNothingSent\(since:")
 FILES = [
     "FileDragTests", "TitlePanelInputTests", "TitlePanelRecoveryTests", "DestinationsTests",
     "SessionFlowTests/testFilesBrowseAndDownload", "SessionFlowTests/testFilesSSHSetupAtTheLargestTextSize",
@@ -83,18 +88,29 @@ AREAS = [
     (KIT + "CoveredArea.swift", NORMAL),
     (KIT + "KeyboardReach.swift", NORMAL),
     (KIT + "InputPanelContext.swift", NORMAL),
+    (KIT + "Scripted*.swift", NORMAL),
+    ("Packages/RemoteDesktopCore/Sources/RemoteDesktopSimulated/*", NORMAL),
     ("Packages/*/Tests/*", NOTHING),
+    # Touches, keys, the pointer, what is typed or pasted, and the open panels.
+    ("Packages/RemoteDesktopInteraction/*", STRAY),
+    ("Packages/RemoteDesktopCore/Sources/RemoteDesktopCore/Input.swift", STRAY),
+    ("Packages/RemoteDesktopCore/Sources/RemoteDesktopCore/X11Keysym.swift", STRAY),
+    (KIT + "Session*.swift", STRAY),
+    (KIT + "TitlePanelState.swift", STRAY),
+    (KIT + "DeckTouchRecognizer.swift", STRAY),
+    (KIT + "HardwareKeys.swift", STRAY),
+    (KIT + "AccessoryDiscovery.swift", STRAY),
+    (KIT + "ModifierSuggestions.swift", STRAY),
+    (KIT + "PinnedCommands.swift", STRAY),
+    (KIT + "Clipboard*.swift", STRAY),
+    (KIT + "*Dictation.swift", STRAY),
+    (KIT + "FileDrags.swift", STRAY),
+    (KIT + "UnlockOffer.swift", PASSWORDS),
+    (KIT + "*Zoom*.swift", STRAY),
     # The package tests cover the rest.
     ("Packages/*.swift", []),
     ("App/MiniBookWidgets/*", []),
     ("App/MiniBook/Intents/*", []),
-    ("App/MiniBook/Settings/*", [
-        "SettingsTests", "SessionFlowTests/testAboutShowsMiniBookVersionAndUpstreamCredit",
-        "SessionFlowTests/testChoosesAnAppIcon", "SessionFlowTests/testPasswordSecurityKeepsPasswordsOnThisDevice",
-    ]),
-    ("App/MiniBook/SSHKeys/*", [
-        "SettingsTests", "SessionFlowTests/testSSHKeysAreMadeImportedAndListed", "ComputerEditorTests/testTheSSHPageKeepsTheDraft",
-    ]),
     (SESSION + "ToolbarEditor.swift", ["ToolbarEditorTests", "ToolbarTests"]),
     (SESSION + "ToolbarPreview.swift", ["ToolbarEditorTests"]),
     (SESSION + "DictationBar.swift", ["DictationTests"]),
@@ -103,7 +119,6 @@ AREAS = [
         "SessionFlowTests/testSendingMultipleLinesRequiresConfirmationAndAddsNoTrailingReturn",
     ]),
     (SESSION + "Files*.swift", FILES),
-    (SESSION + "FileDropHandler.swift", FILES),
     (SESSION + "RemoteDragWell.swift", FILES),
     (SESSION + "TransferIndicator.swift", FILES),
     (SESSION + "Mac*Page.swift", APPS_AND_WINDOWS),
@@ -125,6 +140,19 @@ def suites():
                 name = match[1]
             elif match := re.match(r"\s+func (test\w*)\(\)", line):
                 found[f"{name}/{match[1]}"] = f"{TESTS}/{path.name}"
+    return found
+
+
+def stray_checks():
+    """The tests with a STRAY_CHECK. One in a helper counts for all of its class."""
+    found = set()
+    for path in (ROOT / TESTS).glob("*.swift"):
+        for group in re.split(r"^(?=(?:final )?class )", path.read_text(), flags=re.M)[1:]:
+            name = re.match(r"(?:final )?class (\w+)", group)[1]
+            for method in re.split(r"^    (?=(?:private )?func )", group, flags=re.M)[1:]:
+                if STRAY_CHECK.search(method):
+                    test = re.match(r"func (test\w*)\(\)", method)
+                    found.add(f"{name}/{test[1]}" if test else name)
     return found
 
 
@@ -152,6 +180,8 @@ def for_changes(paths, tests):
         if area is NOTHING:
             continue
         needs_any = True
+        if area == STRAY:
+            area = stray_checks()
         chosen |= {test for test in tests if is_named(test, area)}
         if left := [test for test in own if is_named(test, ON_REQUEST)]:
             print(f"note: {path} has {len(left)} tests that only run on request", file=sys.stderr)
@@ -198,6 +228,7 @@ def main():
     which.add_argument("--everyday", action="store_true")
     which.add_argument("--changed", metavar="REF")
     which.add_argument("--record-times", metavar="LOG", nargs="+")
+    which.add_argument("--of", action="store_true")
     parser.add_argument("--share", metavar="K/N", default="1/1")
     options = parser.parse_args()
     number, count = map(int, options.share.split("/")) if re.fullmatch(r"\d+/\d+", options.share) else (0, 0)
@@ -206,6 +237,12 @@ def main():
     tests = suites()
     if options.record_times:
         return record_times(options.record_times, tests)
+    if options.of:
+        asked = {line.strip().removeprefix("MiniBookUITests/") for line in sys.stdin}
+        if unknown := asked - tests.keys():
+            parser.error(f"no such test: {', '.join(sorted(unknown))}")
+        print(*(f"MiniBookUITests/{test}" for test in share([test for test in tests if test in asked], number, count)), sep="\n")
+        return
     if options.everyday:
         chosen, why = [test for test in tests if test in EVERYDAY], "the everyday tests"
     elif options.changed:

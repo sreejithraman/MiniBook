@@ -79,16 +79,28 @@ elif [[ ${#devices[@]} -eq 0 ]]; then
     devices=(iphone ipad)
 fi
 
-# tests_of <share> <how many>: the tests of a share, as arguments for xcodebuild
-tests_of() { Scripts/ui-tests.py ${selection[@]+"${selection[@]}"} --share "$1/$2" | sed 's/^/-only-testing:/'; }
+# The tests of each simulator's share, a line each. They are chosen once, here, so that every simulator has
+# its part of the same tests and a mistake stops the run before it starts.
+shares=()
 if [[ " ${passthrough[*]-}" == *" -only-testing"* ]]; then
     [[ ${#selection[@]} -eq 0 ]] || usage "-only-testing already says which tests: leave out ${selection[*]}"
     [[ ${#given[@]} -lt 2 ]] || usage "-only-testing goes with one simulator"
+    for argument in "${passthrough[@]}"; do
+        [[ "$argument" != -only-testing:* ]] || shares[0]="${shares[0]:+${shares[0]}$'\n'}${argument#-only-testing:}"
+    done
+    [[ ${#shares[@]} -eq 1 ]] || usage "-only-testing: needs a test right after its colon"
     chosen=1
 else
     chosen=0
-    tests="$(tests_of 1 1)"
+    tests="$(Scripts/ui-tests.py ${selection[@]+"${selection[@]}"})" || { echo "error: could not choose the tests" >&2; exit 1; }
     if [[ -z "$tests" ]]; then echo "No UI tests to run."; exit 0; fi
+    many=${#given[@]}
+    [[ "$many" -gt 0 ]] || many=1
+    for ((share = 1; share <= many; share++)); do
+        part="$(Scripts/ui-tests.py --share "$share/$many" --of <<<"$tests")" || { echo "error: could not choose the tests of share $share" >&2; exit 1; }
+        [[ -n "$part" ]] || { echo "error: share $share of $many has no tests, of $(wc -l <<<"$tests" | tr -d ' ')" >&2; exit 1; }
+        shares+=("$part")
+    done
 fi
 
 udid_named() {
@@ -252,17 +264,33 @@ if [[ "$build" -eq 1 ]]; then
 fi
 
 status=0
-# run_suite <name> <key> <udid> [share] [how many]
+# all_finished <log> <tests>: whether each of the tests, or of the classes, ended. xcodebuild can say that all is
+# well after it ran fewer than it was asked for, or none.
+all_finished() {
+    local finished test missing=()
+    finished="$(sed -nE "s#.*Test Case '-\[([^. ]+)\.([^ ]+) ([^]]+)\]' (passed|failed|skipped).*#\1/\2/\3/#p" "$1" | sort -u)"
+    [[ -n "$finished" ]] || { echo "error: no test ran" >&2; return 1; }
+    # What xcodebuild was told to leave out is not known here.
+    [[ " ${passthrough[*]-}" != *" -skip-testing"* ]] || return 0
+    while IFS= read -r test; do
+        grep -q "^${test%()}/" <<<"$finished" || missing+=("$test")
+    done <<<"$2"
+    [[ ${#missing[@]} -gt 0 ]] || return 0
+    echo "error: ${#missing[@]} of the tests asked for did not finish:" >&2
+    printf '    %s\n' "${missing[@]}" >&2
+    return 1
+}
+
+# run_suite <name> <key> <udid> [share]
 run_suite() {
-    local bundle what=(-project MiniBook.xcodeproj -scheme MiniBook -derivedDataPath "$DERIVED") only=() test
+    local bundle what=(-project MiniBook.xcodeproj -scheme MiniBook -derivedDataPath "$DERIVED") only=() test result=0
+    local tests="${shares[${4:-1} - 1]}"
     mkdir -p "$RESULTS/$2"
     bundle="$RESULTS/$2/$(date +%Y%m%d-%H%M%S).xcresult"
     if [[ "$chosen" -eq 0 ]]; then
-        while IFS= read -r test; do only+=("$test"); done < <(tests_of "${4:-1}" "${5:-1}" 2>/dev/null)
-        # Without any of its own it would run them all.
-        [[ ${#only[@]} -gt 0 ]] || return 0
+        while IFS= read -r test; do only+=("-only-testing:$test"); done <<<"$tests"
     fi
-    if [[ "${5:-1}" -gt 1 ]]; then
+    if [[ ${#shares[@]} -gt 1 ]]; then
         # Several at once can't share the project's build folder. This is what the build wrote for them.
         what=("$DERIVED"/Build/Products/*.xctestrun)
         [[ ${#what[@]} -eq 1 && -f "${what[0]}" ]] || { echo "error: expected one .xctestrun, found: ${what[*]}" >&2; return 1; }
@@ -275,14 +303,16 @@ run_suite() {
         -resultBundlePath "$bundle" -parallel-testing-enabled NO -collect-test-diagnostics never \
         ${only[@]+"${only[@]}"} ${passthrough[@]+"${passthrough[@]}"} 2>&1 | tee "${bundle%.xcresult}.log" \
         | grep --line-buffered -E "Test Case .* (passed|failed)|error:|\*\* TEST|Executed [0-9]+ tests" \
-        | grep --line-buffered -vE "Test Case .* passed" | sed 's/^/    /'
+        | grep --line-buffered -vE "Test Case .* passed" | sed 's/^/    /' || result=1
+    all_finished "${bundle%.xcresult}.log" "$tests" || result=1
+    return "$result"
 }
 for ((run = 1; run <= repeat; run++)); do
     if [[ ${#given[@]} -gt 0 ]]; then
         running=()
         for ((share = 1; share <= ${#given[@]}; share++)); do
             udid="${given[share - 1]}"
-            run_suite "The given simulator $udid" "$udid" "$udid" "$share" "${#given[@]}" &
+            run_suite "The given simulator $udid" "$udid" "$udid" "$share" &
             running+=($!)
         done
         for pid in "${running[@]}"; do wait "$pid" || status=1; done
