@@ -8,6 +8,13 @@ public import RemoteDesktopCore
 /// Shared by one opening and its redials, including attempts that never deliver a frame.
 final class TailRemoteHistory: Sendable {
     private let sessions = Mutex<Set<String>>([])
+    // The Mac reuses "virtual" as its display ID. Only inherit it within this reconnect chain.
+    private let display = Mutex<String?>(nil)
+    var createdDisplayID: String? {
+        get { display.withLock { $0 } }
+        set { display.withLock { $0 = newValue } }
+    }
+
     var ids: Set<String> { sessions.withLock { $0 } }
     func record(_ id: String) { sessions.withLock { _ = $0.insert(id) } }
 }
@@ -81,7 +88,7 @@ public struct TailRemoteBackend: RemoteDesktopBackend {
                     ? .userInitiated : .retry(knownIDs: history.ids)
                 let control = options.controlMode == .control
                 let selection = try await host.select(
-                    options.displays, refreshRate: options.maximumFramesPerSecond, intent: intent, control: control
+                    options.displays, refreshRate: options.maximumFramesPerSecond, intent: intent, control: control, history: history
                 )
                 let viewer: TailRemoteSession
                 do {
@@ -92,7 +99,7 @@ public struct TailRemoteBackend: RemoteDesktopBackend {
                                                    control: control, hevc: hevc, clipboard: options.wantsClipboard,
                                                    createdDisplayID: selection.createdDisplayID, history: history)
                 } catch {
-                    if let id = selection.createdDisplayID { await host.removeCreatedDisplay(id) }
+                    if let id = selection.createdDisplayID { await host.removeCreatedDisplay(id, history: history) }
                     throw error
                 }
                 session = viewer

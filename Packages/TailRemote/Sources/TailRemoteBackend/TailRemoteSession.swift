@@ -335,7 +335,7 @@ final class TailRemoteSession: NSObject, RemoteSession, InputSink, RTCDataChanne
         if let id = shared.withLock({ $0.id }) {
             await host.close(id)
         }
-        if let createdDisplayID { await host.removeCreatedDisplay(createdDisplayID) }
+        if let createdDisplayID { await host.removeCreatedDisplay(createdDisplayID, history: history) }
     }
 }
 

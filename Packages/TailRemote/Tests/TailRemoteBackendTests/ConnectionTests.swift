@@ -42,6 +42,33 @@ import Testing
         #expect(calls.withLock { $0 } == expected)
     }
 
+    @Test func aRedialCleansUpTheDisplayLeftByALostConnection() async throws {
+        let deletes = Mutex(0)
+        let exists = Mutex(false)
+        let history = TailRemoteHistory()
+        let backend = TailRemoteBackend(history: history) { request in
+            let display = #"{"id":"virtual","isVirtual":true,"width":800,"height":600,"pixelWidth":800,"pixelHeight":600}"#
+            switch request.url?.path {
+            case "/api/status":
+                let extra = exists.withLock { $0 } ? "," + display : ""
+                return (200, Data(#"{"platform":"macos","sessions":[],"displays":[{"id":"main"}\#(extra)]}"#.utf8))
+            case "/api/displays":
+                exists.withLock { $0 = true }
+                return (200, Data(display.utf8))
+            case "/api/displays/virtual":
+                if deletes.withLock({ $0 += 1; return $0 }) == 1 { throw URLError(.networkConnectionLost) }
+                exists.withLock { $0 = false }
+                return (200, Data())
+            default: throw URLError(.networkConnectionLost)
+            }
+        }
+        await #expect(throws: ConnectionFailure.self) { try await backend.connect(request) }
+        #expect(exists.withLock { $0 })
+        await #expect(throws: ConnectionFailure.self) { try await backend.connect(request) }
+        #expect(deletes.withLock { $0 } == 2)
+        #expect(!exists.withLock { $0 })
+    }
+
     @Test func anotherRedialRecognizesAllEarlierAttempts() async throws {
         let attempts = Mutex(0)
         let history = TailRemoteHistory()
