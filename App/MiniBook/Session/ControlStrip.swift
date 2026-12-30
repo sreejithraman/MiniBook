@@ -722,11 +722,21 @@ struct StripMenu<Content: View>: View {
     }
 }
 
+extension QualityPreset {
+    var menuTitle: String {
+        switch self {
+        case .adaptive: String(localized: "Adaptive Quality")
+        case .dataSaver: String(localized: "Data Saver")
+        case .full: String(localized: "Full Quality")
+        }
+    }
+}
+
 struct QualityPicker: View {
     let session: SessionModel
 
     static func title(of preset: QualityPreset) -> String {
-        preset == .adaptive ? String(localized: "Adaptive Quality") : String(localized: "Full Quality")
+        preset.menuTitle
     }
 
     var body: some View {

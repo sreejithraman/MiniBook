@@ -8,7 +8,7 @@ import UIKit
 /// whenever the window may have moved to another screen (Stage Manager on an extended display, an
 /// iPhone Duo opened or closed).
 struct ScreenHDRReader: UIViewRepresentable {
-    let changed: (_ showsHDR: Bool, _ screen: ObjectIdentifier) -> Void
+    let changed: (_ showsHDR: Bool, _ screen: ObjectIdentifier, _ maximumFPS: Int) -> Void
 
     func makeUIView(context: Context) -> ReaderView {
         let view = ReaderView()
@@ -23,7 +23,7 @@ struct ScreenHDRReader: UIViewRepresentable {
     }
 
     final class ReaderView: UIView {
-        var changed: ((Bool, ObjectIdentifier) -> Void)?
+        var changed: ((Bool, ObjectIdentifier, Int) -> Void)?
         private var reported: Bool?
 
         override init(frame: CGRect) {
@@ -60,7 +60,7 @@ struct ScreenHDRReader: UIViewRepresentable {
                 print("minibook: screen \(Int(screen.bounds.width)) × \(Int(screen.bounds.height)) pt, \(window?.windowScene?.session.role.rawValue ?? "no scene"): EDR headroom \(screen.potentialEDRHeadroom) potential, \(screen.currentEDRHeadroom) now")
             }
             reported = showsHDR
-            changed?(showsHDR, ObjectIdentifier(screen))
+            changed?(showsHDR, ObjectIdentifier(screen), screen.maximumFramesPerSecond)
         }
 
         /// What each screen says about HDR goes to the console with the back end's trace.

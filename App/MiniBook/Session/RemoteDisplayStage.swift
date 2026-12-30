@@ -115,7 +115,7 @@ struct RemoteDisplayStage: View {
             // Words and buttons keep to the desktop's part of the screen, clear of the fold, the panel and the pill.
             let clearance = clearance(of: picture, safe: safe, layout: layout)
             ZStack {
-                ScreenHDRReader { session.windowScreenChanged(showsHDR: $0 || launchOptions.isHDRScreenOverride, screen: $1) }
+                ScreenHDRReader { session.windowScreenChanged(showsHDR: $0 || launchOptions.isHDRScreenOverride, screen: $1, maximumFPS: $2) }
                 // Behind the picture: the system takes the window's content from here.
                 PictureInPictureSource(session: session, startsAutomatically: session.startsPictureInPictureAutomatically)
                 if session.externalDisplayMode == .externalOnly {
@@ -387,7 +387,7 @@ struct StagePaneProbe: ViewModifier {
 
     func body(content: Content) -> some View {
         content.background {
-            ScreenHDRReader { session.windowScreenChanged(showsHDR: $0 || launchOptions.isHDRScreenOverride, screen: $1) }
+            ScreenHDRReader { session.windowScreenChanged(showsHDR: $0 || launchOptions.isHDRScreenOverride, screen: $1, maximumFPS: $2) }
             GeometryReader { proxy in
                 let insets = proxy.safeAreaInsets
                 let size = CGSize(

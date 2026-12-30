@@ -19,7 +19,7 @@ public enum DesktopKind: String, Sendable, Hashable, CaseIterable {
         if info?.desktopEnvironment == .hyprland {
             self = .omarchy
         } else {
-            self = info?.takesMacKeys == true ? .mac : .other
+            self = info?.takesMacKeys == true || info?.backendID == BackendID.tailRemote ? .mac : .other
         }
     }
 }

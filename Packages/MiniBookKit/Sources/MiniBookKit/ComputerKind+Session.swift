@@ -11,7 +11,7 @@ extension ComputerKind {
     /// by WayShare; plain VNC reaching a Mac says nothing about it.
     static func shown(by info: SessionInfo, over backendID: String) -> ComputerKind? {
         if info.desktopEnvironment == .hyprland { return .omarchy }
-        return backendID == BackendID.appleScreenSharing ? .mac : nil
+        return backendID == BackendID.appleScreenSharing || backendID == BackendID.tailRemote ? .mac : nil
     }
 
     /// Asks a Mac for its hardware model over SSH: one plain command, so that any login shell runs it.

@@ -45,6 +45,19 @@ import Testing
         #expect(topic.steps(on: .macMini) == topic.steps(on: nil))
     }
 
+    @Test func tailRemoteSetupMatchesTheHostPlatform() {
+        let topic = HelpTopic.enableScreenSharing
+        let steps = topic.steps(on: .omarchy, usingTailRemote: true).joined()
+        #expect(steps.contains("Tailscale") && steps.contains("tailremote-host.service"))
+        #expect(steps.contains("https://") && steps.contains(".ts.net:7443"))
+        #expect(!steps.contains("wayshare setup"))
+        let mac = topic.steps(on: .mac, usingTailRemote: true).joined()
+        #expect(mac.contains("TailRemote Display") && mac.contains("display remove"))
+        #expect(mac.contains("Accessibility") && mac.contains("Screen Recording") && !mac.contains("systemctl"))
+        let login = HelpTopic.enableRemoteLogin
+        #expect(login.steps(on: .omarchy, usingTailRemote: true) == login.steps(on: .omarchy))
+    }
+
     /// The computer that refused was reached, so only another of its addresses can need Tailscale.
     @Test func aRefusalSuggestsTailscaleOnlyForAnotherAddress() {
         var computer = ComputerConfiguration(host: "studio.tail1234.ts.net")

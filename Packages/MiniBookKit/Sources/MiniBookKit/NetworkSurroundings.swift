@@ -6,6 +6,7 @@ import Network
 public import RemoteDesktopCore
 import RemoteDesktopTransport
 import Synchronization
+import TailRemoteBackend
 
 /// What this device can tell about its own Tailscale connection.
 public enum TailscaleStatus: Sendable, Hashable {
@@ -32,6 +33,7 @@ public struct NetworkSurroundings: Sendable {
     public var look: @Sendable (Endpoint) async throws -> Void
     /// The full MagicDNS name (`….ts.net`) of the machine at a Tailscale address or short name.
     public var fullTailscaleName: @Sendable (String) async -> String?
+    var tailRemoteKind: @Sendable (String, Bool) async -> ComputerKind?
     /// Sends a Wake-on-LAN packet for the hardware address over each Wi-Fi or Ethernet network this
     /// device is on that a computer at `hosts` can be on, and to the computer itself at any of
     /// those that is an IP address there. Returns once it is sent; nothing says whether the
@@ -44,6 +46,7 @@ public struct NetworkSurroundings: Sendable {
         reach: @escaping @Sendable (Endpoint) async throws -> Void = { _ in },
         look: (@Sendable (Endpoint) async throws -> Void)? = nil,
         fullTailscaleName: @escaping @Sendable (String) async -> String? = { _ in nil },
+        tailRemoteKind: @escaping @Sendable (String, Bool) async -> ComputerKind? = { _, _ in nil },
         wake: @escaping @Sendable (HardwareAddress, [String]) async throws(WakeError) -> Void = { _, _ in }
     ) {
         self.hasTailscaleAddress = hasTailscaleAddress
@@ -51,19 +54,56 @@ public struct NetworkSurroundings: Sendable {
         self.reach = reach
         self.look = look ?? reach
         self.fullTailscaleName = fullTailscaleName
+        self.tailRemoteKind = tailRemoteKind
         self.wake = wake
     }
 
     /// No Tailscale, a network that never changes, every address reachable, and every wake sent.
     public static let quiet = NetworkSurroundings()
 
+    /// Only consider a name or address that the user gave us. A .local name can identify
+    /// a different machine from the one with the same short name on Tailscale.
+    static func canCheckTailRemote(_ host: String) -> Bool {
+        TailscaleAddress.matches(host) || (!host.isEmpty && !host.contains { ".:/@".contains($0) })
+    }
+
+    struct TailRemoteLookup: Sendable {
+        var name: String
+        var kind: ComputerKind?
+    }
+
+    func checkTailRemote(_ host: String, control: Bool) async -> TailRemoteLookup? {
+        guard Self.canCheckTailRemote(host), hasTailscaleAddress(), !Task.isCancelled else { return nil }
+        // The resolver may outlive the lookup. Bound the whole wait, including DNS, for a quick Add.
+        let (results, sender) = AsyncStream<TailRemoteLookup>.makeStream()
+        let lookup = Task {
+            defer { sender.finish() }
+            let fullName = TailscaleAddress.isFullName(host) ? host : await fullTailscaleName(host)
+            guard let fullName, !Task.isCancelled else { return }
+            let name = TailscaleAddress.withoutTrailingDot(fullName).lowercased()
+            guard TailRemoteBackend.host(from: "https://\(name):7443") == name else { return }
+            sender.yield(TailRemoteLookup(name: name, kind: await tailRemoteKind(name, control)))
+        }
+        let timeout = Task {
+            try await Task.sleep(for: .seconds(2))
+            sender.finish()
+        }
+        defer { lookup.cancel(); timeout.cancel() }
+        return await results.first(where: { _ in true })
+    }
+
     /// A device whose Tailscale is as given, in a tailnet that knows every short name. With `isAsleep`
     /// no address answers.
-    static func simulated(tailscale: TailscaleStatus, isAsleep: Bool = false) -> NetworkSurroundings {
+    static func simulated(tailscale: TailscaleStatus, isAsleep: Bool = false, tailRemoteMac: Bool = false) -> NetworkSurroundings {
         var surroundings = isAsleep ? NetworkSurroundings(reach: { _ in throw TransportError.unreachable(detail: "") }) : quiet
         surroundings.hasTailscaleAddress = { tailscale == .connected }
         surroundings.fullTailscaleName = { host in
             TailscaleAddress.isInRange(host) ? "studio-mac.tail1234.ts.net" : "\(host.prefix { $0 != "." }).tail1234.ts.net"
+        }
+        surroundings.tailRemoteKind = { name, _ in
+            guard !isAsleep else { return nil }
+            if tailRemoteMac && name == "studio-mac.tail1234.ts.net" { return .mac }
+            return name == "omarchy.tail1234.ts.net" ? .omarchy : nil
         }
         return surroundings
     }
@@ -79,6 +119,13 @@ public struct NetworkSurroundings: Sendable {
                 DispatchQueue.global(qos: .userInitiated).async {
                     continuation.resume(returning: TailscaleNames.fullName(for: host, resolver: .system))
                 }
+            }
+        },
+        tailRemoteKind: { name, control in
+            switch await TailRemoteBackend.availablePlatform(on: name, control: control) {
+            case .linux: .omarchy
+            case .macos: .mac
+            case nil: nil
             }
         },
         wake: { address, hosts throws(WakeError) in
@@ -118,13 +165,21 @@ public struct NetworkSurroundings: Sendable {
 
 /// This device's own Tailscale address, if it has one.
 enum TailscaleInterface {
+    static func isTunnel(_ name: String) -> Bool {
+        #if targetEnvironment(simulator)
+        // x86Sim exposes the Linux host's Tailscale interface.
+        if name == "tailscale0" { return true }
+        #endif
+        return name.hasPrefix("utun")
+    }
+
     static func hasAddress() -> Bool {
         var list: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&list) == 0 else { return false }
         defer { freeifaddrs(list) }
         return sequence(first: list, next: { $0?.pointee.ifa_next }).contains { entry in
             // Only a VPN's interface counts: a mobile network may hand out 100.64.0.0/10 itself.
-            guard let entry, String(cString: entry.pointee.ifa_name).hasPrefix("utun"),
+            guard let entry, isTunnel(String(cString: entry.pointee.ifa_name)),
                   entry.pointee.ifa_flags & UInt32(IFF_UP) != 0, let address = entry.pointee.ifa_addr
             else { return false }
             return SystemResolver.numeric(address).map(TailscaleAddress.isInRange) ?? false

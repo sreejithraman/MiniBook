@@ -78,6 +78,7 @@ public struct ScenarioSetup: Sendable {
     public var discoveryDenied = false
     /// Tailscale on the simulated device.
     public var tailscale = TailscaleStatus.unknown
+    var tailRemoteMac = false
     /// Nothing answers a look for the primary computer on the network, before a wake or after. It can be
     /// connected to all the same.
     public var isAsleep = false
@@ -111,7 +112,7 @@ public enum ScenarioCatalog {
     public static let defaultName = "hp"
 
     public static let names = [
-        "hp", "controls", "standard", "ssh", "vnc", "two-displays", "tone", "empty", "slow", "credentials", "bad-password",
+        "hp", "controls", "standard", "ssh", "vnc", "two-displays", "tone", "empty", "tailremote", "tailremote-mac", "slow", "credentials", "bad-password",
         "host-key", "host-key-changed", "session-select", "keyboard-interactive", "unreachable", "refused", "display-off", "waking",
         "unreachable-tailscale", "hp-unavailable",
         "fallback", "unreliable-network", "fit-to-device", "busy", "tunnel-failed", "local-network-denied", "drop",
@@ -169,6 +170,19 @@ public enum ScenarioCatalog {
         case "tone":
             scenario.playsTone = true
             return ScenarioSetup(scenario)
+        case "tailremote", "tailremote-mac":
+            let mac = name == "tailremote-mac"
+            scenario.desktopEnvironment = mac ? nil : .hyprland
+            scenario.account = nil
+            scenario.remoteName = mac ? "Studio Mac" : "Omarchy"
+            var setup = ScenarioSetup(scenario)
+            setup.tailscale = .connected
+            setup.tailRemoteMac = mac
+            setup.primaryComputer = {
+                $0.name = mac ? "Studio Mac" : "Omarchy"
+                $0.host = mac ? "studio-mac.tail1234.ts.net" : "omarchy.tail1234.ts.net"
+            }
+            return setup
         case "empty":
             var setup = ScenarioSetup(scenario)
             setup.seed = .empty
