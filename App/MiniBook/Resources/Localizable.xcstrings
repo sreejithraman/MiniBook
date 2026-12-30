@@ -256,6 +256,7 @@
     "Getting Your Desktop Ready…" : {},
     "Getting Your Mac Ready…" : {},
     "Glide" : {},
+    "Goes back to More" : {},
     "Goes to this Space and brings it to the front" : {},
     "Graphite" : {
       "comment" : "A computer's colour, a neutral grey, as macOS calls it."
@@ -366,6 +367,7 @@
     "None" : {},
     "Not available in this session" : {},
     "Not available on this computer" : {},
+    "Not available right now." : {},
     "Not Secure" : {},
     "Nothing" : {},
     "Nothing is pinned. Choose Add to pin keys and actions." : {},
@@ -720,7 +722,6 @@
     "You’ll be asked to verify this server again next time." : {},
     "Zoom" : {},
     "Zoom at the Pointer" : {},
-    "Zoom Presets" : {},
     "“%@” couldn’t be read." : {},
     "“%@” doesn’t answer over SSH, so it’s probably turned off there. MiniBook can open a terminal and enter Omarchy’s own command to turn it on:" : {},
     "“%@” doesn’t know this iPhone yet. MiniBook can make a key for it, then open a terminal there to add the key. If its screen is locked, unlock it first." : {},
