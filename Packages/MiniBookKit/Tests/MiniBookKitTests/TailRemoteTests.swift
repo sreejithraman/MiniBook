@@ -151,6 +151,24 @@ import Testing
         #expect(model.tailRemoteOffer == nil)
     }
 
+    @MainActor @Test func aPositiveCheckSurvivesRelaunchButNotAChangeOfAddress() throws {
+        let fixture = try Fixture()
+        let defaults = fixture.defaults
+        func reopen() -> ComputerRepository {
+            ComputerRepository(container: fixture.repository.container, offerDefaults: defaults)
+        }
+        var computer = fixture.computer
+        computer.awayHost = "desk.example.ts.net"
+        let library = reopen()
+        library.save(computer, now: fixture.clock.now)
+        library.tailRemoteOffers[computer.id] = .init(isMac: true, control: false)
+        let next = reopen()
+        #expect(next.tailRemoteOffers[computer.id]?.control == false)
+        computer.awayHost = "other.example.ts.net"
+        next.save(computer, now: fixture.clock.now)
+        #expect(reopen().tailRemoteOffers[computer.id] == nil)
+    }
+
     @MainActor @Test func dismissingTheOfferDoesNotChooseOrConnect() async throws {
         var fixture = try Fixture()
         fixture.computer.host = "desk.example.ts.net"
@@ -158,9 +176,7 @@ import Testing
         fixture.repository.setKind(.omarchy, id: fixture.computer.id)
         fixture.network.hasTailscaleAddress = { true }
         fixture.network.tailRemoteKind = { _, _ in .omarchy }
-        fixture.repository.tailRemoteOffers[fixture.computer.id] = .init(
-            candidate: fixture.computer.host, name: fixture.computer.host, isMac: false, control: true
-        )
+        fixture.repository.tailRemoteOffers[fixture.computer.id] = .init(isMac: false, control: true)
         let model = fixture.makeModel()
         model.start()
         try await waitUntil { model.tailRemoteOffer != nil }

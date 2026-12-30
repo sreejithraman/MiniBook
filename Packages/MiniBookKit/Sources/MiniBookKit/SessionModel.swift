@@ -731,9 +731,9 @@ public final class SessionModel: Identifiable {
         let control = !computer.observeOnly
         if saved.prefersTailRemote == nil, let repository = dependencies.repository {
             let id = saved.id
-            if let offer = repository.tailRemoteOffers[id], offer.candidate == candidate,
+            if let offer = repository.tailRemoteOffers[id],
                offer.isMac == kind.isMac, offer.control == control {
-                tailRemoteOffer = offer.name
+                tailRemoteOffer = candidate
                 return
             }
             // Discovery is optional. Even an unreachable host must not delay waking or connecting.
@@ -743,7 +743,7 @@ public final class SessionModel: Identifiable {
                       let current = repository.record(id: id)?.configuration,
                       current.tailRemoteCandidate == candidate, current.prefersTailRemote == nil,
                       current.observeOnly == !control else { return }
-                repository.tailRemoteOffers[id] = .init(candidate: candidate, name: result.name, isMac: kind.isMac, control: control)
+                repository.tailRemoteOffers[id] = .init(isMac: kind.isMac, control: control)
             }
             return beginConnecting(reconnectAttempt: nil)
         }
