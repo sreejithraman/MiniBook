@@ -341,14 +341,14 @@ extension HelpTopic {
             [
                 String(localized: "Connect both devices to the same Tailscale network. Check that HTTPS Certificates are enabled in the Tailscale admin console.", bundle: #bundle),
                 String(localized: "On Omarchy, install TailRemote’s Arch Linux package. Open a terminal with Super-Return and run “systemctl --user enable --now tailremote-host.service”.", bundle: #bundle),
-                String(localized: "In Computers, tap + and enter the computer’s Tailscale name or IP address. Leave Use TailRemote on and tap Add. For a saved Omarchy computer, open it and choose Use TailRemote when asked.", bundle: #bundle),
+                String(localized: "In Computers, tap + and enter the computer’s Tailscale name or IP address. Leave Use TailRemote on and tap Add. For a saved Omarchy computer using a Tailscale address, MiniBook checks while connecting and can offer TailRemote the next time you open it.", bundle: #bundle),
                 String(localized: "If MiniBook can’t find TailRemote, run “tailremote status” and paste the full address starting with https:// and ending in .ts.net:7443 into a new computer’s Address field.", bundle: #bundle),
             ]
         case .enableScreenSharing where usingTailRemote:
             [
                 String(localized: "Connect both devices to the same Tailscale network. Check that HTTPS Certificates are enabled in the Tailscale admin console.", bundle: #bundle),
                 String(localized: "On your Mac, move TailRemote to Applications and open it. In System Settings, go to Privacy & Security and allow Screen Recording and Accessibility for TailRemote.", bundle: #bundle),
-                String(localized: "In Computers, tap + and enter your Mac’s Tailscale name or IP address. Leave Use TailRemote on and tap Add. For a saved Mac, open it and choose Use TailRemote when asked.", bundle: #bundle),
+                String(localized: "In Computers, tap + and enter your Mac’s Tailscale name or IP address. Leave Use TailRemote on and tap Add. For a saved Mac using a Tailscale address, MiniBook checks while connecting and can offer TailRemote the next time you open it.", bundle: #bundle),
                 String(localized: "If MiniBook can’t find TailRemote, copy the HTTPS address ending in .ts.net:7443 from TailRemote on your Mac and paste it into a new computer’s Address field.", bundle: #bundle),
             ]
         case .enableScreenSharing where kind == .omarchy:

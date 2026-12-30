@@ -102,10 +102,14 @@ import Testing
         var wayShare = fastScenario()
         wayShare.desktopEnvironment = tailRemote.desktopEnvironment
         fixture.backend = RecordingBackend([wayShare])
+        let initial = try await fixture.connectedModel()
+        try await waitUntil { fixture.repository.tailRemoteOffers[original.id] != nil }
+        #expect(initial.tailRemoteOffer == nil && initial.computer.backendID == original.backendID)
+        initial.disconnect()
         let model = fixture.makeModel()
         model.start()
         try await waitUntil { model.tailRemoteOffer != nil }
-        #expect(fixture.backend.attempts == 0)
+        #expect(fixture.backend.attempts == 1)
         model.chooseTailRemote(accept)
         try await waitUntil { model.phase == .connected }
         #expect((model.computer.backendID == BackendID.tailRemote) == accept)
@@ -125,6 +129,23 @@ import Testing
         offline.disconnect()
     }
 
+    @MainActor @Test func slowDiscoveryDoesNotDelayScreenSharing() async throws {
+        var fixture = try Fixture()
+        fixture.computer.host = "desk.example.ts.net"
+        fixture.repository.save(fixture.computer, now: fixture.clock.now)
+        fixture.repository.setKind(.mac, id: fixture.computer.id)
+        fixture.network.hasTailscaleAddress = { true }
+        let (answers, continuation) = AsyncStream<ComputerKind>.makeStream()
+        defer { continuation.finish() }
+        fixture.network.tailRemoteKind = { _, _ in await answers.first(where: { _ in true }) }
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        #expect(fixture.backend.attempts == 1 && model.tailRemoteOffer == nil)
+        continuation.yield(.mac)
+        try await waitUntil { fixture.repository.tailRemoteOffers[fixture.computer.id] != nil }
+        #expect(model.phase == .connected && model.tailRemoteOffer == nil)
+    }
+
     @MainActor @Test func dismissingTheOfferDoesNotChooseOrConnect() async throws {
         var fixture = try Fixture()
         fixture.computer.host = "desk.example.ts.net"
@@ -132,6 +153,9 @@ import Testing
         fixture.repository.setKind(.omarchy, id: fixture.computer.id)
         fixture.network.hasTailscaleAddress = { true }
         fixture.network.tailRemoteKind = { _, _ in .omarchy }
+        fixture.repository.tailRemoteOffers[fixture.computer.id] = .init(
+            candidate: fixture.computer.host, name: fixture.computer.host, isMac: false, control: true
+        )
         let model = fixture.makeModel()
         model.start()
         try await waitUntil { model.tailRemoteOffer != nil }

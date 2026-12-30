@@ -379,6 +379,9 @@ final class SessionFlowTests: XCTestCase {
         let app = XCUIApplication.minibook(scenario: "tailremote-mac")
         let computer = app.buttons["computer-Studio Mac"]
         computer.waitToExist().tap()
+        app.remoteDisplay.waitToExist()
+        app.disconnectSession()
+        computer.waitToExist().tap()
         XCTAssertTrue(app.buttons["Keep Using Screen Sharing"].waitForExistence(timeout: 5))
         app.buttons["Use TailRemote"].tap()
         app.remoteDisplay.waitToExist()
@@ -392,6 +395,9 @@ final class SessionFlowTests: XCTestCase {
     func testSavedOmarchyRemembersTheConnectionChoice() {
         let app = XCUIApplication.minibook(scenario: "tailremote")
         let computer = app.buttons["computer-Omarchy"]
+        computer.waitToExist().tap()
+        app.remoteDisplay.waitToExist()
+        app.disconnectSession()
         computer.waitToExist().tap()
         app.buttons["Keep Using WayShare"].waitToExist().tap()
         app.remoteDisplay.waitToExist()

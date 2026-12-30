@@ -61,6 +61,16 @@ public final class ComputerRepository {
     /// Called when a computer is deleted, or saved with another address, where another machine may be: what
     /// was kept of the one before goes.
     var onForgotten: ((UUID) -> Void)?
+
+    /// Only a positive check can prompt on a later opening. Never persist a resolved network name.
+    struct TailRemoteOffer {
+        let candidate: String
+        let name: String
+        let isMac: Bool
+        let control: Bool
+    }
+    var tailRemoteOffers: [UUID: TailRemoteOffer] = [:]
+
     /// The colour a computer told of, which sessions keep apart from the saved computers. Say
     /// ``accentDidChange()`` when one changes.
     var accent: (UUID) -> DesktopColor? = { _ in nil }
@@ -110,7 +120,10 @@ public final class ComputerRepository {
         let isMoved = existing.map { Self.isMoved($0, by: configuration) } ?? false
         _ = set(configuration, in: existing, now: now)
         saveChanges()
-        if isMoved { onForgotten?(configuration.id) }
+        if isMoved {
+            tailRemoteOffers[configuration.id] = nil
+            onForgotten?(configuration.id)
+        }
     }
 
     /// The saved computer, for ``saveOrUndo(_:in:now:)``; `nil` when there is none. Throws when it can't be read.
@@ -135,7 +148,10 @@ public final class ComputerRepository {
             throw error
         }
         didChange()
-        if isMoved { onForgotten?(configuration.id) }
+        if isMoved {
+            tailRemoteOffers[configuration.id] = nil
+            onForgotten?(configuration.id)
+        }
     }
 
     private static func isMoved(_ computer: SavedComputer, by configuration: ComputerConfiguration) -> Bool {
@@ -161,6 +177,7 @@ public final class ComputerRepository {
         guard let existing = model(id: id) else { return }
         context.delete(existing)
         saveChanges()
+        tailRemoteOffers[id] = nil
         onForgotten?(id)
     }
 

@@ -8,8 +8,8 @@ made from the section for its version, so write entries as plain text for tester
 
 - In Computers, choose Set Up a Mac or Set Up Omarchy and tap TailRemote for setup instructions.
   MiniBook checks for TailRemote when you add a computer by its Tailscale name or IP address.
-  Turn off Use TailRemote to use Apple Screen Sharing or WayShare. For saved Macs and Omarchy computers,
-  MiniBook asks once when it finds TailRemote. Change your choice later in Edit Computer.
+  Turn off Use TailRemote to use Apple Screen Sharing or WayShare. For saved computers, MiniBook checks
+  while connecting and can ask once on the next opening. Change your choice in Edit Computer.
   You can also paste the full HTTPS address ending in .ts.net:7443 from TailRemote.
 - Turn on Play Sound to hear the desktop and use Mute Sound
   during the session. Turn on Fit This Device to request a virtual display.

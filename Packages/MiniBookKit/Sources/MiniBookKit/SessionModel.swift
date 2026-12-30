@@ -729,6 +729,24 @@ public final class SessionModel: Identifiable {
             return beginConnecting(reconnectAttempt: nil)
         }
         let control = !computer.observeOnly
+        if saved.prefersTailRemote == nil, let repository = dependencies.repository {
+            let id = saved.id
+            if let offer = repository.tailRemoteOffers[id], offer.candidate == candidate,
+               offer.isMac == kind.isMac, offer.control == control {
+                tailRemoteOffer = offer.name
+                return
+            }
+            // Discovery is optional. Even an unreachable host must not delay waking or connecting.
+            Task { [weak repository] in
+                guard let result = await network.checkTailRemote(candidate, control: control),
+                      result.kind?.isMac == kind.isMac, let repository,
+                      let current = repository.record(id: id)?.configuration,
+                      current.tailRemoteCandidate == candidate, current.prefersTailRemote == nil,
+                      current.observeOnly == !control else { return }
+                repository.tailRemoteOffers[id] = .init(candidate: candidate, name: result.name, isMac: kind.isMac, control: control)
+            }
+            return beginConnecting(reconnectAttempt: nil)
+        }
         connectTask = Task { [weak self] in
             let result = await network.checkTailRemote(candidate, control: control)
             guard let self, !Task.isCancelled else { return }
@@ -746,14 +764,15 @@ public final class SessionModel: Identifiable {
     }
 
     public func chooseTailRemote(_ useTailRemote: Bool) {
-        guard let host = tailRemoteOffer else { return }
+        guard tailRemoteOffer != nil else { return }
         tailRemoteOffer = nil
         guard var saved = savedComputer, saved.tailRemoteCandidate == computer.tailRemoteCandidate else {
             return disconnect()
         }
+        dependencies.repository?.tailRemoteOffers[saved.id] = nil
         saved.prefersTailRemote = useTailRemote
         dependencies.repository?.save(saved, now: dependencies.clock.now)
-        if useTailRemote { return connectWithTailRemote(on: host) }
+        if useTailRemote { return start() }
         beginConnecting(reconnectAttempt: nil)
     }
 
