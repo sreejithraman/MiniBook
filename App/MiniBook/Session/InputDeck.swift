@@ -255,6 +255,8 @@ private struct DeckPanel: View {
                 touchSurface(cardsHeight: cardsHeight, isCompactApps: compactApps != nil, isShort: wantsMap && cardsHeight == nil && !docked, showsRow: showsRow)
             }
             .animation(reduceMotion ? nil : .controls(), value: workspacesHeight != nil)
+            // As the device turns, the map's buttons would stop on their way for some seconds.
+            .animation(nil, value: area.size)
         }
         .panelCard(docked: docked, isFlush: isFlush, margins: margins)
         .background {
@@ -325,8 +327,7 @@ private struct DeckPanel: View {
                     }
                     .placed(at: layout.keys)
                     .opacity(1 - growth)
-                    // Said here, "not hidden" would count for more than the panel's own word while More covers it.
-                    .accessibilityHidden(growth >= 1 || session.controls.isMoreOpen)
+                    .accessibilityHidden(growth >= 1)
                     .transition(.opacity)
                     if growth > 0 {
                         TrackpadSurface().opacity(growth)

@@ -113,7 +113,8 @@ final class ToolbarTests: XCTestCase {
             XCTAssertTrue(button.wait(for: \.isSelected, toEqual: true, timeout: 10), "\(panel)")
             XCTAssertTrue(app.isOpen(panel) && app.element("control-strip").frame == strip, "\(panel)")
             app.openMoreRows()
-            XCTAssertFalse(button.exists, "\(panel)")
+            // Hidden from VoiceOver, it can still be found by its name.
+            XCTAssertFalse(button.exists && button.isHittable, "\(panel)")
             app.closeMore()
         }
     }
