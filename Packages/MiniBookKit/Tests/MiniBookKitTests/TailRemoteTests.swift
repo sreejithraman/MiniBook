@@ -192,9 +192,27 @@ import Testing
         #expect(!unavailable.isTailRemote && unavailable.suggestedFullName == "desk.example.ts.net")
     }
 
-    @MainActor @Test func changedCodecRedialsWithH264AndKeepsTheQualitySetting() async throws {
+    private func tailRemoteScenario() -> SimulationScenario {
+        var scenario = fastScenario()
+        scenario.account = nil
+        return scenario
+    }
+
+    @MainActor @Test func tailRemoteCannotAskForTheSSHOrDesktopLogin() async throws {
         var fixture = try Fixture()
         fixture.backend = RecordingBackend([fastScenario()], id: BackendID.tailRemote)
+        let computer = fixture.computer.usingTailRemote(on: "desk.example.ts.net")
+        // The simulated peer asks for credentials which would succeed if it got the prompt handler.
+        await #expect(throws: ConnectionFailure.cancelled) {
+            try await fixture.ladder.connect(to: computer, options: SessionOptions(),
+                                             prompts: StaticPromptHandler(username: "demo", password: "demo")) { _ in }
+        }
+        #expect(fixture.backend.attempts == 1)
+    }
+
+    @MainActor @Test func changedCodecRedialsWithH264AndKeepsTheQualitySetting() async throws {
+        var fixture = try Fixture()
+        fixture.backend = RecordingBackend([tailRemoteScenario()], id: BackendID.tailRemote)
         fixture.computer.backendID = BackendID.tailRemote
         fixture.computer.quality = .dataSaver
         let model = try await fixture.connectedModel()
@@ -223,7 +241,7 @@ import Testing
     @MainActor @Test(arguments: [true, false])
     func primaryDisplayNoticeOnlyWhenFitWasRequested(fit: Bool) async throws {
         var fixture = try Fixture()
-        fixture.backend = RecordingBackend([fastScenario()], id: BackendID.tailRemote)
+        fixture.backend = RecordingBackend([tailRemoteScenario()], id: BackendID.tailRemote)
         fixture.computer.backendID = BackendID.tailRemote
         fixture.computer.display = fit ? .fitToDevice : .remoteDisplays
         fixture.computer.observeOnly = true
@@ -243,7 +261,7 @@ import Testing
 
     @MainActor @Test func onlyARejectedResizeShowsANoticeOnAFittedDesktop() async throws {
         var fixture = try Fixture()
-        fixture.backend = RecordingBackend([fastScenario()], id: BackendID.tailRemote)
+        fixture.backend = RecordingBackend([tailRemoteScenario()], id: BackendID.tailRemote)
         fixture.computer.backendID = BackendID.tailRemote
         fixture.computer.display = .fitToDevice
         let model = fixture.makeModel()
@@ -265,7 +283,7 @@ import Testing
     }
 
     @MainActor @Test func rotationStillResizesWhenVideoIsDownscaled() async throws {
-        var scenario = fastScenario()
+        var scenario = tailRemoteScenario()
         scenario.desktopEnvironment = .hyprland
         scenario.fixedVirtualPixelSize = PixelSize(width: 456, height: 992)
         var fixture = try Fixture()
@@ -291,7 +309,7 @@ import Testing
     func pasteUsesHostModifierAfterSendingText(mac: Bool) async throws {
         var fixture = try Fixture()
         let modifier: KeyCode = mac ? .leftCommand : .leftControl
-        var scenario = fastScenario()
+        var scenario = tailRemoteScenario()
         scenario.desktopEnvironment = mac ? nil : .hyprland
         fixture.backend = RecordingBackend([scenario], id: BackendID.tailRemote)
         fixture.computer.backendID = BackendID.tailRemote
