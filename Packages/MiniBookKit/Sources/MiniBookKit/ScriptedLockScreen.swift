@@ -14,6 +14,9 @@ struct ScriptedLockScreen: Sendable {
     var delay: Duration = .seconds(2)
     /// The desktop that locks. One like this doesn't tell the session, and is asked over SSH.
     var desktop: ScriptedHyprland?
+    /// The Mac that locks, which can be asked over SSH too. As for an ordinary lock, it tells the session only of
+    /// a secure text field.
+    var mac: ScriptedMac?
     /// Its displays sleep, and wake for the first input in this time. Until then it loses all of it.
     var wakes: Duration?
 
@@ -77,6 +80,10 @@ struct ScriptedLockScreen: Sendable {
 
     private func set(isLocked: Bool, on session: SimulatedSession) {
         if let desktop { return desktop.change { $0.isLocked = isLocked } }
+        if let mac {
+            mac.change { $0.isLocked = isLocked }
+            return session.simulateNotice(.remoteSecureInput(isLocked))
+        }
         let notices: [SessionNotice] = [.remoteScreenLocked(isLocked), .remoteSecureInput(isLocked)]
         for notice in isLocked ? notices : notices.reversed() { session.simulateNotice(notice) }
     }

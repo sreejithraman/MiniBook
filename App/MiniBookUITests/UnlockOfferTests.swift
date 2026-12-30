@@ -30,6 +30,47 @@ final class UnlockOfferTests: XCTestCase {
         XCTAssertTrue(unlock.waitForNonExistence(timeout: 5), "a password went for this request")
     }
 
+    /// The Mac says over SSH that its lock screen is asking, so Return follows. Its password needs no Face ID yet.
+    @MainActor
+    private func unlockTheMacThatCanBeAsked() -> XCUIApplication {
+        let app = XCUIApplication.minibook(scenario: "locked-apps", autoConnect: true)
+        app.remoteDisplay.waitToExist()
+        app.press(.desktop)
+        app.buttons["apps-show"].waitToExist().tap()
+        app.buttons["Trust"].firstMatch.waitToExist().tap()
+        let unlock = app.buttons["unlock-offer"].waitToExist()
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier == 'unlock-offer' AND label == 'Unlock'")).firstMatch.waitForExistence(timeout: 10))
+        unlock.tap()
+        app.element("owner-check-offer").waitToExist()
+        let value = app.remoteDisplay.value as? String ?? ""
+        XCTAssertTrue(value.contains("1 passwords") && value.contains("typed “”"), value)
+        XCTAssertFalse(app.element("password-typed").exists, "Return was pressed")
+        XCTAssertFalse(unlock.exists, "it is unlocked")
+        let picture = XCTAttachment(screenshot: app.screenshot())
+        picture.name = "owner-check-offer"
+        picture.lifetime = .keepAlways
+        add(picture)
+        return app
+    }
+
+    @MainActor
+    func testUnlockSendsThePasswordAndOffersToRequireFaceID() {
+        let app = unlockTheMacThatCanBeAsked()
+        XCTAssertEqual(app.buttons["owner-check-accept"].label, "Require Face ID")
+        app.buttons["owner-check-accept"].tap()
+        XCTAssertTrue(app.element("owner-check-offer").waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Require Face ID Is On'")).firstMatch.waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    func testTheOwnerCheckCanBeDeclinedAndTheDesktopUsedMeanwhile() {
+        let app = unlockTheMacThatCanBeAsked()
+        app.remoteDisplay.tap()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 clicks"), "\(app.remoteDisplay.value ?? "")")
+        app.buttons["owner-check-decline"].tap()
+        XCTAssertTrue(app.element("owner-check-offer").waitForNonExistence(timeout: 5))
+    }
+
     @MainActor
     func testAMacWhoseDisplaysSleepIsWokenBeforeThePasswordIsTyped() {
         let app = connectToTheLockedMac(isAsleep: true)

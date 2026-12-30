@@ -119,7 +119,7 @@ public enum ScenarioCatalog {
         "remote-closed", "files-send-only", "file-drag", "remote-drag", "omarchy", "omarchy-crowded", "omarchy-hidden", "omarchy-new", "omarchy-no-ssh", "omarchy-asleep", "omarchy-theme",
         "omarchy-locked", "showcase", "saved-nearby",
         "mac-apps", "mac-spaces-one", "mac-spaces-eight", "mac-spaces-displays", "mac-spaces-backup", "mac-spaces-off", "mac-accent",
-        "locked", "locked-asleep",
+        "locked", "locked-asleep", "locked-apps",
     ]
 
     /// A screen-sized desktop that fills quickly and animates gently.
@@ -417,6 +417,16 @@ public enum ScenarioCatalog {
             var setup = ScenarioSetup(scenario)
             setup.primaryComputer = { $0.passwordProtection.requiresUserPresence = true }
             setup.lockScreen = ScriptedLockScreen(password: scenario.account?.password ?? "", wakes: name == "locked" ? nil : .seconds(6))
+            return setup
+        case "locked-apps":
+            // The same with Remote Login on, so that the Mac can be asked whether it is locked. Its password
+            // needs no Face ID.
+            scenario.fileTransferCanBrowse = false
+            var setup = ScenarioSetup(scenario)
+            setup.providesSSH = true
+            let mac = ScriptedMac(.fourSpaces)
+            setup.mac = mac
+            setup.lockScreen = ScriptedLockScreen(password: scenario.account?.password ?? "", mac: mac)
             return setup
         case "remote-closed":
             scenario.disconnect = (.seconds(3), .remoteClosed(detail: nil))
