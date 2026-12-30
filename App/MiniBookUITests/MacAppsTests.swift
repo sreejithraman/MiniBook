@@ -67,7 +67,18 @@ final class MacAppsTests: XCTestCase {
             XCTAssertTrue(page.insetBy(dx: -1, dy: -1).contains(frame), id)
             if id != "mac-battery" { XCTAssertTrue(frame.width >= 43.5 && frame.height >= 43.5, "\(id) is \(frame.size)") }
         }
-        app.buttons["mac-sleep"].tap()
+        // Hidden again from the same tile.
+        app.openMoreRows()
+        let tile = app.element("show-windows")
+        XCTAssertTrue(app.moreRow(tile).isSelected)
+        app.tapMoreRow(tile)
+        app.closeMore()
+        XCTAssertTrue(app.element("mac-battery").waitForNonExistence(timeout: 10))
+        app.openMoreRows()
+        XCTAssertFalse(app.moreRow(tile).isSelected)
+        app.tapMoreRow(tile)
+        app.closeMore()
+        app.buttons["mac-sleep"].waitToExist().tap()
         app.buttons["mac-sleep-confirm"].firstMatch.waitToExist().tap()
         XCTAssertTrue(app.staticTexts["Disconnected"].waitForExistence(timeout: 20))
     }

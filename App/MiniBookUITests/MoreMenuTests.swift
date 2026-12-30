@@ -70,6 +70,12 @@ final class MoreMenuTests: XCTestCase {
             XCTAssertTrue(app.sessionTitle.exists && app.remoteDisplay.exists, id)
         }
         XCTAssertTrue((app.remoteDisplay.value as? String ?? "").contains(" 0 key presses, 0 clicks"), "\(app.remoteDisplay.value ?? "")")
+        // A tile can be tapped while the list still counts the finger that dragged it.
+        let tile = app.buttons["paste-password-menu"]
+        app.moreRow(tile)
+        drag(tile, by: -30)
+        app.moreRow(tile).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        app.buttons["paste-login-password"].waitToExist()
     }
 
     /// A tile can be tapped while the list still counts the finger that dragged it.
@@ -146,7 +152,7 @@ final class MoreMenuTests: XCTestCase {
     @MainActor
     func testKeyboardShortcutsIsDimmedInAViewOnlySession() {
         for isTitleHidden in [false, true] {
-            let app = XCUIApplication.minibook(extra: ["-session.fullScreen", isTitleHidden ? "YES" : "NO"])
+            let app = XCUIApplication.minibook(extra: ["-session.fullScreen", isTitleHidden ? "YES" : "NO", "-toolbar.kept.mac", "more"])
             app.makeViewOnly("Studio Mac")
             app.buttons["computer-Studio Mac"].tap()
             app.remoteDisplay.waitToExist(30)
@@ -165,6 +171,11 @@ final class MoreMenuTests: XCTestCase {
             XCTAssertFalse(app.buttons["more-back"].exists)
             app.closeMore()
             XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses, 0 clicks"), "\(app.remoteDisplay.value ?? "")")
+            // Small, only the handle is left, whatever was chosen to stay beside it.
+            app.buttons["collapse-controls"].waitToExist().tap()
+            app.buttons["expand-controls"].waitToExist()
+            XCTAssertTrue(app.buttons["more-menu"].waitForNonExistence(timeout: 5))
+            app.element("control-strip").waitForFrame("the handle alone") { $0.width <= 60 && $0.height <= 60 }
             app.terminate()
         }
     }
@@ -223,6 +234,17 @@ final class MoreMenuTests: XCTestCase {
         app.buttons["more-back"].tap()
         shortcuts.waitToExist()
         shortcuts.waitForFrame("where it was") { abs($0.minY - place) < 2 }
+        // Why a tile cannot be used, on the same page.
+        XCTAssertTrue(app.whyUnavailable(app.element("curtain-mode")).contains("Only available in Standard mode."))
+        XCTAssertTrue(app.element("more-panel").exists)
+        // The computer's name on top leads to its connection.
+        let name = app.buttons["connection-menu"]
+        XCTAssertTrue((name.value as? String ?? "").contains("Studio Mac"), "\(name.value ?? "")")
+        name.tap()
+        let mode = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "High Performance"))
+        mode.firstMatch.waitToExist()
+        app.buttons["more-back"].tap()
+        XCTAssertTrue(exit.waitToExist().isHittable)
         exit.tap()
         XCTAssertTrue(app.remoteDisplay.waitForNonExistence(timeout: 10))
     }

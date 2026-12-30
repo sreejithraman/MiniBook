@@ -186,7 +186,7 @@ final class ToolbarTests: XCTestCase {
     /// Opening the grid and turning its pages sends nothing.
     @MainActor
     func testShortcutsHasTheOtherKeysAndTheEditor() throws {
-        let app = connect()
+        let app = connect(extra: ["-toolbar.kept.mac", "keys"])
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
         let button = app.element("toolbar-key-strip").exists ? app.toolbarKey("pinned-keys") : app.buttons["pinned-keys"].waitToExist()
         XCTAssertEqual(button.label, "Shortcuts")
@@ -202,6 +202,18 @@ final class ToolbarTests: XCTestCase {
         app.buttons["edit-from-shortcuts"].waitToExist().tap()
         app.buttons["close-toolbar-editor"].waitToExist().tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses, 0 clicks"), "\(app.remoteDisplay.value ?? "")")
+        // Beside the handle, Shortcuts has the modifiers too, and stays open to show each state of them.
+        XCTAssertTrue(app.buttons["close-toolbar-editor"].waitForNonExistence(timeout: 5))
+        app.buttons["collapse-controls"].waitToExist().tap()
+        app.buttons["expand-controls"].waitToExist()
+        app.buttons["pinned-keys"].waitToExist().tap()
+        let command = app.buttons["pinned-modifier.command"].waitToExist()
+        XCTAssertEqual(command.value as? String, "Off")
+        for value in ["On for the next key", "Locked", "Off"] {
+            command.tap()
+            XCTAssertTrue(command.waitForValue(containing: value), "\(command.value ?? "")")
+            XCTAssertEqual(command.isSelected, value != "Off")
+        }
     }
 
     /// Closes Shortcuts with a tap on the desktop, as far as can be from the title bar, the toolbar, the grid and
@@ -458,12 +470,22 @@ final class ToolbarTests: XCTestCase {
             XCUIDevice.shared.orientation = orientation
             app.remoteDisplay.waitForFrame("turned") { ($0.width > $0.height) == orientation.isLandscape }
             settle()
+            if orientation.isLandscape {
+                let picture = app.element("remote-picture").waitToExist().frame
+                XCTAssertLessThanOrEqual(picture.maxX, pad.frame.minX, "the desktop is under the trackpad")
+            }
             XCTAssertTrue(pad.exists && app.isOpen(.trackpad))
             XCTAssertTrue(app.windowFrame.contains(strip.frame), "\(strip.frame)")
             XCTAssertFalse(strip.frame.intersects(pad.frame), "\(strip.frame) over \(pad.frame)")
             XCTAssertTrue(app.buttons["more-menu"].isHittable && app.buttons["collapse-controls"].isHittable)
         }
         XCTAssertEqual(app.toolbarKey("toolbar-command").value as? String, "On for the next key")
+        // The trackpad takes a tap on its side too. It uses up the modifier.
+        app.closeKeys()
+        XCTAssertTrue(app.turnToLandscape())
+        settle()
+        pad.tap()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: ", 1 clicks, 0 secondary clicks"), "\(app.remoteDisplay.value ?? "")")
     }
 
     @MainActor

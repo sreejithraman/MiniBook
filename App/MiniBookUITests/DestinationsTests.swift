@@ -40,7 +40,8 @@ final class DestinationsTests: XCTestCase {
         let app = session("two-displays")
         let displays = app.buttons["title-displays"].waitToExist()
         XCTAssertEqual(displays.value as? String, "Display 1 selected")
-        displays.tap()
+        // At its edge: the title's round buttons are drawn 44 points wide, more than their labels.
+        displays.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).withOffset(CGVector(dx: -19, dy: 0)).tap()
         XCTAssertTrue(app.buttons["display-1"].waitToExist().isSelected)
         app.buttons["display-2"].tap()
         XCTAssertTrue(app.buttons["display-2"].waitForNonExistence(timeout: 5))
@@ -58,7 +59,8 @@ final class DestinationsTests: XCTestCase {
     @MainActor
     func testEachSendNamesItsOwnFolder() {
         let app = session("hp")
-        app.buttons["title-files"].waitToExist().tap()
+        // At its edge, as for the displays.
+        app.buttons["title-files"].waitToExist().coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).withOffset(CGVector(dx: 19, dy: 0)).tap()
         XCTAssertTrue(app.buttons["files-quick-send"].waitToExist().label.contains("To Downloads"))
         app.buttons["files-browse"].tap()
         app.element("file-Documents").waitToExist().tap()
@@ -84,9 +86,14 @@ final class DestinationsTests: XCTestCase {
     func testTurningTheFileSignInDownKeepsTheDesktop() {
         let app = session("files-send-only")
         app.buttons["title-files"].waitToExist().tap()
+        // Screen Sharing itself sends to Downloads, and shows no folders.
+        let send = app.buttons["files-quick-send"].waitToExist()
+        XCTAssertTrue(send.isEnabled && send.label.contains("To Downloads"), send.label)
+        XCTAssertFalse(app.buttons["files-browse"].exists)
         app.buttons["files-sign-in"].waitToExist().tap()
         app.buttons["Cancel"].firstMatch.waitToExist().tap()
-        app.buttons["files-send"].waitToExist()
+        let sheetSend = app.buttons["files-send"].waitToExist()
+        XCTAssertTrue(sheetSend.isEnabled && sheetSend.label.contains("To Downloads"), sheetSend.label)
         app.buttons["Done"].tap()
         XCTAssertTrue(app.remoteDisplay.waitForExistence(timeout: 5))
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))

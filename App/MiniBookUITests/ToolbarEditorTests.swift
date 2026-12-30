@@ -170,6 +170,13 @@ final class ToolbarEditorTests: XCTestCase {
         pinnedKey(app).press(forDuration: 1.2)
         app.buttons["close-toolbar-editor"].waitToExist()
 
+        // What is pinned is marked among what can be added.
+        app.buttons["add-to-toolbar"].waitToExist().tap()
+        let isPinned = app.buttons["add-key.40"].waitToExist()
+        XCTAssertFalse(isPinned.isEnabled)
+        XCTAssertEqual(isPinned.value as? String, "Already pinned")
+        XCTAssertTrue(app.buttons["add-key.44"].isEnabled)
+        back(from: "Add to Toolbar", app)
         add("files", named: "Files", app)
         // Escape and Tab always are on the toolbar, and not in the list.
         XCTAssertFalse(app.element("edit-key.41").exists || app.element("edit-key.43").exists)
@@ -451,12 +458,19 @@ final class ToolbarEditorTests: XCTestCase {
     /// In High Performance the computer's screen cannot be hidden, and that is all there is to hold.
     @MainActor
     func testAKeyThatCannotBeUsedCanStillBeHeld() {
-        let app = connect(extra: ["-toolbar.pinned.mac", "(\"curtain\")"])
+        let app = connect(extra: ["-toolbar.pinned.mac", "(\"curtain\")", "-toolbar.kept.mac", "pinned.curtain"])
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
         let curtain = app.buttons["pinned-curtain"].waitToExist()
         XCTAssertFalse(curtain.isEnabled, "VoiceOver says it is dimmed")
         curtain.press(forDuration: 1.2)
         app.buttons["close-toolbar-editor"].waitToExist()
+        closeEditor(app)
+        // Beside the handle of a small toolbar as well, where that changes what is kept there.
+        app.buttons["collapse-controls"].waitToExist().tap()
+        app.buttons["expand-controls"].waitToExist()
+        XCTAssertFalse(curtain.waitToExist().isEnabled)
+        curtain.press(forDuration: 1.2)
+        app.element("keep-when-collapsed").waitToExist()
     }
 
     /// At the largest text sizes iOS shows a held control's name large. Reading it must send nothing.

@@ -40,6 +40,8 @@ final class DictationTests: XCTestCase {
         dictate.tap()
         let heard = app.element("dictation-heard")
         if !heard.exists { heard.waitToExist() }
+        // The first phrase is typed, without a Return, while the second is still being heard.
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “Meet me at the café”, 0 key presses", timeout: 15), "\(app.remoteDisplay.value ?? "")")
         app.buttons["dictation-stop"].tap()
         let elapsed = ProcessInfo.processInfo.systemUptime - start
         XCTAssertLessThan(elapsed, scriptDuration,

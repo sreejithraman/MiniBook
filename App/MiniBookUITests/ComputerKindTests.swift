@@ -35,10 +35,16 @@ final class ComputerKindTests: XCTestCase {
         let app = XCUIApplication.minibook()
         let card = app.buttons["computer-Studio Mac"].waitToExist()
         XCTAssertEqual(openIcon(of: card, in: app).value as? String, "Automatic, Mac Studio")
+        // A color for the widget in the same save.
+        let (automatic, yellow) = (app.buttons["computer-color-automatic"], app.buttons["computer-color-yellow"])
+        XCTAssertTrue(automatic.isSelected)
+        yellow.tap()
+        XCTAssertTrue(yellow.isSelected && !automatic.isSelected)
         choose("Omarchy", in: app)
         XCTAssertTrue(card.waitForValue(containing: "Omarchy, Connected", timeout: 5), "got “\(card.value as? String ?? "")”")
 
         XCTAssertEqual(openIcon(of: card, in: app).value as? String, "Omarchy")
+        XCTAssertTrue(yellow.isSelected)
         choose("Automatic", in: app)
         XCTAssertTrue(card.waitForValue(containing: "Mac Studio, Connected", timeout: 5), "got “\(card.value as? String ?? "")”")
     }

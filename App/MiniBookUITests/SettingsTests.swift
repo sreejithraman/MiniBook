@@ -25,6 +25,8 @@ final class SettingsTests: XCTestCase {
         app.disconnectSession()
 
         open("Settings", in: app)
+        XCTAssertEqual(app.switches["natural-scrolling"].waitToExist().value as? String, "1", "natural scrolling is on by default")
+        XCTAssertFalse(app.buttons["SSH Keys"].exists, "SSH keys have their own page")
         let clicks = app.switches["keyboard-clicks"]
         for _ in 0..<6 where !clicks.exists || !clicks.isHittable { app.swipeUp() }
         let before = clicks.waitToExist().value as? String

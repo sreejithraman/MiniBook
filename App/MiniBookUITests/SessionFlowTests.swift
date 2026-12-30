@@ -468,14 +468,19 @@ final class SessionFlowTests: XCTestCase {
         let trackpad = app.element("deck-trackpad").waitToExist()
         XCTAssertTrue(app.keyboards.keys["q"].waitForNonExistence(timeout: 5))
         XCTAssertEqual(strip.frame, place)
+        let deck = app.element("input-deck").frame
+        XCTAssertTrue(place.maxY <= deck.minY + 1 || place.maxX <= deck.minX + 1, "\(place) over \(deck)")
         // Both the trackpad and the desktop take a tap as always.
         trackpad.tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 clicks"))
         app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.3)).tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "2 clicks"))
         XCTAssertTrue(trackpad.exists)
-        app.toolbarKey("pinned-key.41").tap()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 1 key presses"))
+        // Behind Keys, a key can be pressed again. A shortcut closes them.
+        for (key, presses) in [("key.41", 1), ("key.43", 2), ("system.spotlight", 4)] {
+            app.tapPinnedKey(key)
+            XCTAssertTrue(app.waitForRemoteDisplay(containing: " \(presses) key presses, 2 clicks"), "\(app.remoteDisplay.value ?? "")")
+        }
         app.closeKeys()
         app.showInputPanel("Desktop")
         XCTAssertEqual(strip.frame, place)
@@ -494,6 +499,10 @@ final class SessionFlowTests: XCTestCase {
     func testMenusOverTheKeyboardLeaveTheToolbarAndMoreBringsItBack() {
         let app = XCUIApplication.minibook(autoConnect: true)
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        app.showInputPanel("Trackpad")
+        let panel = app.element("input-deck").waitToExist()
+        panel.waitForFrame("open") { !$0.isEmpty }
+        let room = panel.frame
         app.showInputPanel("System Keyboard")
         let key = app.keyboards.keys["q"]
         XCTAssertTrue(key.waitForExistence(timeout: 10))
@@ -508,6 +517,10 @@ final class SessionFlowTests: XCTestCase {
         }
         app.openMoreRows()
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        // More has the panel's place, and the toolbar keeps its own.
+        let more = app.element("more-panel")
+        more.waitForFrame("in the panel's place") { room.insetBy(dx: -1, dy: -1).contains($0) && $0.height > room.height * 0.8 }
+        XCTAssertEqual(strip.frame, place)
         app.closeMore()
         XCTAssertTrue(key.waitForExistence(timeout: 10))
         XCTAssertTrue(strip.wait(for: \.frame, toEqual: place, timeout: 5))
@@ -548,7 +561,10 @@ final class SessionFlowTests: XCTestCase {
         draft.typeText("cancelled")
         app.buttons["cancel-text"].tap()
         app.buttons["Discard Draft"].waitToExist().tap()
+        XCTAssertTrue(draft.waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “”, 0 key presses, 0 clicks"))
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "has keyboard focus"))
+        XCTAssertFalse(draft.exists, "once is enough")
         app.press(.keyboard)
         XCTAssertTrue(app.wait(5) { app.isOpen(.keyboard) })
         app.tapPinnedKey("composeText")
@@ -1017,20 +1033,25 @@ final class SessionFlowTests: XCTestCase {
         // The remote display takes the hardware keyboard back from the system keyboard's field a
         // moment after that has gone; a key pressed before then is lost.
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "has keyboard focus"))
+        // From the menu that a held Paste opens.
+        app.openPaste(.clipboard).tap()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "2 clipboard sends"))
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "4 key presses"))
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "has keyboard focus"))
         try app.requireHardwareKeys()
         // A plain key first: on a freshly booted simulator the first ⌘ combination XCUITest types is
         // dropped before it reaches the app.
         app.typeFirstHardwareKey()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "3 key presses"))
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "5 key presses"))
         app.typeKey("v", modifierFlags: .command)
         // The simulator loses a hardware key now and then. Pressed again only if nothing at all
         // arrived: a ⌘V that came as keys without the clipboard is a failure, not a lost key.
-        if !app.waitForRemoteDisplay(containing: "2 clipboard sends", timeout: 5),
-           (app.remoteDisplay.value as? String ?? "").contains("3 key presses") {
+        if !app.waitForRemoteDisplay(containing: "3 clipboard sends", timeout: 5),
+           (app.remoteDisplay.value as? String ?? "").contains("5 key presses") {
             app.typeKey("v", modifierFlags: .command)
         }
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "2 clipboard sends"), "\(app.remoteDisplay.value ?? "")")
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "5 key presses"), "\(app.remoteDisplay.value ?? "")")
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "3 clipboard sends"), "\(app.remoteDisplay.value ?? "")")
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "7 key presses"), "\(app.remoteDisplay.value ?? "")")
     }
 
     @MainActor
@@ -1184,9 +1205,14 @@ final class SessionFlowTests: XCTestCase {
     func testDoubleTappingTheGripDoesNotClickTheDesktop() {
         let app = XCUIApplication.minibook(autoConnect: true)
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        let more = app.buttons["more-menu"].waitToExist()
         let grip = app.buttons["collapse-controls"].waitToExist()
         grip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).doubleTap()
-        app.buttons["expand-controls"].waitToExist()
+        let handle = app.buttons["expand-controls"].waitToExist()
+        XCTAssertTrue(more.waitForNonExistence(timeout: 5))
+        XCTAssertTrue((app.remoteDisplay.value as? String ?? "").contains("0 clicks"))
+        handle.tap()
+        more.waitToExist()
         XCTAssertTrue((app.remoteDisplay.value as? String ?? "").contains("0 clicks"))
     }
 
@@ -1230,6 +1256,20 @@ final class SessionFlowTests: XCTestCase {
 
         app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap()
         expect(5, clicks: 1)
+
+        // Held and lifted, a modifier is a press of its own and is not left on.
+        app.toolbarKey("toolbar-command").press(forDuration: 0.8)
+        expect(6, clicks: 1)
+        XCTAssertEqual(value("command"), "Off")
+        // The grid's other pages.
+        app.showKeyboardKey("F5", on: "Function Keys").tap()
+        expect(7, clicks: 1)
+        app.showKeyboardKey("Page Down", on: "More Keys").tap()
+        expect(8, clicks: 1)
+        app.closeKeys()
+        expect(8, clicks: 1)
+        app.typeText("d")
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “d”"), "\(app.remoteDisplay.value ?? "")")
     }
 
     /// As beside any other panel, a tap on the desktop is a click there.
@@ -1441,6 +1481,13 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertTrue(keys.isSelected)
         XCTAssertFalse(expand.isSelected)
         XCTAssertTrue(app.waitForRemoteDisplay(containing: ", 1 clicks, 0 secondary clicks"))
+
+        // The row can be too short for Zoom, and More has its sizes.
+        app.tapSessionControl("zoom-presets")
+        XCTAssertTrue(app.buttons["scale-to-fit"].waitToExist().isSelected)
+        app.buttons["actual-size"].waitToExist().tap()
+        app.closeMore()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "zoom 100 %"))
     }
 
     /// Typing dims the row. The touch that brings it back also does its work.
@@ -1853,6 +1900,8 @@ final class SessionFlowTests: XCTestCase {
         app.showControls()
         XCTAssertFalse(app.isOpen(.keyboard) || app.isOpen(.trackpad))
         app.exitFullScreen()
+        app.disconnectSession()
+        app.buttons["computer-Studio Mac"].waitToExist()
     }
 
     @MainActor

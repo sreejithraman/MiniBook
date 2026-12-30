@@ -269,7 +269,8 @@ final class KeyboardSwapTests: XCTestCase {
         try requireUpright(other)
         XCTAssertEqual(try places(other)["control-strip"] ?? 0, try XCTUnwrap(pad["control-strip"]) + 24, accuracy: 1, "the saved height is not used")
         other.terminate()
-        let next = try launch(.keyboardReach(kept, in: window.size, bottom: bottom))
+        // iOS can report a hardware keyboard with the one on the screen up all the same.
+        let next = try launch(["-MiniBookAccessories", "keyboard"] + .keyboardReach(kept, in: window.size, bottom: bottom))
         try requireUpright(next)
         let start = try places(next)
         try showKeyboard(next, "next-session", from: start, within: 1)

@@ -112,8 +112,12 @@ final class FileDragTests: XCTestCase {
         let shown = XCTNSPredicateExpectation(predicate: activity, object: more)
         XCTAssertEqual(XCTWaiter().wait(for: [shown], timeout: 10), .completed, "\(more.value ?? "")")
         app.tapSessionControl("open-files")
+        XCTAssertTrue(app.buttons["files-quick-send"].waitToExist().label.contains("To Downloads"))
+        XCTAssertTrue(app.buttons["files-send"].exists)
         expectBothFilesSaved(in: app)
         app.buttons["Done"].tap()
         XCTAssertTrue(app.remoteDisplay.waitForExistence(timeout: 5))
+        // More said how the copies went, above, and stops.
+        XCTAssertTrue(app.wait(15) { more.exists && !(more.value as? String ?? "").contains("transfer") }, "\(more.value ?? "")")
     }
 }

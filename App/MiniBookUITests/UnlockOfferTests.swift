@@ -94,6 +94,11 @@ final class UnlockOfferTests: XCTestCase {
         let app = openOmarchyUnlock()
         let unlock = app.buttons["unlock-offer"]
         let password = app.secureTextFields["prompt-password"].waitToExist()
+        // Cancelled, the question can be asked again.
+        app.buttons["Cancel"].tap()
+        XCTAssertTrue(password.waitForNonExistence(timeout: 5))
+        unlock.waitToExist().tap()
+        password.waitToExist()
         let identity = app.element("prompt-identity").label
         XCTAssertTrue(identity.contains("Studio Mac") && identity.contains("Unlock as “demo”"), identity)
         password.typeText("wrong\n")

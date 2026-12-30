@@ -156,6 +156,14 @@ final class MacSpacesTests: XCTestCase {
     @MainActor
     func testThePageIsAccessible() throws {
         let app = openSpaces("mac-apps")
+        let window = app.windowFrame
+        let buttons = app.element("mac-apps").buttons.allElementsBoundByIndex.filter(\.isHittable)
+        XCTAssertGreaterThan(buttons.count, 5)
+        for button in buttons {
+            let frame = button.frame
+            XCTAssertTrue(frame.width >= 43.5 && frame.height >= 43.5, "\(button.identifier) is \(frame.size)")
+            XCTAssertTrue(window.contains(frame) || app.scrollViews.containing(.button, identifier: button.identifier).firstMatch.exists, "\(button.identifier) at \(frame)")
+        }
         // The remote picture's own colours, and text on it, are the Mac's.
         try app.performAccessibilityAudit(for: [.hitRegion, .sufficientElementDescription, .trait]) { issue in
             guard let element = issue.element, element.exists else { return true }

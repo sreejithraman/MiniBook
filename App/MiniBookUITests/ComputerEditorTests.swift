@@ -34,9 +34,22 @@ final class ComputerEditorTests: XCTestCase {
         XCTAssertTrue(app.buttons[identifier].waitForExistence(timeout: 5), "the computer keeps its name")
 
         edit()
+        // An address that cannot be used says so, not by colour alone, until it is corrected.
+        let address = app.textFields["address"].waitToExist(), problem = app.staticTexts["Enter a host name or IP address."]
+        let before = try XCTUnwrap(address.value as? String)
+        // At its end, as the text is trailing.
+        address.coordinate(withNormalizedOffset: CGVector(dx: 0.99, dy: 0.5)).tap()
+        address.typeText(" x")
+        problem.waitToExist()
+        XCTAssertEqual(address.value as? String, "\(before) x, Invalid")
+        XCTAssertFalse(app.titleBarButton("Save").isEnabled)
+        address.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 2))
+        XCTAssertTrue(problem.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(address.value as? String, before)
+
         name.tap()
         name.typeText(" Renamed")
-        app.buttons["Save"].tap()
+        app.titleBarButton("Save").tap()
         app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'computer-' AND identifier CONTAINS 'Renamed'")).firstMatch.waitToExist()
         XCTAssertFalse(app.buttons[identifier].exists)
     }
@@ -143,6 +156,7 @@ final class ComputerEditorTests: XCTestCase {
 
         connection.tap()
         XCTAssertTrue(app.textFields["port"].waitForNonExistence(timeout: 5), "Connection closed")
+        XCTAssertTrue(app.keyboards.firstMatch.exists, "the keyboard stays")
         app.typeText("2")
         XCTAssertEqual(away.value as? String, marked.replacingOccurrences(of: "1", with: "12"), "the caret stays where it was")
         XCTAssertEqual(fields.count, 1)

@@ -23,14 +23,16 @@ final class WindowZoomMenuTests: XCTestCase {
     }
 
     @MainActor
-    func testTheWholeFrontWindowIsZoomedToWithTheAppsClosed() { expectZoom("Whole Window") }
-
-    @MainActor
-    func testTheFrontWindowsWidthIsZoomedToWithTheAppsClosed() { expectZoom("Window Width") }
-
-    @MainActor
-    private func expectZoom(_ title: String) {
+    func testTheWholeFrontWindowIsZoomedToWithTheAppsClosed() {
         let app = openZoomPresets("mac-spaces-displays")
+        for title in ["Whole Window", "Window Width"] { expectZoom(title, app) }
+    }
+
+    @MainActor
+    func testTheFrontWindowsWidthIsZoomedToWithTheAppsClosed() { expectZoom("Window Width", openZoomPresets("mac-spaces-displays")) }
+
+    @MainActor
+    private func expectZoom(_ title: String, _ app: XCUIApplication) {
         let item = app.buttons[title].waitToExist()
         XCTAssertTrue(item.wait(for: \.isEnabled, toEqual: true, timeout: 5))
         let before = app.remoteDisplay.value as? String ?? ""
